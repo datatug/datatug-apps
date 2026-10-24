@@ -158,6 +158,59 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   const citation = report.locator('a[href*="#evidence-"]').first();
   await expect(citation).toBeVisible();
   await citation.click();
+  const reportId = path.split('/').at(-1);
+  if (!reportId) throw new Error('Missing Postmortem identity');
+  const persisted = await page.request.get(`${api}/postmortems/item`, {
+    headers,
+    params: { ...scope, id: reportId },
+  });
+  expect(persisted.ok()).toBe(true);
+  const nativeProposals = (await persisted.json()).report.draft
+    .recommendations as { kind: string; dto: { id: string } }[];
+  const nativeIDs = Object.fromEntries(
+    nativeProposals.map((proposal) => [proposal.kind, proposal.dto.id]),
+  ) as Record<string, string>;
+  for (const kind of ['query', 'check', 'watch'])
+    expect(nativeIDs[kind]).toBeTruthy();
+  type QueryFolder = { items?: { id: string }[]; folders?: QueryFolder[] };
+  const queryIDs = (folder: QueryFolder): string[] => [
+    ...(folder.items ?? []).map((query) => query.id),
+    ...(folder.folders ?? []).flatMap(queryIDs),
+  ];
+  async function readNativeCatalogs() {
+    const params = {
+      storage: 'firestore',
+      spaceID: 'space',
+      project: 'project',
+    };
+    const [queries, checks, watches] = await Promise.all([
+      page.request.get(`${api}/queries/all_queries`, { headers, params }),
+      page.request.get(`${api}/detective/state`, { headers, params }),
+      page.request.get(`${api}/watch/space/project/uat/v1/watch/definitions`, {
+        headers,
+      }),
+    ]);
+    expect(queries.ok(), await queries.text()).toBe(true);
+    expect(checks.ok(), await checks.text()).toBe(true);
+    expect(watches.ok(), await watches.text()).toBe(true);
+    return {
+      queries: queryIDs(await queries.json()),
+      checks: ((await checks.json()).checks as { id: string }[]).map(
+        (check) => check.id,
+      ),
+      watches: (await watches.json()).definitions as {
+        id: string;
+        lifecycle: string;
+        enabled: boolean;
+      }[],
+    };
+  }
+  const proposedCatalogs = await readNativeCatalogs();
+  expect(proposedCatalogs.queries).not.toContain(nativeIDs['query']);
+  expect(proposedCatalogs.checks).not.toContain(nativeIDs['check']);
+  expect(proposedCatalogs.watches.map((watch) => watch.id)).not.toContain(
+    nativeIDs['watch'],
+  );
   const queryProposal = report.locator('[data-proposal-id="query-review"]');
   const checkProposal = report.locator('[data-proposal-id="check-review"]');
   const watchProposal = report.locator('[data-proposal-id="watch-review"]');
@@ -188,6 +241,17 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
     .getByRole('button', { name: 'Ignore', exact: true })
     .click();
   await expect(watchProposal).toContainText('ignored');
+  await queryProposal.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: 'coverage/apps/datatug-postmortem/proposal-actions-after-desktop-light.png',
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await testInfo.attach('expected-observed-proposal-actions', {
+    body: 'Expected: Adjust is secondary, Approve uses success, Reject danger, Ignore medium; rejected and ignored badges remain semantically distinct. Observed: actual review queue captured in proposal-actions-after-desktop-light.png for independent visual comparison with the preserved before screenshot.',
+    contentType: 'text/plain',
+  });
+
   await queryProposal
     .getByRole('button', { name: 'Approve proposal', exact: true })
     .click();
@@ -195,12 +259,26 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await expect(
     queryProposal.getByRole('link', { name: 'Open saved query' }),
   ).toHaveCount(0);
+  const approvedCatalogs = await readNativeCatalogs();
+  expect(approvedCatalogs.queries).not.toContain(nativeIDs['query']);
+  expect(approvedCatalogs.checks).not.toContain(nativeIDs['check']);
+  expect(approvedCatalogs.watches.map((watch) => watch.id)).not.toContain(
+    nativeIDs['watch'],
+  );
+
   await queryProposal
     .getByRole('button', { name: 'Save to project', exact: true })
     .click();
   await expect(
     queryProposal.getByRole('link', { name: 'Open saved query' }),
   ).toBeVisible();
+  const savedQueryCatalogs = await readNativeCatalogs();
+  expect(savedQueryCatalogs.queries).toContain(nativeIDs['query']);
+  expect(savedQueryCatalogs.checks).not.toContain(nativeIDs['check']);
+  expect(savedQueryCatalogs.watches.map((watch) => watch.id)).not.toContain(
+    nativeIDs['watch'],
+  );
+
   await checkProposal
     .getByRole('button', { name: 'Adjust', exact: true })
     .click();
@@ -218,6 +296,12 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await expect(
     checkProposal.getByRole('link', { name: 'Open saved check' }),
   ).toBeVisible();
+  const savedCheckCatalogs = await readNativeCatalogs();
+  expect(savedCheckCatalogs.checks).toContain(nativeIDs['check']);
+  expect(savedCheckCatalogs.watches.map((watch) => watch.id)).not.toContain(
+    nativeIDs['watch'],
+  );
+
   await watchProposal
     .getByRole('button', { name: 'Adjust', exact: true })
     .click();
@@ -235,6 +319,23 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await expect(
     watchProposal.getByRole('link', { name: 'Open saved watch' }),
   ).toBeVisible();
+  const savedWatchCatalogs = await readNativeCatalogs();
+  expect(
+    savedWatchCatalogs.watches.find((watch) => watch.id === nativeIDs['watch']),
+  ).toMatchObject({ enabled: false, lifecycle: 'paused' });
+  await testInfo.attach('native-promotion-receipts', {
+    body: JSON.stringify({
+      proposedCatalogsUnchanged: true,
+      approvalCatalogsUnchanged: true,
+      queryExplicitlySaved: true,
+      checkExplicitlySaved: true,
+      watchExplicitlySaved: true,
+      watchLifecycle: 'paused',
+      watchEnabled: false,
+    }),
+    contentType: 'application/json',
+  });
+
   await report
     .getByRole('button', { name: 'Submit for review', exact: true })
     .click();
@@ -347,6 +448,9 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
           ),
         )
         .toBe(true);
+      await report
+        .getByText('Postmortem report', { exact: true })
+        .scrollIntoViewIfNeeded();
       const reportName = `report-${viewport.name}-${theme}`;
       await page.screenshot({
         path: `coverage/apps/datatug-postmortem/${reportName}.png`,

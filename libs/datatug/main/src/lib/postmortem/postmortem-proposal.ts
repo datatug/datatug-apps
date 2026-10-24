@@ -1,3 +1,4 @@
+import type { ReportProposal } from './postmortem.models';
 export interface ProposalFields {
   kind: 'query' | 'check' | 'watch';
   id: string;
@@ -23,7 +24,7 @@ export function patchProposalDefinition(
   if (fields.kind === 'query') {
     result['purpose'] = fields.description;
     result['connectionId'] = fields.connection;
-    result['folderPath'] = result['folderPath'] ?? '/';
+    result['folderPath'] = result['folderPath'] ?? '~';
     result['type'] = fields.queryType;
     result['text'] = fields.queryText;
   }
@@ -61,4 +62,15 @@ export function patchProposalDefinition(
     };
   }
   return result;
+}
+
+/** Native Query references qualify real folders and omit the canonical root marker. */
+export function nativeProposalReference(
+  proposal: Pick<ReportProposal, 'id' | 'kind' | 'dto'>,
+): string {
+  const id = String(proposal.dto['id'] ?? proposal.id),
+    folder = String(proposal.dto['folderPath'] ?? '~');
+  return proposal.kind === 'query' && folder && folder !== '~'
+    ? `${folder}/${id}`
+    : id;
 }

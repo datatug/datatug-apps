@@ -32,7 +32,10 @@ import {
 } from '@ionic/angular';
 import type { WorkDetail } from '../work/work.models';
 import { workError } from '../work/work.models';
-import { patchProposalDefinition } from './postmortem-proposal';
+import {
+  nativeProposalReference,
+  patchProposalDefinition,
+} from './postmortem-proposal';
 import { PostmortemApiService } from './postmortem-api.service';
 import {
   emptyReport,
@@ -481,7 +484,7 @@ export class PostmortemComponent {
           return {
             proposalId: id,
             revision: dependency?.revision,
-            nativeId: String(dependency?.dto['id'] ?? id),
+            nativeId: dependency ? nativeProposalReference(dependency) : id,
           };
         }),
       };
@@ -542,7 +545,9 @@ export class PostmortemComponent {
       projectId: scope.projectID,
     };
     if (proposal.kind === 'query') {
-      const id = [target?.folder, target?.id].filter(Boolean).join('/');
+      const id = [target?.folder === '~' ? '' : target?.folder, target?.id]
+        .filter(Boolean)
+        .join('/');
       return withQuery(
         projectPageHref(ref, ['query', id]),
         new URLSearchParams({

@@ -473,7 +473,12 @@ export class WorkPageComponent {
       return projectPageHref(this.project(), ['work', id]);
     }
     if (link.target.kind === 'query') {
-      const id = [link.target.folder, link.target.id].filter(Boolean).join('/');
+      const id = [
+        link.target.folder === '~' ? '' : link.target.folder,
+        link.target.id,
+      ]
+        .filter(Boolean)
+        .join('/');
       return withQuery(
         projectPageHref(this.project(), ['query', id]),
         new URLSearchParams({

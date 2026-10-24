@@ -1,5 +1,6 @@
 import {
   patchProposalDefinition,
+  nativeProposalReference,
   type ProposalFields,
 } from './postmortem-proposal';
 const fields: ProposalFields = {
@@ -92,5 +93,24 @@ describe('native recommendation adjustments', () => {
       notificationPolicy: { recovery: true, cooldownSeconds: 180 },
       schedule: { intervalSeconds: 300 },
     });
+  });
+  it('uses native root-folder defaults and exact folder-qualified dependency identities', () => {
+    expect(
+      patchProposalDefinition({}, { ...fields, kind: 'query' })['folderPath'],
+    ).toBe('~');
+    expect(
+      nativeProposalReference({
+        id: 'proposal',
+        kind: 'query',
+        dto: { id: 'q', folderPath: 'checks' },
+      }),
+    ).toBe('checks/q');
+    expect(
+      nativeProposalReference({
+        id: 'proposal',
+        kind: 'query',
+        dto: { id: 'q', folderPath: '~' },
+      }),
+    ).toBe('q');
   });
 });

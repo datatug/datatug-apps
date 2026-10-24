@@ -214,6 +214,21 @@ describe('WorkPageComponent', () => {
       expect(c.selection()).toEqual([]);
     },
   );
+  it('opens native root queries without leaking the storage root marker into their identity', () => {
+    const { fixture } = setup();
+    const href = fixture.componentInstance.relatedHref({
+      id: 'link',
+      sourceId: 'task1',
+      relation: 'reference',
+      target: { kind: 'query', id: 'root-query', folder: '~' },
+      createdBy: 'lead',
+      createdAt: '2026-10-24T00:00:00Z',
+    });
+    expect(href).not.toContain('~');
+    expect(new URL(href, 'https://datatug.app').searchParams.get('id')).toBe(
+      'root-query',
+    );
+  });
   it('opens folder-qualified queries with their real query ID and environment', () => {
     const { fixture } = setup();
     const href = fixture.componentInstance.relatedHref({
