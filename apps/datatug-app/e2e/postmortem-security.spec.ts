@@ -991,3 +991,110 @@ test('AI provider unavailability preserves the saved manual report', async ({
     await page.context().setExtraHTTPHeaders({});
   }
 });
+
+/** Injected read clock, not wall-clock passage: both tokens use the same real persisted publication. */
+test('controlled links expire under the injected future clock while a longer-lived link remains valid', async ({
+  request,
+  browser,
+}) => {
+  const alice = await apiHeaders(request, 'alice');
+  const work = await createDraft(
+    request,
+    alice,
+    `Expiry control ${crypto.randomUUID().slice(0, 8)}`,
+  );
+  const initial = await readReport(request, alice, work.item.id);
+  const safeText = `Unknown cause; expiry projection ${crypto.randomUUID().slice(0, 8)}.`;
+  const saved = await saveDraft(request, alice, initial, [
+    {
+      name: 'root-cause',
+      text: safeText,
+      classification: 'unknown',
+      evidenceIds: [],
+    },
+  ]);
+  const published = await publishReport(
+    request,
+    alice,
+    await approveReport(request, alice, saved),
+  );
+  const publicationId = published.publications[0].id;
+  const standardResponse = await postmortemAction(
+    request,
+    alice,
+    published,
+    'create-link',
+    { publicationId },
+  );
+  expect(standardResponse.ok(), await standardResponse.text()).toBe(true);
+  const standard = (await standardResponse.json()) as ReportDetail;
+  if (!standard.token) throw new Error('Missing standard link token');
+  const serverTime = Date.parse(
+    standard.work.item.updatedAt || standard.work.item.createdAt,
+  );
+  expect(Number.isFinite(serverTime)).toBe(true);
+  const extendedResponse = await postmortemAction(
+    request,
+    alice,
+    standard,
+    'create-link',
+    {
+      publicationId,
+      expiresAt: new Date(serverTime + 20 * 86400_000).toISOString(),
+    },
+  );
+  expect(extendedResponse.ok(), await extendedResponse.text()).toBe(true);
+  const extended = (await extendedResponse.json()) as ReportDetail;
+  if (!extended.token) throw new Error('Missing extended link token');
+  const normal = await request.get(`${api}/postmortems/shared`, {
+    headers: { Authorization: `Bearer ${standard.token}` },
+  });
+  expect(normal.status()).toBe(200);
+  const projection = await normal.json();
+  expect(projection.content.sections).toEqual(published.report.draft.sections);
+  expect(JSON.stringify(projection)).toContain(safeText);
+
+  const recipient = await browser.newContext({
+    extraHTTPHeaders: { 'X-Postmortem-Test-Future-Clock': '1' },
+  });
+  try {
+    const expired = await recipient.newPage();
+    const expiredRead = expired.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === '/v0/datatug/postmortems/shared',
+    );
+    await expired.goto(
+      `http://127.0.0.1:4201/postmortems/shared#token=${encodeURIComponent(standard.token)}`,
+    );
+    const rejected = await expiredRead;
+    expect(rejected.status()).toBe(404);
+    expect(await rejected.text()).not.toContain(safeText);
+    await expect(expired.getByRole('alert')).toContainText('unavailable');
+    await expect(expired.locator('main')).not.toContainText(safeText);
+    await expect(
+      expired.getByRole('heading', { name: 'Root Cause', exact: true }),
+    ).toHaveCount(0);
+
+    // Fresh anonymous document under the identical injected clock: this is the
+    // positive control for routing, source authorization and project availability.
+    const valid = await recipient.newPage();
+    const validRead = valid.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === '/v0/datatug/postmortems/shared',
+    );
+    await valid.goto(
+      `http://127.0.0.1:4201/postmortems/shared#token=${encodeURIComponent(extended.token)}`,
+    );
+    const accepted = await validRead;
+    expect(accepted.status()).toBe(200);
+    expect(await accepted.json()).toEqual(projection);
+    await expect(
+      valid.getByRole('heading', { name: 'Shared postmortem', exact: true }),
+    ).toBeVisible();
+    await expect(valid.locator('main')).toContainText(safeText);
+  } finally {
+    await recipient.close();
+  }
+});
