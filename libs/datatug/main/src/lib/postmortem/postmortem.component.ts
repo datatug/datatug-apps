@@ -114,7 +114,9 @@ export class PostmortemComponent {
   readonly generating = signal(false);
   readonly acknowledgedCriteria = signal('');
   readonly promotionReleaseAcknowledged = signal(false);
-  readonly editorLocked = computed(() => this.busy() || !!this.pending());
+  readonly editorLocked = computed(
+    () => this.busy() || this.loading() || !!this.pending(),
+  );
   readonly loading = signal(true);
   readonly history = signal<ReportRevision[]>([]);
   readonly error = signal('');
@@ -184,12 +186,17 @@ export class PostmortemComponent {
       onCleanup(() => controller.abort());
     });
   }
-  async load(id = this.work().item.id, signal = this.controller.signal) {
+  async load(
+    id = this.work().item.id,
+    signal = this.controller.signal,
+    discardDraft = false,
+  ) {
     this.loading.set(true);
     this.error.set('');
     try {
       const value = await this.api.read(this.work().item, id, signal);
       signal.throwIfAborted();
+      if (discardDraft) this.dirty.set(false);
       this.accept(value);
       this.history.set(await this.api.revisions(value.work.item, id, signal));
     } catch (e) {
@@ -251,7 +258,7 @@ export class PostmortemComponent {
     this.dirty.set(true);
   }
   async command(action: string, extra: Record<string, unknown> = {}) {
-    if (this.busy() || this.pending()) return;
+    if (this.busy() || this.loading() || this.pending()) return;
     const item = this.detail()?.work.item ?? this.work().item;
     this.pending.set({
       spaceID: item.spaceID,
@@ -308,7 +315,7 @@ export class PostmortemComponent {
     this.notice.set(
       'Review the latest report before trying a changed operation.',
     );
-    void this.load();
+    return this.load(this.work().item.id, this.controller.signal, true);
   }
   releasePromotionLock() {
     if (
@@ -328,7 +335,7 @@ export class PostmortemComponent {
     return this.command('save', { draft: this.draft() });
   }
   async generate() {
-    if (this.busy() || this.dirty() || this.pending()) return;
+    if (this.busy() || this.loading() || this.dirty() || this.pending()) return;
     const controller = this.controller,
       signal = controller.signal;
     this.busy.set(true);

@@ -170,6 +170,37 @@ describe('Postmortem report journey', () => {
     await host.componentInstance.command('reopen');
     expect(host.componentInstance.canEdit()).toBe(true);
   });
+  it('replaces a stale draft only after explicit reload successfully reads the latest report', async () => {
+    const host = await render(),
+      c = host.componentInstance;
+    c.updateSection(0, 'text', 'Stale local report');
+    api.action.mockRejectedValue({ status: 409 });
+    await c.save();
+    expect(c.dirty()).toBe(true);
+    expect(c.pending()).toBeDefined();
+    api.read.mockRejectedValueOnce(new Error('offline'));
+    await c.discardPending();
+    expect(c.draft().sections[0].text).toBe('Stale local report');
+    expect(c.dirty()).toBe(true);
+    const latest = fixture();
+    latest.report.draft.sections[0].text = 'First writer persisted report';
+    let resolveRead!: (value: PostmortemDetail) => void;
+    api.read.mockReturnValue(
+      new Promise<PostmortemDetail>((resolve) => {
+        resolveRead = resolve;
+      }),
+    );
+    const reload = c.discardPending();
+    expect(c.editorLocked()).toBe(true);
+    c.updateSection(0, 'text', 'Must not accept edits during replacement');
+    expect(c.draft().sections[0].text).toBe('Stale local report');
+    resolveRead(latest);
+    await reload;
+    await host.whenStable();
+    expect(c.draft().sections[0].text).toBe('First writer persisted report');
+    expect(c.dirty()).toBe(false);
+    expect(c.pending()).toBeUndefined();
+  });
   it('public preview removes source identifiers and requires renewed acknowledgement after edits', async () => {
     const host = await render();
     const c = host.componentInstance;
