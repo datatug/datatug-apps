@@ -210,10 +210,10 @@ export const datatugRoutes: Routes = [
               'tags',
               'queries',
               'checks',
+              'watch',
               'detective',
               'incidents',
               'work',
-              'watch',
               'shipping',
               'boards',
               'board',
@@ -283,6 +283,31 @@ export const datatugRoutes: Routes = [
                     ))))))),
     ],
     children: [
+      // These Watch routes stay deliberately outside SNEAT_AUTH_GUARDS: the
+      // page must remain reachable for GitHub/local self-host projects, and it
+      // presents the hosted sign-in gate itself. Work/Incident routes keep
+      // their guards; this asymmetry is intentional, not a missing guard.
+      {
+        path: 'watch/new',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'watch/:watchId',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'watch',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
       {
         path: 'quick-search',
         loadComponent: () =>
@@ -470,30 +495,6 @@ export const datatugRoutes: Routes = [
             ],
           },
         ],
-      },
-      {
-        path: 'watch/new',
-        ...SNEAT_AUTH_GUARDS,
-        loadComponent: () =>
-          import('../watch/watch-page.component').then(
-            (m) => m.WatchPageComponent,
-          ),
-      },
-      {
-        path: 'watch/:watchId',
-        ...SNEAT_AUTH_GUARDS,
-        loadComponent: () =>
-          import('../watch/watch-page.component').then(
-            (m) => m.WatchPageComponent,
-          ),
-      },
-      {
-        path: 'watch',
-        ...SNEAT_AUTH_GUARDS,
-        loadComponent: () =>
-          import('../watch/watch-page.component').then(
-            (m) => m.WatchPageComponent,
-          ),
       },
       {
         path: 'work/new',
