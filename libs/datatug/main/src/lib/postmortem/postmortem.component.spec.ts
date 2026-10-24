@@ -229,8 +229,13 @@ describe('Postmortem report journey', () => {
   });
   it('requires reopening a closed report before offering mutation controls', async () => {
     const closed = fixture();
-    closed.work.item.status = 'closed';
-    api.read.mockResolvedValue(closed);
+    api.read.mockResolvedValue({
+      ...closed,
+      work: {
+        ...closed.work,
+        item: { ...closed.work.item, status: 'closed' },
+      },
+    });
     const host = await render();
     expect(host.componentInstance.canEdit()).toBe(false);
     expect(host.nativeElement.textContent).toContain('Reopen for amendment');
