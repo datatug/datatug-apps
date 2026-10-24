@@ -3,6 +3,7 @@
   "include": [
     "e2e/postmortem.spec.ts",
     "e2e/postmortem-origins.spec.ts",
+    "e2e/postmortem-security.spec.ts",
     "playwright.postmortem.config.ts"
   ]
 }

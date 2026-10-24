@@ -7,7 +7,11 @@ import {
 /** Production Work/Postmortem HTTP handlers; owns only its static app server. */
 export default defineConfig({
   testDir: './e2e',
-  testMatch: ['postmortem.spec.ts', 'postmortem-origins.spec.ts'],
+  testMatch: [
+    'postmortem.spec.ts',
+    'postmortem-origins.spec.ts',
+    'postmortem-security.spec.ts',
+  ],
   workers: 1,
   timeout: 180_000,
   outputDir: '../../coverage/apps/datatug-postmortem/results',
