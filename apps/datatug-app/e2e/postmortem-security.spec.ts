@@ -634,12 +634,28 @@ test('a host mailbox fault is reported truthfully and clears after reset', async
   expect(failedResponse.ok()).toBe(true);
   const failedStatus = (await failedResponse.json()) as ReportDetail;
   expect(failedStatus.sendStatus).toBe('unknown');
-  await expect(report.getByRole('status')).toHaveText(
-    `Email ${failedStatus.sendStatus}.`,
+  await expect(report.getByRole('status')).toContainText(
+    'Email delivery is unconfirmed.',
   );
+  await expect(report.getByRole('status')).toContainText(
+    'Another send may deliver a duplicate.',
+  );
+  await expect(
+    report.getByRole('button', { name: 'Send approved report', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    report.getByRole('checkbox', {
+      name: 'I confirm these recipients may receive the approved report',
+    }),
+  ).not.toBeChecked();
   expect(await mailFor(request, alice, recipient)).toHaveLength(0);
 
   await context.setExtraHTTPHeaders({});
+  await report
+    .getByRole('checkbox', {
+      name: 'I confirm these recipients may receive the approved report',
+    })
+    .click();
   const delivered = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === '/v0/datatug/postmortems/actions' &&

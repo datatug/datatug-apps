@@ -301,18 +301,21 @@ export class PostmortemComponent {
       }
       if (value.token)
         this.selectedPublication.set(String(request['publicationId'] ?? ''));
+      if (value.sendStatus === 'unknown') this.recipientsConfirmed.set(false);
       this.notice.set(
-        value.sendStatus
-          ? `Email ${value.sendStatus}.`
-          : request.action === 'reconcile-promotion'
-            ? value.promotionState === 'saved'
-              ? 'Existing project save confirmed.'
-              : 'The existing project save receipt still needs review. This lookup did not create or retry a catalog save.'
-            : request.action === 'promote' && value.promotionState !== 'saved'
-              ? 'Project save requires status review.'
-              : request.action === 'cancel-promotion'
-                ? 'Pending save lock released. Review the project catalog before saving again.'
-                : 'Change saved.',
+        value.sendStatus === 'unknown'
+          ? 'Email delivery is unconfirmed. The recipient may already have received it. Another send may deliver a duplicate. Confirm the recipients again before sending.'
+          : value.sendStatus
+            ? `Email ${value.sendStatus}.`
+            : request.action === 'reconcile-promotion'
+              ? value.promotionState === 'saved'
+                ? 'Existing project save confirmed.'
+                : 'The existing project save receipt still needs review. This lookup did not create or retry a catalog save.'
+              : request.action === 'promote' && value.promotionState !== 'saved'
+                ? 'Project save requires status review.'
+                : request.action === 'cancel-promotion'
+                  ? 'Pending save lock released. Review the project catalog before saving again.'
+                  : 'Change saved.',
       );
       this.changed.emit(value.work);
     } catch (e) {
@@ -468,6 +471,7 @@ export class PostmortemComponent {
     });
   }
   sendEmail() {
+    if (!this.recipientsConfirmed()) return;
     return this.command('send-email', {
       publicationId: this.selectedPublication(),
       token: this.token(),

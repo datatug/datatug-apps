@@ -728,7 +728,11 @@
         >
         <ion-button
           [disabled]="
-            busy() || !token() || !recipientsConfirmed() || !recipients().trim()
+            busy() ||
+            !!pending() ||
+            !token() ||
+            !recipientsConfirmed() ||
+            !recipients().trim()
           "
           (click)="sendEmail()"
           >Send approved report</ion-button

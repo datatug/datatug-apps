@@ -101,6 +101,50 @@ describe('Postmortem report journey', () => {
     expect(original).not.toHaveProperty('createdBy');
     expect(host.componentInstance.pending()).toBeUndefined();
   });
+  it('warns about duplicate delivery and requires fresh confirmation only after a resolved unknown email outcome', async () => {
+    const host = await render();
+    const component = host.componentInstance;
+    component.selectedPublication.set('publication');
+    component.token.set('controlled-token');
+    component.recipients.set('recipient@example.test');
+    component.recipientsConfirmed.set(true);
+    api.action
+      .mockRejectedValueOnce(new Error('transport lost'))
+      .mockResolvedValueOnce({ ...fixture(), sendStatus: 'unknown' })
+      .mockResolvedValueOnce({ ...fixture(), sendStatus: 'sent' });
+    await component.sendEmail();
+    const original = structuredClone(api.action.mock.calls[0][0]);
+    expect(component.pending()).toEqual(original);
+    expect(component.recipientsConfirmed()).toBe(true);
+    await component.retry();
+    expect(api.action.mock.calls[1][0]).toEqual(original);
+    expect(component.pending()).toBeUndefined();
+    expect(component.recipientsConfirmed()).toBe(false);
+    expect(component.token()).toBe('controlled-token');
+    expect(component.recipients()).toBe('recipient@example.test');
+    await host.whenStable();
+    expect(host.nativeElement.textContent).toContain(
+      'Email delivery is unconfirmed.',
+    );
+    expect(host.nativeElement.textContent).toContain(
+      'Another send may deliver a duplicate.',
+    );
+    const sendButton = Array.from(
+      host.nativeElement.querySelectorAll('ion-button'),
+    ).find((node) =>
+      (node as HTMLElement).textContent?.includes('Send approved report'),
+    ) as HTMLElement & { disabled: boolean };
+    expect(sendButton.disabled).toBe(true);
+    await component.sendEmail();
+    expect(api.action).toHaveBeenCalledTimes(2);
+    component.recipientsConfirmed.set(true);
+    await component.sendEmail();
+    expect(api.action).toHaveBeenCalledTimes(3);
+    expect(api.action.mock.calls[2][0].operationId).not.toBe(
+      original.operationId,
+    );
+    expect(component.notice()).toBe('Email sent.');
+  });
   it('retries generation with the same operation identity after transport failure', async () => {
     const host = await render();
     api.generate
