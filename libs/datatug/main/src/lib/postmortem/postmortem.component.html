@@ -40,6 +40,18 @@
         (click)="load()"
         >Refresh save status</ion-button
       >
+      @if (canReconcilePromotion()) {
+        <ion-button
+          fill="outline"
+          [disabled]="busy() || loading() || dirty() || !!pending()"
+          (click)="reconcilePromotion()"
+          >Check existing save receipt</ion-button
+        >
+        <p class="muted">
+          This only looks up an existing catalog save receipt. It does not
+          create or retry a catalog save.
+        </p>
+      }
       @if (detail.promotionState === 'pending' && capability()?.canApprove) {
         <ion-checkbox
           [checked]="promotionReleaseAcknowledged()"

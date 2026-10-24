@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { PostmortemComponent } from './postmortem.component';
 import { PostmortemApiService } from './postmortem-api.service';
 import { emptyReport, type PostmortemDetail } from './postmortem.models';
@@ -22,6 +24,25 @@ function fixture(): PostmortemDetail {
     links: [],
   };
 }
+function reconcileFixture(
+  promotionState: string,
+  canReconcile?: boolean,
+  itemVersion = 1,
+): PostmortemDetail {
+  const value = fixture();
+  return {
+    ...value,
+    promotionState,
+    work: {
+      ...value.work,
+      item: { ...value.work.item, version: itemVersion },
+    },
+    capabilities: {
+      ...value.capabilities,
+      ...(canReconcile === undefined ? {} : { canReconcile }),
+    },
+  };
+}
 describe('Postmortem report journey', () => {
   let api: {
     read: ReturnType<typeof vi.fn>;
@@ -38,7 +59,14 @@ describe('Postmortem report journey', () => {
     };
     TestBed.configureTestingModule({
       imports: [PostmortemComponent],
-      providers: [{ provide: PostmortemApiService, useValue: api }],
+      providers: [
+        { provide: PostmortemApiService, useValue: api },
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: {}, params: of({}), queryParams: of({}) },
+        },
+      ],
     });
   });
   async function render() {
@@ -386,5 +414,231 @@ describe('Postmortem report journey', () => {
       ).open,
     ).toBe(true);
     expect(host.componentInstance.proposalTitle()).toBe('Native query');
+  });
+  it('fails closed on reconcile lookup when the server capability is absent', async () => {
+    api.read.mockResolvedValue(reconcileFixture('unknown'));
+    const host = await render(),
+      component = host.componentInstance;
+    expect(component.canReconcilePromotion()).toBe(false);
+    await component.reconcilePromotion();
+    expect(api.action).not.toHaveBeenCalled();
+    expect(host.nativeElement.textContent).not.toContain(
+      'Check existing save receipt',
+    );
+  });
+  it('fails closed on reconcile lookup when the server capability is false', async () => {
+    api.read.mockResolvedValue(reconcileFixture('pending', false));
+    const host = await render(),
+      component = host.componentInstance;
+    expect(component.canReconcilePromotion()).toBe(false);
+    await component.reconcilePromotion();
+    expect(api.action).not.toHaveBeenCalled();
+    expect(host.nativeElement.textContent).not.toContain(
+      'Check existing save receipt',
+    );
+  });
+  it('does not offer reconcile lookup outside pending or unknown server states', async () => {
+    api.read.mockResolvedValue(reconcileFixture('reconcile', true));
+    const host = await render(),
+      component = host.componentInstance;
+    expect(component.canReconcilePromotion()).toBe(false);
+    await component.reconcilePromotion();
+    expect(api.action).not.toHaveBeenCalled();
+    expect(host.nativeElement.textContent).not.toContain(
+      'Check existing save receipt',
+    );
+  });
+  it('sends only admitted reconcile fields with the current server Work version', async () => {
+    const current = reconcileFixture('pending', true, 7);
+    api.read.mockResolvedValue(current);
+    api.action.mockResolvedValue(reconcileFixture('saved', true, 8));
+    const host = await render(),
+      component = host.componentInstance;
+    expect(component.canReconcilePromotion()).toBe(true);
+    await component.reconcilePromotion();
+    expect(api.action).toHaveBeenCalledTimes(1);
+    expect(api.action.mock.calls[0][0]).toEqual({
+      spaceID: current.work.item.spaceID,
+      projectID: current.work.item.projectID,
+      itemId: current.work.item.id,
+      operationId: expect.any(String),
+      expectedVersion: 7,
+      action: 'reconcile-promotion',
+    });
+    expect(api.action.mock.calls[0][0].operationId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(api.action.mock.calls[0][0]).not.toHaveProperty('proposalId');
+    expect(api.action.mock.calls[0][0]).not.toHaveProperty('target');
+    expect(api.action.mock.calls[0][0]).not.toHaveProperty('targetVersion');
+  });
+  it('locks duplicate reconcile lookups while a deferred response is pending and preserves report text', async () => {
+    const current = reconcileFixture('unknown', true, 4);
+    current.report.draft.sections[0] = {
+      name: 'executive-summary',
+      text: 'Confirmed report text',
+      classification: 'fact',
+      evidenceIds: [],
+    };
+    api.read.mockResolvedValue(current);
+    let resolve!: (value: PostmortemDetail) => void;
+    api.action.mockReturnValue(
+      new Promise<PostmortemDetail>((done) => (resolve = done)),
+    );
+    const host = await render(),
+      component = host.componentInstance;
+    const operation = component.reconcilePromotion();
+    await host.whenStable();
+    expect(component.busy()).toBe(true);
+    await component.reconcilePromotion();
+    expect(api.action).toHaveBeenCalledTimes(1);
+    expect(component.draft().sections[0].text).toBe('Confirmed report text');
+    const response = reconcileFixture('saved', true, 5);
+    response.report.draft.sections[0] = {
+      ...current.report.draft.sections[0],
+    };
+    resolve(response);
+    await operation;
+    await host.whenStable();
+    expect(api.action).toHaveBeenCalledTimes(1);
+    expect(component.draft().sections[0].text).toBe('Confirmed report text');
+    expect(component.busy()).toBe(false);
+  });
+  it('reports missing receipt uncertainty for the exact nested promotion_unconfirmed conflict', async () => {
+    const current = reconcileFixture('unknown', true, 3);
+    current.report.draft.sections[0] = {
+      name: 'executive-summary',
+      text: 'Preserved report text',
+      classification: 'fact',
+      evidenceIds: [],
+    };
+    current.report.draft.recommendations = [
+      {
+        id: 'query-review',
+        kind: 'query',
+        revision: 2,
+        state: 'approved',
+        dto: { id: 'native-query' },
+        evidenceIds: [],
+        rationale: 'Reviewed',
+        target: {
+          kind: 'query',
+          id: 'native-query',
+          storeId: 'firestore',
+          projectId: current.work.item.projectID,
+        },
+        decisions: [
+          {
+            state: 'approved',
+            actorId: 'alice',
+            at: '2026-10-24T00:00:00Z',
+            revision: 2,
+          },
+        ],
+      },
+    ];
+    api.read.mockResolvedValue(current);
+    api.action.mockRejectedValue({
+      status: 409,
+      error: { error: { code: 'promotion_unconfirmed' } },
+    });
+    const host = await render(),
+      component = host.componentInstance;
+    const readsBefore = api.read.mock.calls.length;
+    await component.reconcilePromotion();
+    expect(api.action).toHaveBeenCalledTimes(1);
+    expect(api.action.mock.calls[0][0].action).toBe('reconcile-promotion');
+    expect(
+      api.action.mock.calls.map((call) => call[0].action as string),
+    ).not.toContain('promote');
+    expect(
+      api.action.mock.calls.map((call) => call[0].action as string),
+    ).not.toContain('save');
+    expect(
+      api.action.mock.calls.map((call) => call[0].action as string),
+    ).not.toContain('approve');
+    expect(api.read.mock.calls.length).toBe(readsBefore);
+    expect(component.pending()).toBeUndefined();
+    expect(component.error()).toContain('not confirmed');
+    expect(component.error()).not.toContain('changed elsewhere');
+    expect(component.detail()?.promotionState).toBe('unknown');
+    expect(component.draft().sections[0].text).toBe('Preserved report text');
+    const proposal = component.recommendations()[0];
+    expect(proposal.state).toBe('approved');
+    expect(proposal.decisions?.[0].state).toBe('approved');
+    expect(proposal.target?.id).toBe('native-query');
+    await host.whenStable();
+    const text = host.nativeElement.textContent;
+    expect(text).toContain('not confirmed');
+    expect(text).not.toContain('Change saved');
+  });
+  it('keeps existing generic conflict handling for other actions', async () => {
+    const host = await render(),
+      component = host.componentInstance;
+    api.action.mockRejectedValueOnce({ status: 409 });
+    await component.save();
+    expect(component.error()).toBe(
+      'This work changed elsewhere. Reload and review the latest version before submitting again.',
+    );
+    expect(component.pending()).toBeDefined();
+  });
+  it('accepts the authoritative reconcile receipt without restoring proposal approvals', async () => {
+    const current = reconcileFixture('pending', true, 5);
+    current.report.draft.recommendations = [
+      {
+        id: 'query-review',
+        kind: 'query',
+        revision: 2,
+        state: 'approved',
+        dto: { id: 'native-query' },
+        evidenceIds: [],
+        rationale: 'Reviewed locally',
+        decisions: [
+          {
+            state: 'approved',
+            actorId: 'alice',
+            at: '2026-10-24T00:00:00Z',
+            revision: 2,
+          },
+        ],
+      },
+    ];
+    api.read.mockResolvedValue(current);
+    const authoritative = reconcileFixture('saved', true, 6);
+    authoritative.report.draft.recommendations = [
+      {
+        id: 'query-review',
+        kind: 'query',
+        revision: 2,
+        state: 'proposed',
+        dto: { id: 'native-query' },
+        evidenceIds: [],
+        rationale: '',
+      },
+    ];
+    api.action.mockResolvedValue(authoritative);
+    const host = await render(),
+      component = host.componentInstance;
+    await component.reconcilePromotion();
+    expect(api.action).toHaveBeenCalledTimes(1);
+    expect(component.pending()).toBeUndefined();
+    expect(component.detail()?.promotionState).toBe('saved');
+    expect(component.recommendations()[0].state).toBe('proposed');
+    expect(component.recommendations()[0].target).toBeUndefined();
+    expect(component.notice()).toContain('Existing project save confirmed');
+    expect(component.error()).toBe('');
+    expect(component.dirty()).toBe(false);
+  });
+  it('keeps a non-saved reconcile response under review instead of reporting a saved change', async () => {
+    api.read.mockResolvedValue(reconcileFixture('unknown', true, 2));
+    api.action.mockResolvedValue(reconcileFixture('unknown', true, 2));
+    const host = await render(),
+      component = host.componentInstance;
+    await component.reconcilePromotion();
+    expect(api.action).toHaveBeenCalledTimes(1);
+    expect(component.notice()).toContain('still needs review');
+    expect(component.notice()).not.toBe('Change saved.');
+    expect(host.nativeElement.textContent).not.toContain('Change saved.');
+    expect(component.canReconcilePromotion()).toBe(true);
   });
 });

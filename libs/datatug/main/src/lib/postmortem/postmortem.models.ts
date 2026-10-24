@@ -90,7 +90,12 @@ export interface ReportLink {
 export interface PostmortemDetail {
   work: WorkDetail;
   report: ReportRevision;
-  capabilities: { canApprove: boolean; canPublish: boolean; canShare: boolean };
+  capabilities: {
+    canApprove: boolean;
+    canPublish: boolean;
+    canShare: boolean;
+    canReconcile?: boolean;
+  };
   publications: PublicReport[];
   links: ReportLink[];
   token?: string;

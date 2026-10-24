@@ -160,6 +160,13 @@ export class PostmortemComponent {
   );
   readonly revision = computed(() => this.detail()?.report);
   readonly capability = computed(() => this.detail()?.capabilities);
+  readonly canReconcilePromotion = computed(() => {
+    const state = this.detail()?.promotionState;
+    return (
+      this.detail()?.capabilities?.canReconcile === true &&
+      (state === 'pending' || state === 'unknown')
+    );
+  });
   readonly sections = computed(() => this.draft().sections);
   readonly recommendations = computed(() => this.draft().recommendations);
   private identityKey = '';
@@ -297,15 +304,31 @@ export class PostmortemComponent {
       this.notice.set(
         value.sendStatus
           ? `Email ${value.sendStatus}.`
-          : request.action === 'promote' && value.promotionState !== 'saved'
-            ? 'Project save requires status review.'
-            : request.action === 'cancel-promotion'
-              ? 'Pending save lock released. Review the project catalog before saving again.'
-              : 'Change saved.',
+          : request.action === 'reconcile-promotion'
+            ? value.promotionState === 'saved'
+              ? 'Existing project save confirmed.'
+              : 'The existing project save receipt still needs review. This lookup did not create or retry a catalog save.'
+            : request.action === 'promote' && value.promotionState !== 'saved'
+              ? 'Project save requires status review.'
+              : request.action === 'cancel-promotion'
+                ? 'Pending save lock released. Review the project catalog before saving again.'
+                : 'Change saved.',
       );
       this.changed.emit(value.work);
     } catch (e) {
-      if (!this.controller.signal.aborted) this.error.set(workError(e));
+      if (!this.controller.signal.aborted) {
+        if (
+          request.action === 'reconcile-promotion' &&
+          this.isPromotionUnconfirmed(e)
+        ) {
+          this.pending.set(undefined);
+          this.error.set(
+            'The existing catalog save receipt is still not confirmed. This lookup did not create or retry a catalog save. Review the project catalog before trying again.',
+          );
+        } else {
+          this.error.set(workError(e));
+        }
+      }
     } finally {
       this.busy.set(false);
     }
@@ -325,6 +348,28 @@ export class PostmortemComponent {
     )
       return;
     return this.command('cancel-promotion');
+  }
+  reconcilePromotion() {
+    if (
+      this.busy() ||
+      this.loading() ||
+      this.dirty() ||
+      !!this.pending() ||
+      !this.canReconcilePromotion()
+    )
+      return;
+    return this.command('reconcile-promotion');
+  }
+  private isPromotionUnconfirmed(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null) return false;
+    const response = error as {
+      status?: number;
+      error?: { error?: { code?: string } };
+    };
+    return (
+      response.status === 409 &&
+      response.error?.error?.code === 'promotion_unconfirmed'
+    );
   }
   closeReport() {
     const criteria = this.detail()?.work.item.criteria;
