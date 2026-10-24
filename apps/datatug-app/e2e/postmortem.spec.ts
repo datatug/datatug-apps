@@ -112,7 +112,7 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   ).toBeVisible();
   await expect(
     report.getByText(
-      'No retained evidence yet. Missing facts must remain unknown.',
+      'Save the first draft to attach available retained evidence. Missing facts must remain unknown.',
     ),
   ).toBeVisible();
   await page.screenshot({

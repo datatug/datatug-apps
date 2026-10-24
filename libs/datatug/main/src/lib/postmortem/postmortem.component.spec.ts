@@ -104,6 +104,34 @@ describe('Postmortem report journey', () => {
     expect(api.action.mock.calls[0][0].action).toBe('proposal-decision');
     expect(api.action.mock.calls[0][0]).not.toHaveProperty('enabled');
   });
+  it('sends only admitted catalog-save fields with the current Work version', async () => {
+    const host = await render();
+    api.action.mockResolvedValue(fixture());
+    await host.componentInstance.promote({
+      id: 'query-review',
+      kind: 'query',
+      revision: 2,
+      state: 'approved',
+      dto: {
+        id: 'native-query',
+        folderPath: 'postmortems',
+        type: 'SQL',
+        text: 'select 1',
+      },
+      evidenceIds: [],
+      rationale: 'Reviewed',
+    });
+    const item = fixture().work.item;
+    expect(api.action.mock.calls[0][0]).toEqual({
+      spaceID: item.spaceID,
+      projectID: item.projectID,
+      itemId: item.id,
+      operationId: expect.any(String),
+      expectedVersion: item.version,
+      action: 'promote',
+      proposalId: 'query-review',
+    });
+  });
   it('public preview removes source identifiers and requires renewed acknowledgement after edits', async () => {
     const host = await render();
     const c = host.componentInstance;

@@ -516,7 +516,6 @@ export class PostmortemComponent {
   promote(proposal: ReportProposal) {
     return this.command('promote', {
       proposalId: proposal.id,
-      proposalRevision: proposal.revision,
     });
   }
   reuse(proposal: ReportProposal) {
