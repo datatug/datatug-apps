@@ -49,7 +49,8 @@ import recordsetcompareLock from '../../recordsetcompare-lock.json';
 // other path is matched exactly as before.
 //
 // What each address gets (demo-handoff-asked.ts decides, from what index.html kept of the query):
-//   - `/demo`: the page, always.
+//   - `/demo` and `/demo/start` (the demo's short opening address, founder 2026-10-24; one hand-off, identical
+//     behaviour): without a question a replacing redirect to the demo project, with one the page.
 //   - `/project/github.com/<owner>/<repo>[/<dir>…/-]/start-chat[?ref=<ref>]` (and the legacy
 //     `…/<repo>/tree/<ref>[/<dir>…]/-/start-chat`): the page, always (with a question or without: nothing to confirm
 //     is still a page that says so).
