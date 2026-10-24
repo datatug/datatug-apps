@@ -394,7 +394,12 @@ for (const plan of ['pro', 'business'])
           ? '/subscribe?plan=pro&period=monthly&checkout=test'
           : '/business/checkout?planID=datatug-business-usage-monthly&checkout=test',
       );
-      await expect(page.locator('sneat-auth-panel')).toBeVisible();
+      // The first cases share a cold Vite dev server whose first-page
+      // initialization can exceed five seconds on CI; the assertion is about
+      // the rendered auth panel, not about cold-start latency.
+      await expect(page.locator('sneat-auth-panel')).toBeVisible({
+        timeout: 30_000,
+      });
       await expect(page.locator('ion-menu')).toBeHidden();
       await expect(page).toHaveURL(/\/checkout\/sign-in\?/);
       await expect(page).toHaveTitle(
