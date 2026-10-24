@@ -113,6 +113,7 @@ export class PostmortemComponent {
   readonly busy = signal(false);
   readonly generating = signal(false);
   readonly acknowledgedCriteria = signal('');
+  readonly promotionReleaseAcknowledged = signal(false);
   readonly editorLocked = computed(() => this.busy() || !!this.pending());
   readonly loading = signal(true);
   readonly history = signal<ReportRevision[]>([]);
@@ -195,6 +196,7 @@ export class PostmortemComponent {
   }
   private accept(value: PostmortemDetail) {
     this.detail.set(value);
+    this.promotionReleaseAcknowledged.set(false);
     if (!this.dirty()) {
       const incoming = structuredClone(value.report.draft ?? emptyReport());
       this.draft.set({
@@ -282,7 +284,13 @@ export class PostmortemComponent {
       if (value.token)
         this.selectedPublication.set(String(request['publicationId'] ?? ''));
       this.notice.set(
-        value.sendStatus ? `Email ${value.sendStatus}.` : 'Change saved.',
+        value.sendStatus
+          ? `Email ${value.sendStatus}.`
+          : request.action === 'promote' && value.promotionState !== 'saved'
+            ? 'Project save requires status review.'
+            : request.action === 'cancel-promotion'
+              ? 'Pending save lock released. Review the project catalog before saving again.'
+              : 'Change saved.',
       );
       this.changed.emit(value.work);
     } catch (e) {
@@ -297,6 +305,15 @@ export class PostmortemComponent {
       'Review the latest report before trying a changed operation.',
     );
     void this.load();
+  }
+  releasePromotionLock() {
+    if (
+      !this.promotionReleaseAcknowledged() ||
+      !this.capability()?.canApprove ||
+      this.detail()?.promotionState !== 'pending'
+    )
+      return;
+    return this.command('cancel-promotion');
   }
   closeReport() {
     const criteria = this.detail()?.work.item.criteria;

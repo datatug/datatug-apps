@@ -16,6 +16,48 @@
   </div>
 }
 @if (detail(); as detail) {
+  @if (
+    detail.promotionState === 'pending' ||
+    detail.promotionState === 'unknown' ||
+    detail.promotionState === 'reconcile'
+  ) {
+    <section aria-label="Project save status">
+      @if (detail.promotionState === 'pending') {
+        <p role="status">
+          A project save is still in progress. Refresh its status before making
+          another change.
+        </p>
+      } @else {
+        <p role="alert">
+          The project save outcome needs review. Check the project catalog
+          before saving again or reusing an existing artifact. This report does
+          not confirm that the artifact was saved.
+        </p>
+      }
+      <ion-button
+        fill="outline"
+        [disabled]="busy() || !!pending()"
+        (click)="load()"
+        >Refresh save status</ion-button
+      >
+      @if (detail.promotionState === 'pending' && capability()?.canApprove) {
+        <ion-checkbox
+          [checked]="promotionReleaseAcknowledged()"
+          [disabled]="busy() || !!pending()"
+          (ionChange)="promotionReleaseAcknowledged.set($event.detail.checked)"
+          >I understand releasing this lock does not cancel a project save
+          already in progress</ion-checkbox
+        >
+        <ion-button
+          fill="outline"
+          color="warning"
+          [disabled]="busy() || !!pending() || !promotionReleaseAcknowledged()"
+          (click)="releasePromotionLock()"
+          >Release pending save lock</ion-button
+        >
+      }
+    </section>
+  }
   <ion-card>
     <ion-item-divider color="light"
       ><ion-label>Postmortem report</ion-label></ion-item-divider

@@ -96,6 +96,8 @@ export interface PostmortemDetail {
   token?: string;
   candidate?: GenerationCandidate;
   sendStatus?: string;
+  promotionState?: string;
+  promotionProposalId?: string;
 }
 export interface GenerationCandidate {
   id: string;

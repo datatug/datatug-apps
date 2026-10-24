@@ -132,6 +132,29 @@ describe('Postmortem report journey', () => {
       proposalId: 'query-review',
     });
   });
+  it('requires explicit owner acknowledgement to release a pending catalog-save lock', async () => {
+    api.read.mockResolvedValue({
+      ...fixture(),
+      promotionState: 'pending',
+      promotionProposalId: 'query-review',
+    });
+    api.action.mockResolvedValue({ ...fixture(), promotionState: 'unknown' });
+    const host = await render(),
+      c = host.componentInstance;
+    expect(host.nativeElement.textContent).toContain(
+      'A project save is still in progress',
+    );
+    await c.releasePromotionLock();
+    expect(api.action).not.toHaveBeenCalled();
+    c.promotionReleaseAcknowledged.set(true);
+    await c.releasePromotionLock();
+    expect(api.action.mock.calls[0][0].action).toBe('cancel-promotion');
+    await host.whenStable();
+    expect(host.nativeElement.textContent).toContain(
+      'This report does not confirm that the artifact was saved',
+    );
+    expect(c.promotionReleaseAcknowledged()).toBe(false);
+  });
   it('public preview removes source identifiers and requires renewed acknowledgement after edits', async () => {
     const host = await render();
     const c = host.componentInstance;
