@@ -215,9 +215,40 @@ describe('WorkPageComponent', () => {
       expect(c.selection()).toEqual([]);
     },
   );
-  it.each(['uat', undefined])(
-    'routes Watch references with environment %s through the proper native or legacy view',
-    async (environment) => {
+  it.each([
+    {
+      environment: 'uat',
+      evidenceWatch: undefined,
+      evidenceEnvironment: undefined,
+      visible: false,
+    },
+    {
+      environment: 'uat',
+      evidenceWatch: 'watch-one',
+      evidenceEnvironment: 'uat',
+      visible: true,
+    },
+    {
+      environment: 'uat',
+      evidenceWatch: 'watch-other',
+      evidenceEnvironment: 'uat',
+      visible: false,
+    },
+    {
+      environment: 'uat',
+      evidenceWatch: 'watch-one',
+      evidenceEnvironment: 'prod',
+      visible: false,
+    },
+    {
+      environment: undefined,
+      evidenceWatch: undefined,
+      evidenceEnvironment: undefined,
+      visible: true,
+    },
+  ])(
+    'renders Watch event view only for legacy references or matching imported evidence: %j',
+    async ({ environment, evidenceWatch, evidenceEnvironment, visible }) => {
       const { fixture, api } = setup();
       api.list.mockResolvedValue(workPageFixture());
       await fixture.whenStable();
@@ -236,12 +267,38 @@ describe('WorkPageComponent', () => {
           createdAt: '2026-10-24T00:00:00Z',
         },
       ];
+      if (evidenceWatch && evidenceEnvironment) {
+        detail.watchEvidence = [
+          {
+            id: 'imported-event',
+            itemId: detail.item.id,
+            watchId: evidenceWatch,
+            importedAt: '2026-10-24T00:00:00Z',
+            importedBy: 'lead',
+            contextEntryIds: [],
+            event: {
+              id: 'event',
+              namespace: 'space',
+              project: 'project',
+              environment: evidenceEnvironment,
+              watchId: evidenceWatch,
+              runId: 'run',
+              title: 'Imported receipt event',
+              kind: 'trigger',
+              outcome: 'fail',
+              previous: 'pass',
+              occurredAt: '2026-10-24T00:00:00Z',
+              checkId: 'check',
+            },
+          },
+        ];
+      }
       fixture.componentInstance.detail.set(detail);
       await fixture.whenStable();
       expect(
         fixture.nativeElement.querySelectorAll('sneat-work-watch'),
-      ).toHaveLength(environment ? 0 : 1);
-      if (environment) {
+      ).toHaveLength(visible ? 1 : 0);
+      if (!visible) {
         expect(api.watchEvents).not.toHaveBeenCalled();
         expect(
           fixture.componentInstance.relatedHref(detail.links[0]),

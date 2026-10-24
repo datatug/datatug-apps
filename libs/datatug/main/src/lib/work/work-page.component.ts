@@ -448,6 +448,17 @@ export class WorkPageComponent {
       ? link.sourceId
       : link.target.id;
   }
+  showWatchEvents(link: WorkDetail['links'][number]): boolean {
+    return (
+      link.target.kind === 'watch' &&
+      (!link.target.environment ||
+        !!this.detail()?.watchEvidence?.some(
+          (evidence) =>
+            evidence.watchId === link.target.id &&
+            evidence.event.environment === link.target.environment,
+        ))
+    );
+  }
   relatedTitle(link: WorkDetail['links'][number]): string {
     return (
       (link.target.kind === 'work' &&

@@ -202,7 +202,7 @@
           </ion-card>
         }
         @for (link of detail.links; track link.id) {
-          @if (link.target.kind === 'watch' && !link.target.environment) {
+          @if (showWatchEvents(link)) {
             <sneat-work-watch
               [project]="project()"
               [watchId]="link.target.id"
