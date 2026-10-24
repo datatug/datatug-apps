@@ -151,7 +151,11 @@ export class PostmortemComponent {
   readonly proposalDefinition = signal('{}');
   readonly editingProposal = signal<ReportProposal | undefined>(undefined);
   readonly evidence = computed(() => this.detail()?.report.evidence ?? []);
-  readonly canEdit = computed(() => this.work().capabilities.canEdit);
+  readonly canEdit = computed(
+    () =>
+      this.work().capabilities.canEdit &&
+      (this.detail()?.work.item.status ?? this.work().item.status) !== 'closed',
+  );
   readonly revision = computed(() => this.detail()?.report);
   readonly capability = computed(() => this.detail()?.capabilities);
   readonly sections = computed(() => this.draft().sections);

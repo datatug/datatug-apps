@@ -155,6 +155,21 @@ describe('Postmortem report journey', () => {
     );
     expect(c.promotionReleaseAcknowledged()).toBe(false);
   });
+  it('requires reopening a closed report before offering mutation controls', async () => {
+    const closed = fixture();
+    closed.work.item.status = 'closed';
+    api.read.mockResolvedValue(closed);
+    const host = await render();
+    expect(host.componentInstance.canEdit()).toBe(false);
+    expect(host.nativeElement.textContent).toContain('Reopen for amendment');
+    expect(host.nativeElement.textContent).not.toContain('Generate AI draft');
+    expect(host.nativeElement.textContent).not.toContain(
+      'Approve this revision',
+    );
+    api.action.mockResolvedValue(fixture());
+    await host.componentInstance.command('reopen');
+    expect(host.componentInstance.canEdit()).toBe(true);
+  });
   it('public preview removes source identifiers and requires renewed acknowledgement after edits', async () => {
     const host = await render();
     const c = host.componentInstance;

@@ -120,12 +120,16 @@
             >Close Postmortem</ion-button
           >
         }
-        @if (canEdit() && detail.work.item.status === 'closed') {
+        @if (
+          work().capabilities.canEdit && detail.work.item.status === 'closed'
+        ) {
           <ion-button [disabled]="busy()" (click)="command('reopen')"
             >Reopen for amendment</ion-button
           >
         }
-        @if (capability()?.canApprove) {
+        @if (
+          capability()?.canApprove && detail.work.item.status === 'in-review'
+        ) {
           <ion-button
             [disabled]="busy() || dirty() || !!pending()"
             (click)="command('approve')"
