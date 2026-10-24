@@ -37,6 +37,11 @@ export default defineConfig({
     'hosted-incidents.spec.ts',
     // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
     'work.spec.ts',
+    // Real Postmortem host, isolated Auth/Firestore and injected-clock fixtures:
+    // dedicated e2e-postmortem profile (playwright.postmortem.config.ts).
+    'postmortem.spec.ts',
+    'postmortem-origins.spec.ts',
+    'postmortem-security.spec.ts',
     'watch-cloud.spec.ts', // Own isolated Firebase ports and app build: e2e-watch-cloud.
     'project-ai.spec.ts',
     'checkout-provider.spec.ts',
