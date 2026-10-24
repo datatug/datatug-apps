@@ -41,6 +41,22 @@ import type { PublicReport } from './postmortem.models';
     }
   </main>`,
   styles: `
+    :host {
+      display: block;
+      min-height: 100dvh;
+      background: #fff;
+      color: #20242a;
+      --report-muted: #595f69;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :host {
+        background: #15181d;
+        color: #f2f4f8;
+        --report-muted: #b8bec9;
+        color-scheme: dark;
+      }
+    }
     main {
       max-width: 52rem;
       margin: auto;
@@ -53,7 +69,7 @@ import type { PublicReport } from './postmortem.models';
     }
     .classification {
       font-size: 0.85rem;
-      color: var(--ion-color-medium, #666);
+      color: var(--report-muted);
     }
   `,
 })

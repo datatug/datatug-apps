@@ -361,7 +361,13 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
     .click();
   const select = report.locator('ion-select[label="Published snapshot"]');
   await select.click();
-  await page.getByRole('radio').last().click();
+  const publicationDialog = page.getByRole('alertdialog');
+  await expect(publicationDialog).toBeVisible();
+  await publicationDialog.getByRole('radio').last().click();
+  await publicationDialog
+    .getByRole('button', { name: 'OK', exact: true })
+    .click();
+  await expect(publicationDialog).toBeHidden();
   await report
     .getByRole('button', { name: 'Create expiring link', exact: true })
     .click();
@@ -409,7 +415,8 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   expect(message?.Body).not.toContain('Context Bag');
   expect(message?.Subject).toContain('Approved');
 
-  const publicBefore = await recipient.locator('main').innerText();
+  const publicBefore = await recipient.locator('main').textContent();
+  if (publicBefore === null) throw new Error('Public report content missing');
   await report
     .locator('textarea')
     .first()
@@ -420,7 +427,13 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await expect(
     report.getByText('Change saved.', { exact: true }),
   ).toBeVisible();
+  await recipient.goto('about:blank');
+  const immutableRead = recipient.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/v0/datatug/postmortems/shared',
+  );
   await recipient.goto(url);
+  expect((await immutableRead).status()).toBe(200);
   await expect(recipient.locator('main')).toHaveText(publicBefore);
   for (const viewport of [
     { name: 'desktop', width: 1280, height: 900 },
@@ -463,15 +476,42 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
         height: viewport.height,
       });
       await recipient.emulateMedia({ colorScheme: theme });
-      await expect
-        .poll(() =>
-          recipient
-            .locator('html')
-            .evaluate((element) =>
-              element.classList.contains('ion-palette-dark'),
-            ),
-        )
-        .toBe(theme === 'dark');
+      const renderedTheme = await recipient
+        .locator('sneat-postmortem-shared')
+        .evaluate((host) => {
+          const luminance = (color: string) => {
+            const channels = color
+              .match(/[\d.]+/g)
+              ?.slice(0, 3)
+              .map(Number);
+            if (!channels || channels.length !== 3)
+              throw new Error('Expected rendered RGB color');
+            const linear = channels.map((channel) => {
+              const value = channel / 255;
+              return value <= 0.04045
+                ? value / 12.92
+                : ((value + 0.055) / 1.055) ** 2.4;
+            });
+            return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+          };
+          const style = getComputedStyle(host),
+            background = luminance(style.backgroundColor);
+          const contrast = (foreground: number) =>
+            (Math.max(background, foreground) + 0.05) /
+            (Math.min(background, foreground) + 0.05);
+          const classification = host.querySelector('.classification');
+          return {
+            background,
+            textContrast: contrast(luminance(style.color)),
+            classificationContrast: classification
+              ? contrast(luminance(getComputedStyle(classification).color))
+              : 21,
+          };
+        });
+      expect(renderedTheme.textContrast).toBeGreaterThanOrEqual(4.5);
+      expect(renderedTheme.classificationContrast).toBeGreaterThanOrEqual(4.5);
+      if (theme === 'dark') expect(renderedTheme.background).toBeLessThan(0.1);
+      else expect(renderedTheme.background).toBeGreaterThan(0.8);
       await expect
         .poll(() =>
           recipient.evaluate(
@@ -495,7 +535,14 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
     .getByRole('button', { name: 'Revoke link', exact: true })
     .last()
     .click();
+  await expect(report.getByText(/· Revoked/)).toBeVisible();
+  await recipient.goto('about:blank');
+  const revokedRead = recipient.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/v0/datatug/postmortems/shared',
+  );
   await recipient.goto(url);
+  expect((await revokedRead).ok()).toBe(false);
   await expect(recipient.getByRole('alert')).toContainText('unavailable');
   await recipient.screenshot({
     path: 'coverage/apps/datatug-postmortem/public-revoked-mobile-dark.png',

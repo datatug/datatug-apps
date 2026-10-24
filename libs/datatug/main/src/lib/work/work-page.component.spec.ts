@@ -41,6 +41,7 @@ describe('WorkPageComponent', () => {
       list: vi.fn(),
       read: vi.fn(),
       context: vi.fn(),
+      watchEvents: vi.fn().mockRejectedValue({ status: 403 }),
       action: vi.fn(),
     };
     TestBed.configureTestingModule({
@@ -212,6 +213,40 @@ describe('WorkPageComponent', () => {
       expect(c.targetId()).toBe('');
       expect(c.criteriaAccepted()).toBe(false);
       expect(c.selection()).toEqual([]);
+    },
+  );
+  it.each(['uat', undefined])(
+    'routes Watch references with environment %s through the proper native or legacy view',
+    async (environment) => {
+      const { fixture, api } = setup();
+      api.list.mockResolvedValue(workPageFixture());
+      await fixture.whenStable();
+      const detail = workDetailFixture();
+      detail.links = [
+        {
+          id: 'watch-link',
+          sourceId: detail.item.id,
+          relation: 'reference',
+          target: {
+            kind: 'watch',
+            id: 'watch-one',
+            ...(environment ? { environment } : {}),
+          },
+          createdBy: 'lead',
+          createdAt: '2026-10-24T00:00:00Z',
+        },
+      ];
+      fixture.componentInstance.detail.set(detail);
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelectorAll('sneat-work-watch'),
+      ).toHaveLength(environment ? 0 : 1);
+      if (environment) {
+        expect(api.watchEvents).not.toHaveBeenCalled();
+        expect(
+          fixture.componentInstance.relatedHref(detail.links[0]),
+        ).toContain('watch/watch-one?environment=uat');
+      } else expect(api.watchEvents).toHaveBeenCalled();
     },
   );
   it('opens native root queries without leaking the storage root marker into their identity', () => {
