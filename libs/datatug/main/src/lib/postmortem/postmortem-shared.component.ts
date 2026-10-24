@@ -69,7 +69,7 @@ export class PostmortemSharedComponent {
   private async load(token: string) {
     try {
       if (
-        !/^[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{40,128}$/.test(
+        !/^[A-Za-z0-9_-]{1,171}\.[A-Za-z0-9_-]{1,171}\.[A-Za-z0-9_-]{43,128}$/.test(
           token,
         )
       )

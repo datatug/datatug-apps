@@ -141,7 +141,7 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await expect(
     report.locator('[id^="evidence-"]').filter({ hasText: 'check-run' }),
   ).toContainText('shipping-request-received');
-  const citation = report.locator('a[href^="#evidence-"]').first();
+  const citation = report.locator('a[href*="#evidence-"]').first();
   await expect(citation).toBeVisible();
   await citation.click();
   const queryProposal = report.locator('[data-proposal-id="query-review"]');
@@ -153,13 +153,9 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await queryProposal
     .getByRole('button', { name: 'Adjust', exact: true })
     .click();
-  const editor = report
-    .locator('details')
-    .filter({ has: report.locator('ion-input[label="Recommendation title"]') })
-    .first();
-  await editor.evaluate(
-    (element) => ((element as HTMLDetailsElement).open = true),
-  );
+  await expect(
+    report.locator('ion-input[label="Recommendation title"] input'),
+  ).toBeVisible();
   await report
     .locator('ion-input[label="Recommendation title"] input')
     .fill('Review receipt evidence before recurrence');

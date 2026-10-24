@@ -54,7 +54,27 @@
           >
         }
         @if (canEdit() && detail.work.item.status === 'approved') {
-          <ion-button [disabled]="busy() || dirty()" (click)="command('close')"
+          @if (detail.work.item.criteria) {
+            <p>{{ detail.work.item.criteria }}</p>
+            <ion-checkbox
+              [disabled]="editorLocked()"
+              [checked]="acknowledgedCriteria() === detail.work.item.criteria"
+              (ionChange)="
+                acknowledgedCriteria.set(
+                  $event.detail.checked ? detail.work.item.criteria : ''
+                )
+              "
+              >I verified the Postmortem closure criteria</ion-checkbox
+            >
+          }
+          <ion-button
+            [disabled]="
+              busy() ||
+              dirty() ||
+              (!!detail.work.item.criteria &&
+                acknowledgedCriteria() !== detail.work.item.criteria)
+            "
+            (click)="closeReport()"
             >Close Postmortem</ion-button
           >
         }
@@ -103,7 +123,9 @@
           />
           @for (id of section.evidenceIds; track id) {
             <p>
-              <a [href]="'#evidence-' + id">{{ citationLabel(id) }}</a>
+              <a [href]="evidenceHref(id)" (click)="openCitation($event, id)">{{
+                citationLabel(id)
+              }}</a>
             </p>
           }
           @if (canEdit() && evidence().length) {
@@ -145,7 +167,9 @@
           <p>{{ section.text }}</p>
           @for (id of section.evidenceIds; track id) {
             <p>
-              <a [href]="'#evidence-' + id">{{ citationLabel(id) }}</a>
+              <a [href]="evidenceHref(id)" (click)="openCitation($event, id)">{{
+                citationLabel(id)
+              }}</a>
             </p>
           }
         }
@@ -174,7 +198,7 @@
       ><ion-label>Evidence</ion-label></ion-item-divider
     ><ion-card-content>
       @for (source of evidence(); track source.id) {
-        <section [id]="'evidence-' + source.id">
+        <section [id]="'evidence-' + source.id" tabindex="-1">
           <h3>{{ source.kind }} · {{ source.availability }}</h3>
           <p>{{ source.summary }}</p>
           <p class="muted">
@@ -315,7 +339,11 @@
         <p>No preventive proposals. Generate a draft or add one for review.</p>
       }
       @if (canEdit()) {
-        <details>
+        <details
+          #proposalEditor
+          aria-label="Recommendation editor"
+          [open]="!!editingProposal()"
+        >
           <summary>
             {{
               editingProposal() ? 'Adjust recommendation' : 'Add recommendation'
@@ -336,6 +364,7 @@
           >
           <ion-input
             label="Recommendation title"
+            #proposalTitleInput
             labelPlacement="stacked"
             [ngModel]="proposalTitle()"
             (ngModelChange)="proposalTitle.set($event)"

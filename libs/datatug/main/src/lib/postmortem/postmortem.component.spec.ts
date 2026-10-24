@@ -213,4 +213,80 @@ describe('Postmortem report journey', () => {
     expect(component.notice()).toContain('cancelled');
     expect(component.candidate()).toBeUndefined();
   });
+  it('opens an evidence snapshot without fragment links escaping the current Work route', async () => {
+    const host = await render(),
+      component = host.componentInstance;
+    const original = fixture();
+    original.report.evidence = [
+      {
+        id: 'retained',
+        kind: 'check-run',
+        sourceId: 'run',
+        sourceVersion: 1,
+        digest: 'digest',
+        capturedAt: '2026-10-24T00:00:00Z',
+        summary: 'Retained Check result',
+        availability: 'available',
+      },
+    ];
+    component.detail.set(original);
+    await host.whenStable();
+    const element = host.nativeElement.querySelector(
+      '#evidence-retained',
+    ) as HTMLElement;
+    element.scrollIntoView = vi.fn();
+    const event = new MouseEvent('click', { cancelable: true });
+    const before = location.pathname + location.search;
+    component.openCitation(event, 'retained');
+    expect(event.defaultPrevented).toBe(true);
+    expect(location.pathname + location.search).toBe(before);
+    expect(element.scrollIntoView).toHaveBeenCalled();
+    expect(component.evidenceHref('retained')).toBe(
+      before + '#evidence-retained',
+    );
+  });
+  it('requires explicit shared Work closure-criteria acknowledgement before closing', async () => {
+    const host = await render(),
+      component = host.componentInstance;
+    const current = fixture();
+    current.work.item = {
+      ...current.work.item,
+      criteria: 'Review evidence and owner sign-off',
+      status: 'approved',
+    };
+    component.detail.set(current);
+    api.action.mockResolvedValue(fixture());
+    await component.closeReport();
+    expect(api.action).not.toHaveBeenCalled();
+    component.acknowledgedCriteria.set(current.work.item.criteria ?? '');
+    await component.closeReport();
+    expect(api.action.mock.calls[0][0]).toMatchObject({
+      action: 'close',
+      criteriaAccepted: true,
+    });
+  });
+  it('opens the actual recommendation editor when Adjust is invoked', async () => {
+    const host = await render();
+    host.componentInstance.editProposal({
+      id: 'proposal',
+      kind: 'query',
+      revision: 1,
+      state: 'proposed',
+      dto: {
+        id: 'q',
+        type: 'SQL',
+        text: 'SELECT 1 LIMIT 1',
+        title: 'Native query',
+      },
+      evidenceIds: [],
+      rationale: '',
+    });
+    await host.whenStable();
+    expect(
+      host.nativeElement.querySelector(
+        'details[aria-label="Recommendation editor"]',
+      ).open,
+    ).toBe(true);
+    expect(host.componentInstance.proposalTitle()).toBe('Native query');
+  });
 });

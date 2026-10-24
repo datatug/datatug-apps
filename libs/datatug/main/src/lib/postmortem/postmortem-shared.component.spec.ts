@@ -73,4 +73,23 @@ describe('isolated public report rendering', () => {
       'unavailable, expired or revoked',
     );
   });
+  it('accepts native share tokens containing maximum-length encoded project scopes', async () => {
+    const scoped = `${btoa('s'.repeat(128)).replaceAll('=', '')}.${btoa('p'.repeat(128)).replaceAll('=', '')}.${'a'.repeat(43)}`;
+    TestBed.overrideProvider(POSTMORTEM_SHARE_TOKEN, { useValue: scoped });
+    const host = TestBed.createComponent(PostmortemSharedComponent);
+    host.detectChanges();
+    const request = TestBed.inject(HttpTestingController).expectOne(
+      'https://api.example/v0/datatug/postmortems/shared',
+    );
+    expect(request.request.headers.get('Authorization')).toBe(
+      `Bearer ${scoped}`,
+    );
+    request.flush({
+      id: 'public',
+      content: { sections: [], safeCitationLabels: [], proposalSummaries: [] },
+    });
+    await Promise.resolve();
+    await host.whenStable();
+    expect(host.componentInstance.error()).toBe('');
+  });
 });

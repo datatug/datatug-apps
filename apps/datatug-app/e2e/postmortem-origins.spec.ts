@@ -127,7 +127,8 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
   const denied = await request.post(`${base}/postmortems/actions`, {
     headers: viewer,
     data: {
-      ...action,
+      ...scope,
+      itemId: work.item.id,
       operationId: crypto.randomUUID(),
       expectedVersion: (await first.json()).work.item.version,
       action: 'approve',

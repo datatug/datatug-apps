@@ -1,6 +1,10 @@
 import {
+  afterNextRender,
+  viewChild,
+  Injector,
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   effect,
   inject,
@@ -93,12 +97,19 @@ export class PostmortemComponent {
   readonly work = input.required<WorkDetail>();
   readonly changed = output<WorkDetail>();
   private readonly api = inject(PostmortemApiService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly proposalEditor =
+    viewChild<ElementRef<HTMLElement>>('proposalEditor');
+  private readonly proposalTitleInput =
+    viewChild<IonInput>('proposalTitleInput');
   private controller = new AbortController();
   readonly detail = signal<PostmortemDetail | undefined>(undefined);
   readonly draft = signal<ReportDraft>(emptyReport());
   readonly dirty = signal(false);
   readonly busy = signal(false);
   readonly generating = signal(false);
+  readonly acknowledgedCriteria = signal('');
   readonly editorLocked = computed(() => this.busy() || !!this.pending());
   readonly loading = signal(true);
   readonly history = signal<ReportRevision[]>([]);
@@ -145,6 +156,7 @@ export class PostmortemComponent {
   constructor() {
     effect((onCleanup) => {
       const item = this.work().item;
+      this.acknowledgedCriteria.set('');
       const controller = new AbortController();
       this.controller.abort();
       this.controller = controller;
@@ -283,6 +295,11 @@ export class PostmortemComponent {
     );
     void this.load();
   }
+  closeReport() {
+    const criteria = this.detail()?.work.item.criteria;
+    if (criteria && this.acknowledgedCriteria() !== criteria) return;
+    return this.command('close', criteria ? { criteriaAccepted: true } : {});
+  }
   save() {
     return this.command('save', { draft: this.draft() });
   }
@@ -409,6 +426,17 @@ export class PostmortemComponent {
       ),
     );
     this.proposalDefinition.set(JSON.stringify(proposal?.dto ?? {}, null, 2));
+    afterNextRender(
+      () => {
+        this.proposalEditor()?.nativeElement.scrollIntoView?.({
+          block: 'nearest',
+        });
+        void this.proposalTitleInput()
+          ?.setFocus()
+          .catch(() => undefined);
+      },
+      { injector: this.injector },
+    );
   }
   saveProposal() {
     if (this.editorLocked()) return;
@@ -543,6 +571,22 @@ export class PostmortemComponent {
         ? [...new Set([...ids, id])]
         : ids.filter((value) => value !== id),
     );
+  }
+  evidenceHref(id: string): string {
+    return `${location.pathname}${location.search}#${encodeURIComponent('evidence-' + id)}`;
+  }
+  openCitation(event: Event, id: string): void {
+    if (
+      event instanceof MouseEvent &&
+      (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+    )
+      return;
+    event.preventDefault();
+    const snapshot = Array.from(
+      this.host.nativeElement.querySelectorAll<HTMLElement>('[id]'),
+    ).find((element) => element.id === 'evidence-' + id);
+    snapshot?.focus({ preventScroll: true });
+    snapshot?.scrollIntoView({ block: 'nearest' });
   }
   citationLabel(id: string) {
     return (
