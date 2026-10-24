@@ -31,20 +31,79 @@ async function signIn(page: Page) {
     page.getByText('Signed in as alice@work.example.test', { exact: true }),
   ).toBeVisible();
 }
-async function addMappedValue(page: Page, label: string, value: string) {
+async function addMappedValue(
+  page: Page,
+  label: string,
+  subjectId: string,
+  value: string,
+  headers: { Authorization: string },
+) {
   const work = activeWork(page);
+  const selectedBag = await work
+    .locator('ion-select[label="Set"]')
+    .evaluate((node) =>
+      String((node as HTMLElement & { value: unknown }).value),
+    );
   await work.getByRole('button', { name: 'Add value', exact: true }).click();
-  await work.locator('ion-select[label="Mapped entity field"]').click();
-  await page.getByRole('radio', { name: label, exact: true }).click();
+  const mapping = work.locator('ion-select[label="Mapped entity field"]');
+  if (
+    (await mapping.evaluate(
+      (node) => (node as HTMLElement & { value: string }).value,
+    )) !== subjectId
+  ) {
+    await mapping.click();
+    await page.getByRole('radio', { name: label, exact: true }).click();
+  }
+  await expect(mapping).toHaveJSProperty('value', subjectId);
   await work
     .getByRole('textbox', { name: 'Context value', exact: true })
     .fill(value);
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/v0/datatug/work/actions' &&
+      response.request().postDataJSON()?.contextCommand?.action === 'putEntry',
+  );
   await work.getByRole('button', { name: 'Save value', exact: true }).click();
+  expect((await saved).status()).toBe(200);
+  const snapshotResponse = await page.request.get(`${base}/work/context`, {
+    headers,
+    params: {
+      ...scope,
+      id: new URL(page.url()).pathname.split('/').pop() ?? '',
+    },
+  });
+  expect(snapshotResponse.ok()).toBe(true);
+  const snapshot = (await snapshotResponse.json()) as NonNullable<
+    WorkDetail['context']
+  >;
+  expect(
+    snapshot.revisions.some(
+      (revision) =>
+        revision.bagId === selectedBag &&
+        revision.value.scalar?.value === value,
+    ),
+  ).toBe(true);
+  await selectBag(page, snapshot, selectedBag);
   await expect(
     work.getByRole('list', { name: 'Context Bag entries', exact: true }),
   ).toContainText(value);
 }
 
+async function selectBag(
+  page: Page,
+  snapshot: NonNullable<WorkDetail['context']>,
+  bagId: string,
+) {
+  const index = snapshot.bags.findIndex((bag) => bag.id === bagId);
+  expect(index).toBeGreaterThanOrEqual(0);
+  await expect(activeWork(page)).toHaveCount(1);
+  const select = activeWork(page).locator('ion-select[label="Set"]');
+  await select.click();
+  const choices = page.getByRole('radio');
+  await expect(choices).toHaveCount(snapshot.bags.length);
+  await choices.nth(index).click();
+  await expect(select).toHaveJSProperty('value', bagId);
+}
 async function apiHeaders(request: APIRequestContext, actor: string) {
   const response = await request.post(
     'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=e2e',
@@ -104,6 +163,30 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
   });
   expect(create.ok(), await create.text()).toBe(true);
   const work = (await create.json()) as WorkDetail;
+  const inheritedContextResponse = await request.get(`${base}/work/context`, {
+    headers,
+    params: { ...scope, id: work.item.id },
+  });
+  expect(inheritedContextResponse.ok()).toBe(true);
+  const inheritedContext =
+    (await inheritedContextResponse.json()) as NonNullable<
+      WorkDetail['context']
+    >;
+  const initialBag = inheritedContext.bags.find((bag) =>
+    inheritedContext.entries.some((entry) => entry.bagId === bag.id),
+  );
+  const inheritedEntry = inheritedContext.entries.find(
+    (entry) => entry.bagId === initialBag?.id,
+  );
+  const inheritedRevision = inheritedContext.revisions.find(
+    (revision) => revision.id === inheritedEntry?.currentRevisionId,
+  );
+  expect(
+    inheritedRevision?.source,
+    'Postmortem must retain an actual source context revision',
+  ).toBeDefined();
+  const inheritedValue = String(inheritedRevision?.value.scalar?.value ?? '');
+  expect(inheritedValue).not.toBe('');
   const source = await request.get(`${base}/work/item`, {
     headers,
     params: { ...scope, id: incident.id },
@@ -206,6 +289,7 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
     .getByRole('link', { name: investigation.title, exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`/work/${investigation.id}$`));
+  await expect(activeWork(page)).toHaveCount(1);
   await expect(
     activeWork(page).getByRole('heading', {
       name: investigation.title,
@@ -217,21 +301,31 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
     .getByRole('link', { name: reportTitle, exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`/work/${work.item.id}$`));
+  await expect(activeWork(page)).toHaveCount(1);
   await expect(
     activeWork(page).getByText('Postmortem report', { exact: true }),
   ).toBeVisible();
-  await expect(
-    relatedWork(page).getByRole('link', {
-      name: investigation.title,
-      exact: true,
-    }),
-  ).toBeVisible();
+  const caseReferences = relatedWork(page).getByRole('link', {
+    name: investigation.title,
+    exact: true,
+  });
+  await expect(caseReferences.first()).toBeVisible();
+  for (const reference of await caseReferences.all()) {
+    await expect(reference).toBeVisible();
+    await expect(reference).toHaveAttribute(
+      'href',
+      `${workBase}/${investigation.id}`,
+    );
+  }
   const bag = () =>
     activeWork(page).getByRole('list', {
       name: 'Context Bag entries',
       exact: true,
     });
-  await expect(bag()).toContainText('11045');
+  if (!initialBag || !inheritedRevision?.source)
+    throw new Error('Missing inherited Context Bag source');
+  await selectBag(page, inheritedContext, initialBag.id);
+  await expect(bag()).toContainText(inheritedValue);
   await expect(bag()).toContainText('Inherited snapshot');
   const catalogResponse = await request.get(`${base}/work/items`, {
     headers,
@@ -250,11 +344,26 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
   const suffix = String(Date.now()).slice(-6),
     localValue = `81${suffix}`,
     parentValue = `82${suffix}`;
-  await addMappedValue(page, subject.label, localValue);
+  await addMappedValue(page, subject.label, subject.id, localValue, headers);
   await page.goto(`${workBase}/${incident.id}`);
+  const parentContextResponse = await request.get(`${base}/work/context`, {
+    headers,
+    params: { ...scope, id: incident.id },
+  });
+  expect(parentContextResponse.ok()).toBe(true);
+  const parentContext = (await parentContextResponse.json()) as NonNullable<
+    WorkDetail['context']
+  >;
+  expect(
+    parentContext.revisions.some(
+      (revision) => revision.value.scalar?.value === localValue,
+    ),
+  ).toBe(false);
+  await selectBag(page, parentContext, inheritedRevision.source.bagId);
   await expect(bag()).not.toContainText(localValue);
-  await addMappedValue(page, subject.label, parentValue);
+  await addMappedValue(page, subject.label, subject.id, parentValue, headers);
   await page.goto(`${workBase}/${work.item.id}`);
+  await selectBag(page, inheritedContext, initialBag.id);
   await expect(bag()).toContainText(localValue);
   await expect(bag()).not.toContainText(parentValue);
   const refresh = page.waitForResponse(
@@ -282,6 +391,7 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
     activeWork(page).getByText('Awaiting parent review', { exact: true }),
   ).toBeVisible();
   await page.goto(`${workBase}/${incident.id}`);
+  await selectBag(page, parentContext, inheritedRevision.source.bagId);
   await expect(bag()).not.toContainText(localValue);
   await activeWork(page)
     .getByRole('button', { name: 'Review proposal', exact: true })
@@ -297,18 +407,22 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
     .click();
   expect((await accepted).status()).toBe(200);
   await expect(page.locator('ion-modal:visible')).toHaveCount(0);
-  await expect(bag()).toContainText(localValue);
   const retainedContext = await request.get(`${base}/work/context`, {
     headers,
     params: { ...scope, id: incident.id },
   });
   expect(retainedContext.ok()).toBe(true);
-  expect(
-    (await retainedContext.json()).revisions.some(
-      (revision: { value: { scalar?: { value: string } } }) =>
-        revision.value.scalar?.value === localValue,
-    ),
-  ).toBe(true);
+  const acceptedSnapshot = (await retainedContext.json()) as NonNullable<
+    WorkDetail['context']
+  >;
+  const acceptedRevision = acceptedSnapshot.revisions.find(
+    (revision) => revision.value.scalar?.value === localValue,
+  );
+  expect(acceptedRevision).toBeDefined();
+  if (!acceptedRevision)
+    throw new Error('Accepted proposal context did not persist');
+  await selectBag(page, acceptedSnapshot, acceptedRevision.bagId);
+  await expect(bag()).toContainText(localValue);
   for (const path of [workBase, '/my/work']) {
     await page.goto(path);
     await activeWork(page)
@@ -322,6 +436,7 @@ test('resolved Northwind Incident origin, related investigation, stale editor an
     await expect(row).toBeVisible();
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/work/${work.item.id}$`));
+    await expect(activeWork(page)).toHaveCount(1);
     await expect(
       activeWork(page).getByText('Postmortem report', { exact: true }),
     ).toBeVisible();
