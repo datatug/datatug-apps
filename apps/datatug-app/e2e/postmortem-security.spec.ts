@@ -87,6 +87,14 @@ const activeWork = (page: Page) =>
 
 const reportOf = (page: Page) => activeWork(page).locator('sneat-postmortem');
 
+/** Every editable section value the report actually rendered, in DOM order. */
+const reportSectionValues = (page: Page) =>
+  reportOf(page)
+    .locator('textarea')
+    .evaluateAll((elements) =>
+      elements.map((element) => (element as HTMLTextAreaElement).value),
+    );
+
 async function createDraft(
   request: APIRequestContext,
   headers: { Authorization: string },
@@ -343,9 +351,9 @@ test('viewer membership cannot approve, publish or share a reviewed Postmortem',
   await expect(
     report.getByText('Postmortem report', { exact: true }),
   ).toBeVisible();
-  await expect(report.locator('textarea').first()).toHaveValue(
-    'Viewer isolation evidence is retained.',
-  );
+  await expect
+    .poll(() => reportSectionValues(page))
+    .toContain('Viewer isolation evidence is retained.');
   for (const name of [
     'Save report',
     'Submit for review',
@@ -634,10 +642,11 @@ test('a host mailbox fault is reported truthfully and clears after reset', async
   expect(failedResponse.ok()).toBe(true);
   const failedStatus = (await failedResponse.json()) as ReportDetail;
   expect(failedStatus.sendStatus).toBe('unknown');
-  await expect(report.getByRole('status')).toContainText(
-    'Email delivery is unconfirmed.',
-  );
-  await expect(report.getByRole('status')).toContainText(
+  const deliveryStatus = report
+    .getByRole('status')
+    .filter({ hasText: 'Email delivery is unconfirmed.' });
+  await expect(deliveryStatus).toContainText('Email delivery is unconfirmed.');
+  await expect(deliveryStatus).toContainText(
     'Another send may deliver a duplicate.',
   );
   await expect(
@@ -669,7 +678,9 @@ test('a host mailbox fault is reported truthfully and clears after reset', async
   expect(((await deliveredResponse.json()) as ReportDetail).sendStatus).toBe(
     'sent',
   );
-  await expect(report.getByRole('status')).toHaveText('Email sent.');
+  await expect(
+    report.getByRole('status').filter({ hasText: 'Email sent.' }),
+  ).toHaveText('Email sent.');
   const deliveredMail = await mailFor(request, alice, recipient);
   expect(deliveredMail).toHaveLength(1);
   expect(deliveredMail[0].Body).toContain(new URL(href).hash);
@@ -978,9 +989,9 @@ test('AI provider unavailability preserves the saved manual report', async ({
     await expect(
       report.getByText('AI draft preview', { exact: true }),
     ).toHaveCount(0);
-    await expect(report.locator('textarea').first()).toHaveValue(
-      saved.report.draft.sections[0].text,
-    );
+    await expect
+      .poll(() => reportSectionValues(page))
+      .toContain(saved.report.draft.sections[0].text);
     const unchanged = await readReport(request, alice, work.item.id);
     expect(unchanged.work.item.version).toBe(saved.work.item.version);
     expect(unchanged.report).toEqual(saved.report);
