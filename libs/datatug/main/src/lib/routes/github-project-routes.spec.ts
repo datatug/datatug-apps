@@ -186,7 +186,7 @@ describe('the routes as registered', () => {
     expect(old?.redirectTo).toBeUndefined();
   });
 
-  it('guards the shared project route and exposes Meanings, Shipping, Boards, Incident, query, Check, Watch, Detective and session children', () => {
+  it('guards the shared project route and exposes Meanings, Shipping, Boards, Watch, Incident, query, Check, Detective and session children', () => {
     const shared = datatugRoutes.find(
       (r) => r.path === 'space/:spaceId/store/:storeId/project/:projectId',
     );
@@ -226,6 +226,12 @@ describe('the routes as registered', () => {
       'detective',
       'query',
     ]);
+    const childPaths = shared?.children?.map((route) => route.path) ?? [];
+    const watchPaths = childPaths.filter(
+      (path) => path === 'watch' || path?.startsWith('watch/'),
+    );
+    expect(watchPaths).toEqual(['watch/new', 'watch/:watchId', 'watch']);
+    expect(new Set(watchPaths).size).toBe(watchPaths.length);
     expect(
       ['', 'overview', 'sources/:sourceId'].every(
         (path) =>

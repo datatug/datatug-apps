@@ -13,11 +13,14 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { WatchPageComponent } from './watch-page.component';
 import { WatchClientService } from './watch-client.service';
+import { WorkApiService } from '../work/work-api.service';
+import { workPageFixture } from '../work/work.spec-helper';
 import { ProjectService } from '../services/project/project.service';
 import { ProjectEnvironmentStateService } from '../services/project/project-environment-state.service';
 import { DetectiveClientService } from '../detective/detective-client.service';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import type { WatchDefinition, WatchIdentity } from './watch.models';
+import type { WorkWatchPage } from '../work/work-watch.models';
 
 const identity: WatchIdentity = {
   id: 'alice',
@@ -51,6 +54,29 @@ const definition: WatchDefinition = {
   updatedAt: '2026-10-24T00:00:00Z',
 };
 
+const watchEvidence = (): WorkWatchPage => ({
+  ...workPageFixture(),
+  watches: [
+    {
+      id: 'w',
+      title: 'Private source health',
+      version: 1,
+      owner: 'alice',
+      visibility: 'personal',
+      checkId: 'check',
+      namespace: 's',
+      project: 'p',
+      environment: 'dev',
+      mode: 'continuous',
+      lifecycle: 'enabled',
+      enabled: true,
+    },
+  ],
+  events: [],
+  linkedItems: [],
+  contexts: [],
+});
+
 describe('Hosted Watch account and environment lifecycle', () => {
   let auth: BehaviorSubject<{ status: string; user?: { uid: string } }>;
   let project: BehaviorSubject<{
@@ -59,11 +85,17 @@ describe('Hosted Watch account and environment lifecycle', () => {
   let query: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let client: ReturnType<typeof makeClient>;
   const read = vi.fn(),
-    summary = vi.fn();
+    summary = vi.fn(),
+    workApi = {
+      watchEvents: vi.fn(),
+      watchAction: vi.fn(),
+      list: vi.fn(),
+    };
   function makeClient() {
     const current = signal<WatchIdentity | undefined>(undefined);
     const connectionOwner = signal<object | undefined>(undefined);
     return {
+      bindPrincipal: vi.fn(),
       identity: current,
       connectionOwner,
       ownsConnection: vi.fn((owner: object) => connectionOwner() === owner),
@@ -143,12 +175,17 @@ describe('Hosted Watch account and environment lifecycle', () => {
       }),
     );
     summary.mockReset();
+    workApi.watchEvents.mockReset();
   });
-  async function mount(path = 'watch/:watchId', waitReady = true) {
+  async function mount(
+    path = 'watch/:watchId',
+    waitReady = true,
+    realWork = false,
+  ) {
     const params = convertToParamMap(
       path === 'watch/:watchId' ? { watchId: 'w' } : {},
     );
-    TestBed.configureTestingModule({
+    const testBed = TestBed.configureTestingModule({
       imports: [WatchPageComponent],
       providers: [
         provideRouter([]),
@@ -162,6 +199,7 @@ describe('Hosted Watch account and environment lifecycle', () => {
           },
         },
         { provide: WatchClientService, useValue: client },
+        { provide: WorkApiService, useValue: workApi },
         { provide: ProjectService, useValue: { watchProjectSummary: summary } },
         { provide: ProjectEnvironmentStateService, useValue: { read } },
         {
@@ -188,12 +226,14 @@ describe('Hosted Watch account and environment lifecycle', () => {
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         { provide: AgentContextService, useValue: {} },
       ],
-    }).overrideComponent(WatchPageComponent, {
-      set: {
-        imports: [DatePipe, RouterLink],
-        schemas: [CUSTOM_ELEMENTS_SCHEMA],
-      },
     });
+    if (!realWork)
+      testBed.overrideComponent(WatchPageComponent, {
+        set: {
+          imports: [DatePipe, RouterLink],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+        },
+      });
     const fixture = TestBed.createComponent(WatchPageComponent);
     fixture.detectChanges();
     if (waitReady)
@@ -452,5 +492,56 @@ describe('Hosted Watch account and environment lifecycle', () => {
       '/space/s/store/firestore/project/p/watch/returned-watch?env=dev',
       { replaceUrl: true },
     );
+  });
+  it('keeps linked Work evidence collapsed and unrequested until explicitly opened', async () => {
+    workApi.watchEvents.mockResolvedValue(watchEvidence());
+    const fixture = await mount('watch/:watchId', true, true);
+    const content = fixture.nativeElement as HTMLElement;
+    // A cloud project never sees the legacy coordinator toggle that cannot affect it.
+    expect(content.querySelector('.coordinator-controls-toggle')).toBeNull();
+    expect(content.querySelector('sneat-work-watch')).toBeNull();
+    expect(content.querySelector('#watch-linked-work')).toBeNull();
+    expect(workApi.watchEvents).not.toHaveBeenCalled();
+    const toggle = content.querySelector<HTMLElement>(
+      '#watch-linked-work-toggle',
+    );
+    expect(toggle?.textContent).toContain('Show linked work and evidence');
+    toggle?.click();
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(workApi.watchEvents).toHaveBeenCalledTimes(1),
+    );
+    expect(workApi.watchEvents.mock.calls[0][0]).toEqual({
+      spaceID: 's',
+      projectID: 'p',
+    });
+    expect(workApi.watchEvents.mock.calls[0][1]).toBe('w');
+    expect(
+      content.querySelector('#watch-linked-work sneat-work-watch'),
+    ).toBeTruthy();
+    expect(content.textContent).toContain('Watch evidence and linked work');
+    expect(toggle?.textContent).toContain('Hide linked work and evidence');
+    // Collapsing discards the secondary panel instead of keeping a hidden live copy.
+    toggle?.click();
+    await fixture.whenStable();
+    expect(content.querySelector('sneat-work-watch')).toBeNull();
+  });
+  it('does not offer linked Work while creating a Watch', async () => {
+    query.next(convertToParamMap({ env: 'dev', checkId: 'check' }));
+    const fixture = await mount('watch/new', true, true);
+    const content = fixture.nativeElement as HTMLElement;
+    expect(content.querySelector('section.work-evidence')).toBeNull();
+    expect(workApi.watchEvents).not.toHaveBeenCalled();
+  });
+  it('keeps the coordinator controls toggle for a non-hosted cloud-shaped project', async () => {
+    project.next({
+      ref: { storeId: 'firestore', spaceID: 'not a valid id', projectId: 'p' },
+    });
+    const fixture = await mount('watch/:watchId', false, true);
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector(
+        '.coordinator-controls-toggle',
+      ),
+    ).toBeTruthy();
   });
 });

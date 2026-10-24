@@ -14,6 +14,18 @@
 ></ion-header>
 <ion-content color="light"
   ><main class="watch-page">
+    @if (hostedProject() && !hosted() && !client.identity()) {
+      <ion-button
+        class="coordinator-controls-toggle"
+        fill="clear"
+        (click)="directConnection.set(!directConnection())"
+        >{{
+          directConnection()
+            ? 'Hide coordinator controls'
+            : 'Coordinator monitoring and notification controls'
+        }}</ion-button
+      >
+    }
     @if (error()) {
       <p role="alert" class="error">{{ error() }}</p>
     }
@@ -70,7 +82,9 @@
           >
         </ion-card-content>
       </ion-card>
-    } @else if (!hosted() && !config()) {
+    } @else if (
+      !hosted() && !config() && (!hostedProject() || directConnection())
+    ) {
       <ion-card
         ><ion-item-divider color="light"
           ><ion-label
@@ -90,7 +104,7 @@
           </p></ion-card-content
         >
       </ion-card>
-    } @else if (!identity()) {
+    } @else if (!identity() && (!hostedProject() || directConnection())) {
       <ion-card
         ><ion-item-divider color="light"
           ><ion-label><h1>Connect to Watch</h1></ion-label></ion-item-divider
@@ -640,6 +654,17 @@
                           >Resume</ion-button
                         >
                       }
+                      @if (watch.lifecycle === 'completed') {
+                        <ion-button
+                          [disabled]="busy()"
+                          (click)="lifecycle('enabled')"
+                          >Monitor next occurrence</ion-button
+                        >
+                        <p>
+                          Restart monitoring with the last known result. The
+                          completed occurrence stays in history.
+                        </p>
+                      }
                       <ion-button
                         fill="clear"
                         color="danger"
@@ -1016,5 +1041,36 @@
         ></ion-card
       >
     }
-  </main></ion-content
->
+    @if (workEvidenceAvailable()) {
+      <section
+        class="work-evidence"
+        aria-labelledby="watch-linked-work-heading"
+      >
+        <h2 id="watch-linked-work-heading">Linked work and evidence</h2>
+        <p>
+          Review evidence and the Incidents, Detective Cases and Tasks linked to
+          this Watch.
+        </p>
+        <ion-button
+          id="watch-linked-work-toggle"
+          expand="block"
+          fill="outline"
+          [attr.aria-expanded]="workEvidenceOpen()"
+          aria-controls="watch-linked-work"
+          (click)="toggleWorkEvidence()"
+          >{{
+            workEvidenceOpen()
+              ? 'Hide linked work and evidence'
+              : 'Show linked work and evidence'
+          }}</ion-button
+        >
+        @if (workEvidenceOpen()) {
+          <div id="watch-linked-work">
+            @if (hostedProject(); as ref) {
+              <sneat-work-watch [project]="ref" [watchId]="watchId()" />
+            }
+          </div>
+        }
+      </section>
+    }</main
+></ion-content>
