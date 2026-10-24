@@ -25,7 +25,8 @@ import {
 /**
  * What a hand-off address points at. `owner`, `repo`, `ref` and `dir` are the decoded segments, in their original
  * case.
- * - `demo`: `/demo`, the address datatug.io's Ask button still links to.
+ * - `demo`: `/demo`, the address datatug.io's Ask button still links to, or `/demo/start`, the demo's short opening
+ *   address (founder 2026-10-24), which behaves exactly the same.
  * - `start-chat`: the confirmation page, `…/<repo>/start-chat`, `…/<repo>/<dir>…/-/start-chat` (either with an optional
  *   `?ref=<ref>`) or the legacy `…/tree/<ref>[/<dir>…]/-/start-chat`. Its question
  *   travels after `#` (founder ruling 2026-10-03; design demo-as-github-project.md, 3.1).
@@ -101,8 +102,13 @@ export function handoffTarget(
   const [first, host, owner, repo, ...rest] = segments.map((s) =>
     s.toLowerCase(),
   );
+  // `/demo` and its short opening address `/demo/start` (founder 2026-10-24) are one hand-off: the same page, the
+  // same question handling. Bare `/demo` on datatug.app is the landing's demo page (an exact Worker route of
+  // datatug/websites redirects it to /en/demo/); `/demo?…` with a query still reaches this app.
   if (first === 'demo')
-    return segments.length === 1 ? { kind: 'demo' } : undefined;
+    return segments.length === 1 || (segments.length === 2 && host === 'start')
+      ? { kind: 'demo' }
+      : undefined;
   if (first !== 'project' || host !== 'github.com' || !owner || !repo)
     return undefined;
   // The ref of the project is the query's `ref` (founder 2026-10-23), read by `handoffTargetOfPath`; a path names a

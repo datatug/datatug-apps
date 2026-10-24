@@ -47,7 +47,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
 
-    <!-- Hand-off from the sites (/demo?q=…, the project page /project/github.com/<owner>/<repo>/start-chat#msg=…, and
+    <!-- Hand-off from the sites (/demo?q=… and /demo/start?q=…, the project page /project/github.com/<owner>/<repo>/start-chat#msg=…, and
          the old /project/github.com/<owner>/<repo>/chat?msg=…): take the visitor's question out of the address bar
          before Google Analytics can read the URL. The same address rules and storage key as in
          src/app/demo-handoff-path.ts and demo-handoff-capture.ts, which parses what is kept here (their specs run
@@ -171,7 +171,7 @@
           }
         } else if (!q) {
           return;
-        } else if ((g ? g[1].indexOf('//') < 0 : p.indexOf('(') < 0) && (s[0] === 'demo' ? n === 1 : s[0] === 'project' && s[1] === 'github.com' && s[2] && s[3] &&
+        } else if ((g ? g[1].indexOf('//') < 0 : p.indexOf('(') < 0) && (s[0] === 'demo' ? n === 1 || n === 2 && s[1] === 'start' : s[0] === 'project' && s[1] === 'github.com' && s[2] && s[3] &&
             pageOf('chat'))) {
           window.__datatugHandoffSearch = q;
           // So that a reload before the app has started does not lose the question.

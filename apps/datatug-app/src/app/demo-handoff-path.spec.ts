@@ -35,6 +35,21 @@ const ADDRESSES = [
   '/demo/other',
   '/demo;x=1/other',
   '/demo//',
+  // founder 2026-10-24: `/demo/start`, the demo's short opening address, is the same hand-off as `/demo`
+  '/demo/start',
+  '/demo/start/',
+  '/Demo/Start',
+  '/DEMO/START/',
+  '/demo/%73tart',
+  '/demo/start;x=1',
+  '/demo;x=1/start',
+  '/demo/starts',
+  '/demo/start/other',
+  '/demo/start//',
+  '/demo//start',
+  '//demo/start',
+  '/(demo/start)',
+  '/demo/start(menu:x)',
   '/',
   '/chat',
   '/store/github.com/project/p/chat',
@@ -162,6 +177,14 @@ describe('demo-handoff-path', () => {
     it('while the same address without the group is one', () => {
       expect(isHandoffPath('/demo')).toBe(true);
       expect(handoffTargetOfPath('/demo')).toEqual({ kind: 'demo' });
+    });
+    it('/demo/start, the short opening address (founder 2026-10-24), is the same hand-off as /demo', () => {
+      for (const path of ['/demo/start', '/demo/start/', '/Demo/START', '/demo;x=1/start;y=2', '//demo/start', '/(demo/start)']) {
+        expect(handoffTargetOfPath(path), path).toEqual({ kind: 'demo' });
+      }
+      for (const path of ['/demo/starts', '/demo/start/x', '/demo/start//', '/start', '/demo/start(menu:x)']) {
+        expect(handoffTargetOfPath(path), path).toBeUndefined();
+      }
     });
     it.each([
       '/(demo//menu:x)',
