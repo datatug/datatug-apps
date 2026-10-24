@@ -8,6 +8,7 @@ const publicHeaders = {
   'Cache-Control': 'no-store, private',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy':
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8090; font-src 'self' data:; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'",
 };
