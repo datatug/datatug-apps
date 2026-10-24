@@ -93,12 +93,45 @@ async function createDraft(
   title: string,
   assigneeId?: string,
 ) {
+  const catalogResponse = await request.get(`${api}/work/items`, {
+    headers,
+    params: scope,
+  });
+  expect(catalogResponse.ok(), await catalogResponse.text()).toBe(true);
+  const catalog = (await catalogResponse.json()) as WorkPage;
+  const environment = catalog.environments[0];
+  if (!environment) throw new Error('Missing native Work environment');
+  const parentResponse = await request.post(`${api}/work/actions`, {
+    headers,
+    data: {
+      ...scope,
+      action: 'create',
+      operationId: crypto.randomUUID(),
+      draft: {
+        type: 'case',
+        title: `${title} investigation`,
+        priority: 'normal',
+      },
+      contextScope: {
+        environmentId: environment.environmentId,
+        identityDomain: environment.identityDomain,
+      },
+    },
+  });
+  expect(parentResponse.ok(), await parentResponse.text()).toBe(true);
+  const parent = (await parentResponse.json()) as WorkDetail;
+  // Deliberately unfinished-parent security fixtures exercise the supported
+  // early-draft path. The existing origin journeys cover completed parents.
   const create = await request.post(`${api}/work/actions`, {
     headers,
     data: {
       ...scope,
       operationId: crypto.randomUUID(),
       action: 'create',
+      parentId: parent.item.id,
+      parentVersion: parent.item.version,
+      inheritance: 'snapshot',
+      earlyDraft: true,
       draft: {
         type: 'postmortem',
         title,
