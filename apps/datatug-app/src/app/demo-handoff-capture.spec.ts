@@ -248,10 +248,12 @@ describe('demo hand-off capture', () => {
   });
 
   describe('which paths are hand-off paths', () => {
-    it('accepts /demo and the project chat of any GitHub project, with or without a trailing slash', () => {
+    it('accepts /demo, /demo/start and the project chat of any GitHub project, with or without a trailing slash', () => {
       for (const path of [
         '/demo',
         '/demo/',
+        '/demo/start',
+        '/demo/start/',
         '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat',
         '/project/github.com/o/r/chat/',
         '/project/github.com/o/r/tree/abc123/-/chat',
@@ -265,6 +267,8 @@ describe('demo hand-off capture', () => {
         '/demo;x=1',
         '/demo;x=1/',
         '/demo;a=1;b=2',
+        '/demo/start;x=1',
+        '/demo;x=1/start',
         '/project/github.com/o/r/chat;x=1',
         '/project/github.com;x=1/o;y=2/r/chat',
         '/project/github.com/o/r/tree;a=1/abc123/-;b=2/chat',
@@ -292,6 +296,10 @@ describe('demo hand-off capture', () => {
         '/demo/other',
         '/demo//',
         '/demo;x=1/other',
+        '/demo/starts',
+        '/demo/start/other',
+        '/demo/start//',
+        '/demo/start(menu:x)',
         '/;x=1',
         '/chat',
         '/hello-world',
@@ -450,6 +458,8 @@ describe('demo hand-off capture', () => {
       '/demo;x=1',
       '/Demo',
       '/DEMO/',
+      '/demo/start',
+      '/Demo/Start/',
       '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat;x=1',
       '/PROJECT/github.com/o/r/Chat',
     ])('strips the query for %s as well (the router matches it)', (path) => {
@@ -466,6 +476,7 @@ describe('demo hand-off capture', () => {
         ['/', '?q=x'],
         ['/demo/other', '?q=x'],
         ['/demo;x=1/other', '?q=x'],
+        ['/demo/start/other', '?q=x'],
         ['/demo(menu:x)', '?q=x'],
         ['/store/x/project/y/chat', '?scenario=a'],
         ['/no-such-route', '?q=x'],
@@ -1086,6 +1097,19 @@ describe('demo hand-off capture', () => {
         '/project/github.com/o/r/blob/x/-/chat',
         '/project/github.com/o/r/dir/chat',
         '/project/github.com/o/r/dir/-/start-chat',
+        // founder 2026-10-24: the short opening address `/demo/start` is the same hand-off as `/demo`
+        '/demo/start',
+        '/demo/start/',
+        '/Demo/START',
+        '/demo/%73tart',
+        '/demo;x=1/start;y=2',
+        '//demo/start',
+        '/(demo/start)',
+        '/demo/starts',
+        '/demo/start/other',
+        '/demo/start//',
+        '/demo//start',
+        '/demo/start(menu:x)',
       ];
       // Every other address under /project/github.com loses `msg` and `q` only (review S2): nothing is stashed
       // or kept for it, and the rest of its query stays. ("Under" as the router's parser reads the path.)
