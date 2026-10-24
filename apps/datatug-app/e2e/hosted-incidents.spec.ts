@@ -487,17 +487,14 @@ test('signed-in Incident first: canonical Work create/comment/delegate with reta
   await workPage()
     .getByRole('button', { name: 'Add comment', exact: true })
     .click();
-  await expect(
-    workPage().getByText('Lead owns investigation and follow-up.', {
-      exact: true,
-    }),
-  ).toBeVisible();
+  // Assert the persisted comment paragraph, not the composer: the comment
+  // textarea can still hold the same text and makes a bare getByText ambiguous.
+  const persistedComment = workPage().locator('p.comment', {
+    hasText: 'Lead owns investigation and follow-up.',
+  });
+  await expect(persistedComment).toBeVisible();
   await page.reload();
-  await expect(
-    workPage().getByText('Lead owns investigation and follow-up.', {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await expect(persistedComment).toBeVisible();
   await workPage()
     .getByText('Open Incident evidence and resolution', { exact: true })
     .click();
