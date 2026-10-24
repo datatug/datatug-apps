@@ -110,6 +110,20 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   await expect(
     report.getByText('Postmortem report', { exact: true }),
   ).toBeVisible();
+  await expect(
+    report.getByText(
+      'No retained evidence yet. Missing facts must remain unknown.',
+    ),
+  ).toBeVisible();
+  await page.screenshot({
+    path: 'coverage/apps/datatug-postmortem/report-empty-desktop-light.png',
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await testInfo.attach('expected-observed-empty-report', {
+    body: 'Expected: new Postmortem shows an empty editable draft, unknown classifications and no invented evidence. Observed: empty retained-evidence state asserted and report-empty-desktop-light.png captured before generation.',
+    contentType: 'text/plain',
+  });
   await report
     .locator('ion-textarea')
     .filter({ has: page.locator('textarea') })
@@ -307,27 +321,87 @@ test('Northwind persisted Case → Postmortem → reviewed immutable publication
   ).toBeVisible();
   await recipient.goto(url);
   await expect(recipient.locator('main')).toHaveText(publicBefore);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect
-    .poll(() =>
-      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-    )
-    .toBe(true);
-  await page.screenshot({
-    path: 'coverage/apps/datatug-postmortem/review-mobile.png',
-    fullPage: true,
-    mask: [shared],
-  });
-  await testInfo.attach('screenshot-expectation', {
-    body: 'Expected: shared Work controls and report review remain readable at 390px, with no horizontal document overflow. Observed: captured review-mobile.png after overflow assertion.',
-    contentType: 'text/plain',
-  });
+  for (const viewport of [
+    { name: 'desktop', width: 1280, height: 900 },
+    { name: 'mobile', width: 375, height: 844 },
+  ]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await page.emulateMedia({ colorScheme: theme });
+      await expect
+        .poll(() =>
+          page
+            .locator('html')
+            .evaluate((element) =>
+              element.classList.contains('ion-palette-dark'),
+            ),
+        )
+        .toBe(theme === 'dark');
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        )
+        .toBe(true);
+      const reportName = `report-${viewport.name}-${theme}`;
+      await page.screenshot({
+        path: `coverage/apps/datatug-postmortem/${reportName}.png`,
+        fullPage: true,
+        animations: 'disabled',
+        mask: [page.locator('a[target="_blank"]')],
+      });
+      await recipient.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await recipient.emulateMedia({ colorScheme: theme });
+      await expect
+        .poll(() =>
+          recipient
+            .locator('html')
+            .evaluate((element) =>
+              element.classList.contains('ion-palette-dark'),
+            ),
+        )
+        .toBe(theme === 'dark');
+      await expect
+        .poll(() =>
+          recipient.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        )
+        .toBe(true);
+      const publicName = `public-${viewport.name}-${theme}`;
+      await recipient.screenshot({
+        path: `coverage/apps/datatug-postmortem/${publicName}.png`,
+        fullPage: true,
+        animations: 'disabled',
+      });
+      await testInfo.attach(`expected-observed-${viewport.name}-${theme}`, {
+        body: `Expected: report controls, semantic recommendation decisions and safe public text remain readable at ${viewport.width}px in ${theme}; no horizontal overflow or public Context Bag/source controls. Observed: rendered ${theme} palette and overflow assertions passed; captured ${reportName}.png and ${publicName}.png with minted report links masked.`,
+        contentType: 'text/plain',
+      });
+    }
+  }
   await report
     .getByRole('button', { name: 'Revoke link', exact: true })
     .last()
     .click();
   await recipient.goto(url);
   await expect(recipient.getByRole('alert')).toContainText('unavailable');
+  await recipient.screenshot({
+    path: 'coverage/apps/datatug-postmortem/public-revoked-mobile-dark.png',
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await testInfo.attach('expected-observed-revoked', {
+    body: 'Expected: revoked link shows generic unavailable state without report content. Observed: unavailable assertion passed; public-revoked-mobile-dark.png captured at 375px dark.',
+    contentType: 'text/plain',
+  });
   await external.close();
   await page.goto(path);
   await expect(

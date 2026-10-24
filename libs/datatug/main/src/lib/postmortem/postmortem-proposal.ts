@@ -19,8 +19,9 @@ export function patchProposalDefinition(
   const result = structuredClone(dto);
   result['title'] = fields.title;
   result['id'] = fields.id || String(result['id'] ?? crypto.randomUUID());
-  if (fields.kind !== 'watch') result['description'] = fields.description;
+  if (fields.kind === 'check') result['description'] = fields.description;
   if (fields.kind === 'query') {
+    result['purpose'] = fields.description;
     result['connectionId'] = fields.connection;
     result['folderPath'] = result['folderPath'] ?? '/';
     result['type'] = fields.queryType;

@@ -167,6 +167,7 @@ describe('Postmortem report journey', () => {
       'SELECT order_id FROM receipts LIMIT 5',
     );
     expect(body.proposal.dto).not.toHaveProperty('request');
+    expect(body.proposal.dto).not.toHaveProperty('description');
     expect(body.proposal.dto.recordsets).toEqual([
       { columns: [{ name: 'order_id', type: 'integer' }] },
     ]);

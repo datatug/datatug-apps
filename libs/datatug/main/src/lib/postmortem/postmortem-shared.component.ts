@@ -53,7 +53,7 @@ import type { PublicReport } from './postmortem.models';
     }
     .classification {
       font-size: 0.85rem;
-      color: #666;
+      color: var(--ion-color-medium, #666);
     }
   `,
 })

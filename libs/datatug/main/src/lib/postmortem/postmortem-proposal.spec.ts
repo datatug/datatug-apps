@@ -57,6 +57,7 @@ describe('native recommendation adjustments', () => {
       kind: 'query',
       id: native.id,
       queryText: 'SELECT order_id FROM shipping LIMIT 10',
+      description: native.purpose,
     });
     expect(updated).toMatchObject({
       type: 'SQL',
@@ -66,6 +67,7 @@ describe('native recommendation adjustments', () => {
       purpose: native.purpose,
     });
     expect(updated).not.toHaveProperty('request');
+    expect(updated).not.toHaveProperty('description');
     expect(updated).not.toHaveProperty('createdAt');
     expect(native.text).toContain('@order_id');
   });

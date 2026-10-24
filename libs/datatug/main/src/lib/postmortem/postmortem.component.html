@@ -223,7 +223,16 @@
         <section [attr.data-proposal-id]="proposal.id">
           <h3>
             {{ proposal.dto['title'] || proposal.kind }}
-            <ion-badge>{{ proposal.state }}</ion-badge>
+            <ion-badge
+              [color]="
+                proposal.state === 'approved'
+                  ? 'success'
+                  : proposal.state === 'rejected'
+                    ? 'danger'
+                    : 'medium'
+              "
+              >{{ proposal.state }}</ion-badge
+            >
           </h3>
           <p>{{ proposal.rationale }}</p>
           @if (proposal.decisions?.length) {
@@ -267,18 +276,25 @@
             <div class="actions">
               <ion-button
                 [disabled]="busy() || dirty()"
+                fill="clear"
+                color="medium"
                 (click)="editProposal(proposal)"
                 >Adjust</ion-button
               ><ion-button
                 [disabled]="busy() || dirty()"
+                color="success"
                 (click)="decision(proposal, 'approved')"
                 >Approve proposal</ion-button
               ><ion-button
                 [disabled]="busy() || dirty()"
+                fill="outline"
+                color="danger"
                 (click)="decision(proposal, 'rejected')"
                 >Reject</ion-button
               ><ion-button
                 [disabled]="busy() || dirty()"
+                fill="clear"
+                color="medium"
                 (click)="decision(proposal, 'ignored')"
                 >Ignore</ion-button
               >

@@ -406,7 +406,12 @@ export class PostmortemComponent {
     this.editingProposal.set(proposal);
     this.proposalKind.set(proposal?.kind ?? 'check');
     this.proposalTitle.set(String(proposal?.dto['title'] ?? ''));
-    this.proposalDescription.set(String(proposal?.dto['description'] ?? ''));
+    this.proposalDescription.set(
+      String(
+        proposal?.dto[proposal.kind === 'query' ? 'purpose' : 'description'] ??
+          '',
+      ),
+    );
     const dto = proposal?.dto ?? {};
     const schedule = dto['schedule'] as Record<string, unknown> | undefined;
     const steps = dto['steps'] as { queryId?: string }[] | undefined;
