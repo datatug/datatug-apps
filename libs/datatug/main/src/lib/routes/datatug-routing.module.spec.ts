@@ -163,11 +163,13 @@ describe('datatugRoutes', () => {
     expect(matches([...base, 'env', 'local'])).toBe(false);
   });
   it('places metadata recovery routes before content-guarded project routes', () => {
-    expect(datatugRoutes.slice(0, 2).map((route) => route.path)).toEqual([
+    expect(datatugRoutes.slice(0, 3).map((route) => route.path)).toEqual([
+      // The public shared Postmortem page leaves the SPA so the server renders it.
+      'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
     ]);
-    for (const route of datatugRoutes.slice(0, 2)) {
+    for (const route of datatugRoutes.slice(1, 3)) {
       expect(route.canActivate).toBeUndefined();
       expect(route.canMatch).toBeUndefined();
     }

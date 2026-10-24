@@ -56,7 +56,9 @@ const segments = (path: string): UrlSegment[] =>
       return new UrlSegment(
         decodeURIComponent(name),
         Object.fromEntries(
-          params.map((kv) => kv.split('=').map(decodeURIComponent) as [string, string]),
+          params.map(
+            (kv) => kv.split('=').map(decodeURIComponent) as [string, string],
+          ),
         ),
       );
     });
@@ -260,6 +262,7 @@ describe('the routes as registered', () => {
         .filter((r) => !githubProjectRoutes.includes(r))
         .map((r) => r.path),
     ).toEqual([
+      'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
       'my/work',
@@ -363,11 +366,14 @@ describe('navigating to a short address', () => {
     ['/project/github.com/o/r;ref=feature%2Fx/d', 'r@o@d@feature/x'],
     ['/project/github.com/o/r;ref=feature%2Fx/d/-/queries', 'r@o@d@feature/x'],
     ['/project/github.com/o/r;ref=v1/d', 'r@o@d@v1'],
-  ])('%s opens at its own address, with no redirect (founder 2026-10-23)', async (url, projectId) => {
-    const result = await visit(url);
-    expect(result.url).toBe(url);
-    expect(result.projectId).toBe(projectId);
-  });
+  ])(
+    '%s opens at its own address, with no redirect (founder 2026-10-23)',
+    async (url, projectId) => {
+      const result = await visit(url);
+      expect(result.url).toBe(url);
+      expect(result.projectId).toBe(projectId);
+    },
+  );
 
   it.each([
     [
@@ -410,10 +416,7 @@ describe('navigating to a short address', () => {
       '/project/github.com/datatug/chinook-demo/queries',
       'chinook-demo@datatug@',
     ],
-    [
-      '/project/github.com/o/r/demo-project-1/-/chat',
-      'r@o@demo-project-1',
-    ],
+    ['/project/github.com/o/r/demo-project-1/-/chat', 'r@o@demo-project-1'],
     ['/project/github.com/o/r/datatug', 'r@o'],
     ['/project/github.com/o/r;ref=v1.0.0/queries', 'r@o@@v1.0.0'],
   ])(
@@ -480,10 +483,7 @@ describe('navigating to a short address', () => {
         '/project/github.com/o/r.git/queries?order-tags-by=count',
         '/project/github.com/o/r/queries?order-tags-by=count',
       ],
-      [
-        '/project/github.com/o/r/chat?x=1',
-        '/project/github.com/o/r/chat?x=1',
-      ],
+      ['/project/github.com/o/r/chat?x=1', '/project/github.com/o/r/chat?x=1'],
       ['/project/github.com/o/r', '/project/github.com/o/r'],
       [
         '/project/github.com/o/r/blob/v1/dir/datatug-project.json',
@@ -771,9 +771,7 @@ describe('navigating to a short address', () => {
       const result = await visit(
         '//project/github.com/acme/demo;ref=main/dir/-/queries?msg=Q',
       );
-      expect(result.url).toBe(
-        '/project/github.com/acme/demo/dir/-/queries',
-      );
+      expect(result.url).toBe('/project/github.com/acme/demo/dir/-/queries');
       // once, for the address that is left: the default branch, and the project file
       expect(branch).toHaveBeenCalledTimes(1);
       expect(summary).toHaveBeenCalledTimes(1);
@@ -839,8 +837,14 @@ describe('navigating to a short address', () => {
         providers: [
           { provide: PRODUCT_PROFILE, useValue: PRODUCT_PROFILES.datatug },
           { provide: GithubDefaultBranchLookup, useValue: { lookup: branch } },
-          { provide: GithubAddressNotices, useValue: { defaultBranchUnknown: vi.fn() } },
-          { provide: DatatugStoreGithubService, useValue: { getProjectSummary: summary } },
+          {
+            provide: GithubAddressNotices,
+            useValue: { defaultBranchUnknown: vi.fn() },
+          },
+          {
+            provide: DatatugStoreGithubService,
+            useValue: { getProjectSummary: summary },
+          },
           provideLocationMocks(),
           provideRouter([
             ...githubProjectRoutes.map((r, i) =>
@@ -852,7 +856,11 @@ describe('navigating to a short address', () => {
                       [
                         { path: 'chat', component: PageStub },
                         // the time the real page takes to load and to be allowed: until the test opens the gate
-                        { path: 'queries', component: PageStub, canActivate: [slowPage] },
+                        {
+                          path: 'queries',
+                          component: PageStub,
+                          canActivate: [slowPage],
+                        },
                       ] as Routes,
                   },
             ),
@@ -864,19 +872,27 @@ describe('navigating to a short address', () => {
       location.setInitialPath(typed);
       const router = TestBed.inject(Router);
       router.initialNavigation();
-      await firstValueFrom(router.events.pipe(filter((e) => e instanceof NavigationEnd)));
+      await firstValueFrom(
+        router.events.pipe(filter((e) => e instanceof NavigationEnd)),
+      );
       return { location, router };
     }
 
     const ended = (router: Router) =>
       firstValueFrom(
-        router.events.pipe(filter((e) => e instanceof NavigationEnd || e instanceof NavigationError)),
+        router.events.pipe(
+          filter(
+            (e) => e instanceof NavigationEnd || e instanceof NavigationError,
+          ),
+        ),
       );
 
     beforeEach(() => TestBed.resetTestingModule());
 
     it('Back or Forward to a short address with a question', async () => {
-      const { location, router } = await openAt('/project/github.com/acme/demo/chat');
+      const { location, router } = await openAt(
+        '/project/github.com/acme/demo/chat',
+      );
       // what the e2e spec does: the browser goes to an entry with a question, and tells the router so
       location.go('/project/github.com/acme/demo/queries?msg=Q&x=1');
       const done = ended(router);
@@ -898,23 +914,33 @@ describe('navigating to a short address', () => {
       const opened = openAt(typed);
       await gate.asked;
       const location = TestBed.inject(Location) as unknown as SpyLocation;
-      expect(location.path()).toBe('/project/github.com/acme/demo/queries?x=1#f');
+      expect(location.path()).toBe(
+        '/project/github.com/acme/demo/queries?x=1#f',
+      );
       gate.open(true);
       const { router } = await opened;
       expect(router.url).toBe('/project/github.com/acme/demo/queries?x=1#f');
-      expect(location.path()).toBe('/project/github.com/acme/demo/queries?x=1#f');
+      expect(location.path()).toBe(
+        '/project/github.com/acme/demo/queries?x=1#f',
+      );
     });
 
     it('an in-app navigation leaves the entry of the page it starts from alone', async () => {
-      const { location, router } = await openAt('/project/github.com/acme/demo/chat');
+      const { location, router } = await openAt(
+        '/project/github.com/acme/demo/chat',
+      );
       const changes = location.urlChanges.length;
       const done = ended(router);
-      void router.navigateByUrl('/project/github.com/acme/demo/queries?msg=Q&x=1');
+      void router.navigateByUrl(
+        '/project/github.com/acme/demo/queries?msg=Q&x=1',
+      );
       await gate.asked;
       expect(location.path()).toBe('/project/github.com/acme/demo/chat');
       gate.open(true);
       await done;
-      expect(location.urlChanges.slice(changes)).toEqual(['/project/github.com/acme/demo/queries?x=1']);
+      expect(location.urlChanges.slice(changes)).toEqual([
+        '/project/github.com/acme/demo/queries?x=1',
+      ]);
       location.back();
       expect(location.path()).toBe('/project/github.com/acme/demo/chat');
     });
@@ -1171,9 +1197,9 @@ describe('navigating to a short address', () => {
       expect(result).toBeInstanceOf(RedirectCommand);
       const command = result as RedirectCommand;
       expect(command.navigationBehaviorOptions?.replaceUrl).toBe(true);
-      expect(TestBed.inject(Router).serializeUrl(command.redirectTo as never)).toBe(
-        '/project/github.com/o/r',
-      );
+      expect(
+        TestBed.inject(Router).serializeUrl(command.redirectTo as never),
+      ).toBe('/project/github.com/o/r');
     });
 
     it('the guard itself says no', async () => {

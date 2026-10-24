@@ -41,6 +41,7 @@ describe('WorkPageComponent', () => {
       list: vi.fn(),
       read: vi.fn(),
       context: vi.fn(),
+      watchEvents: vi.fn().mockRejectedValue({ status: 403 }),
       action: vi.fn(),
     };
     TestBed.configureTestingModule({
@@ -214,6 +215,112 @@ describe('WorkPageComponent', () => {
       expect(c.selection()).toEqual([]);
     },
   );
+  it.each([
+    {
+      environment: 'uat',
+      evidenceWatch: undefined,
+      evidenceEnvironment: undefined,
+      visible: false,
+    },
+    {
+      environment: 'uat',
+      evidenceWatch: 'watch-one',
+      evidenceEnvironment: 'uat',
+      visible: true,
+    },
+    {
+      environment: 'uat',
+      evidenceWatch: 'watch-other',
+      evidenceEnvironment: 'uat',
+      visible: false,
+    },
+    {
+      environment: 'uat',
+      evidenceWatch: 'watch-one',
+      evidenceEnvironment: 'prod',
+      visible: false,
+    },
+    {
+      environment: undefined,
+      evidenceWatch: undefined,
+      evidenceEnvironment: undefined,
+      visible: true,
+    },
+  ])(
+    'renders Watch event view only for legacy references or matching imported evidence: %j',
+    async ({ environment, evidenceWatch, evidenceEnvironment, visible }) => {
+      const { fixture, api } = setup();
+      api.list.mockResolvedValue(workPageFixture());
+      await fixture.whenStable();
+      const detail = workDetailFixture();
+      detail.links = [
+        {
+          id: 'watch-link',
+          sourceId: detail.item.id,
+          relation: 'reference',
+          target: {
+            kind: 'watch',
+            id: 'watch-one',
+            ...(environment ? { environment } : {}),
+          },
+          createdBy: 'lead',
+          createdAt: '2026-10-24T00:00:00Z',
+        },
+      ];
+      if (evidenceWatch && evidenceEnvironment) {
+        detail.watchEvidence = [
+          {
+            id: 'imported-event',
+            itemId: detail.item.id,
+            watchId: evidenceWatch,
+            importedAt: '2026-10-24T00:00:00Z',
+            importedBy: 'lead',
+            contextEntryIds: [],
+            event: {
+              id: 'event',
+              namespace: 'space',
+              project: 'project',
+              environment: evidenceEnvironment,
+              watchId: evidenceWatch,
+              runId: 'run',
+              title: 'Imported receipt event',
+              kind: 'trigger',
+              outcome: 'fail',
+              previous: 'pass',
+              occurredAt: '2026-10-24T00:00:00Z',
+              checkId: 'check',
+            },
+          },
+        ];
+      }
+      fixture.componentInstance.detail.set(detail);
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelectorAll('sneat-work-watch'),
+      ).toHaveLength(visible ? 1 : 0);
+      if (!visible) {
+        expect(api.watchEvents).not.toHaveBeenCalled();
+        expect(
+          fixture.componentInstance.relatedHref(detail.links[0]),
+        ).toContain('watch/watch-one?environment=uat');
+      } else expect(api.watchEvents).toHaveBeenCalled();
+    },
+  );
+  it('opens native root queries without leaking the storage root marker into their identity', () => {
+    const { fixture } = setup();
+    const href = fixture.componentInstance.relatedHref({
+      id: 'link',
+      sourceId: 'task1',
+      relation: 'reference',
+      target: { kind: 'query', id: 'root-query', folder: '~' },
+      createdBy: 'lead',
+      createdAt: '2026-10-24T00:00:00Z',
+    });
+    expect(href).not.toContain('~');
+    expect(new URL(href, 'https://datatug.app').searchParams.get('id')).toBe(
+      'root-query',
+    );
+  });
   it('opens folder-qualified queries with their real query ID and environment', () => {
     const { fixture } = setup();
     const href = fixture.componentInstance.relatedHref({
