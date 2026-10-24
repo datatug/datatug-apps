@@ -98,6 +98,8 @@ export class PostmortemComponent {
   readonly draft = signal<ReportDraft>(emptyReport());
   readonly dirty = signal(false);
   readonly busy = signal(false);
+  readonly generating = signal(false);
+  readonly editorLocked = computed(() => this.busy() || !!this.pending());
   readonly loading = signal(true);
   readonly history = signal<ReportRevision[]>([]);
   readonly error = signal('');
@@ -201,6 +203,7 @@ export class PostmortemComponent {
     field: 'text' | 'classification',
     value: string,
   ) {
+    if (this.editorLocked()) return;
     this.draft.update((d) => ({
       ...d,
       sections: d.sections.map((s, i) =>
@@ -210,6 +213,7 @@ export class PostmortemComponent {
     this.dirty.set(true);
   }
   toggleCitation(index: number, id: string, checked: boolean) {
+    if (this.editorLocked()) return;
     this.draft.update((d) => ({
       ...d,
       sections: d.sections.map((s, i) =>
@@ -284,7 +288,10 @@ export class PostmortemComponent {
   }
   async generate() {
     if (this.busy() || this.dirty() || this.pending()) return;
+    const controller = this.controller,
+      signal = controller.signal;
     this.busy.set(true);
+    this.generating.set(true);
     this.error.set('');
     try {
       const item = this.detail()?.work.item ?? this.work().item;
@@ -297,20 +304,25 @@ export class PostmortemComponent {
         action: 'generate',
       };
       this.generationRequest.set(request);
-      const response = await this.api.generate(request, this.controller.signal);
+      const response = await this.api.generate(request, signal);
+      signal.throwIfAborted();
       this.generationRequest.set(undefined);
       this.candidate.set(response.candidate);
-    } catch (e) {
-      if (!this.controller.signal.aborted)
-        this.error.set(e instanceof Error ? e.message : workError(e));
+    } catch (error) {
+      if (!signal.aborted) this.error.set(workError(error));
     } finally {
-      this.busy.set(false);
+      if (this.controller === controller) {
+        this.busy.set(false);
+        this.generating.set(false);
+      }
     }
   }
   cancelGeneration() {
+    if (!this.generating()) return;
     this.controller.abort();
     this.controller = new AbortController();
     this.busy.set(false);
+    this.generating.set(false);
     this.notice.set('Generation cancelled. Saved content is unchanged.');
   }
   applyGeneration() {
@@ -331,6 +343,7 @@ export class PostmortemComponent {
     this.publicationAcknowledged.set(false);
   }
   updatePublicSection(index: number, text: string) {
+    if (this.editorLocked()) return;
     this.publicSections.update((sections) =>
       sections.map((section, i) =>
         i === index ? { ...section, text } : section,
@@ -339,6 +352,7 @@ export class PostmortemComponent {
     this.publicationAcknowledged.set(false);
   }
   omitPublicSection(index: number) {
+    if (this.editorLocked()) return;
     this.publicSections.update((sections) =>
       sections.filter((_, i) => i !== index),
     );
@@ -371,19 +385,19 @@ export class PostmortemComponent {
     });
   }
   editProposal(proposal?: ReportProposal) {
+    if (this.editorLocked()) return;
     this.editingProposal.set(proposal);
     this.proposalKind.set(proposal?.kind ?? 'check');
     this.proposalTitle.set(String(proposal?.dto['title'] ?? ''));
     this.proposalDescription.set(String(proposal?.dto['description'] ?? ''));
     const dto = proposal?.dto ?? {};
-    const request = dto['request'] as Record<string, unknown> | undefined;
     const schedule = dto['schedule'] as Record<string, unknown> | undefined;
     const steps = dto['steps'] as { queryId?: string }[] | undefined;
     this.proposalNativeId.set(String(dto['id'] ?? ''));
     this.proposalEnvironment.set(String(dto['environment'] ?? ''));
     this.proposalConnection.set(String(dto['connectionId'] ?? ''));
-    this.proposalQueryText.set(String(request?.['text'] ?? ''));
-    this.proposalQueryType.set(String(request?.['queryType'] ?? 'SQL'));
+    this.proposalQueryText.set(String(dto['text'] ?? ''));
+    this.proposalQueryType.set(String(dto['type'] ?? 'SQL'));
     this.proposalQueryId.set(steps?.[0]?.queryId ?? '');
     this.proposalCheckId.set(String(dto['checkId'] ?? ''));
     this.proposalInterval.set(Number(schedule?.['intervalSeconds'] ?? 300));
@@ -397,6 +411,7 @@ export class PostmortemComponent {
     this.proposalDefinition.set(JSON.stringify(proposal?.dto ?? {}, null, 2));
   }
   saveProposal() {
+    if (this.editorLocked()) return;
     try {
       const dto = JSON.parse(this.proposalDefinition()) as Record<
         string,
@@ -514,6 +529,7 @@ export class PostmortemComponent {
     );
   }
   toggleProposalEvidence(id: string, checked: boolean) {
+    if (this.editorLocked()) return;
     this.proposalEvidence.update((ids) =>
       checked
         ? [...new Set([...ids, id])]
@@ -521,6 +537,7 @@ export class PostmortemComponent {
     );
   }
   toggleDependency(id: string, checked: boolean) {
+    if (this.editorLocked()) return;
     this.proposalDependencyIds.update((ids) =>
       checked
         ? [...new Set([...ids, id])]

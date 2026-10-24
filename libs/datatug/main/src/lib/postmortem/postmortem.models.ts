@@ -40,6 +40,7 @@ export interface ReportProposal {
   evidenceIds: string[];
   rationale: string;
   validationErrors?: string[];
+  validationIssues?: string[];
   target?: WorkTarget;
   saveState?: string;
   targetVersion?: string;

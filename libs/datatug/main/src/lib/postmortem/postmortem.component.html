@@ -42,9 +42,9 @@
             (click)="generate()"
             >Generate AI draft</ion-button
           >
-          @if (busy()) {
+          @if (generating()) {
             <ion-button fill="clear" (click)="cancelGeneration()"
-              >Cancel request</ion-button
+              >Cancel generation</ion-button
             >
           }
           <ion-button
@@ -79,22 +79,27 @@
           <summary>{{ label(section) | titlecase }}</summary>
           <ion-select
             [label]="label(section) + ' classification'"
-            [disabled]="!canEdit() || busy()"
+            [disabled]="!canEdit() || editorLocked()"
             [ngModel]="section.classification"
             (ngModelChange)="updateSection(i, 'classification', $event)"
           >
-            <ion-select-option value="fact">Verified fact</ion-select-option
-            ><ion-select-option value="hypothesis">Hypothesis</ion-select-option
-            ><ion-select-option value="unknown">Unknown</ion-select-option>
+            <ion-select-option value="fact" [disabled]="editorLocked()"
+              >Verified fact</ion-select-option
+            ><ion-select-option value="hypothesis" [disabled]="editorLocked()"
+              >Hypothesis</ion-select-option
+            ><ion-select-option value="unknown" [disabled]="editorLocked()"
+              >Unknown</ion-select-option
+            >
           </ion-select>
           <ion-textarea
             [label]="label(section) | titlecase"
             labelPlacement="stacked"
             [autoGrow]="true"
-            [readonly]="!canEdit()"
+            [readonly]="!canEdit() || editorLocked()"
             maxlength="49152"
             [ngModel]="section.text"
             (ngModelChange)="updateSection(i, 'text', $event)"
+            [disabled]="editorLocked()"
           />
           @for (id of section.evidenceIds; track id) {
             <p>
@@ -111,6 +116,7 @@
                     (ionChange)="
                       toggleCitation(i, source.id, $event.detail.checked)
                     "
+                    [disabled]="editorLocked()"
                     >{{ source.summary }}</ion-checkbox
                   ></ion-item
                 >
@@ -222,7 +228,9 @@
             }
           </p>
           @for (
-            validation of proposal.validationErrors || [];
+            validation of proposal.validationIssues ||
+              proposal.validationErrors ||
+              [];
             track validation
           ) {
             <p role="alert">{{ validation }}</p>
@@ -263,16 +271,19 @@
                       label="Existing artifact ID"
                       [ngModel]="reuseId()"
                       (ngModelChange)="reuseId.set($event)"
+                      [disabled]="editorLocked()"
                     /><ion-input
                       label="Existing artifact version"
                       [ngModel]="reuseVersion()"
                       (ngModelChange)="reuseVersion.set($event)"
+                      [disabled]="editorLocked()"
                     />
                     @if (proposal.kind === 'query') {
                       <ion-input
                         label="Existing query folder"
                         [ngModel]="reuseFolder()"
                         (ngModelChange)="reuseFolder.set($event)"
+                        [disabled]="editorLocked()"
                       />
                     }
                     @if (proposal.kind === 'watch') {
@@ -280,6 +291,7 @@
                         label="Existing Watch environment"
                         [ngModel]="reuseEnvironment()"
                         (ngModelChange)="reuseEnvironment.set($event)"
+                        [disabled]="editorLocked()"
                       />
                     }
                     <ion-button
@@ -313,9 +325,12 @@
             label="Recommendation type"
             [ngModel]="proposalKind()"
             (ngModelChange)="proposalKind.set($event)"
-            ><ion-select-option value="query">Query</ion-select-option
-            ><ion-select-option value="check">Check</ion-select-option
-            ><ion-select-option value="watch"
+            [disabled]="editorLocked()"
+            ><ion-select-option value="query" [disabled]="editorLocked()"
+              >Query</ion-select-option
+            ><ion-select-option value="check" [disabled]="editorLocked()"
+              >Check</ion-select-option
+            ><ion-select-option value="watch" [disabled]="editorLocked()"
               >Watch</ion-select-option
             ></ion-select
           >
@@ -324,32 +339,38 @@
             labelPlacement="stacked"
             [ngModel]="proposalTitle()"
             (ngModelChange)="proposalTitle.set($event)"
+            [disabled]="editorLocked()"
           />
           <ion-textarea
             label="Recommendation description"
             labelPlacement="stacked"
             [ngModel]="proposalDescription()"
             (ngModelChange)="proposalDescription.set($event)"
+            [disabled]="editorLocked()"
           />
           <ion-input
             label="Artifact ID"
             labelPlacement="stacked"
             [ngModel]="proposalNativeId()"
             (ngModelChange)="proposalNativeId.set($event)"
+            [disabled]="editorLocked()"
           />
           <ion-textarea
             label="Why this prevents recurrence"
             labelPlacement="stacked"
             [ngModel]="proposalRationale()"
             (ngModelChange)="proposalRationale.set($event)"
+            [disabled]="editorLocked()"
           />
           @if (proposalKind() === 'query') {
             <ion-select
               label="Query language"
               [ngModel]="proposalQueryType()"
               (ngModelChange)="proposalQueryType.set($event)"
-              ><ion-select-option value="SQL">SQL</ion-select-option
-              ><ion-select-option value="TugQL"
+              [disabled]="editorLocked()"
+              ><ion-select-option value="SQL" [disabled]="editorLocked()"
+                >SQL</ion-select-option
+              ><ion-select-option value="TugQL" [disabled]="editorLocked()"
                 >TugQL</ion-select-option
               ></ion-select
             >
@@ -358,6 +379,7 @@
               labelPlacement="stacked"
               [ngModel]="proposalConnection()"
               (ngModelChange)="proposalConnection.set($event)"
+              [disabled]="editorLocked()"
             />
             <ion-textarea
               label="Read-only query"
@@ -365,6 +387,7 @@
               [autoGrow]="true"
               [ngModel]="proposalQueryText()"
               (ngModelChange)="proposalQueryText.set($event)"
+              [disabled]="editorLocked()"
             />
           }
           @if (proposalKind() === 'check') {
@@ -373,6 +396,7 @@
               labelPlacement="stacked"
               [ngModel]="proposalQueryId()"
               (ngModelChange)="proposalQueryId.set($event)"
+              [disabled]="editorLocked()"
             />
           }
           @if (proposalKind() === 'watch') {
@@ -381,12 +405,14 @@
               labelPlacement="stacked"
               [ngModel]="proposalCheckId()"
               (ngModelChange)="proposalCheckId.set($event)"
+              [disabled]="editorLocked()"
             />
             <ion-input
               label="Watch environment"
               labelPlacement="stacked"
               [ngModel]="proposalEnvironment()"
               (ngModelChange)="proposalEnvironment.set($event)"
+              [disabled]="editorLocked()"
             />
             <ion-input
               label="Evaluation interval in seconds"
@@ -394,6 +420,7 @@
               min="60"
               [ngModel]="proposalInterval()"
               (ngModelChange)="proposalInterval.set(+$event)"
+              [disabled]="editorLocked()"
             />
             <p>
               Saving creates a paused Watch. Open Watch settings separately to
@@ -409,6 +436,7 @@
                   (ionChange)="
                     toggleProposalEvidence(source.id, $event.detail.checked)
                   "
+                  [disabled]="editorLocked()"
                   >{{ source.summary }}</ion-checkbox
                 ></ion-item
               >
@@ -421,6 +449,7 @@
                     (ionChange)="
                       toggleDependency(dependency.id, $event.detail.checked)
                     "
+                    [disabled]="editorLocked()"
                     >Depends on
                     {{ dependency.dto['title'] || dependency.kind }} revision
                     {{ dependency.revision }}</ion-checkbox
@@ -437,6 +466,7 @@
               [autoGrow]="true"
               [ngModel]="proposalDefinition()"
               (ngModelChange)="proposalDefinition.set($event)"
+              [disabled]="editorLocked()"
             />
           </details>
           <ion-button
@@ -505,6 +535,7 @@
               [autoGrow]="true"
               [ngModel]="section.text"
               (ngModelChange)="updatePublicSection(i, $event)"
+              [disabled]="editorLocked()"
             /><ion-button fill="clear" (click)="omitPublicSection(i)"
               >Omit {{ label(section) }}</ion-button
             >
@@ -512,6 +543,7 @@
           <ion-checkbox
             [ngModel]="publicationAcknowledged()"
             (ngModelChange)="publicationAcknowledged.set($event)"
+            [disabled]="editorLocked()"
             >I reviewed this exact public text for disclosure</ion-checkbox
           ><ion-button
             [disabled]="!publicationAcknowledged() || busy() || dirty()"
@@ -533,14 +565,17 @@
           (ngModelChange)="
             selectedPublication.set($event); token.set(''); shareUrl.set('')
           "
+          [disabled]="editorLocked()"
         >
           @for (
             publication of detail.publications || [];
             track publication.id
           ) {
-            <ion-select-option [value]="publication.id">{{
-              'Revision ' + publication.revision
-            }}</ion-select-option>
+            <ion-select-option
+              [value]="publication.id"
+              [disabled]="editorLocked()"
+              >{{ 'Revision ' + publication.revision }}</ion-select-option
+            >
           }
         </ion-select>
         <ion-button
@@ -576,10 +611,12 @@
           (ngModelChange)="
             recipients.set($event); recipientsConfirmed.set(false)
           "
+          [disabled]="editorLocked()"
         />
         <ion-checkbox
           [ngModel]="recipientsConfirmed()"
           (ngModelChange)="recipientsConfirmed.set($event)"
+          [disabled]="editorLocked()"
           >I confirm these recipients may receive the approved
           report</ion-checkbox
         >

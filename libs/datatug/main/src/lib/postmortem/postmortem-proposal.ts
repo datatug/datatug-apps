@@ -23,11 +23,8 @@ export function patchProposalDefinition(
   if (fields.kind === 'query') {
     result['connectionId'] = fields.connection;
     result['folderPath'] = result['folderPath'] ?? '/';
-    result['request'] = {
-      ...((result['request'] as object) ?? {}),
-      queryType: fields.queryType,
-      text: fields.queryText,
-    };
+    result['type'] = fields.queryType;
+    result['text'] = fields.queryText;
   }
   if (fields.kind === 'check') {
     result['version'] = result['version'] ?? 1;

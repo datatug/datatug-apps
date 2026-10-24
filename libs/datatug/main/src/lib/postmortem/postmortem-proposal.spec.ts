@@ -38,22 +38,36 @@ describe('native recommendation adjustments', () => {
     expect(updated['inputs']).toEqual(original.inputs);
     expect(original.steps[0].queryId).toBe('old');
   });
-  it('preserves query parameters and request options without inventing persistence timestamps', () => {
-    const updated = patchProposalDefinition(
-      {
-        parameters: [{ name: 'order_id' }],
-        request: { queryType: 'TugQL', maxRows: 42 },
-        folderPath: 'checks',
-      },
-      { ...fields, kind: 'query', queryType: 'TugQL' },
-    );
-    expect(updated['request']).toEqual({
-      queryType: 'TugQL',
-      text: 'SELECT 1 LIMIT 1',
-      maxRows: 42,
+  it('round trips the real flat native query while preserving parameters, schema and purpose', () => {
+    const native = {
+      id: 'native-query',
+      title: 'Receipt evidence',
+      folderPath: 'checks',
+      type: 'SQL',
+      text: 'SELECT order_id FROM shipping WHERE order_id=@order_id LIMIT 1',
+      connectionId: 'shipping',
+      parameters: [{ name: 'order_id', type: 'integer' }],
+      recordsets: [
+        { name: 'receipt', columns: [{ name: 'order_id', type: 'integer' }] },
+      ],
+      purpose: 'Inspect receipt evidence',
+    };
+    const updated = patchProposalDefinition(native, {
+      ...fields,
+      kind: 'query',
+      id: native.id,
+      queryText: 'SELECT order_id FROM shipping LIMIT 10',
     });
-    expect(updated['parameters']).toEqual([{ name: 'order_id' }]);
+    expect(updated).toMatchObject({
+      type: 'SQL',
+      text: 'SELECT order_id FROM shipping LIMIT 10',
+      parameters: native.parameters,
+      recordsets: native.recordsets,
+      purpose: native.purpose,
+    });
+    expect(updated).not.toHaveProperty('request');
     expect(updated).not.toHaveProperty('createdAt');
+    expect(native.text).toContain('@order_id');
   });
   it('keeps Watch subscriptions and native source pins while proposing paused execution', () => {
     const updated = patchProposalDefinition(

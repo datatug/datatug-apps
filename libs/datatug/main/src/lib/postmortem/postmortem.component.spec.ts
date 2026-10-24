@@ -135,4 +135,82 @@ describe('Postmortem report journey', () => {
     await host.whenStable();
     expect(host.componentInstance.token()).toBe('secret');
   });
+  it('shows the actual native flat query text and saves a flat adjustment', async () => {
+    const host = await render(),
+      component = host.componentInstance;
+    component.editProposal({
+      id: 'proposal',
+      kind: 'query',
+      revision: 1,
+      state: 'proposed',
+      dto: {
+        id: 'native',
+        type: 'SQL',
+        text: 'SELECT order_id FROM receipts LIMIT 1',
+        connectionId: 'shipping',
+        folderPath: 'checks',
+        recordsets: [{ columns: [{ name: 'order_id', type: 'integer' }] }],
+      },
+      evidenceIds: [],
+      rationale: '',
+    });
+    expect(component.proposalQueryText()).toBe(
+      'SELECT order_id FROM receipts LIMIT 1',
+    );
+    component.proposalQueryText.set('SELECT order_id FROM receipts LIMIT 5');
+    api.action.mockResolvedValue(fixture());
+    component.saveProposal();
+    await host.whenStable();
+    const body = api.action.mock.calls[0][0];
+    expect(body.proposalId).toBe('proposal');
+    expect(body.proposal.dto.text).toBe(
+      'SELECT order_id FROM receipts LIMIT 5',
+    );
+    expect(body.proposal.dto).not.toHaveProperty('request');
+    expect(body.proposal.dto.recordsets).toEqual([
+      { columns: [{ name: 'order_id', type: 'integer' }] },
+    ]);
+  });
+  it('freezes report and proposal controls during a pending save instead of discarding mid-flight edits', async () => {
+    const host = await render(),
+      component = host.componentInstance;
+    let resolve!: (value: PostmortemDetail) => void;
+    api.action.mockReturnValue(
+      new Promise<PostmortemDetail>((done) => (resolve = done)),
+    );
+    component.updateSection(0, 'text', 'Submitted explanation');
+    const operation = component.save();
+    await host.whenStable();
+    expect(component.editorLocked()).toBe(true);
+    expect(host.nativeElement.querySelector('ion-textarea').readonly).toBe(
+      true,
+    );
+    component.updateSection(0, 'text', 'Should be blocked while saving');
+    component.toggleCitation(0, 'unexpected', true);
+    expect(component.draft().sections[0].text).toBe('Submitted explanation');
+    expect(component.draft().sections[0].evidenceIds).toEqual([]);
+    const response = fixture();
+    response.report.draft.sections[0].text = 'Submitted explanation';
+    resolve(response);
+    await operation;
+    await host.whenStable();
+    expect(component.draft().sections[0].text).toBe('Submitted explanation');
+    expect(component.editorLocked()).toBe(false);
+  });
+  it('cancels only generation and ignores a late rejected request without changing saved content', async () => {
+    const host = await render(),
+      component = host.componentInstance;
+    let reject!: (error: Error) => void;
+    api.generate.mockReturnValue(new Promise((_done, fail) => (reject = fail)));
+    const operation = component.generate();
+    expect(component.generating()).toBe(true);
+    component.cancelGeneration();
+    reject(new Error('aborted transport'));
+    await operation;
+    expect(component.generating()).toBe(false);
+    expect(component.busy()).toBe(false);
+    expect(component.error()).toBe('');
+    expect(component.notice()).toContain('cancelled');
+    expect(component.candidate()).toBeUndefined();
+  });
 });
