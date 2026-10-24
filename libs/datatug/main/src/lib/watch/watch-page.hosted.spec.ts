@@ -8,7 +8,7 @@ import {
   convertToParamMap,
   provideRouter,
 } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { WatchPageComponent } from './watch-page.component';
@@ -83,6 +83,7 @@ describe('Hosted Watch account and environment lifecycle', () => {
     ref: { storeId: string; spaceID: string; projectId: string };
   }>;
   let query: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
+  let routeParams: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let client: ReturnType<typeof makeClient>;
   const read = vi.fn(),
     summary = vi.fn(),
@@ -194,7 +195,7 @@ describe('Hosted Watch account and environment lifecycle', () => {
           useValue: {
             routeConfig: { path },
             snapshot: { paramMap: params, queryParamMap: query.value },
-            paramMap: new BehaviorSubject(params),
+            paramMap: (routeParams = new BehaviorSubject(params)),
             queryParamMap: query,
           },
         },
@@ -294,6 +295,21 @@ describe('Hosted Watch account and environment lifecycle', () => {
     expect(
       fixture.nativeElement.querySelector('ion-button[routerlink="/login"]'),
     ).toBeTruthy();
+  });
+  it('clears a previous project environment inventory when the context switches', async () => {
+    const fixture = await mount();
+    const page = fixture.componentInstance as unknown as {
+      loadContext: (identity: string) => Promise<void>;
+      environments: () => readonly { id: string }[];
+    };
+    expect(page.environments().length).toBe(2);
+    // The next inventory read never settles: the previous project's list must
+    // already be gone rather than shown while loading (or after a failure).
+    read.mockReturnValue(new Subject<never>());
+    project.next({
+      ref: { storeId: 'firestore', spaceID: 's2', projectId: 'p2' },
+    });
+    expect(page.environments()).toEqual([]);
   });
   it('requires an explicit environment when multiple environments exist', async () => {
     query.next(convertToParamMap({}));
@@ -532,6 +548,32 @@ describe('Hosted Watch account and environment lifecycle', () => {
     const content = fixture.nativeElement as HTMLElement;
     expect(content.querySelector('section.work-evidence')).toBeNull();
     expect(workApi.watchEvents).not.toHaveBeenCalled();
+  });
+  it('does not offer linked Work on the Watch list route', async () => {
+    const fixture = await mount('watch', true, true);
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector(
+        'section.work-evidence',
+      ),
+    ).toBeNull();
+    expect(workApi.watchEvents).not.toHaveBeenCalled();
+  });
+  it('closes linked Work when the page switches to another Watch', async () => {
+    workApi.watchEvents.mockResolvedValue(watchEvidence());
+    const fixture = await mount('watch/:watchId', true, true);
+    const content = fixture.nativeElement as HTMLElement;
+    content.querySelector<HTMLElement>('#watch-linked-work-toggle')?.click();
+    await fixture.whenStable();
+    expect(content.querySelector('#watch-linked-work')).toBeTruthy();
+    routeParams.next(convertToParamMap({ watchId: 'other' }));
+    await fixture.whenStable();
+    expect(
+      (
+        fixture.componentInstance as unknown as {
+          workEvidenceOpen: () => boolean;
+        }
+      ).workEvidenceOpen(),
+    ).toBe(false);
   });
   it('keeps the coordinator controls toggle for a non-hosted cloud-shaped project', async () => {
     project.next({

@@ -253,6 +253,7 @@ export class WatchPageComponent {
   protected readonly workEvidenceAvailable = computed(
     () =>
       !!this.hostedProject() &&
+      !!this.watchId() &&
       this.signedIn() &&
       !this.isNew &&
       !this.editing(),
@@ -457,6 +458,12 @@ export class WatchPageComponent {
       this.disconnect();
       this.token.set('');
       this.client.seed = undefined;
+      // A reused page must never show another project's or account's
+      // environment inventory while the new context loads (or if it fails).
+      this.environments.set([]);
+      // Setup guidance is scoped to the connection that produced it and must
+      // not survive a project, account or environment switch.
+      this.client.setupNotice.set('');
     }
     this.projectIdentity = identity;
     const generation = ++this.generation;
@@ -467,6 +474,7 @@ export class WatchPageComponent {
     try {
       if (!ref) {
         this.client.disconnectOwned(this.connectionOwner);
+        this.environments.set([]);
         return;
       }
       if (isSharedProjectRef(ref)) {
@@ -623,6 +631,7 @@ export class WatchPageComponent {
     this.checks.set([]);
     this.deleteReview.set(false);
     this.resetReview.set(false);
+    this.workEvidenceOpen.set(false);
   }
   protected disconnect() {
     this.client.disconnectOwned(this.connectionOwner);

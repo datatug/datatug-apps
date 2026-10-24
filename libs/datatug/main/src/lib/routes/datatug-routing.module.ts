@@ -270,6 +270,10 @@ export const datatugRoutes: Routes = [
                     ))))))),
     ],
     children: [
+      // These Watch routes stay deliberately outside SNEAT_AUTH_GUARDS: the
+      // page must remain reachable for GitHub/local self-host projects, and it
+      // presents the hosted sign-in gate itself. Work/Incident routes keep
+      // their guards; this asymmetry is intentional, not a missing guard.
       {
         path: 'watch/new',
         loadComponent: () =>
