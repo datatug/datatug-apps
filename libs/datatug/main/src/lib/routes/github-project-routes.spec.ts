@@ -192,6 +192,9 @@ describe('the routes as registered', () => {
     );
     expect(shared?.canMatch).toHaveLength(1);
     expect(shared?.children?.map((r) => r.path)).toEqual([
+      'watch/new',
+      'watch/:watchId',
+      'watch',
       'quick-search',
       'tags',
       'search-schema/:dbModelId',
@@ -214,9 +217,6 @@ describe('the routes as registered', () => {
       'cards',
       'boards',
       'sessions',
-      'watch/new',
-      'watch/:watchId',
-      'watch',
       'work/new',
       'work/:workItemId',
       'work',
@@ -226,6 +226,12 @@ describe('the routes as registered', () => {
       'detective',
       'query',
     ]);
+    const childPaths = shared?.children?.map((route) => route.path) ?? [];
+    const watchPaths = childPaths.filter(
+      (path) => path === 'watch' || path?.startsWith('watch/'),
+    );
+    expect(watchPaths).toEqual(['watch/new', 'watch/:watchId', 'watch']);
+    expect(new Set(watchPaths).size).toBe(watchPaths.length);
     expect(
       ['', 'overview', 'sources/:sourceId'].every(
         (path) =>

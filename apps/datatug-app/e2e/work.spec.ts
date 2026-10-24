@@ -1,4 +1,4 @@
-import { Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { expect, test } from './helpers/demodb-guard';
 import { SIGN_IN_BUTTON } from './helpers/sign-in-button';
@@ -28,6 +28,17 @@ async function login(page: Page, id: 'alice' | 'bob') {
     page.getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20_000 });
   return idToken as string;
+}
+async function openLinkedWork(page: Page) {
+  // The Watch page keeps linked Work as a collapsed secondary panel so a project
+  // without the optional Work bridge is not asked for evidence it cannot serve.
+  const toggle = page.getByRole('button', {
+    name: 'Show linked work and evidence',
+    exact: true,
+  });
+  await expect(toggle).toBeVisible();
+  await expect(page.locator('sneat-work-watch')).toHaveCount(0);
+  await toggle.click();
 }
 async function stableScreenshot(page: Page, name: string, scrollTop = true) {
   if ((page.viewportSize()?.width || 1280) <= 600)
@@ -70,6 +81,12 @@ async function choose(page: Page, selector: string, name: string | RegExp) {
   await page
     .getByRole('radio', { name, exact: typeof name === 'string' })
     .click();
+}
+/** Read an option label without asserting non-null on the rendered text. */
+async function optionText(locator: Locator): Promise<string> {
+  const text = await locator.textContent();
+  if (text === null) throw new Error('Expected the option to have a label');
+  return text.trim();
 }
 async function addContext(page: Page, label: string | RegExp, value: string) {
   await page.getByRole('button', { name: 'Add value', exact: true }).click();
@@ -162,6 +179,7 @@ test('real Work HTTP: Incident, delegated Case, context isolation and remediatio
   if (integrated) {
     const watchPath = base.replace(/\/work$/, '/watch/order-11045-shared');
     await page.goto(watchPath);
+    await openLinkedWork(page);
     const watchPanel = page.locator('sneat-work-watch');
     await expect(
       watchPanel.getByRole('list', { name: 'Watch events', exact: true }),
@@ -220,7 +238,7 @@ test('real Work HTTP: Incident, delegated Case, context isolation and remediatio
     const scopeOption = page
       .locator('ion-select[formControlName="environment"] ion-select-option')
       .filter({ hasText: environment.title });
-    const optionLabel = (await scopeOption.first().textContent())!.trim();
+    const optionLabel = await optionText(scopeOption.first());
     await choose(
       page,
       'ion-select[formControlName="environment"]',
@@ -880,7 +898,7 @@ test('independent Context Bags, accountability edits, stale writes and viewer de
     await choose(
       page,
       'ion-select[formControlName="environment"]',
-      (await option.textContent())!.trim(),
+      await optionText(option),
     );
     const path = await created(page);
     independent.push(path);
@@ -1068,6 +1086,7 @@ test('Watch events create each canonical type, link existing work and correlate 
     ['Create Task', 'Watch-linked Task 11045'],
   ]) {
     await page.goto(watchPath);
+    await openLinkedWork(page);
     await page
       .locator('sneat-work-watch')
       .getByRole('list', { name: 'Watch events', exact: true })
@@ -1098,6 +1117,7 @@ test('Watch events create each canonical type, link existing work and correlate 
   const contextUrl = `${api}/context?spaceID=space&projectID=project&id=${remediation.id}`;
   const before = await (await page.request.get(contextUrl, { headers })).json();
   await page.goto(watchPath);
+  await openLinkedWork(page);
   await page
     .locator('sneat-work-watch')
     .getByRole('list', { name: 'Watch events', exact: true })
@@ -1123,6 +1143,7 @@ test('Watch events create each canonical type, link existing work and correlate 
   ).toContainText('Watch triggered');
   await stableScreenshot(page, 'watch-existing-link-preserves-context');
   await page.goto(base.replace(/\/work$/, '/watch/order-11045-one-shot'));
+  await openLinkedWork(page);
   const personalPanel = page.locator('sneat-work-watch');
   await expect(personalPanel).toContainText('completed');
   await personalPanel
@@ -1169,6 +1190,7 @@ test('Watch events create each canonical type, link existing work and correlate 
   const bob = await bobContext.newPage();
   await login(bob, 'bob');
   await bob.goto(watchPath);
+  await openLinkedWork(bob);
   await bob
     .locator('sneat-work-watch')
     .getByRole('button', { name: 'Create Incident', exact: true })
