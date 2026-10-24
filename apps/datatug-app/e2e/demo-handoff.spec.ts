@@ -398,7 +398,8 @@ test.describe('the hand-off holding page', () => {
     expect(errors).toEqual([]);
   });
 
-  for (const path of ['/demo', '/Demo', '/demo;x=1']) {
+  // founder 2026-10-24: `/demo/start` is the demo's short opening address, with exactly the behaviour of `/demo`
+  for (const path of ['/demo', '/Demo', '/demo;x=1', '/demo/start', '/Demo/Start/']) {
     test(`${path} without any query opens the demo project`, async ({ page, context, baseURL }) => {
       const origin = new URL(baseURL ?? '').origin;
       await stubExternal(context, (o) => o === origin);
@@ -586,7 +587,7 @@ test.describe('the hand-off holding page', () => {
     );
   });
 
-  for (const path of ['/demo;x=1', '/Demo', '/DEMO/', '/demo;x=1/']) {
+  for (const path of ['/demo;x=1', '/Demo', '/DEMO/', '/demo;x=1/', '/demo/start', '/Demo/Start/']) {
     test(`${path}?q=… (matrix parameter, letter case, trailing slash) shows the same page and strips the query`, async ({
       page,
       context,
@@ -1285,6 +1286,42 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
       await expectNoQuestion(page, watched, false);
     });
   }
+
+  test('/demo/start?utm_…, the short opening address, opens the demo project with the query and replaces itself in the history', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const origin = new URL(baseURL ?? '').origin;
+    await stubExternal(context, (o) => o === origin);
+    await page.goto('/debug');
+    await page.goto('/demo/start?utm_source=landing&utm_medium=cta');
+    await expect
+      .poll(() => new URL(page.url()).pathname + new URL(page.url()).search, { timeout: 20_000 })
+      .toBe(`${CANONICAL_PROJECT}?utm_source=landing&utm_medium=cta`);
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 20_000 }).toBe('/debug');
+  });
+
+  test('/demo/start?q=…&scenario=…&lang=…, the same hand-off at the short address, shows the holding page and strips the question', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const watched = await openAndWatch(
+      page,
+      context,
+      baseURL ?? '',
+      `/demo/start?q=${enc}&scenario=x&lang=ru`,
+      async () => {
+        await expect(page.locator('#demo-holding-message')).toBeVisible({ timeout: 20_000 });
+      },
+    );
+    await expect(page.locator('blockquote')).toHaveText(MARKER);
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/demo/start');
+    await expectNoQuestion(page, watched, true);
+    expect(leaks(watched.external)).toEqual([]);
+  });
 
   test('/demo?q=…&scenario=…&lang=…, the live Ask button of datatug.io, still shows the holding page and strips the question', async ({
     page,

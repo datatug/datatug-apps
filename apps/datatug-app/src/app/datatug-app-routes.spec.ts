@@ -369,6 +369,9 @@ describe('DataTug app routes', () => {
       ['datatug.app', '/demo'],
       ['datatug.app', '/Demo;x=1'],
       ['datatug.app', '/DEMO'],
+      // founder 2026-10-24: the short opening address behaves exactly like /demo
+      ['datatug.app', '/demo/start'],
+      ['datatug.app', '/Demo/Start'],
       ['an-unknown-host.example', '/demo'], // an unrecognized host is the DataTug profile
     ])('at %s, %s without a question opens the demo project', async (hostname, url) => {
       resetHandoffAskedForTests();
@@ -410,6 +413,7 @@ describe('DataTug app routes', () => {
       '/Demo',
       '/DEMO',
       '/demo;x=1',
+      '/demo/start',
       '/project/github.com/datatug/chinook-demo/chat',
       '/Project/GitHub.com/o/r/tree/abc/-/Chat',
     ])(
@@ -821,6 +825,29 @@ describe('DataTug app routes', () => {
           const result = await visit('datatug.app', '/demo');
           expect(result.component, search).toBe(HandoffStub);
           expect(result.url, search).toBe('/demo');
+        }
+      });
+
+      it('/demo/start (the short opening address) is the same hand-off: the holding page with a question, the demo project without', async () => {
+        for (const search of ['?q=Hello', '?scenario=x&q=Hi&lang=ru']) {
+          TestBed.resetTestingModule();
+          resetHandoffAskedForTests();
+          stash(search);
+          const result = await visit('datatug.app', '/demo/start');
+          expect(result.component, search).toBe(HandoffStub);
+          expect(result.url, search).toBe('/demo/start');
+        }
+        for (const [search, query] of [
+          ['', ''],
+          ['?utm_source=x&utm_medium=y', '?utm_source=x&utm_medium=y'],
+          ['?ref=evil&utm_source=x', '?utm_source=x'],
+        ]) {
+          TestBed.resetTestingModule();
+          resetHandoffAskedForTests();
+          stash(search);
+          const result = await visit('datatug.app', '/demo/start');
+          expect(result.component, search).toBe(ProjectStub);
+          expect(result.url, search).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1' + query);
         }
       });
 
