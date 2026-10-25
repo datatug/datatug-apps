@@ -40,7 +40,7 @@ import {
 } from './github-user-token';
 import {
   isSafePathSegment,
-  readGithubProjectId,
+  readGithubProjectIdDetail,
 } from '../../../nav/github-project-address';
 import {
   githubGetBinary,
@@ -177,7 +177,7 @@ export function normalizeGithubBinaryAssetRequest(
       'A GitHub binary asset request is required.',
     );
   }
-  const reading = readGithubProjectId(request.projectId);
+  const reading = readGithubProjectIdDetail(request.projectId);
   if (!reading.ok) {
     throw new GithubBinaryAssetError(
       'invalid-project',
@@ -193,12 +193,15 @@ export function normalizeGithubBinaryAssetRequest(
     );
   }
   const pinnedCommit = commit.toLowerCase();
-  // The raw fourth part is what the caller wrote; `readGithubProjectId` folds `HEAD` into "no ref", so inspect the
-  // spelling to refuse `@HEAD` and every branch/tag/mismatched commit rather than silently accepting it.
-  const rawParts = request.projectId.split('@');
-  const rawRef = rawParts.length === 4 ? rawParts[3] : '';
-  if (rawRef !== '') {
-    if (!COMMIT_PATTERN.test(rawRef) || rawRef.toLowerCase() !== pinnedCommit) {
+  // The id may itself name a ref, and here that ref must be exactly this commit. The normalized id folds `HEAD`
+  // into "no ref", so the detailed reading is what keeps the spelling: `@HEAD`, a branch, a tag, or another commit
+  // is refused before any request rather than silently reading whatever the default branch holds.
+  const explicitRef = reading.explicitRef;
+  if (explicitRef !== undefined) {
+    if (
+      !COMMIT_PATTERN.test(explicitRef) ||
+      explicitRef.toLowerCase() !== pinnedCommit
+    ) {
       throw new GithubBinaryAssetError(
         'revision-mismatch',
         'The project id names a different revision than the commit the asset must be pinned to.',
