@@ -1,7 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { BehaviorSubject, NEVER, of } from 'rxjs';
+import { BehaviorSubject, NEVER, of, throwError } from 'rxjs';
 import { DetectiveClientService } from './detective-client.service';
 import {
   DetectiveDemoStarterComponent,
@@ -74,6 +75,30 @@ describe('DetectiveDemoStarterComponent', () => {
     );
   });
 
+  it('shows a demo-specific message, not the editor wording, when the server answers 409', async () => {
+    client.demoProject.mockReturnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { error: { code: 'conflict' } },
+          }),
+      ),
+    );
+    authState.next({ status: 'authenticated', user: { uid: 'user-1' } });
+    fixture.detectChanges();
+    await start();
+
+    expect(errorText()).toBe(
+      'Your private Detective demo could not be opened. Try again; if it keeps failing, contact support.',
+    );
+    expect(errorText()).not.toContain('definition changed');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(
+      demoStarterErrorMessage(new HttpErrorResponse({ status: 403 })),
+    ).not.toContain('could not be opened');
+  });
+
   it('treats an anonymous session as signed out and signs in before creating the demo', async () => {
     authState.next({
       status: 'authenticated',
@@ -106,17 +131,21 @@ describe('DetectiveDemoStarterComponent', () => {
     expect(
       isSignedInForDemo({ status: 'authenticating', user: { uid: 'u' } }),
     ).toBe(false);
-    expect(isSignedInForDemo({ status: 'authenticated', user: { uid: 'u' } })).toBe(
-      true,
-    );
+    expect(
+      isSignedInForDemo({ status: 'authenticated', user: { uid: 'u' } }),
+    ).toBe(true);
     expect(isSignedInForDemo(undefined)).toBe(false);
   });
 
   it('shows words, not a library code, when the popup is closed or blocked', async () => {
-    auth.signInWith.mockRejectedValueOnce({ code: 'auth/popup-closed-by-user' });
+    auth.signInWith.mockRejectedValueOnce({
+      code: 'auth/popup-closed-by-user',
+    });
     fixture.detectChanges();
     await start();
-    expect(errorText()).toBe('Sign-in was cancelled. Try again to start the demo.');
+    expect(errorText()).toBe(
+      'Sign-in was cancelled. Try again to start the demo.',
+    );
     expect(client.demoProject).not.toHaveBeenCalled();
     expect(demoStarterErrorMessage({ code: 'auth/popup-blocked' })).toContain(
       'Allow pop-ups',
@@ -133,12 +162,16 @@ describe('DetectiveDemoStarterComponent', () => {
       await vi.advanceTimersByTimeAsync(31000);
       await pending;
       expect(errorText()).toContain('took too long');
-      const busy = (fixture.componentInstance as unknown as { busy(): boolean }).busy();
+      const busy = (
+        fixture.componentInstance as unknown as { busy(): boolean }
+      ).busy();
       expect(busy).toBe(false);
       await start();
       expect(router.navigateByUrl).toHaveBeenCalledOnce();
       // The retry reuses the operation id so the server creates one demo, not two.
-      expect(client.demoProject.mock.calls[0][1]).toBe(client.demoProject.mock.calls[1][1]);
+      expect(client.demoProject.mock.calls[0][1]).toBe(
+        client.demoProject.mock.calls[1][1],
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -146,7 +179,9 @@ describe('DetectiveDemoStarterComponent', () => {
 
   it('rejects a server reply that is not a shared project reference', async () => {
     authState.next({ status: 'authenticated', user: { uid: 'user-1' } });
-    client.demoProject.mockReturnValueOnce(of({ storeId: 'firestore', projectId: 'x' }));
+    client.demoProject.mockReturnValueOnce(
+      of({ storeId: 'firestore', projectId: 'x' }),
+    );
     fixture.detectChanges();
     await start();
     expect(errorText()).toContain('invalid demo project reference');
