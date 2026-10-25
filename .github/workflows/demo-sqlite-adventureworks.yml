@@ -82,7 +82,7 @@ jobs:
       attestations: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
       - name: Block DemoDB hosts
