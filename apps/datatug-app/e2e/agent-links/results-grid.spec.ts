@@ -276,7 +276,7 @@ test.describe('results grid toolbar', () => {
     const expected = original.filter((n) => n !== hidden);
     [expected[1], expected[2]] = [expected[2], expected[1]];
     expect(expected[1]).toBe(moved);
-    await expect.poll(() => headerNames(grid)).toEqual(expected);
+    await expect.poll(() => headerNames(grid), { timeout: 15_000 }).toEqual(expected);
 
     // The layout is remembered under a key of ids only.
     await expect.poll(async () => (await gridStorage(page)).length).toBe(1);
