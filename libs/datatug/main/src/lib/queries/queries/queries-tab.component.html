@@ -105,7 +105,7 @@
       <ion-label>..</ion-label>
     </ion-item>
   }
-  @if (filter) {
+  @if (isFiltering()) {
     @for (item of filteredItems || []; track item.query.id) {
       <sneat-datatug-query-list-item
         [queryTitle]="item.query.title || item.query.id"
@@ -128,7 +128,7 @@
       </sneat-datatug-query-list-item>
     }
   }
-  @if (!filter && currentFolder) {
+  @if (!isFiltering() && currentFolder) {
     @for (folder of currentFolder.folders; track folder.id) {
       <ion-item tappable (click)="cd(folder.id)">
         <ion-icon name="folder-outline" slot="start" color="primary" />

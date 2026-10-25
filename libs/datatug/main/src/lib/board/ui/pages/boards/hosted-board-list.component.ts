@@ -49,9 +49,10 @@ import { detectiveErrorMessage } from '../../../../detective/detective-client.se
     <sneat-datatug-list-card
       cardTitle="Boards"
       filterNoun="boards"
-      aria-label="Hosted boards"
       testId="hosted-boards-card"
       [count]="scope.admitted() && !loading() && !error() ? boards().length : undefined"
+      [filterable]="scope.admitted()"
+      [hideSort]="!boards().length"
       [matchCount]="filteredBoards().length"
       [sortOptions]="sortOptions"
       [syncUrl]="true"
@@ -121,7 +122,10 @@ import { detectiveErrorMessage } from '../../../../detective/detective-client.se
               ><ion-label color="medium">No boards yet.</ion-label></ion-item
             >
           }
-          @for (board of filteredBoards(); track board.id) {
+        }
+      </ion-list>
+      <ion-list listRows aria-label="Project boards">
+        @for (board of filteredBoards(); track board.id) {
             <ion-item
               detail
               [lines]="$last ? 'none' : undefined"
@@ -136,7 +140,6 @@ import { detectiveErrorMessage } from '../../../../detective/detective-client.se
               <ion-label>{{ board.title || board.id }}</ion-label></ion-item
             >
           }
-        }
       </ion-list>
     </sneat-datatug-list-card>
   `,

@@ -42,8 +42,12 @@ const PARAM_DIRECTION = 'dir';
  * data (and keeps its own `@empty` for "no items at all"), and reports `count` (all rows) and `matchCount` (rows
  * left after filtering) so the card can word the count and the no-matches state.
  *
+ * Projection: `[listRows]` (the rows' `ion-list`) is what the no-matches state replaces; `[listFooter]` follows it; anything
+ * else (controls, a create row, loading or error rows) is always shown, before the rows.
+ *
  * `syncUrl` mirrors the three models into the `q`, `sort` and `dir` query parameters (replacing the history entry), and
- * restores them on load; values equal to the defaults are left out of the URL.
+ * restores them on load; values equal to the defaults are left out of the URL. Only ONE card per page may use it (the
+ * parameter names are shared).
  */
 @Component({
   selector: 'sneat-datatug-list-card',
@@ -146,6 +150,8 @@ const PARAM_DIRECTION = 'dir';
           }
         </div>
       </ion-item-divider>
+      <!-- Controls, create rows and loading/error rows stay; only the rows go when the filter excludes them all. -->
+      <ng-content />
       @if (noMatches()) {
         <ion-list>
           <ion-item lines="none" data-testid="list-card-no-matches">
@@ -162,8 +168,9 @@ const PARAM_DIRECTION = 'dir';
           </ion-item>
         </ion-list>
       } @else {
-        <ng-content />
+        <ng-content select="[listRows]" />
       }
+      <ng-content select="[listFooter]" />
     </ion-card>
   `,
   styles: `

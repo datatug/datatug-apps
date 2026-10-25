@@ -37,6 +37,12 @@ describe('NoticeCardComponent', () => {
       expect(card?.firstElementChild?.tagName).toBe('ION-ITEM-DIVIDER');
       expect(card?.firstElementChild?.getAttribute('color')).toBe(color);
       expect(card?.querySelector('h2')?.textContent).toBe('Demo data');
+      // The global divider rule paints dividers light; the status tones carry their own colour class.
+      const divider = card?.firstElementChild as HTMLElement;
+      expect(divider.classList.contains('tone-warning')).toBe(
+        tone === 'warning',
+      );
+      expect(divider.classList.contains('tone-danger')).toBe(tone === 'danger');
       expect(card?.querySelector('.message')?.textContent).toContain(
         'not saved',
       );

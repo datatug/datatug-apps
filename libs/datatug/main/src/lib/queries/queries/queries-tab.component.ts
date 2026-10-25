@@ -350,7 +350,7 @@ export class QueriesTabComponent {
   }
 
   public isFiltering(): boolean {
-    return !!this.filter && this.selectedTypes.size > 0;
+    return !!this.filter || this.selectedTypes.size > 0;
   }
 
   private readonly textPreviews = inject(QueryTextPreviewService);
@@ -427,9 +427,6 @@ export class QueriesTabComponent {
   }
 
   applyFilter(): void {
-    if (!this.filter) {
-      this.filteredItems = undefined;
-    }
     this.filteredItems = [];
     this.populateFilteredItems(
       this.currentFolder.path.split('/'),

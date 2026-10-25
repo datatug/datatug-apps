@@ -276,7 +276,7 @@
         [(filter)]="boardFilter"
         [(sort)]="boardSort"
         [(direction)]="boardDirection"
-        ><ion-list>
+        ><ion-list listRows>
           @if (boardError()) {
             <sneat-datatug-error-state
               compact
@@ -373,7 +373,7 @@
         [(sort)]="entitySort"
         [(direction)]="entityDirection"
       >
-        <ion-list>
+        <ion-list listRows>
           @if (entityError()) {
             <sneat-datatug-error-state
               compact

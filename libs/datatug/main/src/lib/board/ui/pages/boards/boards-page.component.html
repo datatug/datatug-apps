@@ -65,13 +65,14 @@
         [count]="boards()?.length"
         [matchCount]="filteredBoards().length"
         [filterable]="true"
+        [hideSort]="!boards()?.length"
         [sortOptions]="sortOptions"
         [syncUrl]="true"
         [(filter)]="filter"
         [(sort)]="sort"
         [(direction)]="direction"
       >
-        <ion-list>
+        <ion-list listRows>
           @if (boards(); as items) {
             @for (board of filteredBoards(); track board.id) {
               <ion-item

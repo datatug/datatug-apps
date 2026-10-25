@@ -27,7 +27,8 @@ import { ListSortDirection, SORT_BY_NAME, SORT_BY_NEWEST } from './list-sort';
       [(sort)]="sort"
       [(direction)]="direction"
     >
-      <p class="body">Body</p>
+      <p class="controls">Controls</p>
+      <p class="body" listRows>Body</p>
     </sneat-datatug-list-card>
   `,
 })
@@ -133,6 +134,8 @@ describe('ListCardComponent', () => {
     fixture.detectChanges();
     const el: HTMLElement = fixture.nativeElement;
     expect(el.querySelector('.body')).toBeNull();
+    // Controls, create rows and the like are not rows: they stay.
+    expect(el.querySelector('.controls')).not.toBeNull();
     // Ionic's scoped-slot patch hides light-DOM text from `textContent` in jsdom.
     expect(
       el.querySelector('[data-testid="list-card-no-matches"]')?.innerHTML,

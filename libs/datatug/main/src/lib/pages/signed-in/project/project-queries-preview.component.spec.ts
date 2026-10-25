@@ -164,17 +164,36 @@ describe('project query overview', () => {
     '2026-02-31T12:00:00Z',
     '0001-01-01T00:00:00Z',
   ])(
-    'rejects saved queries without valid creation metadata: %s',
+    'keeps a query without valid creation metadata (%s): undated, listed last, no date shown',
     async (createdAt) => {
       const fixture = await create(
         vi.fn(() =>
-          of({ id: '~', items: [{ ...query('invalid'), createdAt }] }),
+          of({
+            id: '~',
+            items: [
+              { ...query('Undated A'), createdAt },
+              query('Dated Z', '2026-01-01T00:00:00Z'),
+              query('Dated Y', '2026-02-01T00:00:00Z'),
+              { ...query('Undated B'), createdAt },
+            ],
+          }),
         ),
       );
-      expect(
-        fixture.nativeElement.querySelector('[role="status"]'),
-      ).not.toBeNull();
-      expect(titles(fixture.nativeElement)).toHaveLength(0);
+      // Newest first puts the undated ones last, A-Z; the oldest-first direction keeps them last too.
+      expect(titles(fixture.nativeElement)).toEqual([
+        'Dated Y',
+        'Dated Z',
+        'Undated A',
+        'Undated B',
+      ]);
+      await reverse(fixture);
+      expect(titles(fixture.nativeElement)).toEqual([
+        'Dated Z',
+        'Dated Y',
+        'Undated A',
+        'Undated B',
+      ]);
+      expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
     },
   );
 
@@ -335,6 +354,57 @@ describe('project query overview', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(titles(el)).toHaveLength(3);
+    });
+
+    it('merges personal queries into the flat list, marks them and does not repeat shared ids', async () => {
+      const get = vi.fn((_ref, _path, root) =>
+        of(
+          root === 'personal'
+            ? {
+                id: 'user:me',
+                items: [
+                  query('Mine', '2026-06-01T00:00:00Z'),
+                  query('Shared one'),
+                ],
+              }
+            : { id: '~', items: [query('Shared one')] },
+        ),
+      );
+      const fixture = await create(get);
+      fixture.componentRef.setInput('includePersonal', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const el: HTMLElement = fixture.nativeElement;
+      expect(titles(el)).toEqual(['Shared one', 'Mine']);
+      expect(el.querySelectorAll('ion-badge').length).toBeGreaterThan(0);
+      expect(renderedText(el)).toContain('Personal');
+    });
+
+    it('lists only shared queries when personal ones cannot be read', async () => {
+      const get = vi.fn((_ref, _path, root) =>
+        root === 'personal'
+          ? throwError(() => new Error('no agent'))
+          : of({ id: '~', items: [query('Shared one')] }),
+      );
+      const fixture = await create(get);
+      fixture.componentRef.setInput('includePersonal', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(titles(fixture.nativeElement)).toEqual(['Shared one']);
+    });
+
+    it('keeps the typed filter when the list is retried for the same project', async () => {
+      const fixture = await create(
+        vi.fn(() => of({ id: '~', items: [query('Alpha'), query('Beta')] })),
+      );
+      fixture.componentInstance.filter.set('alp');
+      fixture.componentRef.setInput('projectRef', { ...ref });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.filter()).toBe('alp');
+      fixture.componentRef.setInput('projectRef', { ...ref, projectId: 'other' });
+      fixture.detectChanges();
+      expect(fixture.componentInstance.filter()).toBe('');
     });
 
     it('shows no type chips when every query has the same type', async () => {

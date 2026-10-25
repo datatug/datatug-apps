@@ -40,12 +40,12 @@ export type NoticeTone = 'light' | 'warning' | 'danger';
     <ion-card [attr.data-testid]="testId()" [attr.data-tone]="tone()">
       @switch (tone()) {
         @case ('warning') {
-          <ion-item-divider color="warning">
+          <ion-item-divider color="warning" class="tone-warning">
             <ng-container [ngTemplateOutlet]="title" />
           </ion-item-divider>
         }
         @case ('danger') {
-          <ion-item-divider color="danger">
+          <ion-item-divider color="danger" class="tone-danger">
             <ng-container [ngTemplateOutlet]="title" />
           </ion-item-divider>
         }
@@ -66,6 +66,19 @@ export type NoticeTone = 'light' | 'warning' | 'danger';
   styles: `
     :host {
       display: block;
+    }
+    /* The app's global divider rule (styles.scss) paints every divider light; the status tones keep Ionic's colours. */
+    .tone-warning {
+      --background: var(--ion-color-warning);
+      --color: var(--ion-color-warning-contrast);
+      background: var(--ion-color-warning);
+      color: var(--ion-color-warning-contrast);
+    }
+    .tone-danger {
+      --background: var(--ion-color-danger);
+      --color: var(--ion-color-danger-contrast);
+      background: var(--ion-color-danger);
+      color: var(--ion-color-danger-contrast);
     }
     h2 {
       margin: 0;

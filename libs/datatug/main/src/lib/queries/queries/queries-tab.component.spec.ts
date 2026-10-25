@@ -526,6 +526,27 @@ describe('QueriesTabComponent — query type chips', () => {
     expect(rows()).toBe(2);
   });
 
+  it('filters by chips alone across folders, and reports filtering', () => {
+    const tab = fixture.componentInstance;
+    tab.currentFolder = {
+      path: '~',
+      id: '~',
+      items: [],
+      folders: [
+        {
+          id: 'sub',
+          items: [
+            { id: 'h', title: 'Nested http', request: { queryType: QueryType.HTTP, text: 'GET /' } },
+            { id: 's', title: 'Nested sql', request: { queryType: QueryType.SQL, text: 'select 1' } },
+          ],
+        },
+      ],
+    } as never;
+    tab.setSelectedTypes(new Set(['HTTP']));
+    expect(tab.isFiltering()).toBe(true);
+    expect(tab.filteredItems?.map((i) => i.query.id)).toEqual(['h']);
+  });
+
   it('applies the chips to the text filter results too', () => {
     const tab = fixture.componentInstance;
     tab.filter = 'one';

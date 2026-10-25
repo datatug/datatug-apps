@@ -5,14 +5,25 @@ import {
   Input,
   OnDestroy,
   computed,
+  effect,
   inject,
   input,
   signal,
 } from '@angular/core';
 import { Router, RouterLink, UrlTree } from '@angular/router';
-import { IonButton, IonItem, IonLabel, IonList } from '@ionic/angular';
-import { Observable, Subscription } from 'rxjs';
-import type { IProjectRef } from '../../../core/project-context';
+import {
+  IonBadge,
+  IonButton,
+  IonItem,
+  IonLabel,
+  IonList,
+} from '@ionic/angular';
+import { Observable, Subscription, of } from 'rxjs';
+import { catchError } from 'rxjs/operators';
+import {
+  equalProjectRef,
+  type IProjectRef,
+} from '../../../core/project-context';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { QueriesService } from '../../../queries/queries.service';
@@ -38,8 +49,11 @@ interface QueryLink {
   readonly title: string;
   readonly type: string;
   readonly href: UrlTree;
-  readonly createdAt: string;
+  /** Undefined when the definition has no valid creation timestamp: no date is shown and it sorts last. */
+  readonly createdAt: string | undefined;
   readonly createdTime: number;
+  /** Comes from the user's personal queries rather than the shared tree. */
+  readonly personal: boolean;
   /** Lazily reads the query text for the row's hover preview. */
   readonly loadText: () => Observable<string | undefined>;
 }
@@ -65,20 +79,20 @@ function previewQueries(
   ref: IProjectRef,
   root: IQueryFolder,
   textOf: (id: string, listed?: string) => () => Observable<string | undefined>,
+  personal = false,
 ): QueryLink[] {
   const queries: QueryLink[] = [];
   const visit = (folder: IQueryFolder, path: string): void => {
     for (const query of folder.items ?? []) {
       const id = [path, query.id].filter(Boolean).join('/');
-      if (!isQueryCreationTime(query.createdAt)) {
-        throw new Error('Saved queries require a valid creation timestamp.');
-      }
+      const dated = isQueryCreationTime(query.createdAt);
       queries.push({
         id,
         title: query.title || query.id,
         type: query.request.queryType,
-        createdAt: query.createdAt,
-        createdTime: Date.parse(query.createdAt),
+        createdAt: dated ? query.createdAt : undefined,
+        createdTime: dated ? Date.parse(query.createdAt) : NaN,
+        personal,
         href: queryHref(router, ref, id),
         loadText: textOf(
           id,
@@ -109,6 +123,7 @@ function previewQueries(
     ListCardComponent,
     QueryListItemComponent,
     SelectableChipsComponent,
+    IonBadge,
     IonButton,
     IonItem,
     IonLabel,
@@ -120,28 +135,28 @@ function previewQueries(
       filterNoun="queries"
       testId="overview-queries-panel"
       [titleHref]="linkToPage() ? listHref() : undefined"
-      [filterable]="state() === 'ready'"
-      [count]="state() === 'ready' ? allQueries().length : undefined"
+      [filterable]="view() === 'ready'"
+      [count]="view() === 'ready' ? allQueries().length : undefined"
       [matchCount]="matchCount()"
       [sortOptions]="sortOptions"
-      [hideSort]="state() !== 'ready'"
+      [hideSort]="view() !== 'ready'"
       [syncUrl]="syncUrl()"
       [(filter)]="filter"
       [(sort)]="sortOrder"
       [(direction)]="sortDirection"
     >
-      @if (state() === 'loading') {
+      @if (view() === 'loading') {
         <ion-list>
           <ion-item><ion-label>Loading project queries…</ion-label></ion-item>
         </ion-list>
-      } @else if (state() === 'error') {
+      } @else if (view() === 'error') {
         <sneat-datatug-error-state
           compact
           what="the queries"
           [error]="failure()"
           (retry)="retry()"
         />
-      } @else if (state() === 'empty') {
+      } @else if (view() === 'empty') {
         <ion-list>
           <ion-item
             ><ion-label
@@ -149,7 +164,8 @@ function previewQueries(
             ></ion-item
           >
         </ion-list>
-      } @else {
+      }
+      @if (view() === 'ready') {
         @if (typeChips() && typeItems().length > 1) {
           <sneat-datatug-selectable-chips
             class="type-chips"
@@ -158,7 +174,9 @@ function previewQueries(
             [(selected)]="selectedTypes"
           />
         }
-        <ion-list>
+      }
+      @if (view() === 'ready') {
+        <ion-list listRows>
           @for (query of queries(); track query.id) {
             <sneat-datatug-query-list-item
               [queryTitle]="query.title"
@@ -167,28 +185,33 @@ function previewQueries(
               [href]="query.href"
               [titleTestId]="'saved-query-' + query.id"
               [loadText]="query.loadText"
-            />
+            >
+              @if (query.personal) {
+                <p queryRowSubtitle>
+                  <ion-badge color="medium">Personal</ion-badge>
+                </p>
+              }
+            </sneat-datatug-query-list-item>
           }
         </ion-list>
-        @if (matchCount() > queries().length) {
-          <div class="query-limit" role="status">
-            <span
-              >Showing {{ queries().length }} of {{ matchCount() }}
-              queries.</span
+      }
+      @if (view() === 'ready' && matchCount() > queries().length) {
+        <div class="query-limit" role="status" listFooter>
+          <span
+            >Showing {{ queries().length }} of {{ matchCount() }} queries.</span
+          >
+          @if (showAllButton()) {
+            <ion-button
+              fill="clear"
+              size="small"
+              data-testid="queries-show-all"
+              (click)="expanded.set(true)"
+              >Show all</ion-button
             >
-            @if (showAllButton()) {
-              <ion-button
-                fill="clear"
-                size="small"
-                data-testid="queries-show-all"
-                (click)="expanded.set(true)"
-                >Show all</ion-button
-              >
-            } @else {
-              <a [routerLink]="listHref()">View all queries</a>
-            }
-          </div>
-        }
+          } @else {
+            <a [routerLink]="listHref()">View all queries</a>
+          }
+        </div>
       }
     </sneat-datatug-list-card>
   `,
@@ -210,6 +233,31 @@ function previewQueries(
   ],
 })
 export class ProjectQueriesPreviewComponent implements OnDestroy {
+  constructor() {
+    // Personal queries load beside the shared ones; a tree that cannot be read here contributes nothing.
+    effect((onCleanup) => {
+      const ref = this.ref();
+      this.personalQueries.set([]);
+      if (!ref || !this.includePersonal()) return;
+      const personal = this.queriesService
+        .getQueriesFolder(ref, '~', 'personal')
+        .pipe(catchError(() => of(undefined)))
+        .subscribe((folder) => {
+          this.personalQueries.set(
+            folder
+              ? previewQueries(
+                  this.router,
+                  ref,
+                  folder,
+                  (id, listed) => this.textPreviews.loader(ref, id, listed),
+                  true,
+                )
+              : [],
+          );
+        });
+      onCleanup(() => personal.unsubscribe());
+    });
+  }
   private readonly queriesService = inject(QueriesService);
   private readonly router = inject(Router);
   private readonly textPreviews = inject(QueryTextPreviewService);
@@ -217,7 +265,23 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
   protected readonly state = signal<'loading' | 'ready' | 'empty' | 'error'>(
     'loading',
   );
-  protected readonly allQueries = signal<readonly QueryLink[]>([]);
+  private readonly sharedQueries = signal<readonly QueryLink[]>([]);
+  private readonly personalQueries = signal<readonly QueryLink[]>([]);
+  /** Shared queries, then the personal ones that no shared query already has. */
+  protected readonly allQueries = computed<readonly QueryLink[]>(() => {
+    const shared = this.sharedQueries();
+    const ids = new Set(shared.map((query) => query.id));
+    return [
+      ...shared,
+      ...this.personalQueries().filter((query) => !ids.has(query.id)),
+    ];
+  });
+  /** Personal queries alone are enough to leave the empty state. */
+  protected readonly view = computed(() =>
+    this.state() === 'empty' && this.allQueries().length
+      ? 'ready'
+      : this.state(),
+  );
   @Input() querySource?: Observable<IQueryFolder | null | undefined>;
   /** Rows shown before the "Show all" button / "View all queries" link. */
   readonly limit = input(defaultLimit);
@@ -225,6 +289,11 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
   readonly showAllButton = input(false);
   /** Whether the title links to the Queries page (off on that page itself). */
   readonly linkToPage = input(true);
+  /**
+   * Also list the user's personal queries (marked with a badge). A personal tree that cannot be read here (no agent
+   * for a GitHub project, an agent without personal support) just contributes nothing.
+   */
+  readonly includePersonal = input(false);
   /** Show the query types present as selectable chips. */
   readonly typeChips = input(false);
   readonly syncUrl = input(false);
@@ -278,9 +347,9 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
   protected readonly queries = computed(() =>
     this.expanded() ? this.sorted() : this.sorted().slice(0, this.limit()),
   );
-  protected readonly total = signal(0);
   protected readonly failure = signal<unknown>(undefined);
   private currentRef?: IProjectRef;
+  private readonly ref = signal<IProjectRef | undefined>(undefined);
 
   protected retry(): void {
     this.projectRef = this.currentRef;
@@ -289,13 +358,17 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
 
   @Input() set projectRef(ref: IProjectRef | undefined) {
     this.load?.unsubscribe();
+    // A retry (same project) keeps what the person typed, or what the URL restored.
+    if (!equalProjectRef(this.currentRef, ref)) {
+      this.filter.set('');
+      this.selectedTypes.set(new Set());
+      this.expanded.set(false);
+    }
     this.currentRef = ref;
+    this.ref.set(ref);
     this.failure.set(undefined);
-    this.allQueries.set([]);
-    this.total.set(0);
-    this.filter.set('');
-    this.selectedTypes.set(new Set());
-    this.expanded.set(false);
+    this.sharedQueries.set([]);
+    this.personalQueries.set([]);
     this.listHref.set(
       ref ? this.router.parseUrl(projectPageHref(ref, 'queries')) : undefined,
     );
@@ -313,12 +386,11 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
                 this.textPreviews.loader(ref, id, listed),
               )
             : [];
-          this.total.set(all.length);
-          this.allQueries.set(all);
+          this.sharedQueries.set(all);
           this.state.set(all.length ? 'ready' : 'empty');
         } catch (error) {
           this.failure.set(error);
-          this.allQueries.set([]);
+          this.sharedQueries.set([]);
           this.state.set('error');
         }
       },

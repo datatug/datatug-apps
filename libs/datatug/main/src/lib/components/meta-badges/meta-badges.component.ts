@@ -17,16 +17,18 @@ export interface MetaBadge {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [IonBadge],
   template: `
-    <div class="badges" role="list" [attr.aria-label]="groupLabel()">
-      @for (badge of items(); track badge.label) {
-        <ion-badge
-          role="listitem"
-          [color]="badge.color ?? 'medium'"
-          [attr.data-badge]="badge.label"
-          ><span class="badge-label">{{ badge.label }}:</span>
-          {{ badge.value }}</ion-badge
-        >
-      }
+    <div class="badges">
+      <div class="badge-list" role="list" [attr.aria-label]="groupLabel()">
+        @for (badge of items(); track badge.label) {
+          <ion-badge
+            role="listitem"
+            [color]="badge.color ?? 'medium'"
+            [attr.data-badge]="badge.label"
+            ><span class="badge-label">{{ badge.label }}:</span>
+            {{ badge.value }}</ion-badge
+          >
+        }
+      </div>
       <ng-content />
     </div>
   `,
@@ -34,7 +36,8 @@ export interface MetaBadge {
     :host {
       display: block;
     }
-    .badges {
+    .badges,
+    .badge-list {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
