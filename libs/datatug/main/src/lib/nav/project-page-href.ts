@@ -38,7 +38,6 @@ export function projectPageInCurrentSession(
         'overview',
         'board',
         'boards',
-        'entities',
         'entity',
         'env',
         'query',

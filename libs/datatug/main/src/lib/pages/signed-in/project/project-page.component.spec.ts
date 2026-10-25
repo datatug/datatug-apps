@@ -485,7 +485,7 @@ describe('ProjectPage rendering a local-agent store project', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
       'Boards',
       'Queries',
-      'Entities',
+      'Meanings',
       'Databases',
     ]);
     // The count is a standard ion-badge, not a custom chip.
@@ -701,8 +701,8 @@ describe('ProjectPage rendering a local-agent store project', () => {
 
     page.selectTab('entities');
     await fixture.whenStable();
-    expect(card().getAttribute('cardTitle')).toBe('Entities');
-    expect(card().titleHref).toBe(`${base}/entities`);
+    expect(card().getAttribute('cardTitle')).toBe('Meanings');
+    expect(card().titleHref).toBe(`${base}/meanings`);
     fixture.componentInstance.entityFilter.set('inv');
     await fixture.whenStable();
     expect(rows()).toEqual(['Invoice']);
@@ -814,7 +814,7 @@ describe('ProjectPage rendering a local-agent store project', () => {
     });
 
     for (const [tab, label] of [
-      [2, 'Entities'],
+      [2, 'Meanings'],
       [3, 'Databases'],
     ] as const) {
       fixture.nativeElement

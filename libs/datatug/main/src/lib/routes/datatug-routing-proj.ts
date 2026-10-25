@@ -285,11 +285,10 @@ export const datatugProjectRoutes: Routes = [
       import('../cards/cards-page.component').then((m) => m.CardsPageComponent),
   },
   {
+    // Meanings is the one entity screen (a project's entity files and its meaning definitions in one list).
     path: 'entities',
-    loadComponent: () =>
-      import('../pages/signed-in/entities/entities-page.component').then(
-        (m) => m.EntitiesPageComponent,
-      ),
+    pathMatch: 'full',
+    redirectTo: 'meanings',
   },
   {
     path: 'new-entity',
@@ -330,7 +329,7 @@ export const datatugProjectRoutes: Routes = [
   {
     path: 'entity',
     pathMatch: 'full',
-    redirectTo: 'entities',
+    redirectTo: 'meanings',
   },
   {
     path: 'env/:' + routingParamEnvironmentId,
@@ -467,7 +466,6 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'search-schema/:dbModelId',
       'board/:board',
       'boards',
-      'entities',
       'entity/:entityId',
       'env/:environmentId',
       'query',
