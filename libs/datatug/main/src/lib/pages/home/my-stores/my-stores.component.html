@@ -5,10 +5,6 @@
 
   @if (authStatus() === 'authenticated') {
     <ion-list lines="full" class="connected-stores">
-      <ion-item-divider color="light">
-        <ion-label><h3>Connected stores</h3></ion-label>
-      </ion-item-divider>
-
       @if (stores()) {
         @for (store of stores() || []; track store.id) {
           <ion-item button (click)="goStore(store)">
