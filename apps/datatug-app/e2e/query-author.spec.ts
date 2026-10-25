@@ -2687,6 +2687,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect(queriesPage).toHaveCount(1, { timeout: 20_000 });
   await expect(queriesPage.locator('ion-title')).toContainText('Queries');
   await expect(activePage(page)).toHaveCount(1);
+  // The Queries page opens on the flat "All" list; the folder tree is under "By folder".
+  await queriesPage.locator('ion-segment-button[value="folders"]').click();
   await queriesPage.locator('ion-item', { hasText: 'demodb' }).click();
   const invoiceQuery = queriesPage
     .locator('ion-item', { hasText: LONG_HEADER_QUERY_TITLE })

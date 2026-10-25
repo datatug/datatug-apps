@@ -250,6 +250,9 @@ async function openSavedQuery(
     .getByText('Queries', { exact: true });
   await queriesMenuItem.click();
 
+  // The Queries page opens on the flat "All" list; the folder tree is under "By folder".
+  await activePage(page).locator('ion-segment-button[value="folders"]').click();
+
   await expect(
     activePage(page).getByText(folderName, { exact: true }),
   ).toBeVisible({
