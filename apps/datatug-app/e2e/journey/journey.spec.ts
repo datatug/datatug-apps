@@ -250,6 +250,9 @@ async function openSavedQuery(
     .getByText('Queries', { exact: true });
   await queriesMenuItem.click();
 
+  // The Queries page opens on the flat "All" list; the folder tree is under "By folder".
+  await activePage(page).locator('ion-segment-button[value="folders"]').click();
+
   await expect(
     activePage(page).getByText(folderName, { exact: true }),
   ).toBeVisible({
@@ -1065,6 +1068,11 @@ test.describe('Personal queries tab — datatug-cli v0.24.0 root=personal (S174)
     // halves of this test below; `activePage()` (S104) scopes it to the
     // Queries page now that it is the active route.
     const queriesTab = activePage(page).locator('sneat-datatug-queries-tab');
+
+    // The Queries page opens on the flat "All" list; the folder trees live under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
 
     // "switches to Personal" — QueriesPageComponent's own segment control
     // (queries-page.component.html, `ion-segment-button[value="personal"]`).

@@ -13,41 +13,92 @@
 </ion-header>
 
 <ion-content color="light">
-  @if (hostedProject()) {
-    <sneat-datatug-hosted-board-list />
-  } @else if (unsupportedProject()) {
-    <p class="ion-padding" role="status">
-      Boards are unavailable for this project connection or branch.
-    </p>
-  } @else if (loadError()) {
-    <sneat-datatug-error-state
-      what="the boards"
-      [error]="loadFailure()"
-      [hint]="loadGuidance()"
-      (retry)="retryLoad()"
-    />
-  } @else {
-    @if (favoriteBoards().length) {
-      <section class="ion-padding" aria-label="Favorite boards">
-        <h2>Favorites</h2>
-        <p>Saved in this browser.</p>
-        @for (board of favoriteBoards(); track board.id) {
-          <p>
-            <a [routerLink]="boardLink(board.id)">{{
-              board.title || board.id
-            }}</a>
-          </p>
-        }
-      </section>
+  <sneat-datatug-page-content>
+    @if (hostedProject()) {
+      <sneat-datatug-hosted-board-list />
+    } @else if (unsupportedProject()) {
+      <p class="ion-padding" role="status">
+        Boards are unavailable for this project connection or branch.
+      </p>
+    } @else if (loadError()) {
+      <sneat-datatug-error-state
+        what="the boards"
+        [error]="loadFailure()"
+        [hint]="loadGuidance()"
+        (retry)="retryLoad()"
+      />
+    } @else {
+      @if (favoriteBoards().length) {
+        <ion-card
+          role="region"
+          aria-labelledby="favorite-boards-title"
+          data-testid="favorite-boards"
+        >
+          <ion-item-divider color="light">
+            <ion-label
+              ><h2 id="favorite-boards-title">Favorite boards</h2></ion-label
+            >
+            <ion-note slot="end">Saved in this browser</ion-note>
+          </ion-item-divider>
+          <ion-list>
+            @for (board of favoriteBoards(); track board.id) {
+              <ion-item
+                detail
+                [lines]="$last ? 'none' : undefined"
+                [routerLink]="boardLink(board.id)"
+                ><ion-icon
+                  name="star-outline"
+                  slot="start"
+                  color="medium"
+                  aria-hidden="true"
+                />
+                <ion-label>{{ board.title || board.id }}</ion-label></ion-item
+              >
+            }
+          </ion-list>
+        </ion-card>
+      }
+      <sneat-datatug-list-card
+        cardTitle="Boards"
+        filterNoun="boards"
+        testId="boards-list-card"
+        [count]="boards()?.length"
+        [matchCount]="filteredBoards().length"
+        [filterable]="true"
+        [hideSort]="!boards()?.length"
+        [sortOptions]="sortOptions"
+        [syncUrl]="true"
+        [(filter)]="filter"
+        [(sort)]="sort"
+        [(direction)]="direction"
+      >
+        <ion-list listRows>
+          @if (boards(); as items) {
+            @for (board of filteredBoards(); track board.id) {
+              <ion-item
+                detail
+                [lines]="$last ? 'none' : undefined"
+                [routerLink]="boardLink(board.id)"
+                ><ion-icon
+                  name="easel-outline"
+                  slot="start"
+                  color="medium"
+                  aria-hidden="true"
+                />
+                <ion-label>{{ board.title || board.id }}</ion-label></ion-item
+              >
+            } @empty {
+              <ion-item lines="none"
+                ><ion-label color="medium">No boards yet.</ion-label></ion-item
+              >
+            }
+          } @else {
+            <ion-item lines="none"
+              ><ion-label color="medium">Loading boards…</ion-label></ion-item
+            >
+          }
+        </ion-list>
+      </sneat-datatug-list-card>
     }
-    <sneat-card-list
-      [isLoading]="!boards()"
-      noItemsText="No boards yet"
-      [items]="boards()"
-      itemIcon="easel-outline"
-      [isFilterable]="boards() && boards()!.length > 7"
-      [getRouterLink]="getLinkToBoard"
-      (itemClick)="goBoard($event)"
-    />
-  }
+  </sneat-datatug-page-content>
 </ion-content>

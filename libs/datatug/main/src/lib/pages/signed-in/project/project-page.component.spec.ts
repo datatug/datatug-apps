@@ -1,5 +1,4 @@
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
-import { TitleCasePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { CUSTOM_ELEMENTS_SCHEMA, Provider } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -19,7 +18,6 @@ import { Observable, of, Subject, throwError } from 'rxjs';
 import { QueriesService } from '../../../queries/queries.service';
 import { ProjectPageComponent } from './project-page.component';
 import { DatatugBoardService } from '../../../board/core/datatug-board.service';
-import { DatatugFolderComponent } from '../../../folders/ui/datatug-folder.component';
 import { IProjectSummary } from '../../../models/definition/project';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
@@ -419,17 +417,14 @@ describe('ProjectPage rendering a local-agent store project', () => {
         { provide: DatatugBoardService, useValue: {} },
       ],
     })
-      // Real page template + real folder child; Ionic elements and the
+      // Real page template; Ionic elements and the
       // card list render as unknown elements (no Ionic runtime needed).
       .overrideComponent(ProjectPageComponent, {
         set: {
-          imports: [DatatugFolderComponent, RouterLink],
+          imports: [RouterLink],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
-      })
-      .overrideComponent(DatatugFolderComponent, {
-        set: { imports: [TitleCasePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
     return TestBed.createComponent(ProjectPageComponent);
@@ -473,18 +468,27 @@ describe('ProjectPage rendering a local-agent store project', () => {
   it('shows one set of four overview tabs and opens the selected content', async () => {
     const fixture = await createPage('localhost:8989');
     fixture.detectChanges();
+    const segment = fixture.nativeElement.querySelector(
+      'ion-segment.overview-tabs',
+    ) as HTMLElement;
+    expect(segment.getAttribute('aria-label')).toBe(
+      'Project overview sections',
+    );
     const buttons = Array.from(
-      fixture.nativeElement.querySelectorAll('.overview-tabs button'),
-    ) as HTMLButtonElement[];
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual([
+      segment.querySelectorAll('ion-segment-button'),
+    ) as HTMLElement[];
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
       'Boards',
-      'Queries 0',
-      'Entities',
+      'Queries',
+      'Meanings',
       'Databases',
     ]);
-    expect(buttons[1].querySelector('ion-chip')?.textContent?.trim()).toBe('0');
-    expect(fixture.nativeElement.querySelector('ion-segment')).toBeNull();
-    buttons[1].click();
+    // The count is a standard ion-badge, not a custom chip.
+    expect(buttons[1].querySelector('ion-badge')?.textContent?.trim()).toBe('0');
+    expect(fixture.nativeElement.querySelector('.overview-tabs ion-chip')).toBeNull();
+    segment.dispatchEvent(
+      new CustomEvent('ionChange', { detail: { value: 'queries' } }),
+    );
     fixture.detectChanges();
     expect(
       fixture.nativeElement.querySelector(
@@ -514,7 +518,7 @@ describe('ProjectPage rendering a local-agent store project', () => {
     await fixture.whenStable();
     expect(
       fixture.nativeElement
-        .querySelector('.overview-tabs ion-chip')
+        .querySelector('.overview-tabs ion-badge')
         ?.textContent?.trim(),
     ).toBe('2');
     expect(
@@ -526,15 +530,52 @@ describe('ProjectPage rendering a local-agent store project', () => {
     first.next({ id: '~', items: [{ id: 'stale' }] });
     await fixture.whenStable();
     expect(
-      fixture.nativeElement.querySelector('.overview-tabs ion-chip'),
+      fixture.nativeElement.querySelector('.overview-tabs ion-badge'),
     ).toBeNull();
     second.next({ id: '~', items: [] });
     await fixture.whenStable();
     expect(
       fixture.nativeElement
-        .querySelector('.overview-tabs ion-chip')
+        .querySelector('.overview-tabs ion-badge')
         ?.textContent?.trim(),
     ).toBe('0');
+  });
+
+  it('shows Store and Access as badges in the header instead of a text line, with the public data link', async () => {
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const badges = el.querySelector(
+      'sneat-datatug-meta-badges',
+    ) as HTMLElement & { items?: { label: string; value: string }[] };
+    expect(badges).not.toBeNull();
+    expect(badges.items?.map((item) => item.label)).toEqual(
+      expect.arrayContaining(['Store']),
+    );
+    expect(badges.items?.every((item) => item.value.length > 0)).toBe(true);
+    expect(el.querySelector('p.project-context-meta')).toBeNull();
+    expect(el.querySelector('.public-data-link')).not.toBeNull();
+  });
+
+  it('puts the GitHub banner and the sandbox offer in one row container', async () => {
+    const fixture = await createPage(
+      'github.com',
+      'datatug-demo-project@datatug@demo-project-1',
+    );
+    fixture.detectChanges();
+    const row = fixture.nativeElement.querySelector('.overview-notices');
+    expect(row?.querySelector('sneat-datatug-github-reauthorization-banner')).not.toBeNull();
+    expect(row?.querySelector('sneat-datatug-notice-card')).not.toBeNull();
+  });
+
+  it('wraps the page body in the standard content wrapper', async () => {
+    const fixture = await createPage('localhost:8989');
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector(
+        'ion-content > sneat-datatug-page-content',
+      ),
+    ).not.toBeNull();
   });
 
   it('uses sandbox setup copy for an existing signed-in session', async () => {
@@ -614,8 +655,10 @@ describe('ProjectPage rendering a local-agent store project', () => {
     const el: HTMLElement = fixture.nativeElement;
     const base = `/store/localhost:8989/project/${summary.id}`;
     const card = () =>
-      el.querySelector('sneat-datatug-project-tab-panel') as HTMLElement & {
+      el.querySelector('sneat-datatug-list-card') as HTMLElement & {
         titleHref?: string;
+        count?: number;
+        matchCount?: number;
       };
     // happy-dom can report a stale empty textContent for projected nodes, so
     // read the rendered markup instead.
@@ -626,20 +669,35 @@ describe('ProjectPage rendering a local-agent store project', () => {
             .textContent ?? ''
         ).trim(),
       );
-    expect(card().getAttribute('panelTitle')).toBe('Boards');
+    expect(card().getAttribute('cardTitle')).toBe('Boards');
     expect(card().titleHref).toBe(`${base}/boards`);
-    expect(rows()).toEqual(['Sales board', 'Operations']);
+    expect(rows()).toEqual(['Operations', 'Sales board']);
     fixture.componentInstance.boardFilter.set('SALES');
     await fixture.whenStable();
     expect(rows()).toEqual(['Sales board']);
     fixture.componentInstance.boardFilter.set('zzz');
     await fixture.whenStable();
-    expect(rows()).toEqual(['No boards match “zzz”.']);
+    // The list card words the "no matches" state itself; the page reports the counts.
+    expect(rows()).toEqual([]);
+    expect(card().count).toBe(2);
+    expect(card().matchCount).toBe(0);
+
+    // A–Z by default; the direction toggle (a model on the card) reverses it.
+    fixture.componentInstance.boardFilter.set('');
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Operations', 'Sales board']);
+    (
+      fixture.componentInstance as unknown as {
+        boardDirection: { set(value: 'asc' | 'desc'): void };
+      }
+    ).boardDirection.set('desc');
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Sales board', 'Operations']);
 
     page.selectTab('entities');
     await fixture.whenStable();
-    expect(card().getAttribute('panelTitle')).toBe('Entities');
-    expect(card().titleHref).toBe(`${base}/entities`);
+    expect(card().getAttribute('cardTitle')).toBe('Meanings');
+    expect(card().titleHref).toBe(`${base}/meanings`);
     fixture.componentInstance.entityFilter.set('inv');
     await fixture.whenStable();
     expect(rows()).toEqual(['Invoice']);
@@ -666,6 +724,7 @@ describe('ProjectPage rendering a local-agent store project', () => {
     if (!sandbox || !environments || !tabs)
       throw new Error('The sandbox card, environments and tabs must render.');
     expect(sandbox.getAttribute('cardTitle')).toBe('Private DemoDB sandbox');
+    expect(sandbox.tagName.toLowerCase()).toBe('sneat-datatug-notice-card');
     expect(
       sandbox.compareDocumentPosition(environments) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -750,14 +809,16 @@ describe('ProjectPage rendering a local-agent store project', () => {
     });
 
     for (const [tab, label] of [
-      [2, 'Entities'],
+      [2, 'Meanings'],
       [3, 'Databases'],
     ] as const) {
-      (
-        fixture.nativeElement.querySelectorAll('.overview-tabs button')[
-          tab
-        ] as HTMLButtonElement
-      ).click();
+      fixture.nativeElement
+        .querySelector('ion-segment.overview-tabs')
+        .dispatchEvent(
+          new CustomEvent('ionChange', {
+            detail: { value: ['boards', 'queries', 'entities', 'databases'][tab] },
+          }),
+        );
       await fixture.whenStable();
       if (label === 'Databases') {
         expect(fixture.nativeElement.textContent).toContain(
@@ -826,13 +887,10 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
     })
       .overrideComponent(ProjectPageComponent, {
         set: {
-          imports: [DatatugFolderComponent, RouterLink],
+          imports: [RouterLink],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
-      })
-      .overrideComponent(DatatugFolderComponent, {
-        set: { imports: [TitleCasePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
 

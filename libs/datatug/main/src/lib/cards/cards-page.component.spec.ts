@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
 import type { ProjectCardBrief } from '@datatug/board-models';
+import { ErrorStateComponent } from '../components/error-state/error-state.component';
 import { CardsPageComponent } from './cards-page.component';
 import { allText, configureCardsPage, CardsHarness } from './cards-test-harness.spec-helper';
 
@@ -45,8 +46,11 @@ describe('CardsPageComponent', () => {
     expect(text()).toContain('Customer');
     expect(text()).toContain('One customer with the latest orders');
     expect(text()).toContain('customerId ← Customer.CustomerID');
-    expect(text()).toContain('Tooltip');
-    expect(text()).toContain('Panel');
+    const badges = [...fixture.nativeElement.querySelectorAll('ion-badge')].map((b) =>
+      (b as HTMLElement).textContent?.trim(),
+    );
+    expect(badges).toEqual(expect.arrayContaining(['Tooltip', 'Panel']));
+    expect(fixture.nativeElement.querySelector('ion-chip[outline]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('[aria-label="Loading cards"]')).toBeNull();
   });
 
@@ -67,6 +71,7 @@ describe('CardsPageComponent', () => {
     await settle();
     expect(text()).toContain('No cards yet');
     expect(text()).toContain('A card shows one thing about a record');
+    expect(fixture.nativeElement.querySelector('sneat-datatug-list-card')).not.toBeNull();
     const buttons = [...fixture.nativeElement.querySelectorAll('ion-button')].map(
       (b) => (b as HTMLElement).textContent?.trim(),
     );
@@ -94,12 +99,10 @@ describe('CardsPageComponent', () => {
       .fn()
       .mockReturnValueOnce(throwError(() => new Error('Agent unreachable')))
       .mockReturnValue(of([customer]));
-    await create({ service: { listCards } });
+    await create({ service: { listCards }, imports: [ErrorStateComponent] });
     await settle();
-    expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain(
-      'Agent unreachable',
-    );
-    (fixture.nativeElement.querySelector('ion-button') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('sneat-datatug-error-state')).not.toBeNull();
     const retry = [...fixture.nativeElement.querySelectorAll('ion-button')].find(
       (b) => (b as HTMLElement).textContent?.trim() === 'Retry',
     ) as HTMLElement;
@@ -116,23 +119,35 @@ describe('CardsPageComponent', () => {
       service: { listCards: vi.fn(() => of([])) },
     });
     await settle();
-    expect(text()).toContain('Choose an environment');
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-notice-card')?.getAttribute('cardTitle'),
+    ).toBe('Choose an environment');
     expect(harness.service['listCards']).not.toHaveBeenCalled();
   });
 
-  it('filters a long list', async () => {
-    const many = Array.from({ length: 9 }, (_, i) => ({ id: `c${i}`, title: `Card ${i}` }));
+  it('filters and sorts the list card, newest first with undated cards last', async () => {
+    const many: ProjectCardBrief[] = [
+      { id: 'b', title: 'Beta', createdAt: '2026-01-01T00:00:00Z' },
+      { id: 'a', title: 'Alpha' },
+      { id: 'c', title: 'Gamma', createdAt: '2026-02-01T00:00:00Z' },
+    ];
     await create({ service: { listCards: vi.fn(() => of(many)) } });
     await settle();
-    const search = fixture.nativeElement.querySelector('ion-searchbar') as HTMLElement;
-    expect(search).not.toBeNull();
-    search.dispatchEvent(new CustomEvent('ionInput', { detail: { value: 'card 7' } }));
-    await settle();
+    const page = fixture.componentInstance as unknown as {
+      filter: { set(v: string): void };
+      sort: { set(v: string): void };
+      direction: { set(v: string): void };
+    };
+    const titles = () =>
+      [...fixture.nativeElement.querySelectorAll('ion-item h2')].map((e) => e.textContent?.trim());
+    expect(titles()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    page.sort.set('newest');
+    page.direction.set('desc');
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelectorAll('ion-item')).toHaveLength(1);
-    search.dispatchEvent(new CustomEvent('ionInput', { detail: { value: 'zzz' } }));
+    expect(titles()).toEqual(['Gamma', 'Beta', 'Alpha']);
+    page.filter.set('gam');
     fixture.detectChanges();
-    expect(fixture.nativeElement.innerHTML).toContain('No card matches');
+    expect(titles()).toEqual(['Gamma']);
   });
 
   it('shows the cards as saved elsewhere when the page is entered again', async () => {

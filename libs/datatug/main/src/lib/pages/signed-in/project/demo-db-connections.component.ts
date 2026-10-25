@@ -6,7 +6,8 @@ import { firstValueFrom } from 'rxjs';
 import type { IProjectRef } from '../../../core/project-context';
 import { projectPageHref, withQuery } from '../../../nav/project-page-href';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
-import { ProjectTabPanelComponent, matchesOverviewFilter } from './project-tab-panel.component';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
 
 const datasets = ['chinook', 'northwind', 'pubs', 'sakila', 'adventureworks', 'employees'] as const;
 type Dataset = typeof datasets[number];
@@ -109,10 +110,10 @@ function validCatalog(raw: ConnectionCatalog): boolean {
 @Component({
   selector: 'sneat-datatug-demodb-connections',
   standalone: true,
-  imports: [RouterLink, ProjectTabPanelComponent, IonIcon, IonItem, IonLabel, IonList],
+  imports: [RouterLink, ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
   template: `
     @if (catalog()) {
-      <sneat-datatug-project-tab-panel panelTitle="Demo databases" filterNoun="demo databases"
+      <sneat-datatug-list-card cardTitle="Demo databases" filterNoun="demo databases"
         testId="overview-databases-panel" [titleHref]="serversHref()" [(filter)]="filter">
         <ion-list>
           @for (group of filteredGroups(); track group.id) {
@@ -156,8 +157,8 @@ function validCatalog(raw: ConnectionCatalog): boolean {
             </ion-item>
           }
         </ion-list>
-      </sneat-datatug-project-tab-panel>
-      <sneat-datatug-project-tab-panel panelTitle="BigQuery discoveries (setup planned)" [filterable]="false">
+      </sneat-datatug-list-card>
+      <sneat-datatug-list-card cardTitle="BigQuery discoveries (setup planned)" [filterable]="false">
         <ion-list>
           @for (plan of catalog()!.bigQueryPlans; track plan.id) {
             <ion-item>
@@ -167,12 +168,12 @@ function validCatalog(raw: ConnectionCatalog): boolean {
             </ion-label></ion-item>
           }
         </ion-list>
-      </sneat-datatug-project-tab-panel>
+      </sneat-datatug-list-card>
     } @else if (error()) {
-      <sneat-datatug-project-tab-panel panelTitle="Demo databases" testId="overview-databases-panel"
+      <sneat-datatug-list-card cardTitle="Demo databases" testId="overview-databases-panel"
         [titleHref]="serversHref()" [filterable]="false">
         <ion-list><ion-item lines="none"><ion-label role="alert">{{ error() }}</ion-label></ion-item></ion-list>
-      </sneat-datatug-project-tab-panel>
+      </sneat-datatug-list-card>
     }
   `,
 })
@@ -193,7 +194,7 @@ export class DemoDbConnectionsComponent {
   readonly filter = signal('');
   protected readonly filteredGroups = computed(() => {
     const filter = this.filter();
-    return this.groups().filter((group) => matchesOverviewFilter(filter, this.title(group.id),
+    return this.groups().filter((group) => matchesListFilter(filter, this.title(group.id),
       ...group.connections.map((edition) => this.label(edition.storage)), group.bigQuery ? 'BigQuery' : undefined));
   });
   protected readonly serversHref = signal<string | undefined>(undefined);

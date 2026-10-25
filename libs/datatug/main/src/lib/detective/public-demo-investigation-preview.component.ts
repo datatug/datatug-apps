@@ -17,7 +17,9 @@ import {
   IonCardContent,
   IonContent,
   IonHeader,
+  IonIcon,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
@@ -26,6 +28,17 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { tap } from 'rxjs/operators';
+import { searchOutline } from 'ionicons/icons';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { projectPageHref } from '../nav/project-page-href';
 import { isCanonicalPublicDemo } from './public-scenario-catalog';
@@ -66,7 +79,9 @@ const SAMPLES = {
     IonCardContent,
     IonContent,
     IonHeader,
+    IonIcon,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonMenuButton,
@@ -74,6 +89,9 @@ const SAMPLES = {
     IonTitle,
     IonToolbar,
     DetectiveDemoStarterComponent,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
   ],
   templateUrl: './public-demo-investigation-preview.component.html',
   styleUrl: './public-demo-investigation-preview.component.scss',
@@ -114,6 +132,25 @@ export class PublicDemoInvestigationPreviewComponent {
     this.exampleId() === this.sample().id ? this.sample() : undefined,
   );
   protected readonly listing = computed(() => !this.exampleId());
+  protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly sampleIcon = searchOutline;
+  protected readonly filter = signal('');
+  protected readonly sort = signal<string>(SORT_BY_NAME.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  /** The curated examples of this section (one today); the list card still filters and sorts them. */
+  protected readonly samples = computed(() => [this.sample()]);
+  protected readonly rows = computed(() => {
+    const filter = this.filter();
+    return sortByNameOrCreatedAt(
+      this.samples()
+        .filter((sample) =>
+          matchesListFilter(filter, sample.title, sample.description, sample.id),
+        )
+        .map((sample) => ({ sample, name: sample.title, createdAt: undefined })),
+      this.sort(),
+      this.direction(),
+    );
+  });
 
   protected projectHref(page: string) {
     return this.router.parseUrl(projectPageHref(this.projectRef(), page));
@@ -123,8 +160,8 @@ export class PublicDemoInvestigationPreviewComponent {
     return this.projectHref(this.sectionKind());
   }
 
-  protected exampleHref() {
-    return this.projectHref(`${this.sectionKind()}/examples/${this.sample().id}`);
+  protected exampleHref(id: string = this.sample().id) {
+    return this.projectHref(`${this.sectionKind()}/examples/${id}`);
   }
 
   protected queryHref() {

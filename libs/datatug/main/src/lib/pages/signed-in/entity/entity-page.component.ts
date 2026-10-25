@@ -77,8 +77,7 @@ import { QueryTextPreviewService } from '../../../components/query-list-item/que
     // had no ancestor route or module supplying either, so navigating here
     // (clicking an entity from the Entities list) threw `NG0201: No
     // provider found for \`EntityService\`` (confirmed live, S136) — same
-    // fix, same cause, as `EntitiesPageComponent`'s own identical doc
-    // comment.
+    // fix, same cause, as the sibling pages' identical provider comments.
     DatatugServicesStoreModule,
     DatatugServicesUnsortedModule,
     DataGridComponent,

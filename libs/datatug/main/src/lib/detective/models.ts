@@ -83,6 +83,8 @@ export interface CheckDefinition {
   version: number;
   inputs: CheckInput[];
   steps: CheckStep[];
+  /** Optional RFC3339 creation time; lists sort by it ("Newest"), undated last. */
+  createdAt?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -145,6 +147,8 @@ export interface InvestigationScenario {
   version: number;
   inputs: CheckInput[];
   steps: ScenarioStep[];
+  /** Optional RFC3339 creation time; lists sort by it ("Newest"), undated last. */
+  createdAt?: string;
 }
 
 export interface ScenarioStepReceipt {

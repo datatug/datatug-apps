@@ -58,6 +58,30 @@
       "repo": "demo-db/northwind",
       "sha": "83ea600a7eae8b35ad33bf4c53bab6440d697850",
       "why": "The Northwind orders publication and its rights the app admits (libs/datatug/main/src/lib/queries/public-data/public-orders-admission.ts)."
+    },
+    {
+      "id": "meanings-northwind",
+      "repo": "demo-db/northwind",
+      "sha": "f5855699eafaba6f09b7f4897abdb2a304698b67",
+      "why": "The Northwind meaning declarations the Meanings page reads for the demo project (the one entity screen, which replaced Entities)."
+    },
+    {
+      "id": "meanings-chinook",
+      "repo": "demo-db/chinook",
+      "sha": "3e7bb316d8a438eb7e5930067997a4e4543a275c",
+      "why": "The Chinook ModelSpec the demo project's meanings point at; read by the Meanings page."
+    },
+    {
+      "id": "meanings-core",
+      "repo": "meaninggraph/core",
+      "sha": "982916d73f0a35ff2558b0062f58aa3ac4f24d97",
+      "why": "The MeaningGraph core meanings the demo project uses; read by the Meanings page."
+    },
+    {
+      "id": "meanings-registry",
+      "repo": "meaninggraph/registry",
+      "sha": "ed1dd43027864889f8e887cdac3c505068792f93",
+      "why": "The pinned MeaningGraph registry index the Meanings page reads to admit non-root meaning graphs."
     }
   ]
 }

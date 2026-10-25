@@ -13,10 +13,8 @@ import { getDbServerId } from '../../../models/definition/apis/database';
 import { tryProjectUrl } from '../../../nav/nav-models';
 import { DbServerService } from '../../../services/unsorted/db-server.service';
 import { projectPageHref } from '../../../nav/project-page-href';
-import {
-  ProjectTabPanelComponent,
-  matchesOverviewFilter,
-} from './project-tab-panel.component';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
 
 interface ServerLink {
   readonly id: string;
@@ -30,10 +28,10 @@ interface ServerLink {
 @Component({
   selector: 'sneat-datatug-project-database-servers-preview',
   standalone: true,
-  imports: [ProjectTabPanelComponent, IonIcon, IonItem, IonLabel, IonList],
+  imports: [ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
   template: `
-    <sneat-datatug-project-tab-panel
-      panelTitle="Database connections"
+    <sneat-datatug-list-card
+      cardTitle="Database connections"
       filterNoun="database connections"
       testId="overview-databases-panel"
       [titleHref]="serversHref()"
@@ -94,7 +92,7 @@ interface ServerLink {
           </ion-item>
         </ion-list>
       }
-    </sneat-datatug-project-tab-panel>
+    </sneat-datatug-list-card>
   `,
 })
 export class ProjectDatabaseServersPreviewComponent implements OnDestroy {
@@ -107,7 +105,7 @@ export class ProjectDatabaseServersPreviewComponent implements OnDestroy {
   protected readonly filteredServers = computed(() => {
     const filter = this.filter();
     return this.servers().filter((server) =>
-      matchesOverviewFilter(filter, server.label, server.driver),
+      matchesListFilter(filter, server.label, server.driver),
     );
   });
   protected readonly serversHref = signal<string | undefined>(undefined);

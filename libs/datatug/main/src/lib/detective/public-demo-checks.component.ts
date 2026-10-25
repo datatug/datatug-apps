@@ -12,11 +12,24 @@ import {
   IonButton,
   IonCard,
   IonCardContent,
+  IonIcon,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
-  IonSpinner,
 } from '@ionic/angular';
+import { shieldCheckmarkOutline } from 'ionicons/icons';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
+import { CheckSummary, summarizeCheck } from './check-summary';
+import { DemoNoticeComponent } from './demo-notice.component';
 import { IProjectRef } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
 import { CheckDefinition, CheckRun } from './models';
@@ -36,16 +49,31 @@ import { ValidationRunResultsComponent } from './validation-run-results.componen
     IonButton,
     IonCard,
     IonCardContent,
+    IonIcon,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
-    IonSpinner,
+    DemoNoticeComponent,
+    ListCardComponent,
+    NoticeCardComponent,
     ValidationRunResultsComponent,
   ],
 })
 export class PublicDemoChecksComponent {
   readonly project = input.required<IProjectRef>();
   readonly checkId = input<string>();
+  /** Title and text of the demo notice; the page that shows the demo can word them for its own project. */
+  readonly noticeTitle = input('Public demo');
+  readonly noticeParagraphs = input<readonly string[]>([
+    'Browse saved Checks and run them in your browser against the demo project’s pinned sample data.',
+    'This demo is read-only. Results stay in this visit; they are not saved or shared. Authoring, inputs, nested Checks and other sources require a connected project store.',
+  ]);
+  protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly rowIcon = shieldCheckmarkOutline;
+  protected readonly filter = signal('');
+  protected readonly sort = signal<string>(SORT_BY_NAME.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
   private readonly service = inject(PublicDemoChecksService);
   protected readonly checks = signal<CheckDefinition[]>([]);
   protected readonly loading = signal(false);
@@ -53,6 +81,28 @@ export class PublicDemoChecksComponent {
   protected readonly error = signal('');
   protected readonly runs = signal<CheckRun[]>([]);
   protected readonly selectedRun = signal<CheckRun | undefined>(undefined);
+  /** Rows of the list card: filtered by title, id, description and what the check looks at, then sorted. */
+  protected readonly rows = computed(() => {
+    const filter = this.filter();
+    const matching = this.checks()
+      .map((check) => ({
+        check,
+        summary: summarizeCheck(check) satisfies CheckSummary,
+        name: check.title || check.id,
+        createdAt: check.createdAt,
+      }))
+      .filter((row) =>
+        matchesListFilter(
+          filter,
+          row.check.title,
+          row.check.id,
+          row.check.description,
+          row.summary.targets,
+          row.summary.expectations,
+        ),
+      );
+    return sortByNameOrCreatedAt(matching, this.sort(), this.direction());
+  });
   protected readonly current = computed(() =>
     this.checks().find((check) => check.id === this.checkId()),
   );

@@ -10,6 +10,7 @@ import {
   inject,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { ErrorLogger } from '@sneat/core';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
@@ -128,32 +129,33 @@ describe('Environments management', () => {
     read: vi.fn<ProjectEnvironmentStateService['read']>(),
     status: vi.fn<ProjectEnvironmentStateService['status']>(),
   };
+  const providers = () => [
+    provideMockErrorLogger(),
+    {
+      provide: DatatugNavContextService,
+      useValue: { currentProject: project },
+    },
+    {
+      provide: SneatAuthStateService,
+      useValue: {
+        authState: of({ status: 'authenticated', user: { uid: 'u1' } }),
+      },
+    },
+    {
+      provide: ProjectAssetsReadService,
+      useValue: { legacyEnvironments: vi.fn() },
+    },
+    { provide: ProjectEnvironmentStateService, useValue: api },
+    { provide: EnvironmentOperationRecoveryService, useValue: recovery },
+    { provide: DatatugNavService, useValue: nav },
+    { provide: ErrorLogger, useValue: { logError: vi.fn() } },
+  ];
   beforeEach(async () => {
     vi.clearAllMocks();
     stored = undefined;
     await TestBed.configureTestingModule({
       imports: [EnvironmentsPageComponent],
-      providers: [
-        provideMockErrorLogger(),
-        {
-          provide: DatatugNavContextService,
-          useValue: { currentProject: project },
-        },
-        {
-          provide: SneatAuthStateService,
-          useValue: {
-            authState: of({ status: 'authenticated', user: { uid: 'u1' } }),
-          },
-        },
-        {
-          provide: ProjectAssetsReadService,
-          useValue: { legacyEnvironments: vi.fn() },
-        },
-        { provide: ProjectEnvironmentStateService, useValue: api },
-        { provide: EnvironmentOperationRecoveryService, useValue: recovery },
-        { provide: DatatugNavService, useValue: nav },
-        { provide: ErrorLogger, useValue: { logError: vi.fn() } },
-      ],
+      providers: providers(),
     })
       .overrideComponent(EnvironmentsPageComponent, {
         set: {
@@ -185,6 +187,71 @@ describe('Environments management', () => {
     expect(document.activeElement).toBe(
       fixture.nativeElement.querySelector('input'),
     );
+  });
+  it('lists environments in project order, then filters and sorts A-Z on request', async () => {
+    await TestBed.overrideComponent(EnvironmentsPageComponent, {
+      set: {
+        template: `@for (environment of visibleEnvironments(); track environment.id) { <i data-testid="row">{{environment.id}}</i> }`,
+      },
+    }).compileComponents();
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    const page = fixture.componentInstance as unknown as {
+      filter: { set(value: string): void };
+      sort: { set(value: string): void };
+      direction: { set(value: 'asc' | 'desc'): void };
+    };
+    fixture.detectChanges();
+    response.next({ state, items: state.environments });
+    await fixture.whenStable();
+    const ids = () =>
+      [...fixture.nativeElement.querySelectorAll('[data-testid="row"]')].map(
+        (row) => (row as HTMLElement).textContent,
+      );
+    expect(ids()).toEqual(['prod', 'local']);
+
+    page.sort.set('name');
+    await fixture.whenStable();
+    expect(ids()).toEqual(['local', 'prod']);
+
+    page.direction.set('desc');
+    await fixture.whenStable();
+    expect(ids()).toEqual(['prod', 'local']);
+
+    page.filter.set('LOC');
+    await fixture.whenStable();
+    expect(ids()).toEqual(['local']);
+  });
+  it('renders the real list card: count, name sort and a filter with no matches', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [EnvironmentsPageComponent],
+      providers: [provideRouter([]), ...providers()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges();
+    response.next({ state, items: state.environments });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const rows = () =>
+      [...el.querySelectorAll('[data-testid="environment-list-item"]')].map(
+        (row) => row.textContent?.trim(),
+      );
+    expect(
+      el.querySelector('[data-testid="list-card-count"]')?.textContent,
+    ).toContain('2');
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toContain('prod');
+    const page = fixture.componentInstance as unknown as {
+      filter: { set(value: string): void };
+    };
+    page.filter.set('zzz');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(rows()).toHaveLength(0);
+    expect(
+      el.querySelector('[data-testid="list-card-no-matches"]'),
+    ).not.toBeNull();
   });
   it('repaints asynchronously and preserves canonical custom order with compact safety metadata', async () => {
     const fixture = TestBed.createComponent(EnvironmentsPageComponent);

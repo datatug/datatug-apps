@@ -64,7 +64,7 @@ async function setup(scope = fakeScope()) {
   };
   const button = (label: string) =>
     Array.from(el.querySelectorAll<HTMLElement>('ion-button')).find((node) => node.innerHTML.includes(label));
-  const links = () => Array.from(el.querySelectorAll<HTMLAnchorElement>('ul a')).map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
+  const links = () => Array.from(el.querySelectorAll<HTMLElement>('ion-item[detail]')).map((item) => [renderedText(item).trim(), item.getAttribute('href')]);
   return { fixture, el, text, respond, fail, button, links, api, scope, requests, stable };
 }
 
@@ -78,9 +78,10 @@ describe('HostedBoardListComponent', () => {
 
     await respond([{ id: 'sales', title: 'Sales overview' }, { id: 'ops' }]);
     expect(text()).not.toContain('Loading boards…');
+    // A–Z by default.
     expect(links()).toEqual([
-      ['Sales overview', expect.stringMatching(/\/board\/sales\?environment=demo$/)],
       ['ops', expect.stringMatching(/\/board\/ops\?environment=demo$/)],
+      ['Sales overview', expect.stringMatching(/\/board\/sales\?environment=demo$/)],
     ]);
   });
 

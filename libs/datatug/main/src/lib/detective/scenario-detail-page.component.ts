@@ -18,6 +18,7 @@ import {
   IonContent,
   IonHeader,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
@@ -31,6 +32,7 @@ import {
   detectiveErrorMessage,
 } from './detective-client.service';
 import { useDetectivePageContext } from './detective-page-context';
+import { PageContentComponent } from '../components/page-content/page-content.component';
 import { DetectiveState } from './models';
 
 @Component({
@@ -39,6 +41,7 @@ import { DetectiveState } from './models';
   styleUrl: './detective-pages.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    PageContentComponent,
     CommonModule,
     RouterLink,
     IonBackButton,
@@ -49,6 +52,7 @@ import { DetectiveState } from './models';
     IonContent,
     IonHeader,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonMenuButton,
