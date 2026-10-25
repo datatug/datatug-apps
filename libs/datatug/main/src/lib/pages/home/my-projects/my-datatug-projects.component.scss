@@ -19,6 +19,15 @@
   display: flex;
   justify-content: flex-end;
   padding: 8px 16px 16px;
+
+  // On a narrow phone the label wraps inside the button instead of overflowing the card.
+  ion-button {
+    max-width: 100%;
+    white-space: normal;
+    --padding-top: 8px;
+    --padding-bottom: 8px;
+    height: auto;
+  }
 }
 
 .empty-project-visual {
