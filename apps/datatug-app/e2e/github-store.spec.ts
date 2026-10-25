@@ -48,8 +48,8 @@ const GITHUB_FAKE_DIR = process.env['DATATUG_E2E_GITHUB_FAKE'];
 
 const projectOverviewButton = (page: Page, name: string) =>
   activePage(page)
-    .getByRole('group', { name: 'Project overview sections' })
-    .getByRole('button', { name, exact: true });
+    .locator('ion-segment.overview-tabs')
+    .locator(`ion-segment-button[value="${name.toLowerCase()}"]`);
 
 test.skip(
   process.env['DATATUG_E2E_OFFLINE'] === '1' && !GITHUB_FAKE_DIR,
@@ -679,6 +679,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
       })
       .click();
     await expect(page).toHaveURL(`${PAGES_URL}/queries`);
+    // The flat "All" list is the default; the folder tree is under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
     await activePage(page).getByText('customers', { exact: true }).click();
     await activePage(page)
       .locator('ion-item', { hasText: 'Customer invoices' })
@@ -1121,7 +1125,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
       .toBe(PROJECT_URL);
     await projectOverviewButton(page, 'Databases').click();
     const connections = activePage(page).locator(
-      'sneat-datatug-demodb-connections section.overview-tab-panel',
+      'sneat-datatug-demodb-connections ion-card',
       { hasText: 'Demo databases' },
     );
     await expect(connections.getByText('Demo databases')).toBeVisible({

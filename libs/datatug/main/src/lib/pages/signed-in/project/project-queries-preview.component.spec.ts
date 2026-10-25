@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+import { renderedText } from '../../../testing/rendered-text.spec-helper';
 import { QueriesService } from '../../../queries/queries.service';
 import {
   ProjectQueriesPreviewComponent,
@@ -47,7 +48,9 @@ const sort = async (
   await fixture.whenStable();
 };
 const reverse = async (fixture: Awaited<ReturnType<typeof create>>) => {
-  fixture.nativeElement.querySelector('ion-button').click();
+  fixture.nativeElement
+    .querySelector('[data-testid="list-card-direction"]')
+    .click();
   await fixture.whenStable();
 };
 
@@ -72,7 +75,7 @@ describe('project query overview', () => {
     );
     await reverse(fixture);
     expect(titles(fixture.nativeElement)).toEqual(['Alpha', 'Bravo', 'Zulu']);
-    await sort(fixture, 'alphabetical');
+    await sort(fixture, 'name');
     expect(titles(fixture.nativeElement)).toEqual(['Alpha', 'Bravo', 'Zulu']);
     await reverse(fixture);
     expect(titles(fixture.nativeElement)).toEqual(['Zulu', 'Bravo', 'Alpha']);
@@ -95,7 +98,7 @@ describe('project query overview', () => {
       ),
     );
     // Default: Newest first. Switching to names must not carry the descending direction over (Z→A).
-    await sort(fixture, 'alphabetical');
+    await sort(fixture, 'name');
     expect(titles(fixture.nativeElement)).toEqual(['Alpha', 'Bravo', 'Zulu']);
     await reverse(fixture);
     expect(titles(fixture.nativeElement)).toEqual(['Zulu', 'Bravo', 'Alpha']);
@@ -103,18 +106,15 @@ describe('project query overview', () => {
     await sort(fixture, 'newest');
     expect(titles(fixture.nativeElement)).toEqual(['Zulu', 'Bravo', 'Alpha']);
     const direction = fixture.nativeElement.querySelector(
-      'ion-button.query-sort-direction',
+      '[data-testid="list-card-direction"]',
     ) as HTMLElement;
     expect(direction.getAttribute('aria-label')).toBe(
       'Newest first. Reverse sort order',
     );
-    expect(
-      direction.querySelector('.query-sort-direction-short-label')?.textContent?.trim(),
-    ).toBe('Newest');
-    const short = [
-      ...fixture.nativeElement.querySelectorAll('.query-sort-short-label'),
+    const labels = [
+      ...fixture.nativeElement.querySelectorAll('ion-segment-button ion-label'),
     ].map((label: Element) => label.textContent?.trim());
-    expect(short).toEqual(['Name', 'Date']);
+    expect(labels).toEqual(['Date', 'Name']);
   });
 
   it('sorts all recursive queries before taking the first 100 and retains exact paths', async () => {
@@ -232,7 +232,7 @@ describe('project query overview', () => {
       ),
     );
     const el: HTMLElement = fixture.nativeElement;
-    const link = el.querySelector('.tab-panel-header a');
+    const link = el.querySelector('ion-item-divider h2 a');
     expect(link?.textContent?.trim()).toBe('Queries');
     expect(link?.getAttribute('href')).toBe(
       '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/queries',
@@ -250,6 +250,98 @@ describe('project query overview', () => {
     );
     await fixture.whenStable();
     expect(titles(el)).toHaveLength(0);
-    expect(el.textContent).toContain('No queries match “nothing-like-this”.');
+    expect(renderedText(el)).toContain('No queries match “nothing-like-this”.');
+  });
+
+  it('shows the total in the title badge', async () => {
+    const fixture = await create(
+      vi.fn(() =>
+        of({ id: '~', items: [query('A'), query('B'), query('C')] }),
+      ),
+    );
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="list-card-count"]')
+        ?.textContent,
+    ).toBe('3');
+  });
+
+  it('breaks creation-date ties A-Z and keeps newest first', async () => {
+    const fixture = await create(
+      vi.fn(() =>
+        of({
+          id: '~',
+          items: [
+            query('Zed', '2026-02-01T00:00:00Z'),
+            query('Able', '2026-02-01T00:00:00Z'),
+            query('Newest', '2026-05-01T00:00:00Z'),
+          ],
+        }),
+      ),
+    );
+    expect(titles(fixture.nativeElement)).toEqual(['Newest', 'Able', 'Zed']);
+  });
+
+  describe('as the Queries page list', () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      query(
+        `Query ${String(i).padStart(2, '0')}`,
+        new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+      ),
+    );
+
+    async function pageList(items: unknown[]) {
+      const fixture = await create(vi.fn(() => of({ id: '~', items })));
+      fixture.componentRef.setInput('limit', 50);
+      fixture.componentRef.setInput('showAllButton', true);
+      fixture.componentRef.setInput('linkToPage', false);
+      fixture.componentRef.setInput('typeChips', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      return fixture;
+    }
+
+    it('lists the newest 50 with a Show all button that reveals the rest, and no title link', async () => {
+      const fixture = await pageList(many);
+      const el: HTMLElement = fixture.nativeElement;
+      expect(titles(el)).toHaveLength(50);
+      expect(titles(el)[0]).toBe('Query 59');
+      expect(el.querySelector('ion-item-divider h2 a')).toBeNull();
+      expect(el.textContent).toContain('Showing 50 of 60 queries.');
+      expect(el.querySelector('.query-limit a')).toBeNull();
+      (
+        el.querySelector('[data-testid="queries-show-all"]') as HTMLElement
+      ).click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(titles(el)).toHaveLength(60);
+      expect(el.querySelector('[data-testid="queries-show-all"]')).toBeNull();
+    });
+
+    it('offers each query type as a chip and narrows the list to the chosen types', async () => {
+      const fixture = await pageList([
+        query('Sql one'),
+        { ...query('Http one'), request: { queryType: 'HTTP' } },
+        query('Sql two'),
+      ]);
+      const el: HTMLElement = fixture.nativeElement;
+      const chips = () =>
+        [...el.querySelectorAll('sneat-datatug-selectable-chips ion-chip')] as HTMLElement[];
+      expect(chips().map((c) => c.textContent?.trim())).toEqual(['HTTP', 'SQL']);
+      chips()[0].click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(titles(el)).toEqual(['Http one']);
+      chips()[1].click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(titles(el)).toHaveLength(3);
+    });
+
+    it('shows no type chips when every query has the same type', async () => {
+      const fixture = await pageList([query('A'), query('B')]);
+      expect(
+        fixture.nativeElement.querySelector('sneat-datatug-selectable-chips'),
+      ).toBeNull();
+    });
   });
 });

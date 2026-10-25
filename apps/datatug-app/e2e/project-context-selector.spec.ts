@@ -89,11 +89,11 @@ test('overview query sorting uses persisted creation dates and native Ionic tabs
       route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ...definition, createdAt }) }));
   }
   await page.goto(PROJECT_URL);
-  await page.getByRole('button', { name: 'Queries', exact: true }).click();
+  await page.locator('ion-segment.overview-tabs ion-segment-button[value="queries"]').click();
   const preview = page.locator('sneat-datatug-project-queries-preview');
   const rows = preview.locator('sneat-datatug-query-list-item h3');
   await expect(rows).not.toHaveCount(0);
-  await expect(page.locator('.overview-tabs ion-chip')).toHaveText(String(await rows.count()));
+  await expect(page.locator('.overview-tabs ion-badge')).toHaveText(String(await rows.count()));
   await expect(preview.locator('ion-card-title')).toHaveCount(0);
   await expect(preview).not.toContainText('Reusable requests');
   await expect(rows.nth(0)).toHaveText('Artists with albums');
