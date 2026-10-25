@@ -4,7 +4,7 @@ import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/def
 import { type QueryConnectionDescriptor, QueryDispatchError, resolveQueryDispatchPlan } from './query-dispatch';
 import sourceAuthorities from './browser-sqlite-source-authorities.json';
 
-/** URL fragments are never sent to the server. SQL remains an untrusted draft. */
+/** URL-supplied query text remains an untrusted, unsaved draft. */
 export interface PublicSqlHandoff {
   readonly sql: string;
   readonly connectionId: string;
@@ -35,9 +35,29 @@ export function parsePublicSqlHandoff(fragment: string | null | undefined): Publ
   return Object.freeze({ sql, connectionId, autoRun: values.get('run') === '1' });
 }
 
+/** New links carry exact text in q and require an explicit supported language.
+ * Legacy SQL fragments are accepted only when no new handoff parameter exists. */
+export function parsePublicQueryHandoff(params: ParamMap, legacyFragment?: string | null): PublicSqlHandoff | undefined {
+  const hasQuery = params.has('q') || params.has('queryType');
+  if (!hasQuery) return parsePublicSqlHandoff(legacyFragment);
+  if (['q', 'queryType', 'connection', 'run'].some(key => params.getAll(key).length !== 1))
+    throw new Error('A query link requires exactly one q, queryType, connection and run parameter.');
+  if (params.get('queryType') !== 'sql')
+    throw new Error('This queryType is unsupported. Only queryType=sql is available for public read-only query links.');
+  const draft = parsePublicSqlHandoff(new URLSearchParams({
+    sql: params.get('q') ?? '', connection: params.get('connection') ?? '', run: params.get('run') ?? '',
+  }).toString());
+  // Router normalization emits query parameters before clearing the legacy hash.
+  // Identical transitional payloads are one intent; conflicting ones are rejected.
+  const legacy = parsePublicSqlHandoff(legacyFragment);
+  if (legacy && JSON.stringify(legacy) !== JSON.stringify(draft))
+    throw new Error('This query link has conflicting query-string and legacy fragment text.');
+  return draft;
+}
+
 export function publicSqlHandoffRouteAllowed(ref: IProjectRef, params: ParamMap, savedRouteId: string | null, ownDraftId?: string): boolean {
   return ['github', 'github.com'].includes(ref.storeId) && !ref.projectApi && !ref.spaceID &&
-    !savedRouteId && params.keys.every(key => ['id', 'editor', 'env'].includes(key)) &&
+    !savedRouteId && params.keys.every(key => ['id', 'editor', 'env', 'q', 'queryType', 'connection', 'run'].includes(key)) &&
     (!params.get('id') || params.get('id') === ownDraftId);
 }
 

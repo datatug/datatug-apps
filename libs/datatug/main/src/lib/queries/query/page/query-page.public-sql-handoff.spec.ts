@@ -27,11 +27,11 @@ const ref = { storeId: 'github.com', projectId: 'repository@owner@project' };
 const hash = new URLSearchParams({ sql, connection: 'public-fixture', run: '1' }).toString();
 
 describe('public SQL handoff in the existing editor', () => {
-  async function setup(options: { delayedProject?: boolean; catalog?: Promise<ReturnType<typeof publicHandoffConnection>[]>; params?: Record<string, string>; savedId?: string; fragment?: string; priorDraft?: boolean; delayedRoute?: boolean } = {}) {
+  async function setup(options: { delayedProject?: boolean; catalog?: Promise<ReturnType<typeof publicHandoffConnection>[]>; params?: Record<string, string>; savedId?: string; fragment?: string; priorDraft?: boolean; delayedRoute?: boolean; queryString?: boolean } = {}) {
     Object.defineProperty(window, 'history', { value: { ...window.history, state: {} }, writable: true, configurable: true });
     const project = new BehaviorSubject<IProjectContext | undefined>(options.delayedProject ? undefined : { ref } as IProjectContext);
-    const params = new BehaviorSubject(convertToParamMap(options.params ?? {}));
-    const fragment = new BehaviorSubject(options.fragment ?? hash);
+    const params = new BehaviorSubject(convertToParamMap(options.params ?? (options.queryString ? { q: sql, queryType: 'sql', connection: 'public-fixture', run: '1' } : {})));
+    const fragment = new BehaviorSubject<string | null>(options.fragment ?? (options.queryString ? null : hash));
     const routeIds = convertToParamMap({ ...ref, ...(options.savedId ? { queryId: options.savedId } : {}) });
     const routeParams = new Subject<ReturnType<typeof convertToParamMap>>();
     const route = { queryParamMap: params, fragment, paramMap: options.delayedRoute ? routeParams : of(routeIds), snapshot: { paramMap: routeIds, queryParamMap: params.value, fragment: fragment.value, params: {} }, children: [] };
@@ -87,7 +87,7 @@ describe('public SQL handoff in the existing editor', () => {
     expect(h.fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'browser-sqlite' }, definition: expect.objectContaining({ request: { queryType: QueryType.SQL, text: sql } }) }));
     expect(TestBed.inject(SemanticApiService).runQuery).not.toHaveBeenCalled();
     h.component.updateUrl();
-    expect(TestBed.inject(Router).navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ preserveFragment: true, queryParams: expect.objectContaining({ id: undefined }) }));
+    expect(TestBed.inject(Router).navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ fragment: undefined, queryParams: expect.objectContaining({ id: undefined, q: sql, queryType: 'sql' }) }));
     const id = h.component.queryId;
     if (!id) throw new Error('Expected imported draft');
     h.editor.updateQueryState({ ...h.component.queryState, request: { queryType: QueryType.SQL, text: 'SELECT 2;' } as ITextQueryRequest });
@@ -156,6 +156,28 @@ describe('public SQL handoff in the existing editor', () => {
     await h.fixture.whenStable();
     expect(h.component.queryState).toEqual(selected);
     expect(h.component.publicSqlHandoffError()).toContain('active editor changed');
+    expect(h.fx.dispatchStart).not.toHaveBeenCalled();
+  });
+
+  it('opens q/queryType once and keeps edits through URL normalization and cold recreation', async () => {
+    const h = await setup({ queryString: true });
+    expect(h.component.queryBodyText()).toBe(sql);
+    expect(h.fx.dispatchStart).toHaveBeenCalledOnce();
+    h.component.updateUrl();
+    expect(TestBed.inject(Router).navigate).toHaveBeenLastCalledWith([], expect.objectContaining({ fragment: undefined, queryParams: expect.objectContaining({ q: sql, queryType: 'sql', id: undefined }) }));
+    h.editor.updateQueryState({ ...h.component.queryState, request: { queryType: QueryType.SQL, text: 'SELECT edited;' } as ITextQueryRequest });
+    h.route.snapshot.queryParamMap = convertToParamMap({ q: sql, queryType: 'sql', connection: 'public-fixture', run: '1', editor: 'text', env: 'dev' });
+    h.params.next(h.route.snapshot.queryParamMap); h.fragment.next(null);
+    await h.fixture.whenStable();
+    expect(h.component.queryBodyText()).toBe('SELECT edited;');
+    expect(h.fx.dispatchStart).toHaveBeenCalledOnce();
+  });
+
+  it.each(['id', 'result', 'runtime', 'projectApi'])('isolates new q links from protected %s scope', async key => {
+    const params = { q: sql, queryType: 'sql', connection: 'public-fixture', run: '1', [key]: key === 'projectApi' ? 'cloud' : 'existing' };
+    const h = await setup({ params, fragment: '' });
+    expect(h.component.publicSqlHandoffError()).toContain('new public read-only');
+    expect(h.dispatch.connectionCatalog).not.toHaveBeenCalled();
     expect(h.fx.dispatchStart).not.toHaveBeenCalled();
   });
 

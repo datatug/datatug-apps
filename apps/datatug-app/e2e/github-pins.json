@@ -11,12 +11,12 @@
     {
       "id": "demo-browser",
       "repo": "datatug/datatug-demo-project",
-      "sha": "9277f638803d6b1fcf4b1380bd5b727747605288",
+      "sha": "8d176e9c0d1366b606c390b6a89c0a5ce6f75aab",
       "refs": [
         "HEAD",
         "main"
       ],
-      "why": "The browser catalog revision the app admits: required creation dates on every query definition and the server-comparison query the showcase specs read (docs/testing-workflow.md). Bumped to the commit that migrates the demo queries to the TugQL body files and type (datatug-demo-project#88); the three demo pins share that commit."
+      "why": "SQL lesson teaching/full connections and immutable derivative contract; other demo revisions retain their own pins."
     },
     {
       "id": "demo-independent",

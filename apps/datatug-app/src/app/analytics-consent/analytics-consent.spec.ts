@@ -688,6 +688,7 @@ describe('analytics consent', () => {
       '/store/agent1/project/p1/env/e1/db/d1/table/orders/record',
       '/store/agent1/result/r-secret-1',
       '/store/agent1/project/p1/query',
+      '/project/github.com/datatug/datatug-demo-project/sql-lessons/-/query',
     ])(
       'on the link page %s: a route template, never its identifiers, and no page view',
       (pathname) => {
