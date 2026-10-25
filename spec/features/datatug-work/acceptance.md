@@ -63,9 +63,9 @@ Desktop and 390×844 captures verify compact accountability/delegation placement
 
 The final CI correction uses a type-only public package export for the hosted Incident E2E fixture; an emitted-JavaScript check confirms no new runtime dependency. CI also exposed a genuine short-address registry omission: `work` now identifies a GitHub project page, while a directory named `work` still uses the existing explicit `/-` boundary. Git/local Work remains unavailable and invokes no cloud API even when stale Space parameters exist. Exact route/menu assertions now include Work/My Work. This correction passed 170 focused route/menu/Work tests, 590 project-address tests, app lint (0 errors; 10 existing warnings), and the portable `tsc --project apps/datatug-app/tsconfig.work-e2e.json --noEmit` check. The unchanged hosted Work workflow/browser evidence above remains applicable; no new hosted mutation or storage behavior was introduced.
 
-The final real-profile results and sanitised network/console observations are in [results.json](evidence/results.json), [primary diagnostics](evidence/primary-diagnostics.json), [isolation diagnostics](evidence/isolation-diagnostics.json), and the [passing browser log](evidence/browser-run.txt). Expected negative-test 409/403 responses are distinguished from primary-flow errors. No live DemoDB/GitHub request escaped the existing browser guard.
+The final real-profile results and sanitised network/console observations are in [results.json](_evidence/results.json), [primary diagnostics](_evidence/primary-diagnostics.json), [isolation diagnostics](_evidence/isolation-diagnostics.json), and the [passing browser log](_evidence/browser-run.txt). Expected negative-test 409/403 responses are distinguished from primary-flow errors. No live DemoDB/GitHub request escaped the existing browser guard.
 
-The complete service restart is documented by [the safe emulator receipt](evidence/emulator-restart-receipt.json) and [actual browser reload observations](evidence/restart-browser-observation.json). All 11 collection IDs, counts and complete field hashes, plus private record comparisons, were identical before and after export/import: 5 Work records, 4 links, 25 activity entries, 9 Context entries and 1 retained Check run. No raw database values or Auth export are committed. Reproduce the final read-only browser check after the operator restart with `wb run -- node spec/features/datatug-work/reload-persisted.mjs`; it starts/stops its own static 4201 preview and reads the prior run's receipts.
+The complete service restart is documented by [the safe emulator receipt](_evidence/emulator-restart-receipt.json) and [actual browser reload observations](_evidence/restart-browser-observation.json). All 11 collection IDs, counts and complete field hashes, plus private record comparisons, were identical before and after export/import: 5 Work records, 4 links, 25 activity entries, 9 Context entries and 1 retained Check run. No raw database values or Auth export are committed. Reproduce the final read-only browser check after the operator restart with `wb run -- node spec/features/datatug-work/reload-persisted.mjs`; it starts/stops its own static 4201 preview and reads the prior run's receipts.
 
 Console/network observations are classified rather than reported as clean:
 
@@ -84,15 +84,15 @@ One parallel local build/test attempt was killed by the host; the same targeted 
 
 | Workflow | Evidence |
 |---|---|
-| Incident accountability/delegation | [Desktop](evidence/incident-desktop.png), [mobile](evidence/incident-mobile.png) |
-| Inherited and private Context Bags | [Case mobile](evidence/case-context-mobile.png), [private execution](evidence/private-execution-context-desktop.png), [parent proposal review](evidence/parent-context-proposal-review.png) |
-| Retained SQL-backed Check evidence | [Native Case](evidence/case-evidence-desktop.png) |
-| Shared forms and explicit criteria | [Task mobile](evidence/task-form-mobile.png), [Case status mobile](evidence/case-status-mobile.png) |
-| Artefact identity and backlinks | [Check](evidence/check-work-backlinks-desktop.png), [Query](evidence/query-work-backlinks-desktop.png) |
-| Closed Incident and specialised entry point | [Canonical Work](evidence/incident-closed-desktop.png), [native Incident](evidence/incident-native-evidence-desktop.png) |
-| Project overview | [Desktop](evidence/project-work-desktop.png), [mobile](evidence/project-work-mobile.png) |
-| Stale-write recovery | [Conflict review](evidence/stale-write-review-desktop.png) |
-| After full service restart | [Query](evidence/query-after-service-restart.png), [native Incident](evidence/incident-after-service-restart.png) |
+| Incident accountability/delegation | [Desktop](_evidence/incident-desktop.png), [mobile](_evidence/incident-mobile.png) |
+| Inherited and private Context Bags | [Case mobile](_evidence/case-context-mobile.png), [private execution](_evidence/private-execution-context-desktop.png), [parent proposal review](_evidence/parent-context-proposal-review.png) |
+| Retained SQL-backed Check evidence | [Native Case](_evidence/case-evidence-desktop.png) |
+| Shared forms and explicit criteria | [Task mobile](_evidence/task-form-mobile.png), [Case status mobile](_evidence/case-status-mobile.png) |
+| Artefact identity and backlinks | [Check](_evidence/check-work-backlinks-desktop.png), [Query](_evidence/query-work-backlinks-desktop.png) |
+| Closed Incident and specialised entry point | [Canonical Work](_evidence/incident-closed-desktop.png), [native Incident](_evidence/incident-native-evidence-desktop.png) |
+| Project overview | [Desktop](_evidence/project-work-desktop.png), [mobile](_evidence/project-work-mobile.png) |
+| Stale-write recovery | [Conflict review](_evidence/stale-write-review-desktop.png) |
+| After full service restart | [Query](_evidence/query-after-service-restart.png), [native Incident](_evidence/incident-after-service-restart.png) |
 
 ## Boundaries and remaining rollout work
 

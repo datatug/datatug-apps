@@ -8,7 +8,7 @@ The [feature specification](README.md) describes user behaviour and deployment.
 ## Actual browser result
 
 All three real-service Chromium tests passed together from clean disposable
-state: [full log](evidence/browser-full.txt). Auth/Firestore, Backend, SQL,
+state: [full log](_evidence/browser-full.txt). Auth/Firestore, Backend, SQL,
 Coordinator and three native Runners were real local services. Work/Watch/
 Context/Check requests were not mocked. Zero guarded DemoDB/GitHub requests
 escaped or reached live external services.
@@ -36,13 +36,13 @@ same event/type and receiving the existing Closed Incident without edit rights.
 
 Selected screenshots:
 
-- [Trigger and notification](evidence/watch-trigger-desktop.png)
-- [Inherited private context selected for real Check](evidence/watch-inherited-context-check-binding.png)
-- [Explicit parent proposal](evidence/parent-context-proposal-review.png)
-- [Recovery before human closure](evidence/watch-recovery-human-resolution.png)
-- [Closed Incident](evidence/incident-closed-desktop.png)
-- [Existing-link context preserved](evidence/watch-existing-link-preserves-context.png)
-- [Mobile handoff](evidence/watch-handoff-mobile.png)
+- [Trigger and notification](_evidence/watch-trigger-desktop.png)
+- [Inherited private context selected for real Check](_evidence/watch-inherited-context-check-binding.png)
+- [Explicit parent proposal](_evidence/parent-context-proposal-review.png)
+- [Recovery before human closure](_evidence/watch-recovery-human-resolution.png)
+- [Closed Incident](_evidence/incident-closed-desktop.png)
+- [Existing-link context preserved](_evidence/watch-existing-link-preserves-context.png)
+- [Mobile handoff](_evidence/watch-handoff-mobile.png)
 
 The full lane ran through E2E revision `28bda2ca`, product source `ff367e6f`.
 Independent cold-load/mobile/direct-control review then found the Watch host
@@ -59,7 +59,7 @@ exactly one actual notification with HTTP 200 and a changed read receipt. It
 also completes the personal one-shot's linked Task through In-progress→Done,
 then verifies the Watch stays completed with identical events, source and five
 email file hashes. **Monitor next occurrence** is visibly enabled and is not
-clicked. See [independent browser evidence](evidence/independent-browser/report.json)
+clicked. See [independent browser evidence](_evidence/_independent-browser/report.json)
 and the central one-shot closure receipt. The emulator-only warning footer can
 overlap the tail of the mobile control label; an actual normal tap was verified.
 
@@ -71,13 +71,13 @@ before/after operational receipt and exact process transitions.
 
 ## Other checks and honest bounds
 
-The [focused UI log](evidence/ui-focused-tests.txt) records **120 passing tests**
-in 12 files; [address tests](evidence/address-tests.txt) record **595 passing**.
+The [focused UI log](_evidence/ui-focused-tests.txt) records **120 passing tests**
+in 12 files; [address tests](_evidence/address-tests.txt) record **595 passing**.
 Final build, lint, TypeScript and verified 11-file RecordsetCompare asset results
 are retained alongside the browser evidence. The pinned artifact's attestation
 was verified; no unverified fallback bundle was substituted.
 
-[Browser diagnostics](evidence/primary-diagnostics.json) have no blocking
+[Browser diagnostics](_evidence/primary-diagnostics.json) have no blocking
 Work/Watch errors. Existing checkout-config CORS, optional local-agent discovery
 refusal, optional GitHub Business Query activity-context 503 and navigation
 cancellations remain recorded; the console was not
