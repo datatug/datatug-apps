@@ -16,6 +16,7 @@
             [attr.data-instance-key]="instance.key"
             [class.database-instance-separated]="!last"
           >
+            <span class="instance-text">
             @if (instance.target) {
               <ion-button
                 size="small"
@@ -35,6 +36,7 @@
               <span> · {{ instance.environments.join(', ') }}</span>
             }
             <span> · {{ instance.availability }}</span>
+            </span>
             @if (instance.source) {
               <ion-button
                 size="small"
@@ -43,6 +45,7 @@
                 target="_blank"
                 rel="noopener noreferrer"
                 [href]="instance.source"
+                [attr.aria-label]="'Source for ' + instance.title"
                 (click)="$event.stopPropagation()"
                 >Source</ion-button
               >

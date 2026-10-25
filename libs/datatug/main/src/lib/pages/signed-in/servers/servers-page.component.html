@@ -54,7 +54,7 @@
         <ion-note>Loading...</ion-note>
       }
     </section>
-    <ion-segment class="servers-tabs" [(ngModel)]="tab">
+    <ion-segment class="servers-tabs" [scrollable]="true" [(ngModel)]="tab">
       <ion-segment-button value="db">
         <ion-label
           >Database sources

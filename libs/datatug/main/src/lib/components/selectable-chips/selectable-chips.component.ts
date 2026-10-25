@@ -57,6 +57,11 @@ export interface SelectableChip {
     ion-chip {
       cursor: pointer;
     }
+    ion-chip ion-icon {
+      font-size: 18px;
+      margin-inline: 0 6px;
+      flex: none;
+    }
     ion-chip:focus-visible {
       outline: 2px solid var(--ion-color-primary);
       outline-offset: 2px;

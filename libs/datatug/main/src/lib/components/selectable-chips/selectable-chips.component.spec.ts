@@ -77,4 +77,14 @@ describe('SelectableChipsComponent', () => {
     expect(space.defaultPrevented).toBe(true);
     expect(fixture.componentInstance.selected().has('SQL')).toBe(false);
   });
+
+  it('shows a hidden-from-AT check icon only on selected chips', async () => {
+    const { fixture, chips } = await create();
+    expect(chips()[0].querySelector('ion-icon')).toBeNull();
+    chips()[0].click();
+    fixture.detectChanges();
+    const icon = chips()[0].querySelector('ion-icon');
+    expect(icon?.getAttribute('aria-hidden')).toBe('true');
+    expect(chips()[1].querySelector('ion-icon')).toBeNull();
+  });
 });
