@@ -189,6 +189,8 @@ export class DatatugNavService {
     project: IProjectContext,
     query: IQueryDef,
     action?: 'execute' | 'edit' | 'create',
+    /** `personal` marks a query of the user's personal tree, so its link cannot mean a shared query with the same id. */
+    source?: 'personal',
   ): void {
     // console.log('goQuery', query.id);
     // The id is its own page segment — `projectUrl()` writes a segment
@@ -218,6 +220,7 @@ export class DatatugNavService {
         },
         queryParams: {
           id: query.id,
+          ...(source ? { source } : {}),
           ...(project.ref.projectApi
             ? { projectApi: project.ref.projectApi, branch: project.ref.branch }
             : {}),

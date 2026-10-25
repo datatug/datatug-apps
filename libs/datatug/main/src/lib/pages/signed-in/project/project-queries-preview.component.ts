@@ -60,13 +60,19 @@ interface QueryLink {
 
 const defaultLimit = 100;
 
-function queryHref(router: Router, ref: IProjectRef, id: string): UrlTree {
+function queryHref(
+  router: Router,
+  ref: IProjectRef,
+  id: string,
+  personal: boolean,
+): UrlTree {
   const page = projectPageHref(ref, ['query', id]);
   const parsed = router.parseUrl(page);
   return new UrlTree(
     parsed.root,
     {
       id,
+      ...(personal ? { source: 'personal' } : {}),
       ...(ref.projectApi ? { projectApi: ref.projectApi } : {}),
       ...(ref.branch ? { branch: ref.branch } : {}),
     },
@@ -93,7 +99,7 @@ function previewQueries(
         createdAt: dated ? query.createdAt : undefined,
         createdTime: dated ? Date.parse(query.createdAt) : NaN,
         personal,
-        href: queryHref(router, ref, id),
+        href: queryHref(router, ref, id, personal),
         loadText: textOf(
           id,
           (query.request as { readonly text?: string } | undefined)?.text,
@@ -135,28 +141,28 @@ function previewQueries(
       filterNoun="queries"
       testId="overview-queries-panel"
       [titleHref]="linkToPage() ? listHref() : undefined"
-      [filterable]="view() === 'ready'"
-      [count]="view() === 'ready' ? allQueries().length : undefined"
+      [filterable]="state() === 'ready'"
+      [count]="state() === 'ready' ? allQueries().length : undefined"
       [matchCount]="matchCount()"
       [sortOptions]="sortOptions"
-      [hideSort]="view() !== 'ready'"
+      [hideSort]="state() !== 'ready'"
       [syncUrl]="syncUrl()"
       [(filter)]="filter"
       [(sort)]="sortOrder"
       [(direction)]="sortDirection"
     >
-      @if (view() === 'loading') {
+      @if (state() === 'loading') {
         <ion-list>
           <ion-item><ion-label>Loading project queries…</ion-label></ion-item>
         </ion-list>
-      } @else if (view() === 'error') {
+      } @else if (state() === 'error') {
         <sneat-datatug-error-state
           compact
           what="the queries"
           [error]="failure()"
           (retry)="retry()"
         />
-      } @else if (view() === 'empty') {
+      } @else if (state() === 'empty') {
         <ion-list>
           <ion-item
             ><ion-label
@@ -165,7 +171,7 @@ function previewQueries(
           >
         </ion-list>
       }
-      @if (view() === 'ready') {
+      @if (state() === 'ready') {
         @if (typeChips() && typeItems().length > 1) {
           <sneat-datatug-selectable-chips
             class="type-chips"
@@ -175,7 +181,7 @@ function previewQueries(
           />
         }
       }
-      @if (view() === 'ready') {
+      @if (state() === 'ready') {
         <ion-list listRows>
           @for (query of queries(); track query.id) {
             <sneat-datatug-query-list-item
@@ -195,7 +201,7 @@ function previewQueries(
           }
         </ion-list>
       }
-      @if (view() === 'ready' && matchCount() > queries().length) {
+      @if (state() === 'ready' && matchCount() > queries().length) {
         <div class="query-limit" role="status" listFooter>
           <span
             >Showing {{ queries().length }} of {{ matchCount() }} queries.</span
@@ -262,9 +268,9 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
   private readonly router = inject(Router);
   private readonly textPreviews = inject(QueryTextPreviewService);
   private load?: Subscription;
-  protected readonly state = signal<'loading' | 'ready' | 'empty' | 'error'>(
-    'loading',
-  );
+  private readonly sharedState = signal<
+    'loading' | 'ready' | 'empty' | 'error'
+  >('loading');
   private readonly sharedQueries = signal<readonly QueryLink[]>([]);
   private readonly personalQueries = signal<readonly QueryLink[]>([]);
   /** Shared queries, then the personal ones that no shared query already has. */
@@ -277,10 +283,10 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
     ];
   });
   /** Personal queries alone are enough to leave the empty state. */
-  protected readonly view = computed(() =>
-    this.state() === 'empty' && this.allQueries().length
+  protected readonly state = computed(() =>
+    this.sharedState() === 'empty' && this.allQueries().length
       ? 'ready'
-      : this.state(),
+      : this.sharedState(),
   );
   @Input() querySource?: Observable<IQueryFolder | null | undefined>;
   /** Rows shown before the "Show all" button / "View all queries" link. */
@@ -358,8 +364,10 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
 
   @Input() set projectRef(ref: IProjectRef | undefined) {
     this.load?.unsubscribe();
-    // A retry (same project) keeps what the person typed, or what the URL restored.
+    // A retry (same project) keeps what the person typed, or what the URL restored, and the personal rows (the
+    // personal-queries effect does not rerun for the same ref object, so clearing them here would lose them).
     if (!equalProjectRef(this.currentRef, ref)) {
+      this.personalQueries.set([]);
       this.filter.set('');
       this.selectedTypes.set(new Set());
       this.expanded.set(false);
@@ -368,11 +376,10 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
     this.ref.set(ref);
     this.failure.set(undefined);
     this.sharedQueries.set([]);
-    this.personalQueries.set([]);
     this.listHref.set(
       ref ? this.router.parseUrl(projectPageHref(ref, 'queries')) : undefined,
     );
-    this.state.set('loading');
+    this.sharedState.set('loading');
     if (!ref) return;
     this.load = (
       this.querySource ??
@@ -387,16 +394,16 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
               )
             : [];
           this.sharedQueries.set(all);
-          this.state.set(all.length ? 'ready' : 'empty');
+          this.sharedState.set(all.length ? 'ready' : 'empty');
         } catch (error) {
           this.failure.set(error);
           this.sharedQueries.set([]);
-          this.state.set('error');
+          this.sharedState.set('error');
         }
       },
       error: (error) => {
         this.failure.set(error);
-        this.state.set('error');
+        this.sharedState.set('error');
       },
     });
   }

@@ -48,13 +48,9 @@ import { PageContentComponent } from '../../../../components/page-content/page-c
 import { HostedBoardListComponent } from './hosted-board-list.component';
 import { isSharedProjectRef } from '../../../../core/project-context';
 import { equalProjectRef } from '../../../../core/project-context';
-import {
-  IProjBoard,
-  IProjItemBrief,
-} from '../../../../models/definition/project';
+import { IProjBoard } from '../../../../models/definition/project';
 import { IProjectContext } from '../../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
-import { DatatugNavService } from '../../../../services/nav/datatug-nav.service';
 import { ProjectAssetsReadService } from '../../../../services/project/project-assets-read.service';
 import { qualifiedLocalReadVersionGuidance } from '../../../../services/project/project-query-api.service';
 import { DatatugServicesNavModule } from '../../../../services/nav/datatug-services-nav.module';
@@ -111,7 +107,6 @@ import { projectPageHref } from '../../../../nav/project-page-href';
 })
 export class BoardsPageComponent implements OnInit, OnDestroy {
   private readonly datatugNavContextService = inject(DatatugNavContextService);
-  private readonly datatugNavService = inject(DatatugNavService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly choices = inject(BoardChoicesService);
   private readonly router = inject(Router);
@@ -264,12 +259,5 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
       githubRefQuery(
         new URLSearchParams(location.search).get('ref') ?? undefined,
       );
-  }
-
-  public goBoard(item: unknown): void {
-    const project = this.project();
-    if (project) {
-      this.datatugNavService.goBoard(project, <IProjItemBrief>item);
-    }
   }
 }

@@ -274,9 +274,7 @@ describe('project query overview', () => {
 
   it('shows the total in the title badge', async () => {
     const fixture = await create(
-      vi.fn(() =>
-        of({ id: '~', items: [query('A'), query('B'), query('C')] }),
-      ),
+      vi.fn(() => of({ id: '~', items: [query('A'), query('B'), query('C')] })),
     );
     expect(
       fixture.nativeElement.querySelector('[data-testid="list-card-count"]')
@@ -344,8 +342,13 @@ describe('project query overview', () => {
       ]);
       const el: HTMLElement = fixture.nativeElement;
       const chips = () =>
-        [...el.querySelectorAll('sneat-datatug-selectable-chips ion-chip')] as HTMLElement[];
-      expect(chips().map((c) => c.textContent?.trim())).toEqual(['HTTP', 'SQL']);
+        [
+          ...el.querySelectorAll('sneat-datatug-selectable-chips ion-chip'),
+        ] as HTMLElement[];
+      expect(chips().map((c) => c.textContent?.trim())).toEqual([
+        'HTTP',
+        'SQL',
+      ]);
       chips()[0].click();
       fixture.detectChanges();
       await fixture.whenStable();
@@ -380,6 +383,54 @@ describe('project query overview', () => {
       expect(renderedText(el)).toContain('Personal');
     });
 
+    it('keeps the personal rows when the list is retried for the same project', async () => {
+      const get = vi.fn((_ref, _path, root) =>
+        of(
+          root === 'personal'
+            ? { id: 'user:me', items: [query('Mine')] }
+            : { id: '~', items: [query('Shared one')] },
+        ),
+      );
+      const fixture = await create(get);
+      fixture.componentRef.setInput('includePersonal', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(titles(fixture.nativeElement)).toContain('Mine');
+      (fixture.componentInstance as unknown as { retry(): void }).retry();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(titles(fixture.nativeElement).sort()).toEqual([
+        'Mine',
+        'Shared one',
+      ]);
+    });
+
+    it('marks a personal query link with its source so it cannot open the shared query of the same id', async () => {
+      const get = vi.fn((_ref, _path, root) =>
+        of(
+          root === 'personal'
+            ? { id: 'user:me', items: [query('Mine')] }
+            : { id: '~', items: [query('Shared one')] },
+        ),
+      );
+      const fixture = await create(get);
+      fixture.componentRef.setInput('includePersonal', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const hrefOf = (title: string) =>
+        (
+          [
+            ...fixture.nativeElement.querySelectorAll(
+              '[data-testid^="saved-query-"]',
+            ),
+          ].find((row) => row.textContent?.trim() === title) as HTMLElement
+        )
+          .closest('a')
+          ?.getAttribute('href');
+      expect(hrefOf('Mine')).toContain('source=personal');
+      expect(hrefOf('Shared one')).not.toContain('source=');
+    });
+
     it('lists only shared queries when personal ones cannot be read', async () => {
       const get = vi.fn((_ref, _path, root) =>
         root === 'personal'
@@ -402,7 +453,10 @@ describe('project query overview', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(fixture.componentInstance.filter()).toBe('alp');
-      fixture.componentRef.setInput('projectRef', { ...ref, projectId: 'other' });
+      fixture.componentRef.setInput('projectRef', {
+        ...ref,
+        projectId: 'other',
+      });
       fixture.detectChanges();
       expect(fixture.componentInstance.filter()).toBe('');
     });

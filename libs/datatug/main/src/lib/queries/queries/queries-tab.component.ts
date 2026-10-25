@@ -422,7 +422,12 @@ export class QueriesTabComponent {
     q = { ...q, id: folderId ? `${folderId}/${q.id}` : q.id };
     const project = this.project();
     if (project) {
-      this.dataTugNavService.goQuery(project, q, action);
+      this.dataTugNavService.goQuery(
+        project,
+        q,
+        action,
+        this.rootFolder() === 'personal' ? 'personal' : undefined,
+      );
     }
   }
 
@@ -514,7 +519,8 @@ export class QueriesTabComponent {
   /** Retry of a list that could not be read. */
   public retryLoad(): void {
     const project = this.project();
-    if (project) this.fetchFolder(project.ref, this.currentFolder.path, this.rootFolder());
+    if (project)
+      this.fetchFolder(project.ref, this.currentFolder.path, this.rootFolder());
   }
 
   private fetchFolder(
@@ -681,10 +687,9 @@ export class QueriesTabComponent {
     const ref = this.project()?.ref;
     if (isGithubReadOnlyProject(ref)) return false;
     return !(
-      (ref?.spaceID !== undefined) ||
+      ref?.spaceID !== undefined ||
       (ref?.projectApi === 'cloud' &&
-      (ref.storeId === 'github.com' || ref.storeId === 'github')
-      )
+        (ref.storeId === 'github.com' || ref.storeId === 'github'))
     );
   }
 
