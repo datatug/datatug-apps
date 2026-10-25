@@ -608,19 +608,13 @@ export async function setSql(page: Page, sql: string): Promise<void> {
   await expect(editor).toBeVisible();
   await editor.click();
   await editor.press('ControlOrMeta+A');
-  // A single very large CDP insert is not reliable (the browser keeps only a tail of it); deliver the
-  // authored text as one real paste event into the same CodeMirror document.
-  await editor.evaluate((element, text) => {
-    const data = new DataTransfer();
-    data.setData('text/plain', text);
-    element.dispatchEvent(
-      new ClipboardEvent('paste', {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }, sql);
+  // A synthetic ClipboardEvent cannot carry text in Firefox: `new ClipboardEvent('paste', {
+  // clipboardData })` exposes no types and an empty `getData('text/plain')`, so CodeMirror's paste
+  // handler inserts nothing and the coordinator never retains a draft. Use Playwright's real
+  // keyboard text input instead: it reaches CodeMirror as trusted beforeinput/input in Chromium,
+  // Firefox and WebKit, replaces the selected document exactly, and delivers this lane's largest
+  // authored input (120 KB) whole in one call in all three.
+  await page.keyboard.insertText(sql);
   // Wait for the whole authored document to reach the coordinator's retained draft, not just its
   // first characters. The draft is the text the challenge will grade; CodeMirror may render only a
   // window of a very long line in the DOM.
