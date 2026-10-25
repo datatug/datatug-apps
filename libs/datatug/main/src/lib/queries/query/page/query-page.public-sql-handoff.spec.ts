@@ -4,7 +4,7 @@ import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { ErrorLogger } from '@sneat/core';
 import { RandomIdService } from '@sneat/random';
 import { AgentContextService, SemanticApiService } from '@sneat/datatug-semantic';
-import { BehaviorSubject, Subject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, take } from 'rxjs';
 import { QueryPageComponent } from './query-page.component';
 import type { IProjectContext } from '../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
@@ -61,6 +61,12 @@ describe('public SQL handoff in the existing editor', () => {
       template: '<output>{{ queryBodyText() }}|{{ publicSqlHandoffLoading() }}|{{ publicSqlHandoffError() }}|{{ runError() }}</output>',
     } }).compileComponents();
     const editor = TestBed.inject(QueryEditorStateService);
+    // The service shares its editor store across instances. A cold fixture with
+    // no project must not inherit the preceding fixture’s selection or drafts.
+    editor.setCurrentQuery('');
+    editor.queryEditorState.pipe(take(1)).subscribe(state => {
+      for (const query of state.activeQueries) editor.closeQuery(query);
+    });
     if (options.priorDraft) editor.newQuery({ id: 'existing-draft', isNew: true, queryType: QueryType.SQL,
       request: { queryType: QueryType.SQL, text: 'SELECT 7;' } as ITextQueryRequest,
       def: { id: 'existing-draft', request: { queryType: QueryType.SQL, text: 'SELECT 7;' } as ITextQueryRequest },
@@ -96,6 +102,23 @@ describe('public SQL handoff in the existing editor', () => {
     h.fragment.next(hash);
     await h.fixture.whenStable();
     expect(h.component.queryBodyText()).toBe('SELECT 2;');
+    expect(h.fx.dispatchStart).toHaveBeenCalledOnce();
+  });
+
+  it('starts a delayed-project fixture without another fixture’s module-scoped editor', async () => {
+    const previous = await setup();
+    expect(previous.component.queryBodyText()).toBe(sql);
+    previous.fixture.destroy();
+    TestBed.resetTestingModule();
+    let finish!: (value: ReturnType<typeof publicHandoffConnection>[]) => void;
+    const h = await setup({ delayedProject: true, catalog: new Promise(resolve => { finish = resolve; }) });
+    expect(h.component.queryBodyText()).toBeUndefined();
+    expect(h.fx.dispatchStart).not.toHaveBeenCalled();
+    h.project.next({ ref } as IProjectContext);
+    finish([publicHandoffConnection()]);
+    await h.fixture.whenStable();
+    expect(h.component.publicSqlHandoffError()).toBeUndefined();
+    expect(h.component.queryBodyText()).toBe(sql);
     expect(h.fx.dispatchStart).toHaveBeenCalledOnce();
   });
 
