@@ -127,4 +127,14 @@ describe('liftProjectQuery: a project href given to [routerLink] as one string c
     expect(serializer.serialize(tree)).toBe(url);
   });
 
+  it('round-trips explicit q/queryType URLs with Unicode, plus, percent, ampersand and hash text', () => {
+    const q = "-- 日本語 + 100% & #\nSELECT 'a+b', 'c&d', '#';\n";
+    const address = '/project/github.com/o/r/sql-lessons/-/query?' + new URLSearchParams({ q, queryType: 'sql', connection: 'fixture', run: '1' });
+    const parsed = serializer.parse(address);
+    expect(parsed.queryParams['q']).toBe(q);
+    expect(parsed.queryParams['queryType']).toBe('sql');
+    expect(parsed.fragment).toBeNull();
+    expect(serializer.parse(serializer.serialize(parsed)).queryParams['q']).toBe(q);
+  });
+
 });

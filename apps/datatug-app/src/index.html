@@ -183,12 +183,12 @@
         } else if (s[0] === 'project' && s[1] && s[1].split('(')[0] === 'github.com') {
           kept = q.slice(1).split('&').filter(function (pair) {
             var key = keyOf(pair);
-            // Only a closed Quick Search page owns q; chat questions are still removed.
+            // Exact Quick Search and query-editor pages own q; chat questions are still removed.
             var quickSearch = !g && p.indexOf('(') < 0 && asciiShort &&
               /^[a-z0-9][a-z0-9-]{0,38}$/.test(s[2] || '') && /^(?!\.{1,2}$)[a-z0-9._-]{1,100}$/.test((s[3] || '').replace(/\.git$/, '')) && !/\.git\.git$/.test(s[3] || '') &&
               p.replace(/^\/+/, '').replace(/\/$/, '').split('/').every(function (part) { return !!part; }) &&
               s.slice(s[4] === 'tree' ? 5 : 4, n - 2).every(function (part) { return part !== '.' && part !== '..' && part === part.trim() && !/[\\/%?#@]/.test(part); }) &&
-              pageOf('quick-search');
+              (pageOf('quick-search') || pageOf('query'));
             return key !== 'msg' && (key !== 'q' || quickSearch);
           });
           if (kept.length !== q.slice(1).split('&').length) {

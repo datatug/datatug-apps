@@ -941,6 +941,12 @@ describe('demo hand-off capture', () => {
       expect(out.replaced).toEqual([path+'?q=customer&x=1']);
       expect(out.stash).toBeUndefined();expect(out.kept.size).toBe(0);
     });
+    it('cold reload preserves explicit query text and type only on the exact unsaved query editor', () => {
+      const path = '/project/github.com/acme/demo/sql-lessons/-/query';
+      const search = '?' + new URLSearchParams({ q: "SELECT '+ & # %';", queryType: 'sql', connection: 'teaching', run: '1', msg: 'private' });
+      expect(run(path, search).replaced).toEqual([path + search.replace(/&msg=private$/, '')]);
+      expect(run(path + '/saved', search).replaced[0]).not.toMatch(/[?&]q=/);
+    });
     it.each([
       '/project/github.com/invalid_owner/repo/quick-search',
       '/project/github.com/acme/repo.git.git/quick-search',

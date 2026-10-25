@@ -320,6 +320,7 @@ describe('navigating to a short address', () => {
             { path: 'chat', component: PageStub },
             { path: 'queries', component: PageStub },
             { path: 'quick-search', component: PageStub },
+            { path: 'query', component: PageStub },
             { path: '', component: PageStub },
           ] as Routes),
       },
@@ -668,6 +669,15 @@ describe('navigating to a short address', () => {
       expect(result.url).toBe(url.replace('&msg=private', ''));
       expect(summary).not.toHaveBeenCalled();
       expect(branch).not.toHaveBeenCalled();
+    });
+    it('retains q and required queryType at the exact unsaved editor through real route normalization', async () => {
+      const address = '/project/github.com/acme/demo/sql-lessons/-/query?' + new URLSearchParams({ q: "SELECT '+ & # %';", queryType: 'sql', connection: 'teaching', run: '1' });
+      const result = await visit(address);
+      const router = TestBed.inject(Router);
+      const parsed = router.parseUrl(result.url);
+      expect(parsed.queryParams['q']).toBe("SELECT '+ & # %';");
+      expect(parsed.queryParams['queryType']).toBe('sql');
+      expect(result.component).toBe(PageStub);
     });
     it.each([
       'quick-searching',

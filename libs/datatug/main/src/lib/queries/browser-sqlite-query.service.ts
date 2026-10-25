@@ -346,11 +346,21 @@ export class BrowserSqliteQueryService {
           throw new QueryDispatchError('The SQLite source-rights publication has an unsupported format.');
         evidence = decodeSourceRightsEvidence(payload);
         const right = evidence.sourceRights?.[0];
+        // Derivatives are admitted only by a reviewed compiled authority, never
+        // by project-provided provenance. Keep the original provider pin intact.
+        const derivation = 'derivation' in authority ? authority.derivation : undefined;
+        const provider = derivation?.upstreamProvider ?? { sha256: target.sha256, bytes: target.bytes };
+        const derivedInputsMatch = !derivation || !!right && right.transformations.length > 0 &&
+          right.pins.some(pin => pin.role === 'input' &&
+            pin.repository === derivation.inputSql.repository && pin.revision === derivation.inputSql.revision &&
+            pin.path === derivation.inputSql.path && pin.sha256 === derivation.inputSql.sha256 && pin.bytes === derivation.inputSql.bytes);
         if (evidence.sourceRights?.length !== 1 || evidence.usedSourceIds?.length !== 1 ||
           evidence.usedSourceIds[0] !== right?.sourceId || right.sourceId !== authority.sourceId || right.evidenceOrigin !== 'publisher-verified' ||
           right.declarationScope !== 'database' || right.source.recordset !== undefined ||
           right.pins.filter((pin) => pin.role === 'provider').length !== 1 ||
-          !right.pins.some((pin) => pin.role === 'provider' && pin.sha256 === target.sha256 && pin.bytes === target.bytes))
+          !right.pins.some((pin) => pin.role === 'provider' && pin.sha256 === provider.sha256 && pin.bytes === provider.bytes &&
+            (!derivation || pin.repository === derivation.upstreamProvider.repository && pin.revision === derivation.upstreamProvider.revision && pin.path === derivation.upstreamProvider.path)) ||
+          !derivedInputsMatch)
           throw new QueryDispatchError('The SQLite source-rights publication does not bind this exact database snapshot.');
       }
     }

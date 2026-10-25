@@ -86,6 +86,7 @@ export function hasQuickSearchOrigin(value: unknown, depth = 0): boolean {
         .split(/[?#]/)[0];
       return (
         !!quickSearchPage(path) ||
+        canonicalQueryEditorPage(path) ||
         sensitiveWorkPage(path) ||
         WORK_API_ROUTE.test(path) ||
         QUICK_SEARCH_API_ROUTE.test(path)
@@ -97,10 +98,20 @@ export function hasQuickSearchOrigin(value: unknown, depth = 0): boolean {
   );
 }
 
+/** Canonical GitHub query editors own URL query text; telemetry must never carry it. */
+function canonicalQueryEditorPage(pathname: string): boolean {
+  if (!/^\/project\/github\.com\//i.test(pathname)) return false;
+  const project = parseProjectUrl(pathname.split(/[?#]/)[0]);
+  if (!project.ok) return false;
+  const rest = project.rest.replace(/^\/sessions\/[A-Za-z0-9_-]{1,128}/, '');
+  return /^\/query(?:\/[^?#]*)?\/?$/.test(rest);
+}
+
 /** Whether pathname (no query or fragment) is a table, view, records, record, query result or result editor page. */
 export function isLinkRoute(pathname: string): boolean {
   const path = pathname.split(/[?#]/)[0];
   return (
+    canonicalQueryEditorPage(path) ||
     sensitiveWorkPage(path) ||
     !!quickSearchPage(path) ||
     watchPage(path) ||

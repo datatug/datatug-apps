@@ -1,4 +1,4 @@
-import { admitPublicSqlHandoff, parsePublicSqlHandoff, publicSqlHandoffRouteAllowed, type PublicSqlHandoff } from '../../public-sql-handoff';
+import { admitPublicSqlHandoff, parsePublicQueryHandoff, publicSqlHandoffRouteAllowed, type PublicSqlHandoff } from '../../public-sql-handoff';
 import {WorkArtifactLinksComponent} from '../../../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../../../evidence/evidence-copy-link.component';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
@@ -7788,7 +7788,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly publicSqlHandoffLoading = signal(false);
   public readonly publicSqlHandoffError = signal<string | undefined>(undefined);
   private publicSqlEntry?: {
-    readonly fragment: string;
+    readonly identity: string;
     readonly payload: PublicSqlHandoff;
     readonly ref: IProjectRef;
     readonly id: string;
@@ -7806,7 +7806,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       ...(params.get('projectApi') ? { projectApi: params.get('projectApi') as 'cloud' | 'local' } : {}),
       ...(params.get('branch') ? { branch: params.get('branch') ?? undefined } : {}),
     };
-    const hasHandoff = !!fragment && /(?:^|&)(?:sql|connection|run)=/.test(fragment);
+    const hasHandoff = params.has('q') || params.has('queryType') || !!fragment && /(?:^|&)(?:sql|connection|run)=/.test(fragment);
     if (hasHandoff && (!publicSqlHandoffRouteAllowed(ref, params, route.get('queryId'), this.publicSqlEntry?.id) ||
       !!route.get('sessionId') || !!this.navigationDraft)) {
       this.publicSqlEntry?.controller.abort();
@@ -7817,7 +7817,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       return false;
     }
     let payload: PublicSqlHandoff | undefined;
-    try { payload = parsePublicSqlHandoff(fragment); }
+    try { payload = parsePublicQueryHandoff(params, fragment); }
     catch (error) {
       this.publicSqlEntry?.controller.abort();
       this.publicSqlEntry = undefined;
@@ -7832,8 +7832,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.publicSqlHandoffError.set(undefined);
       return false;
     }
+    const identity = JSON.stringify(payload);
     const current = this.publicSqlEntry;
-    if (current?.fragment === fragment && equalProjectRef(current.ref, ref)) {
+    if (current?.identity === identity && equalProjectRef(current.ref, ref)) {
       if (this.publicSqlHandoffLoading() && (params.get('env') ?? undefined) !== current.environment) {
         current.controller.abort();
         this.publicSqlHandoffLoading.set(false);
@@ -7843,7 +7844,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     current?.controller.abort();
     this.publicSqlEntry = {
-      fragment: fragment ?? '', payload, ref, id: this.randomIdService.newRandomId(),
+      identity, payload, ref, id: this.randomIdService.newRandomId(),
       environment: params.get('env') ?? undefined,
       controller: new AbortController(), started: false,
       editorRevision: this.publicSqlEditorRevision,
@@ -8345,8 +8346,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   updateUrl(): void {
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
     // Ionic can enter before asynchronous catalog admission has created the draft.
-    // Do not normalize an empty editor over its incoming fragment.
-    if (!this.queryId && this.route.snapshot.fragment) return;
+    // Do not normalize an empty editor over its incoming query handoff.
+    if (!this.queryId && (this.route.snapshot.fragment || this.route.snapshot.queryParamMap.has('q') || this.route.snapshot.queryParamMap.has('queryType'))) return;
     // TODO: make sure not clashes with SqlQueryEditComponent
     // A draft opened from a stored result has no saved id to put in the address: `result` reopens it after a refresh.
     // Once the draft is saved it has an id of its own and `result` is dropped.
@@ -8367,7 +8368,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.route.snapshot.queryParamMap.get('demoDraft') &&
       !this.route.snapshot.queryParamMap.get('id') &&
       !this.route.snapshot.paramMap.get('queryId');
-    // Keep an imported unsaved draft in its fragment, never disguise its random
+    // Keep an imported unsaved draft in query parameters; never disguise its random
     // editor ID as a saved-query address. A reload reopens the original link.
     const unsavedPublicSqlDraft = this.queryState.isNew === true && this.publicSqlEntry?.id === this.queryId;
     const queryParams: Params = {
@@ -8375,10 +8376,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       editor: this.editorTab,
       env: this.queryState.activeEnv?.id,
       ...(savedResultDraft ? { [RESULT_QUERY_PARAM]: undefined } : {}),
+      ...(unsavedPublicSqlDraft && this.publicSqlEntry ? {
+        q: this.publicSqlEntry.payload.sql, queryType: 'sql',
+        connection: this.publicSqlEntry.payload.connectionId,
+        run: this.publicSqlEntry.payload.autoRun ? '1' : '0',
+      } : {}),
     };
     this.router
       .navigate([], {
-        preserveFragment: !!this.publicSqlEntry,
+        ...(unsavedPublicSqlDraft ? { fragment: undefined } : {}),
         replaceUrl: true,
         relativeTo: this.route,
         queryParams,
