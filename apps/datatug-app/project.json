@@ -5,11 +5,6 @@
   "sourceRoot": "apps/datatug-app/src",
   "prefix": "sneat",
   "targets": {
-    "check-teaching-fixture": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "options": { "command": "node scripts/build-chinook-teaching-fixture.mjs" }
-    },
     "e2e-meanings": {
       "executor": "nx:run-commands",
       "cache": false,
@@ -80,8 +75,7 @@
       "dependsOn": [
         "stamp-build-info",
         "stamp-ag-grid-license",
-        "prepare-recordsetcompare",
-        "check-teaching-fixture"
+        "prepare-recordsetcompare"
       ],
       "inputs": ["production", "{workspaceRoot}/tools/recordsetcompare/**/*"],
       "cache": false,

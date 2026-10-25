@@ -180,40 +180,31 @@ describe('generic saved SQL dispatcher with pinned browser fixtures', () => {
     // Demo walk item 2: an incompatible environment falls back to the fixture's own one; the pin is still verified.
     await expect(dispatcher.execute({ projectRef: ref, definition: definition('chinook-billing-browser-sqlite'), environment: 'QA' })).rejects.toThrow(/hash differs/);
   });
-  it('runs teaching and full Chinook populations through the real read-only worker with honest derivative evidence', async () => {
-    const contract = JSON.parse(readFileSync(resolve(process.cwd(), 'apps/datatug-app/src/assets/showcase/chinook-teaching-contract.json'), 'utf8'));
-    activeCatalog.connections.push({ id: contract.connectionId, storage: 'sqlite', environments: ['dev'], fixtureSha256: contract.fixture.sha256,
-      browserFixture: { url: contract.fixture.url, bytes: contract.fixture.bytes, sourceRights: contract.sourceRights } });
-    for (const [connectionId, customers, invoices] of [[contract.connectionId, 4, 21], ['chinook-sqlite', 59, 412]] as const) {
-      const request = { id: 'unsaved', connectionId, request: { queryType: QueryType.SQL,
-        text: 'SELECT (SELECT COUNT(*) FROM Customer) AS Customers, COUNT(*) OVER () AS Invoices FROM Invoice LIMIT 1;' } as ISqlQueryRequest };
-      const result = await execute(dispatcher, request);
-      expect(result.recordset.rows[0].map(cell => Number(cell.value))).toEqual([customers, invoices]);
-      expect(result.runtime).toBe('browser-sqlite');
-      if (connectionId === contract.connectionId) {
-        expect(result.sourceRights?.[0].pins.find(pin => pin.role === 'provider')).toEqual(contract.upstreamProvider);
-        expect(result.sourceRights?.[0].pins.find(pin => pin.role === 'input')).toEqual(contract.inputSql);
-        expect(result.sourceRights?.[0].transformations).toHaveLength(3);
-        expect(result.sourceRights?.[0].source.databaseId).toBe('chinook-teaching');
-      }
-    }
+  it('runs full Chinook populations through the real read-only worker with provider evidence', async () => {
+    const result = await execute(dispatcher, { id: 'unsaved', connectionId: 'chinook-sqlite',
+      request: { queryType: QueryType.SQL,
+        text: 'SELECT (SELECT COUNT(*) FROM Customer) AS Customers, COUNT(*) OVER () AS Invoices FROM Invoice LIMIT 1;' } as ISqlQueryRequest });
+    expect(result.recordset.rows[0].map(cell => Number(cell.value))).toEqual([59, 412]);
+    expect(result.runtime).toBe('browser-sqlite');
+    const provider = result.sourceRights?.[0].pins.find(pin => pin.role === 'provider');
+    expect(provider).toMatchObject({ repository: 'https://github.com/demo-db/chinook',
+      sha256: activeCatalog.connections[1].fixtureSha256, bytes: 1007616 });
+    expect(result.sourceRights?.[0].source.databaseId).toBe('chinook');
   });
 
-  it('refuses tampered derivative rights bytes before starting SQLite', async () => {
-    const contract = JSON.parse(readFileSync(resolve(process.cwd(), 'apps/datatug-app/src/assets/showcase/chinook-teaching-contract.json'), 'utf8'));
-    activeCatalog.connections.push({ id: contract.connectionId, storage: 'sqlite', environments: ['dev'], fixtureSha256: contract.fixture.sha256,
-      browserFixture: { url: contract.fixture.url, bytes: contract.fixture.bytes, sourceRights: contract.sourceRights } });
+  it('refuses tampered full Chinook rights bytes before starting SQLite', async () => {
     const original = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      if (new URL(input).pathname === contract.sourceRights.url) {
-        const payload = JSON.parse(readFileSync(resolve(process.cwd(), 'apps/datatug-app/src', contract.sourceRights.url.slice(1)), 'utf8'));
-        payload.sourceRights[0].pins[0].sha256 = contract.fixture.sha256;
+      if (new URL(input).pathname === '/assets/showcase/chinook-source-rights.json') {
+        const payload = JSON.parse(read('chinook-source-rights.json').toString());
+        payload.sourceRights[0].pins[0].sha256 = '0'.repeat(64);
         return new Response(JSON.stringify(payload));
       }
       return original(input);
     }));
-    await expect(execute(dispatcher, { id: 'forged', connectionId: contract.connectionId,
+    await expect(execute(dispatcher, { id: 'forged', connectionId: 'chinook-sqlite',
       request: { queryType: QueryType.SQL, text: 'SELECT 1;' } as ISqlQueryRequest })).rejects.toThrow(/size|SHA|digest|fingerprint|snapshot|bytes/i);
+    expect(reads).not.toContain('/assets/showcase/chinook.sqlite');
   });
 
 });
