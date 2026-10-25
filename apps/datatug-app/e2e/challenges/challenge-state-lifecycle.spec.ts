@@ -4,14 +4,11 @@ import { join } from 'node:path';
 import { expect, test } from '../helpers/demodb-guard';
 import {
   confirmReset,
-  continueUntimed,
   editorOf,
   gridDataCells,
-  gridRows,
   installTransportAudit,
   installWorkerProbe,
   openChallenge,
-  readEditorText,
   runExploration,
   screenshot,
   setSql,
@@ -21,12 +18,10 @@ import {
 } from './challenge-page';
 import {
   PUBLIC_FOLDER,
-  QA_FOLDER,
   PUBLIC_COMMIT,
   PUBLIC_CHALLENGE_ID,
   PUBLIC_MANIFEST_PATH,
   challengeHref,
-  projectQueriesHref,
   qaChallengeHref,
 } from './challenges-constants';
 

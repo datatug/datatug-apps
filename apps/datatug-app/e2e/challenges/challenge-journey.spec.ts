@@ -97,7 +97,7 @@ test.describe('delete-duplicates journey', () => {
   }, testInfo) => {
     const audit = await installTransportAudit(context);
     const url = publicChallengeHref();
-    const { panel, editor } = await openChallenge(page, url);
+    const { editor } = await openChallenge(page, url);
 
     await expect(page.getByTestId('challenge-pin')).toContainText(PUBLIC_COMMIT.slice(0, 10));
     await expect(page.getByTestId('challenge-readiness')).toContainText('9 pinned fixtures verified');

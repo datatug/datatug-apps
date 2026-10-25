@@ -482,6 +482,7 @@ export async function waitForNewLiveExec(
   } catch (error) {
     throw new Error(
       `${(error as Error).message}\nlast observation: ${JSON.stringify(observation)}`,
+      { cause: error },
     );
   }
   const records = await workerRecords(page);
@@ -749,6 +750,7 @@ async function waitForExecOutcome(
   } catch (error) {
     throw new Error(
       `${(error as Error).message}\nlast observation: ${last}`,
+      { cause: error },
     );
   }
   if (outcome === undefined)
@@ -919,6 +921,7 @@ export async function runExploration(
   } catch (error) {
     throw new Error(
       `${(error as Error).message}\nlast observation: ${last}`,
+      { cause: error },
     );
   }
   if (outcome === undefined)

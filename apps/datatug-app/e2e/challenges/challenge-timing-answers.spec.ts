@@ -18,10 +18,7 @@ import {
   submit,
   waitChallengeReady,
 } from './challenge-page';
-import {
-  qaChallengeHref,
-  DEDUP_SQL,
-} from './challenges-constants';
+import { qaChallengeHref } from './challenges-constants';
 
 /**
  * Timing policies, progressive assistance and all three answer kinds, driven through the real authored QA
