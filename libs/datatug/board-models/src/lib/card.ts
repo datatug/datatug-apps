@@ -39,6 +39,8 @@ export interface ProjectCard extends Omit<BoardCard, 'cols' | 'ref'> {
   description?: string;
   parameters?: CardParameterDef[];
   display?: CardDisplay;
+  /** Optional RFC3339 creation time; lists sort by it ("Newest"), undated last. */
+  createdAt?: string;
 }
 
 /** A dashboard cell's reference to a project card, in place of an inline widget. */
@@ -59,6 +61,8 @@ export interface ProjectCardBrief {
   /** Parameter ids with their match rules, enough to index cell matching without loading every card. */
   parameters?: Pick<CardParameterDef, 'id' | 'type' | 'isRequired' | 'match'>[];
   display?: CardDisplay;
+  /** Optional RFC3339 creation time; lists sort by it ("Newest"), undated last. */
+  createdAt?: string;
 }
 
 /**

@@ -3,7 +3,10 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, type Route, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { GITHUB_PROJECT_PAGE_NAMES } from '@datatug/project-address';
-import { datatugProjectRoutes } from './datatug-routing-proj';
+import {
+  datatugProjectRoutes,
+  sessionWorkspacePages,
+} from './datatug-routing-proj';
 
 describe('Detective Scenario routes', () => {
   it('loads public Scenario details before treating the URL as a Case ID', async () => {
@@ -367,5 +370,24 @@ describe('the project page names of the short GitHub address', () => {
     ).toEqual([]);
     // The hand-off page, routed ahead of the project routes, is a page name too.
     expect(GITHUB_PROJECT_PAGE_NAMES.has('start-chat')).toBe(true);
+  });
+});
+
+describe('session workspace Meanings routes', () => {
+  it('serves every Meanings page inside a session', () => {
+    const paths = sessionWorkspacePages.map((route) => route.path);
+    for (const path of [
+      'meanings',
+      'meanings/new-entity',
+      'meanings/entity',
+      'meanings/new-field',
+      'meanings/field',
+    ])
+      expect(paths).toContain(path);
+  });
+
+  it('redirects the old entities address to meanings inside a session', () => {
+    const route = sessionWorkspacePages.find((r) => r.path === 'entities');
+    expect(route).toMatchObject({ pathMatch: 'full', redirectTo: 'meanings' });
   });
 });

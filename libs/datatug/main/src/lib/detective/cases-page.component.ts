@@ -60,6 +60,16 @@ import {
 import { useDetectivePageContext } from './detective-page-context';
 import { DetectiveDemoStarterComponent } from './detective-demo-starter.component';
 import { DetectiveAiPanelComponent } from './detective-ai-panel.component';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
 import { PublicScenariosPageComponent } from './public-scenarios-page.component';
 import { knowledgeSaveAttempt } from './knowledge-save-attempt';
 import {
@@ -139,6 +149,9 @@ const NEW_CASE = (): DetectiveCase => ({
     DetectiveDemoStarterComponent,
     DetectiveAiPanelComponent,
     PublicScenariosPageComponent,
+    NoticeCardComponent,
+    PageContentComponent,
+    ListCardComponent,
   ],
 })
 export class CasesPageComponent {
@@ -316,6 +329,27 @@ export class CasesPageComponent {
     );
   });
   protected readonly scenarios = computed(() => this.state()?.scenarios || []);
+  protected readonly scenarioSortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly scenarioFilter = signal('');
+  protected readonly scenarioSort = signal<string>(SORT_BY_NAME.id);
+  protected readonly scenarioDirection = signal<ListSortDirection>('asc');
+  /** The saved Scenarios, filtered by title, id and description, then sorted A-Z or newest first. */
+  protected readonly scenarioRows = computed(() => {
+    const filter = this.scenarioFilter();
+    return sortByNameOrCreatedAt(
+      this.scenarios()
+        .filter((scenario) =>
+          matchesListFilter(filter, scenario.title, scenario.id, scenario.description),
+        )
+        .map((scenario) => ({
+          scenario,
+          name: scenario.title || scenario.id,
+          createdAt: scenario.createdAt,
+        })),
+      this.scenarioSort(),
+      this.scenarioDirection(),
+    );
+  });
   protected readonly current = computed(() =>
     this.state()?.cases.find((item) => item.id === this.caseId()),
   );

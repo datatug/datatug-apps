@@ -18,15 +18,27 @@ import {
   IonCardContent,
   IonContent,
   IonHeader,
+  IonIcon,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
   IonNote,
-  IonSpinner,
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
+import { documentTextOutline } from 'ionicons/icons';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
 import { InvestigationScenario, ScenarioStep } from './models';
 import { Observable } from 'rxjs';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
@@ -53,12 +65,16 @@ import {
     IonCardContent,
     IonContent,
     IonHeader,
+    IonIcon,
     IonItem,
+    IonItemDivider,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
     IonLabel,
     IonList,
     IonMenuButton,
     IonNote,
-    IonSpinner,
     IonTitle,
     IonToolbar,
   ],
@@ -87,6 +103,30 @@ export class PublicScenariosPageComponent {
   protected readonly scenario = signal<InvestigationScenario | undefined>(
     undefined,
   );
+  protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly scenarioIcon = documentTextOutline;
+  protected readonly filter = signal('');
+  protected readonly sort = signal<string>(SORT_BY_NAME.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  /** The list card's rows: filtered by title, id and description, then sorted A-Z or newest first. */
+  protected readonly rows = computed(() => {
+    const filter = this.filter();
+    const matching = this.scenarios()
+      .filter((scenario) =>
+        matchesListFilter(
+          filter,
+          scenario.title,
+          scenario.id,
+          scenario.description,
+        ),
+      )
+      .map((scenario) => ({
+        scenario,
+        name: scenario.title || scenario.id,
+        createdAt: scenario.createdAt,
+      }));
+    return sortByNameOrCreatedAt(matching, this.sort(), this.direction());
+  });
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   protected readonly missing = signal(false);

@@ -154,7 +154,7 @@ test('durable meanings CRUD, query references and protected deletion through a r
       ),
     ).toBeVisible();
     await active()
-      .getByRole('link', { name: 'Add entity', exact: true })
+      .getByRole('link', { name: 'New entity', exact: true })
       .click();
     await active()
       .locator('ion-input[formcontrolname="conceptId"] input')
@@ -203,6 +203,9 @@ test('durable meanings CRUD, query references and protected deletion through a r
       path: testInfo.outputPath('00-list-entity-and-field.png'),
       fullPage: true,
     });
+    // A list row opens its entity; the entity page lists the fields that open their own pages.
+    await active().getByText('Customer', { exact: true }).click();
+    await expect(page).toHaveURL(/meanings\/entity\?.*concept=customer/);
     await active().getByText('Customer ID', { exact: true }).click();
     await expect(page).toHaveURL(fieldUrl);
     let catalogResponse = await request.get(endpoint('meanings/catalog'), {

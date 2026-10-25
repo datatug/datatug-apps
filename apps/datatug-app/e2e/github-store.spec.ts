@@ -46,10 +46,18 @@ import { activePage } from './journey/helpers/active-page';
  */
 const GITHUB_FAKE_DIR = process.env['DATATUG_E2E_GITHUB_FAKE'];
 
+/** The Meanings row of a project entity file (not a bare meaning definition from another graph of the same name). */
+const entityFileRow = (page: Page, name: string) =>
+  activePage(page)
+    .getByTestId('meaning-row')
+    .and(activePage(page).locator('[data-source="entity-file"], [data-source="both"]'))
+    .filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+
 const projectOverviewButton = (page: Page, name: string) =>
   activePage(page)
-    .getByRole('group', { name: 'Project overview sections' })
-    .getByRole('button', { name, exact: true });
+    .getByRole('tablist', { name: 'Project overview sections' })
+    .locator('ion-segment-button')
+    .filter({ hasText: new RegExp(`^\\s*${name}`) });
 
 test.skip(
   process.env['DATATUG_E2E_OFFLINE'] === '1' && !GITHUB_FAKE_DIR,
@@ -242,11 +250,9 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
     await expect(projectOverviewButton(page, 'Boards')).toBeVisible({
       timeout: 20_000,
     });
-    await page
-      .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
-      })
-      .click();
+    // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
+    // also discovers meaning graphs in other repositories, which this request budget does not cover.
+    await projectOverviewButton(page, 'Meanings').click();
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -286,11 +292,9 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
     await expect(projectOverviewButton(page, 'Boards')).toBeVisible({
       timeout: 20_000,
     });
-    await page
-      .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
-      })
-      .click();
+    // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
+    // also discovers meaning graphs in other repositories, which this request budget does not cover.
+    await projectOverviewButton(page, 'Meanings').click();
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -348,10 +352,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
     ).toBeVisible({ timeout: 15_000 });
     // Board detail and saved-query navigation are covered by the Boards slice.
 
-    // --- Entities (side-menu click) ---------------------------------------
+    // --- Meanings: the one entity screen (side-menu click) -----------------
     await page
       .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
+        hasText: 'Meanings',
       })
       .click();
     for (const entityId of [
@@ -364,13 +368,14 @@ test.describe('GitHub-store project — every side-menu page loads without error
       'Person',
       'Track',
     ]) {
-      await expect(
-        activePage(page).getByText(entityId, { exact: true }),
-      ).toBeVisible({
+      // Other meaning graphs can name a concept the same way: pin the row backed by a project entity file.
+      await expect(entityFileRow(page, entityId)).toBeVisible({
         timeout: 15_000,
       });
     }
-    await activePage(page).getByText('Album', { exact: true }).click();
+    // A row opens its meaning; the meaning links to the project's entity definition (fields, types, preview).
+    await entityFileRow(page, 'Album').click();
+    await activePage(page).getByTestId('entity-file-link').click();
     await expect(activePage(page).getByText('Title', { exact: true })).toBeVisible({
       timeout: 15_000,
     });
@@ -440,6 +445,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
         hasText: 'Queries',
       })
       .click();
+    // The Queries page opens on the flat list; the folder tree is under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
     for (const folder of [
       'albums',
       'artists',
@@ -456,16 +465,42 @@ test.describe('GitHub-store project — every side-menu page loads without error
     }
 
     // The whole walk of the side menu, read at ONE commit: 2 calls to the API (the commit, the listing), every
-    // file once, no mirror (design 4.5).
-    const raw = github.filter((u) =>
-      u.startsWith('https://raw.githubusercontent.com/'),
+    // file once, no mirror (design 4.5). The Meanings page also discovers the meaning graphs the project points at;
+    // those repositories are listed here with a cap each, so any other repository, or a fan-out, still fails.
+    const repoOf = (u: string): string => {
+      const url = new URL(u);
+      const parts = url.pathname.split('/').filter(Boolean);
+      return url.hostname === 'api.github.com'
+        ? `${parts[1]}/${parts[2]}`
+        : `${parts[0]}/${parts[1]}`;
+    };
+    const perRepo = new Map<string, { api: number; raw: number }>();
+    for (const u of github) {
+      const entry = perRepo.get(repoOf(u)) ?? { api: 0, raw: 0 };
+      if (new URL(u).hostname === 'api.github.com') entry.api++;
+      else entry.raw++;
+      perRepo.set(repoOf(u), entry);
+    }
+    console.log(`full walk: ${JSON.stringify([...perRepo])}`);
+    const caps: Record<string, { api: number; raw: number }> = {
+      'datatug/datatug-demo-project': { api: 2, raw: 130 },
+      'demo-db/northwind': { api: 1, raw: 5 },
+      'demo-db/chinook': { api: 1, raw: 5 },
+      'meaninggraph/core': { api: 1, raw: 12 },
+      'meaninggraph/registry': { api: 1, raw: 5 },
+      'datatug/datatug-meta-iso': { api: 1, raw: 5 },
+    };
+    for (const [repo, used] of perRepo) {
+      const cap = caps[repo];
+      expect(cap, `unexpected GitHub repository ${repo}`).toBeDefined();
+      expect(used.api, `${repo} API calls`).toBeLessThanOrEqual(cap.api);
+      expect(used.raw, `${repo} raw reads`).toBeLessThanOrEqual(cap.raw);
+    }
+    expect(perRepo.get('datatug/datatug-demo-project')?.api).toBe(2);
+    const raw = github.filter(
+      (u) =>
+        u.startsWith('https://raw.githubusercontent.com/datatug/datatug-demo-project/'),
     );
-    console.log(
-      `full walk: api.github.com=${github.filter((u) => u.startsWith('https://api.github.com/')).length} raw=${raw.length}`,
-    );
-    expect(
-      github.filter((u) => u.startsWith('https://api.github.com/')),
-    ).toHaveLength(2);
     expect(
       github.filter((u) => u.startsWith('https://cdn.jsdelivr.net/')),
     ).toEqual([]);
@@ -679,6 +714,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
       })
       .click();
     await expect(page).toHaveURL(`${PAGES_URL}/queries`);
+    // The flat "All" list is the default; the folder tree is under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
     await activePage(page).getByText('customers', { exact: true }).click();
     await activePage(page)
       .locator('ion-item', { hasText: 'Customer invoices' })
@@ -721,6 +760,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
       .locator('sneat-datatug-project-menu-top ion-item', {
         hasText: 'Queries',
       })
+      .click();
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
       .click();
     await activePage(page).getByText('albums', { exact: true }).click();
     await activePage(page)
@@ -1057,7 +1099,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
     });
 
     for (const [item, page_] of [
-      ['Entities', 'entities'],
+      ['Meanings', 'meanings'],
       ['Queries', 'queries'],
       ['Servers', 'servers'],
     ] as const) {
@@ -1068,6 +1110,28 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
         .poll(() => pathOf(page), { timeout: 15_000 })
         .toBe(`${PAGES_URL}/${page_}`);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('a list filter in the address survives a reload (the pre-Angular hand-off script must leave it alone)', async ({
+    page,
+  }) => {
+    const errors = installErrorLoggerWatch(page);
+    await page.goto(`${PAGES_URL}/meanings`);
+    const filter = () =>
+      activePage(page).getByRole('textbox', { name: /^Filter / });
+    await expect(filter()).toBeVisible({ timeout: 20_000 });
+    await filter().fill('Alb');
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('filter'), {
+        timeout: 10_000,
+      })
+      .toBe('Alb');
+
+    await page.reload();
+    await expect(filter()).toBeVisible({ timeout: 20_000 });
+    await expect(filter()).toHaveValue('Alb');
+    expect(new URL(page.url()).searchParams.get('filter')).toBe('Alb');
     expect(errors).toEqual([]);
   });
 
@@ -1084,12 +1148,12 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
 
     await page
       .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
+        hasText: 'Meanings',
       })
       .click();
     await expect
       .poll(() => pathOf(page), { timeout: 15_000 })
-      .toBe(`${PAGES_URL}/entities`);
+      .toBe(`${PAGES_URL}/meanings`);
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -1121,7 +1185,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
       .toBe(PROJECT_URL);
     await projectOverviewButton(page, 'Databases').click();
     const connections = activePage(page).locator(
-      'sneat-datatug-demodb-connections section.overview-tab-panel',
+      'sneat-datatug-demodb-connections ion-card',
       { hasText: 'Demo databases' },
     );
     await expect(connections.getByText('Demo databases')).toBeVisible({

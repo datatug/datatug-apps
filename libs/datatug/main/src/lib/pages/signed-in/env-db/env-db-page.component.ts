@@ -166,8 +166,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   private readonly environmentService = inject(EnvironmentService);
   private datatugNavService = inject(DatatugNavService);
   private readonly route = inject(ActivatedRoute);
-  // Zoneless (AGENTS.md; see `entities-page.component.ts`'s own identical
-  // doc comment, this task's sibling fix): `project`/`env`/`envDb`/
+  // Zoneless (AGENTS.md): `project`/`env`/`envDb`/
   // `projectFull` below are plain fields, mutated from RxJS `.subscribe()`
   // callbacks.
   private readonly changeDetectorRef = inject(ChangeDetectorRef);

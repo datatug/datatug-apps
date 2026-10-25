@@ -44,6 +44,7 @@ import {
   IonIcon,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonCheckbox,
@@ -96,6 +97,18 @@ import { ValidationRunResultsComponent } from './validation-run-results.componen
 import { DetectiveDemoStarterComponent } from './detective-demo-starter.component';
 import { DetectiveAiPanelComponent } from './detective-ai-panel.component';
 import { checkConsumers, inspectCheck } from './check-inspection';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
+import { shieldCheckmarkOutline } from 'ionicons/icons';
+import { summarizeCheck } from './check-summary';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
 
@@ -144,6 +157,7 @@ type RetainedRunLink = EvidenceLink;
     IonIcon,
     IonInput,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonCheckbox,
@@ -159,6 +173,9 @@ type RetainedRunLink = EvidenceLink;
     DetectiveDemoStarterComponent,
     DetectiveAiPanelComponent,
     PublicDemoChecksComponent,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
   ],
 })
 export class ChecksPageComponent {
@@ -360,15 +377,31 @@ export class ChecksPageComponent {
       (item) => item.queryId === this.queryId(),
     ),
   );
+  protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly sort = signal<string>(SORT_BY_NAME.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  protected readonly checkIcon = shieldCheckmarkOutline;
+  /** The catalog rows: filtered by title, id, description and what each check looks at, then sorted. */
   protected readonly checks = computed(() => {
-    const search = this.search().trim().toLowerCase();
-    return (this.state()?.checks || []).filter(
-      (check) =>
-        !search ||
-        `${check.id} ${check.title} ${check.description || ''}`
-          .toLowerCase()
-          .includes(search),
-    );
+    const search = this.search();
+    const rows = (this.state()?.checks || [])
+      .map((check) => ({
+        check,
+        summary: summarizeCheck(check),
+        name: check.title || check.id,
+        createdAt: check.createdAt,
+      }))
+      .filter((row) =>
+        matchesListFilter(
+          search,
+          row.check.id,
+          row.check.title,
+          row.check.description,
+          row.summary.targets,
+          row.summary.expectations,
+        ),
+      );
+    return sortByNameOrCreatedAt(rows, this.sort(), this.direction());
   });
   protected readonly current = computed(() =>
     this.state()?.checks.find((check) => check.id === this.checkId()),

@@ -8,31 +8,35 @@
 </ion-header>
 
 <ion-content color="light">
-  <div class="detective-page">
+  <sneat-datatug-page-content class="detective-page">
     @if (publicDemo()) {
       <sneat-datatug-public-scenarios-page [showHeader]="false" />
-      <ion-card>
-        <ion-card-content>
-          <p>
-            To investigate and record progress, start a private demo in your
-            Personal Space.
-          </p>
-          <sneat-datatug-detective-demo-starter destination="detective" />
-        </ion-card-content>
-      </ion-card>
+      <sneat-datatug-notice-card
+        cardTitle="Start a private Detective demo"
+        testId="detective-demo-notice"
+      >
+        <p>
+          To investigate and record progress, start a private demo in your
+          Personal Space.
+        </p>
+        <sneat-datatug-detective-demo-starter
+          noticeActions
+          destination="detective"
+        />
+      </sneat-datatug-notice-card>
     } @else if (scope.unsupported()) {
-      <ion-card
-        ><ion-card-content role="status"
-          >Detective is unavailable for this project
-          reference.</ion-card-content
-        ></ion-card
+      <sneat-datatug-notice-card
+        cardTitle="Detective is unavailable"
+        tone="warning"
       >
+        <p role="status">
+          Detective is unavailable for this project reference.
+        </p>
+      </sneat-datatug-notice-card>
     } @else if (!scope.context()) {
-      <ion-card
-        ><ion-card-content role="status"
-          >Connecting to the project store…</ion-card-content
-        ></ion-card
-      >
+      <sneat-datatug-notice-card cardTitle="Connecting">
+        <p role="status">Connecting to the project store…</p>
+      </sneat-datatug-notice-card>
     } @else {
       @if (state()?.capabilities?.localOnly) {
         <ion-note class="scope-note"
@@ -53,7 +57,7 @@
 
       @if (draft(); as item) {
         <ion-card>
-          <ion-item color="light" lines="full">
+          <ion-item-divider color="light">
             <ion-label class="ion-text-wrap">
               <h1>{{ item.version ? 'Edit Case' : 'New Case' }}</h1>
               <p>A Case preserves context and evidence across sessions.</p>
@@ -61,7 +65,7 @@
             <ion-button slot="end" fill="clear" (click)="cancelEdit()"
               >Cancel</ion-button
             >
-          </ion-item>
+          </ion-item-divider>
           <ion-card-content>
             <div class="form-grid">
               <ion-item
@@ -338,9 +342,9 @@
           >
 
           <ion-card>
-            <ion-item color="light" lines="full">
+            <ion-item-divider color="light">
               <ion-label><h2>Investigation Context</h2></ion-label>
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content>
               <ion-list>
                 @for (entry of contextEntries(); track entry[0]) {
@@ -513,9 +517,9 @@
           >
 
           <ion-card>
-            <ion-item color="light" lines="full">
+            <ion-item-divider color="light">
               <ion-label><h2>Findings</h2></ion-label>
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content>
               <ion-list>
                 @for (finding of item.findings; track finding.id) {
@@ -585,9 +589,9 @@
           >
 
           <ion-card>
-            <ion-item color="light" lines="full">
+            <ion-item-divider color="light">
               <ion-label><h2>Evidence & Check runs</h2></ion-label>
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content>
               <ion-list>
                 @for (evidence of item.evidence; track evidence.id) {
@@ -700,9 +704,9 @@
           >
 
           <ion-card>
-            <ion-item color="light" lines="full">
+            <ion-item-divider color="light">
               <ion-label><h2>Incidentius links</h2></ion-label>
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content>
               <p>
                 Cases and Incidents have independent lifecycles. One Incident
@@ -843,9 +847,9 @@
 
           @if (scope.context()) {
             <ion-card>
-              <ion-item color="light" lines="full">
+              <ion-item-divider color="light">
                 <ion-label><h2>Private knowledge proposals</h2></ion-label>
-              </ion-item>
+              </ion-item-divider>
               <ion-card-content>
                 <p>
                   Draft possible field meanings, relationships, invariants,
@@ -1197,9 +1201,9 @@
           }
 
           <ion-card>
-            <ion-item color="light" lines="full">
+            <ion-item-divider color="light">
               <ion-label><h2>Activity timeline</h2></ion-label>
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content>
               <ion-list>
                 @for (event of timelineEvents(); track event.id) {
@@ -1248,16 +1252,14 @@
             </ion-card-content></ion-card
           >
         } @else if (!loading()) {
-          <ion-card
-            ><ion-card-content role="alert"
-              >Case {{ caseId() }} was not found.
-              <a [routerLink]="casesUrl()">Back to Cases</a></ion-card-content
-            ></ion-card
-          >
+          <sneat-datatug-notice-card cardTitle="Case not found" tone="warning">
+            <p role="alert">Case {{ caseId() }} was not found.</p>
+            <a noticeActions [routerLink]="casesUrl()">Back to Cases</a>
+          </sneat-datatug-notice-card>
         }
       } @else {
         <ion-card>
-          <ion-item color="light" lines="full">
+          <ion-item-divider color="light">
             <ion-label class="ion-text-wrap">
               <h1>Detective Cases</h1>
               <p>Follow the evidence. Keep the investigation resumable.</p>
@@ -1278,7 +1280,7 @@
                   : 'New Case'
               }}</ion-button
             >
-          </ion-item>
+          </ion-item-divider>
           <ion-card-content>
             <ion-item
               ><ion-label position="stacked">Search Cases</ion-label
@@ -1306,51 +1308,65 @@
           </ion-card-content></ion-card
         >
       }
-      <ion-card>
-        <ion-item color="light" lines="full">
-          <ion-label class="ion-text-wrap">
-            <h2>Investigation Scenarios</h2>
-            <p>Reusable manual paths through saved queries and Checks.</p>
-          </ion-label>
+      <sneat-datatug-list-card
+        cardTitle="Investigation Scenarios"
+        filterNoun="scenarios"
+        testId="scenarios-list"
+        [count]="scenarios().length"
+        [matchCount]="scenarioRows().length"
+        [hideSort]="scenarios().length < 2"
+        [sortOptions]="scenarioSortOptions"
+        [(filter)]="scenarioFilter"
+        [(sort)]="scenarioSort"
+        [(direction)]="scenarioDirection"
+      >
+        <ion-item lines="full">
+          <ion-label class="ion-text-wrap"
+            ><p>Reusable manual paths through saved queries and Checks.</p></ion-label
+          >
           <ion-button
             slot="end"
             fill="outline"
+            size="small"
             [disabled]="!state()?.capabilities?.canWrite"
             (click)="startScenario()"
             >New Scenario</ion-button
           >
         </ion-item>
-        <ion-card-content>
-          <ion-list>
-            @for (scenario of scenarios(); track scenario.id) {
-              <ion-item
-                ><ion-label>
-                  <a
-                    class="scenario-link"
-                    [routerLink]="scenarioUrl(scenario.id)"
-                    [attr.aria-label]="'View Scenario ' + scenario.title"
-                  >
-                    <h3>{{ scenario.title }}</h3>
-                    <p>
-                      {{ scenario.id }} · {{ scenario.steps.length }} steps ·
-                      v{{ scenario.version }}
-                    </p>
-                  </a>
-                </ion-label>
-                <ion-button
-                  slot="end"
-                  fill="clear"
-                  [disabled]="!state()?.capabilities?.canWrite"
-                  (click)="editScenario(scenario)"
-                  >Edit</ion-button
-                ></ion-item
-              >
-            } @empty {
-              <ion-item><ion-label>No saved Scenarios.</ion-label></ion-item>
-            }
-          </ion-list>
+        <ion-list listRows>
+          @for (row of scenarioRows(); track row.scenario.id) {
+            <ion-item [lines]="$last ? 'none' : undefined"
+              ><ion-label>
+                <a
+                  class="scenario-link"
+                  [routerLink]="scenarioUrl(row.scenario.id)"
+                  [attr.aria-label]="'View Scenario ' + row.scenario.title"
+                >
+                  <h3>
+                    <strong>{{ row.scenario.title }}</strong>
+                  </h3>
+                  <p>
+                    {{ row.scenario.id }} · {{ row.scenario.steps.length }}
+                    steps · v{{ row.scenario.version }}
+                  </p>
+                </a>
+              </ion-label>
+              <ion-button
+                slot="end"
+                fill="clear"
+                [disabled]="!state()?.capabilities?.canWrite"
+                (click)="editScenario(row.scenario)"
+                >Edit</ion-button
+              ></ion-item
+            >
+          } @empty {
+            <ion-item lines="none"
+              ><ion-label color="medium">No saved Scenarios.</ion-label></ion-item
+            >
+          }
+        </ion-list>
           @if (scenarioDraft(); as scenario) {
-            <div class="editor-block">
+            <div class="editor-block" listFooter>
               <div class="section-heading">
                 <h3>
                   {{ scenario.version ? 'Edit Scenario' : 'New Scenario' }}
@@ -1632,8 +1648,7 @@
               >
             </div>
           }
-        </ion-card-content></ion-card
-      >
+      </sneat-datatug-list-card>
       <sneat-datatug-detective-ai-panel
         [context]="scope.context()"
         [identity]="pageIdentity()"
@@ -1642,5 +1657,5 @@
         (confirmed)="refresh()"
       />
     }
-  </div>
+  </sneat-datatug-page-content>
 </ion-content>
