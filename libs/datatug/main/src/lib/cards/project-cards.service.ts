@@ -60,6 +60,7 @@ export function cardBrief(card: ProjectCard): ProjectCardBrief {
     title: card.title,
     ...(card.description ? { description: card.description } : {}),
     ...(card.display ? { display: card.display } : {}),
+    ...(card.createdAt ? { createdAt: card.createdAt } : {}),
     ...(card.parameters?.length
       ? {
           parameters: card.parameters.map((p) => ({
@@ -112,6 +113,9 @@ export function validBrief(row: unknown): ProjectCardBrief | undefined {
       : {}),
     ...(r['display'] === 'panel' || r['display'] === 'tooltip'
       ? { display: r['display'] }
+      : {}),
+    ...(typeof r['createdAt'] === 'string' && r['createdAt']
+      ? { createdAt: r['createdAt'] }
       : {}),
     ...(params?.length ? { parameters: params } : {}),
   };

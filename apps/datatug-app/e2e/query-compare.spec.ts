@@ -137,6 +137,8 @@ test('compares the maintained Chinook invoice query against two public fixtures 
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.locator('sneat-datatug-project-menu-top ion-item', { hasText: 'Queries' }).click();
   await expect(page).toHaveURL(/\/-\/queries/u);
+  // The flat "All" list is the default view; the folder tree is under "By folder".
+  await page.locator('ion-segment-button[value="folders"]').click();
   const demoFolder = page.locator('sneat-datatug-queries-tab ion-item', { hasText: 'demodb' });
   await expect(demoFolder).toBeVisible();
   await demoFolder.click();

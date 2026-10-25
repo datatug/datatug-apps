@@ -9,103 +9,134 @@
 </ion-header>
 
 <ion-content color="light">
-  <ion-card>
-    <ion-item-divider>
-      <ion-label>Environments</ion-label>
-      @if (environments()?.length) {
-        <ion-buttons slot="end">
-          <ion-button
-            size="small"
-            fill="clear"
-            data-testid="select-all-environments"
-            (click)="selectAllEnvironments()"
-            >All</ion-button
-          >
-          <ion-button
-            size="small"
-            fill="clear"
-            data-testid="clear-environments"
-            (click)="clearEnvironments()"
-            >Clear</ion-button
-          >
-        </ion-buttons>
-      }
-    </ion-item-divider>
-    @if (environmentsError()) {
-      <ion-item color="danger">
-        <ion-icon name="warning-outline" slot="start" />
-        <ion-label>{{ environmentsError() }}</ion-label>
-        <ion-button slot="end" fill="outline" (click)="retryEnvironments()"
-          >Retry</ion-button
-        >
-      </ion-item>
-    } @else if (environments(); as envs) {
-      <div class="environment-options">
-        @for (environment of envs; track environment.id) {
-          <ion-item class="environment-option" lines="none">
-            <ion-checkbox
-              slot="start"
-              [checked]="selectedEnvironmentIds().has(environment.id)"
-              (ionChange)="
-                toggleEnvironment(environment.id, $event.detail.checked)
-              "
-            />
-            <ion-label>{{ environment.title || environment.id }}</ion-label>
-          </ion-item>
-        } @empty {
-          <ion-item>
-            <ion-label color="medium">No environments found</ion-label>
-          </ion-item>
+  <sneat-datatug-page-content>
+    <section class="environment-filter" data-testid="environment-filter">
+      <div class="environment-filter-header">
+        <ion-label class="environment-filter-title">Environments</ion-label>
+        @if (environments()?.length) {
+          <ion-buttons>
+            <ion-button
+              size="small"
+              fill="clear"
+              data-testid="select-all-environments"
+              (click)="selectAllEnvironments()"
+              >All</ion-button
+            >
+            <ion-button
+              size="small"
+              fill="clear"
+              data-testid="clear-environments"
+              (click)="clearEnvironments()"
+              >Clear</ion-button
+            >
+          </ion-buttons>
         }
       </div>
-    } @else {
-      <ion-item>
-        <ion-label color="medium">Loading...</ion-label>
-      </ion-item>
-    }
+      @if (environmentsError()) {
+        <ion-item color="danger" lines="none">
+          <ion-icon name="warning-outline" slot="start" />
+          <ion-label>{{ environmentsError() }}</ion-label>
+          <ion-button slot="end" fill="outline" (click)="retryEnvironments()"
+            >Retry</ion-button
+          >
+        </ion-item>
+      } @else if (environments(); as envs) {
+        @if (envs.length) {
+          <sneat-datatug-selectable-chips
+            groupLabel="Environments"
+            [items]="environmentChips()"
+            [(selected)]="selectedEnvironmentIds"
+          />
+        } @else {
+          <ion-note>No environments found</ion-note>
+        }
+      } @else {
+        <ion-note>Loading...</ion-note>
+      }
+    </section>
+    <ion-segment class="servers-tabs" [scrollable]="true" [(ngModel)]="tab">
+      <ion-segment-button value="db">
+        <ion-label
+          >Database sources
+          <ion-badge color="light">{{ databaseCount() }}</ion-badge>
+        </ion-label>
+      </ion-segment-button>
+      <ion-segment-button value="web">Web servers</ion-segment-button>
+      <ion-segment-button value="api">API servers</ion-segment-button>
+    </ion-segment>
     @if (tab === 'db') {
-      <ion-item>
-        <ion-icon name="search-outline" slot="start" color="medium" />
-        <ion-input
-          aria-label="Filter project databases and connections"
-          placeholder="Filter databases and connections"
-          [value]="filterText()"
-          (ionInput)="filterText.set($event.detail.value || '')"
+      <sneat-datatug-list-card
+        cardTitle="Database sources"
+        filterNoun="database sources"
+        testId="database-sources-card"
+        [count]="databaseCount()"
+        [matchCount]="databaseGroups().length"
+        [hideSort]="databaseSourcesLoading() && !databaseGroups().length"
+        [sortOptions]="sortOptions"
+        [(filter)]="filterText"
+        [(direction)]="direction"
+      >
+        @if (catalogError()) {
+          <ion-item color="danger" lines="none">
+            <ion-label>{{ catalogError() }}</ion-label>
+            <ion-button slot="end" color="light" (click)="retryCatalogSources()"
+              >Retry declarations</ion-button
+            >
+          </ion-item>
+        }
+        @if (dbServersError()) {
+          <ion-item color="danger" lines="none">
+            <ion-label>{{ dbServersError() }}</ion-label>
+            <ion-button slot="end" color="light" (click)="retryDbServers()"
+              >Retry servers</ion-button
+            >
+          </ion-item>
+        }
+        @if (databaseSourcesLoading() && databaseGroups().length) {
+          <ion-item lines="none">
+            <ion-label color="medium"
+              >Loading remaining database sources...</ion-label
+            >
+          </ion-item>
+        }
+        <sneat-datatug-project-database-sources
+          listRows
+          [groups]="databaseGroups()"
+          [loading]="databaseSourcesLoading()"
+          [emptyMessage]="databaseSourcesEmptyMessage()"
+          [hideEmpty]="
+            !!environmentsError() || !!catalogError() || !!dbServersError()
+          "
+          (openTarget)="openDatabaseTarget($event)"
+          (removeServer)="removeDatabaseServer($event.event, $event.target)"
         />
-      </ion-item>
-    }
-  </ion-card>
-  <ion-card>
-    <ion-card-header>
-      <ion-segment [(ngModel)]="tab">
-        <ion-segment-button value="db">
-          <ion-label
-            >Database sources
-            <ion-badge color="light">{{ databaseCount() }}</ion-badge>
+        <ion-item listFooter lines="none">
+          <ion-label color="medium">
+            Total: {{ databaseCount() }}
+            {{ databaseCount() === 1 ? 'database' : 'databases' }} ·
+            {{ instanceCount() }}
+            {{ instanceCount() === 1 ? 'source instance' : 'source instances' }}
           </ion-label>
-        </ion-segment-button>
-        <ion-segment-button value="web">Web servers</ion-segment-button>
-        <ion-segment-button value="api">API servers</ion-segment-button>
-      </ion-segment>
-    </ion-card-header>
-    @if (tab === 'db') {
-      <sneat-datatug-project-database-sources
-        [groups]="databaseGroups()"
-        [loading]="databaseSourcesLoading()"
-        [emptyMessage]="databaseSourcesEmptyMessage()"
-        [environmentsError]="environmentsError()"
-        [declarationsError]="catalogError()"
-        [serversError]="dbServersError()"
-        (openTarget)="openDatabaseTarget($event)"
-        (retryDeclarations)="retryCatalogSources()"
-        (retryServers)="retryDbServers()"
-        (addServer)="addDbServer()"
-        (removeServer)="removeDatabaseServer($event.event, $event.target)"
-      />
+          <ion-button slot="end" fill="outline" (click)="addDbServer()"
+            >Add DB server</ion-button
+          >
+        </ion-item>
+      </sneat-datatug-list-card>
     } @else {
-      <ion-card-content>
-        <p>Not implemented yet.</p>
-      </ion-card-content>
+      <sneat-datatug-list-card
+        [cardTitle]="tab === 'web' ? 'Web servers' : 'API servers'"
+        [filterNoun]="tab === 'web' ? 'web servers' : 'API servers'"
+        [count]="0"
+        [filterable]="false"
+        [hideSort]="true"
+        [sortOptions]="sortOptions"
+      >
+        <ion-list listRows>
+          <ion-item lines="none">
+            <ion-label color="medium">Not implemented yet.</ion-label>
+          </ion-item>
+        </ion-list>
+      </sneat-datatug-list-card>
     }
-  </ion-card>
+  </sneat-datatug-page-content>
 </ion-content>

@@ -5,18 +5,14 @@ import {
   IonBadge,
   IonButton,
   IonButtons,
-  IonCard,
-  IonCardContent,
-  IonCardHeader,
-  IonCheckbox,
   IonContent,
   IonHeader,
   IonIcon,
-  IonInput,
   IonItem,
-  IonItemDivider,
   IonLabel,
+  IonList,
   IonMenuButton,
+  IonNote,
   IonSegment,
   IonSegmentButton,
   IonToolbar,
@@ -50,6 +46,19 @@ import { ProjectQueryApiService } from '../../../services/project/project-query-
 import { DatatugServicesProjectModule } from '../../../services/project/datatug-services-project.module';
 import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { DbServerService } from '../../../services/unsorted/db-server.service';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
+import {
+  SelectableChip,
+  SelectableChipsComponent,
+} from '../../../components/selectable-chips/selectable-chips.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
@@ -122,20 +131,19 @@ interface ProjectConnectionCatalog {
     IonButtons,
     IonBackButton,
     IonContent,
-    IonCard,
-    IonItemDivider,
     IonItem,
-    IonCheckbox,
     IonLabel,
-    IonInput,
-    IonCardHeader,
+    IonList,
+    IonNote,
     IonSegment,
     IonSegmentButton,
     IonIcon,
-    IonCardContent,
     IonButton,
     IonBadge,
     IonMenuButton,
+    ListCardComponent,
+    PageContentComponent,
+    SelectableChipsComponent,
     ProjectDatabaseSourcesComponent,
   ],
 })
@@ -163,17 +171,19 @@ export class ServersPageComponent implements OnDestroy {
     undefined,
   );
   protected readonly filterText = signal('');
+  protected readonly sortOptions = [SORT_BY_NAME] as const;
+  protected readonly direction = signal<ListSortDirection>('asc');
   protected readonly dbServersError = signal<string | undefined>(undefined);
   protected readonly catalogSources = signal<
     readonly ProjectConnectionSource[] | undefined
   >(undefined);
   protected readonly catalogError = signal<string | undefined>(undefined);
 
-  protected readonly databaseGroups = computed((): ProjectDatabaseGroup[] => {
+  // Every source group the checked environments contribute, before the text filter (the list card's count).
+  private readonly environmentGroups = computed((): ProjectDatabaseGroup[] => {
     const groups = new Map<string, ProjectDatabaseGroup>();
     const selected = this.selectedEnvironmentIds();
     const environmentFilterAvailable = this.environments() !== undefined;
-    const query = this.filterText().trim().toLocaleLowerCase();
     const add = (
       key: string,
       title: string,
@@ -208,7 +218,8 @@ export class ServersPageComponent implements OnDestroy {
             driver: server.driver,
             detail: serverLocation(server),
             environments: [environment.id],
-            availability: 'Registered catalog · metadata available when scanned',
+            availability:
+              'Registered catalog · metadata available when scanned',
             target: {
               kind: 'catalog',
               environment: environment.id,
@@ -266,32 +277,56 @@ export class ServersPageComponent implements OnDestroy {
           : {}),
       });
     }
-    const normalizedGroups = [...groups.values()]
-      .map((group) => ({
-        ...group,
-        instances: [...group.instances].sort((a, b) =>
-          a.key.localeCompare(b.key),
+    return [...groups.values()].map((group) => ({
+      ...group,
+      instances: [...group.instances].sort((a, b) =>
+        a.key.localeCompare(b.key),
+      ),
+    }));
+  });
+
+  // The rows shown: text-filtered and ordered A-Z (or Z-A) by name.
+  protected readonly databaseGroups = computed((): ProjectDatabaseGroup[] => {
+    const filter = this.filterText();
+    const direction = this.direction();
+    return this.environmentGroups()
+      .filter((group) =>
+        matchesListFilter(
+          filter,
+          group.title,
+          ...group.instances.flatMap((instance) => [
+            instance.title,
+            instance.driver,
+            instance.detail,
+            instance.availability,
+            ...instance.environments,
+          ]),
         ),
-      }))
-      .sort((a, b) => a.key.localeCompare(b.key));
-    if (!query) return normalizedGroups;
-    return normalizedGroups.filter((group) =>
-      [
-        group.title,
-        ...group.instances.flatMap((instance) => [
-          instance.title,
-          instance.driver,
-          instance.detail,
-          instance.availability,
-          ...instance.environments,
-        ]),
-      ].some((value) => value.toLocaleLowerCase().includes(query)),
-    );
+      )
+      .sort((a, b) =>
+        applyListDirection(compareNames(a.title, b.title), direction),
+      );
   });
 
   protected readonly databaseCount = computed(
     () =>
-      this.databaseGroups().filter((group) => group.kind === 'database').length,
+      this.environmentGroups().filter((group) => group.kind === 'database')
+        .length,
+  );
+
+  // Same basis as `databaseCount`: everything the checked environments contribute, before the text filter.
+  protected readonly instanceCount = computed(() =>
+    this.environmentGroups().reduce(
+      (total, group) => total + group.instances.length,
+      0,
+    ),
+  );
+
+  protected readonly environmentChips = computed((): SelectableChip[] =>
+    (this.environments() ?? []).map((environment) => ({
+      id: environment.id,
+      label: environment.title || environment.id,
+    })),
   );
 
   protected readonly databaseSourcesLoading = computed(
@@ -354,7 +389,6 @@ export class ServersPageComponent implements OnDestroy {
       }
       const selected = this.selectedEnvironmentIds();
       const environmentFilterAvailable = this.environments() !== undefined;
-      const query = this.filterText().trim().toLocaleLowerCase();
       return servers
         .map((server) => {
           if (!server.environments || !environmentFilterAvailable) {
@@ -374,19 +408,6 @@ export class ServersPageComponent implements OnDestroy {
         })
         .filter(
           (server) => !server.environments || server.environments.length > 0,
-        )
-        .filter(
-          (server) =>
-            !query ||
-            [
-              server.dbServer.driver,
-              this.serverLabel(server.dbServer),
-              server.dbServer.port,
-            ].some((value) =>
-              String(value ?? '')
-                .toLocaleLowerCase()
-                .includes(query),
-            ),
         );
     },
   );
@@ -433,23 +454,6 @@ export class ServersPageComponent implements OnDestroy {
     this.loadEpoch++;
     this.destroyed.next();
     this.destroyed.complete();
-  }
-
-  /** Toggles one environment's checked state — bound to each checkbox row's
-   * `(ionChange)` in the template. Recomputing `filteredDbServers` (and thus
-   * the tab badge/footer total/row `databasesCount`) is then automatic: it's
-   * a `computed()` over this signal and `dbServers`, not something this
-   * method needs to trigger itself. */
-  protected toggleEnvironment(envId: string, checked: boolean): void {
-    this.selectedEnvironmentIds.update((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(envId);
-      } else {
-        next.delete(envId);
-      }
-      return next;
-    });
   }
 
   protected selectAllEnvironments(): void {
@@ -793,7 +797,8 @@ export class ServersPageComponent implements OnDestroy {
     if (!isGithubStoreId(target.storeId)) return api$;
     return api$.pipe(
       catchError((error: unknown) => {
-        if (isHostedReadRefused(error)) return this.readGithubConnections(target);
+        if (isHostedReadRefused(error))
+          return this.readGithubConnections(target);
         // A signed-in visitor whose hosted API read fails for any other
         // reason (e.g. 409 github_not_connected when no GitHub credential has
         // ever been connected, 409 reauthorization_required when the grant
@@ -832,23 +837,17 @@ export class ServersPageComponent implements OnDestroy {
           : this.githubReader
               .getEnvironmentSummary(target.projectId, environment.id)
               .pipe(
-                map(
-                  (summary): IEnvironmentFull => ({
-                    ...environment,
-                    dbServers: (summary.dbServers ?? []).map((server) => ({
-                      id: server.id,
-                      driver: server.driver,
-                      host: server.host,
-                      ...(server.port !== undefined
-                        ? { port: server.port }
-                        : {}),
-                      ...(server.path !== undefined
-                        ? { path: server.path }
-                        : {}),
-                      catalogs: server.catalogs,
-                    })),
-                  }),
-                ),
+                map((summary): IEnvironmentFull => ({
+                  ...environment,
+                  dbServers: (summary.dbServers ?? []).map((server) => ({
+                    id: server.id,
+                    driver: server.driver,
+                    host: server.host,
+                    ...(server.port !== undefined ? { port: server.port } : {}),
+                    ...(server.path !== undefined ? { path: server.path } : {}),
+                    catalogs: server.catalogs,
+                  })),
+                })),
                 // A missing or unreadable file only loses that environment's
                 // catalog rows, never the environment list itself.
                 catchError(() => of(environment)),

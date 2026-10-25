@@ -226,12 +226,6 @@ export class ProjectMenuTopComponent implements OnDestroy {
         count: (proj) => proj?.boards?.length,
       },
       {
-        path: 'entities',
-        title: 'Entities',
-        icon: 'book-outline',
-        count: (proj) => proj?.entities?.length,
-      },
-      {
         path: 'meanings',
         title: 'Meanings',
         icon: 'book-outline',

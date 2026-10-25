@@ -1,15 +1,44 @@
-import {ChangeDetectionStrategy, Component, DestroyRef, inject} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal} from '@angular/core';
 import {KeyValuePipe} from '@angular/common';
+import {addIcons} from 'ionicons';
+import {arrowBackOutline, cubeOutline, documentTextOutline, informationCircleOutline} from 'ionicons/icons';
 import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
 import {ActivatedRoute, Router, RouterLink, UrlTree} from '@angular/router';
-import {IonBackButton, IonButtons, IonContent, IonHeader, IonMenuButton, IonTitle, IonToolbar} from '@ionic/angular';
-import {defer, of} from 'rxjs';
+import {
+  IonBackButton,
+  IonBadge,
+  IonButton,
+  IonButtons,
+  IonCard,
+  IonContent,
+  IonHeader,
+  IonIcon,
+  IonItem,
+  IonItemDivider,
+  IonLabel,
+  IonList,
+  IonListHeader,
+  IonMenuButton,
+  IonTitle,
+  IonToolbar,
+} from '@ionic/angular';
+import {ErrorStateComponent} from '../../../components/error-state/error-state.component';
+import {ListCardComponent} from '../../../components/list-card/list-card.component';
+import {matchesListFilter} from '../../../components/list-card/list-filter';
+import {NoticeCardComponent} from '../../../components/notice-card/notice-card.component';
+import {PageContentComponent} from '../../../components/page-content/page-content.component';
+import {
+  applyListDirection,
+  compareNames,
+  SORT_BY_NAME,
+  type ListSortDirection,
+} from '../../../components/list-card/list-sort';
+import {BehaviorSubject, combineLatest, defer, of} from 'rxjs';
 import {catchError, distinctUntilChanged, map, startWith, switchMap} from 'rxjs/operators';
 import {NativeDataModelsService, type DataModelDetail, type DataModelSummary} from '../../../logical-models/native-data-models.service';
 
 type PageState =
   | {kind: 'loading'}
-  | {kind: 'not-configured'}
   | {kind: 'list-loading'}
   | {kind: 'list'; models: readonly DataModelSummary[]}
   | {kind: 'detail-loading'; modelId: string; commit: string}
@@ -28,14 +57,38 @@ function errorMessage(error: unknown): string {
   imports: [
     KeyValuePipe,
     RouterLink,
+    ErrorStateComponent,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
     IonBackButton,
+    IonBadge,
+    IonButton,
     IonButtons,
+    IonCard,
     IonContent,
     IonHeader,
+    IonIcon,
+    IonItem,
+    IonItemDivider,
+    IonLabel,
+    IonList,
+    IonListHeader,
     IonMenuButton,
     IonTitle,
     IonToolbar,
   ],
+  styles: `
+    ion-label p,
+    ion-label h3,
+    ion-label code {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .data-model-field ion-label p + p {
+      margin-top: 2px;
+    }
+  `,
 })
 export class DataModelsPageComponent {
   private readonly route = inject(ActivatedRoute);
@@ -44,23 +97,37 @@ export class DataModelsPageComponent {
   private readonly dataModels = inject(NativeDataModelsService);
   private readonly projectRoute = this.route.parent ?? this.route;
 
+  constructor() {
+    addIcons({arrowBackOutline, cubeOutline, documentTextOutline, informationCircleOutline});
+  }
+
   readonly configured = this.dataModels.configured;
   readonly listUrl: UrlTree = this.router.createUrlTree(['data-models'], {
     relativeTo: this.projectRoute,
   });
 
+  private readonly reload$ = new BehaviorSubject(0);
+
+  retry(): void {
+    this.reload$.next(this.reload$.value + 1);
+  }
+
   readonly state = toSignal<PageState, PageState>(
-    this.route.paramMap.pipe(
-      map((params) => ({
-        modelId: params.get('modelId') ?? undefined,
-        commit: params.get('commit') ?? undefined,
-      })),
-      distinctUntilChanged(
-        (left, right) =>
-          left.modelId === right.modelId && left.commit === right.commit,
+    combineLatest([
+      this.route.paramMap.pipe(
+        map((params) => ({
+          modelId: params.get('modelId') ?? undefined,
+          commit: params.get('commit') ?? undefined,
+        })),
+        distinctUntilChanged(
+          (left, right) =>
+            left.modelId === right.modelId && left.commit === right.commit,
+        ),
       ),
-      switchMap(({modelId, commit}) => {
-        if (!this.dataModels.configured) return of<PageState>({kind: 'not-configured'});
+      this.reload$,
+    ]).pipe(
+      switchMap(([{modelId, commit}]) => {
+        if (!this.dataModels.configured) return of<PageState>({kind: 'loading'});
         if (modelId && commit) {
           return defer(() => this.dataModels.detail(modelId, commit)).pipe(
             map((model): PageState => ({kind: 'detail', model})),
@@ -78,6 +145,31 @@ export class DataModelsPageComponent {
     ),
     {initialValue: {kind: 'loading'}},
   );
+
+  protected readonly sortOptions = [SORT_BY_NAME] as const;
+  readonly filter = signal('');
+  readonly sort = signal<string>(SORT_BY_NAME.id);
+  readonly direction = signal<ListSortDirection>('asc');
+  protected readonly filteredModels = computed(() => {
+    const view = this.state();
+    if (view.kind !== 'list') return [];
+    const filter = this.filter();
+    const direction = this.direction();
+    return view.models
+      .filter((model) =>
+        matchesListFilter(
+          filter,
+          model.title,
+          model.id,
+          model.moduleId,
+          model.moduleVersion,
+          model.commit,
+        ),
+      )
+      .sort((a, b) =>
+        applyListDirection(compareNames(a.title, b.title), direction),
+      );
+  });
 
   modelUrl(model: DataModelSummary): UrlTree {
     return this.router.createUrlTree(

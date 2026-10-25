@@ -65,25 +65,69 @@ describe('SqlQueriesPage', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
-  it('uses URL tab and sort values, and keeps defaults local without rewriting the URL', () => {
-    expect(component.tab).toBe('shared');
-    expect(component.orderTagsBy).toBe('count');
+  const state = () =>
+    component as unknown as {
+      view: () => string;
+      source: () => string;
+    };
+
+  it('defaults to the flat All view, treats a legacy tab link as the folder view, and never rewrites the URL', () => {
+    expect(state().view()).toBe('all');
+    expect(state().source()).toBe('shared');
     expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
 
-    queryParamMap$.next(makeParamMap({ tab: 'personal', 'order-tags-by': 'title' }));
-    expect(component.tab).toBe('personal');
-    expect(component.orderTagsBy).toBe('title');
+    queryParamMap$.next(makeParamMap({ tab: 'personal' }));
+    expect(state().view()).toBe('folders');
+    expect(state().source()).toBe('personal');
 
-    // Ionic can keep this page cached while the user is elsewhere. Missing or
-    // invalid values restore its defaults in memory and never rewrite the URL.
-    component.ionViewDidLeave();
-    queryParamMap$.next(makeParamMap({}));
-    expect(component.tab).toBe('shared');
-    expect(component.orderTagsBy).toBe('count');
-    queryParamMap$.next(makeParamMap({ tab: 'unknown', 'order-tags-by': 'unknown' }));
-    expect(component.tab).toBe('shared');
-    expect(component.orderTagsBy).toBe('count');
+    // A `?folder=` deep link is a folder-tree address too.
+    queryParamMap$.next(makeParamMap({ folder: 'customers' }));
+    expect(state().view()).toBe('folders');
+
+    queryParamMap$.next(makeParamMap({ view: 'folders' }));
+    expect(state().view()).toBe('folders');
+    expect(state().source()).toBe('shared');
+
+    // The retired Active and Bookmarked tabs, and any unknown value, fall back to the defaults in memory.
+    for (const params of [{}, { tab: 'active' }, { tab: 'bookmarked' }, { view: 'x', tab: 'y' }]) {
+      queryParamMap$.next(makeParamMap(params));
+      expect(state().view()).toBe('all');
+      expect(state().source()).toBe('shared');
+    }
     expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+  });
+
+  it('switching view or source updates the URL parameters and clears the folder', () => {
+    const navigate = TestBed.inject(Router).navigate as ReturnType<typeof vi.fn>;
+    component.setView('folders');
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { view: 'folders', tab: null, folder: null },
+        queryParamsHandling: 'merge',
+      }),
+    );
+    expect(state().view()).toBe('folders');
+    component.setSource('personal');
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { view: 'folders', tab: 'personal', folder: null },
+      }),
+    );
+    component.setView('all');
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { view: null, tab: null, folder: null },
+      }),
+    );
+    const calls = navigate.mock.calls.length;
+    component.setView('all');
+    component.setView('nonsense');
+    component.setSource('personal');
+    component.setSource('nonsense');
+    expect(navigate.mock.calls.length).toBe(calls);
   });
   it('removes an incoming fragment on entry while preserving query and history state', () => {
     const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -221,7 +265,8 @@ describe('QueriesPage -> QueriesTab project hand-off', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
+            // The folder view hosts the tab.
+            queryParamMap: of(makeParamMap({ view: 'folders' })),
             paramMap: of({ get: () => null }),
             snapshot: { paramMap: { get: () => null }, params: {} },
           },
@@ -401,7 +446,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
   let component: QueriesPageComponent;
 
   beforeEach(async () => {
-    currentParams = { tab: 'personal' };
+    currentParams = { view: 'folders', tab: 'personal' };
     paramMap$ = new BehaviorSubject(makeParamMap(currentParams));
 
     const navigate = vi.fn(
@@ -482,7 +527,6 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
   // scheduler, so the DOM write and the checked value are never out of sync
   // the way they are when a test pokes a field directly.
   it("keeps the personal tab's items after switching to shared and back", () => {
-    component.tab = 'personal';
     fixture.detectChanges(false);
     // Sanity check the REAL template actually paints the loaded item (not
     // just component state) — proves the harness below is faithful. This
@@ -498,8 +542,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     // QueriesTabComponent's own constructor is subscribed to (see this
     // describe's own doc comment above for why: the tab is never routed on
     // its own, so it shares the page's ActivatedRoute).
-    component.tab = 'shared';
-    component.updateUrlWithCurrentTab();
+    component.setSource('shared');
     fixture.detectChanges(false);
 
     // And back to "Personal" the same way. The regression: on unfixed code
@@ -517,8 +560,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     // `QueriesTabComponent` is the actual bug, and asserting on it directly
     // is fully decisive without depending on a render that a test double
     // has no reason to trigger.
-    component.tab = 'personal';
-    component.updateUrlWithCurrentTab();
+    component.setSource('personal');
     fixture.detectChanges(false);
 
     expect(tab().currentFolder.items?.map((i) => i.id)).toEqual(['q1']);

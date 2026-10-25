@@ -14,7 +14,7 @@ import {
   IonButton,
   IonButtons,
   IonCard,
-  IonCardContent,
+  IonBadge,
   IonChip,
   IonContent,
   IonHeader,
@@ -24,6 +24,8 @@ import {
   IonLabel,
   IonList,
   IonMenuButton,
+  IonSegment,
+  IonSegmentButton,
   IonSkeletonText,
   IonTitle,
   IonToolbar,
@@ -69,11 +71,20 @@ import {
   countProjectQueries,
 } from './project-queries-preview.component';
 import { ProjectDatabaseServersPreviewComponent } from './project-database-servers-preview.component';
-import { ProjectOverviewCardComponent } from './project-overview-card.component';
+import { NoticeCardComponent } from '../../../components/notice-card/notice-card.component';
 import {
-  ProjectTabPanelComponent,
-  matchesOverviewFilter,
-} from './project-tab-panel.component';
+  MetaBadge,
+  MetaBadgesComponent,
+} from '../../../components/meta-badges/meta-badges.component';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
@@ -114,8 +125,10 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DemoDbConnectionsComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
-    ProjectOverviewCardComponent,
-    ProjectTabPanelComponent,
+    NoticeCardComponent,
+    MetaBadgesComponent,
+    PageContentComponent,
+    ListCardComponent,
     ProjectQuickSearchBoxComponent,
     GitHubReauthorizationBannerComponent,
     IonHeader,
@@ -126,8 +139,10 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     IonTitle,
     IonContent,
     IonCard,
-    IonCardContent,
+    IonBadge,
     IonChip,
+    IonSegment,
+    IonSegmentButton,
     IonButton,
     IonItem,
     IonItemDivider,
@@ -184,18 +199,20 @@ export class ProjectPageComponent
     }
     return ref.projectId;
   });
-  protected readonly projectMetadata = computed(() => {
+  protected readonly projectMetadata = computed((): readonly MetaBadge[] => {
     const project = this.project();
-    if (!project) return [] as string[];
+    if (!project) return [];
     const { ref } = project;
     return [
       ref.storeId !== 'firestore'
-        ? `Store: ${this.storeDisplayLabel(ref.storeId)}`
+        ? { label: 'Store', value: this.storeDisplayLabel(ref.storeId) }
         : undefined,
-      ref.branch ? `Branch: ${ref.branch}` : undefined,
-      ref.spaceID ? `Space: ${ref.spaceID}` : undefined,
-      project.brief?.access ? `Access: ${project.brief.access}` : undefined,
-    ].filter((value): value is string => !!value);
+      ref.branch ? { label: 'Branch', value: ref.branch } : undefined,
+      ref.spaceID ? { label: 'Space', value: ref.spaceID } : undefined,
+      project.brief?.access
+        ? { label: 'Access', value: project.brief.access }
+        : undefined,
+    ].filter((value): value is MetaBadge => !!value);
   });
   /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
@@ -238,7 +255,7 @@ export class ProjectPageComponent
   protected readonly overviewTabs = [
     { id: 'boards', label: 'Boards' },
     { id: 'queries', label: 'Queries' },
-    { id: 'entities', label: 'Entities' },
+    { id: 'entities', label: 'Meanings' },
     { id: 'databases', label: 'Databases' },
   ] as const;
   protected readonly environments = signal<IEnvironmentFull[] | undefined>(
@@ -271,24 +288,44 @@ export class ProjectPageComponent
   /** Quick client-side filters typed in the Boards and Entities overview cards. */
   readonly boardFilter = signal('');
   readonly entityFilter = signal('');
+  /** Boards and entities have no date, so A-Z / Z-A is their only ordering. */
+  protected readonly nameSortOptions = [SORT_BY_NAME] as const;
+  readonly boardSort = signal<string>(SORT_BY_NAME.id);
+  readonly boardDirection = signal<ListSortDirection>('asc');
+  readonly entitySort = signal<string>(SORT_BY_NAME.id);
+  readonly entityDirection = signal<ListSortDirection>('asc');
   protected readonly filteredBoards = computed(() => {
     const filter = this.boardFilter();
-    return (this.boards() ?? []).filter((board) =>
-      matchesOverviewFilter(filter, board.title, board.id),
-    );
+    const direction = this.boardDirection();
+    return (this.boards() ?? [])
+      .filter((board) => matchesListFilter(filter, board.title, board.id))
+      .sort((a, b) =>
+        applyListDirection(
+          compareNames(a.title || a.id, b.title || b.id),
+          direction,
+        ),
+      );
   });
   protected readonly filteredEntities = computed(() => {
     const filter = this.entityFilter();
-    return (this.entities() ?? []).filter((entity) =>
-      matchesOverviewFilter(filter, entity.dbo?.title, entity.id),
-    );
+    const direction = this.entityDirection();
+    return (this.entities() ?? [])
+      .filter((entity) =>
+        matchesListFilter(filter, entity.dbo?.title, entity.id),
+      )
+      .sort((a, b) =>
+        applyListDirection(
+          compareNames(a.dbo?.title || a.id, b.dbo?.title || b.id),
+          direction,
+        ),
+      );
   });
   /** Each overview card's title links to the section's full page. */
   protected readonly sectionHref = computed(() => {
     const ref = this.project()?.ref;
     return {
       boards: ref ? projectPageHref(ref, 'boards') : undefined,
-      entities: ref ? projectPageHref(ref, 'entities') : undefined,
+      entities: ref ? projectPageHref(ref, 'meanings') : undefined,
       servers: ref ? projectPageHref(ref, 'servers') : undefined,
     };
   });
@@ -507,10 +544,9 @@ export class ProjectPageComponent
     this.datatugNavService.goEnvironment(this.project(), projEnv);
   }
 
-  protected selectTab(
-    tab: 'boards' | 'queries' | 'entities' | 'databases',
-  ): void {
-    this.activeTab.set(tab);
+  protected selectTab(tab: unknown): void {
+    const known = this.overviewTabs.find((candidate) => candidate.id === tab);
+    if (known) this.activeTab.set(known.id);
   }
 
   // noinspection JSUnusedGlobalSymbols

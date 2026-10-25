@@ -5,6 +5,15 @@
 .database-instance {
   margin-block: 4px;
   white-space: normal;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.instance-text {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 
 .database-instance-separated {
@@ -13,11 +22,20 @@
     var(--ion-item-border-color, var(--ion-background-color-step-150, #d7d8da));
 }
 
+.source-link {
+  flex: none;
+  margin: 0;
+}
+
 .instance-action {
+  margin: -4px 0;
+}
+
+.instance-action,
+.source-link {
   min-height: 24px;
   text-transform: none;
   letter-spacing: 0;
-  margin: -4px 0;
   --padding-start: 0;
   --padding-end: 0;
 }
