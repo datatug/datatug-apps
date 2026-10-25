@@ -15,7 +15,6 @@ import {
   IonBackButton,
   IonButton,
   IonButtons,
-  IonCard,
   IonChip,
   IonContent,
   IonHeader,
@@ -25,6 +24,7 @@ import {
   IonLabel,
   IonList,
   IonMenuButton,
+  IonNote,
   IonReorder,
   IonReorderGroup,
   IonSkeletonText,
@@ -36,6 +36,7 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import {
   arrowUpOutline,
   arrowDownOutline,
+  listOutline,
   warningOutline,
 } from 'ionicons/icons';
 import { combineLatest, firstValueFrom, of, timeout } from 'rxjs';
@@ -66,7 +67,26 @@ import { DatatugNavContextService } from '../../../services/nav/datatug-nav-cont
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { ProjectEnvironmentStateService } from '../../../services/project/project-environment-state.service';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  ListSortOption,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+
+const ORDER_SORT: ListSortOption = {
+  id: 'order',
+  label: 'Order',
+  icon: listOutline,
+  ascLabel: 'Project order',
+  descLabel: 'Reversed',
+  defaultDirection: 'asc',
+};
 
 @Component({
   selector: 'sneat-datatug-environments',
@@ -78,7 +98,8 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonBackButton,
     IonButton,
     IonButtons,
-    IonCard,
+    ListCardComponent,
+    PageContentComponent,
     IonChip,
     IonContent,
     IonHeader,
@@ -88,6 +109,7 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonLabel,
     IonList,
     IonMenuButton,
+    IonNote,
     IonReorder,
     IonReorderGroup,
     IonSkeletonText,
@@ -123,6 +145,42 @@ export class EnvironmentsPageComponent {
   protected readonly warningIcon = warningOutline;
   protected readonly upIcon = arrowUpOutline;
   protected readonly downIcon = arrowDownOutline;
+  protected readonly sortOptions: readonly ListSortOption[] = [
+    ORDER_SORT,
+    SORT_BY_NAME,
+  ];
+  protected readonly filter = signal('');
+  protected readonly sort = signal<string>(ORDER_SORT.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  /** The rows shown: the draft while reordering (always in project order), otherwise filtered and sorted. */
+  protected readonly visibleEnvironments = computed(
+    (): readonly IEnvironmentFull[] => {
+      if (this.editing()) return this.draft();
+      const items = this.environments() ?? [];
+      const filter = this.filter();
+      const matching = items.filter((environment) =>
+        matchesListFilter(
+          filter,
+          environment.id,
+          environment.title,
+          environmentPresentation(environment).label,
+        ),
+      );
+      const direction = this.direction();
+      if (this.sort() === SORT_BY_NAME.id) {
+        return [...matching].sort((a, b) =>
+          applyListDirection(
+            compareNames(
+              environmentPresentation(a).label,
+              environmentPresentation(b).label,
+            ),
+            direction,
+          ),
+        );
+      }
+      return direction === 'asc' ? matching : [...matching].reverse();
+    },
+  );
   protected readonly editing = signal(false);
   protected readonly creating = signal(false);
   protected readonly busy = signal(false);

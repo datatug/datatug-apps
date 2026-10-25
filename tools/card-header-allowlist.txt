@@ -18,7 +18,6 @@ libs/datatug/main/src/lib/components/project/project-menu/project-menu.component
 libs/datatug/main/src/lib/detective/detective-ai-panel.component.html: 2
 libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 3
 libs/datatug/main/src/lib/folders/ui/datatug-folder.component.html: 2
-libs/datatug/main/src/lib/meanings/meanings-page.component.html: 12
 libs/datatug/main/src/lib/menu/datatug-menu.component.html: 3
 libs/datatug/main/src/lib/ovdb/ovdb-database-browser.component.ts: 4
 libs/datatug/main/src/lib/pages/demo-ovdb/demo-ovdb-page.component.ts: 4
@@ -35,7 +34,6 @@ libs/datatug/main/src/lib/pages/signed-in/chat/chat-page.component.html: 1
 libs/datatug/main/src/lib/pages/signed-in/db-schema/db-model-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/dbserver/dbserver-page.component.html: 3
 libs/datatug/main/src/lib/pages/signed-in/demo-db-sandbox/demo-db-sandbox-page.component.ts: 6
-libs/datatug/main/src/lib/pages/signed-in/entities/entities-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/entity-edit/entity-edit-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/entity/entity-page.component.html: 6
 libs/datatug/main/src/lib/pages/signed-in/env-db-table/env-db-table.page.html: 10
@@ -43,8 +41,6 @@ libs/datatug/main/src/lib/pages/signed-in/env-db-table/foreign-key-card/foreign-
 libs/datatug/main/src/lib/pages/signed-in/env-db-table/ovdb-record-editor/ovdb-record-editor.component.ts: 1
 libs/datatug/main/src/lib/pages/signed-in/env-db/env-db-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/environment/environment-page.component.html: 1
-libs/datatug/main/src/lib/pages/signed-in/environments/environments-page.component.html: 1
-libs/datatug/main/src/lib/pages/signed-in/servers/servers-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/store/datatug-store-page.component.html: 3
 libs/datatug/main/src/lib/pages/signed-out/datatug-signed-out-page.component.html: 1
 libs/datatug/main/src/lib/project/new-project/project-copy-offer.component.ts: 1
