@@ -71,7 +71,11 @@ test('every guided stage opens the canonical full board without storing country 
     (row: { cards: { title: string }[] }) =>
       row.cards.map((card) => card.title),
   );
-  await expect.poll(() => cardTitles(page)).toEqual(expectedTitles);
+  // First cold board render of the worker: the dev server compiles the board's lazy chunks on demand, which on a
+  // loaded two-worker CI runner takes about 5s, the default expect timeout. Wait for the render, not for the clock.
+  await expect
+    .poll(() => cardTitles(page), { timeout: 45_000 })
+    .toEqual(expectedTitles);
   expect(await renderedBoard(page)).toEqual(canonical);
   let stageCount = 0,
     totalSteps = 1;
