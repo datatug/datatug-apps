@@ -140,6 +140,188 @@ describe('challenge runtime', () => {
     }
   });
 
+  it('clamps a later finite caller deadline to the approved 60 second cap', async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: DelayedReplyChallengeWorker[] = [];
+      const runtime = new ChallengeRuntime({
+        createWorker: (): ChallengeWorkerLike => {
+          const worker = new DelayedReplyChallengeWorker(4_900);
+          workers.push(worker);
+          return worker;
+        },
+      });
+      const runner = runtime.createGradeRunner();
+      const fixture = makeFixture('CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1);');
+      const cases = Array.from({ length: 7 }, (_, index) => ({
+        id: `case-${index + 1}`,
+        fixture,
+        steps: [{ sql: 'SELECT count(*) FROM t' }],
+      }));
+      const started = Date.now();
+
+      const graded = runner.grade(cases, {
+        deadline: started + 10 * CHALLENGE_LIMITS.submissionTimeMs,
+      });
+      await vi.advanceTimersByTimeAsync(CHALLENGE_LIMITS.submissionTimeMs);
+      const result = await graded;
+
+      expect(Date.now()).toBe(started + CHALLENGE_LIMITS.submissionTimeMs);
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatchObject({ code: 'submission_deadline' });
+      expect(result.cases.filter((entry) => entry.ok)).toHaveLength(6);
+      expect(result.cases.at(-1)?.error).toMatchObject({ code: 'submission_deadline' });
+      expect(workers).toHaveLength(7);
+      expect(workers.every((worker) => worker.terminated)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses an invalid (non-finite) caller deadline before starting a worker', async () => {
+    const { runtime, workers } = withScriptedWorkers();
+    const runner = runtime.createGradeRunner();
+    const cases = [{ id: 'case', fixture: new Uint8Array(), steps: [] }];
+
+    await expect(runner.grade(cases, { deadline: Number.POSITIVE_INFINITY }))
+      .rejects.toMatchObject({ code: 'submission_deadline', recoverable: true });
+    await expect(runner.grade(cases, { deadline: Number.NaN }))
+      .rejects.toMatchObject({ code: 'submission_deadline', recoverable: true });
+    expect(workers).toHaveLength(0);
+  });
+
+  it('honours an earlier caller deadline and ignores a late fixture reply', async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: DelayedReplyChallengeWorker[] = [];
+      const runtime = new ChallengeRuntime({
+        createWorker: (): ChallengeWorkerLike => {
+          const worker = new DelayedReplyChallengeWorker(4_900);
+          workers.push(worker);
+          return worker;
+        },
+      });
+      const runner = runtime.createGradeRunner();
+      const started = Date.now();
+
+      const graded = runner.grade(
+        [{ id: 'short-budget', fixture: new Uint8Array(), steps: [{ sql: 'SELECT 1' }] }],
+        { deadline: started + 5_000 },
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await graded;
+
+      expect(Date.now()).toBe(started + 5_000);
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatchObject({ code: 'submission_deadline' });
+      expect(result.cases[0]?.steps.at(-1)).toMatchObject({
+        ok: false,
+        error: { code: 'submission_deadline' },
+      });
+      expect(workers[0]?.terminated).toBe(true);
+
+      // The worker's own 4.9 second reply arrives after termination; it must not
+      // turn the failed step into a completed one.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(result.cases[0]?.steps.at(-1)).toMatchObject({
+        ok: false,
+        error: { code: 'submission_deadline' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses the approved 60 second budget when no deadline is supplied', async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: DelayedReplyChallengeWorker[] = [];
+      const runtime = new ChallengeRuntime({
+        createWorker: (): ChallengeWorkerLike => {
+          const worker = new DelayedReplyChallengeWorker(4_900);
+          workers.push(worker);
+          return worker;
+        },
+      });
+      const runner = runtime.createGradeRunner();
+      const started = Date.now();
+
+      const graded = runner.grade([
+        { id: 'default-budget', fixture: new Uint8Array(), steps: [{ sql: 'SELECT 1' }] },
+      ]);
+      await vi.advanceTimersByTimeAsync(9_800);
+      const result = await graded;
+
+      expect(Date.now()).toBe(started + 9_800);
+      expect(result).toMatchObject({ ok: true, durationMs: 9_800 });
+      expect(result.cases[0]?.steps).toHaveLength(1);
+      expect(workers[0]?.terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('threads the closed read/write capability through exploration, reset and grading', async () => {
+    const { runtime, workers } = withScriptedWorkers();
+    const read = runtime.createExploration('read');
+    const readOpen = read.open(new Uint8Array());
+    expect(workers[0].lastRequest()).toMatchObject({
+      op: 'open',
+      allowedOperation: 'read',
+    });
+    workers[0].reply({ generation: read.generation, ok: true, result: OPEN_RESULT });
+    await readOpen;
+
+    const readReset = read.reset(new Uint8Array());
+    const resetWorker = workers.at(-1);
+    expect(resetWorker).toBeDefined();
+    expect(resetWorker?.lastRequest()).toMatchObject({
+      op: 'open',
+      allowedOperation: 'read',
+    });
+    resetWorker?.reply({
+      generation: read.generation,
+      ok: true,
+      result: OPEN_RESULT,
+    });
+    await readReset;
+
+    const writer = runtime.createExploration('write');
+    const writeOpen = writer.open(new Uint8Array());
+    const writerWorker = workers.at(-1);
+    expect(writerWorker?.lastRequest()).toMatchObject({
+      op: 'open',
+      allowedOperation: 'write',
+    });
+    if (writerWorker !== undefined) {
+      writerWorker.reply({
+        generation: writer.generation,
+        ok: true,
+        result: OPEN_RESULT,
+      });
+    }
+    await writeOpen;
+
+    const runner = runtime.createGradeRunner('read');
+    const graded = runner.grade([
+      { id: 'read-case', fixture: new Uint8Array(), steps: [] },
+    ]);
+    await vi.waitFor(() => expect(workers.length).toBe(4));
+    const gradeWorker = workers.at(-1);
+    expect(gradeWorker?.lastRequest()).toMatchObject({
+      op: 'open',
+      allowedOperation: 'read',
+    });
+    if (gradeWorker !== undefined) {
+      gradeWorker.reply({
+        generation: gradeWorker.lastRequest().generation,
+        ok: true,
+        result: OPEN_RESULT,
+      });
+    }
+    await expect(graded).resolves.toMatchObject({ ok: true });
+  });
+
   it('keeps exploration, grading and other tabs on independent database copies', async () => {
     const workers: InProcessChallengeWorker[] = [];
     const runtime = new ChallengeRuntime({
@@ -152,8 +334,8 @@ describe('challenge runtime', () => {
     const fixture = makeFixture(
       'CREATE TABLE customers (id INTEGER PRIMARY KEY); INSERT INTO customers VALUES (1), (2), (3);',
     );
-    const firstTab = runtime.createExploration();
-    const secondTab = runtime.createExploration();
+    const firstTab = runtime.createExploration('write');
+    const secondTab = runtime.createExploration('write');
     await firstTab.open(fixture);
     await secondTab.open(fixture);
     const firstGeneration = firstTab.generation;
@@ -161,7 +343,7 @@ describe('challenge runtime', () => {
     await expect(firstTab.run('DELETE FROM customers WHERE id = 1')).resolves.toMatchObject({ changes: 1 });
     await expect(secondTab.run('SELECT count(*) FROM customers')).resolves.toMatchObject({ rows: [[3n]] });
 
-    const runner = runtime.createGradeRunner();
+    const runner = runtime.createGradeRunner('write');
     const graded = await runner.grade([
       {
         id: 'delete-one',

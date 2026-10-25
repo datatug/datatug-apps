@@ -57,7 +57,7 @@ describe('challenge runtime worker shell', () => {
       'CREATE TABLE customers (id INTEGER PRIMARY KEY); INSERT INTO customers VALUES (1), (2);',
     );
 
-    scope.send({ generation: 11, op: 'open', fixture });
+    scope.send({ generation: 11, op: 'open', allowedOperation: 'write', fixture });
     const opened = await scope.next() as { generation: number; ok: boolean; result: { databases: unknown; memoryBytes: number; sqliteVersion: string } };
     expect(opened).toMatchObject({
       generation: 11,
@@ -72,7 +72,7 @@ describe('challenge runtime worker shell', () => {
     scope.send({ generation: 13, op: 'exec', sql: 'SELECT id FROM customers ORDER BY id' });
     await expect(scope.next()).resolves.toMatchObject({ generation: 13, ok: true, result: { rows: [[2n]] } });
 
-    scope.send({ generation: 14, op: 'reset', fixture });
+    scope.send({ generation: 14, op: 'reset', allowedOperation: 'write', fixture });
     await expect(scope.next()).resolves.toMatchObject({ generation: 14, ok: true, result: { databases: [{ name: 'main', file: '' }] } });
     scope.send({ generation: 15, op: 'exec', sql: 'SELECT count(*) FROM customers' });
     await expect(scope.next()).resolves.toMatchObject({ generation: 15, ok: true, result: { rows: [[2n]] } });
@@ -90,7 +90,7 @@ describe('challenge runtime worker shell', () => {
     scope.send({ generation: 1, op: 'exec', sql: 'SELECT 1' });
     await expect(scope.next()).resolves.toMatchObject({ ok: false, error: { code: 'not_open' } });
 
-    scope.send({ generation: 2, op: 'open', fixture: makeFixture('CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1);') });
+    scope.send({ generation: 2, op: 'open', allowedOperation: 'write', fixture: makeFixture('CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1);') });
     await expect(scope.next()).resolves.toMatchObject({ ok: true });
 
     scope.send({ generation: 3, op: 'exec', sql: 'SELECT 1; SELECT 2' });
@@ -113,7 +113,7 @@ describe('challenge runtime worker shell', () => {
     scope.send({ op: 'open' });
     scope.send('not a request');
 
-    scope.send({ generation: 21, op: 'open', fixture: new Uint8Array() });
+    scope.send({ generation: 21, op: 'open', allowedOperation: 'read', fixture: new Uint8Array() });
     await expect(scope.next()).resolves.toMatchObject({ generation: 21, ok: true, result: { sqliteVersion: '3.54.1' } });
   });
 
@@ -132,7 +132,7 @@ describe('challenge runtime worker shell', () => {
       await import('./challenge-runtime.worker-entry');
       expect(listeners).toHaveLength(1);
 
-      listeners[0]({ data: { generation: 31, op: 'open', fixture: new Uint8Array() } });
+      listeners[0]({ data: { generation: 31, op: 'open', allowedOperation: 'read', fixture: new Uint8Array() } });
       await vi.waitFor(() => expect(posted).toHaveLength(1));
       expect(posted[0]).toMatchObject({ generation: 31, ok: true, result: { sqliteVersion: '3.54.1' } });
     } finally {

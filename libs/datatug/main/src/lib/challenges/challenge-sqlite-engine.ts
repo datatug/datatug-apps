@@ -1,13 +1,23 @@
 import initSqlite3 from '@sqlite.org/sqlite-wasm';
 import type { Database, PreparedStatement, Sqlite3Static } from '@sqlite.org/sqlite-wasm';
+import type { ChallengeAllowedOperation } from './challenge-contract';
 import { CHALLENGE_ENGINE, CHALLENGE_LIMITS } from './challenge-limits';
 import { ChallengeRuntimeError } from './challenge-errors';
 
 /** A value that can be shown in a bounded challenge result. BLOBs are refused. */
 export type ChallengeResultValue = string | number | bigint | null;
 
+/**
+ * The actual SQLite storage class observed for a result column. `integer`,
+ * `number` and `string` come from `sqlite3_column_type`; `null` means every
+ * cell in the column was NULL, so there is no observable storage class.
+ */
+export type ChallengeStorageClass = 'integer' | 'number' | 'string' | 'null';
+
 export interface ChallengeQueryResult {
   readonly columns: readonly string[];
+  /** Per-column actual storage class, from SQLite's own column type API. */
+  readonly columnStorage: readonly ChallengeStorageClass[];
   readonly rows: readonly (readonly ChallengeResultValue[])[];
   readonly changes: number;
   /** The WASM linear-memory size immediately after the statement ran. */
@@ -42,6 +52,20 @@ const ENCODER = new TextEncoder();
 function isSqliteFile(bytes: Uint8Array): boolean {
   if (bytes.byteLength < SQLITE_HEADER.byteLength) return false;
   return SQLITE_HEADER.every((value, index) => bytes[index] === value);
+}
+
+/**
+ * The first non-NULL cell fixes a column's observed storage class. SQLite may
+ * mix classes in one column; the typed values still carry each cell's real
+ * class, so the grader reports a row-value-type mismatch rather than silently
+ * coercing the column.
+ */
+function recordStorage(
+  storage: ChallengeStorageClass[],
+  index: number,
+  value: ChallengeStorageClass,
+): void {
+  if (storage[index] === 'null') storage[index] = value;
 }
 
 /**
@@ -82,10 +106,29 @@ export class ChallengeSqliteEngine {
   readonly #memory: WebAssembly.Memory;
   #database: Database | undefined;
   #databases: readonly ChallengeDatabaseInfo[] = [];
+  /**
+   * The closed capability of this database. Read is the safe default; only a
+   * validated manifest may request write. The authorizer enforces it at
+   * SQLite's own statement-compilation boundary, so a WITH-wrapped or nested
+   * mutation cannot slip through a text prefix check.
+   */
+  #allowedOperation: ChallengeAllowedOperation = 'read';
   readonly #authorizer = (_argument: number, action: number, _argument1: string | 0, argument2: string | 0): number => {
     const capi = this.#sqlite3.capi;
     if (action === capi.SQLITE_ATTACH || action === capi.SQLITE_DETACH) return capi.SQLITE_DENY;
     if (action === capi.SQLITE_PRAGMA) return capi.SQLITE_DENY;
+    if (this.#allowedOperation === 'read') {
+      // Closed read allowlist: SELECT, column reads, functions and recursive
+      // CTEs. Every mutation, transaction-control and schema action is denied.
+      if (
+        action !== capi.SQLITE_SELECT &&
+        action !== capi.SQLITE_READ &&
+        action !== capi.SQLITE_FUNCTION &&
+        action !== capi.SQLITE_RECURSIVE
+      ) {
+        return capi.SQLITE_DENY;
+      }
+    }
     if (action === capi.SQLITE_FUNCTION) {
       const name = String(argument2 || '').toLowerCase();
       if (name === 'load_extension' || name === 'readfile' || name === 'writefile' || name === 'edit')
@@ -117,7 +160,12 @@ export class ChallengeSqliteEngine {
   }
 
   /** Opens a fresh `:memory:` connection from the fixture bytes. */
-  public open(fixture: Uint8Array): ChallengeEngineDiagnostics {
+  public open(
+    fixture: Uint8Array,
+    allowedOperation: ChallengeAllowedOperation = 'read',
+  ): ChallengeEngineDiagnostics {
+    if (allowedOperation !== 'read' && allowedOperation !== 'write')
+      throw new ChallengeRuntimeError('engine', 'The challenge capability must be read or write.');
     if (!(fixture instanceof Uint8Array))
       throw new ChallengeRuntimeError('fixture_bytes', 'The challenge fixture must be a byte array.');
     if (fixture.byteLength > CHALLENGE_LIMITS.fixtureBytes)
@@ -126,6 +174,7 @@ export class ChallengeSqliteEngine {
       throw new ChallengeRuntimeError('not_a_database', 'The challenge fixture is not a SQLite database.');
 
     this.close();
+    this.#allowedOperation = allowedOperation;
     const database = new this.#sqlite3.oo1.DB(':memory:', 'c');
     this.#database = database;
     try {
@@ -149,8 +198,11 @@ export class ChallengeSqliteEngine {
     }
   }
 
-  public reset(fixture: Uint8Array): ChallengeEngineDiagnostics {
-    return this.open(fixture);
+  public reset(
+    fixture: Uint8Array,
+    allowedOperation: ChallengeAllowedOperation = this.#allowedOperation,
+  ): ChallengeEngineDiagnostics {
+    return this.open(fixture, allowedOperation);
   }
 
   /** Runs exactly one SQL statement and returns a fully bounded result set. */
@@ -228,6 +280,7 @@ export class ChallengeSqliteEngine {
     if (columns.length > CHALLENGE_LIMITS.resultColumns)
       throw new ChallengeRuntimeError('result_columns', 'The query must return at most 40 columns.');
     const rows: ChallengeResultValue[][] = [];
+    const columnStorage: ChallengeStorageClass[] = new Array(columns.length).fill('null');
     // Budget the whole displayed result: JSON envelope, column names and every
     // row (values plus delimiters), not just the row values.
     let resultBytes = ENCODER.encode(JSON.stringify({ columns, rows })).byteLength;
@@ -237,6 +290,7 @@ export class ChallengeSqliteEngine {
       }
       return {
         columns,
+        columnStorage,
         rows,
         changes: database.changes(),
         memoryBytes: this.#memory.buffer.byteLength,
@@ -245,7 +299,7 @@ export class ChallengeSqliteEngine {
     while (statement.step()) {
       if (rows.length >= CHALLENGE_LIMITS.resultRows)
         throw new ChallengeRuntimeError('result_rows', 'The query exceeds the 1,000-row challenge limit.');
-      const row = this.#resultRow(statement, CHALLENGE_LIMITS.resultBytes - resultBytes);
+      const row = this.#resultRow(statement, CHALLENGE_LIMITS.resultBytes - resultBytes, columnStorage);
       resultBytes += ENCODER.encode(JSON.stringify(row, (_key, value: unknown) =>
         typeof value === 'bigint' ? value.toString() : value)).byteLength + 1;
       if (resultBytes > CHALLENGE_LIMITS.resultBytes)
@@ -254,6 +308,7 @@ export class ChallengeSqliteEngine {
     }
     return {
       columns,
+      columnStorage,
       rows,
       changes: 0,
       memoryBytes: this.#memory.buffer.byteLength,
@@ -268,7 +323,11 @@ export class ChallengeSqliteEngine {
    * A TEXT value's SQLite byte length is checked against the remaining display
    * budget before `sqlite3_column_text` copies it into a JS string.
    */
-  #resultRow(statement: PreparedStatement, remainingBytes: number): ChallengeResultValue[] {
+  #resultRow(
+    statement: PreparedStatement,
+    remainingBytes: number,
+    columnStorage: ChallengeStorageClass[],
+  ): ChallengeResultValue[] {
     const pointer = statement.pointer;
     if (pointer === undefined)
       throw new ChallengeRuntimeError('engine', 'The SQLite statement has no usable pointer.');
@@ -276,14 +335,17 @@ export class ChallengeSqliteEngine {
     const values: ChallengeResultValue[] = [];
     let valueBytesRemaining = remainingBytes;
     for (let index = 0; index < statement.columnCount; index += 1) {
-      switch (capi.sqlite3_column_type(pointer, index)) {
+      const storage = capi.sqlite3_column_type(pointer, index);
+      switch (storage) {
         case capi.SQLITE_INTEGER:
           valueBytesRemaining -= 8;
           values.push(capi.sqlite3_column_int64(pointer, index));
+          recordStorage(columnStorage, index, 'integer');
           break;
         case capi.SQLITE_FLOAT:
           valueBytesRemaining -= 16;
           values.push(capi.sqlite3_column_double(pointer, index));
+          recordStorage(columnStorage, index, 'number');
           break;
         case capi.SQLITE_TEXT: {
           const textBytes = capi.sqlite3_column_bytes(pointer, index);
@@ -291,6 +353,7 @@ export class ChallengeSqliteEngine {
           if (valueBytesRemaining < 0)
             throw new ChallengeRuntimeError('result_bytes', 'The query exceeds the 1 MiB displayed-result limit.');
           values.push(capi.sqlite3_column_text(pointer, index));
+          recordStorage(columnStorage, index, 'string');
           break;
         }
         case capi.SQLITE_NULL:

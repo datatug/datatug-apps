@@ -1,4 +1,5 @@
 import { CHALLENGE_LIMITS } from './challenge-limits';
+import type { ChallengeAllowedOperation } from './challenge-contract';
 import {
   ChallengeRuntimeError,
   challengeErrorFromInfo,
@@ -29,9 +30,17 @@ export interface ChallengeRuntimeOptions {
 }
 
 type ChallengeWorkerCommand =
-  | { readonly op: 'open'; readonly fixture: Uint8Array }
+  | {
+      readonly op: 'open';
+      readonly allowedOperation: ChallengeAllowedOperation;
+      readonly fixture: Uint8Array;
+    }
   | { readonly op: 'exec'; readonly sql: string }
-  | { readonly op: 'reset'; readonly fixture: Uint8Array }
+  | {
+      readonly op: 'reset';
+      readonly allowedOperation: ChallengeAllowedOperation;
+      readonly fixture: Uint8Array;
+    }
   | { readonly op: 'close' };
 
 let generationCounter = 0;
@@ -153,14 +162,19 @@ class ChallengeWorkerSession {
 
 export class ChallengeExploration {
   readonly #createWorker: ChallengeWorkerFactory;
+  readonly #allowedOperation: ChallengeAllowedOperation;
   #session: ChallengeWorkerSession | undefined;
   #generation: number;
   #opened = false;
   #disposed = false;
   #epoch = 0;
 
-  public constructor(createWorker: ChallengeWorkerFactory) {
+  public constructor(
+    createWorker: ChallengeWorkerFactory,
+    allowedOperation: ChallengeAllowedOperation = 'read',
+  ) {
     this.#createWorker = createWorker;
+    this.#allowedOperation = allowedOperation;
     this.#generation = nextChallengeGeneration();
   }
 
@@ -176,7 +190,11 @@ export class ChallengeExploration {
     this.#assertEpoch(epoch);
     const session = this.#ensureSession();
     this.#opened = false;
-    const result = await this.#request<ChallengeEngineDiagnostics>(session, { op: 'open', fixture: snapshot });
+    const result = await this.#request<ChallengeEngineDiagnostics>(session, {
+      op: 'open',
+      allowedOperation: this.#allowedOperation,
+      fixture: snapshot,
+    });
     this.#assertEpoch(epoch);
     this.#opened = true;
     return result;
@@ -205,7 +223,11 @@ export class ChallengeExploration {
     this.#opened = false;
     this.#generation = nextChallengeGeneration();
     const session = this.#ensureSession();
-    const result = await this.#request<ChallengeEngineDiagnostics>(session, { op: 'open', fixture: snapshot });
+    const result = await this.#request<ChallengeEngineDiagnostics>(session, {
+      op: 'open',
+      allowedOperation: this.#allowedOperation,
+      fixture: snapshot,
+    });
     this.#assertEpoch(epoch);
     this.#opened = true;
     return result;
@@ -296,23 +318,40 @@ export interface ChallengeGradeRunResult {
   readonly durationMs: number;
 }
 
+export interface ChallengeGradeRunOptions {
+  /**
+   * Absolute epoch-ms deadline shared with query resolution and every case. A
+   * caller may only shorten the approved 60-second submission budget: a later
+   * finite deadline is clamped and a non-finite one is refused.
+   */
+  readonly deadline?: number;
+}
+
 /**
  * Grades a submission by giving every case its own worker and fresh fixture
- * copy, enforcing 10 seconds per fixture and 60 seconds for the submission.
- * Disposing a case never touches exploration or another case.
+ * copy, enforcing 10 seconds per fixture and one shared 60 second submission
+ * budget. Disposing a case never touches exploration or another case.
  */
 export class ChallengeGradeRunner {
   readonly #createWorker: ChallengeWorkerFactory;
+  readonly #allowedOperation: ChallengeAllowedOperation;
   readonly #sessions = new Set<ChallengeWorkerSession>();
   #cancelled = false;
 
-  public constructor(createWorker: ChallengeWorkerFactory) {
+  public constructor(
+    createWorker: ChallengeWorkerFactory,
+    allowedOperation: ChallengeAllowedOperation = 'read',
+  ) {
     this.#createWorker = createWorker;
+    this.#allowedOperation = allowedOperation;
   }
 
-  public async grade(cases: readonly ChallengeGradeCase[]): Promise<ChallengeGradeRunResult> {
+  public async grade(
+    cases: readonly ChallengeGradeCase[],
+    options: ChallengeGradeRunOptions = {},
+  ): Promise<ChallengeGradeRunResult> {
     const started = Date.now();
-    const totalDeadline = started + CHALLENGE_LIMITS.submissionTimeMs;
+    const totalDeadline = this.#submissionDeadline(options.deadline, started);
     const results: ChallengeGradeCaseResult[] = [];
     let runError: ChallengeErrorInfo | undefined;
     for (let index = 0; index < cases.length; index += 1) {
@@ -346,6 +385,26 @@ export class ChallengeGradeRunner {
     this.#cancelled = true;
     for (const session of this.#sessions) session.cancel();
     this.#sessions.clear();
+  }
+
+  /**
+   * A caller may only shorten the approved submission budget. A later finite
+   * deadline is clamped to `started + 60s`, and a non-finite deadline is
+   * refused before any worker starts.
+   */
+  #submissionDeadline(
+    requested: number | undefined,
+    started: number,
+  ): number {
+    const approved = started + CHALLENGE_LIMITS.submissionTimeMs;
+    if (requested === undefined) return approved;
+    if (typeof requested !== 'number' || !Number.isFinite(requested)) {
+      throw new ChallengeRuntimeError(
+        'submission_deadline',
+        'The supplied submission deadline must be a finite epoch-millisecond value.',
+      );
+    }
+    return Math.min(requested, approved);
   }
 
   async #gradeCase(entry: ChallengeGradeCase, totalDeadline: number): Promise<ChallengeGradeCaseResult> {
@@ -384,7 +443,15 @@ export class ChallengeGradeRunner {
       if (opened.remaining <= 0) {
         error = challengeErrorInfo(new ChallengeRuntimeError(opened.code, this.#deadlineMessage(opened.code)));
       } else {
-        await session.request({ op: 'open', fixture: snapshot }, opened.remaining, opened.code);
+        await session.request(
+          {
+            op: 'open',
+            allowedOperation: this.#allowedOperation,
+            fixture: snapshot,
+          },
+          opened.remaining,
+          opened.code,
+        );
         for (const step of entry.steps) {
           if (this.#cancelled) {
             error = challengeErrorInfo(new ChallengeRuntimeError('cancelled', 'The submission was cancelled.'));
@@ -471,11 +538,15 @@ export class ChallengeRuntime {
     this.#createWorker = options.createWorker ?? createBrowserChallengeWorker;
   }
 
-  public createExploration(): ChallengeExploration {
-    return new ChallengeExploration(this.#createWorker);
+  public createExploration(
+    allowedOperation: ChallengeAllowedOperation = 'read',
+  ): ChallengeExploration {
+    return new ChallengeExploration(this.#createWorker, allowedOperation);
   }
 
-  public createGradeRunner(): ChallengeGradeRunner {
-    return new ChallengeGradeRunner(this.#createWorker);
+  public createGradeRunner(
+    allowedOperation: ChallengeAllowedOperation = 'read',
+  ): ChallengeGradeRunner {
+    return new ChallengeGradeRunner(this.#createWorker, allowedOperation);
   }
 }

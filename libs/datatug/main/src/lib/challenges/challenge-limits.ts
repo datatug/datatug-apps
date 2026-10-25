@@ -25,3 +25,28 @@ export const CHALLENGE_ENGINE = Object.freeze({
   wasmMemoryPages: CHALLENGE_LIMITS.wasmMemoryBytes / 65536,
   wasmInitialMemoryPages: CHALLENGE_LIMITS.wasmInitialMemoryBytes / 65536,
 });
+
+/**
+ * Structural limits pinned by the published challenge contract
+ * (`datatug-core/pkg/challenge/limits.go` at commit 0f250aa). A manifest cannot
+ * relax them, and every decoded array is bounded before it is validated.
+ */
+export const CHALLENGE_MANIFEST_LIMITS = Object.freeze({
+  definitionBytes: 4 * 1024 * 1024,
+  fixtureBytes: CHALLENGE_LIMITS.fixtureBytes,
+  sqlBytes: CHALLENGE_LIMITS.sqlBytes,
+  resultRows: CHALLENGE_LIMITS.resultRows,
+  resultColumns: CHALLENGE_LIMITS.resultColumns,
+  maxRevision: 1_000_000,
+  maxChallengeIdLength: 64,
+  maxTables: 16,
+  maxColumns: 40,
+  maxParts: 32,
+  maxCases: 16,
+  maxHints: 20,
+  maxReferenceSolutions: 32,
+  maxStructuredFields: 16,
+  maxStructuredOptions: 64,
+  maxQueryIds: 16,
+  maxFixtureRuns: 4,
+});

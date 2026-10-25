@@ -53,14 +53,14 @@ export function serveChallengeWorker(options: ServeChallengeWorkerOptions = {}):
           return {
             generation: request.generation,
             ok: true,
-            result: current.open(request.fixture),
+            result: current.open(request.fixture, request.allowedOperation),
             memoryBytes: current.memory.buffer.byteLength,
           };
         case 'reset':
           return {
             generation: request.generation,
             ok: true,
-            result: current.reset(request.fixture),
+            result: current.reset(request.fixture, request.allowedOperation),
             memoryBytes: current.memory.buffer.byteLength,
           };
         case 'exec':

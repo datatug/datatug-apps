@@ -65,7 +65,7 @@ describe('challenge SQLite engine', () => {
     );
     const engine = await createEngine();
 
-    const opened = engine.open(fixture);
+    const opened = engine.open(fixture, 'write');
 
     expect(opened.sqliteVersion).toBe('3.54.1');
     expect(opened.memoryBytes).toBeLessThanOrEqual(CHALLENGE_LIMITS.wasmMemoryBytes);
@@ -82,18 +82,36 @@ describe('challenge SQLite engine', () => {
 
   it('preserves SQLite storage class so INTEGER and REAL stay distinguishable', async () => {
     const engine = await createEngine();
-    engine.open(new Uint8Array());
+    engine.open(new Uint8Array(), 'write');
 
     const result = engine.execute('SELECT 2 AS integer_value, 2.0 AS real_value, NULL AS null_value');
 
     expect(result.rows).toEqual([[2n, 2, null]]);
     expect(typeof result.rows[0][0]).toBe('bigint');
     expect(typeof result.rows[0][1]).toBe('number');
+    expect(result.columnStorage).toEqual(['integer', 'number', 'null']);
+  });
+
+  it('reports every result column storage class from SQLite column type APIs', async () => {
+    const engine = await createEngine();
+    engine.open(new Uint8Array(), 'write');
+
+    const result = engine.execute(
+      "SELECT 2 AS i, 2.0 AS r, 'x' AS s, NULL AS n, CAST('y' AS TEXT) AS t",
+    );
+
+    expect(result.columnStorage).toEqual([
+      'integer',
+      'number',
+      'string',
+      'null',
+      'string',
+    ]);
   });
 
   it('stops a real allocation at the 128 MiB WASM ceiling instead of only trusting a PRAGMA', async () => {
     const engine = await createEngine();
-    engine.open(new Uint8Array());
+    engine.open(new Uint8Array(), 'write');
     const before = engine.memory.buffer.byteLength;
 
     const allocated = engine.execute('SELECT length(randomblob(100 * 1024 * 1024))');
@@ -108,7 +126,7 @@ describe('challenge SQLite engine', () => {
 
   it('enforces SQL, fixture, row, column, value and displayed-byte bounds', async () => {
     const engine = await createEngine();
-    engine.open(makeFixture('CREATE TABLE t (id INTEGER)'));
+    engine.open(makeFixture('CREATE TABLE t (id INTEGER)'), 'write');
 
     expectCode(() => engine.execute(`SELECT 1 ${' '.repeat(CHALLENGE_LIMITS.sqlBytes)}`), 'sql_bytes');
     expectCode(() => engine.open(new Uint8Array(CHALLENGE_LIMITS.fixtureBytes + 1)), 'fixture_bytes');
@@ -128,7 +146,7 @@ describe('challenge SQLite engine', () => {
 
   it('counts the full displayed result and refuses oversized TEXT before copying it', async () => {
     const engine = await createEngine();
-    engine.open(new Uint8Array());
+    engine.open(new Uint8Array(), 'write');
     const columnName = 'c'.repeat(40);
 
     // 1,048,508 characters of TEXT fit the remaining value budget, but the
@@ -144,7 +162,7 @@ describe('challenge SQLite engine', () => {
   it('refuses multiple statements before executing any of them', async () => {
     const fixture = makeFixture('CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1), (2), (3);');
     const engine = await createEngine();
-    engine.open(fixture);
+    engine.open(fixture, 'write');
 
     expectCode(() => engine.execute('DELETE FROM t; SELECT 1'), 'sql_multiple');
     expect(engine.execute('SELECT count(*) FROM t').rows).toEqual([[3n]]);
@@ -153,7 +171,7 @@ describe('challenge SQLite engine', () => {
 
   it('denies attachment, pragma changes, extension loading and file export', async () => {
     const engine = await createEngine();
-    engine.open(makeFixture('CREATE TABLE t (id INTEGER)'));
+    engine.open(makeFixture('CREATE TABLE t (id INTEGER)'), 'write');
 
     expectCode(() => engine.execute("ATTACH DATABASE ':memory:' AS other"), 'sql_forbidden');
     expectCode(() => engine.execute('DETACH DATABASE main'), 'sql_forbidden');
@@ -162,14 +180,50 @@ describe('challenge SQLite engine', () => {
     expect(() => engine.execute("SELECT load_extension('x')")).toThrow();
   });
 
+  it('enforces read capability at SQLite’s authorizer boundary and preserves it on reset', async () => {
+    const fixture = makeFixture(
+      'CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1), (2), (3);',
+    );
+    const engine = await createEngine();
+    // Safe default is read.
+    engine.open(fixture);
+    expectCode(() => engine.execute('DELETE FROM t'), 'sql_forbidden');
+    expectCode(
+      () => engine.execute('WITH doomed AS (SELECT 1) DELETE FROM t'),
+      'sql_forbidden',
+    );
+    expectCode(() => engine.execute('UPDATE t SET id = 9'), 'sql_forbidden');
+    expectCode(() => engine.execute('INSERT INTO t VALUES (4)'), 'sql_forbidden');
+    expectCode(
+      () => engine.execute('CREATE TABLE extra (id INTEGER)'),
+      'sql_forbidden',
+    );
+    // A read connection refuses the first DELETE during preparation, before the
+    // second statement is even counted; either way nothing executes.
+    expectCode(() => engine.execute('DELETE FROM t; SELECT 1'), 'sql_forbidden');
+    expect(engine.execute('SELECT count(*) FROM t').rows).toEqual([[3n]]);
+
+    engine.reset(fixture);
+    expectCode(() => engine.execute('DELETE FROM t'), 'sql_forbidden');
+
+    engine.open(fixture, 'write');
+    expect(engine.execute('DELETE FROM t WHERE id = 1').changes).toBe(1);
+    engine.reset(fixture);
+    expect(engine.execute('DELETE FROM t WHERE id = 1').changes).toBe(1);
+    expect(engine.execute('SELECT id FROM t ORDER BY id').rows).toEqual([
+      [2n],
+      [3n],
+    ]);
+  });
+
   it('keeps two engines on independent fixture copies across writes and resets', async () => {
     const fixture = makeFixture(
       'CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1), (2), (3);',
     );
     const first = await createEngine();
     const second = await createEngine();
-    first.open(fixture);
-    second.open(fixture);
+    first.open(fixture, 'write');
+    second.open(fixture, 'write');
 
     first.execute('DELETE FROM t WHERE id = 1');
     second.execute('INSERT INTO t VALUES (4)');
