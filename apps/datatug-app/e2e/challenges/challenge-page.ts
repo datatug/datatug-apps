@@ -42,13 +42,42 @@ export async function runErrorText(page: Page): Promise<string> {
 export interface TransportAudit {
   readonly origin: string;
   readonly requests: string[];
-  /** Every request outside the owned app origin or the pinned demo-project asset endpoints. */
+  /**
+   * Every request outside the owned app origin, the pinned demo-project asset endpoints and the
+   * separately recorded Firebase auth bootstrap. The bootstrap is an attempt, not an allowed request.
+   */
   readonly unexpected: string[];
   /** Production telemetry attempts (Sentry): always aborted locally, never sent; recorded separately. */
   readonly blockedTelemetry: { readonly url: string; readonly bytes: number }[];
+  /**
+   * The Firebase Auth SDK's static gapi bootstrap (`https://apis.google.com/js/api.js?onload=…`).
+   * The production bundle may attempt it during auth initialization; every matching request is
+   * aborted locally and recorded here. It is never allowed, never completed and never a
+   * provider/Save call, so it is not evidence of a hosted-auth exchange.
+   */
+  readonly blockedAuthBootstrap: BlockedAuthBootstrap[];
+}
+
+export interface BlockedAuthBootstrap {
+  readonly url: string;
+  readonly method: string;
+  readonly resourceType: string;
+  readonly callback: string;
+  /** The local abort that refused the request; no remote response was read. */
+  readonly disposition: 'aborted-blockedbyclient';
 }
 
 const TELEMETRY = /(^|\.)sentry\.io$/;
+/**
+ * The exact static auth bootstrap the production Firebase Auth SDK builds (`loadJS` in the built
+ * `@firebase/auth` chunk): `gapiScript` is `https://apis.google.com/js/api.js` and the SDK appends
+ * `?onload=__iframefcb<Math.floor(Math.random() * 1e6)>`, i.e. 1–6 decimal digits. Only that exact
+ * origin, path, GET, script request with exactly one well-formed `onload` parameter is recognised;
+ * every other apis.google.com request stays unexpected.
+ */
+const AUTH_BOOTSTRAP_ORIGIN = 'https://apis.google.com';
+const AUTH_BOOTSTRAP_PATH = '/js/api.js';
+const AUTH_BOOTSTRAP_CALLBACK = /^__iframefcb[0-9]{1,6}$/u;
 /** A static asset of the built preview; a backend call never ends in one of these. */
 const STATIC_ASSET =
   /\.(?:js|mjs|css|wasm|json|svg|png|webp|ico|gif|woff2?|ttf|html|map)$/iu;
@@ -79,12 +108,36 @@ function isPinnedGithubAsset(url: URL): boolean {
   return false;
 }
 
+/**
+ * Returns the observed callback only for the exact Firebase auth bootstrap; `undefined` for every
+ * other apis.google.com request, including a duplicate/extra/malformed query or a non-script load.
+ */
+function authBootstrapCallback(
+  request: {
+    readonly method: () => string;
+    readonly resourceType: () => string;
+  },
+  url: URL,
+): string | undefined {
+  if (url.origin !== AUTH_BOOTSTRAP_ORIGIN) return undefined;
+  if (request.method() !== 'GET') return undefined;
+  if (request.resourceType() !== 'script') return undefined;
+  if (url.pathname !== AUTH_BOOTSTRAP_PATH) return undefined;
+  if (url.username !== '' || url.password !== '' || url.hash !== '') return undefined;
+  const parameters = [...url.searchParams.entries()];
+  if (parameters.length !== 1) return undefined;
+  const [name, callback] = parameters[0];
+  if (name !== 'onload') return undefined;
+  return AUTH_BOOTSTRAP_CALLBACK.test(callback) ? callback : undefined;
+}
+
 export async function installTransportAudit(
   context: BrowserContext,
 ): Promise<TransportAudit> {
   const requests: string[] = [];
   const unexpected: string[] = [];
   const blockedTelemetry: { url: string; bytes: number }[] = [];
+  const blockedAuthBootstrap: BlockedAuthBootstrap[] = [];
   await context.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -102,6 +155,25 @@ export async function installTransportAudit(
       unexpected.push(
         `${verdict === 'mutation' ? 'MUTATION' : 'BACKEND'} ${request.method()} ${url.href}`,
       );
+      await route.abort('blockedbyclient');
+      return;
+    }
+    if (url.origin === AUTH_BOOTSTRAP_ORIGIN) {
+      const callback = authBootstrapCallback(request, url);
+      if (callback !== undefined) {
+        // Attempted-but-blocked, never allowed or completed: record the exact attempt, then abort.
+        blockedAuthBootstrap.push({
+          url: url.href,
+          method: request.method(),
+          resourceType: request.resourceType(),
+          callback,
+          disposition: 'aborted-blockedbyclient',
+        });
+        await route.abort('blockedbyclient');
+        return;
+      }
+      // A path/method/resourceType/query shape the SDK never builds is an unknown provider request.
+      unexpected.push(`AUTH ${request.method()} ${url.href}`);
       await route.abort('blockedbyclient');
       return;
     }
@@ -133,7 +205,13 @@ export async function installTransportAudit(
     );
     await route.abort('blockedbyclient');
   });
-  return { origin: APP_ORIGIN, requests, unexpected, blockedTelemetry };
+  return {
+    origin: APP_ORIGIN,
+    requests,
+    unexpected,
+    blockedTelemetry,
+    blockedAuthBootstrap,
+  };
 }
 
 /** Counts real challenge workers and whether the main thread terminated them (a controlled observation). */
@@ -603,6 +681,10 @@ export async function openChallenge(page: Page, href: string): Promise<Challenge
   return waitChallengeReady(page);
 }
 
+/** SHA-256 of the exact UTF-8 bytes; the lane's authored SQL uses LF line endings. */
+export const sqlSha256 = (sql: string): string =>
+  createHash('sha256').update(sql, 'utf8').digest('hex');
+
 export async function setSql(page: Page, sql: string): Promise<void> {
   const editor = editorOf(page);
   await expect(editor).toBeVisible();
@@ -610,26 +692,28 @@ export async function setSql(page: Page, sql: string): Promise<void> {
   await editor.press('ControlOrMeta+A');
   // A synthetic ClipboardEvent cannot carry text in Firefox: `new ClipboardEvent('paste', {
   // clipboardData })` exposes no types and an empty `getData('text/plain')`, so CodeMirror's paste
-  // handler inserts nothing and the coordinator never retains a draft. Use Playwright's real
-  // keyboard text input instead: it reaches CodeMirror as trusted beforeinput/input in Chromium,
-  // Firefox and WebKit, replaces the selected document exactly, and delivers this lane's largest
-  // authored input (120 KB) whole in one call in all three.
+  // handler inserts nothing and the coordinator never retains a draft. Playwright's real keyboard
+  // text input reaches CodeMirror as trusted beforeinput/input in Chromium, Firefox and WebKit and
+  // delivers this lane's largest authored input (about 120 KB) in one call in all three. Whether it
+  // actually replaced the selected document is proved below from the retained draft, not assumed.
   await page.keyboard.insertText(sql);
-  // Wait for the whole authored document to reach the coordinator's retained draft, not just its
-  // first characters. The draft is the text the challenge will grade; CodeMirror may render only a
-  // window of a very long line in the DOM.
-  const expectedKey = `${String(normalizeSql(sql).length)}|${normalizeSql(sql).slice(0, 16)}|${normalizeSql(sql).slice(-16)}`;
+  // The retained draft is the text the challenge grades; CodeMirror may render only a window of a
+  // very long line in the DOM. Compare the SHA-256 of the FULL raw draft with the FULL authored SQL,
+  // so every byte counts: no whitespace collapsing, no prefix/suffix sample and no length shortcut.
+  const expected = sqlSha256(sql);
   await expect
     .poll(
       async () => {
         const draft = page.getByTestId('challenge-sql-draft');
         if ((await draft.count()) === 0) return 'missing';
-        const text = normalizeSql((await draft.first().textContent()) ?? '');
-        return `${String(text.length)}|${text.slice(0, 16)}|${text.slice(-16)}`;
+        return sqlSha256((await draft.first().textContent()) ?? '');
       },
-      { message: 'the coordinator must retain the complete authored SQL' },
+      {
+        message:
+          'the coordinator must retain the complete authored SQL byte-for-byte (SHA-256)',
+      },
     )
-    .toBe(expectedKey);
+    .toBe(expected);
 }
 
 export interface ExplorationExpectation {

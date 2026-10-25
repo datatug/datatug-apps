@@ -1,5 +1,6 @@
 import { expect, test } from '../helpers/demodb-guard';
 import {
+  attachJson,
   cases,
   confirmReset,
   continueUntimed,
@@ -83,6 +84,117 @@ test.describe('delete-duplicates journey', () => {
         expect.stringContaining(`BACKEND GET ${audit.origin}/v0/query`),
         expect.stringContaining('PROVIDER GET https://api.github.com/repos/datatug/not-this-project'),
       ]),
+    );
+
+    // The exact Firebase Auth SDK static-script bootstrap the production bundle builds. A real
+    // <script> element attempts it; the audit aborts it locally and records it separately. It must
+    // never load (no remote response) and must never be classified as unexpected.
+    const knownBootstrap = 'https://apis.google.com/js/api.js?onload=__iframefcb123456';
+    const authNegatives = [
+      {
+        transport: 'script',
+        method: 'GET',
+        url: 'https://apis.google.com/js/other.js?onload=__iframefcb123',
+      },
+      {
+        transport: 'fetch',
+        method: 'POST',
+        url: 'https://apis.google.com/js/api.js?onload=__iframefcb123',
+      },
+      {
+        // A real fetch is resourceType fetch/xhr, never script, even with the exact URL shape.
+        transport: 'fetch',
+        method: 'GET',
+        url: 'https://apis.google.com/js/api.js?onload=__iframefcb123',
+      },
+      {
+        transport: 'script',
+        method: 'GET',
+        url: 'https://apis.google.com/js/api.js?onload=__iframefcbBAD',
+      },
+      {
+        transport: 'script',
+        method: 'GET',
+        url: 'https://apis.google.com/js/api.js?onload=__iframefcb123&extra=1',
+      },
+      {
+        transport: 'script',
+        method: 'GET',
+        url: 'https://apis.google.com/js/api.js?onload=__iframefcb123&onload=__iframefcb456',
+      },
+      { transport: 'script', method: 'GET', url: 'https://apis.google.com/js/api.js' },
+    ] as const;
+    const authAttempts = await page.evaluate(
+      async ({ known, negatives }) => {
+        const loadScript = (url: string): Promise<string> =>
+          new Promise((resolve) => {
+            const script = document.createElement('script');
+            script.src = url;
+            script.onload = () => resolve(`LOADED ${url}`);
+            script.onerror = () => resolve(`REFUSED ${url}`);
+            document.head.appendChild(script);
+          });
+        const loadFetch = async (url: string, method: string): Promise<string> => {
+          try {
+            await fetch(url, {
+              method,
+              ...(method === 'POST' ? { body: '{}' } : {}),
+            });
+            return `ALLOWED ${method} ${url}`;
+          } catch {
+            return `REFUSED ${method} ${url}`;
+          }
+        };
+        const knownResult = await loadScript(known);
+        const results: string[] = [];
+        for (const attempt of negatives) {
+          results.push(
+            attempt.transport === 'script'
+              ? await loadScript(attempt.url)
+              : await loadFetch(attempt.url, attempt.method),
+          );
+        }
+        return { knownResult, results };
+      },
+      { known: knownBootstrap, negatives: authNegatives },
+    );
+    expect(authAttempts.knownResult, 'the known auth bootstrap must be aborted, never loaded').toBe(
+      `REFUSED ${knownBootstrap}`,
+    );
+    expect(audit.blockedAuthBootstrap).toContainEqual({
+      url: knownBootstrap,
+      method: 'GET',
+      resourceType: 'script',
+      callback: '__iframefcb123456',
+      disposition: 'aborted-blockedbyclient',
+    });
+    expect(
+      audit.unexpected.filter((entry) => entry.includes(knownBootstrap)),
+      'the known auth bootstrap is recorded separately, never unexpected',
+    ).toEqual([]);
+    authAttempts.results.forEach((result, index) => {
+      const attempt = authNegatives[index];
+      // A script's own error handler observes only its URL; a fetch observes method and URL.
+      expect(result, `negative auth attempt ${String(index)} must be refused`).toBe(
+        attempt.transport === 'script'
+          ? `REFUSED ${attempt.url}`
+          : `REFUSED ${attempt.method} ${attempt.url}`,
+      );
+      expect(
+        audit.unexpected,
+        `negative auth attempt ${String(index)} must stay unexpected`,
+      ).toContain(`AUTH ${attempt.method} ${attempt.url}`);
+    });
+    // Only the intentional negatives above are unexpected: a malformed or unknown auth/provider
+    // shape is never silently allowed and no other traffic is exempted.
+    expect([...audit.unexpected].sort()).toEqual(
+      [
+        `MUTATION POST ${audit.origin}/v0/query`,
+        `MUTATION POST ${audit.origin}/api/save`,
+        `BACKEND GET ${audit.origin}/v0/query?project=demo`,
+        'PROVIDER GET https://api.github.com/repos/datatug/not-this-project/contents',
+        ...authNegatives.map((attempt) => `AUTH ${attempt.method} ${attempt.url}`),
+      ].sort(),
     );
     // The owned preview itself is only a static GET/HEAD server: it has no query/save backend.
     const direct = await context.request.post(`${audit.origin}/v0/query`, {
@@ -236,7 +348,34 @@ test.describe('delete-duplicates journey', () => {
       `After reload history still reports 2 completed attempts; a reset attempt's SELECT COUNT(*) observes 5 (the pinned pre-dedup rows).`,
     );
 
-    expect(audit.unexpected, 'only the owned preview and pinned GitHub reads are allowed').toEqual([]);
+    // The production bundle may attempt the Firebase Auth SDK's static gapi bootstrap; it is aborted
+    // locally and recorded separately, never allowed or completed. No provider/Save/hosted-auth
+    // exchange is claimed: every other request outside the owned preview and pinned GitHub reads is
+    // still unexpected. This loop is evidence for whichever browsers actually attempt it (WebKit
+    // does); it deliberately does not require an attempt in every browser.
+    for (const entry of audit.blockedAuthBootstrap) {
+      expect(entry.method).toBe('GET');
+      expect(entry.resourceType).toBe('script');
+      expect(entry.url).toMatch(
+        /^https:\/\/apis\.google\.com\/js\/api\.js\?onload=__iframefcb[0-9]{1,6}$/u,
+      );
+      expect(entry.callback).toMatch(/^__iframefcb[0-9]{1,6}$/u);
+      expect(entry.disposition).toBe('aborted-blockedbyclient');
+      expect(audit.unexpected).not.toContain(`AUTH GET ${entry.url}`);
+    }
+    attachJson(testInfo, 'transport-audit', {
+      origin: audit.origin,
+      requestCount: audit.requests.length,
+      unexpected: audit.unexpected,
+      blockedTelemetry: audit.blockedTelemetry,
+      blockedAuthBootstrap: audit.blockedAuthBootstrap,
+      wording:
+        'The Firebase Auth SDK static gapi bootstrap is attempted-but-blocked: every matching request is aborted locally and recorded; it is never allowed or completed and is not hosted-auth evidence.',
+    });
+    expect(
+      audit.unexpected,
+      'only the owned preview, pinned GitHub reads and the locally blocked auth bootstrap are permitted',
+    ).toEqual([]);
   });
 });
 

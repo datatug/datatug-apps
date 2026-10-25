@@ -18,6 +18,7 @@ import {
   runExploration,
   screenshot,
   setSql,
+  sqlSha256,
   submit,
   waitForNewLiveExec,
   workerActivity,
@@ -37,6 +38,13 @@ const ENGINE_PAGE_BYTES = 65_536;
 const ENGINE_MAXIMUM_PAGES = 2048;
 const ENGINE_CEILING = ENGINE_MAXIMUM_PAGES * ENGINE_PAGE_BYTES;
 const SENTINEL = 'STALE-CONTROLLED-REPLY';
+/**
+ * The lane's largest authored input: about 120 KB, well over the 64 KiB SQL cap. It is a single
+ * statement whose string literal keeps two consecutive spaces, so a whitespace-normalizing proof
+ * cannot pass it.
+ */
+const LARGE_SQL = `--${' x'.repeat(60_000)}\nSELECT 'kept  spaces' AS value;`;
+const SMALL_SQL = "SELECT 'first  value' AS value;";
 
 async function expectRunError(page: Parameters<typeof editorOf>[0], pattern: RegExp): Promise<void> {
   const error = page.locator('.author-results ion-card[color="danger"]');
@@ -322,13 +330,26 @@ test.describe('limits and cancellation', () => {
   test('SQL bytes, statement count, column/row/byte result limits fail explicitly', async ({
     page,
     context,
-  }) => {
+  }, testInfo) => {
     const audit = await installTransportAudit(context);
     await openChallenge(page, publicChallengeHref());
     await continueUntimed(page);
 
-    // Local refusal: no worker exec request exists for a 64 KiB SQL statement.
-    await setSql(page, `${'-- x'.repeat(30_000)}\nSELECT 1;`);
+    // Replace a nonempty draft with the lane's largest authored input. setSql proves the retained
+    // draft is the FULL raw 120 KB SQL by SHA-256, so a stale small draft, an append, a prefix or a
+    // whitespace-normalized variant cannot pass. The double space inside the literal is meaningful.
+    expect(SMALL_SQL.length).toBeLessThan(64 * 1024);
+    expect(LARGE_SQL.length).toBeGreaterThan(64 * 1024);
+    await setSql(page, SMALL_SQL);
+    await setSql(page, LARGE_SQL);
+    attachJson(testInfo, 'sql-bytes-replacement', {
+      evidenceKind:
+        'real keyboard.insertText into the existing CodeMirror editor; the retained draft is compared byte-for-byte by SHA-256',
+      smallSql: { bytes: Buffer.byteLength(SMALL_SQL, 'utf8'), sha256: sqlSha256(SMALL_SQL) },
+      largeSql: { bytes: Buffer.byteLength(LARGE_SQL, 'utf8'), sha256: sqlSha256(LARGE_SQL) },
+    });
+
+    // Local refusal: no worker exec request exists for the 120 KB SQL statement.
     const local = await runExploration(page, {
       error: /64 KiB challenge limit|sql_bytes/i,
     });

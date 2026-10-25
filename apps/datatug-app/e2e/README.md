@@ -265,9 +265,13 @@ Three things the suite proves, kept apart:
   `coverage/apps/datatug-app-challenges-e2e/preflight.json`.
 * **Controlled observation.** Specs record rather than assume: a transport
   audit (`installTransportAudit`) lists every request, aborts mutations,
-  backend calls and unpinned provider calls, and counts blocked telemetry; a
-  worker probe (`installWorkerProbe`) counts the real workers, their replies
-  and memory observations.
+  backend calls and unpinned provider calls, counts blocked telemetry, and
+  records the Firebase Auth SDK's static gapi bootstrap
+  (`https://apis.google.com/js/api.js?onload=…`) as attempted-but-blocked:
+  every matching request is aborted locally, never allowed or completed, and
+  it is not evidence of a hosted-auth exchange. A worker probe
+  (`installWorkerProbe`) counts the real workers, their replies and memory
+  observations.
 
 DemoDB and GitHub stay in fixture/checkout mode (the config refuses `live`), so
 this is not a live-provider or private-provider acceptance claim. CI owns the
