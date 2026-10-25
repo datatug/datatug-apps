@@ -76,6 +76,8 @@ import {
   WorkItem,
   WorkMember,
   WorkPage,
+  WorkParentBrief,
+  WorkPostmortemState,
   WorkScope,
   WorkTarget,
   WorkType,
@@ -406,6 +408,53 @@ export class WorkPageComponent {
       ['work', item.id],
     );
   }
+  postmortemStates: readonly { value: WorkPostmortemState; label: string }[] = [
+    { value: 'draft', label: 'Draft' },
+    { value: 'in_review', label: 'In review' },
+    { value: 'approved', label: 'Approved' },
+    { value: 'closed', label: 'Closed' },
+    { value: 'published', label: 'Published' },
+  ];
+  postmortemStateLabel(state?: string): string {
+    // Unknown or missing state must not claim a review outcome it does not have.
+    return (
+      this.postmortemStates.find((s) => s.value === state)?.label ??
+      'Postmortem'
+    );
+  }
+  postmortemLabel(item: WorkItem): string {
+    return item.postmortemRef
+      ? this.postmortemStateLabel(item.postmortemRef.state)
+      : 'No postmortem';
+  }
+  published(item: WorkItem): boolean {
+    return !!item.postmortem?.publicationIds?.length;
+  }
+  parentBrief(id?: string): WorkParentBrief | undefined {
+    return id ? this.page()?.parentBriefs?.[id] : undefined;
+  }
+  filterLabel(key: string, value: string): string {
+    if (key === 'postmortem')
+      return value === 'none'
+        ? 'No postmortem'
+        : value === 'any'
+          ? 'Has postmortem'
+          : this.postmortemStateLabel(value);
+    return value;
+  }
+  postmortemHref(id: string): string {
+    const scope = this.scope();
+    return scope
+      ? projectPageHref(
+          {
+            storeId: 'firestore',
+            spaceID: scope.spaceID,
+            projectId: scope.projectID,
+          },
+          ['work', id],
+        )
+      : '';
+  }
   createHref(type?: WorkType): string {
     const path = projectPageHref(this.project(), ['work', 'new']);
     return type ? `${path}?type=${type}` : path;
@@ -520,7 +569,16 @@ export class WorkPageComponent {
       : '';
   }
   setFilter(key: keyof WorkFilters, value: string): void {
-    this.filters.update((f) => ({ ...f, [key]: value, cursor: undefined }));
+    this.filters.update((f) => ({
+      ...f,
+      [key]: value,
+      // A postmortem filter can never match postmortem/task rows: clear it
+      // instead of forwarding a stale value that empties the list.
+      ...(key === 'type' && (value === 'postmortem' || value === 'task')
+        ? { postmortem: '' }
+        : {}),
+      cursor: undefined,
+    }));
     void this.load();
   }
   reportChanged(detail: WorkDetail): void {

@@ -14,7 +14,11 @@ import { DatatugNavContextService } from '../services/nav/datatug-nav-context.se
 import { WorkPageComponent } from './work-page.component';
 import { WorkApiService } from './work-api.service';
 import { WorkPage } from './work.models';
-import { workDetailFixture, workPageFixture } from './work.spec-helper';
+import {
+  workDetailFixture,
+  workFixture,
+  workPageFixture,
+} from './work.spec-helper';
 
 describe('WorkPageComponent', () => {
   function setup(ionicProxy = false) {
@@ -567,5 +571,167 @@ describe('WorkPageComponent', () => {
       comment: 'Original comment',
       expectedVersion: 1,
     });
+  });
+
+  it('shows postmortem presence on incident rows and filters by it', async () => {
+    const { fixture, api } = setup();
+    api.list.mockResolvedValue({
+      ...workPageFixture(),
+      items: [
+        workFixture({
+          id: 'incident1',
+          type: 'incident',
+          title: 'Checkout unavailable',
+        }),
+        workFixture({
+          id: 'incident2',
+          type: 'incident',
+          title: 'Login outage',
+          postmortemRef: {
+            id: 'pm2',
+            state: 'in_review',
+            updatedAt: '2026-10-24T00:00:00Z',
+          },
+        }),
+      ],
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(fixture.nativeElement.textContent).toContain('No postmortem'),
+    );
+    expect(fixture.nativeElement.textContent).toContain('In review');
+    fixture.componentInstance.setFilter('postmortem', 'none');
+    await fixture.whenStable();
+    const last = api.list.mock.calls[api.list.mock.calls.length - 1];
+    expect(last[1]).toMatchObject({ postmortem: 'none' });
+    expect(fixture.componentInstance.filterLabel('postmortem', 'none')).toBe(
+      'No postmortem',
+    );
+    expect(
+      fixture.componentInstance.filterLabel('postmortem', 'in_review'),
+    ).toBe('In review');
+    expect(fixture.componentInstance.filterLabel('status', 'open')).toBe(
+      'open',
+    );
+  });
+  it('opens the existing postmortem instead of offering a second one', async () => {
+    const { fixture, api } = setup();
+    api.list.mockResolvedValue(workPageFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const detail = workDetailFixture();
+    detail.item = {
+      ...detail.item,
+      type: 'incident',
+      title: 'Checkout unavailable',
+      postmortemRef: {
+        id: 'pm1',
+        state: 'approved',
+        updatedAt: '2026-10-24T00:00:00Z',
+      },
+    };
+    fixture.componentInstance.detail.set(detail);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(fixture.nativeElement.textContent).toContain('Open postmortem'),
+    );
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Create Postmortem',
+    );
+    expect(fixture.componentInstance.postmortemHref('pm1')).toContain(
+      '/work/pm1',
+    );
+    expect(fixture.nativeElement.innerHTML).toContain('pm1');
+  });
+  it('lets a read-only member open an attached postmortem', async () => {
+    const { fixture, api } = setup();
+    api.list.mockResolvedValue(workPageFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const detail = workDetailFixture();
+    detail.capabilities.canCreate = false;
+    detail.item = {
+      ...detail.item,
+      type: 'incident',
+      title: 'Checkout incident',
+      postmortemRef: {
+        id: 'pm1',
+        state: 'published',
+        updatedAt: '2026-10-24T00:00:00Z',
+      },
+    };
+    fixture.componentInstance.detail.set(detail);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    // The detail renders inside Ionic shadow hosts, so assert on the button
+    // element rather than the host's textContent.
+    const open = fixture.nativeElement.querySelector(
+      'ion-button[href*="/work/pm1"]',
+    ) as HTMLElement | null;
+    expect(open?.textContent).toContain('Open postmortem');
+    expect(open?.textContent).toContain('Published');
+    const create = Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).find((b) => b.textContent?.includes('Create Postmortem'));
+    expect(create).toBeUndefined();
+  });
+  it('shows a Published badge on a postmortem row with a publication', async () => {
+    const { fixture, api } = setup();
+    api.list.mockResolvedValue({
+      ...workPageFixture(),
+      items: [
+        workFixture({
+          id: 'pm1',
+          type: 'postmortem',
+          title: 'Checkout postmortem',
+          status: 'approved',
+          lifecycle: 'done',
+          postmortem: {
+            revision: 2,
+            approvedRevision: 2,
+            publicationIds: ['pub1'],
+          },
+        }),
+      ],
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(fixture.nativeElement.textContent).toContain('Published'),
+    );
+  });
+  it('shows the incident a postmortem belongs to', async () => {
+    const { fixture, api } = setup();
+    api.list.mockResolvedValue({
+      ...workPageFixture(),
+      items: [
+        workFixture({
+          id: 'pm1',
+          type: 'postmortem',
+          title: 'Checkout postmortem',
+          parentId: 'incident1',
+          status: 'in-review',
+          lifecycle: 'done',
+        }),
+      ],
+      parentBriefs: {
+        incident1: {
+          id: 'incident1',
+          type: 'incident',
+          title: 'Checkout unavailable',
+        },
+      },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(fixture.nativeElement.textContent).toContain(
+        'Of: Checkout unavailable',
+      ),
+    );
   });
 });
