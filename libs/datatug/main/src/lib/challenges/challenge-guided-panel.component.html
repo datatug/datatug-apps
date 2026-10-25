@@ -303,9 +303,13 @@
           @if (challenge.submitting()) { <ion-spinner name="dots" slot="start" /> }
           Submit for grading
         </ion-button>
-        @if (challenge.submitting() || challenge.running()) {
-          <ion-button fill="outline" color="medium" data-testid="challenge-cancel" (click)="challenge.cancelSubmission(); challenge.cancelExploration()">
-            Cancel
+        @if (challenge.submitting()) {
+          <ion-button fill="outline" color="medium" data-testid="challenge-cancel" (click)="challenge.cancelSubmission()">
+            Cancel grading
+          </ion-button>
+        } @else if (challenge.running()) {
+          <ion-button fill="outline" color="medium" data-testid="challenge-cancel" (click)="challenge.cancelExploration()">
+            Cancel run
           </ion-button>
         }
         <ion-button fill="outline" color="warning" data-testid="challenge-reset" [disabled]="!challenge.ready()" (click)="reset()">

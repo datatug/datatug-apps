@@ -1348,7 +1348,8 @@ export class ChallengePageCoordinator {
       this.#attempt = attempt;
     }
     this.storageWarning.set(written.warning);
-    this.evictionNotice.set(written.evictionNotice);
+    if (written.evictionNotice !== undefined)
+      this.evictionNotice.set(written.evictionNotice);
     this.#applyAttempt(this.#attempt);
   }
 
@@ -1484,7 +1485,12 @@ export class ChallengePageCoordinator {
       this.attemptsHistory.set(this.#state.attempts);
     }
     this.storageWarning.set(written.warning);
-    this.evictionNotice.set(written.evictionNotice);
+    // An eviction notice describes attempts already removed from this tab. A
+    // later successful write (an edit, a reset) does not un-evict them, so the
+    // notice survives until the challenge context changes (project, challenge
+    // address or identity/credential authority) or the page reloads.
+    if (written.evictionNotice !== undefined)
+      this.evictionNotice.set(written.evictionNotice);
   }
 
   /**
@@ -1661,6 +1667,12 @@ export class ChallengePageCoordinator {
     this.submission.set(undefined);
     this.phase.set('idle');
     this.notice.set(undefined);
+    // An eviction notice describes attempts removed from the history that was
+    // open here. This method is the context-change teardown (project, challenge
+    // address, identity or same-uid credential authority), so a fresh context's
+    // history must not inherit the previous context's notice. It is deliberately
+    // not cleared by a surface-only suspension or by an ordinary edit/Reset.
+    this.evictionNotice.set(undefined);
     this.#host?.setRunError(undefined);
     this.#host?.clearResult();
     this.#host?.setRunning(false);

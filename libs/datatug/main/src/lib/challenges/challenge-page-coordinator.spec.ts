@@ -219,6 +219,19 @@ async function opened(
   return context;
 }
 
+/** Drives the real store past its tab-wide 20-attempt bound and returns its notice. */
+async function evictRetainedAttempts(
+  coordinator: ChallengePageCoordinator,
+): Promise<string> {
+  for (let index = 0; index < 20; index += 1) {
+    expect(await coordinator.reset(true)).toBe(true);
+  }
+  expect(coordinator.attemptsHistory().length).toBeLessThanOrEqual(20);
+  const notice = coordinator.evictionNotice();
+  expect(notice).toContain('20 most recent attempts');
+  return notice as string;
+}
+
 describe('challenge route parsing', () => {
   it('refuses a missing or mutable commit before any asset is read', () => {
     expect(
@@ -1086,5 +1099,80 @@ describe('challenge result presentation adapter', () => {
     );
     expect(feedback[0].cases[0].label).toBe('Fixture F');
     expect(feedback[0].cases[0].message?.length).toBeLessThanOrEqual(601);
+  });
+
+  it('keeps a real 20-attempt eviction notice visible across a later edit and Reset', async () => {
+    const { coordinator } = await opened('off');
+    const notice = await evictRetainedAttempts(coordinator);
+    expect(coordinator.attemptsHistory()).toHaveLength(20);
+
+    // A successful write after the eviction must not describe the already-removed attempts as present.
+    coordinator.updateEditorSql('-- later edit\nSELECT 1;');
+    expect(coordinator.evictionNotice()).toBe(notice);
+
+    // Reset is also a later successful write; it adds an attempt (and evicts again) but cannot
+    // un-remove the attempts the learner was told about.
+    expect(await coordinator.reset(true)).toBe(true);
+    expect(coordinator.attemptsHistory()).toHaveLength(20);
+    expect(coordinator.evictionNotice()).toBe(notice);
+  });
+
+  it('clears a real eviction notice when the project context changes', async () => {
+    const { coordinator } = await opened('off');
+    await evictRetainedAttempts(coordinator);
+
+    coordinator.setProject({
+      ...PROJECT_REF,
+      projectId: 'datatug-demo-project@datatug@demo-project-2',
+    });
+    // The teardown itself drops the previous project's notice.
+    expect(coordinator.evictionNotice()).toBeUndefined();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    // The new context owns only the attempt it just opened. A later write may
+    // issue a fresh notice because the tab-wide 20-attempt bound then trims the
+    // abandoned project's history, but that is not the stale project's notice.
+    expect(coordinator.attemptsHistory()).toHaveLength(1);
+  });
+
+  it('clears a real eviction notice when the challenge address changes', async () => {
+    const { coordinator } = await opened('off');
+    await evictRetainedAttempts(coordinator);
+
+    const snapshot = TestBed.inject(ActivatedRoute).snapshot as {
+      paramMap: unknown;
+    };
+    snapshot.paramMap = convertToParamMap({
+      challengeId: 'another-challenge',
+      revision: '1',
+    });
+    coordinator.syncFromRoute();
+    expect(coordinator.pin()?.challengeId).toBe('another-challenge');
+    expect(coordinator.evictionNotice()).toBeUndefined();
+    // The replacement address genuinely failed to load; no notice from the old
+    // challenge's evicted history may sit above that fresh state.
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    expect(coordinator.evictionNotice()).toBeUndefined();
+  });
+
+  it('clears a real eviction notice on same-uid credential authority invalidation', async () => {
+    try {
+      const { coordinator, host } = await opened('off');
+      coordinator.setIdentity('user:firebase-1');
+      await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+      await evictRetainedAttempts(coordinator);
+
+      rememberGithubUserToken('gho_b', 'firebase-1');
+      expect(coordinator.identity()).toBe('user:firebase-1');
+      expect(coordinator.evictionNotice()).toBeUndefined();
+      expect(coordinator.notice()).toContain('GitHub connection changed');
+      expect(host.sql).toBe('');
+
+      await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+      expect(coordinator.evictionNotice()).toBeUndefined();
+      expect(coordinator.attemptsHistory()).toHaveLength(1);
+    } finally {
+      sessionStorage.clear();
+      resetGithubTokenRejection();
+    }
   });
 });

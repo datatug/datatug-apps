@@ -106,6 +106,39 @@ describe('ChallengeGuidedPanelComponent', () => {
     expect(element.querySelector('[data-testid="challenge-readiness"]')?.textContent).toContain('9 pinned fixtures');
   });
 
+  it('cancels only the running work: grading cancellation never disposes the exploration copy', async () => {
+    const { fixture, coordinator } = create();
+    coordinator.manifest.set(manifest());
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.started.set(true);
+    coordinator.mode.set('untimed');
+    coordinator.editorLocked.set(false);
+    coordinator.submitting.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const gradingCancel = element.querySelector(
+      '[data-testid="challenge-cancel"]',
+    ) as HTMLButtonElement;
+    expect(gradingCancel.textContent).toContain('Cancel grading');
+    gradingCancel.click();
+    expect(coordinator.cancelSubmission).toHaveBeenCalledTimes(1);
+    expect(coordinator.cancelExploration).not.toHaveBeenCalled();
+
+    coordinator.submitting.set(false);
+    coordinator.running.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const runCancel = element.querySelector(
+      '[data-testid="challenge-cancel"]',
+    ) as HTMLButtonElement;
+    expect(runCancel.textContent).toContain('Cancel run');
+    runCancel.click();
+    expect(coordinator.cancelExploration).toHaveBeenCalledTimes(1);
+    expect(coordinator.cancelSubmission).toHaveBeenCalledTimes(1);
+  });
+
   it('offers Start timed / Continue untimed for an optional challenge and masks the editor', async () => {
     const { fixture, coordinator } = create();
     coordinator.manifest.set(manifest());
