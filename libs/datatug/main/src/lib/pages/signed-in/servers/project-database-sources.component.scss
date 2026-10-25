@@ -13,7 +13,8 @@
     var(--ion-item-border-color, var(--ion-background-color-step-150, #d7d8da));
 }
 
-.instance-action {
+.instance-action,
+.source-link {
   min-height: 24px;
   text-transform: none;
   letter-spacing: 0;

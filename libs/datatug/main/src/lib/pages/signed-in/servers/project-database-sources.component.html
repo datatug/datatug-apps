@@ -1,40 +1,11 @@
-<ion-item-divider>
-  <ion-label>
-    <strong>Database sources</strong>
-    <p>Catalogs and connections configured in this project</p>
-  </ion-label>
-  <ion-badge slot="end" color="medium">
-    {{ databaseCount() }}
-    {{ databaseCount() === 1 ? 'database' : 'databases' }}
-  </ion-badge>
-</ion-item-divider>
 <ion-list>
-  @if (declarationsError()) {
-    <ion-item color="danger">
-      <ion-label>{{ declarationsError() }}</ion-label>
-      <ion-button slot="end" color="light" (click)="retryDeclarations.emit()"
-        >Retry declarations</ion-button
-      >
-    </ion-item>
-  }
-  @if (serversError()) {
-    <ion-item color="danger">
-      <ion-label>{{ serversError() }}</ion-label>
-      <ion-button slot="end" color="light" (click)="retryServers.emit()"
-        >Retry servers</ion-button
-      >
-    </ion-item>
-  }
-  @if (loading() && groups().length) {
-    <ion-item>
-      <ion-label color="medium">Loading remaining database sources...</ion-label>
-    </ion-item>
-  }
   @for (group of groups(); track group.key) {
     <ion-item lines="full" [attr.data-testid]="'database-' + group.key">
       <ion-icon name="server-outline" slot="start" color="primary" />
       <ion-label>
-        <strong class="database-name">{{ group.title }}</strong>
+        <h2>
+          <strong class="database-name">{{ group.title }}</strong>
+        </h2>
         @for (
           instance of group.instances;
           track instance.key;
@@ -65,13 +36,15 @@
             }
             <span> · {{ instance.availability }}</span>
             @if (instance.source) {
-              <span> · </span>
-              <a
-                [href]="instance.source"
+              <ion-button
+                size="small"
+                fill="clear"
+                class="source-link"
                 target="_blank"
                 rel="noopener noreferrer"
+                [href]="instance.source"
                 (click)="$event.stopPropagation()"
-                >Source</a
+                >Source</ion-button
               >
             }
             @if (instance.target?.kind === 'server') {
@@ -97,28 +70,15 @@
     </ion-item>
   } @empty {
     @if (loading()) {
-      <ion-item
+      <ion-item lines="none"
         ><ion-label color="medium"
           >Loading database sources...</ion-label
         ></ion-item
       >
-    } @else if (
-      !environmentsError() && !declarationsError() && !serversError()
-    ) {
-      <ion-item
+    } @else if (!hideEmpty()) {
+      <ion-item lines="none"
         ><ion-label color="medium">{{ emptyMessage() }}</ion-label></ion-item
       >
     }
   }
-  <ion-item lines="none">
-    <ion-label color="medium">
-      Total: {{ databaseCount() }}
-      {{ databaseCount() === 1 ? 'database' : 'databases' }} ·
-      {{ instanceCount() }}
-      {{ instanceCount() === 1 ? 'source instance' : 'source instances' }}
-    </ion-label>
-    <ion-button slot="end" fill="outline" (click)="addServer.emit()"
-      >Add DB server</ion-button
-    >
-  </ion-item>
 </ion-list>

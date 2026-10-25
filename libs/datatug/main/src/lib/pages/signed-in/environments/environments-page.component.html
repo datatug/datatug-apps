@@ -27,6 +27,7 @@
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
+  <sneat-datatug-page-content>
   @if (reason()) {
     <p class="page-note" role="status">{{ reason() }}</p>
   }
@@ -38,27 +39,65 @@
   @if (message()) {
     <p class="page-note" role="status">{{ message() }}</p>
   }
-  <ion-card>
-    <ion-list lines="full">
-      @if (loadError()) {
-        <ion-item
+  <sneat-datatug-list-card
+    cardTitle="Environments"
+    filterNoun="environments"
+    testId="environments-list-card"
+    [count]="environments()?.length"
+    [matchCount]="visibleEnvironments().length"
+    [filterable]="!editing() && !!environments()?.length"
+    [hideSort]="editing() || !environments()?.length"
+    [sortOptions]="sortOptions"
+    [syncUrl]="true"
+    [(filter)]="filter"
+    [(sort)]="sort"
+    [(direction)]="direction"
+  >
+    @if (loadError()) {
+      <ion-list>
+        <ion-item lines="none"
           ><ion-label color="danger"
             >Could not load environments. Refresh to try again.</ion-label
           ></ion-item
         >
-      } @else if (environments(); as items) {
+      </ion-list>
+    } @else if (environments()) {
+      @if (creating()) {
+        <ion-item>
+          <ion-input
+            #nameInput
+            label="Environment name"
+            labelPlacement="stacked"
+            [(ngModel)]="name"
+            [disabled]="busy() || unresolved"
+            (keyup.enter)="submit('create')"
+          />
+          <ion-buttons slot="end"
+            ><ion-button
+              (click)="submit('create')"
+              [disabled]="busy() || unresolved || !name.trim()"
+              >Add</ion-button
+            ><ion-button (click)="cancel()" [disabled]="busy()"
+              >Cancel</ion-button
+            ></ion-buttons
+          >
+        </ion-item>
+      }
+      <ion-list lines="full" listRows>
         <ion-reorder-group
           [disabled]="!editing() || busy() || unresolved"
           (ionItemReorder)="reorder($any($event))"
         >
           @for (
-            environment of editing() ? draft() : items;
+            environment of visibleEnvironments();
             track environment.id;
-            let index = $index
+            let index = $index;
+            let last = $last
           ) {
             <ion-item
               [button]="!editing()"
               [detail]="!editing()"
+              [lines]="last ? 'none' : undefined"
               (click)="goEnvironment(environment)"
               data-testid="environment-list-item"
             >
@@ -79,7 +118,7 @@
                     presentation(environment).tone === 'danger'
                   "
                 >
-                  {{ presentation(environment).label }}
+                  <strong>{{ presentation(environment).label }}</strong>
                 </h3></ion-label
               >
               @if (presentation(environment).safetyLabel; as safety) {
@@ -121,41 +160,24 @@
               }
             </ion-item>
           } @empty {
-            <ion-item
-              ><ion-label
-                >No environments have been configured yet.</ion-label
-              ></ion-item
-            >
+            @if (!environments()?.length) {
+              <ion-item lines="none"
+                ><ion-label
+                  >No environments have been configured yet.</ion-label
+                ></ion-item
+              >
+            }
           }
         </ion-reorder-group>
-        @if (creating()) {
-          <ion-item>
-            <ion-input
-              #nameInput
-              label="Environment name"
-              labelPlacement="stacked"
-              [(ngModel)]="name"
-              [disabled]="busy() || unresolved"
-              (keyup.enter)="submit('create')"
-            />
-            <ion-buttons slot="end"
-              ><ion-button
-                (click)="submit('create')"
-                [disabled]="busy() || unresolved || !name.trim()"
-                >Add</ion-button
-              ><ion-button (click)="cancel()" [disabled]="busy()"
-                >Cancel</ion-button
-              ></ion-buttons
-            >
-          </ion-item>
-        }
-      } @else {
-        <ion-item aria-label="Loading environments"
+      </ion-list>
+    } @else {
+      <ion-list>
+        <ion-item lines="none" aria-label="Loading environments"
           ><ion-skeleton-text animated style="width: 60%"
         /></ion-item>
-      }
-    </ion-list>
-  </ion-card>
+      </ion-list>
+    }
+  </sneat-datatug-list-card>
   @if (editing()) {
     <div class="page-actions">
       <ion-button (click)="submit('order')" [disabled]="busy() || unresolved">
@@ -183,4 +205,5 @@
       >
     </div>
   }
+  </sneat-datatug-page-content>
 </ion-content>

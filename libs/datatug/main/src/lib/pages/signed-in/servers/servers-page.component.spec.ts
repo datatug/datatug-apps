@@ -6,6 +6,9 @@ import { ErrorLogger, STORE_ID_GITHUB_COM } from '@sneat/core';
 import { map, of, Subject, throwError } from 'rxjs';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 
+import { provideRouter } from '@angular/router';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { SelectableChipsComponent } from '../../../components/selectable-chips/selectable-chips.component';
 import { ServersPageComponent } from './servers-page.component';
 import { ProjectDatabaseSourcesComponent } from './project-database-sources.component';
 import { ProjectContextService } from '../../../services/project/project-context.service';
@@ -520,7 +523,7 @@ describe('ServersPage source discovery lifecycle', () => {
       [...fixture.nativeElement.querySelectorAll('ion-badge')].map((badge) =>
         badge.textContent?.trim(),
       ),
-    ).toEqual(['2', '2 databases']);
+    ).toEqual(['2']);
     expect(
       fixture.nativeElement.querySelectorAll('.instance-action'),
     ).toHaveLength(2);
@@ -1185,25 +1188,13 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     },
   ];
 
-  function environmentCheckboxes(): NodeListOf<Element> {
-    return fixture.nativeElement.querySelectorAll('ion-checkbox');
-  }
-
-  /** Dispatches a real `ionChange` DOM event on one environment's checkbox
-   * — the same event Ionic's real `<ion-checkbox>` fires — so this exercises
-   * the template's `(ionChange)="toggleEnvironment(...)"` binding rather
-   * than calling a component method directly. Works under
-   * `CUSTOM_ELEMENTS_SCHEMA` because Angular's `(ionChange)` binding is just
-   * a plain `addEventListener('ionChange', ...)` on the host DOM node, which
-   * exists (inert, un-upgraded) regardless of whether Ionic's own JS ever
-   * loads. */
-  function uncheckEnvironment(envId: string): void {
-    const index = environmentIds.indexOf(envId);
-    environmentCheckboxes()
-      .item(index)
-      .dispatchEvent(
-        new CustomEvent('ionChange', { detail: { checked: false } }),
-      );
+  /** Clicks one environment's chip, exactly as a user does. */
+  function toggleEnvironmentChip(envId: string): void {
+    (
+      fixture.nativeElement.querySelector(
+        `[data-chip-id="${envId}"]`,
+      ) as HTMLElement
+    ).click();
   }
 
   // `innerHTML` substring checks, not `.textContent` — this test environment
@@ -1259,6 +1250,7 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
       imports: [ServersPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        provideRouter([]),
         {
           provide: ProjectContextService,
           useValue: {
@@ -1293,7 +1285,11 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
       // FormsModule/Ionic directives never shadow the test-double services.
       .overrideComponent(ServersPageComponent, {
         set: {
-          imports: [ProjectDatabaseSourcesComponent],
+          imports: [
+            ProjectDatabaseSourcesComponent,
+            ListCardComponent,
+            SelectableChipsComponent,
+          ],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
@@ -1328,7 +1324,7 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     fixture.detectChanges();
     await fixture.whenStable();
 
-    uncheckEnvironment('prod');
+    toggleEnvironmentChip('prod');
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -1370,11 +1366,13 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     expect(dbTabBadgeText()).toBe('6');
 
     await type('postgres');
+    fixture.detectChanges();
     expect(databaseLabelText()).toBeUndefined();
-    expect(dbTabBadgeText()).toBe('0');
-    expect(html()).toContain('No database sources match the current filters.');
+    expect(dbTabBadgeText()).toBe('6');
+    expect(instanceCount()).toBe(0);
 
     await type('');
+    fixture.detectChanges();
     expect(databaseLabelText()).toBe('chinook-local');
     expect(dbTabBadgeText()).toBe('6');
   });
