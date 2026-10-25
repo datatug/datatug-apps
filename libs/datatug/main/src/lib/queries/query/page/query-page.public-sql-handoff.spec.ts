@@ -138,7 +138,7 @@ describe('public SQL handoff in the existing editor', () => {
   });
 
   it.each(['saved', 'result'] as const)('malformed fragments preserve normal %s navigation', async scope => {
-    const params = scope === 'saved' ? { id: 'saved' } : { result: 'retained' };
+    const params: Record<string, string> = scope === 'saved' ? { id: 'saved' } : { result: 'retained' };
     const h = await setup({ params, fragment: 'sql=%ZZ&connection=public-fixture&run=1' });
     expect(h.component.publicSqlHandoffError()).toContain('new public read-only');
     expect(h.dispatch.connectionCatalog).not.toHaveBeenCalled();
@@ -166,7 +166,8 @@ describe('public SQL handoff in the existing editor', () => {
     expect(h.fx.dispatchStart).not.toHaveBeenCalled();
   });
 
-  it.each([{ id: 'saved' }, { result: 'retained' }, { runtime: 'private' }, { projectApi: 'cloud', branch: 'main' }])('never imports or auto-runs into an existing or private scope: %o', async params => {
+  const protectedScopes: Record<string, string>[] = [{ id: 'saved' }, { result: 'retained' }, { runtime: 'private' }, { projectApi: 'cloud', branch: 'main' }];
+  it.each(protectedScopes)('never imports or auto-runs into an existing or private scope: %o', async params => {
     const h = await setup({ params });
     expect(h.component.publicSqlHandoffError()).toContain('new public read-only');
     expect(h.dispatch.connectionCatalog).not.toHaveBeenCalled();
