@@ -2,11 +2,16 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import { TestBed } from '@angular/core/testing';
 import {
   provideRouter,
+  Router,
   ActivatedRoute,
   convertToParamMap,
 } from '@angular/router';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import { QuickSearchPageComponent } from './quick-search-page.component';
+import {
+  QuickSearchPageComponent,
+  kindsFromParam,
+  kindsToParam,
+} from './quick-search-page.component';
 import { QuickSearchApiService } from './quick-search-api.service';
 import { QuickSearchSnapshotService } from './quick-search-snapshot.service';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
@@ -235,15 +240,45 @@ describe('Quick Search consent and async state', () => {
     ).toEqual(['customer', 'Customer']);
     expect(api.search).not.toHaveBeenCalled();
     expect(api.enable).not.toHaveBeenCalled();
-    page.localKind.set('table');
+    page.selectedKinds.set(new Set(['table']));
     await fixture.whenStable();
     expect(page.resultCount()).toBe(1);
-    page.localKind.set('');
+    page.selectedKinds.set(new Set());
     page.tag.set('custom');
     await fixture.whenStable();
     expect(page.resultMatches().map((m) => m.item.title)).toEqual([
       'Top customers',
     ]);
+  });
+  it('filters by any of the selected type chips, none selected meaning all, and keeps them in the address', async () => {
+    const fixture = TestBed.createComponent(QuickSearchPageComponent),
+      page = fixture.componentInstance,
+      router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    page.onTerm('customer');
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('ion-select')).toBeNull();
+    const chip = (id: string) =>
+      fixture.nativeElement.querySelector(
+        `sneat-datatug-selectable-chips ion-chip[data-chip-id="${id}"]`,
+      ) as HTMLElement;
+    expect(page.resultCount()).toBe(2);
+    chip('table').click();
+    chip('query').click();
+    await fixture.whenStable();
+    expect([...page.selectedKinds()].sort()).toEqual(['query', 'table']);
+    expect(page.resultCount()).toBe(2);
+    expect(navigate).toHaveBeenLastCalledWith(
+      expect.stringContaining('types=query%2Ctable'),
+      { replaceUrl: true },
+    );
+    chip('query').click();
+    await fixture.whenStable();
+    expect(page.resultMatches().map((m) => m.item.kind)).toEqual(['table']);
+    page.clearFilters();
+    expect(page.selectedKinds().size).toBe(0);
+    expect(kindsFromParam('table,nonsense, query')).toEqual(new Set(['table', 'query']));
+    expect(kindsToParam(new Set(['table', 'query']))).toBe('query,table');
   });
   it('renders query results as the shared query row with the type badge, other kinds as plain items', async () => {
     const fixture = TestBed.createComponent(QuickSearchPageComponent),

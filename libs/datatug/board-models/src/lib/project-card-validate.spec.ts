@@ -47,6 +47,13 @@ describe('validateProjectCard', () => {
   it('admits a full card', () => {
     expect(validateProjectCard(card()).id).toBe('customer');
   });
+  it('admits an optional createdAt text and rejects a non-text one', () => {
+    const c = card();
+    c['createdAt'] = '2026-01-02T03:04:05Z';
+    expect(validateProjectCard(c)['createdAt']).toBe('2026-01-02T03:04:05Z');
+    c['createdAt'] = 5;
+    expect(() => validateProjectCard(c)).toThrow();
+  });
   it('rejects unknown keys at every level', () => {
     const mutate = (fn: (c: any) => void) => {
       const c = card();

@@ -25,7 +25,6 @@ import {
   IonList,
   IonMenuButton,
   IonNote,
-  IonSpinner,
   IonTitle,
   IonToolbar,
 } from '@ionic/angular';
@@ -76,7 +75,6 @@ import {
     IonList,
     IonMenuButton,
     IonNote,
-    IonSpinner,
     IonTitle,
     IonToolbar,
   ],

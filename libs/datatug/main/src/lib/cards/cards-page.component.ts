@@ -154,7 +154,8 @@ interface CardRow {
                   </ion-item>
                 }
               </ion-list>
-            } @else {
+            }
+            @if (rows()) {
               <ion-list listRows aria-label="Project cards">
                 @for (row of visible(); track row.card.id) {
                   <ion-item
@@ -211,18 +212,31 @@ interface CardRow {
                   </ion-item>
                 }
               </ion-list>
-              @if (!ctx.canWrite()) {
-                <ion-list listFooter>
-                  <ion-item lines="none">
-                    <ion-note>Cards of this project are read-only here.</ion-note>
-                  </ion-item>
-                </ion-list>
-              }
+            }
+            @if (rows() && !ctx.canWrite()) {
+              <ion-list listFooter>
+                <ion-item lines="none">
+                  <ion-note>Cards of this project are read-only here.</ion-note>
+                </ion-item>
+              </ion-list>
             }
           </sneat-datatug-list-card>
         }
       </sneat-datatug-page-content>
     </ion-content>
+  `,
+  styles: `
+/* The notice card keeps Ionic's default card margin (10px) while the list card uses 16px (8px on a phone); until the
+   notice card takes the list card's margins, nudge it so the cards of a page share one left and right edge. */
+sneat-datatug-notice-card {
+  margin-inline: 6px;
+}
+
+@media (max-width: 767px) {
+  sneat-datatug-notice-card {
+    margin-inline: -2px;
+  }
+}
   `,
 })
 export class CardsPageComponent {

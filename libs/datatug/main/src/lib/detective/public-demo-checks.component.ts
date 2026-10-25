@@ -17,7 +17,6 @@ import {
   IonItemDivider,
   IonLabel,
   IonList,
-  IonSpinner,
 } from '@ionic/angular';
 import { shieldCheckmarkOutline } from 'ionicons/icons';
 import { ListCardComponent } from '../components/list-card/list-card.component';
@@ -55,7 +54,6 @@ import { ValidationRunResultsComponent } from './validation-run-results.componen
     IonItemDivider,
     IonLabel,
     IonList,
-    IonSpinner,
     DemoNoticeComponent,
     ListCardComponent,
     NoticeCardComponent,

@@ -74,7 +74,8 @@
                 ></ion-item
               >
             </ion-list>
-          } @else {
+          }
+          @if (!loading()) {
             <ion-list listRows aria-label="Public Scenarios">
               @for (row of rows(); track row.scenario.id) {
                 <ion-item
@@ -110,6 +111,8 @@
                 >
               }
             </ion-list>
+          }
+          @if (!loading()) {
             <ion-list listFooter>
               <ion-item lines="none"
                 ><ion-note

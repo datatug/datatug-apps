@@ -20,6 +20,20 @@ import { NoticeCardComponent } from '../components/notice-card/notice-card.compo
       }
     </sneat-datatug-notice-card>
   `,
+  styles: `
+    :host {
+      display: block;
+    }
+    /* Same left and right edge as the list card (16px, 8px on a phone); the notice card keeps Ionic's 10px. */
+    sneat-datatug-notice-card {
+      margin-inline: 6px;
+    }
+    @media (max-width: 767px) {
+      sneat-datatug-notice-card {
+        margin-inline: -2px;
+      }
+    }
+  `,
 })
 export class DemoNoticeComponent {
   readonly noticeTitle = input('Public demo');
