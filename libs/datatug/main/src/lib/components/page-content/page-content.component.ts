@@ -12,6 +12,10 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
       display: block;
       padding-block: 8px 32px;
     }
+    /* One side inset for every card on the page, at every width (list cards, notice cards, plain cards). */
+    :host ::ng-deep ion-card {
+      margin-inline: 16px;
+    }
   `,
 })
 export class PageContentComponent {}

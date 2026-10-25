@@ -246,9 +246,6 @@ const PARAM_DIRECTION = 'dir';
       letter-spacing: 0;
     }
     @media (max-width: 767px) {
-      ion-card {
-        margin-inline: 8px;
-      }
       .filter {
         order: 3;
         flex: 1 1 100%;
