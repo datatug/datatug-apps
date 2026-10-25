@@ -60,6 +60,8 @@ import {
 import { useDetectivePageContext } from './detective-page-context';
 import { DetectiveDemoStarterComponent } from './detective-demo-starter.component';
 import { DetectiveAiPanelComponent } from './detective-ai-panel.component';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
 import { PublicScenariosPageComponent } from './public-scenarios-page.component';
 import { knowledgeSaveAttempt } from './knowledge-save-attempt';
 import {
@@ -139,6 +141,8 @@ const NEW_CASE = (): DetectiveCase => ({
     DetectiveDemoStarterComponent,
     DetectiveAiPanelComponent,
     PublicScenariosPageComponent,
+    NoticeCardComponent,
+    PageContentComponent,
   ],
 })
 export class CasesPageComponent {

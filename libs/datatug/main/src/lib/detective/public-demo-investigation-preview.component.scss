@@ -11,48 +11,32 @@ ion-content {
   min-height: 0;
 }
 
-.detective-page {
-  padding: 16px 12px 40px;
-}
-
-.section-heading {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.section-heading h1,
-.detective-page h1 {
-  font-size: 1.55rem;
-  margin: 0 0 4px;
-}
-
-.detective-page h2 {
-  font-size: 1.17rem;
-  margin: 20px 0 9px;
-}
-
-.detective-page h3 {
-  font-size: 1rem;
-  margin: 0 0 4px;
-}
-
-.detective-page p {
-  line-height: 1.5;
-}
-
 .scope-note {
   display: block;
-  margin: 8px 0 12px;
+  margin: 0 0 12px;
+}
+
+ion-card ion-label h1,
+ion-card ion-label h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+ion-card-content h2 {
+  margin: 16px 0 8px;
+  font-size: 1rem;
+}
+
+ion-card-content p {
+  line-height: 1.5;
 }
 
 dl {
   display: grid;
   grid-template-columns: minmax(8rem, 0.75fr) minmax(0, 1fr);
   gap: 8px;
-  margin: 16px 0;
+  margin: 8px 0 0;
 }
 
 dt,
@@ -65,11 +49,17 @@ dd {
   font-weight: 600;
 }
 
-@media (max-width: 480px) {
-  .detective-page {
-    padding: 12px 8px 28px;
-  }
+article ion-card {
+  margin-inline: 16px;
+}
 
+@media (max-width: 767px) {
+  article ion-card {
+    margin-inline: 8px;
+  }
+}
+
+@media (max-width: 480px) {
   dl {
     grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
   }

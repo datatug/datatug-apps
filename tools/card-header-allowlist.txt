@@ -15,13 +15,8 @@ libs/datatug/main/src/lib/agent-links/table-records/table-records.page.html: 2
 libs/datatug/main/src/lib/board/ui/components/board-card/board-card.component.html: 1
 libs/datatug/main/src/lib/board/ui/modals/new-card-dialog/new-card-dialog.component.html: 1
 libs/datatug/main/src/lib/components/project/project-menu/project-menu.component.html: 1
-libs/datatug/main/src/lib/detective/cases-page.component.html: 13
-libs/datatug/main/src/lib/detective/checks-page.component.html: 11
 libs/datatug/main/src/lib/detective/detective-ai-panel.component.html: 2
-libs/datatug/main/src/lib/detective/public-demo-checks.component.html: 7
-libs/datatug/main/src/lib/detective/public-demo-investigation-preview.component.html: 4
-libs/datatug/main/src/lib/detective/public-scenarios-page.component.html: 4
-libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 4
+libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 3
 libs/datatug/main/src/lib/folders/ui/datatug-folder.component.html: 2
 libs/datatug/main/src/lib/meanings/meanings-page.component.html: 12
 libs/datatug/main/src/lib/menu/datatug-menu.component.html: 3
@@ -35,7 +30,6 @@ libs/datatug/main/src/lib/pages/home/platform-block/platform-block.component.htm
 libs/datatug/main/src/lib/pages/incidents/create/incident-create-page.component.html: 1
 libs/datatug/main/src/lib/pages/incidents/detail/incident-detail-page.component.html: 5
 libs/datatug/main/src/lib/pages/incidents/detail/incident-read-panels.component.html: 7
-libs/datatug/main/src/lib/pages/incidents/list/incident-list-page.component.html: 3
 libs/datatug/main/src/lib/pages/incidents/record/incident-resolution-record-page.component.html: 5
 libs/datatug/main/src/lib/pages/signed-in/chat/chat-page.component.html: 1
 libs/datatug/main/src/lib/pages/signed-in/db-schema/db-model-page.component.html: 2

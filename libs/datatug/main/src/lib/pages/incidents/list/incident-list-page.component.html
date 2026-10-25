@@ -44,6 +44,9 @@
     </sneat-datatug-incident-empty-state>
   } @else if (unavailableMessage()) {
     <ion-card>
+      <ion-item-divider color="warning">
+        <ion-label><h2>Incidents unavailable</h2></ion-label>
+      </ion-item-divider>
       <ion-card-content>
         <ion-note color="warning" role="alert">{{
           unavailableMessage()
@@ -52,6 +55,9 @@
     </ion-card>
   } @else if (isLoading()) {
     <ion-card>
+      <ion-item-divider color="light">
+        <ion-label><h2>Incidents</h2></ion-label>
+      </ion-item-divider>
       <ion-card-content class="ion-text-center">
         <ion-spinner name="dots" />
       </ion-card-content>
@@ -59,6 +65,9 @@
   } @else if (incidents(); as items) {
     @if (items.length) {
       <ion-card>
+        <ion-item-divider color="light">
+          <ion-label><h2>Incidents</h2></ion-label>
+        </ion-item-divider>
         <ion-list>
           @for (
             incident of items;

@@ -132,17 +132,17 @@ describe('Ordinary Check retained evidence before a Case', () => {
     expect(
       fixture.nativeElement
         .querySelector('ion-header ion-toolbar')
-        ?.getAttribute('color'),
-    ).toBe('light');
+        ?.hasAttribute('color'),
+    ).toBe(false);
     const overview = fixture.nativeElement.querySelector(
       'ion-card.check-detail-overview',
     );
     expect(
-      overview?.querySelector('ion-item > ion-label > h1')?.textContent,
+      overview?.querySelector('ion-item-divider > ion-label > h1')?.textContent,
     ).toContain('Request received');
     expect(overview?.textContent).toContain('Steps and validation rules');
     const overviewMetadata = overview?.querySelector(
-      'ion-item.check-detail-card-header ion-label p.muted',
+      'ion-item-divider.check-detail-card-header ion-label p.muted',
     );
     expect(overviewMetadata?.textContent).toContain('update time not recorded');
     expect(overviewMetadata?.textContent).not.toContain('Dec 31, 1');
@@ -162,7 +162,7 @@ describe('Ordinary Check retained evidence before a Case', () => {
       'ion-card.check-detail-run-card',
     );
     const runHeader = runCard?.querySelector(
-      'ion-item.check-detail-run-header',
+      'ion-item-divider.check-detail-run-header',
     );
     expect(runHeader?.querySelector('h2')?.textContent).toContain(
       'Run manually',
