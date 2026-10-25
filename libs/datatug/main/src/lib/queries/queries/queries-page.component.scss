@@ -1,5 +1,25 @@
-//@import 'libs/datatug/components/sqleditor/src/lib/codemirror';
+.queries-view {
+  margin: 8px 16px 0;
+  width: auto;
+  max-width: 22rem;
+}
 
-ion-item.sql-editor {
-  --min-height: 16px;
+.queries-source {
+  // Compact: the source switch sits at the end of the card header.
+  flex: 0 0 auto;
+  width: 15rem;
+  max-width: 60%;
+  min-height: 32px;
+}
+
+sneat-datatug-queries-tab {
+  display: block;
+}
+
+sneat-datatug-queries-tab ::ng-deep sneat-datatug-selectable-chips {
+  padding: 0 12px;
+}
+
+ion-card {
+  margin-inline: 16px;
 }

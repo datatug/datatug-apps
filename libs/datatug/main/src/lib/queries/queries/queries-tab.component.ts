@@ -11,7 +11,6 @@ import {
   model,
   signal,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import {
   IonBadge,
   IonButton,
@@ -29,6 +28,10 @@ import { Observable, Subscription } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { QueryListItemComponent } from '../../components/query-list-item/query-list-item.component';
+import {
+  SelectableChip,
+  SelectableChipsComponent,
+} from '../../components/selectable-chips/selectable-chips.component';
 import { QueryTextPreviewService } from '../../components/query-list-item/query-text-preview.service';
 import { IProjectRef } from '../../core/project-context';
 import { IProjItemBrief } from '../../models/definition/project';
@@ -61,8 +64,6 @@ interface IParentFolder extends IQueryFolder {
   path: string;
 }
 
-type QueryType = 'SQL' | 'GraphQL' | 'HTTP';
-
 addIcons({ lockClosedOutline });
 
 @Component({
@@ -83,10 +84,10 @@ addIcons({ lockClosedOutline });
   imports: [
     ErrorStateComponent,
     QueryListItemComponent,
+    SelectableChipsComponent,
     IonItem,
     IonLabel,
     IonInput,
-    FormsModule,
     IonIcon,
     IonButton,
     IonButtons,
@@ -129,7 +130,12 @@ export class QueriesTabComponent {
   readonly project = model<IProjectContext>();
 
   public isDeletingFolders: string[] = [];
-  public type: QueryType | '*' = '*';
+  /** Query types switched on in the chips; none selected means every type. */
+  public selectedTypes: ReadonlySet<string> = new Set();
+  public readonly typeChips: readonly SelectableChip[] = [
+    { id: 'SQL', label: 'SQL' },
+    { id: 'HTTP', label: 'HTTP' },
+  ];
 
   public filter = '';
 
@@ -344,7 +350,7 @@ export class QueriesTabComponent {
   }
 
   public isFiltering(): boolean {
-    return !!this.filter && this.type !== '*';
+    return !!this.filter && this.selectedTypes.size > 0;
   }
 
   private readonly textPreviews = inject(QueryTextPreviewService);
@@ -374,7 +380,23 @@ export class QueriesTabComponent {
 
   public clearFilter(): void {
     this.filter = '';
-    this.type = '*';
+    this.selectedTypes = new Set();
+    this.applyFilter();
+  }
+
+  /** Whether a query passes the type chips (all pass when none is switched on). */
+  public matchesType(query: IQueryDef): boolean {
+    return (
+      !this.selectedTypes.size ||
+      this.selectedTypes.has(query.request.queryType)
+    );
+  }
+
+  /** The current folder's queries after the type chips. */
+  public get typedItems(): IQueryDef[] {
+    return (this.currentFolder.items ?? []).filter((query) =>
+      this.matchesType(query),
+    );
   }
 
   public get isRoot(): boolean {
@@ -415,15 +437,18 @@ export class QueriesTabComponent {
     );
   }
 
-  setQueryType(type: QueryType): void {
-    this.type = type === this.type ? '*' : type;
+  setSelectedTypes(types: ReadonlySet<string>): void {
+    this.selectedTypes = types;
     this.applyFilter();
   }
 
   private populateFilteredItems(path: string[], folder: IQueryFolder): void {
     const f = this.filter.toLowerCase();
     folder?.items?.forEach((item) => {
-      if ((item.title || item.id).toLowerCase().includes(f)) {
+      if (
+        (item.title || item.id).toLowerCase().includes(f) &&
+        this.matchesType(item)
+      ) {
         this.filteredItems?.push({ query: item, folders: path });
       }
     });

@@ -55,7 +55,6 @@ libs/datatug/main/src/lib/pages/signed-in/store/datatug-store-page.component.htm
 libs/datatug/main/src/lib/pages/signed-out/datatug-signed-out-page.component.html: 1
 libs/datatug/main/src/lib/project/new-project/project-copy-offer.component.ts: 1
 libs/datatug/main/src/lib/queries/public-data/public-data-page.component.html: 7
-libs/datatug/main/src/lib/queries/queries/queries-page.component.html: 2
 libs/datatug/main/src/lib/queries/query/http-query/http-query-editor.component.html: 3
 libs/datatug/main/src/lib/queries/query/page/query-page.component.html: 15
 libs/datatug/main/src/lib/queries/query/sql-query/query-builder/columns.component.html: 1

@@ -459,3 +459,80 @@ describe('QueriesTabComponent — a GitHub project list that cannot be read', ()
     expect(el.querySelector('[data-testid="queries-load-error"]')).toBeNull();
   });
 });
+
+/** The SQL/HTTP toggle is a pair of selectable chips: any can be on, none means every type. */
+describe('QueriesTabComponent — query type chips', () => {
+  const project = {
+    ref: { storeId: 'github.com', projectId: 'demo@datatug@p' },
+  } as IProjectContext;
+  const folder = {
+    id: '~',
+    items: [
+      { id: 'sql-one', title: 'Sql one', request: { queryType: QueryType.SQL, text: 'select 1' } },
+      { id: 'http-one', title: 'Http one', request: { queryType: QueryType.HTTP, text: 'GET /' } },
+    ],
+  };
+  let fixture: ComponentFixture<QueriesTabComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [QueriesTabComponent],
+      providers: [
+        provideMockErrorLogger(),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: of({ get: () => null }),
+            snapshot: { paramMap: { get: () => null }, params: {} },
+          },
+        },
+        { provide: Router, useValue: { navigate: vi.fn(() => Promise.resolve(true)), events: of() } },
+        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => of(folder)) } },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: of(project), currentEnv: of(undefined) },
+        },
+        { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+      ],
+    })
+      .overrideComponent(QueriesTabComponent, { add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] } })
+      .compileComponents();
+    fixture = TestBed.createComponent(QueriesTabComponent);
+    fixture.componentRef.setInput('rootFolder', 'shared');
+    fixture.detectChanges();
+    await fixture.whenStable();
+  });
+
+  const rows = () =>
+    [...fixture.nativeElement.querySelectorAll('sneat-datatug-query-list-item')].length;
+  const chip = (label: string) =>
+    [...fixture.nativeElement.querySelectorAll('sneat-datatug-selectable-chips ion-chip')].find(
+      (c: Element) => c.textContent?.trim() === label,
+    ) as HTMLElement;
+
+  it('lists every query until a type chip is switched on, then only the chosen types', async () => {
+    expect(rows()).toBe(2);
+    chip('HTTP').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(rows()).toBe(1);
+    chip('SQL').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(rows()).toBe(2);
+    chip('SQL').click();
+    chip('HTTP').click();
+    fixture.detectChanges();
+    expect(rows()).toBe(2);
+  });
+
+  it('applies the chips to the text filter results too', () => {
+    const tab = fixture.componentInstance;
+    tab.filter = 'one';
+    tab.setSelectedTypes(new Set(['HTTP']));
+    expect(tab.filteredItems?.map((item) => item.query.id)).toEqual(['http-one']);
+    tab.clearFilter();
+    expect(tab.selectedTypes.size).toBe(0);
+    expect(tab.filteredItems?.length).toBe(2);
+  });
+});
