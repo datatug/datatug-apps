@@ -49,8 +49,6 @@ libs/datatug/main/src/lib/pages/signed-in/env-db-table/foreign-key-card/foreign-
 libs/datatug/main/src/lib/pages/signed-in/env-db-table/ovdb-record-editor/ovdb-record-editor.component.ts: 1
 libs/datatug/main/src/lib/pages/signed-in/env-db/env-db-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/environment/environment-page.component.html: 1
-libs/datatug/main/src/lib/pages/signed-in/environments/environments-page.component.html: 1
-libs/datatug/main/src/lib/pages/signed-in/servers/servers-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/store/datatug-store-page.component.html: 3
 libs/datatug/main/src/lib/pages/signed-out/datatug-signed-out-page.component.html: 1
 libs/datatug/main/src/lib/project/new-project/project-copy-offer.component.ts: 1
