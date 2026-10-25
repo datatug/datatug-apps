@@ -673,7 +673,9 @@ describe('WorkPageComponent', () => {
     expect(open?.textContent).toContain('Open postmortem');
     expect(open?.textContent).toContain('Published');
     const create = Array.from(
-      fixture.nativeElement.querySelectorAll('ion-button'),
+      fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
     ).find((b) => b.textContent?.includes('Create Postmortem'));
     expect(create).toBeUndefined();
   });
