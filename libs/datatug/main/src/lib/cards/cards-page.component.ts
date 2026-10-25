@@ -225,19 +225,6 @@ interface CardRow {
       </sneat-datatug-page-content>
     </ion-content>
   `,
-  styles: `
-/* The notice card keeps Ionic's default card margin (10px) while the list card uses 16px (8px on a phone); until the
-   notice card takes the list card's margins, nudge it so the cards of a page share one left and right edge. */
-sneat-datatug-notice-card {
-  margin-inline: 6px;
-}
-
-@media (max-width: 767px) {
-  sneat-datatug-notice-card {
-    margin-inline: -2px;
-  }
-}
-  `,
 })
 export class CardsPageComponent {
   private readonly cards = inject(ProjectCardsService);

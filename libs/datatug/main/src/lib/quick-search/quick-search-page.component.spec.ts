@@ -269,7 +269,7 @@ describe('Quick Search consent and async state', () => {
     expect([...page.selectedKinds()].sort()).toEqual(['query', 'table']);
     expect(page.resultCount()).toBe(2);
     expect(navigate).toHaveBeenLastCalledWith(
-      expect.stringContaining('types=query%2Ctable'),
+      expect.stringMatching(/\?q=customer&types=query%2Ctable$/),
       { replaceUrl: true },
     );
     chip('query').click();

@@ -110,6 +110,42 @@ describe('CasesPageComponent knowledge draft retry', () => {
       .compileComponents();
   });
 
+  it('filters and sorts the Scenarios list card, newest first with undated last', async () => {
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const scenario = (id: string, title: string, createdAt?: string) => ({
+      id,
+      title,
+      version: 1,
+      inputs: [],
+      steps: [],
+      ...(createdAt ? { createdAt } : {}),
+    });
+    const page = fixture.componentInstance as unknown as {
+      state: { set(value: DetectiveState): void };
+      scenarioRows(): { scenario: { title: string } }[];
+      scenarioFilter: { set(v: string): void };
+      scenarioSort: { set(v: string): void };
+      scenarioDirection: { set(v: string): void };
+    };
+    page.state.set({
+      ...state,
+      scenarios: [
+        scenario('b', 'Beta', '2026-01-01T00:00:00Z'),
+        scenario('a', 'Alpha'),
+        scenario('c', 'Gamma', '2026-02-01T00:00:00Z'),
+      ],
+    });
+    const titles = () => page.scenarioRows().map((r) => r.scenario.title);
+    expect(titles()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    page.scenarioSort.set('newest');
+    page.scenarioDirection.set('desc');
+    expect(titles()).toEqual(['Gamma', 'Beta', 'Alpha']);
+    page.scenarioFilter.set('bet');
+    expect(titles()).toEqual(['Beta']);
+  });
+
   it('routes canonical metadata editing to Work and rejects duplicate lifecycle mutations', async () => {
     const fixture = TestBed.createComponent(CasesPageComponent);
     fixture.detectChanges();

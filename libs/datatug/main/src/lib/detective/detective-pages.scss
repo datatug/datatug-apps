@@ -314,18 +314,6 @@
   }
 }
 
-/* The notice card keeps Ionic's default card margin (10px) while the list card uses 16px (8px on a phone); until the
-   notice card takes the list card's margins, nudge it so the cards of a page share one left and right edge. */
-sneat-datatug-notice-card {
-  margin-inline: 6px;
-}
-
-@media (max-width: 767px) {
-  sneat-datatug-notice-card {
-    margin-inline: -2px;
-  }
-}
-
 /* Rows of a list card read like every other list: the page's heading sizes do not apply inside a row. */
 .detective-page ion-item ion-label h2 {
   margin: 0 0 2px;

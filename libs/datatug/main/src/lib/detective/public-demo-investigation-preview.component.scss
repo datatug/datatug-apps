@@ -49,16 +49,6 @@ dd {
   font-weight: 600;
 }
 
-article ion-card {
-  margin-inline: 16px;
-}
-
-@media (max-width: 767px) {
-  article ion-card {
-    margin-inline: 8px;
-  }
-}
-
 @media (max-width: 480px) {
   dl {
     grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
@@ -66,17 +56,5 @@ article ion-card {
 
   .public-demo-investigations ion-item {
     --inner-padding-end: 8px;
-  }
-}
-
-/* The notice card keeps Ionic's default card margin (10px) while the list card uses 16px (8px on a phone); until the
-   notice card takes the list card's margins, nudge it so the cards of a page share one left and right edge. */
-sneat-datatug-notice-card {
-  margin-inline: 6px;
-}
-
-@media (max-width: 767px) {
-  sneat-datatug-notice-card {
-    margin-inline: -2px;
   }
 }

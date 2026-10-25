@@ -1308,51 +1308,65 @@
           </ion-card-content></ion-card
         >
       }
-      <ion-card>
-        <ion-item-divider color="light">
-          <ion-label class="ion-text-wrap">
-            <h2>Investigation Scenarios</h2>
-            <p>Reusable manual paths through saved queries and Checks.</p>
-          </ion-label>
+      <sneat-datatug-list-card
+        cardTitle="Investigation Scenarios"
+        filterNoun="scenarios"
+        testId="scenarios-list"
+        [count]="scenarios().length"
+        [matchCount]="scenarioRows().length"
+        [hideSort]="scenarios().length < 2"
+        [sortOptions]="scenarioSortOptions"
+        [(filter)]="scenarioFilter"
+        [(sort)]="scenarioSort"
+        [(direction)]="scenarioDirection"
+      >
+        <ion-item lines="full">
+          <ion-label class="ion-text-wrap"
+            ><p>Reusable manual paths through saved queries and Checks.</p></ion-label
+          >
           <ion-button
             slot="end"
             fill="outline"
+            size="small"
             [disabled]="!state()?.capabilities?.canWrite"
             (click)="startScenario()"
             >New Scenario</ion-button
           >
-        </ion-item-divider>
-        <ion-card-content>
-          <ion-list>
-            @for (scenario of scenarios(); track scenario.id) {
-              <ion-item
-                ><ion-label>
-                  <a
-                    class="scenario-link"
-                    [routerLink]="scenarioUrl(scenario.id)"
-                    [attr.aria-label]="'View Scenario ' + scenario.title"
-                  >
-                    <h3>{{ scenario.title }}</h3>
-                    <p>
-                      {{ scenario.id }} · {{ scenario.steps.length }} steps ·
-                      v{{ scenario.version }}
-                    </p>
-                  </a>
-                </ion-label>
-                <ion-button
-                  slot="end"
-                  fill="clear"
-                  [disabled]="!state()?.capabilities?.canWrite"
-                  (click)="editScenario(scenario)"
-                  >Edit</ion-button
-                ></ion-item
-              >
-            } @empty {
-              <ion-item><ion-label>No saved Scenarios.</ion-label></ion-item>
-            }
-          </ion-list>
+        </ion-item>
+        <ion-list listRows>
+          @for (row of scenarioRows(); track row.scenario.id) {
+            <ion-item [lines]="$last ? 'none' : undefined"
+              ><ion-label>
+                <a
+                  class="scenario-link"
+                  [routerLink]="scenarioUrl(row.scenario.id)"
+                  [attr.aria-label]="'View Scenario ' + row.scenario.title"
+                >
+                  <h3>
+                    <strong>{{ row.scenario.title }}</strong>
+                  </h3>
+                  <p>
+                    {{ row.scenario.id }} · {{ row.scenario.steps.length }}
+                    steps · v{{ row.scenario.version }}
+                  </p>
+                </a>
+              </ion-label>
+              <ion-button
+                slot="end"
+                fill="clear"
+                [disabled]="!state()?.capabilities?.canWrite"
+                (click)="editScenario(row.scenario)"
+                >Edit</ion-button
+              ></ion-item
+            >
+          } @empty {
+            <ion-item lines="none"
+              ><ion-label color="medium">No saved Scenarios.</ion-label></ion-item
+            >
+          }
+        </ion-list>
           @if (scenarioDraft(); as scenario) {
-            <div class="editor-block">
+            <div class="editor-block" listFooter>
               <div class="section-heading">
                 <h3>
                   {{ scenario.version ? 'Edit Scenario' : 'New Scenario' }}
@@ -1634,8 +1648,7 @@
               >
             </div>
           }
-        </ion-card-content></ion-card
-      >
+      </sneat-datatug-list-card>
       <sneat-datatug-detective-ai-panel
         [context]="scope.context()"
         [identity]="pageIdentity()"

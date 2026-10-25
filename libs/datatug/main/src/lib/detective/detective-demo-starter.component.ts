@@ -115,6 +115,8 @@ export class DetectiveDemoStarterComponent {
     this.operationId ??= detectiveOperationId();
     try {
       if (!this.signedIn()) {
+        // signInWith uses signInWithPopup, which replaces an anonymous user (it does not link). The wait below still
+        // ignores the old anonymous state, so only the new, non-anonymous, token-ready state lets the request go.
         await this.auth.signInWith('google.com');
         await firstValueFrom(
           this.auth.authState.pipe(
@@ -137,7 +139,8 @@ export class DetectiveDemoStarterComponent {
       const opened = await this.router.navigateByUrl(
         projectPageHref(ref, this.destination()),
       );
-      if (opened === false) {
+      // `false` (refused by a guard) and `null` (superseded or cancelled) both mean the person is not there.
+      if (opened === false || opened === null) {
         this.error.set(
           'The private demo was created but could not be opened. Open it from your projects list.',
         );

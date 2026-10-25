@@ -153,6 +153,14 @@ describe('DetectiveDemoStarterComponent', () => {
     expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
+  it('treats a cancelled navigation (null) like a refused one', async () => {
+    authState.next({ status: 'authenticated', user: { uid: 'user-1' } });
+    router.navigateByUrl.mockResolvedValueOnce(null);
+    fixture.detectChanges();
+    await start();
+    expect(errorText()).toContain('could not be opened');
+  });
+
   it('says so when the created project cannot be opened', async () => {
     authState.next({ status: 'authenticated', user: { uid: 'user-1' } });
     router.navigateByUrl.mockResolvedValueOnce(false);

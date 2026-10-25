@@ -649,12 +649,10 @@ export function kindsToParam(kinds: ReadonlySet<string>): string {
   styles: [
     `
       main {
-        max-width: 960px;
-        margin: auto;
-        padding: 8px 0 24px;
+        padding: 8px 0 32px;
       }
       ion-card {
-        margin: 12px 16px;
+        margin: 8px 16px 16px;
       }
       ion-card > ion-item-divider h2 {
         margin: 0;
@@ -776,9 +774,6 @@ export function kindsToParam(kinds: ReadonlySet<string>): string {
         white-space: normal;
       }
       @media (max-width: 480px) {
-        ion-card {
-          margin: 8px;
-        }
         ion-card-content {
           padding: 12px;
         }
