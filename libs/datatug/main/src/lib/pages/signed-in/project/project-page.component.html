@@ -18,6 +18,7 @@
 </ion-header>
 
 <ion-content color="light">
+  <sneat-datatug-check-summary-link [projectRef]="project()?.ref" />
   <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
   <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
   <sneat-datatug-project-quick-search-box

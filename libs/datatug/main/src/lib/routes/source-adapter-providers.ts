@@ -1,3 +1,4 @@
+import { clearPendingCheckSummaryOnSignOut } from '../check-summary/check-summary-link.component';
 import { INCIDENT_RECOVERY_ADAPTERS } from '../detective/incident-recovery-adapter';
 import { ShippingResolutionAdapterService } from '../shipping/shipping-resolution-adapter.service';
 import { SOURCE_EVIDENCE_PRESENTERS } from '../evidence/source-evidence-presentation';
@@ -31,4 +32,5 @@ export const SOURCE_ADAPTER_PROVIDERS: (Provider | EnvironmentProviders)[] = [
   BusinessClockService,
   // A sign-out on any page forgets a pending evidence link.
   provideEnvironmentInitializer(clearPendingEvidenceLinkOnSignOut),
+  provideEnvironmentInitializer(clearPendingCheckSummaryOnSignOut),
 ];

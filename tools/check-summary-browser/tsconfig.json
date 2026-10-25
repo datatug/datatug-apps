@@ -1,0 +1,45 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "../../dist/out-tsc/check-summary-browser",
+    "types": ["node", "vite/client"],
+    "incremental": false,
+    "paths": {
+      "@datatug/board-models": [
+        "../../libs/datatug/board-models/src/public_api.ts"
+      ],
+      "@datatug/charts": ["../../libs/datatug/charts/src/public_api.ts"],
+      "@datatug/project-address": [
+        "../../libs/datatug/project-address/src/public_api.ts"
+      ],
+      "@datatug/friendly-error": [
+        "../../libs/datatug/friendly-error/src/public_api.ts"
+      ],
+      "@datatug/product-profiles": [
+        "../../libs/datatug/product-profiles/src/public_api.ts"
+      ],
+      "@datatug/ag-grid": ["../../libs/datatug/ag-grid/src/public_api.ts"],
+      "@sneat/datatug-main/postmortem-shared": [
+        "../../libs/datatug/main/src/lib/postmortem/postmortem-shared.component.ts"
+      ],
+      "@sneat/datatug-main": ["../../libs/datatug/main/src/public_api.ts"],
+      "@sneat/datatug-semantic": [
+        "../../libs/datatug/semantic/src/public_api.ts"
+      ],
+      "@sneat/datatug-semantic/fixtures/client-only-source-rights.json": [
+        "../../libs/datatug/semantic/src/contract/fixtures/client-only-source-rights.json"
+      ],
+      "@sneat/core/testing": ["../../libs/testing/src/test-setup.ts"],
+      "@sneat/datatug-main/check-summary-link": [
+        "../../libs/datatug/main/src/lib/check-summary/check-summary-link.component.ts"
+      ],
+      "@sneat/datatug-main/check-summary-contract": [
+        "../../libs/datatug/main/src/lib/check-summary/check-summary-contract.ts"
+      ],
+      "@sneat/datatug-main/project-page-href": [
+        "../../libs/datatug/main/src/lib/nav/project-page-href.ts"
+      ]
+    }
+  },
+  "include": ["main.ts", "journey.spec.ts", "playwright.config.ts"]
+}

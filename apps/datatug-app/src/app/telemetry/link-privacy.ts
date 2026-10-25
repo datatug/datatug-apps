@@ -176,6 +176,9 @@ export function scrubUrl(url: string, dropQuery: boolean): string {
   }
   if (
     QUICK_SEARCH_API_ROUTE.test(path.split('?')[0]) ||
+    /^(?:\/v[01])?\/datatug\/shipping\/check-summary\/?$/u.test(
+      path.split('?')[0],
+    ) ||
     dropQuery ||
     loopbackAgentOrigin(noFragment) ||
     isLinkRoute(path)
@@ -189,11 +192,11 @@ const ABSOLUTE_URL = /\bhttps?:\/\/[^\s"'<>`]+/g;
 const RELATIVE_LINK_PATH =
   /(^|[\s"'(=:])(\/(?:store|space|project|v0|v1|datatug)\/[^\s"'<>`]+)/g;
 const LINK_FRAGMENT_PARTS =
-  /#(?:[^\s"'<>`#]*&)?(?:code|pk|evidence|token)=[^\s"'<>`]*/g;
+  /#(?:[^\s"'<>`#]*&)?(?:code|pk|evidence|check-summary|token)=[^\s"'<>`]*/g;
 
 /**
  * Free text (an error message, a breadcrumb message, a span description) as telemetry may see it: every absolute
- * address and every `/store/…` path in it goes through {@link scrubUrl}, and any `#code=`/`#pk=`/`#evidence=` fragment is cut
+ * address and every `/store/…` path in it goes through {@link scrubUrl}, and any `#code=`/`#pk=`/`#evidence=`/`#check-summary=` fragment is cut
  * (`#evidence=` is a copied evidence link, evidence-records REQ:copyable-evidence-link).
  */
 export function scrubText(text: string, dropQuery: boolean): string {

@@ -1,5 +1,12 @@
 import { HttpParams, HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
+import { ChangeDetectorRef } from '@angular/core';
+import { CheckSummaryApiService } from '../../../check-summary/check-summary-api.service';
+import {
+  checkSummaryFragment,
+  type CheckSummary,
+} from '../../../check-summary/check-summary-contract';
+import checkSummaryFixture from '../../../check-summary/testdata/check-summary-v1.json';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { NavController } from '@ionic/angular';
@@ -253,6 +260,137 @@ describe('real cold shared overview route and metadata read', () => {
     requiredRead(path('S1')).next(metadata('Bob title'));
     await settle(h);
     expect(title(h)).toBe('Bob title');
+  });
+  async function cachedSummaryOverview() {
+    const pending: {
+      signal: AbortSignal;
+      resolve: (value: CheckSummary) => void;
+      reject: (reason: unknown) => void;
+    }[] = [];
+    const read = vi.fn(
+      (_ref: unknown, _link: unknown, signal: AbortSignal) =>
+        new Promise<CheckSummary>((resolve, reject) =>
+          pending.push({ signal, resolve, reject }),
+        ),
+    );
+    TestBed.overrideProvider(CheckSummaryApiService, { useValue: { read } });
+    const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'same' };
+    const fragment = checkSummaryFragment(
+      {
+        environment: 'demo',
+        summaryId: checkSummaryFixture.response.summaryId,
+      },
+      ref,
+    );
+    const h = await RouterTestingHarness.create();
+    const page = await h.navigateByUrl(
+      url('S1') + '#' + fragment,
+      ProjectPageComponent,
+    );
+    requiredRead(path('S1')).next(metadata('Cached overview'));
+    await settle(h);
+    const element = h.routeNativeElement;
+    const detector = h.routeDebugElement?.injector.get(ChangeDetectorRef);
+    if (!element || !detector)
+      throw new Error('Missing retained overview view');
+    const summary = {
+      ...checkSummaryFixture.response,
+      spaceID: ref.spaceID,
+      project: ref.projectId,
+      executedAt: new Date(Date.now() - 1000).toISOString(),
+      createdAt: new Date(Date.now() - 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 604799000).toISOString(),
+    } as CheckSummary;
+    const flush = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await settle(h);
+    };
+    // StackController detaches the leaving view before dispatching ionViewWillLeave, then reattaches on Back.
+    // Deliberately retain the same real page instance and DOM: no Angular route destruction can mask the bug.
+    const leave = () => {
+      detector.detach();
+      page.ionViewWillLeave();
+      page.ionViewDidLeave();
+    };
+    const enter = () => {
+      detector.reattach();
+      page.ionViewWillEnter();
+    };
+    const destroyed = vi.spyOn(page, 'ngOnDestroy');
+    return {
+      h,
+      page,
+      element,
+      pending,
+      read,
+      summary,
+      flush,
+      leave,
+      enter,
+      destroyed,
+    };
+  }
+  it('clears an Ionic-cached overview on leave and reads current permissions again on Back after revocation', async () => {
+    const cached = await cachedSummaryOverview();
+    expect(cached.read).not.toHaveBeenCalled();
+    cached.enter();
+    await cached.flush();
+    cached.pending[0].resolve(cached.summary);
+    await cached.flush();
+    expect(cached.element.textContent).toContain('shipping-request-received');
+    cached.leave();
+    // Synchronous cancellation and DOM clearing still hold while Ionic has detached the parent view.
+    expect(cached.pending[0].signal.aborted).toBe(true);
+    expect(cached.element.textContent).not.toContain(
+      'shipping-request-received',
+    );
+    expect(cached.destroyed).not.toHaveBeenCalled();
+    cached.enter();
+    expect(cached.element.textContent).not.toContain(
+      'shipping-request-received',
+    );
+    await cached.flush();
+    expect(cached.read).toHaveBeenCalledTimes(2);
+    cached.pending[1].reject({ status: 403 });
+    await cached.flush();
+    expect(cached.element.textContent).toContain('no longer have access');
+    expect(cached.element.textContent).not.toContain(
+      'shipping-request-received',
+    );
+    expect(cached.h.routeDebugElement?.componentInstance).toBe(cached.page);
+    expect(cached.h.routeNativeElement).toBe(cached.element);
+    expect(cached.destroyed).not.toHaveBeenCalled();
+  });
+  it('aborts before an Ionic-cached leave and ignores a late completion across re-entry', async () => {
+    const cached = await cachedSummaryOverview();
+    cached.enter();
+    await cached.flush();
+    cached.leave();
+    expect(cached.pending[0].signal.aborted).toBe(true);
+    cached.enter();
+    await cached.flush();
+    expect(cached.read).toHaveBeenCalledTimes(2);
+    cached.pending[0].resolve(cached.summary);
+    await cached.flush();
+    expect(cached.element.textContent).not.toContain(
+      'shipping-request-received',
+    );
+    expect(cached.element.textContent).toContain(
+      'Checking current summary access',
+    );
+    cached.pending[1].resolve(cached.summary);
+    await cached.flush();
+    expect(cached.element.textContent).toContain('shipping-request-received');
+    // An additional enter callback must also start a new read, even without a matching leave callback.
+    cached.enter();
+    expect(cached.element.textContent).not.toContain(
+      'shipping-request-received',
+    );
+    await cached.flush();
+    expect(cached.pending[1].signal.aborted).toBe(true);
+    expect(cached.read).toHaveBeenCalledTimes(3);
+    expect(cached.destroyed).not.toHaveBeenCalled();
   });
   it('keeps authorized metadata visible through a pending and failed environment read', async () => {
     const environments = new Subject<EnvironmentState>();

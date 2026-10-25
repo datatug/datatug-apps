@@ -88,6 +88,33 @@ describe('scrubText', () => {
     expect(scrubText('state #evidence=eyJ2IjoxfQ kept', false)).toBe(
       'state  kept',
     );
+    expect(
+      scrubText('state #check-summary=private-summary-reference kept', false),
+    ).toBe('state  kept');
+    expect(
+      scrubText(
+        'state #section=1&check-summary=private-summary-reference kept',
+        false,
+      ),
+    ).toBe('state  kept');
+    expect(
+      scrubText(
+        'GET https://api.datatug.app/v0/datatug/shipping/check-summary?summaryId=private-summary-reference&spaceID=private-space&project=private-project&environment=private-env',
+        false,
+      ),
+    ).toBe('GET https://api.datatug.app/v0/datatug/shipping/check-summary');
+    expect(
+      scrubText(
+        `https://datatug.app${overview}#check-summary=private-summary-reference`,
+        false,
+      ),
+    ).toBe(`https://datatug.app${overview}`);
+    expect(
+      scrubText(
+        `opened ${overview}#check-summary=private-summary-reference`,
+        false,
+      ),
+    ).toBe(`opened ${overview}`);
   });
 });
 

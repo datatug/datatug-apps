@@ -1,7 +1,15 @@
+import { CheckSummaryLinkComponent } from '../../../check-summary/check-summary-link.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
-import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  OnDestroy,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, takeUntil } from 'rxjs/operators';
@@ -30,6 +38,7 @@ import {
   NavController,
   ViewDidLeave,
   ViewWillEnter,
+  ViewWillLeave,
 } from '@ionic/angular';
 import { DatatugCoreModule } from '../../../core/datatug-core.module';
 import { IProjectRef, equalProjectRef } from '../../../core/project-context';
@@ -102,6 +111,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   styleUrls: ['./project-page.component.scss'],
   imports: [
     SharedEvidenceLinkComponent,
+    CheckSummaryLinkComponent,
     BusinessClockChipComponent,
     RouterLink,
     ErrorStateComponent,
@@ -138,8 +148,9 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   ],
 })
 export class ProjectPageComponent
-  implements OnDestroy, ViewWillEnter, ViewDidLeave
+  implements OnDestroy, ViewWillEnter, ViewWillLeave, ViewDidLeave
 {
+  private readonly checkSummaryPanel = viewChild(CheckSummaryLinkComponent);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -480,6 +491,11 @@ export class ProjectPageComponent
 
   ionViewWillEnter(): void {
     this.isActiveView = true;
+    this.checkSummaryPanel()?.enterView();
+  }
+
+  ionViewWillLeave(): void {
+    this.checkSummaryPanel()?.leaveView();
   }
 
   ionViewDidLeave(): void {
