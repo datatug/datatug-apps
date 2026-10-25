@@ -536,6 +536,29 @@ describe('ServersPage source discovery lifecycle', () => {
     expect(navigateForward).toHaveBeenCalledWith(
       '/store/http-agent/project/ordinary/env/production/db/accounting',
     );
+
+    // The text filter matches a server by driver and by host:port (the removed server-only filter did).
+    const page = fixture.componentInstance as unknown as {
+      filterText: { set(value: string): void };
+    };
+    const rows = () =>
+      fixture.nativeElement.querySelectorAll('[data-testid^="database-"]')
+        .length;
+    for (const [text, expected] of [
+      ['postgres', 2],
+      ['db.internal:5432', 2],
+      ['db.internal', 2],
+      ['mysql', 1],
+      ['nomatch', 0],
+    ] as const) {
+      page.filterText.set(text);
+      fixture.detectChanges();
+      expect(rows(), text).toBe(expected);
+    }
+    // The footer counts do not follow the filter (one basis with the card count).
+    expect(fixture.nativeElement.textContent).toContain(
+      'Total: 2 databases · 3 source instances',
+    );
   });
 
   it('shows a configured-project empty state after all independent reads succeed empty', async () => {

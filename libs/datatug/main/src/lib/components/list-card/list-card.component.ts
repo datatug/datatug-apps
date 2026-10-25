@@ -178,7 +178,7 @@ const PARAM_DIRECTION = 'dir';
       display: block;
     }
     ion-card {
-      margin-inline: 16px;
+      margin-inline: var(--datatug-card-inset, 16px);
       margin-block: 8px 16px;
     }
     .header-row {

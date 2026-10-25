@@ -39,14 +39,7 @@ export interface ProjectDatabaseGroup {
   selector: 'sneat-datatug-project-database-sources',
   templateUrl: './project-database-sources.component.html',
   styleUrls: ['./project-database-sources.component.scss'],
-  imports: [
-    IonButton,
-    IonButtons,
-    IonIcon,
-    IonItem,
-      IonLabel,
-    IonList,
-  ],
+  imports: [IonButton, IonButtons, IonIcon, IonItem, IonLabel, IonList],
 })
 export class ProjectDatabaseSourcesComponent {
   readonly groups = input.required<readonly ProjectDatabaseGroup[]>();

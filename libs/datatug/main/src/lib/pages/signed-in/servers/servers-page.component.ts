@@ -218,7 +218,8 @@ export class ServersPageComponent implements OnDestroy {
             driver: server.driver,
             detail: serverLocation(server),
             environments: [environment.id],
-            availability: 'Registered catalog · metadata available when scanned',
+            availability:
+              'Registered catalog · metadata available when scanned',
             target: {
               kind: 'catalog',
               environment: environment.id,
@@ -313,8 +314,9 @@ export class ServersPageComponent implements OnDestroy {
         .length,
   );
 
+  // Same basis as `databaseCount`: everything the checked environments contribute, before the text filter.
   protected readonly instanceCount = computed(() =>
-    this.databaseGroups().reduce(
+    this.environmentGroups().reduce(
       (total, group) => total + group.instances.length,
       0,
     ),
@@ -406,7 +408,7 @@ export class ServersPageComponent implements OnDestroy {
         })
         .filter(
           (server) => !server.environments || server.environments.length > 0,
-        )
+        );
     },
   );
 
@@ -795,7 +797,8 @@ export class ServersPageComponent implements OnDestroy {
     if (!isGithubStoreId(target.storeId)) return api$;
     return api$.pipe(
       catchError((error: unknown) => {
-        if (isHostedReadRefused(error)) return this.readGithubConnections(target);
+        if (isHostedReadRefused(error))
+          return this.readGithubConnections(target);
         // A signed-in visitor whose hosted API read fails for any other
         // reason (e.g. 409 github_not_connected when no GitHub credential has
         // ever been connected, 409 reauthorization_required when the grant
@@ -834,23 +837,17 @@ export class ServersPageComponent implements OnDestroy {
           : this.githubReader
               .getEnvironmentSummary(target.projectId, environment.id)
               .pipe(
-                map(
-                  (summary): IEnvironmentFull => ({
-                    ...environment,
-                    dbServers: (summary.dbServers ?? []).map((server) => ({
-                      id: server.id,
-                      driver: server.driver,
-                      host: server.host,
-                      ...(server.port !== undefined
-                        ? { port: server.port }
-                        : {}),
-                      ...(server.path !== undefined
-                        ? { path: server.path }
-                        : {}),
-                      catalogs: server.catalogs,
-                    })),
-                  }),
-                ),
+                map((summary): IEnvironmentFull => ({
+                  ...environment,
+                  dbServers: (summary.dbServers ?? []).map((server) => ({
+                    id: server.id,
+                    driver: server.driver,
+                    host: server.host,
+                    ...(server.port !== undefined ? { port: server.port } : {}),
+                    ...(server.path !== undefined ? { path: server.path } : {}),
+                    catalogs: server.catalogs,
+                  })),
+                })),
                 // A missing or unreadable file only loses that environment's
                 // catalog rows, never the environment list itself.
                 catchError(() => of(environment)),

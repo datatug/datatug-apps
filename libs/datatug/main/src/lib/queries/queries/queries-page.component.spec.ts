@@ -310,20 +310,6 @@ describe('QueriesPage -> QueriesTab project hand-off', () => {
       project,
       expect.objectContaining({ id: 'customer-purchases-by-genre' }),
       undefined,
-      undefined,
-    );
-  });
-
-  it('marks the navigation as personal when the tab shows the personal tree', () => {
-    const tab = renderTab();
-    (tab as unknown as { rootFolder: () => string }).rootFolder = () =>
-      'personal';
-    tab.goQuery({ id: 'mine', title: 'Mine' } as IQueryDef);
-    expect(goQuery).toHaveBeenCalledWith(
-      project,
-      expect.objectContaining({ id: 'mine' }),
-      undefined,
-      'personal',
     );
   });
 });

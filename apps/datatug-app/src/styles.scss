@@ -1142,3 +1142,8 @@ ion-app:not(.compact-header-mode) .shell-adopted-menu {
     }
   }
 }
+
+// Cards placed directly in a page's content (pages not wrapped in sneat-datatug-page-content) share its 16px side inset.
+ion-content > ion-card {
+  margin-inline: 16px;
+}

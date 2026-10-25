@@ -60,19 +60,13 @@ interface QueryLink {
 
 const defaultLimit = 100;
 
-function queryHref(
-  router: Router,
-  ref: IProjectRef,
-  id: string,
-  personal: boolean,
-): UrlTree {
+function queryHref(router: Router, ref: IProjectRef, id: string): UrlTree {
   const page = projectPageHref(ref, ['query', id]);
   const parsed = router.parseUrl(page);
   return new UrlTree(
     parsed.root,
     {
       id,
-      ...(personal ? { source: 'personal' } : {}),
       ...(ref.projectApi ? { projectApi: ref.projectApi } : {}),
       ...(ref.branch ? { branch: ref.branch } : {}),
     },
@@ -99,7 +93,7 @@ function previewQueries(
         createdAt: dated ? query.createdAt : undefined,
         createdTime: dated ? Date.parse(query.createdAt) : NaN,
         personal,
-        href: queryHref(router, ref, id, personal),
+        href: queryHref(router, ref, id),
         loadText: textOf(
           id,
           (query.request as { readonly text?: string } | undefined)?.text,

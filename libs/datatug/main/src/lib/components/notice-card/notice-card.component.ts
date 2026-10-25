@@ -67,6 +67,9 @@ export type NoticeTone = 'light' | 'warning' | 'danger';
     :host {
       display: block;
     }
+    ion-card {
+      margin-inline: var(--datatug-card-inset, 16px);
+    }
     /* The app's global divider rule (styles.scss) paints every divider light; the status tones keep Ionic's colours. */
     .tone-warning {
       --background: var(--ion-color-warning);

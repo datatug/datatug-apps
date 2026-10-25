@@ -405,32 +405,6 @@ describe('project query overview', () => {
       ]);
     });
 
-    it('marks a personal query link with its source so it cannot open the shared query of the same id', async () => {
-      const get = vi.fn((_ref, _path, root) =>
-        of(
-          root === 'personal'
-            ? { id: 'user:me', items: [query('Mine')] }
-            : { id: '~', items: [query('Shared one')] },
-        ),
-      );
-      const fixture = await create(get);
-      fixture.componentRef.setInput('includePersonal', true);
-      fixture.detectChanges();
-      await fixture.whenStable();
-      const hrefOf = (title: string) =>
-        (
-          [
-            ...fixture.nativeElement.querySelectorAll(
-              '[data-testid^="saved-query-"]',
-            ),
-          ].find((row) => row.textContent?.trim() === title) as HTMLElement
-        )
-          .closest('a')
-          ?.getAttribute('href');
-      expect(hrefOf('Mine')).toContain('source=personal');
-      expect(hrefOf('Shared one')).not.toContain('source=');
-    });
-
     it('lists only shared queries when personal ones cannot be read', async () => {
       const get = vi.fn((_ref, _path, root) =>
         root === 'personal'

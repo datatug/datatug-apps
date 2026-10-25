@@ -28,182 +28,191 @@
 </ion-header>
 <ion-content color="light">
   <sneat-datatug-page-content>
-  @if (reason()) {
-    <p class="page-note" role="status">{{ reason() }}</p>
-  }
-  @if (managementNote(); as note) {
-    <p class="page-note" role="status" data-testid="environment-management-note">
-      {{ note }}
-    </p>
-  }
-  @if (message()) {
-    <p class="page-note" role="status">{{ message() }}</p>
-  }
-  <sneat-datatug-list-card
-    cardTitle="Environments"
-    filterNoun="environments"
-    testId="environments-list-card"
-    [count]="environments()?.length"
-    [matchCount]="visibleEnvironments().length"
-    [filterable]="!editing() && !!environments()?.length"
-    [hideSort]="editing() || !environments()?.length"
-    [sortOptions]="sortOptions"
-    [syncUrl]="true"
-    [(filter)]="filter"
-    [(sort)]="sort"
-    [(direction)]="direction"
-  >
-    @if (loadError()) {
-      <ion-list>
-        <ion-item lines="none"
-          ><ion-label color="danger"
-            >Could not load environments. Refresh to try again.</ion-label
-          ></ion-item
-        >
-      </ion-list>
-    } @else if (environments()) {
-      @if (creating()) {
-        <ion-item>
-          <ion-input
-            #nameInput
-            label="Environment name"
-            labelPlacement="stacked"
-            [(ngModel)]="name"
-            [disabled]="busy() || unresolved"
-            (keyup.enter)="submit('create')"
-          />
-          <ion-buttons slot="end"
-            ><ion-button
-              (click)="submit('create')"
-              [disabled]="busy() || unresolved || !name.trim()"
-              >Add</ion-button
-            ><ion-button (click)="cancel()" [disabled]="busy()"
-              >Cancel</ion-button
-            ></ion-buttons
-          >
-        </ion-item>
-      }
-      <ion-list lines="full" listRows>
-        <ion-reorder-group
-          [disabled]="!editing() || busy() || unresolved"
-          (ionItemReorder)="reorder($any($event))"
-        >
-          @for (
-            environment of visibleEnvironments();
-            track environment.id;
-            let index = $index;
-            let last = $last
-          ) {
-            <ion-item
-              [button]="!editing()"
-              [detail]="!editing()"
-              [lines]="last ? 'none' : undefined"
-              (click)="goEnvironment(environment)"
-              data-testid="environment-list-item"
-            >
-              @if (editing()) {
-                <ion-reorder slot="start" />
-              }
-              <ion-icon
-                slot="start"
-                [icon]="presentation(environment).icon"
-                aria-hidden="true"
-              />
-              <ion-label class="ion-text-wrap"
-                ><h3
-                  [class.environment-warning]="
-                    presentation(environment).tone === 'warning'
-                  "
-                  [class.environment-danger]="
-                    presentation(environment).tone === 'danger'
-                  "
-                >
-                  <strong>{{ presentation(environment).label }}</strong>
-                </h3></ion-label
-              >
-              @if (presentation(environment).safetyLabel; as safety) {
-                <ion-chip
-                  slot="end"
-                  [class.severity-warning]="
-                    presentation(environment).tone === 'warning'
-                  "
-                  [class.severity-danger]="
-                    presentation(environment).tone === 'danger'
-                  "
-                  ><ion-icon
-                    [icon]="warningIcon"
-                    aria-hidden="true"
-                  /><ion-label>{{ safety }}</ion-label></ion-chip
-                >
-              }
-              @if (editing()) {
-                <ion-buttons slot="end">
-                  <ion-button
-                    [disabled]="index === 0 || busy() || unresolved"
-                    [attr.aria-label]="
-                      'Move ' + presentation(environment).label + ' up'
-                    "
-                    (click)="move(index, -1); $event.stopPropagation()"
-                    ><ion-icon slot="icon-only" [icon]="upIcon"
-                  /></ion-button>
-                  <ion-button
-                    [disabled]="
-                      index === draft().length - 1 || busy() || unresolved
-                    "
-                    [attr.aria-label]="
-                      'Move ' + presentation(environment).label + ' down'
-                    "
-                    (click)="move(index, 1); $event.stopPropagation()"
-                    ><ion-icon slot="icon-only" [icon]="downIcon"
-                  /></ion-button>
-                </ion-buttons>
-              }
-            </ion-item>
-          } @empty {
-            @if (!environments()?.length) {
-              <ion-item lines="none"
-                ><ion-label
-                  >No environments have been configured yet.</ion-label
-                ></ion-item
-              >
-            }
-          }
-        </ion-reorder-group>
-      </ion-list>
-    } @else {
-      <ion-list>
-        <ion-item lines="none" aria-label="Loading environments"
-          ><ion-skeleton-text animated style="width: 60%"
-        /></ion-item>
-      </ion-list>
+    @if (reason()) {
+      <p class="page-note" role="status">{{ reason() }}</p>
     }
-  </sneat-datatug-list-card>
-  @if (editing()) {
-    <div class="page-actions">
-      <ion-button (click)="submit('order')" [disabled]="busy() || unresolved">
-        @if (busy()) {
-          <ion-spinner slot="start" />
+    @if (managementNote(); as note) {
+      <p
+        class="page-note"
+        role="status"
+        data-testid="environment-management-note"
+      >
+        {{ note }}
+      </p>
+    }
+    @if (message()) {
+      <p class="page-note" role="status">{{ message() }}</p>
+    }
+    <sneat-datatug-list-card
+      cardTitle="Environments"
+      filterNoun="environments"
+      testId="environments-list-card"
+      [count]="environments()?.length"
+      [matchCount]="visibleEnvironments().length"
+      [filterable]="!editing() && !!environments()?.length"
+      [hideSort]="editing() || !environments()?.length"
+      [sortOptions]="sortOptions"
+      [syncUrl]="true"
+      [(filter)]="filter"
+      [(sort)]="sort"
+      [(direction)]="direction"
+    >
+      @if (loadError()) {
+        <ion-list>
+          <ion-item lines="none"
+            ><ion-label color="danger"
+              >Could not load environments. Refresh to try again.</ion-label
+            ></ion-item
+          >
+        </ion-list>
+      } @else if (environments()) {
+        @if (creating()) {
+          <ion-item>
+            <ion-input
+              #nameInput
+              label="Environment name"
+              labelPlacement="stacked"
+              [(ngModel)]="name"
+              [disabled]="busy() || unresolved"
+              (keyup.enter)="submit('create')"
+            />
+            <ion-buttons slot="end"
+              ><ion-button
+                (click)="submit('create')"
+                [disabled]="busy() || unresolved || !name.trim()"
+                >Add</ion-button
+              ><ion-button (click)="cancel()" [disabled]="busy()"
+                >Cancel</ion-button
+              ></ion-buttons
+            >
+          </ion-item>
         }
-        Save order</ion-button
-      ><ion-button fill="clear" (click)="cancel()" [disabled]="busy()"
-        >Cancel</ion-button
-      >
-    </div>
-  }
-  @if (rejected()) {
-    <div class="page-actions">
-      <ion-button (click)="reloadLatest()" [disabled]="busy()"
-        >Reload latest state</ion-button
-      >
-    </div>
-  } @else if (unresolved) {
-    <div class="page-actions">
-      <ion-button (click)="reconcile()" [disabled]="busy()"
-        >Reconcile</ion-button
-      ><ion-button fill="outline" (click)="retry()" [disabled]="busy()"
-        >Retry same operation</ion-button
-      >
-    </div>
-  }
+        @if (editing() && sort() !== 'order') {
+          <ion-note class="reorder-note" data-testid="reorder-note"
+            >Reordering uses project order, not the current sort.</ion-note
+          >
+        }
+        <ion-list lines="full" listRows>
+          <ion-reorder-group
+            [disabled]="!editing() || busy() || unresolved"
+            (ionItemReorder)="reorder($any($event))"
+          >
+            @for (
+              environment of visibleEnvironments();
+              track environment.id;
+              let index = $index;
+              let last = $last
+            ) {
+              <ion-item
+                [button]="!editing()"
+                [detail]="!editing()"
+                [lines]="last ? 'none' : undefined"
+                (click)="goEnvironment(environment)"
+                data-testid="environment-list-item"
+              >
+                @if (editing()) {
+                  <ion-reorder slot="start" />
+                }
+                <ion-icon
+                  slot="start"
+                  [icon]="presentation(environment).icon"
+                  aria-hidden="true"
+                />
+                <ion-label class="ion-text-wrap"
+                  ><h3
+                    [class.environment-warning]="
+                      presentation(environment).tone === 'warning'
+                    "
+                    [class.environment-danger]="
+                      presentation(environment).tone === 'danger'
+                    "
+                  >
+                    <strong>{{ presentation(environment).label }}</strong>
+                  </h3></ion-label
+                >
+                @if (presentation(environment).safetyLabel; as safety) {
+                  <ion-chip
+                    slot="end"
+                    [class.severity-warning]="
+                      presentation(environment).tone === 'warning'
+                    "
+                    [class.severity-danger]="
+                      presentation(environment).tone === 'danger'
+                    "
+                    ><ion-icon
+                      [icon]="warningIcon"
+                      aria-hidden="true"
+                    /><ion-label>{{ safety }}</ion-label></ion-chip
+                  >
+                }
+                @if (editing()) {
+                  <ion-buttons slot="end">
+                    <ion-button
+                      [disabled]="index === 0 || busy() || unresolved"
+                      [attr.aria-label]="
+                        'Move ' + presentation(environment).label + ' up'
+                      "
+                      (click)="move(index, -1); $event.stopPropagation()"
+                      ><ion-icon slot="icon-only" [icon]="upIcon"
+                    /></ion-button>
+                    <ion-button
+                      [disabled]="
+                        index === draft().length - 1 || busy() || unresolved
+                      "
+                      [attr.aria-label]="
+                        'Move ' + presentation(environment).label + ' down'
+                      "
+                      (click)="move(index, 1); $event.stopPropagation()"
+                      ><ion-icon slot="icon-only" [icon]="downIcon"
+                    /></ion-button>
+                  </ion-buttons>
+                }
+              </ion-item>
+            } @empty {
+              @if (!environments()?.length) {
+                <ion-item lines="none"
+                  ><ion-label
+                    >No environments have been configured yet.</ion-label
+                  ></ion-item
+                >
+              }
+            }
+          </ion-reorder-group>
+        </ion-list>
+      } @else {
+        <ion-list>
+          <ion-item lines="none" aria-label="Loading environments"
+            ><ion-skeleton-text animated style="width: 60%"
+          /></ion-item>
+        </ion-list>
+      }
+    </sneat-datatug-list-card>
+    @if (editing()) {
+      <div class="page-actions">
+        <ion-button (click)="submit('order')" [disabled]="busy() || unresolved">
+          @if (busy()) {
+            <ion-spinner slot="start" />
+          }
+          Save order</ion-button
+        ><ion-button fill="clear" (click)="cancel()" [disabled]="busy()"
+          >Cancel</ion-button
+        >
+      </div>
+    }
+    @if (rejected()) {
+      <div class="page-actions">
+        <ion-button (click)="reloadLatest()" [disabled]="busy()"
+          >Reload latest state</ion-button
+        >
+      </div>
+    } @else if (unresolved) {
+      <div class="page-actions">
+        <ion-button (click)="reconcile()" [disabled]="busy()"
+          >Reconcile</ion-button
+        ><ion-button fill="outline" (click)="retry()" [disabled]="busy()"
+          >Retry same operation</ion-button
+        >
+      </div>
+    }
   </sneat-datatug-page-content>
 </ion-content>
