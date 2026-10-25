@@ -1117,15 +1117,6 @@ ion-app:not(.compact-header-mode) .shell-adopted-menu {
     background: linear-gradient(110deg, #1e1e1e 15%, #25282d 100%);
   }
 
-  // The terminal preview keeps its light surround in dark mode so the mock window stands out.
-  .terminal-preview {
-    background: linear-gradient(145deg, #dfeafb, #eef4fc 75%);
-
-    figcaption {
-      color: #63758d;
-    }
-  }
-
   .agent-art {
     mix-blend-mode: screen;
     filter: grayscale(1) invert(1);
