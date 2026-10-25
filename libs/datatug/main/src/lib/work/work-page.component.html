@@ -579,29 +579,45 @@
                   >Related work &amp; references</ion-label
                 ></ion-item-divider
               >
-              @if (detail.capabilities.canCreate) {
+              @if (detail.capabilities.canCreate || detail.item.postmortemRef) {
                 <ion-item
                   ><ion-buttons class="wrapping-actions">
                     @if (
                       detail.item.type === 'incident' ||
                       detail.item.type === 'case'
                     ) {
-                      <ion-button
-                        [routerLink]="router.parseUrl(childHref('postmortem'))"
-                        >Create Postmortem</ion-button
-                      >
+                      @if (detail.item.postmortemRef; as ref) {
+                        <!-- Opening an attached report is a read, not a create. -->
+                        <ion-button
+                          [routerLink]="router.parseUrl(postmortemHref(ref.id))"
+                          >Open postmortem ·
+                          {{ postmortemStateLabel(ref.state) }}</ion-button
+                        >
+                      } @else if (detail.capabilities.canCreate) {
+                        <ion-button
+                          [routerLink]="
+                            router.parseUrl(childHref('postmortem'))
+                          "
+                          >Create Postmortem</ion-button
+                        >
+                      }
                     }
-                    @if (detail.item.type === 'incident') {
+                    @if (
+                      detail.capabilities.canCreate &&
+                      detail.item.type === 'incident'
+                    ) {
                       <ion-button
                         [routerLink]="router.parseUrl(childHref('case'))"
                         >Delegate investigation</ion-button
                       >
                     }
-                    <ion-button
-                      [routerLink]="router.parseUrl(childHref('task'))"
-                      >Create linked Task</ion-button
-                    ></ion-buttons
-                  ></ion-item
+                    @if (detail.capabilities.canCreate) {
+                      <ion-button
+                        [routerLink]="router.parseUrl(childHref('task'))"
+                        >Create linked Task</ion-button
+                      >
+                    }
+                  </ion-buttons></ion-item
                 >
               }
               <ion-list>
@@ -720,7 +736,9 @@
             <div class="filter-chips">
               @for (filter of activeFilters(); track filter[0]) {
                 <ion-chip
-                  ><ion-label>{{ filter[0] }}: {{ filter[1] }}</ion-label
+                  ><ion-label
+                    >{{ filter[0] }}:
+                    {{ filterLabel('' + filter[0], filter[1]) }}</ion-label
                   ><ion-button
                     fill="clear"
                     [attr.aria-label]="'Clear ' + filter[0] + ' filter'"
@@ -749,6 +767,12 @@
                     Owner: {{ name(item.ownerId) }} · Responsible:
                     {{ name(item.primaryAssigneeId) }}
                   </p>
+                  @if (
+                    item.type === 'postmortem' && parentBrief(item.parentId);
+                    as parent
+                  ) {
+                    <p>Of: {{ parent.title }}</p>
+                  }
                   <p>
                     @if (item.dueAt) {
                       <span [class.overdue]="overdue(item)"
@@ -764,7 +788,17 @@
                   <ion-badge
                     [color]="item.lifecycle === 'done' ? 'success' : 'medium'"
                     >{{ item.status | titlecase }}</ion-badge
-                  ><span>{{ item.priority | titlecase }}</span>
+                  >
+                  @if (item.type === 'incident' || item.type === 'case') {
+                    <ion-badge
+                      [color]="item.postmortemRef ? 'success' : 'warning'"
+                      >{{ postmortemLabel(item) }}</ion-badge
+                    >
+                  }
+                  @if (item.type === 'postmortem' && published(item)) {
+                    <ion-badge color="success">Published</ion-badge>
+                  }
+                  <span>{{ item.priority | titlecase }}</span>
                 </div></ion-item
               >
             } @empty {
@@ -814,6 +848,24 @@
         ></ion-toolbar
       ></ion-header
     ><ion-content>
+      @if (filters().type !== 'postmortem' && filters().type !== 'task') {
+        <ion-item
+          ><ion-select
+            label="Postmortem"
+            interface="popover"
+            [value]="filters().postmortem || ''"
+            (ionChange)="setFilter('postmortem', $event.detail.value)"
+            ><ion-select-option value="">Any postmortem</ion-select-option
+            ><ion-select-option value="none">No postmortem</ion-select-option
+            ><ion-select-option value="any">Has postmortem</ion-select-option>
+            @for (state of postmortemStates; track state.value) {
+              <ion-select-option [value]="state.value">{{
+                state.label
+              }}</ion-select-option>
+            }
+          </ion-select></ion-item
+        >
+      }
       <ion-item
         ><ion-select
           label="Priority"

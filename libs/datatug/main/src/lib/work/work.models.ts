@@ -10,6 +10,19 @@ export interface WorkScope {
   readonly spaceID: string;
   readonly projectID: string;
 }
+export type WorkPostmortemState =
+  'draft' | 'in_review' | 'approved' | 'closed' | 'published';
+export interface WorkPostmortemRef {
+  readonly id: string;
+  readonly parentId?: string;
+  readonly state: WorkPostmortemState;
+  readonly updatedAt: string;
+}
+export interface WorkParentBrief {
+  readonly id: string;
+  readonly type: WorkType;
+  readonly title: string;
+}
 export interface WorkItem extends WorkScope {
   readonly id: string;
   readonly type: WorkType;
@@ -27,6 +40,8 @@ export interface WorkItem extends WorkScope {
   readonly contextSessionId: string;
   readonly parentId?: string;
   readonly inheritance?: string;
+  /** Presence and review state of the one postmortem attached to this parent. */
+  readonly postmortemRef?: WorkPostmortemRef;
   readonly createdBy: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -40,6 +55,7 @@ export interface WorkItem extends WorkScope {
     revision: number;
     approvedRevision?: number;
     approvedDigest?: string;
+    publicationIds?: readonly string[];
   };
   readonly incident?: {
     severity: string;
@@ -154,6 +170,8 @@ export interface WorkPage {
   capabilities: WorkCapabilities;
   hasMore: boolean;
   nextCursor?: string;
+  /** Parents referenced by the returned items, resolved by the server. */
+  parentBriefs?: Record<string, WorkParentBrief>;
 }
 export interface WorkAction extends WorkScope {
   operationId: string;
@@ -198,6 +216,8 @@ export interface WorkAction extends WorkScope {
 export type WorkFilters = Partial<
   Record<
     | 'type'
+    | 'parent'
+    | 'postmortem'
     | 'assignee'
     | 'owner'
     | 'status'
