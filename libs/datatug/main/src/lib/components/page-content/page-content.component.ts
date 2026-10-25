@@ -1,0 +1,17 @@
+import { ChangeDetectionStrategy, Component } from '@angular/core';
+
+/**
+ * The standard content wrapper of a page body inside `ion-content`: a small top inset and a bottom margin so the last card never sits on the screen edge. Children are laid out in normal flow.
+ */
+@Component({
+  selector: 'sneat-datatug-page-content',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<ng-content />`,
+  styles: `
+    :host {
+      display: block;
+      padding-block: 8px 32px;
+    }
+  `,
+})
+export class PageContentComponent {}
