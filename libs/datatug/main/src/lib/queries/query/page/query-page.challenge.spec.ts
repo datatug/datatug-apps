@@ -21,7 +21,10 @@ import {
 import { DetectiveClientService } from '../../../detective/detective-client.service';
 import { GitHubProjectActivityService } from '../../../services/project/github-project-activity.service';
 import { RandomIdService } from '@sneat/random';
-import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
+import {
+  mockErrorLogger,
+  provideMockErrorLogger,
+} from '../../../testing/error-logger.spec-helper';
 import {
   agentContextStub,
   createDispatchFixtures,
@@ -153,6 +156,7 @@ describe('QueryPageComponent guided challenge adapter', () => {
       readonly reader?: { read: ReturnType<typeof vi.fn> };
       readonly twoSqlParts?: boolean;
       readonly keepStorage?: boolean;
+      readonly logger?: ReturnType<typeof mockErrorLogger>;
     } = {},
   ): Promise<QueryPageComponent> {
     if (!options.keepStorage) sessionStorage.clear();
@@ -172,7 +176,7 @@ describe('QueryPageComponent guided challenge adapter', () => {
           provide: GitHubProjectActivityService,
           useValue: githubProjectActivityStub(),
         },
-        provideMockErrorLogger(),
+        provideMockErrorLogger(options.logger),
         {
           provide: RandomIdService,
           useValue: { newRandomId: vi.fn(() => 'test-id') },
@@ -327,6 +331,50 @@ describe('QueryPageComponent guided challenge adapter', () => {
 
     coordinator.selectSqlPart('delete-duplicates');
     expect(component.queryBodyText()).toBe(reference);
+  });
+
+  it('edits and resets an environment-less challenge attempt without an editor-state error or an invented environment', async () => {
+    const logger = mockErrorLogger();
+    const component = await create({ logger });
+    const editor = TestBed.inject(QueryEditorStateService);
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+
+    component.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: 'SELECT 1 AS value' } }),
+    );
+    expect(component.queryBodyText()).toBe('SELECT 1 AS value');
+    expect(coordinator.sqlDrafts()['delete-duplicates']).toBe(
+      'SELECT 1 AS value',
+    );
+
+    // A guided attempt is not a project query: the real editor service can
+    // hand this handler an empty environment list (the challenge project has no
+    // logical environments). Indexing `[0]` threw inside the handler, and the
+    // error logger's visible toast then stole focus mid-typing.
+    const attempt = editor.getQueryState(component.queryId ?? '');
+    expect(attempt).toBeDefined();
+    logger.logError.mockClear();
+    editor.updateQueryState({ ...(attempt as IQueryState), environments: [] });
+    expect(
+      logger.logError,
+      'an environment-less challenge state is not an error',
+    ).not.toHaveBeenCalled();
+    expect(component.queryState.environments).toEqual([]);
+    expect(
+      component.activeEnv,
+      'no project environment may be invented for the challenge attempt',
+    ).toBeUndefined();
+
+    // Reset is the same cold transaction the diagnostic browser case repeats:
+    // it clears the rendered editor through another environment-less state.
+    expect(await coordinator.reset(true)).toBe(true);
+    expect(component.queryBodyText()).toBe('');
+    expect(logger.logError).not.toHaveBeenCalled();
+    expect(component.queryState.environments).toEqual([]);
+    expect(component.activeEnv).toBeUndefined();
   });
 
   it('restores per-part SQL drafts and the active part on a cold reload', async () => {

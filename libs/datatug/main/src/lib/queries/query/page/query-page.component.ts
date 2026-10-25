@@ -7549,8 +7549,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const hasBoundSqlConnection =
         effectiveDefinition?.request.queryType === QueryType.SQL &&
         !!effectiveDefinition.connectionId;
+      // An empty environment list is no environment to activate: indexing
+      // `[0]` threw inside the guided challenge editor's state handler, and the
+      // error logger's toast then stole focus from CodeMirror mid-typing. A
+      // fixed public source still keeps caller/navigation context below, so the
+      // guard belongs only on the default-environment branch.
       if (
-        this.queryState.environments &&
         !this.queryState.activeEnv &&
         !this.queryState.isLoading &&
         !hasBoundSqlConnection
@@ -7561,7 +7565,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           const environment =
             this.route.snapshot.queryParamMap.get('env') ?? this.envId;
           if (environment) this.setActiveEnv(environment);
-        } else {
+        } else if (this.queryState.environments?.length) {
           this.setActiveEnv(this.queryState.environments[0].id);
         }
       }

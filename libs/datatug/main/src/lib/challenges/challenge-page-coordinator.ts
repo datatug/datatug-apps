@@ -499,6 +499,17 @@ export class ChallengePageCoordinator {
   #ticker?: ReturnType<typeof setInterval>;
   #loadController?: AbortController;
   #generation = 0;
+  /**
+   * Monotonic private-context epoch. Every genuine invalidation (project, pin,
+   * identity, same-uid credential authority, leave or destroy) advances it, so
+   * an already-running open can never be mistaken for the current context.
+   */
+  #contextEpoch = 0;
+  /** The one asset open in flight for the current admitted context. */
+  #inflightOpen?: {
+    readonly key: string;
+    readonly promise: Promise<void>;
+  };
   #state?: ChallengeAttemptState;
   #lease?: ChallengeAttemptLease;
   #attempt?: ChallengeAttemptRecord;
@@ -664,12 +675,40 @@ export class ChallengePageCoordinator {
     if (pin === undefined) return;
     const ref = snapshotProjectRef(this.#projectRef);
     if (this.#bundle !== undefined && this.phase() === 'ready') return;
+    // Re-entry, a retry button and the page's own subscriptions may all ask for
+    // the SAME admitted context while its first read is still in flight. Join
+    // that exact operation: a second caller still awaits the real open, but no
+    // duplicate pinned request is issued and the first is not aborted. A
+    // genuine context/authority change advances the epoch and opens afresh.
+    const key = this.#openKey(ref, pin);
+    const inflight = this.#inflightOpen;
+    if (inflight !== undefined && inflight.key === key)
+      return inflight.promise;
     const generation = ++this.#generation;
     this.#abortLoad();
     const controller = new AbortController();
     this.#loadController = controller;
     this.phase.set('loading');
     this.error.set(undefined);
+    const opening = this.#openBundle({ ref, pin, controller, generation });
+    this.#inflightOpen = { key, promise: opening };
+    try {
+      await opening;
+    } finally {
+      // A superseded open must never clear the newer context's operation; a
+      // settled error/retry clears its own so the next attempt starts fresh.
+      if (this.#inflightOpen?.promise === opening)
+        this.#inflightOpen = undefined;
+    }
+  }
+
+  async #openBundle(options: {
+    readonly ref: IProjectRef;
+    readonly pin: ChallengeRoutePin;
+    readonly controller: AbortController;
+    readonly generation: number;
+  }): Promise<void> {
+    const { ref, pin, controller, generation } = options;
     try {
       const source = challengeGithubSource(ref, pin.commit);
       const assets = githubChallengeAssetReader({
@@ -700,7 +739,7 @@ export class ChallengePageCoordinator {
       this.phase.set('ready');
       this.error.set(undefined);
       if (this.#attempt !== undefined)
-        this.#host.setEditorSql(this.#editorSql);
+        this.#host?.setEditorSql(this.#editorSql);
     } catch (error) {
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#bundle = undefined;
@@ -708,6 +747,22 @@ export class ChallengePageCoordinator {
       this.phase.set('error');
       this.error.set(recoverableMessage(error));
     }
+  }
+
+  /** The exact admitted context one in-flight open belongs to. */
+  #openKey(ref: IProjectRef, pin: ChallengeRoutePin): string {
+    return JSON.stringify([
+      this.#contextEpoch,
+      this.identity(),
+      ref.storeId,
+      ref.projectId,
+      ref.spaceID ?? '',
+      ref.projectApi ?? '',
+      ref.branch ?? '',
+      pin.challengeId,
+      pin.revision,
+      pin.commit,
+    ]);
   }
 
   /** Disposes a page's worker, editor identity and private loads on ionic leave. */
@@ -732,8 +787,16 @@ export class ChallengePageCoordinator {
   /** Re-establishes after an Ionic-cached page becomes visible again. */
   public reenter(): void {
     if (!this.active()) return;
+    // The page's ionViewWillEnter also runs on the very first entry, not only
+    // after an Ionic-cached leave. An initial open that already settled an
+    // error must keep showing that exact error: reopening here would repeat the
+    // same admitted pinned read and briefly replace the message with loading.
+    // Only an explicit Retry (or a genuine context change) may reopen it. A
+    // real leave/reenter still clears the suspension and opens afresh.
+    const wasSuspended = this.#suspended;
     this.#suspended = false;
     this.#installEditorIfMissing();
+    if (!wasSuspended && this.phase() === 'error') return;
     void this.ensureOpen();
   }
 
@@ -1642,6 +1705,9 @@ export class ChallengePageCoordinator {
 
   #invalidatePrivateWork(): void {
     ++this.#generation;
+    // A genuine context/authority invalidation makes any in-flight open belong
+    // to a different admitted context, so a later ensureOpen must not join it.
+    ++this.#contextEpoch;
     this.#abortLoad();
     this.#service?.cancel();
     this.#service = undefined;

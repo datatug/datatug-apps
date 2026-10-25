@@ -1347,10 +1347,52 @@ export const outcome = (page: Page, partId: string): Locator =>
 
 export const cases = (page: Page): Locator => page.getByTestId('challenge-case');
 
+/**
+ * Every store-owned attempt record in this tab, keyed by its own session key.
+ * A tab can retain more than one key (an earlier challenge/pin), so a Reset must
+ * be correlated with the key that actually advanced, never with "the first key".
+ */
+export async function attemptIdsByKey(
+  page: Page,
+): Promise<Record<string, string>> {
+  return page.evaluate(() => {
+    const ids: Record<string, string> = {};
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const key = sessionStorage.key(index) ?? '';
+      if (!key.startsWith('datatug.challenge.attempt.v1/')) continue;
+      const raw = sessionStorage.getItem(key) ?? '';
+      try {
+        const parsed = JSON.parse(raw || '{}') as {
+          readonly activeAttemptId?: unknown;
+        };
+        ids[key] =
+          typeof parsed.activeAttemptId === 'string'
+            ? parsed.activeAttemptId
+            : '';
+      } catch {
+        ids[key] = '';
+      }
+    }
+    return ids;
+  });
+}
+
 export async function confirmReset(
   page: Page,
   accept: boolean,
 ): Promise<void> {
+  // The success notice is identical on every Reset, so its presence proves
+  // nothing about THIS transaction: a prior Reset may have left it on screen.
+  // Capture every store-owned attempt id before the click and wait for exactly
+  // the current challenge key to advance.
+  const before = accept ? await attemptIdsByKey(page) : {};
+  // The timing policy is stable before the click and decides what a new attempt
+  // shows: timing=off starts immediately with the editor mounted; optional and
+  // required await the learner's Start/Continue choice and leave it unmounted.
+  const untimedOff = !!(await page
+    .getByTestId('challenge-timing')
+    .getByText('Untimed attempt · no solve time is recorded.', { exact: true })
+    .count());
   const dialogPromise = page.waitForEvent('dialog');
   const clickPromise = page.getByTestId('challenge-reset').click();
   const prompt = await dialogPromise;
@@ -1360,10 +1402,47 @@ export async function confirmReset(
   else await prompt.dismiss();
   await clickPromise;
   // The handler settles either way: the notice only appears on a confirmed reset.
-  if (accept)
+  if (accept) {
+    await expect
+      .poll(
+        async () => {
+          const after = await attemptIdsByKey(page);
+          return Object.keys(after).filter(
+            (key) =>
+              after[key] !== '' && after[key] !== (before[key] ?? ''),
+          );
+        },
+        {
+          message:
+            'a confirmed Reset must advance the active attempt of exactly the current store key',
+        },
+      )
+      .toHaveLength(1);
     await expect(page.getByTestId('challenge-notice')).toContainText(
       'Reset restored the pinned fixture',
     );
+    if (untimedOff) {
+      // timing=off advances into a started untimed attempt: the editor stays
+      // mounted, so it must be visibly empty before the next typed input. The
+      // coordinator clears it after the store write; CodeMirror may reconcile a
+      // frame later, so wait for the rendered empty document.
+      await expect(editorOf(page)).toBeVisible();
+      await expect
+        .poll(async () => normalizeSql(await readEditorText(page)), {
+          message:
+            'a confirmed Reset must finish clearing the rendered editor before the next input',
+        })
+        .toBe('');
+    } else {
+      // timing=optional/required resets `started` to false, so the template
+      // unmounts the editor and shows the mask with the Start control. The
+      // caller chooses the mode next; this helper must not choose one for it
+      // or sleep/retry waiting for an editor the policy intentionally removed.
+      await expect(page.getByTestId('challenge-masked')).toBeVisible();
+      await expect(page.getByTestId('challenge-start-timed')).toBeVisible();
+      await expect(editorOf(page)).toHaveCount(0);
+    }
+  }
 }
 
 export async function startTimed(page: Page): Promise<void> {

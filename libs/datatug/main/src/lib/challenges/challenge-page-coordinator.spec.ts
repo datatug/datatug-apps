@@ -278,6 +278,230 @@ describe('challenge route parsing', () => {
 });
 
 describe('ChallengePageCoordinator', () => {
+  it('coalesces a second same-context open onto the one in-flight load', async () => {
+    const gates: Array<() => void> = [];
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    // configure's setProject already started the one admitted context's load.
+    // A page re-entry, or an explicit caller retrying the SAME context, must
+    // join that operation instead of aborting and restarting its asset read.
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    let settled = false;
+    const shared = coordinator.ensureOpen().finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      manifestReads,
+      'the same context must not start a second manifest read',
+    ).toBe(1);
+    expect(settled, 'the caller awaits the actual shared open').toBe(false);
+    while (gates.length > 0) gates.shift()?.();
+    await shared;
+    expect(coordinator.phase()).toBe('ready');
+  });
+
+  it('opens afresh after a genuine identity invalidation, fencing the old read', async () => {
+    const gates: Array<() => void> = [];
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return inner(request);
+    });
+    const { coordinator, host } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    // A real authority change is NOT the same admitted context: it must abort
+    // and open again rather than join the old authority's read.
+    coordinator.setIdentity('user:alpha');
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    expect(manifestReads).toBe(2);
+    expect(coordinator.identity()).toBe('user:alpha');
+    // Release the old read first: it is fenced and must not restore anything.
+    gates.shift()?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(coordinator.phase()).toBe('loading');
+    // A repeated ensureOpen after the old read settled still belongs to the
+    // replacement's admitted context: it must join that operation, not start a
+    // third read. This fails if the old finalizer wrongly clears the new slot.
+    let joinedSettled = false;
+    const joined = coordinator.ensureOpen().finally(() => {
+      joinedSettled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      manifestReads,
+      'the repeated open must join the gated replacement, not read again',
+    ).toBe(2);
+    expect(
+      joinedSettled,
+      'the repeated caller stays pending until the replacement releases',
+    ).toBe(false);
+    while (gates.length > 0) gates.shift()?.();
+    await joined;
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.identity()).toBe('user:alpha');
+    expect(host.sql).toBe('');
+  });
+
+  it('retries a recoverable open error instead of reusing the settled attempt', async () => {
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    let failed = false;
+    reader.read.mockImplementation(async (request) => {
+      if (!failed && request.path.endsWith('/1.json')) {
+        failed = true;
+        throw new Error('network unavailable');
+      }
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    expect(coordinator.error()).toContain('network unavailable');
+    // The failed operation is settled, not stuck: an explicit retry starts a
+    // real new read and can reach ready.
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.manifest()).toBeDefined();
+  });
+
+  it('keeps the first entry error without re-reading when the page enters', async () => {
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      throw new Error('pinned manifest unavailable');
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    expect(manifestReads, 'one failed initial read only').toBe(1);
+    const displayed = coordinator.error();
+    expect(displayed).toContain('pinned manifest unavailable');
+    // ionViewWillEnter also runs on the very first entry. The initial open has
+    // already settled its error, so this entry must not repeat the same admitted
+    // pinned read or replace the exact error the person is reading. Only an
+    // explicit Retry (or a genuine context change) may reopen it.
+    coordinator.reenter();
+    expect(
+      manifestReads,
+      'initial entry after a settled failure must not read again',
+    ).toBe(1);
+    expect(coordinator.phase()).toBe('error');
+    expect(coordinator.error()).toBe(displayed);
+  });
+
+  it('reopens on an explicit retry after the initial entry error', async () => {
+    let manifestReads = 0;
+    let refuse = true;
+    const gates: Array<() => void> = [];
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      if (refuse) throw new Error('temporary pinned read failure');
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    coordinator.reenter();
+    expect(
+      manifestReads,
+      'the failed initial entry is not retried implicitly',
+    ).toBe(1);
+    refuse = false;
+    // The explicit Retry remains recoverable: it starts a real read, and its
+    // caller awaits that operation rather than a settled placeholder.
+    let settled = false;
+    const retry = coordinator.ensureOpen().finally(() => {
+      settled = true;
+    });
+    expect(coordinator.phase()).toBe('loading');
+    expect(manifestReads, 'Retry reads the pinned manifest afresh').toBe(2);
+    expect(settled, 'the retry caller awaits the real open').toBe(false);
+    gates.shift()?.();
+    await retry;
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.manifest()).toBeDefined();
+    expect(manifestReads).toBe(2);
+  });
+
+  it('opens a fresh admitted load after a genuine leave and re-enter', async () => {
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (request.path.endsWith('/1.json')) manifestReads += 1;
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(manifestReads).toBe(1);
+    coordinator.leave();
+    expect(coordinator.phase()).toBe('idle');
+    // This is a real leave/return, not the page's first entry: the cached page
+    // opens its own fresh admitted load.
+    coordinator.reenter();
+    expect(coordinator.phase()).toBe('loading');
+    expect(
+      manifestReads,
+      'a genuine return opens a fresh pinned read',
+    ).toBe(2);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(manifestReads).toBe(2);
+  });
+
   it('opens a cold pinned route with a verified manifest and fresh fixtures', async () => {
     const { coordinator, host, reader } = await opened('off');
     expect(coordinator.manifest()?.challengeId).toBe(
@@ -637,13 +861,15 @@ describe('ChallengePageCoordinator', () => {
     expect(host.sql).toBe('');
   });
 
-  it('fences A->B->A identity loads so only the newest generation can restore state', async () => {
+  it('fences a true A->B->A identity load so only the newest generation can restore state', async () => {
     const gates: Array<() => void> = [];
+    let manifestReads = 0;
     const reader = binaryReader('off');
     const inner = reader.read.getMockImplementation();
     if (inner === undefined) throw new Error('reader mock is missing');
     reader.read.mockImplementation(async (request) => {
       if (request.path.endsWith('/1.json')) {
+        manifestReads += 1;
         await new Promise<void>((resolve) => gates.push(resolve));
       }
       return inner(request);
@@ -655,19 +881,29 @@ describe('ChallengePageCoordinator', () => {
       { reader },
     );
     const first = coordinator.ensureOpen();
+    // A genuine A->B->A: the third context has the same identity as the first
+    // but a newer epoch, so it must not be mistaken for the first inflight open.
     coordinator.setIdentity('user:b');
-    coordinator.setIdentity('user:a');
-    await vi.waitFor(() => expect(gates.length).toBeGreaterThanOrEqual(4));
-    // Release the oldest and the middle loads first: none may win.
+    coordinator.setIdentity('anonymous');
+    // The explicit ensureOpen joins the already in-flight anonymous load, so
+    // the two identity changes are the only loads that add a read: 3 total.
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    expect(manifestReads).toBe(3);
+    // Release the oldest and the middle loads first: neither may win, even
+    // though the middle identity (user:b) differs from both A contexts.
     gates[0]?.();
     gates[1]?.();
-    gates[2]?.();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(coordinator.identity()).toBe('user:a');
-    gates[3]?.();
+    expect(coordinator.identity()).toBe('anonymous');
+    expect(
+      coordinator.phase(),
+      'only the newest A-context load may leave loading',
+    ).toBe('loading');
+    gates[2]?.();
     await first;
     await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
-    expect(coordinator.identity()).toBe('user:a');
+    expect(coordinator.identity()).toBe('anonymous');
+    expect(manifestReads).toBe(3);
     expect(host.result).toBeUndefined();
   });
 
