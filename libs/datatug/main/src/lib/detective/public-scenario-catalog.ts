@@ -42,12 +42,18 @@ export class InvalidPublicScenarioError extends Error {
 }
 
 export function isCanonicalPublicDemo(ref: IProjectRef | undefined): boolean {
+  if (
+    ref?.storeId !== DEMO_PROJECT_REF.storeId ||
+    ref.projectId !== DEMO_PROJECT_REF.projectId ||
+    ref.spaceID !== undefined
+  ) {
+    return false;
+  }
+  const projectApi = ref.projectApi;
+  const branch = ref.branch;
   return (
-    ref?.storeId === DEMO_PROJECT_REF.storeId &&
-    ref.projectId === DEMO_PROJECT_REF.projectId &&
-    ref.spaceID === undefined &&
-    ref.projectApi === undefined &&
-    ref.branch === undefined
+    (projectApi === undefined || projectApi === 'cloud') &&
+    (branch === undefined || ['HEAD', 'main', 'master'].includes(branch))
   );
 }
 

@@ -37,8 +37,15 @@ const scenario = {
 };
 
 describe('public Scenario catalog', () => {
-  it('admits only the exact canonical GitHub demo reference', () => {
+  it('admits the canonical GitHub demo reference and the default public branch form', () => {
     expect(isCanonicalPublicDemo(DEMO_PROJECT_REF)).toBe(true);
+    expect(
+      isCanonicalPublicDemo({
+        ...DEMO_PROJECT_REF,
+        projectApi: 'cloud',
+        branch: 'main',
+      } as IProjectRef),
+    ).toBe(true);
     expect(
       isCanonicalPublicDemo({ ...DEMO_PROJECT_REF, storeId: 'firestore' }),
     ).toBe(false);
