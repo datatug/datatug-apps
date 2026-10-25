@@ -440,6 +440,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
         hasText: 'Queries',
       })
       .click();
+    // The Queries page opens on the flat list; the folder tree is under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
     for (const folder of [
       'albums',
       'artists',
@@ -725,6 +729,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
       .locator('sneat-datatug-project-menu-top ion-item', {
         hasText: 'Queries',
       })
+      .click();
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
       .click();
     await activePage(page).getByText('albums', { exact: true }).click();
     await activePage(page)

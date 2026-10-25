@@ -112,6 +112,7 @@ const PARAM_DIRECTION = 'dir';
                   @for (option of sortOptions(); track option.id) {
                     <ion-segment-button
                       [value]="option.id"
+                      [attr.value]="option.id"
                       layout="icon-start"
                       [attr.aria-label]="'Sort by ' + option.label"
                       [title]="'Sort by ' + option.label"

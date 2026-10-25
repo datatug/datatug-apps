@@ -179,6 +179,7 @@
         <ion-segment-button
           layout="icon-start"
           [value]="tab.id"
+          [attr.value]="tab.id"
           [attr.aria-label]="tab.label"
           [attr.aria-description]="
             tab.id === 'queries' && queryCount() !== undefined

@@ -29,9 +29,15 @@
       />
     } @else {
       @if (favoriteBoards().length) {
-        <ion-card aria-label="Favorite boards" data-testid="favorite-boards">
+        <ion-card
+          role="region"
+          aria-labelledby="favorite-boards-title"
+          data-testid="favorite-boards"
+        >
           <ion-item-divider color="light">
-            <ion-label><h2>Favorites</h2></ion-label>
+            <ion-label
+              ><h2 id="favorite-boards-title">Favorite boards</h2></ion-label
+            >
             <ion-note slot="end">Saved in this browser</ion-note>
           </ion-item-divider>
           <ion-list>
@@ -69,10 +75,9 @@
           @if (boards(); as items) {
             @for (board of filteredBoards(); track board.id) {
               <ion-item
-                button
                 detail
                 [lines]="$last ? 'none' : undefined"
-                (click)="goBoard(board)"
+                [routerLink]="boardLink(board.id)"
                 ><ion-icon
                   name="easel-outline"
                   slot="start"

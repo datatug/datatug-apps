@@ -104,7 +104,7 @@ test('overview query sorting uses persisted creation dates and native Ionic tabs
   expect(await rows.count()).toBeLessThanOrEqual(100);
   await preview.getByRole('button', { name: 'Newest first. Reverse sort order' }).click();
   await expect(rows.first()).toHaveText('Tracks by title');
-  await preview.locator('ion-segment-button[value="alphabetical"]').click();
+  await preview.locator('ion-segment-button[value="name"]').click();
   await expect(rows.first()).toHaveText('Actor Filmographies');
   await preview.getByRole('button', { name: 'A–Z. Reverse sort order' }).click();
   // Last title of the demo-browser pin (its dated currency-rate query, datatug-demo-project#77).
