@@ -94,7 +94,3 @@ if (process.argv.includes('--online')) {
 }
 
 process.exitCode = failures === 0 ? 0 : 1;
-
-// Teaching derivatives are checked against their committed source and pinned WASM
-// builder in this offline catalogue audit; there is no sibling checkout dependency.
-await import('./build-chinook-teaching-fixture.mjs');

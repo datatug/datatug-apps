@@ -11,12 +11,12 @@
     {
       "id": "demo-browser",
       "repo": "datatug/datatug-demo-project",
-      "sha": "8d176e9c0d1366b606c390b6a89c0a5ce6f75aab",
+      "sha": "02f843dcff058e21ec727b042f8006b15a0e2ef5",
       "refs": [
         "HEAD",
         "main"
       ],
-      "why": "SQL lesson teaching/full connections and immutable derivative contract; other demo revisions retain their own pins."
+      "why": "SQL lesson full Chinook connection; default-branch URLs are served from this offline catalog pin."
     },
     {
       "id": "demo-independent",
