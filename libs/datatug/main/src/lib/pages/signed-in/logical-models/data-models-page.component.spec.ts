@@ -165,6 +165,18 @@ describe('DataModelsPageComponent', () => {
     expect(Array.from(harness.routeNativeElement?.querySelectorAll('ion-item') ?? []).some((link) => link.textContent?.includes('model/chinook.modelspec.json'))).toBe(true);
     expect(Array.from(harness.routeNativeElement?.querySelectorAll('ion-item') ?? []).filter((link) => (link as unknown as HTMLAnchorElement).href === sharedArtifactUrl).map(link => link.textContent?.trim())).toEqual(['LICENSE', 'data-source/LICENSE.txt']);
   });
+  it('retries a failed list load', async () => {
+    const list = vi.fn()
+      .mockReturnValueOnce(throwError(() => new Error('Offline')))
+      .mockReturnValue(of([summary]));
+    const harness = await setup({configured: true, list, detail: vi.fn()});
+    await harness.navigateByUrl('/data-models', DataModelsPageComponent);
+    expect(pageText(harness.routeNativeElement)).toContain('Offline');
+    harness.routeDebugElement?.componentInstance.retry();
+    await harness.fixture.whenStable();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(pageText(harness.routeNativeElement)).toContain('Chinook');
+  });
   it('filters and sorts the model list by name', async () => {
     const other: DataModelSummary = {...summary, id: 'alpha', title: 'Alpha', moduleId: 'github.com/demo/alpha'};
     const harness = await setup({configured: true, list: () => of([summary, other]), detail: vi.fn()});

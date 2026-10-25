@@ -243,6 +243,29 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         fixture.nativeElement.querySelector('[data-testid="entity-file-link"]'),
       ).not.toBeNull();
     });
+    it.each(['catalog first', 'entity files first'])(
+      'keeps loading until both sources arrive, never showing empty first (%s)',
+      async (order) => {
+        const catalog$ = new Subject<ProjectMeaningsCatalog>();
+        const files$ = new Subject<ReturnType<typeof file>[]>();
+        service.catalog.mockReturnValue(catalog$);
+        entityService.getAllEntities.mockReturnValue(files$);
+        const fixture = await render();
+        const text = () => fixture.nativeElement.innerHTML as string;
+        const arrive = async (first: boolean) => {
+          if (first) catalog$.next({ ...catalog, entities: [] });
+          else files$.next([file('Invoice', 'Invoice', ['Total'])]);
+          await fixture.whenStable();
+        };
+        expect(text()).toContain('Loading meanings');
+        await arrive(order === 'catalog first');
+        expect(text()).toContain('Loading meanings');
+        expect(text()).not.toContain('No meanings are declared');
+        await arrive(order !== 'catalog first');
+        expect(text()).not.toContain('Loading meanings');
+        expect(names(fixture)).toEqual(['Invoice']);
+      },
+    );
     it('shows entity files even when the project has no meanings, and filters by field name', async () => {
       service.catalog.mockReturnValue(of({ ...catalog, entities: [] }));
       entityService.getAllEntities.mockReturnValue(

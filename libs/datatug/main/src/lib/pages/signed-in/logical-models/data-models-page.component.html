@@ -59,20 +59,13 @@
             ></sneat-datatug-list-card
           >
         }
-        @case ('not-configured') {
-          <sneat-datatug-notice-card
-            cardTitle="Data model catalog not configured"
-            icon="information-circle-outline"
-          >
-            Data model catalog not configured.
-          </sneat-datatug-notice-card>
-        }
         @case ('error') {
           <sneat-datatug-error-state
             what="the data models"
             title="Could not load DataModels"
             [hint]="view.message"
-            [retryable]="false"
+            [retryable]="true"
+            (retry)="retry()"
           />
         }
         @case ('list') {
@@ -91,7 +84,7 @@
             [(direction)]="direction"
           >
             <ion-list listRows aria-label="Registered DataModels">
-              @for (model of filteredModels(); track model.id) {
+              @for (model of filteredModels(); track model.id + model.commit) {
                 <ion-item
                   detail
                   [lines]="$last ? 'none' : undefined"

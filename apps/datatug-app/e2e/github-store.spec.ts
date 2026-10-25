@@ -459,24 +459,42 @@ test.describe('GitHub-store project — every side-menu page loads without error
     }
 
     // The whole walk of the side menu, read at ONE commit: 2 calls to the API (the commit, the listing), every
-    // file once, no mirror (design 4.5). The Meanings page also discovers meaning graphs in the repositories the
-    // project points at (each its own pinned commit), so this budget counts the project's own repository only.
-    const own = github.filter(
+    // file once, no mirror (design 4.5). The Meanings page also discovers the meaning graphs the project points at;
+    // those repositories are listed here with a cap each, so any other repository, or a fan-out, still fails.
+    const repoOf = (u: string): string => {
+      const url = new URL(u);
+      const parts = url.pathname.split('/').filter(Boolean);
+      return url.hostname === 'api.github.com'
+        ? `${parts[1]}/${parts[2]}`
+        : `${parts[0]}/${parts[1]}`;
+    };
+    const perRepo = new Map<string, { api: number; raw: number }>();
+    for (const u of github) {
+      const entry = perRepo.get(repoOf(u)) ?? { api: 0, raw: 0 };
+      if (new URL(u).hostname === 'api.github.com') entry.api++;
+      else entry.raw++;
+      perRepo.set(repoOf(u), entry);
+    }
+    console.log(`full walk: ${JSON.stringify([...perRepo])}`);
+    const caps: Record<string, { api: number; raw: number }> = {
+      'datatug/datatug-demo-project': { api: 2, raw: 130 },
+      'demo-db/northwind': { api: 1, raw: 5 },
+      'demo-db/chinook': { api: 1, raw: 5 },
+      'meaninggraph/core': { api: 1, raw: 12 },
+      'meaninggraph/registry': { api: 1, raw: 5 },
+      'datatug/datatug-meta-iso': { api: 1, raw: 5 },
+    };
+    for (const [repo, used] of perRepo) {
+      const cap = caps[repo];
+      expect(cap, `unexpected GitHub repository ${repo}`).toBeDefined();
+      expect(used.api, `${repo} API calls`).toBeLessThanOrEqual(cap.api);
+      expect(used.raw, `${repo} raw reads`).toBeLessThanOrEqual(cap.raw);
+    }
+    expect(perRepo.get('datatug/datatug-demo-project')?.api).toBe(2);
+    const raw = github.filter(
       (u) =>
-        u.includes('/repos/datatug/datatug-demo-project/') ||
-        u.startsWith(
-          'https://raw.githubusercontent.com/datatug/datatug-demo-project/',
-        ),
+        u.startsWith('https://raw.githubusercontent.com/datatug/datatug-demo-project/'),
     );
-    const raw = own.filter((u) =>
-      u.startsWith('https://raw.githubusercontent.com/'),
-    );
-    console.log(
-      `full walk: api.github.com=${own.filter((u) => u.startsWith('https://api.github.com/')).length} raw=${raw.length}`,
-    );
-    expect(
-      own.filter((u) => u.startsWith('https://api.github.com/')),
-    ).toHaveLength(2);
     expect(
       github.filter((u) => u.startsWith('https://cdn.jsdelivr.net/')),
     ).toEqual([]);

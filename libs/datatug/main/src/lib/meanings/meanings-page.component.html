@@ -15,7 +15,7 @@
 </ion-header>
 <ion-content color="light">
   <sneat-datatug-page-content>
-    @if (listLoading() && !catalog()) {
+    @if (listLoading()) {
       <ion-card data-testid="meanings-loading">
         <ion-item-divider color="light"
           ><ion-label
@@ -71,16 +71,19 @@
         icon="warning-outline"
         testId="meanings-discovery-notice"
       >
-        <ul class="reasons" role="status">
-          @for (reason of discoveryReasons(); track reason) {
-            <li>{{ reason }}</li>
-          }
-        </ul>
+        <div role="status">
+          <ul class="reasons">
+            @for (reason of discoveryReasons(); track reason) {
+              <li>{{ reason }}</li>
+            }
+          </ul>
+        </div>
       </sneat-datatug-notice-card>
     }
     @if (
       mode() === 'list' &&
       !creating() &&
+      !listLoading() &&
       (catalog() || (error() && rows().length))
     ) {
       <sneat-datatug-list-card
@@ -121,9 +124,6 @@
                   <p class="clamp">{{ row.description }}</p>
                 }
               </ion-label>
-              <ion-badge slot="end" color="light">{{
-                sourceBadge(row)
-              }}</ion-badge>
             </ion-item>
           } @empty {
             <ion-item lines="none"

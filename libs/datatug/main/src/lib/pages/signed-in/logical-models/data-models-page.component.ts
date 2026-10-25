@@ -33,13 +33,12 @@ import {
   SORT_BY_NAME,
   type ListSortDirection,
 } from '../../../components/list-card/list-sort';
-import {defer, of} from 'rxjs';
+import {BehaviorSubject, combineLatest, defer, of} from 'rxjs';
 import {catchError, distinctUntilChanged, map, startWith, switchMap} from 'rxjs/operators';
 import {NativeDataModelsService, type DataModelDetail, type DataModelSummary} from '../../../logical-models/native-data-models.service';
 
 type PageState =
   | {kind: 'loading'}
-  | {kind: 'not-configured'}
   | {kind: 'list-loading'}
   | {kind: 'list'; models: readonly DataModelSummary[]}
   | {kind: 'detail-loading'; modelId: string; commit: string}
@@ -107,18 +106,28 @@ export class DataModelsPageComponent {
     relativeTo: this.projectRoute,
   });
 
+  private readonly reload$ = new BehaviorSubject(0);
+
+  retry(): void {
+    this.reload$.next(this.reload$.value + 1);
+  }
+
   readonly state = toSignal<PageState, PageState>(
-    this.route.paramMap.pipe(
-      map((params) => ({
-        modelId: params.get('modelId') ?? undefined,
-        commit: params.get('commit') ?? undefined,
-      })),
-      distinctUntilChanged(
-        (left, right) =>
-          left.modelId === right.modelId && left.commit === right.commit,
+    combineLatest([
+      this.route.paramMap.pipe(
+        map((params) => ({
+          modelId: params.get('modelId') ?? undefined,
+          commit: params.get('commit') ?? undefined,
+        })),
+        distinctUntilChanged(
+          (left, right) =>
+            left.modelId === right.modelId && left.commit === right.commit,
+        ),
       ),
-      switchMap(({modelId, commit}) => {
-        if (!this.dataModels.configured) return of<PageState>({kind: 'not-configured'});
+      this.reload$,
+    ]).pipe(
+      switchMap(([{modelId, commit}]) => {
+        if (!this.dataModels.configured) return of<PageState>({kind: 'loading'});
         if (modelId && commit) {
           return defer(() => this.dataModels.detail(modelId, commit)).pipe(
             map((model): PageState => ({kind: 'detail', model})),

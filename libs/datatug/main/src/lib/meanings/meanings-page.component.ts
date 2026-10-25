@@ -10,6 +10,7 @@ import {
   inject,
   Injector,
   signal,
+  untracked,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { addIcons } from 'ionicons';
@@ -28,7 +29,6 @@ import {
 import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 import {
   IonBackButton,
-  IonBadge,
   IonButton,
   IonButtons,
   IonCard,
@@ -112,20 +112,37 @@ const uniqueNames = (names: readonly string[]): string[] => {
 const normalizeKey = (value: string | undefined): string =>
   (value ?? '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
-/** The project entity file that defines the same concept as a meaning entity (same id or name), if any. */
-const findEntityFile = (
-  meaning: MeaningEntity,
+const meaningKey = (meaning: MeaningIdentity): string =>
+  `${meaning.documentId}\u0000${meaning.conceptId}`;
+
+/**
+ * Which project entity file defines each meaning entity (same id or name). One file belongs to at most one meaning,
+ * so a name shared by several meaning graphs links only one of them; the project's own definition wins.
+ */
+const matchEntityFiles = (
+  meanings: readonly MeaningEntity[],
   files: readonly IRecord<IEntity>[],
-  taken: ReadonlySet<string> = new Set(),
-): IRecord<IEntity> | undefined => {
-  const keys = [normalizeKey(meaning.conceptId), normalizeKey(meaning.name)];
-  return files.find(
-    (candidate) =>
-      !taken.has(candidate.id) &&
-      [normalizeKey(candidate.id), normalizeKey(candidate.dbo?.title)].some(
-        (key) => key && keys.includes(key),
-      ),
+): ReadonlyMap<string, IRecord<IEntity>> => {
+  const result = new Map<string, IRecord<IEntity>>();
+  const taken = new Set<string>();
+  const ordered = [...meanings].sort(
+    (a, b) => Number(b.origin === 'project') - Number(a.origin === 'project'),
   );
+  for (const meaning of ordered) {
+    const keys = [normalizeKey(meaning.conceptId), normalizeKey(meaning.name)];
+    const file = files.find(
+      (candidate) =>
+        !taken.has(candidate.id) &&
+        [normalizeKey(candidate.id), normalizeKey(candidate.dbo?.title)].some(
+          (key) => key && keys.includes(key),
+        ),
+    );
+    if (file) {
+      taken.add(file.id);
+      result.set(meaningKey(meaning), file);
+    }
+  }
+  return result;
 };
 
 @Component({
@@ -182,7 +199,6 @@ const findEntityFile = (
     ReactiveFormsModule,
     RouterLink,
     IonBackButton,
-    IonBadge,
     IonButton,
     IonButtons,
     IonCard,
@@ -271,13 +287,17 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly sortOptions = [SORT_BY_NAME] as const;
   readonly sort = signal<string>(SORT_BY_NAME.id);
   readonly direction = signal<ListSortDirection>('asc');
+  readonly entityFileMatches = computed(() =>
+    matchEntityFiles(this.catalog()?.entities ?? [], this.entityFiles() ?? []),
+  );
   /** Meaning entities and project entity files in one list, one row per concept (matched by id or name). */
   readonly rows = computed<readonly MeaningRow[]>(() => {
     const files = this.entityFiles() ?? [];
+    const matches = this.entityFileMatches();
     const matched = new Set<string>();
     const result: MeaningRow[] = [];
     for (const meaning of this.catalog()?.entities ?? []) {
-      const file = findEntityFile(meaning, files, matched);
+      const file = matches.get(meaningKey(meaning));
       if (file) matched.add(file.id);
       result.push({
         key: `m:${meaning.documentId}:${meaning.conceptId}`,
@@ -312,7 +332,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly selectedEntityFileHref = computed(() => {
     const meaning = this.entity();
     if (!meaning || this.mode() !== 'entity') return undefined;
-    const file = findEntityFile(meaning, this.entityFiles() ?? []);
+    const file = this.entityFileMatches().get(meaningKey(meaning));
     return file ? projectPageHref(this.ref(), ['entity', file.id]) : undefined;
   });
   readonly filteredRows = computed(() => {
@@ -338,8 +358,13 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     if (this.entityFilesFailed()) reasons.push(ENTITY_FILES_FAILED);
     return reasons;
   });
+  /** The list waits for BOTH sources (catalog and entity files) so it never shows "empty" and then fills in. */
   readonly listLoading = computed(
-    () => this.loading() || (!!this.ref() && this.entityFiles() === undefined),
+    () =>
+      this.loading() ||
+      (this.mode() === 'list' &&
+        !!this.ref() &&
+        this.entityFiles() === undefined),
   );
   readonly canMutateEntityFiles = computed(() => {
     const ref = this.ref();
@@ -454,24 +479,28 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     onCleanup(() => subscription.unsubscribe());
   });
 
+  /** Entity files are read once per project (and on Reload), not on every list/detail switch. */
   private readonly loadEntityFiles = effect((onCleanup) => {
     const ref = this.ref();
     this.retryVersion();
-    this.entityFiles.set(undefined);
-    this.entityFilesFailed.set(false);
-    // Entity files are only listed (and only exist) for project connections that the old Entities page supported.
+    untracked(() => {
+      this.entityFiles.set(undefined);
+      this.entityFilesFailed.set(false);
+    });
     if (!ref) return;
-    if ((this.mode() !== 'list' && this.mode() !== 'entity') || ref.spaceID) {
-      this.entityFiles.set([]);
+    if (ref.spaceID) {
+      untracked(() => this.entityFiles.set([]));
       return;
     }
-    const subscription = this.entityService.getAllEntities(ref).subscribe({
-      next: (entities) => this.entityFiles.set(entities),
-      error: () => {
-        this.entityFiles.set([]);
-        this.entityFilesFailed.set(true);
-      },
-    });
+    const subscription = untracked(() =>
+      this.entityService.getAllEntities(ref).subscribe({
+        next: (entities) => this.entityFiles.set(entities),
+        error: () => {
+          this.entityFiles.set([]);
+          this.entityFilesFailed.set(true);
+        },
+      }),
+    );
     onCleanup(() => subscription.unsubscribe());
   });
 
@@ -538,13 +567,6 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     const shown = row.properties.slice(0, ROW_PROPERTY_LIMIT).join(', ');
     const more = row.properties.length - ROW_PROPERTY_LIMIT;
     return more > 0 ? `${shown}, +${more}` : shown;
-  }
-  sourceBadge(row: MeaningRow): string {
-    return row.source === 'meaning'
-      ? 'Meaning'
-      : row.source === 'entity-file'
-        ? 'Entity file'
-        : 'Meaning + file';
   }
   backHref(): string {
     return this.mode() === 'list'
