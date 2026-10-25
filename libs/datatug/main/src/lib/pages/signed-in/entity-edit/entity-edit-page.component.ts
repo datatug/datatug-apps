@@ -106,7 +106,7 @@ export class EntityEditPageComponent implements OnDestroy {
         next: (currentProject) => {
           try {
             this.project.set(currentProject);
-            this.backUrl.set(projectPageHref(currentProject?.ref, 'entities'));
+            this.backUrl.set(projectPageHref(currentProject?.ref, 'meanings'));
           } catch (e) {
             this.errorLogger.logError(e, 'Failed to process current project');
           }

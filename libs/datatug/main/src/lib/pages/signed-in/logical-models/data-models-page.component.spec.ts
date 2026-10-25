@@ -31,6 +31,10 @@ const detail: DataModelDetail = {
   sourceFiles: [{name: 'model/chinook.modelspec.json', url: 'https://github.com/demo-db/chinook/blob/a/model/chinook.modelspec.json'}],
 };
 
+/** Visible text of the routed page; happy-dom's `textContent` skips the slotted content of hydrated Ionic hosts. */
+const pageText = (element: HTMLElement | null | undefined): string =>
+  (element?.innerHTML ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
 const routes: Routes = [
   {path: 'data-models', component: DataModelsPageComponent},
   {path: 'data-models/:modelId/versions/:commit', component: DataModelsPageComponent},
@@ -68,11 +72,11 @@ describe('DataModelsPageComponent', () => {
     ]}).overrideComponent(DataModelsPageComponent, {set: {schemas: [CUSTOM_ELEMENTS_SCHEMA]}}).compileComponents();
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl('/data-models', DataModelsPageComponent);
-    await vi.waitFor(() => expect(harness.routeNativeElement?.textContent).toContain('Chinook model'));
+    await vi.waitFor(() => expect(pageText(harness.routeNativeElement)).toContain('Chinook model'));
     await harness.navigateByUrl(`/data-models/chinook/versions/${COMMIT_A}`, DataModelsPageComponent);
-    await vi.waitFor(() => expect(harness.routeNativeElement?.textContent).toContain('record Artist'));
-    expect(harness.routeNativeElement?.textContent).toContain(COMMIT_A);
-    expect(harness.routeNativeElement?.textContent).toContain('ArtistId');
+    await vi.waitFor(() => expect(pageText(harness.routeNativeElement)).toContain('record Artist'));
+    expect(pageText(harness.routeNativeElement)).toContain(COMMIT_A);
+    expect(pageText(harness.routeNativeElement)).toContain('ArtistId');
     expect(source.http.mock.calls.some(([url]) => String(url).includes('/revisions/$records/'))).toBe(true);
     expect(source.http.mock.calls.every(([url]) => String(url).startsWith('https://raw.githubusercontent.com/meaninggraph/registry/'))).toBe(true);
   });
@@ -82,9 +86,10 @@ describe('DataModelsPageComponent', () => {
     await harness.navigateByUrl('/data-models', DataModelsPageComponent);
     const page = harness.routeNativeElement;
     if (!page) throw new Error('DataModelsPageComponent did not render');
-    expect(page.textContent).toContain('Data model catalog not configured');
-    expect(page.querySelector('a[href^="https://meaninggraph.io/registry/models/"]')).toBeTruthy();
-    expect(page.querySelectorAll('.data-model-list li')).toHaveLength(0);
+    expect(pageText(page)).toContain('Data model catalog not configured');
+    expect(page.querySelector('[href^="https://meaninggraph.io/registry/models/"]')).toBeTruthy();
+    expect(page.querySelectorAll('ion-item[detail]')).toHaveLength(0);
+    expect(page.querySelector('sneat-datatug-notice-card')).toBeTruthy();
     expect(service.list).not.toHaveBeenCalled();
     expect(service.detail).not.toHaveBeenCalled();
   });
@@ -94,25 +99,32 @@ describe('DataModelsPageComponent', () => {
     const service = {configured: true, list: vi.fn(() => models$.asObservable()), detail: vi.fn()};
     const harness = await setup(service);
     await harness.navigateByUrl('/data-models', DataModelsPageComponent);
-    expect(harness.routeNativeElement?.textContent).toContain('Loading DataModels');
+    expect(pageText(harness.routeNativeElement)).toContain('Loading DataModels');
 
     models$.next([summary]);
     await harness.fixture.whenStable();
 
-    expect(harness.routeNativeElement?.textContent).toContain('Chinook');
-    expect(harness.routeNativeElement?.textContent).toContain(COMMIT_A);
-    expect(harness.routeNativeElement?.querySelector('a')?.getAttribute('href')).toBe(`/data-models/chinook/versions/${COMMIT_A}`);
+    expect(pageText(harness.routeNativeElement)).toContain('Chinook');
+    expect(pageText(harness.routeNativeElement)).toContain(COMMIT_A.slice(0, 7));
+    const row = harness.routeNativeElement?.querySelector('ion-item[detail]');
+    expect(row?.textContent).toContain('github.com/demo-db/chinook/chinook · version 1.0.0');
+    expect(row?.textContent).toContain(COMMIT_A.slice(0, 7));
+    // The long address and the full commit stay on the detail page.
+    expect(row?.textContent).not.toContain('modelspec://');
+    expect(row?.textContent).not.toContain(COMMIT_A);
+    expect(row?.getAttribute('href')).toBe(`/data-models/chinook/versions/${COMMIT_A}`);
   });
 
   it('shows a real empty state and an observable error state', async () => {
     // A synchronous observable keeps this test independent of change-detection timing.
     const harness = await setup({configured: true, list: () => of([]), detail: vi.fn()});
     await harness.navigateByUrl('/data-models', DataModelsPageComponent);
-    expect(harness.routeNativeElement?.textContent).toContain('No DataModels are registered');
+    expect(pageText(harness.routeNativeElement)).toContain('No DataModels are registered');
+    expect(harness.routeNativeElement?.querySelector('sneat-datatug-list-card')).toBeTruthy();
 
     const errorHarness = await setup({configured: true, list: () => throwError(() => new Error('Catalog checksum mismatch')), detail: vi.fn()});
     await errorHarness.navigateByUrl('/data-models', DataModelsPageComponent);
-    expect(errorHarness.routeNativeElement?.textContent).toContain('Catalog checksum mismatch');
+    expect(pageText(errorHarness.routeNativeElement)).toContain('Catalog checksum mismatch');
     expect(errorHarness.routeNativeElement?.querySelector('[role="alert"]')).toBeTruthy();
   });
 
@@ -129,7 +141,7 @@ describe('DataModelsPageComponent', () => {
     };
     const harness = await setup(service);
     await harness.navigateByUrl(`/data-models/first/versions/${COMMIT_A}`, DataModelsPageComponent);
-    expect(harness.routeNativeElement?.textContent).toContain(`commit ${COMMIT_A}`);
+    expect(pageText(harness.routeNativeElement)).toContain(`commit ${COMMIT_A}`);
     await harness.navigateByUrl(`/data-models/chinook/versions/${COMMIT_B}`, DataModelsPageComponent);
     expect(firstUnsubscribed).toBe(true);
     expect(service.detail).toHaveBeenLastCalledWith('chinook', COMMIT_B);
@@ -142,7 +154,7 @@ describe('DataModelsPageComponent', () => {
     ]});
     await harness.fixture.whenStable();
 
-    const text = harness.routeNativeElement?.textContent ?? '';
+    const text = pageText(harness.routeNativeElement);
     expect(text).toContain(COMMIT_B);
     expect(text).toContain('Invoice');
     expect(text).toContain('InvoiceId');
@@ -150,8 +162,19 @@ describe('DataModelsPageComponent', () => {
     expect(text).toContain('InvoiceStatus');
     expect(text).toContain('999999999999999999.99');
     expect(text).toContain('Common.Money');
-    expect(Array.from(harness.routeNativeElement?.querySelectorAll('a') ?? []).some((link) => link.textContent?.includes('model/chinook.modelspec.json'))).toBe(true);
-    expect(Array.from(harness.routeNativeElement?.querySelectorAll('a') ?? []).filter((link) => link.href === sharedArtifactUrl).map(link => link.textContent?.trim())).toEqual(['LICENSE', 'data-source/LICENSE.txt']);
+    expect(Array.from(harness.routeNativeElement?.querySelectorAll('ion-item') ?? []).some((link) => link.textContent?.includes('model/chinook.modelspec.json'))).toBe(true);
+    expect(Array.from(harness.routeNativeElement?.querySelectorAll('ion-item') ?? []).filter((link) => (link as unknown as HTMLAnchorElement).href === sharedArtifactUrl).map(link => link.textContent?.trim())).toEqual(['LICENSE', 'data-source/LICENSE.txt']);
+  });
+  it('filters and sorts the model list by name', async () => {
+    const other: DataModelSummary = {...summary, id: 'alpha', title: 'Alpha', moduleId: 'github.com/demo/alpha'};
+    const harness = await setup({configured: true, list: () => of([summary, other]), detail: vi.fn()});
+    await harness.navigateByUrl('/data-models', DataModelsPageComponent);
+    const titles = () => Array.from(harness.routeNativeElement?.querySelectorAll('ion-item[detail] h3') ?? []).map((h) => h.textContent?.trim());
+    expect(titles()).toEqual(['Alpha', 'Chinook']);
+    const card = harness.routeDebugElement?.query((d) => d.name === 'sneat-datatug-list-card');
+    card?.componentInstance.filter.set('chin');
+    harness.detectChanges();
+    expect(titles()).toEqual(['Chinook']);
   });
   it('renders punctuation and Unicode names, source types and exact origins verbatim', async () => {
     const recordName = 'Record/100%Δ',
@@ -181,8 +204,8 @@ describe('DataModelsPageComponent', () => {
       DataModelsPageComponent,
     );
     const page = harness.routeNativeElement;
-    expect(page?.querySelector('.data-model-declaration h3')?.textContent).toBe(recordName);
-    const field = Array.from(page?.querySelectorAll('.data-model-fields li') ?? [])
+    expect(page?.querySelector('.data-model-declaration h3')?.textContent?.trim()).toBe(recordName);
+    const field = Array.from(page?.querySelectorAll('.data-model-field') ?? [])
       .find((item) => item.querySelector('strong')?.textContent === fieldName);
     expect(field?.querySelector('code')?.textContent).toBe(fieldType);
     expect(field?.querySelector('small')?.textContent).toBe(`Declared in ${fieldOrigin}`);

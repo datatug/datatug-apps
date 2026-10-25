@@ -347,13 +347,13 @@
   } @else {
     @if (projectAssetsUnsupported()) {
       <sneat-datatug-list-card
-        cardTitle="Entities"
+        cardTitle="Meanings"
         [titleHref]="sectionHref().entities"
         [filterable]="false"
         ><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
-              >Entities are unavailable for this project connection or
+              >Meanings are unavailable for this project connection or
               branch.</ion-label
             ></ion-item
           ></ion-list
@@ -361,7 +361,7 @@
       >
     } @else {
       <sneat-datatug-list-card
-        cardTitle="Entities"
+        cardTitle="Meanings"
         filterNoun="entities"
         testId="overview-entities-panel"
         [titleHref]="sectionHref().entities"

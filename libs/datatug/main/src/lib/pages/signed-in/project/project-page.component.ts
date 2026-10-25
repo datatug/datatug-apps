@@ -255,7 +255,7 @@ export class ProjectPageComponent
   protected readonly overviewTabs = [
     { id: 'boards', label: 'Boards' },
     { id: 'queries', label: 'Queries' },
-    { id: 'entities', label: 'Entities' },
+    { id: 'entities', label: 'Meanings' },
     { id: 'databases', label: 'Databases' },
   ] as const;
   protected readonly environments = signal<IEnvironmentFull[] | undefined>(
@@ -325,7 +325,7 @@ export class ProjectPageComponent
     const ref = this.project()?.ref;
     return {
       boards: ref ? projectPageHref(ref, 'boards') : undefined,
-      entities: ref ? projectPageHref(ref, 'entities') : undefined,
+      entities: ref ? projectPageHref(ref, 'meanings') : undefined,
       servers: ref ? projectPageHref(ref, 'servers') : undefined,
     };
   });

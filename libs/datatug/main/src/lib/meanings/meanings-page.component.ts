@@ -12,6 +12,13 @@ import {
   signal,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { addIcons } from 'ionicons';
+import {
+  addOutline,
+  bookOutline,
+  lockClosedOutline,
+  warningOutline,
+} from 'ionicons/icons';
 import {
   FormControl,
   FormGroup,
@@ -21,14 +28,17 @@ import {
 import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 import {
   IonBackButton,
+  IonBadge,
   IonButton,
   IonButtons,
   IonCard,
   IonCardContent,
   IonContent,
   IonHeader,
+  IonIcon,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
@@ -40,6 +50,21 @@ import {
   ViewWillEnter,
   ViewWillLeave,
 } from '@ionic/angular';
+import { ErrorStateComponent } from '../components/error-state/error-state.component';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  applyListDirection,
+  compareNames,
+  SORT_BY_NAME,
+  type ListSortDirection,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
+import { IRecord } from '@sneat/data';
+import { IEntity } from '../models/definition/metapedia/entity';
+import { isAgentStoreId } from '../nav/nav-models';
+import { EntityService } from '../services/unsorted/entity.service';
 import { projectRefToString } from '../core/project-context';
 import { firstValueFrom } from 'rxjs';
 import { projectPageHref } from '../nav/project-page-href';
@@ -55,9 +80,57 @@ import type {
   ProjectMeaningsCatalog,
 } from './project-meanings-contract';
 
+/** How many property names a list row names before it says "+N". */
+const ROW_PROPERTY_LIMIT = 6;
+
+/** One row of the Meanings list: a meaning definition, a project entity file, or both (matched by id or name). */
+export interface MeaningRow {
+  readonly key: string;
+  readonly title: string;
+  readonly id: string;
+  /** Property (field or column) names, in declaration order, without duplicates. */
+  readonly properties: readonly string[];
+  readonly description?: string;
+  readonly source: 'meaning' | 'entity-file' | 'both';
+  readonly meaning?: MeaningEntity;
+  readonly entityFileId?: string;
+}
+
+const ENTITY_FILES_FAILED =
+  'The project entity files could not be loaded, so only meaning definitions are listed.';
+
+const uniqueNames = (names: readonly string[]): string[] => {
+  const seen = new Set<string>();
+  return names.filter((name) => {
+    const key = normalizeKey(name);
+    if (!name || !key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+const normalizeKey = (value: string | undefined): string =>
+  (value ?? '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** The project entity file that defines the same concept as a meaning entity (same id or name), if any. */
+const findEntityFile = (
+  meaning: MeaningEntity,
+  files: readonly IRecord<IEntity>[],
+  taken: ReadonlySet<string> = new Set(),
+): IRecord<IEntity> | undefined => {
+  const keys = [normalizeKey(meaning.conceptId), normalizeKey(meaning.name)];
+  return files.find(
+    (candidate) =>
+      !taken.has(candidate.id) &&
+      [normalizeKey(candidate.id), normalizeKey(candidate.dbo?.title)].some(
+        (key) => key && keys.includes(key),
+      ),
+  );
+};
+
 @Component({
   selector: 'sneat-datatug-meanings-page',
-  providers: [NewProjectService],
+  providers: [NewProjectService, EntityService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './meanings-page.component.html',
   styles: [
@@ -65,9 +138,6 @@ import type {
       ion-card {
         max-width: 70rem;
         margin-inline: auto;
-      }
-      ion-card:first-child {
-        margin-top: 1rem;
       }
       form {
         padding: 1rem;
@@ -88,22 +158,41 @@ import type {
       }
       ion-label p {
         white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .clamp {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .reasons {
+        margin: 0;
+        padding-inline-start: 1.25rem;
       }
     `,
   ],
   imports: [
     BusinessClockChipComponent,
+    ErrorStateComponent,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
     ReactiveFormsModule,
     RouterLink,
     IonBackButton,
+    IonBadge,
     IonButton,
     IonButtons,
     IonCard,
     IonCardContent,
     IonContent,
     IonHeader,
+    IonIcon,
     IonInput,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonMenuButton,
@@ -121,6 +210,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private readonly router = inject(Router);
   private readonly navContext = inject(DatatugNavContextService);
   private readonly service = inject(ProjectMeaningsService);
+  private readonly entityService = inject(EntityService);
   private readonly project = toSignal(this.navContext.currentProject, {
     initialValue: undefined,
   });
@@ -139,11 +229,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly mode = computed(
     () =>
       (this.routeData()['meaningMode'] as
-        | 'list'
-        | 'entity'
-        | 'field'
-        | 'new-entity'
-        | 'new-field') || 'list',
+        'list' | 'entity' | 'field' | 'new-entity' | 'new-field') || 'list',
   );
   readonly catalog = signal<ProjectMeaningsCatalog | undefined>(undefined);
   readonly loading = signal(false);
@@ -179,17 +265,95 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
           (this.params().get('fieldDocument') ?? this.entity()?.documentId),
     ),
   );
-  readonly filteredEntities = computed(() => {
-    const search = this.filter().trim().toLocaleLowerCase();
-    return (this.catalog()?.entities ?? []).filter(
-      (entity) =>
-        !search ||
-        [
-          entity.name,
-          entity.conceptId,
-          ...entity.fields.map((field) => field.name),
-        ].some((value) => value.toLocaleLowerCase().includes(search)),
+  /** Project entity files, read beside the meaning catalog so the list shows every entity of the project. */
+  readonly entityFiles = signal<IRecord<IEntity>[] | undefined>(undefined);
+  readonly entityFilesFailed = signal(false);
+  readonly sortOptions = [SORT_BY_NAME] as const;
+  readonly sort = signal<string>(SORT_BY_NAME.id);
+  readonly direction = signal<ListSortDirection>('asc');
+  /** Meaning entities and project entity files in one list, one row per concept (matched by id or name). */
+  readonly rows = computed<readonly MeaningRow[]>(() => {
+    const files = this.entityFiles() ?? [];
+    const matched = new Set<string>();
+    const result: MeaningRow[] = [];
+    for (const meaning of this.catalog()?.entities ?? []) {
+      const file = findEntityFile(meaning, files, matched);
+      if (file) matched.add(file.id);
+      result.push({
+        key: `m:${meaning.documentId}:${meaning.conceptId}`,
+        title: meaning.name,
+        id: meaning.conceptId,
+        properties: uniqueNames([
+          ...meaning.fields.map((field) => field.name),
+          ...(file?.dbo?.fields ?? []).map((field) => field.title || field.id),
+        ]),
+        description: meaning.description,
+        source: file ? 'both' : 'meaning',
+        meaning,
+        entityFileId: file?.id,
+      });
+    }
+    for (const file of files) {
+      if (matched.has(file.id)) continue;
+      result.push({
+        key: `f:${file.id}`,
+        title: file.dbo?.title || file.id,
+        id: file.id,
+        properties: uniqueNames(
+          (file.dbo?.fields ?? []).map((field) => field.title || field.id),
+        ),
+        source: 'entity-file',
+        entityFileId: file.id,
+      });
+    }
+    return result;
+  });
+  /** The entity file behind the meaning entity being viewed, so its detail page can link to the entity definition. */
+  readonly selectedEntityFileHref = computed(() => {
+    const meaning = this.entity();
+    if (!meaning || this.mode() !== 'entity') return undefined;
+    const file = findEntityFile(meaning, this.entityFiles() ?? []);
+    return file ? projectPageHref(this.ref(), ['entity', file.id]) : undefined;
+  });
+  readonly filteredRows = computed(() => {
+    const filter = this.filter();
+    const direction = this.direction();
+    return this.rows()
+      .filter((row) =>
+        matchesListFilter(filter, row.title, row.id, ...row.properties),
+      )
+      .sort((a, b) =>
+        applyListDirection(compareNames(a.title, b.title), direction),
+      );
+  });
+  /** Why meaning discovery is incomplete: one line per reason, shown in a single warning. */
+  readonly discoveryReasons = computed<readonly string[]>(() => {
+    const catalog = this.catalog();
+    if (!catalog) return this.entityFilesFailed() ? [ENTITY_FILES_FAILED] : [];
+    const reasons = [...(catalog.notices ?? [])];
+    if (catalog.discoveryComplete === false && !reasons.length)
+      reasons.push(
+        'Some definitions or resource associations could not be verified.',
+      );
+    if (this.entityFilesFailed()) reasons.push(ENTITY_FILES_FAILED);
+    return reasons;
+  });
+  readonly listLoading = computed(
+    () => this.loading() || (!!this.ref() && this.entityFiles() === undefined),
+  );
+  readonly canMutateEntityFiles = computed(() => {
+    const ref = this.ref();
+    return (
+      !!ref && !ref.projectApi && !ref.branch && isAgentStoreId(ref.storeId)
     );
+  });
+  /** The "New entity" action: a meaning definition where the catalog is editable, else a project entity file. */
+  readonly newEntityHref = computed(() => {
+    if (this.mode() !== 'list') return undefined;
+    if (this.catalog()?.writable) return this.href('new-entity');
+    return this.canMutateEntityFiles()
+      ? projectPageHref(this.ref(), 'new-entity')
+      : undefined;
   });
   readonly creating = computed(
     () => this.mode() === 'new-entity' || this.mode() === 'new-field',
@@ -254,6 +418,10 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     else this.form.enable({ emitEvent: false });
   });
 
+  constructor() {
+    addIcons({ addOutline, bookOutline, lockClosedOutline, warningOutline });
+  }
+
   private readonly load = effect((onCleanup) => {
     const ref = this.ref();
     this.retryVersion();
@@ -281,6 +449,27 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
             : 'Meanings could not be loaded. Check the project connection and try again.',
         );
         this.loading.set(false);
+      },
+    });
+    onCleanup(() => subscription.unsubscribe());
+  });
+
+  private readonly loadEntityFiles = effect((onCleanup) => {
+    const ref = this.ref();
+    this.retryVersion();
+    this.entityFiles.set(undefined);
+    this.entityFilesFailed.set(false);
+    // Entity files are only listed (and only exist) for project connections that the old Entities page supported.
+    if (!ref) return;
+    if ((this.mode() !== 'list' && this.mode() !== 'entity') || ref.spaceID) {
+      this.entityFiles.set([]);
+      return;
+    }
+    const subscription = this.entityService.getAllEntities(ref).subscribe({
+      next: (entities) => this.entityFiles.set(entities),
+      error: () => {
+        this.entityFiles.set([]);
+        this.entityFilesFailed.set(true);
       },
     });
     onCleanup(() => subscription.unsubscribe());
@@ -337,6 +526,25 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         target.searchParams.set('fieldDocument', field.documentId);
     }
     return target.pathname + target.search;
+  }
+  /** The list row's detail page: the meaning when there is one, else the project entity file. */
+  rowHref(row: MeaningRow): string {
+    return row.meaning
+      ? this.href('entity', row.meaning)
+      : projectPageHref(this.ref(), ['entity', row.entityFileId ?? row.id]);
+  }
+  /** "a, b, c, +4": the first properties of a row, then how many more there are. */
+  propertiesLabel(row: MeaningRow): string {
+    const shown = row.properties.slice(0, ROW_PROPERTY_LIMIT).join(', ');
+    const more = row.properties.length - ROW_PROPERTY_LIMIT;
+    return more > 0 ? `${shown}, +${more}` : shown;
+  }
+  sourceBadge(row: MeaningRow): string {
+    return row.source === 'meaning'
+      ? 'Meaning'
+      : row.source === 'entity-file'
+        ? 'Entity file'
+        : 'Meaning + file';
   }
   backHref(): string {
     return this.mode() === 'list'
