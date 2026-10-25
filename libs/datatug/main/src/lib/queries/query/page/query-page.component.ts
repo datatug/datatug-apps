@@ -1,3 +1,4 @@
+import { admitPublicSqlHandoff, parsePublicSqlHandoff, publicSqlHandoffRouteAllowed, type PublicSqlHandoff } from '../../public-sql-handoff';
 import {WorkArtifactLinksComponent} from '../../../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../../../evidence/evidence-copy-link.component';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
@@ -393,6 +394,7 @@ const isNoTargetFormatDiagnostic = (diagnostic: TugQLDiagnostic): boolean =>
 import { RandomIdService } from '@sneat/random';
 import { distinctUntilChanged, takeUntil, filter, take } from 'rxjs/operators';
 import {
+  combineLatest,
   defer,
   firstValueFrom,
   fromEvent,
@@ -6927,6 +6929,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.trackCurrentProject();
     this.trackQueryParams();
     this.trackProject();
+    effect(() => {
+      this.entryContextRevision();
+      untracked(() => void this.restorePublicSqlHandoff());
+    });
 
     // Task 15 item 2/4 — reactive to the agent's securityContextId (a real signal)
     // and the Investigation Context's enabled items (also a signal): switches this
@@ -7305,6 +7311,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       }
       if (effectiveDefinition !== previousDefinition || queryState.isSaving)
         this.authorFormatNavigationSnapshot.set(undefined);
+      if (this.queryState.id !== queryState.id ||
+        (!this.queryState.isLoading && this.publicSqlEditorFingerprint(this.queryState) !== this.publicSqlEditorFingerprint(queryState)))
+        this.publicSqlEditorRevision++;
       this.queryState = queryState;
       this.authorCustomerId.set(
         queryState.authorBindings?.['CustomerId'] ?? '',
@@ -7403,6 +7412,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   };
 
   ngOnDestroy(): void {
+    this.publicSqlEntry?.controller.abort();
     ++this.demoDraftGeneration;
     this.demoDraftCancelled.next();
     this.demoDraftCancelled.complete();
@@ -7774,9 +7784,126 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return `${dbServer.driver}:${dbServer.host}`;
   }
 
+  private publicSqlEditorRevision = 0;
+  public readonly publicSqlHandoffLoading = signal(false);
+  public readonly publicSqlHandoffError = signal<string | undefined>(undefined);
+  private publicSqlEntry?: {
+    readonly fragment: string;
+    readonly payload: PublicSqlHandoff;
+    readonly ref: IProjectRef;
+    readonly id: string;
+    readonly environment?: string;
+    readonly controller: AbortController;
+    readonly editorRevision: number;
+    readonly editorFingerprint: string;
+    started: boolean;
+  };
+
+  private acceptPublicSqlHandoff(fragment: string | null, params: import('@angular/router').ParamMap): boolean {
+    const route = this.route.snapshot.paramMap;
+    const ref: IProjectRef = {
+      storeId: route.get('storeId') ?? '', projectId: route.get('projectId') ?? '',
+      ...(params.get('projectApi') ? { projectApi: params.get('projectApi') as 'cloud' | 'local' } : {}),
+      ...(params.get('branch') ? { branch: params.get('branch') ?? undefined } : {}),
+    };
+    const hasHandoff = !!fragment && /(?:^|&)(?:sql|connection|run)=/.test(fragment);
+    if (hasHandoff && (!publicSqlHandoffRouteAllowed(ref, params, route.get('queryId'), this.publicSqlEntry?.id) ||
+      !!route.get('sessionId') || !!this.navigationDraft)) {
+      this.publicSqlEntry?.controller.abort();
+      this.publicSqlEntry = undefined;
+      this.publicSqlHandoffLoading.set(false);
+      this.publicSqlHandoffError.set('A SQL link can only open a new public read-only query. Existing queries, results and private runtimes are unchanged.');
+      // Continue normal saved/result navigation without applying or executing SQL.
+      return false;
+    }
+    let payload: PublicSqlHandoff | undefined;
+    try { payload = parsePublicSqlHandoff(fragment); }
+    catch (error) {
+      this.publicSqlEntry?.controller.abort();
+      this.publicSqlEntry = undefined;
+      this.publicSqlHandoffLoading.set(false);
+      this.publicSqlHandoffError.set(error instanceof Error ? error.message : 'This SQL link is invalid.');
+      return true;
+    }
+    if (!payload) {
+      this.publicSqlEntry?.controller.abort();
+      this.publicSqlEntry = undefined;
+      this.publicSqlHandoffLoading.set(false);
+      this.publicSqlHandoffError.set(undefined);
+      return false;
+    }
+    const current = this.publicSqlEntry;
+    if (current?.fragment === fragment && equalProjectRef(current.ref, ref)) {
+      if (this.publicSqlHandoffLoading() && (params.get('env') ?? undefined) !== current.environment) {
+        current.controller.abort();
+        this.publicSqlHandoffLoading.set(false);
+        this.publicSqlHandoffError.set('The SQL link environment changed before source admission completed. Open the link again to start a new draft.');
+      }
+      return true;
+    }
+    current?.controller.abort();
+    this.publicSqlEntry = {
+      fragment: fragment ?? '', payload, ref, id: this.randomIdService.newRandomId(),
+      environment: params.get('env') ?? undefined,
+      controller: new AbortController(), started: false,
+      editorRevision: this.publicSqlEditorRevision,
+      editorFingerprint: this.publicSqlEditorFingerprint(this.queryState),
+    };
+    this.publicSqlHandoffError.set(undefined);
+    this.publicSqlHandoffLoading.set(true);
+    this.scheduleEntryRuntimeLoad();
+    return true;
+  }
+
+  private publicSqlEditorFingerprint(state: IQueryState): string {
+    return JSON.stringify({ id: state.id, title: state.title, request: state.request,
+      connectionId: state.connectionId ?? state.def?.connectionId });
+  }
+
+  private async restorePublicSqlHandoff(): Promise<void> {
+    const entry = this.publicSqlEntry;
+    if (!entry || entry.started || !equalProjectRef(entry.ref, this.project?.ref)) return;
+    entry.started = true;
+    const originalEditor = entry.editorFingerprint;
+    const originalRevision = entry.editorRevision;
+    const current = (): boolean => this.publicSqlEntry === entry &&
+      !entry.controller.signal.aborted && equalProjectRef(entry.ref, this.project?.ref) &&
+      this.authorViewActive;
+    try {
+      const connections = await this.queryDispatch.connectionCatalog({ projectRef: entry.ref, signal: entry.controller.signal });
+      if (!current()) return;
+      if (this.publicSqlEditorRevision !== originalRevision || this.publicSqlEditorFingerprint(this.queryState) !== originalEditor) {
+        this.publicSqlHandoffError.set('The active editor changed while this SQL link was opening. Your work is unchanged; open the link again to create its draft.');
+        return;
+      }
+      const admitted = admitPublicSqlHandoff(entry.payload, entry.ref, connections, entry.id, entry.environment);
+      // Never replace an editor which appeared while source admission was pending.
+      if (this.queryEditorStateService.getQueryState(entry.id)) return;
+      this.changeWorkingCopySelection('project');
+      this.envId = admitted.environment;
+      this.queryEditorStateService.newQuery({
+        id: entry.id, isNew: true, isLoading: false,
+        queryType: QueryType.SQL, request: admitted.definition.request,
+        def: admitted.definition,
+        ...(admitted.environment ? { activeEnv: { id: admitted.environment } } : {}),
+      });
+      this.publicSqlHandoffLoading.set(false);
+      // Marked started before any async work; editor/URL normalization cannot replay.
+      if (entry.payload.autoRun && current() && this.queryId === entry.id &&
+        (this.queryDef()?.request as ITextQueryRequest | undefined)?.text === entry.payload.sql)
+        this.runQuery();
+    } catch (error) {
+      if (current()) this.publicSqlHandoffError.set(error instanceof Error ? error.message : 'The public query source could not be loaded.');
+    } finally {
+      if (this.publicSqlEntry === entry) this.publicSqlHandoffLoading.set(false);
+    }
+  }
+
   private trackQueryParams(): void {
-    this.route.queryParamMap.pipe(takeUntil(this.destroyed)).subscribe({
-      next: (queryParams) => {
+    combineLatest([this.route.queryParamMap, this.route.fragment ?? of(this.route.snapshot.fragment ?? null)])
+      .pipe(takeUntil(this.destroyed)).subscribe({
+      next: ([queryParams, fragment]) => {
+        if (this.acceptPublicSqlHandoff(fragment, queryParams)) return;
         // Names only: a value may be a stored result's id.
         console.log(
           'QueryPageComponent.trackQueryParams(): queryParams:',
@@ -8217,6 +8344,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   updateUrl(): void {
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
+    // Ionic can enter before asynchronous catalog admission has created the draft.
+    // Do not normalize an empty editor over its incoming fragment.
+    if (!this.queryId && this.route.snapshot.fragment) return;
     // TODO: make sure not clashes with SqlQueryEditComponent
     // A draft opened from a stored result has no saved id to put in the address: `result` reopens it after a refresh.
     // Once the draft is saved it has an id of its own and `result` is dropped.
@@ -8237,15 +8367,18 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.route.snapshot.queryParamMap.get('demoDraft') &&
       !this.route.snapshot.queryParamMap.get('id') &&
       !this.route.snapshot.paramMap.get('queryId');
+    // Keep an imported unsaved draft in its fragment, never disguise its random
+    // editor ID as a saved-query address. A reload reopens the original link.
+    const unsavedPublicSqlDraft = this.queryState.isNew === true && this.publicSqlEntry?.id === this.queryId;
     const queryParams: Params = {
-      id: unsavedResultDraft || unsavedTableDraft ? undefined : this.queryId,
+      id: unsavedResultDraft || unsavedTableDraft || unsavedPublicSqlDraft ? undefined : this.queryId,
       editor: this.editorTab,
       env: this.queryState.activeEnv?.id,
       ...(savedResultDraft ? { [RESULT_QUERY_PARAM]: undefined } : {}),
     };
     this.router
       .navigate([], {
-        // preserveFragment: true,
+        preserveFragment: !!this.publicSqlEntry,
         replaceUrl: true,
         relativeTo: this.route,
         queryParams,
@@ -9559,6 +9692,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public runQuery(): void {
+    if (this.publicSqlHandoffLoading()) return;
     if (this.sessionWorkspace && this.contextSessionId()) {
       if (
         !this.sessionPinning() &&

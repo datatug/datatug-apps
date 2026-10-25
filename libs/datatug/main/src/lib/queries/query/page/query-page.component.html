@@ -57,6 +57,12 @@
 </ion-header>
 
 <ion-content color="light">
+  @if (publicSqlHandoffLoading()) {
+    <p class="ion-padding" role="status" data-testid="public-sql-handoff-loading">Opening the public read-only query source…</p>
+  }
+  @if (publicSqlHandoffError(); as error) {
+    <p class="ion-padding" role="alert" data-testid="public-sql-handoff-error">{{ error }}</p>
+  }
   @if (queryLoadError() !== undefined) {
     <!-- The saved query could not be read: one designed state with Retry, no empty editor and no Run. -->
     <sneat-datatug-error-state

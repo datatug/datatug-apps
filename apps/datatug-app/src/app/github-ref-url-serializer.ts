@@ -17,6 +17,11 @@ import { asciiLowerCase, githubRefQuery } from '@datatug/project-address';
 // Only an address under `/project/github.com/<owner>/<repo>` is touched; every other URL is the default serializer's.
 
 const REF = 'ref';
+// SQL draft handoffs use URLSearchParams inside the fragment. Keep that inner
+// encoding opaque: Angular's default fragment decode/encode loses encoded '&'
+// separators and '+' data before the destination editor can read them.
+const isSqlDraftFragment = (fragment: string | null): fragment is string =>
+  !!fragment && /(?:^|&)sql=/.test(fragment);
 
 /** The repository segment's group, when the tree's primary path is a GitHub project address. */
 function githubProjectGroup(tree: UrlTree): UrlSegmentGroup | undefined {
@@ -94,7 +99,11 @@ export class GithubRefUrlHandlingStrategy implements UrlHandlingStrategy {
 
 export class GithubRefUrlSerializer extends DefaultUrlSerializer {
   override parse(url: string): UrlTree {
-    const tree = super.parse(url);
+    const hashAt = url.indexOf('#');
+    const wireFragment = hashAt < 0 ? null : url.slice(hashAt + 1);
+    const opaqueDraft = isSqlDraftFragment(wireFragment);
+    const tree = super.parse(opaqueDraft ? url.slice(0, hashAt) : url);
+    if (opaqueDraft) tree.fragment = wireFragment;
     const group = githubProjectGroup(tree);
     const ref = tree.queryParams[REF];
     if (
@@ -117,6 +126,9 @@ export class GithubRefUrlSerializer extends DefaultUrlSerializer {
   }
 
   override serialize(given: UrlTree): string {
+    if (isSqlDraftFragment(given.fragment)) {
+      return this.serialize(new UrlTree(given.root, given.queryParams, null)) + '#' + given.fragment;
+    }
     const tree = liftProjectQuery(given);
     const group = githubProjectGroup(tree);
     const ref = group?.segments[3].parameters[REF];

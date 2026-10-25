@@ -107,4 +107,24 @@ describe('liftProjectQuery: a project href given to [routerLink] as one string c
     const other = serializer.parse('/store/s/project/p/x');
     expect(liftProjectQuery(other)).toBe(other);
   });
+  it('preserves the exact nested encoding of a SQL draft fragment across parse, ref normalization and serialize', () => {
+    const sql = "-- + & 100% 日本語\nSELECT 'x+y', 'a&b', '%26';\n";
+    const fragment = new URLSearchParams({ sql, connection: 'fixture', run: '1' }).toString();
+    for (const path of ['/project/github.com/o/r/d/-/query', '/project/github.com/o/r/d/-/query?ref=main', '/store/private/project/p/query']) {
+      const url = path + '#' + fragment;
+      const tree = serializer.parse(url);
+      expect(tree.fragment).toBe(fragment);
+      expect(new URLSearchParams(tree.fragment ?? '').get('sql')).toBe(sql);
+      expect(serializer.serialize(tree)).toBe(url);
+    }
+  });
+
+  it('preserves malformed SQL fragments for the destination admission error without breaking saved routing', () => {
+    const url = '/project/github.com/o/r/d/-/query/saved?id=saved#sql=%ZZ&connection=a&run=1';
+    const tree = serializer.parse(url);
+    expect(tree.queryParams['id']).toBe('saved');
+    expect(tree.fragment).toBe('sql=%ZZ&connection=a&run=1');
+    expect(serializer.serialize(tree)).toBe(url);
+  });
+
 });
