@@ -347,6 +347,15 @@
         "command": "pnpm e2e:demo-handoff"
       }
     },
+    "e2e-challenges": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build"],
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-challenges-e2e"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.challenges.config.ts --forbid-only"
+      }
+    },
     "e2e-demo-sqlite": {
       "executor": "nx:run-commands",
       "cache": false,

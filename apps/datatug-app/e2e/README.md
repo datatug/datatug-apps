@@ -230,6 +230,54 @@ The Chromium app and Query mobile WebKit suites run in separate CI jobs after
 build. Both remain in the required `e2e` aggregate. The real-agent journey
 remains in its separate job with its current gate.
 
+## Challenges (dedicated, fixture-only)
+
+`challenges/` drives the published and authored challenge revisions through the
+real challenge page and grading path. `playwright.config.ts` ignores
+`challenges/**` in both applicable ignore lists (the top-level one and the
+`chromium` project), because this suite needs its own server and fixture set
+rather than ordinary e2e discovery:
+
+```sh
+pnpm nx run datatug-app:e2e-challenges
+```
+
+The target is noncached, passes `--forbid-only`, and depends on
+`datatug-app:build`, whose default configuration is `production`: the dedicated
+config serves `dist/apps/datatug-app/browser` through
+`tools/serve-challenges-preview.mjs` on its own loopback port
+(`DATATUG_CHALLENGE_E2E_PORT`, default 19377) with `reuseExistingServer: false`.
+It runs Chromium, Firefox and WebKit, one worker each, retries 0.
+
+Three things the suite proves, kept apart:
+
+* **Genuine SQLite execution.** The preview serves the bundled
+  `@sqlite.org/sqlite-wasm` worker and the real challenge runtime, so submitted
+  SQL executes in the browser and the page's own grading compares the resulting
+  database state. Nothing inside the engine is stubbed.
+* **Synthetic fixtures.** Challenges come from the pinned
+  `datatug/datatug-demo-project` commits in `github-pins.json`
+  (`demo-challenges`, QA `508415c…`; `demo-challenges-public`, public
+  `2367ff8…` with its published manifest size and SHA-256). The authored
+  timing/answer revisions and the suite's seven wrong-answer mutations are test
+  data, never user data. `globalSetup` re-verifies those bytes, the Core
+  feedback vectors and the mutation SQL, and writes
+  `coverage/apps/datatug-app-challenges-e2e/preflight.json`.
+* **Controlled observation.** Specs record rather than assume: a transport
+  audit (`installTransportAudit`) lists every request, aborts mutations,
+  backend calls and unpinned provider calls, and counts blocked telemetry; a
+  worker probe (`installWorkerProbe`) counts the real workers, their replies
+  and memory observations.
+
+DemoDB and GitHub stay in fixture/checkout mode (the config refuses `live`), so
+this is not a live-provider or private-provider acceptance claim. CI owns the
+suite from the existing `e2e-demo-sqlite` job: it reuses that job's pinned
+checkouts, private Core artifact token, `block-demodb` backstop and
+Chromium/Firefox/WebKit install, runs
+`nx affected --target=e2e-challenges` after the demo-SQLite step, and uploads
+the Challenges report, results and preflight receipt on failure. The job stays
+in `deploy-gate`, so a Challenges failure fails the gate.
+
 Two kinds of e2e live here.
 
 - `root-and-login.spec.ts`, `debug.spec.ts` (project `chromium`, the default) —

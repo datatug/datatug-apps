@@ -59,6 +59,10 @@ export default defineConfig({
     // Needs its paired Demo revision, not the browser catalog pin: CI's
     // e2e-app job runs it through `datatug-app:e2e-showcase-independent`.
     'showcase-independent-sources.spec.ts',
+    // Challenge acceptance is fixture-only and needs its own production preview,
+    // pinned commits and all three browsers: playwright.challenges.config.ts
+    // (CI target e2e-challenges). Its specs never run under this config.
+    'challenges/**',
   ],
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
@@ -141,6 +145,8 @@ export default defineConfig({
         // Runs against its paired Demo revision in its own CI step.
         'showcase-independent-sources.spec.ts',
         'journey/**',
+        // Own production preview, pins and browser matrix (see the top-level list).
+        'challenges/**',
       ],
       use: {
         ...devices['Desktop Chrome'],
