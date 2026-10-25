@@ -228,8 +228,8 @@ importers:
         specifier: 1.15.1
         version: 1.15.1
       tabulator-tables:
-        specifier: 6.4.0
-        version: 6.4.0
+        specifier: 6.7.0
+        version: 6.7.0
       tslib:
         specifier: 2.8.1
         version: 2.8.1
@@ -2054,7 +2054,7 @@ packages:
     resolution: {integrity: sha512-R4MSXTVnuMzGD7bzHdW2ZhhdPC/igELENcq5IjEverBvq5hn1SXCWcsi6eSsdWP0/Ur+SItRRjAktmdoX/8R/Q==}
 
   '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559}
+    resolution: {gitHosted: true, integrity: sha512-4/mXXq+vUFYviUaGmxzlmUoxxCC02xnegJhnK+fI0EJ4aNv1b3y2XA+qCCNNOEW3yGwirs8ccf4/bamubjTOgg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559}
     version: 0.7.4
     engines: {node: '>=20'}
 
@@ -2066,21 +2066,21 @@ packages:
       '@dalgo/core': ^0.1.0
 
   '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb':
-    resolution: {gitHosted: true, path: /packages/ovdb, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c}
+    resolution: {gitHosted: true, integrity: sha512-AO/GY6NAJXAD36vGMqziQgEfG3+LxE9t+5dFacPlJkMjaAT5nMGy0AIuKF3Aw7xEyvOs7bTsybXtcVSlWJNXbg==, path: /packages/ovdb, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c}
     version: 0.2.0
     engines: {node: '>=20'}
     peerDependencies:
       '@dalgo/core': '>=0.6.0 <0.8.0'
 
   '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql':
-    resolution: {gitHosted: true, path: /packages/sqlite-sql, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c}
+    resolution: {gitHosted: true, integrity: sha512-AO/GY6NAJXAD36vGMqziQgEfG3+LxE9t+5dFacPlJkMjaAT5nMGy0AIuKF3Aw7xEyvOs7bTsybXtcVSlWJNXbg==, path: /packages/sqlite-sql, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c}
     version: 0.0.0
     engines: {node: '>=20'}
     peerDependencies:
       '@dalgo/core': '>=0.2.0 <1.0.0'
 
   '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm':
-    resolution: {gitHosted: true, path: /packages/sqlite-wasm, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c}
+    resolution: {gitHosted: true, integrity: sha512-AO/GY6NAJXAD36vGMqziQgEfG3+LxE9t+5dFacPlJkMjaAT5nMGy0AIuKF3Aw7xEyvOs7bTsybXtcVSlWJNXbg==, path: /packages/sqlite-wasm, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c}
     version: 0.0.0
     engines: {node: '>=20'}
     peerDependencies:
@@ -3829,7 +3829,7 @@ packages:
     engines: {node: '>=14'}
 
   '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess':
-    resolution: {gitHosted: true, path: /packages/inprocess, tarball: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387}
+    resolution: {gitHosted: true, integrity: sha512-mREr/KqDzrSrtfyBp3NKcZpwFKXR7woXfmVV2oqVMcbKlI/h2pPqStjoR/ImaxDcZEkER/Ss4BVWA4r/xwkjhQ==, path: /packages/inprocess, tarball: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387}
     version: 0.0.0
     engines: {node: '>=20'}
     peerDependencies:
@@ -7976,8 +7976,11 @@ packages:
     resolution: {integrity: sha512-771TFWFD70G1wLTC4oU2Cw4qvtmNrIw+wRvBtn+okgHl7slJVi7zfNcdmqDL72BojM30VNJ2UHylr1o77U37Jw==}
     peerDependencies:
       webpack: '*'
+      webpack-sources: '*'
     peerDependenciesMeta:
       webpack:
+        optional: true
+      webpack-sources:
         optional: true
 
   lightningcss-android-arm64@1.33.0:
@@ -10055,8 +10058,8 @@ packages:
     resolution: {integrity: sha512-gAQ9qrUN/UCypHtGFbbe7Rc/f9bzO88IwrG8TDo/aMKAApKyD6E3W4Cm0EfhfBb6Z6SKt59tTCTfD+n1xmAvMg==}
     engines: {node: '>=16.0.0'}
 
-  tabulator-tables@6.4.0:
-    resolution: {integrity: sha512-Lxh+leFNoBo/Yyr4USs6gxqbfo8anYUaUMmoT91pfVLtoUgl/dE+qV7ahnFrKVMCYYqGG33aIMPR7FzpPBaNYA==}
+  tabulator-tables@6.7.0:
+    resolution: {integrity: sha512-JO4sU6BapqZiwlFHoXJY+PXQdqjgGaWafoDYJUAvdF/qpDp4ihp23psIYKwA+xEIqk5iHtY6pFWL8IOaARR3/w==}
 
   tapable@2.3.3:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
@@ -21580,7 +21583,7 @@ snapshots:
 
   sync-message-port@1.2.0: {}
 
-  tabulator-tables@6.4.0: {}
+  tabulator-tables@6.7.0: {}
 
   tapable@2.3.3:
     optional: true
