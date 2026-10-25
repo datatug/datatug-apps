@@ -467,6 +467,11 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'board/:board',
       'boards',
       'entity/:entityId',
+      'meanings',
+      'meanings/new-entity',
+      'meanings/entity',
+      'meanings/new-field',
+      'meanings/field',
       'env/:environmentId',
       'query',
       'queries',
@@ -477,6 +482,12 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'detective/:caseId',
     ].includes(route.path ?? ''),
 );
+// Meanings is the one entity screen here too: the old `entities` address resolves inside a session.
+sessionWorkspacePages.push({
+  path: 'entities',
+  pathMatch: 'full',
+  redirectTo: 'meanings',
+});
 sessionWorkspacePages.push({
   path: 'invoice-overview',
   loadComponent: () =>

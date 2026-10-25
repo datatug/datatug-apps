@@ -46,10 +46,18 @@ import { activePage } from './journey/helpers/active-page';
  */
 const GITHUB_FAKE_DIR = process.env['DATATUG_E2E_GITHUB_FAKE'];
 
+/** The Meanings row of a project entity file (not a bare meaning definition from another graph of the same name). */
+const entityFileRow = (page: Page, name: string) =>
+  activePage(page)
+    .getByTestId('meaning-row')
+    .and(activePage(page).locator('[data-source="entity-file"], [data-source="both"]'))
+    .filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+
 const projectOverviewButton = (page: Page, name: string) =>
   activePage(page)
-    .locator('ion-segment.overview-tabs')
-    .locator(`ion-segment-button[value="${name.toLowerCase()}"]`);
+    .getByRole('tablist', { name: 'Project overview sections' })
+    .locator('ion-segment-button')
+    .filter({ hasText: new RegExp(`^\\s*${name}`) });
 
 test.skip(
   process.env['DATATUG_E2E_OFFLINE'] === '1' && !GITHUB_FAKE_DIR,
@@ -244,7 +252,7 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
     });
     // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
     // also discovers meaning graphs in other repositories, which this request budget does not cover.
-    await projectOverviewButton(page, 'Entities').click();
+    await projectOverviewButton(page, 'Meanings').click();
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -286,7 +294,7 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
     });
     // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
     // also discovers meaning graphs in other repositories, which this request budget does not cover.
-    await projectOverviewButton(page, 'Entities').click();
+    await projectOverviewButton(page, 'Meanings').click();
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -360,15 +368,13 @@ test.describe('GitHub-store project — every side-menu page loads without error
       'Person',
       'Track',
     ]) {
-      // Other meaning graphs can name a concept the same way, so more than one row may carry the name.
-      await expect(
-        activePage(page).getByText(entityId, { exact: true }).first(),
-      ).toBeVisible({
+      // Other meaning graphs can name a concept the same way: pin the row backed by a project entity file.
+      await expect(entityFileRow(page, entityId)).toBeVisible({
         timeout: 15_000,
       });
     }
     // A row opens its meaning; the meaning links to the project's entity definition (fields, types, preview).
-    await activePage(page).getByText('Album', { exact: true }).first().click();
+    await entityFileRow(page, 'Album').click();
     await activePage(page).getByTestId('entity-file-link').click();
     await expect(activePage(page).getByText('Title', { exact: true })).toBeVisible({
       timeout: 15_000,
@@ -1104,6 +1110,28 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
         .poll(() => pathOf(page), { timeout: 15_000 })
         .toBe(`${PAGES_URL}/${page_}`);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('a list filter in the address survives a reload (the pre-Angular hand-off script must leave it alone)', async ({
+    page,
+  }) => {
+    const errors = installErrorLoggerWatch(page);
+    await page.goto(`${PAGES_URL}/meanings`);
+    const filter = () =>
+      activePage(page).getByRole('textbox', { name: /^Filter / });
+    await expect(filter()).toBeVisible({ timeout: 20_000 });
+    await filter().fill('Alb');
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('filter'), {
+        timeout: 10_000,
+      })
+      .toBe('Alb');
+
+    await page.reload();
+    await expect(filter()).toBeVisible({ timeout: 20_000 });
+    await expect(filter()).toHaveValue('Alb');
+    expect(new URL(page.url()).searchParams.get('filter')).toBe('Alb');
     expect(errors).toEqual([]);
   });
 

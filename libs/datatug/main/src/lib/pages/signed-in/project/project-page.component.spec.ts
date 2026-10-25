@@ -1,5 +1,4 @@
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
-import { TitleCasePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { CUSTOM_ELEMENTS_SCHEMA, Provider } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -19,7 +18,6 @@ import { Observable, of, Subject, throwError } from 'rxjs';
 import { QueriesService } from '../../../queries/queries.service';
 import { ProjectPageComponent } from './project-page.component';
 import { DatatugBoardService } from '../../../board/core/datatug-board.service';
-import { DatatugFolderComponent } from '../../../folders/ui/datatug-folder.component';
 import { IProjectSummary } from '../../../models/definition/project';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
@@ -419,17 +417,14 @@ describe('ProjectPage rendering a local-agent store project', () => {
         { provide: DatatugBoardService, useValue: {} },
       ],
     })
-      // Real page template + real folder child; Ionic elements and the
+      // Real page template; Ionic elements and the
       // card list render as unknown elements (no Ionic runtime needed).
       .overrideComponent(ProjectPageComponent, {
         set: {
-          imports: [DatatugFolderComponent, RouterLink],
+          imports: [RouterLink],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
-      })
-      .overrideComponent(DatatugFolderComponent, {
-        set: { imports: [TitleCasePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
     return TestBed.createComponent(ProjectPageComponent);
@@ -892,13 +887,10 @@ describe('ProjectPage commits the title once it arrives asynchronously (zoneless
     })
       .overrideComponent(ProjectPageComponent, {
         set: {
-          imports: [DatatugFolderComponent, RouterLink],
+          imports: [RouterLink],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
-      })
-      .overrideComponent(DatatugFolderComponent, {
-        set: { imports: [TitleCasePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
 

@@ -107,6 +107,7 @@
               [lines]="$last ? 'none' : undefined"
               [routerLink]="link(rowHref(row))"
               data-testid="meaning-row"
+              [attr.data-source]="row.source"
             >
               <ion-icon
                 name="book-outline"

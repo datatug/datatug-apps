@@ -17,7 +17,6 @@ libs/datatug/main/src/lib/board/ui/modals/new-card-dialog/new-card-dialog.compon
 libs/datatug/main/src/lib/components/project/project-menu/project-menu.component.html: 1
 libs/datatug/main/src/lib/detective/detective-ai-panel.component.html: 2
 libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 3
-libs/datatug/main/src/lib/folders/ui/datatug-folder.component.html: 2
 libs/datatug/main/src/lib/menu/datatug-menu.component.html: 3
 libs/datatug/main/src/lib/ovdb/ovdb-database-browser.component.ts: 4
 libs/datatug/main/src/lib/pages/demo-ovdb/demo-ovdb-page.component.ts: 4

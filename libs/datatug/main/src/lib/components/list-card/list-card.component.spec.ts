@@ -214,9 +214,9 @@ describe('ListCardComponent', () => {
   });
 
   describe('URL sync', () => {
-    it('restores q, sort and dir from the URL', async () => {
+    it('restores filter, sort and dir from the URL', async () => {
       const fixture = await create(
-        { q: 'abc', sort: 'newest', dir: 'asc' },
+        { filter: 'abc', sort: 'newest', dir: 'asc' },
         (host) => {
           host.syncUrl.set(true);
           host.options.set([SORT_BY_NEWEST, SORT_BY_NAME] as never);
@@ -250,7 +250,7 @@ describe('ListCardComponent', () => {
       expect(navigate).toHaveBeenCalledWith(
         [],
         expect.objectContaining({
-          queryParams: { q: 'tidy', sort: null, dir: 'desc' },
+          queryParams: { filter: 'tidy', sort: null, dir: 'desc' },
           queryParamsHandling: 'merge',
           replaceUrl: true,
         }),
@@ -289,7 +289,7 @@ describe('ListCardComponent', () => {
     });
 
     it('does nothing when URL sync is off', async () => {
-      const fixture = await create({ q: 'abc' });
+      const fixture = await create({ filter: 'abc' });
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
       fixture.componentInstance.filter.set('x');
       fixture.detectChanges();

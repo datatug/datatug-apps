@@ -89,7 +89,11 @@ test('overview query sorting uses persisted creation dates and native Ionic tabs
       route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ...definition, createdAt }) }));
   }
   await page.goto(PROJECT_URL);
-  await page.locator('ion-segment.overview-tabs ion-segment-button[value="queries"]').click();
+  await page
+    .getByRole('tablist', { name: 'Project overview sections' })
+    .locator('ion-segment-button')
+    .filter({ hasText: /^\s*Queries/ })
+    .click();
   const preview = page.locator('sneat-datatug-project-queries-preview');
   const rows = preview.locator('sneat-datatug-query-list-item h3');
   await expect(rows).not.toHaveCount(0);

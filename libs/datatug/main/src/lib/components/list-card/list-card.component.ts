@@ -28,7 +28,7 @@ import {
   sortDirectionIcon,
 } from './list-sort';
 
-const PARAM_FILTER = 'q';
+const PARAM_FILTER = 'filter';
 const PARAM_SORT = 'sort';
 const PARAM_DIRECTION = 'dir';
 
@@ -45,7 +45,7 @@ const PARAM_DIRECTION = 'dir';
  * Projection: `[listRows]` (the rows' `ion-list`) is what the no-matches state replaces; `[listFooter]` follows it; anything
  * else (controls, a create row, loading or error rows) is always shown, before the rows.
  *
- * `syncUrl` mirrors the three models into the `q`, `sort` and `dir` query parameters (replacing the history entry), and
+ * `syncUrl` mirrors the three models into the `filter`, `sort` and `dir` query parameters (replacing the history entry), and
  * restores them on load; values equal to the defaults are left out of the URL. Only ONE card per page may use it (the
  * parameter names are shared).
  */
@@ -276,7 +276,7 @@ export class ListCardComponent {
   /** Hide the sort controls (while loading, or when there is nothing to sort) without losing the options. */
   readonly hideSort = input(false);
   readonly testId = input<string | undefined>(undefined);
-  /** Mirror filter, sort and direction in the `q`, `sort` and `dir` query parameters. */
+  /** Mirror filter, sort and direction in the `filter`, `sort` and `dir` query parameters. */
   readonly syncUrl = input(false);
 
   readonly filter = model('');
