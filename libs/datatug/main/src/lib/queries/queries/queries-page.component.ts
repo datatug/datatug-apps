@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Params, Router } from '@angular/router';
@@ -13,11 +13,14 @@ import {
   IonHeader,
   IonIcon,
   IonItem,
+  IonItemDivider,
   IonLabel,
+  IonList,
   IonSegment,
   IonSegmentButton,
   IonSelect,
   IonSelectOption,
+  IonSpinner,
   IonToolbar,
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
@@ -34,6 +37,10 @@ import { DatatugServicesNavModule } from '../../services/nav/datatug-services-na
 import { DatatugQueriesServicesModule } from '../datatug-queries-services.module';
 import { QueriesTabComponent } from './queries-tab.component';
 import { SneatDatatugPageTitleComponent } from '../../components/page-title/sneat-datatug-page-title.component';
+import {
+  ChallengeCatalogService,
+  type ChallengeCatalogEntry,
+} from '../../challenges/challenge-catalog.service';
 
 // const paramTab = 'tab';
 const tabs = ['active', 'bookmarked', 'personal', 'shared'] as const;
@@ -85,6 +92,9 @@ type OrderBy = (typeof orderBys)[number];
     IonLabel,
     IonCard,
     IonCardContent,
+    IonItemDivider,
+    IonList,
+    IonSpinner,
     QueriesTabComponent,
     IonItem,
     IonSelect,
@@ -101,7 +111,11 @@ export class QueriesPageComponent
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly projectContext = inject(ProjectContextService);
+  private readonly challengeCatalog = inject(ChallengeCatalogService);
   private readonly currentProjectRef = toSignal(this.projectContext.current$, { initialValue: undefined });
+  public readonly challenges = signal<readonly ChallengeCatalogEntry[]>([]);
+  public readonly challengesLoading = signal(false);
+  public readonly challengesError = signal<string | undefined>(undefined);
 
   public isActiveView = false;
 
@@ -120,6 +134,10 @@ export class QueriesPageComponent
   }
 
   constructor() {
+    effect(() => {
+      const ref = this.currentProjectRef();
+      void this.loadChallenges(ref);
+    });
     this.route.queryParamMap.subscribe((q) => {
       const tab = q.get('tab');
       this.tab = tab && tabs.includes(tab as Tab) ? (tab as Tab) : 'shared';
@@ -134,6 +152,39 @@ export class QueriesPageComponent
 
   public updateUrlWithOrderTagsBy(): void {
     this.setUrlParam(paramOrderTagsBy, this.orderTagsBy);
+  }
+
+  private async loadChallenges(ref: IProjectContext['ref'] | undefined): Promise<void> {
+    const key = ref ? JSON.stringify(ref) : '';
+    this.challengesLoading.set(true);
+    this.challengesError.set(undefined);
+    this.challenges.set([]);
+    try {
+      const result = await new Promise<{
+        readonly entries: readonly ChallengeCatalogEntry[];
+        readonly error?: string;
+      }>((resolve) => {
+        this.challengeCatalog.list(ref).subscribe({
+          next: resolve,
+          error: (error: unknown) =>
+            resolve({
+              entries: [],
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Challenges could not be listed.',
+            }),
+        });
+      });
+      if (
+        key !== (this.currentProjectRef() ? JSON.stringify(this.currentProjectRef()) : '')
+      )
+        return;
+      this.challenges.set(result.entries);
+      this.challengesError.set(result.error);
+    } finally {
+      this.challengesLoading.set(false);
+    }
   }
 
   public updateUrlWithCurrentTab(): void {

@@ -1,9 +1,28 @@
-import { Component } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, type Route, type Routes } from '@angular/router';
+import { ActivatedRoute, provideRouter, type Route, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { GITHUB_PROJECT_PAGE_NAMES } from '@datatug/project-address';
+import { vi } from 'vitest';
 import { datatugProjectRoutes } from './datatug-routing-proj';
+import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
+import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
+import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+
+@Component({ selector: 'sneat-challenge-route-probe', template: '', standalone: true })
+class ChallengeRouteProbe {
+  public readonly coordinator = inject(ChallengePageCoordinator);
+  public constructor() {
+    this.coordinator.bindRoute(inject(ActivatedRoute));
+    this.coordinator.establish();
+  }
+}
+
+@Component({ selector: 'sneat-unbound-challenge-route-probe', template: '', standalone: true })
+class UnboundChallengeRouteProbe {
+  private readonly coordinator = inject(ChallengePageCoordinator);
+  public readonly active = this.coordinator.establish();
+}
 
 describe('Detective Scenario routes', () => {
   it('loads public Scenario details before treating the URL as a Case ID', async () => {
@@ -48,6 +67,66 @@ describe('datatugProjectRoutes', () => {
     expect(route?.loadComponent).toBeTruthy();
     const loaded = await route?.loadComponent?.();
     expect((loaded as { name?: string })?.name).toBe(expectedName);
+  });
+
+  it('loads the guided challenge route as the existing query page with explicit training data and a scoped coordinator', async () => {
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === 'challenge/:challengeId/v/:revision',
+    );
+    expect(route).toBeTruthy();
+    expect(route?.data).toEqual({ challenge: true });
+    expect(route?.providers).toContain(ChallengePageCoordinator);
+    const loaded = await route?.loadComponent?.();
+    expect((loaded as { name?: string })?.name).toBe('QueryPageComponent');
+  });
+
+  it('activates training from the routed child ActivatedRoute, not the router root route', async () => {
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === 'challenge/:challengeId/v/:revision',
+    );
+    if (route === undefined) throw new Error('challenge route is missing');
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { ...route, loadComponent: () => Promise.resolve(ChallengeRouteProbe) },
+        ]),
+        { provide: GithubProjectBinaryReaderService, useValue: { read: vi.fn() } },
+        { provide: GithubProjectReaderService, useValue: { getQuery: vi.fn() } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    const probe = await harness.navigateByUrl(
+      `challenge/delete-duplicates/v/1?commit=${'a'.repeat(40)}`,
+      ChallengeRouteProbe,
+    );
+    expect(probe.coordinator.active()).toBe(true);
+    expect(probe.coordinator.pin()).toEqual({
+      challengeId: 'delete-duplicates',
+      revision: 1,
+      commit: 'a'.repeat(40),
+    });
+  });
+
+  it('would be inactive if the coordinator kept the router root route (the reviewed blocker)', async () => {
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === 'challenge/:challengeId/v/:revision',
+    );
+    if (route === undefined) throw new Error('challenge route is missing');
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { ...route, loadComponent: () => Promise.resolve(UnboundChallengeRouteProbe) },
+        ]),
+        { provide: GithubProjectBinaryReaderService, useValue: { read: vi.fn() } },
+        { provide: GithubProjectReaderService, useValue: { getQuery: vi.fn() } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    const probe = await harness.navigateByUrl(
+      `challenge/delete-duplicates/v/1?commit=${'a'.repeat(40)}`,
+      UnboundChallengeRouteProbe,
+    );
+    expect(probe.active).toBe(false);
   });
 
   it('resolves the "variables" route to InvestigationContextPageComponent, unconditionally (not gated behind ENABLE_EMPTY_SHELL_PAGES)', async () => {

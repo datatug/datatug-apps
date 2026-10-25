@@ -32,6 +32,7 @@ import {
 } from './github-project-reader.service';
 import { type GithubSetTimer } from './github-file-store-api';
 import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
   GITHUB_SIGNED_OUT_EVENT,
   GITHUB_USER_TOKEN,
   githubIdentity,
@@ -321,10 +322,17 @@ export class GithubProjectBinaryReaderService {
       this.cachedBytes = 0;
       this.lastIdentity = '';
     };
+    // A sign-out, another account, or a replaced/forgotten/refused credential
+    // (same app identity) must drop cached and in-flight private bytes now.
     globalThis.addEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
-    inject(DestroyRef).onDestroy(() =>
-      globalThis.removeEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut),
-    );
+    globalThis.addEventListener?.(GITHUB_AUTHORITY_CHANGED_EVENT, signedOut);
+    inject(DestroyRef).onDestroy(() => {
+      globalThis.removeEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        signedOut,
+      );
+    });
   }
 
   /**

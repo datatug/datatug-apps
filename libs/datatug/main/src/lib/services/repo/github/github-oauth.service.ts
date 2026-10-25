@@ -1,8 +1,8 @@
 import {
-  GITHUB_TOKEN_OWNER_STORAGE_KEY,
   GITHUB_TOKEN_STORAGE_KEY,
   forgetGithubUserToken,
   readGithubUserToken,
+  rememberGithubUserToken,
 } from './github-user-token';
 import { Injectable, inject } from '@angular/core';
 import { SNEAT_FIREBASE_AUTH } from '@sneat/app-auth';
@@ -203,16 +203,8 @@ export class GithubOAuthService {
   /** Keeps the token with the Sneat user it was obtained for (see `GITHUB_TOKEN_OWNER_STORAGE_KEY`). */
   private setToken(token: string, owner: string | undefined): void {
     // Storage blocked by the browser (reading `sessionStorage` itself throws): the token is not kept, which reads as
-    // "not signed in to GitHub", never as a failure.
-    try {
-      globalThis.sessionStorage.setItem(GITHUB_TOKEN_STORAGE_KEY, token);
-      if (owner) {
-        globalThis.sessionStorage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, owner);
-      } else {
-        globalThis.sessionStorage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
-      }
-    } catch {
-      // Nothing kept.
-    }
+    // "not signed in to GitHub", never as a failure. The owner helper announces a real replacement; a blocked write
+    // changes no reader identity, so it announces nothing.
+    rememberGithubUserToken(token, owner);
   }
 }

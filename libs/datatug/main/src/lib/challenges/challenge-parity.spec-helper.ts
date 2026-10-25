@@ -156,6 +156,54 @@ export function readChallengeGradingVectors(): ChallengeGradingVectorFile {
   ) as ChallengeGradingVectorFile;
 }
 
+/**
+ * The Core commit that made the bounded row-feedback metadata authoritative.
+ * Its fixture is copied byte-for-byte below (see {@link CHALLENGE_FEEDBACK_FIXTURE_SHA256}).
+ */
+export const CHALLENGE_FEEDBACK_CORE_COMMIT =
+  '8238a2aacdf837500f9da69f89204051b6cbe8db';
+export const CHALLENGE_FEEDBACK_FIXTURE_SHA256 =
+  '3420382fdcdcf2e127ee9bbdb8fdefeb8ee67cdf365417273487729219ae3a88';
+
+const CHALLENGE_FEEDBACK_ROOT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'fixtures',
+  'core-8238a2a',
+);
+
+export const CHALLENGE_FEEDBACK_FIXTURE_PATH = join(
+  CHALLENGE_FEEDBACK_ROOT,
+  'feedback-vectors.json',
+);
+
+export interface ChallengeFeedbackVectorWant {
+  readonly match: boolean;
+  readonly problem?: string;
+  readonly missing?: number;
+  readonly unexpected?: number;
+  readonly examples?: readonly string[];
+}
+
+export interface ChallengeFeedbackVector {
+  readonly id: string;
+  readonly description: string;
+  readonly options: ChallengeGradingVector['options'];
+  readonly expected: ChallengeGradingVector['expected'];
+  readonly observed: ChallengeGradingVector['observed'];
+  readonly want: ChallengeFeedbackVectorWant;
+}
+
+export interface ChallengeFeedbackVectorFile {
+  readonly gradingVersion: string;
+  readonly vectors: readonly ChallengeFeedbackVector[];
+}
+
+export function readChallengeFeedbackVectors(): ChallengeFeedbackVectorFile {
+  return JSON.parse(
+    readFileSync(CHALLENGE_FEEDBACK_FIXTURE_PATH, 'utf8'),
+  ) as ChallengeFeedbackVectorFile;
+}
+
 export function readChallengeGolden(
   challengeId: string,
 ): ChallengeGoldenFile {

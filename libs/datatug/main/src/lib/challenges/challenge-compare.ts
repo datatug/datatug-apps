@@ -163,7 +163,7 @@ export function compareTypedRows(
     if (!matched.expected[index]) {
       missing += 1;
       if (examples.length < 3) {
-        examples.push(`missing: ${renderTypedRow(expectedRows[index])}`);
+        examples.push(boundedExample(`missing: ${renderTypedRow(expectedRows[index])}`));
       }
     }
   }
@@ -171,7 +171,7 @@ export function compareTypedRows(
     if (!matched.actual[index]) {
       unexpected += 1;
       if (examples.length < 3) {
-        examples.push(`unexpected: ${renderTypedRow(actualRows[index])}`);
+        examples.push(boundedExample(`unexpected: ${renderTypedRow(actualRows[index])}`));
       }
     }
   }
@@ -180,10 +180,26 @@ export function compareTypedRows(
     match: false,
     problem: ChallengeCompareProblem.rowContent,
     message: `${String(missing)} expected row(s) missing, ${String(unexpected)} unexpected row(s); duplicate multiplicity and NULL are significant`,
-    missing,
-    unexpected,
-    examples,
+    // Zero counts and an empty example list are omitted, matching Core's
+    // JSON shape (`omitempty`) and the shared feedback goldens.
+    ...(missing === 0 ? {} : { missing }),
+    ...(unexpected === 0 ? {} : { unexpected }),
+    ...(examples.length === 0 ? {} : { examples }),
   };
+}
+
+const MAX_EXAMPLE_CHARS = 240;
+
+/**
+ * A rendered row is bounded so a hostile value cannot inflate feedback or
+ * memory. The limit counts Unicode code points, not UTF-16 code units, so
+ * truncation never splits an astral character (a surrogate pair).
+ */
+function boundedExample(value: string): string {
+  const points = Array.from(value);
+  return points.length <= MAX_EXAMPLE_CHARS
+    ? value
+    : `${points.slice(0, MAX_EXAMPLE_CHARS).join('')}…`;
 }
 
 function matchRows(

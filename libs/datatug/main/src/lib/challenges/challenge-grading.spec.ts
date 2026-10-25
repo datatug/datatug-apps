@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { ResultColumn, TypedValue } from '@sneat/datatug-semantic';
 import type {
   ChallengeCheckDefinitionPart,
@@ -27,9 +29,13 @@ import {
 } from './challenge-grade';
 import { loadChallengeManifest } from './challenge-manifest';
 import {
+  CHALLENGE_FEEDBACK_CORE_COMMIT,
+  CHALLENGE_FEEDBACK_FIXTURE_PATH,
+  CHALLENGE_FEEDBACK_FIXTURE_SHA256,
   goldenAnswer,
   goldenObservations,
   readChallengeGolden,
+  readChallengeFeedbackVectors,
   readChallengeGradingVectors,
   readChallengeManifestBytes,
 } from './challenge-parity.spec-helper';
@@ -223,6 +229,62 @@ describe('typed row comparison', () => {
     }
   });
 
+  it('matches every shared Core bounded-feedback vector and JSON shape', () => {
+    // The copied fixture is pinned to the authoritative Core commit byte-for-byte.
+    expect(CHALLENGE_FEEDBACK_CORE_COMMIT).toBe(
+      '8238a2aacdf837500f9da69f89204051b6cbe8db',
+    );
+    expect(
+      createHash('sha256')
+        .update(readFileSync(CHALLENGE_FEEDBACK_FIXTURE_PATH))
+        .digest('hex'),
+    ).toBe(CHALLENGE_FEEDBACK_FIXTURE_SHA256);
+    const vectors = readChallengeFeedbackVectors();
+    expect(vectors.gradingVersion).toBe('challenge-grading-v1');
+    expect(vectors.vectors.map((vector) => vector.id)).toEqual([
+      'same-row-count-wrong-value',
+      'duplicate-multiplicity',
+      'null-versus-empty-string',
+      'examples-capped-at-three',
+      'long-ascii-cell-bounded',
+      'astral-cell-bounded',
+      'ordered-first-mismatch',
+    ]);
+    for (const vector of vectors.vectors) {
+      const diff = compareTypedRows(
+        vector.expected.columns,
+        vector.observed.columns,
+        vector.expected.rows as readonly (readonly TypedValue[])[],
+        vector.observed.rows as readonly (readonly TypedValue[])[],
+        {
+          ordering: vector.options.ordering,
+          ...(vector.options.requireColumnNames === undefined
+            ? {}
+            : { requireColumnNames: vector.options.requireColumnNames }),
+          ...(vector.options.numericTolerance === undefined
+            ? {}
+            : { numericTolerance: vector.options.numericTolerance }),
+        },
+      );
+      // Core's wire shape omits zero counts and empty examples: a JSON shape
+      // with `unexpected: 0` or `examples: []` would diverge from the golden.
+      const shape = {
+        match: diff.match,
+        ...(diff.problem === undefined ? {} : { problem: diff.problem }),
+        ...(diff.missing === undefined || diff.missing === 0
+          ? {}
+          : { missing: diff.missing }),
+        ...(diff.unexpected === undefined || diff.unexpected === 0
+          ? {}
+          : { unexpected: diff.unexpected }),
+        ...(diff.examples === undefined || diff.examples.length === 0
+          ? {}
+          : { examples: diff.examples }),
+      };
+      expect(shape, vector.id).toEqual(vector.want);
+    }
+  });
+
   it('compares declared decimals exactly without float coercion loss', () => {
     const columns = [column('value', 'decimal')];
     const expected = [[decimal('9007199254740993')]];
@@ -331,8 +393,71 @@ describe('typed row comparison', () => {
   });
 });
 
-describe('final-state grading', () => {
-  const columns = [column('id', 'integer'), column('email', 'string')];
+describe('result grading diffs', () => {
+  const columns = [column('id', 'integer')];
+
+  it('keeps bounded missing/unexpected examples for a same-row-count wrong value', () => {
+    const part: ChallengeSqlPart = {
+      cases: [
+        {
+          fixture: 'f',
+          oracle: {
+            kind: 'result',
+            columns,
+            rows: [[integer('1')]],
+            ordering: 'unordered',
+          },
+        },
+      ],
+    };
+    const result = gradeSqlPart(part, 'SELECT id FROM t', {
+      f: {
+        rows: { columns, rows: [[integer('2')]] },
+        runs: 1,
+      },
+    });
+    expect(result.outcome).toBe('fail');
+    expect(result.problem).toBe(ChallengeCompareProblem.rowContent);
+    const row = result.cases[0];
+    expect(row.missing).toBe(1);
+    expect(row.unexpected).toBe(1);
+    expect(row.examples?.length).toBe(2);
+    expect(row.examples?.[0]).toContain('missing');
+    expect(row.examples?.[1]).toContain('unexpected');
+    for (const example of row.examples ?? []) {
+      expect(example.length).toBeLessThanOrEqual(241);
+    }
+  });
+
+  it('bounds a hostile long cell in a rendered example', () => {
+    const long = 'x'.repeat(5_000);
+    const result = gradeSqlPart(
+      {
+        cases: [
+          {
+            fixture: 'f',
+            oracle: {
+              kind: 'result',
+              columns: [column('payload', 'string')],
+              rows: [[{ type: 'string', value: long }]],
+              ordering: 'unordered',
+            },
+          },
+        ],
+      },
+      'SELECT payload FROM t',
+      {
+        f: {
+          rows: { columns: [column('payload', 'string')], rows: [[{ type: 'string', value: 'y' }]] },
+          runs: 1,
+        },
+      },
+    );
+    expect(result.cases[0].examples?.[0].length).toBeLessThanOrEqual(241);
+  });
+});
+
+describe('final-state grading', () => {  const columns = [column('id', 'integer'), column('email', 'string')];
   const oracle: ChallengeFinalStateOracle = {
     tables: [
       {
@@ -660,6 +785,19 @@ describe('Check-definition grading', () => {
     );
     expect(wrong.outcome).toBe('fail');
     expect(wrong.problem).toBe(ChallengeGradeProblem.expectationMismatch);
+
+    const missing = evaluateCheckDefinition(
+      part,
+      {
+        ...answer,
+        expectation: { id: 'blank-check', scope: '', kind: '', severity: '' },
+      },
+      observations,
+    );
+    expect(missing.outcome).not.toBe('pass');
+    expect(missing.problem).toBe(
+      ChallengeGradeProblem.unsupportedExpectation,
+    );
 
     const unknownQuery = evaluateCheckDefinition(
       part,

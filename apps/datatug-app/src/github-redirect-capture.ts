@@ -23,6 +23,52 @@ export const GITHUB_TOKEN_STORAGE_KEY = 'datatug:github:token';
 export const GITHUB_TOKEN_OWNER_STORAGE_KEY = 'datatug:github:token-owner';
 
 /**
+ * The credential-authority change announcement; the same name as `datatug-main`'s `github-user-token.ts`
+ * (duplicated for the module-boundary reason above). It carries no detail: never a token, fingerprint or owner.
+ */
+export const GITHUB_AUTHORITY_CHANGED_EVENT = 'datatug:github-authority-changed';
+
+/**
+ * Writes the credential PAIR transactionally. A token-first/owner-second failure
+ * is rolled back to the exact previous values; when that cannot be established,
+ * the caller must announce the credential-free authority invalidation because
+ * the effective stored credential is unknown or changed.
+ */
+function writeGithubCredentialPair(
+  storage: Storage,
+  token: string,
+  owner: string | undefined,
+): 'stored' | 'rolled-back' | 'uncertain' {
+  let previousToken: string | null;
+  let previousOwner: string | null;
+  try {
+    previousToken = storage.getItem(GITHUB_TOKEN_STORAGE_KEY);
+    previousOwner = storage.getItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+  } catch {
+    return 'rolled-back';
+  }
+  try {
+    storage.setItem(GITHUB_TOKEN_STORAGE_KEY, token);
+    if (owner) storage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, owner);
+    else storage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+    return 'stored';
+  } catch {
+    try {
+      if (previousToken === null) storage.removeItem(GITHUB_TOKEN_STORAGE_KEY);
+      else storage.setItem(GITHUB_TOKEN_STORAGE_KEY, previousToken);
+      if (previousOwner === null) storage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+      else storage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, previousOwner);
+      return storage.getItem(GITHUB_TOKEN_STORAGE_KEY) === previousToken &&
+        storage.getItem(GITHUB_TOKEN_OWNER_STORAGE_KEY) === previousOwner
+        ? 'rolled-back'
+        : 'uncertain';
+    } catch {
+      return 'uncertain';
+    }
+  }
+}
+
+/**
  * Captures a pending GitHub redirect sign-in at start-up.
  *
  * Firebase keeps a pending redirect result once and gives it to whoever asks
@@ -40,10 +86,20 @@ export async function captureGithubRedirectSignIn(): Promise<void> {
       : undefined;
     const storage = tabStorage();
     if (token && storage) {
-      storage.setItem(GITHUB_TOKEN_STORAGE_KEY, token);
-      const owner = credential?.user?.uid;
-      if (owner) storage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, owner);
-      else storage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+      const written = writeGithubCredentialPair(
+        storage,
+        token,
+        credential?.user?.uid,
+      );
+      // A stored replacement and an unprovable partial write both change what
+      // readers can trust. A provable rollback left the old authority intact
+      // and announces nothing. The event carries no credential detail.
+      if (written !== 'rolled-back') {
+        // The bootstrap replacement changes the credential authority even
+        // though the app identity does not: readers and an opened training page
+        // must drop what they read or opened with the previous authority.
+        globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+      }
     }
   } catch {
     // A redirect that carries no usable credential is not an error worth

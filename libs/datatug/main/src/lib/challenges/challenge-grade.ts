@@ -103,6 +103,10 @@ export interface ChallengeSqlCaseResult {
   readonly problem?: string;
   readonly invariantId?: string;
   readonly message?: string;
+  /** Bounded same-count wrong-value examples (missing/unexpected rows). */
+  readonly missing?: number;
+  readonly unexpected?: number;
+  readonly examples?: readonly string[];
 }
 
 export interface ChallengeSqlPartResult {
@@ -134,6 +138,7 @@ export interface ChallengeTableResult {
   readonly pass: boolean;
   readonly problem?: string;
   readonly message?: string;
+  readonly examples?: readonly string[];
 }
 
 export interface ChallengeInvariantResult {
@@ -351,6 +356,9 @@ function gradeSqlCase(
         executionStatus: ChallengeExecutionStatus.completed,
         ...(diff.problem === undefined ? {} : { problem: diff.problem }),
         ...(diff.message === undefined ? {} : { message: diff.message }),
+        ...(diff.missing === undefined ? {} : { missing: diff.missing }),
+        ...(diff.unexpected === undefined ? {} : { unexpected: diff.unexpected }),
+        ...(diff.examples === undefined ? {} : { examples: diff.examples }),
       };
     }
     return casePass(fixture);
@@ -378,13 +386,24 @@ function gradeSqlCase(
           ? ChallengeGradeProblem.invariant
           : ChallengeGradeProblem.finalState;
     const invariantId = violatedInvariant(final);
+    const examples = final.tables
+      .flatMap((table) => table.examples ?? [])
+      .slice(0, 3);
     return {
       fixture,
       outcome: ChallengeOutcome.fail,
       executionStatus: ChallengeExecutionStatus.completed,
       problem,
       ...(invariantId === undefined ? {} : { invariantId }),
-      ...(final.message === undefined ? {} : { message: final.message }),
+      ...(final.message === undefined
+        ? {}
+        : {
+            message:
+              examples.length === 0
+                ? final.message
+                : `${final.message}; ${examples.join(' | ')}`,
+          }),
+      ...(examples.length === 0 ? {} : { examples }),
     };
   }
   if ((observation.runs ?? 1) > 1) {
@@ -548,6 +567,7 @@ export function evaluateFinalState(
       pass: diff.match,
       ...(diff.problem === undefined ? {} : { problem: diff.problem }),
       ...(diff.message === undefined ? {} : { message: diff.message }),
+      ...(diff.examples === undefined ? {} : { examples: diff.examples }),
     });
     if (!diff.match) {
       result.pass = false;

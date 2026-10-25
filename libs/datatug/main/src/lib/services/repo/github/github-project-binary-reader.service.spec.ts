@@ -18,6 +18,7 @@ import {
 } from './github-project-reader.service';
 import { NO_GITHUB_FILE_STORE } from './github-file-store-api';
 import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
   GITHUB_SIGNED_OUT_EVENT,
   GITHUB_USER_TOKEN,
   githubIdentity,
@@ -732,6 +733,30 @@ describe('GithubProjectBinaryReaderService', () => {
     expect(await pending).toBe('cancelled');
     const after = await reader.read(request());
     expect(Array.from(after.bytes)).toEqual([7, 8]);
+    expect(calls).toBe(2);
+  });
+
+  it('fences an in-flight read on a same-identity credential-authority change', async () => {
+    let calls = 0;
+    const fetchFn: GithubFetch = async () => {
+      calls += 1;
+      return calls === 1
+        ? hangingResponse().response
+        : new Response(new Uint8Array([9, 10]));
+    };
+    const reader = configureBinary(fetchFn, { token: () => 'signed-in' });
+    const pending = reader.read(request()).then(
+      () => 'resolved',
+      (error: GithubBinaryAssetError) => error.reason,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+
+    expect(await pending).toBe('cancelled');
+    const after = await reader.read(request());
+    expect(Array.from(after.bytes)).toEqual([9, 10]);
     expect(calls).toBe(2);
   });
 

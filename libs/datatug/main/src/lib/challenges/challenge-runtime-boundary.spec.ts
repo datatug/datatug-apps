@@ -25,6 +25,53 @@ function productionSources(): { readonly name: string; readonly text: string }[]
     .map((name) => ({ name, text: readFileSync(join(CHALLENGE_DIRECTORY, name), 'utf8') }));
 }
 
+const FORBIDDEN = [
+  /\bfetch\s*\(/u,
+  /XMLHttpRequest/u,
+  /WebSocket/u,
+  /Authorization/u,
+  /credentials/u,
+  /localStorage/u,
+  /sessionStorage/u,
+  /indexedDB/u,
+  /installOpfsSAHPoolVfs/u,
+  /openvaultdb/iu,
+  /query-dispatch/u,
+  /federated-query/u,
+  /browser-sqlite-query/u,
+  /http-credential/u,
+  /connector/iu,
+];
+
+/** The one approved federated-result contract import: the type only, never an executor. */
+const APPROVED_TYPE_ONLY_FEDERATED_IMPORT =
+  /^import\s+type\s+\{\s*FederatedQueryResult\s*\}\s+from\s+['"][^'"]*federated-query-executor['"];?$/mu;
+
+function boundaryViolations(name: string, text: string): string[] {
+  // Remove only that exact declaration, then apply the original forbidden
+  // patterns to everything that remains. A mixed file that adds
+  // `import { FederatedQueryService } ...` therefore stays visible instead of
+  // hiding behind the allowed type import elsewhere in the file.
+  const remainder = text.replace(APPROVED_TYPE_ONLY_FEDERATED_IMPORT, '');
+  const violations: string[] = [];
+  for (const pattern of FORBIDDEN) {
+    if (!pattern.test(remainder)) continue;
+    const key = String(pattern);
+    if (key === String(/sessionStorage/u) && name === 'challenge-attempt-store.ts')
+      continue;
+    if (key === String(/federated-query/u)) {
+      violations.push(
+        name === 'challenge-page-coordinator.ts'
+          ? 'federated-query execution import'
+          : key,
+      );
+      continue;
+    }
+    violations.push(key);
+  }
+  return violations;
+}
+
 describe('challenge runtime boundary', () => {
   it('pins the approved limits exactly', () => {
     expect(CHALLENGE_LIMITS).toEqual({
@@ -60,29 +107,51 @@ describe('challenge runtime boundary', () => {
   });
 
   it('has no network, credential, connector or browser-persistence path in the challenge runtime', () => {
-    const forbidden = [
-      /\bfetch\s*\(/u,
-      /XMLHttpRequest/u,
-      /WebSocket/u,
-      /Authorization/u,
-      /credentials/u,
-      /localStorage/u,
-      /sessionStorage/u,
-      /indexedDB/u,
-      /installOpfsSAHPoolVfs/u,
-      /openvaultdb/iu,
-      /query-dispatch/u,
-      /federated-query/u,
-      /browser-sqlite-query/u,
-      /http-credential/u,
-      /connector/iu,
-    ];
-    for (const source of productionSources()) {
-      for (const pattern of forbidden) {
-        expect({ file: source.name, pattern: String(pattern), hit: pattern.test(source.text) })
-          .toEqual({ file: source.name, pattern: String(pattern), hit: false });
-      }
+    const sources = productionSources();
+    for (const source of sources) {
+      const violations = boundaryViolations(source.name, source.text);
+      expect({ file: source.name, violations }).toEqual({
+        file: source.name,
+        violations: [],
+      });
     }
+  });
+
+  it('keeps the boundary allowlist to the owning capability, not whole files', () => {
+    // The one approved tab store owns sessionStorage.
+    expect(boundaryViolations('challenge-attempt-store.ts', "globalThis.sessionStorage")).toEqual([]);
+    // The coordinator may name the federated result only as a TYPE, never execute it.
+    expect(
+      boundaryViolations(
+        'challenge-page-coordinator.ts',
+        "import type { FederatedQueryResult } from '../queries/federated-query-executor';",
+      ),
+    ).toEqual([]);
+    expect(
+      boundaryViolations(
+        'challenge-page-coordinator.ts',
+        "import { executeFederatedQuery } from '../queries/federated-query-executor';",
+      ),
+    ).toContain('federated-query execution import');
+    // A mixed file cannot hide a value/service import behind an allowed type
+    // import elsewhere in the same source.
+    expect(
+      boundaryViolations(
+        'challenge-page-coordinator.ts',
+        "import type { FederatedQueryResult } from '../queries/federated-query-executor';\nimport { FederatedQueryService } from '../queries/federated-query.service';",
+      ),
+    ).toContain('federated-query execution import');
+    // Any other file mentioning session storage is still forbidden.
+    expect(
+      boundaryViolations('challenge-guided-panel.component.ts', 'sessionStorage.getItem(k)'),
+    ).toContain('/sessionStorage/u');
+    // A storage adapter may not smuggle in production query dispatch.
+    expect(
+      boundaryViolations(
+        'challenge-attempt-store.ts',
+        "import { QueryDispatchService } from '../queries/query-dispatch.service';",
+      ),
+    ).toContain('/query-dispatch/u');
   });
 
   it('leaves the production browser SQLite worker read-only', async () => {

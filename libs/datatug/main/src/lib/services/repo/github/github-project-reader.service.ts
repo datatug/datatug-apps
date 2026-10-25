@@ -27,6 +27,7 @@ import {
 } from './github-http';
 import {
   ANONYMOUS_GITHUB_IDENTITY,
+  GITHUB_AUTHORITY_CHANGED_EVENT,
   GITHUB_SIGNED_OUT_EVENT,
   GITHUB_USER_TOKEN,
   githubIdentity,
@@ -511,15 +512,23 @@ export class GithubProjectReaderService {
   private lastIdentity = ANONYMOUS_GITHUB_IDENTITY;
 
   constructor() {
-    // Sign-out or another account: what the old token read goes now, not at the next read.
+    // Sign-out, another account, or a replaced/forgotten/refused credential:
+    // what the old token read goes now, not at the next read. The app identity
+    // can stay the same across the last three, so the token identity is what
+    // the handler re-reads.
     const signedOut = () => {
       this.apiMemory.dropConditional();
       void this.auth();
     };
     globalThis.addEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
-    inject(DestroyRef).onDestroy(() =>
-      globalThis.removeEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut),
-    );
+    globalThis.addEventListener?.(GITHUB_AUTHORITY_CHANGED_EVENT, signedOut);
+    inject(DestroyRef).onDestroy(() => {
+      globalThis.removeEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        signedOut,
+      );
+    });
   }
   // A cache that does not answer is no cache (see `guardGithubFileStore`): no read waits for it for long.
   private readonly store = guardGithubFileStore(
