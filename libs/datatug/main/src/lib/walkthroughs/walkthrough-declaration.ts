@@ -2211,7 +2211,8 @@ function validAssetPath(path: string): boolean {
   if (
     path === '' ||
     path.startsWith('/') ||
-    /[\\?#:]/u.test(path)
+    /[\\?#]/u.test(path) ||
+    /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(path)
   ) {
     return false;
   }

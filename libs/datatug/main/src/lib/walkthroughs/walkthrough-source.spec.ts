@@ -147,6 +147,35 @@ describe('walkthrough source pins', () => {
       chapters: ['retries'],
     });
   });
+
+  it('allows a colon inside an asset path segment and refuses a URL scheme', () => {
+    const bytes = readWalkthroughTrainingDeclarationBytes(
+      'declarations-v2/v2-minimal.json',
+    );
+    const sourceText = new TextDecoder().decode(bytes);
+    const withColon = parseWalkthroughTrainingDeclaration(
+      'training-demo',
+      new TextEncoder().encode(
+        sourceText.replace(
+          'training/package.json',
+          'training/2024:01/package.json',
+        ),
+      ),
+    );
+    expect(withColon.accepted).toBe(true);
+    const withScheme = parseWalkthroughTrainingDeclaration(
+      'training-demo',
+      new TextEncoder().encode(
+        sourceText.replace(
+          'training/package.json',
+          'https://example.com/package.json',
+        ),
+      ),
+    );
+    expect(withScheme.accepted).toBe(false);
+    expect(withScheme.issues[0]?.code).toBe('invalid_path');
+    expect(withScheme.issues[0]?.path).toBe('/trainingPackage/path');
+  });
 });
 
 describe('walkthrough training resolution', () => {
