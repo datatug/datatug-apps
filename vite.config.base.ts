@@ -33,10 +33,11 @@ const MODULE_MOCK = /\bvi\.((do)?[mM]ock|doUnmock|resetModules)\(/;
  * Generic opt-in for a spec that cannot share a module graph with another file: a stateful module singleton
  * (for example one Emscripten instance per JS realm, whose memory another spec in the worker may already have
  * grown) is only correct in a fresh module graph. This stays feature-neutral: the shared config must not name a
- * particular spec. Put the marker in a line comment near the top of the spec.
+ * particular spec. The marker must be the first non-whitespace source line, so text inside a template literal
+ * or a later comment cannot opt a file into isolation.
  */
 export const MODULE_ISOLATION_MARKER = '@vitest-module-isolation';
-const EXPLICIT_MODULE_ISOLATION = new RegExp(`^\\s*//\\s*${MODULE_ISOLATION_MARKER}\\b`, 'm');
+const EXPLICIT_MODULE_ISOLATION = new RegExp(`^\\s*//\\s*${MODULE_ISOLATION_MARKER}\\b`);
 
 function needsOwnModuleGraph(source: string): boolean {
   return MODULE_MOCK.test(source) || EXPLICIT_MODULE_ISOLATION.test(source);

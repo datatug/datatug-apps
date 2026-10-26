@@ -89,6 +89,24 @@ describe('createBaseViteConfig shared/isolated partition', () => {
     expect(isolatedConfig).toMatchObject({ pool: 'forks', isolate: true });
   });
 
+  it('ignores marker-looking lines inside template literals or after source code', () => {
+    writeSpec('template.spec.ts', 'const text = `\n// ' + MODULE_ISOLATION_MARKER + '\n`;');
+    writeSpec('later-comment.spec.ts', 'const value = 1;\n// ' + MODULE_ISOLATION_MARKER);
+
+    expect(specFilesNeedingModuleIsolation(root)).toEqual([]);
+    const { shared, isolated } = partition();
+    expect(shared).toEqual([]);
+    expect(isolated).toEqual([]);
+  });
+
+  it('selects a marked module-mocking spec exactly once', () => {
+    writeSpec('both.spec.ts', `\n  // ${MODULE_ISOLATION_MARKER}\nvi.mock('./dependency', () => ({}));`);
+
+    const { shared, isolated } = partition();
+    expect(shared).toEqual(['src/both.spec.ts']);
+    expect(isolated).toEqual(['src/both.spec.ts']);
+  });
+
   it('runs every spec exactly once: isolated specs are excluded from the shared run', () => {
     writeSpec('ordinary.spec.ts', "it('ordinary', () => expect(1).toBe(1));");
     writeSpec('mocking.spec.ts', "vi.mock('./dependency', () => ({}));");
