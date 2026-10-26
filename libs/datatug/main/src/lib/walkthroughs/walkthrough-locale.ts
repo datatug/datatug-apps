@@ -187,7 +187,15 @@ function unsupportedSingleton(singleton: string): LocaleIssue {
 }
 
 function rangeContains(ranges: readonly LocaleRange[], value: string): boolean {
-  return ranges.some((range) => value >= range.low && value <= range.high);
+  return ranges.some((range) => {
+    // Each registered range is a same-length family. Lexical comparison alone
+    // would admit a longer lookalike such as qaaa through qaa..qtz, so the
+    // candidate must match both endpoints in length first.
+    if (value.length !== range.low.length || value.length !== range.high.length) {
+      return false;
+    }
+    return value >= range.low && value <= range.high;
+  });
 }
 
 /**
@@ -215,12 +223,9 @@ function resolveLocale(input: string, authored: boolean): LocaleResult {
       message: 'explicit locale is empty; absence is a caller decision',
     });
   }
-  if (input.length > WALKTHROUGH_LOCALE_MAX_CHARACTERS) {
-    return refusal({
-      code: LocaleIssueCode.tooLong,
-      message: `locale exceeds ${WALKTHROUGH_LOCALE_MAX_CHARACTERS} characters`,
-    });
-  }
+  // ASCII is checked before the bound so both implementations agree that a
+  // multibyte or non-BMP input is non_ascii, whatever its UTF-8 byte length or
+  // UTF-16 code-unit length would otherwise suggest.
   for (let index = 0; index < input.length; index++) {
     if (input.charCodeAt(index) >= 0x80) {
       return refusal({
@@ -228,6 +233,12 @@ function resolveLocale(input: string, authored: boolean): LocaleResult {
         message: 'locale must contain only US-ASCII characters',
       });
     }
+  }
+  if (input.length > WALKTHROUGH_LOCALE_MAX_CHARACTERS) {
+    return refusal({
+      code: LocaleIssueCode.tooLong,
+      message: `locale exceeds ${WALKTHROUGH_LOCALE_MAX_CHARACTERS} characters`,
+    });
   }
 
   const whole = WHOLE_TAGS.get(input.toLowerCase());
@@ -245,6 +256,8 @@ function resolveLocaleParts(parts: LocaleParts, authored: boolean): LocaleResult
   const issue = validateLocaleRegistry(parts, authored);
   if (issue !== undefined) return refusal(issue);
   const canonical = canonicalizeLocaleParts(parts);
+  const collision = validateCanonicalLocaleParts(canonical);
+  if (collision !== undefined) return refusal(collision);
   const tag = renderLocaleParts(canonical);
   if (tag === undefined) {
     return refusal({
@@ -253,6 +266,28 @@ function resolveLocaleParts(parts: LocaleParts, authored: boolean): LocaleResult
     });
   }
   return success(tag, canonicalPrimaryLanguage(canonical));
+}
+
+/**
+ * Reject a canonical form that only becomes invalid after Preferred-Value
+ * substitution. Variants keep their authored order and are never
+ * deduplicated: a collision refuses the whole tag instead of rewriting it.
+ */
+function validateCanonicalLocaleParts(
+  parts: LocaleParts,
+): LocaleIssue | undefined {
+  const seen = new Set<string>();
+  for (const variant of parts.variants) {
+    if (seen.has(variant)) {
+      return {
+        code: LocaleIssueCode.duplicateVariant,
+        subtag: variant,
+        message: `variant subtag '${variant}' collides after Preferred-Value substitution`,
+      };
+    }
+    seen.add(variant);
+  }
+  return undefined;
 }
 
 function parseLocaleSyntax(input: string): LocaleParseResult {
@@ -482,6 +517,20 @@ function validateLocaleRegistry(
   return undefined;
 }
 
+/**
+ * Return the registered Preferred-Value for a value, or the value itself when
+ * the table has none. All four subtag mappings share this pure path, so the
+ * currently empty script table keeps its future semantics without a separate
+ * untestable branch.
+ */
+function preferredSubtag(
+  table: ReadonlyMap<string, string>,
+  value: string,
+): string {
+  const preferred = table.get(value);
+  return preferred === undefined ? value : preferred;
+}
+
 function canonicalizeLocaleParts(parts: LocaleParts): LocaleParts {
   const canonical: LocaleParts = {
     language: parts.language,
@@ -496,22 +545,23 @@ function canonicalizeLocaleParts(parts: LocaleParts): LocaleParts {
     privateUse: [...parts.privateUse],
     privateOnly: parts.privateOnly,
   };
-  const language = LOCALE_PREFERRED_LANGUAGES.get(canonical.language);
-  if (language !== undefined) canonical.language = language;
+  canonical.language = preferredSubtag(
+    LOCALE_PREFERRED_LANGUAGES,
+    canonical.language,
+  );
   if (canonical.extlang !== '') {
     if (LOCALE_EXTLANG_PREFIXES.has(canonical.extlang)) {
-      canonical.language = canonical.extlang;
-      const preferred = LOCALE_PREFERRED_LANGUAGES.get(canonical.language);
-      if (preferred !== undefined) canonical.language = preferred;
+      canonical.language = preferredSubtag(
+        LOCALE_PREFERRED_LANGUAGES,
+        canonical.extlang,
+      );
       canonical.extlang = '';
     }
   }
-  const script = LOCALE_PREFERRED_SCRIPTS.get(canonical.script);
-  if (script !== undefined) canonical.script = script;
-  const region = LOCALE_PREFERRED_REGIONS.get(canonical.region);
-  if (region !== undefined) canonical.region = region;
-  canonical.variants = canonical.variants.map(
-    (variant) => LOCALE_PREFERRED_VARIANTS.get(variant) ?? variant,
+  canonical.script = preferredSubtag(LOCALE_PREFERRED_SCRIPTS, canonical.script);
+  canonical.region = preferredSubtag(LOCALE_PREFERRED_REGIONS, canonical.region);
+  canonical.variants = canonical.variants.map((variant) =>
+    preferredSubtag(LOCALE_PREFERRED_VARIANTS, variant),
   );
   canonical.extensions.sort((left, right) =>
     left.singleton < right.singleton

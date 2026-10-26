@@ -27,7 +27,7 @@ export const WALKTHROUGH_TRAINING_PARITY_ROOT = join(
 
 /** The exact Core revision whose locale profile fixtures are copied below. */
 export const WALKTHROUGH_LOCALE_PARITY_CORE_COMMIT =
-  '4f7b3997a076e54bde659eb52195fc55984846f7';
+  '70f597790e19e8e61eec210112f0e9d544dfb795';
 
 export const WALKTHROUGH_LOCALE_PARITY_SOURCE_PREFIX =
   'pkg/walkthrough/testdata/locale/';
@@ -35,7 +35,7 @@ export const WALKTHROUGH_LOCALE_PARITY_SOURCE_PREFIX =
 export const WALKTHROUGH_LOCALE_PARITY_ROOT = join(
   dirname(fileURLToPath(import.meta.url)),
   'fixtures',
-  'core-locale-4f7b399',
+  'core-locale-70f5977',
   'locale',
 );
 
@@ -46,7 +46,7 @@ export const WALKTHROUGH_LOCALE_FIXTURE_SHA256 = Object.freeze({
   'locale-provenance.json':
     '7393eef9cc369af54f5e5f56d1fec9e484723198b61b2075fdfd1e307854a9cb',
   'locale-corpus.json':
-    'cb788dd7a4be4fc9a42c6458b975f4139895ea8b3c63eedf5dff272fa18a8ba8',
+    'fe78fae6f9859d66ae3272b9491e49ed2b70d1a4abc56f67de489b2b0e76c49e',
 } as const);
 
 export function readWalkthroughLocaleBytes(name: string): Uint8Array {

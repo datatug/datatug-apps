@@ -469,15 +469,126 @@ describe('walkthrough locale profile', () => {
     expect(admitAuthoredLocale('en-xyz').accepted).toBe(false);
   });
 
-  it('applies a generic registered script preferred value', () => {
-    // This snapshot registers no script Preferred-Value; exercise the generic
-    // branch through a temporary entry and restore the generated table.
-    const scripts = LOCALE_PREFERRED_SCRIPTS as Map<string, string>;
-    scripts.set('Test', 'Latn');
-    try {
-      expect(normalizeVisitorLocale('en-Test').tag).toBe('en-Latn');
-    } finally {
-      scripts.delete('Test');
+  it('requires equal-length private-use range subtags', () => {
+    for (const operation of [admitAuthoredLocale, normalizeVisitorLocale]) {
+      for (const input of [
+        'qaa',
+        'qtz',
+        'en-Qaaa',
+        'en-Qabx',
+        'en-AA',
+        'en-QM',
+        'en-QZ',
+        'en-XA',
+        'en-XZ',
+        'en-ZZ',
+      ]) {
+        expect(operation(input).accepted, input).toBe(true);
+      }
+    }
+
+    for (const input of ['qaaa', 'qaab', 'qaaabcd', 'QAAA']) {
+      const result = admitAuthoredLocale(input);
+      expect(result.accepted, input).toBe(false);
+      expect(result.tag, input).toBe('');
+      expect(localeResultError(result)?.issues[0]?.code, input).toBe(
+        'unsupported_registry_version',
+      );
+      expect(result.issues[0]?.subtag, input).toBe(input.toLowerCase());
+    }
+    for (const [input, canonical] of [
+      ['qaaa', 'qaaa'],
+      ['qaab', 'qaab'],
+      ['qaaabcd', 'qaaabcd'],
+      ['QAAA', 'qaaa'],
+    ] as const) {
+      const result = normalizeVisitorLocale(input);
+      expect(result.accepted, input).toBe(true);
+      expect(result.tag, input).toBe(canonical);
+      expect(result.primaryLanguage, input).toBe(canonical);
+    }
+  });
+
+  it('rejects variants that collide after preferred substitution', () => {
+    for (const operation of [admitAuthoredLocale, normalizeVisitorLocale]) {
+      for (const input of [
+        'ja-Latn-heploc-alalc97',
+        'ja-Latn-alalc97-heploc',
+        'JA-latn-HEPLOC-alalc97',
+      ]) {
+        const result = operation(input);
+        expect(result.accepted, input).toBe(false);
+        expect(result.tag, input).toBe('');
+        expect(localeResultError(result)?.issues[0]?.code, input).toBe(
+          'duplicate_variant',
+        );
+        expect(result.issues[0]?.subtag, input).toBe('alalc97');
+        expect(result.issues[0]?.message, input).toContain('Preferred-Value');
+      }
+    }
+    for (const operation of [admitAuthoredLocale, normalizeVisitorLocale]) {
+      const valid = operation('ja-Latn-heploc');
+      expect(valid.accepted).toBe(true);
+      expect(valid.tag).toBe('ja-Latn-alalc97');
+      const repeated = operation(valid.tag);
+      expect(repeated.accepted).toBe(true);
+      expect(repeated.tag).toBe(valid.tag);
+    }
+  });
+
+  it('checks non-ASCII before the character bound', () => {
+    const cases = [
+      ['multibyte-33', 'é'.repeat(33)],
+      ['multibyte-65', 'é'.repeat(65)],
+      ['nonbmp-short', 'en-😀'],
+      ['nonbmp-long', `en-${'😀'.repeat(20)}`],
+      ['ascii-64-then-multibyte', `${'a'.repeat(64)}é`],
+      ['utf16-64-utf8-65-mixed', `en-${'a'.repeat(60)}é`],
+    ] as const;
+    for (const [name, input] of cases) {
+      for (const operation of [admitAuthoredLocale, normalizeVisitorLocale]) {
+        const result = operation(input);
+        expect(result.accepted, name).toBe(false);
+        expect(localeResultError(result)?.issues[0]?.code, name).toBe(
+          'non_ascii',
+        );
+        expect(result.tag, name).toBe('');
+      }
+    }
+    for (const operation of [admitAuthoredLocale, normalizeVisitorLocale]) {
+      expect(localeResultError(operation(''))?.issues[0]?.code).toBe(
+        'empty_locale',
+      );
+      expect(
+        localeResultError(
+          operation('a'.repeat(WALKTHROUGH_LOCALE_MAX_CHARACTERS + 1)),
+        )?.issues[0]?.code,
+      ).toBe('too_long');
+    }
+  });
+
+  it('applies the canonical output bound to supported public input', () => {
+    const input = `ja-Latn-heploc-x-${'abcdefgh-'.repeat(5)}ab`;
+    expect(input).toHaveLength(WALKTHROUGH_LOCALE_MAX_CHARACTERS);
+    for (const operation of [admitAuthoredLocale, normalizeVisitorLocale]) {
+      const result = operation(input);
+      expect(result.accepted).toBe(false);
+      expect(result.tag).toBe('');
+      expect(localeResultError(result)?.issues[0]?.code).toBe('too_long');
+    }
+  });
+
+  it('keeps every accepted canonical tag idempotent', () => {
+    const corpus = readLocaleCorpus();
+    for (const vector of corpus.vectors) {
+      if (!vector.want.accepted) continue;
+      const operation = operationFor(vector.operation);
+      const first = operation(vector.input);
+      expect(first.accepted, vector.id).toBe(true);
+      const second = operation(first.tag);
+      expect(second.accepted, `${vector.id}: ${first.tag}`).toBe(true);
+      expect(second.tag, vector.id).toBe(first.tag);
+      expect(second.primaryLanguage, vector.id).toBe(first.primaryLanguage);
     }
   });
 });

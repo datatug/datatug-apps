@@ -105,9 +105,9 @@ every file hash and its corpus hash; the training provenance also records the
 unchanged base /1 corpus hash. The parity specs re-hash the checked-in bytes and
 run every vector through the explicit entry point named by `operation`.
 
-`fixtures/core-locale-4f7b399/locale/` contains byte-identical copies of the
+`fixtures/core-locale-70f5977/locale/` contains byte-identical copies of the
 pinned locale tables, provenance and expected-value corpus from Core commit
-`4f7b3997a076e54bde659eb52195fc55984846f7`. `walkthrough-locale-tables.ts` is
+`70f597790e19e8e61eec210112f0e9d544dfb795`. `walkthrough-locale-tables.ts` is
 generated from that fixture by
 `fixtures/generate-locale-tables.mjs`; the locale spec asserts the committed
 table hash, every inventory and every grandfathered/redundant record without
