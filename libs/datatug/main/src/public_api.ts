@@ -97,3 +97,31 @@ export type {
   WorkItem,
   WorkLink,
 } from './lib/work/work.models';
+
+// Ordinary walkthrough /1 declaration contract. Pure and framework-free: the
+// exported module closure has no Angular, DOM, player, worker, network or
+// storage import. This exposes contracts only, not the /1 navigation journey.
+export {
+  WALKTHROUGH_SCHEMA_V1,
+  WALKTHROUGH_LIMITS,
+  WALKTHROUGH_DEFAULT_MODES,
+  walkthroughDeclarationPath,
+  walkthroughProjection,
+  type WalkthroughChapter,
+  type WalkthroughCondition,
+  type WalkthroughDeclaration,
+  type WalkthroughExit,
+  type WalkthroughNamedValue,
+  type WalkthroughParseResult,
+  type WalkthroughScalar,
+  type WalkthroughStep,
+  type WalkthroughSupport,
+  type WalkthroughTarget,
+  type WalkthroughValue,
+} from './lib/walkthroughs/walkthrough-contract';
+export { parseWalkthroughDeclaration } from './lib/walkthroughs/walkthrough-declaration';
+export {
+  WalkthroughContractError,
+  WalkthroughIssueCode,
+  type WalkthroughIssue,
+} from './lib/walkthroughs/walkthrough-error';
