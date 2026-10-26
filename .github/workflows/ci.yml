@@ -1119,6 +1119,19 @@ jobs:
           DATATUG_E2E_GITHUB_PINS: demo-agent
         run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1
 
+      # The one journey test that needs a third-party service (J2b "with network": the agent fetches countriesnow.space).
+      # The gated step above leaves @live-network out, so an outage there cannot block landing or deployment; this step
+      # still runs it on every push and pull request, and a failure shows as this step's warning, not the job's.
+      - name: Live HTTP reference source (countriesnow.space, non-gating)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_DEMO_DIR: ${{ github.workspace }}/datatug-demo-project/demo-project-1
+          DATATUG_E2E_GITHUB_PINS: demo-agent
+          DATATUG_E2E_LIVE_NETWORK: '1'
+        run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1 --grep @live-network
+
       - name: Download and verify Session continuity CLI
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: |

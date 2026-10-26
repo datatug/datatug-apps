@@ -31,7 +31,12 @@ for (const width of [390, 1280]) {
     await expect(grid.locator('.ag-cell').filter({ hasText: /^59$/ })).toBeVisible();
     expect(downloads).toBe(1);
     await page.reload();
+    // A reload is a cold load again (dev-mode boot, then a fresh SQLite download and run): wait for the editor and
+    // the result with the same budget as the first load above. The 5 s default flaked here (run 40243461442: the
+    // first load alone took 5.6 s to show the editor).
+    await expect(editor).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await editor.locator('.cm-line').allTextContents()).join('\n')).toBe(sql);
+    await expect(grid.getByTestId('results-grid-count')).toContainText('1 row', { timeout: 30_000 });
     await expect(grid.locator('.ag-cell').filter({ hasText: /^59$/ })).toBeVisible();
     expect(downloads).toBe(2);
   });

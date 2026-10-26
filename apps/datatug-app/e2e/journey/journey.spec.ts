@@ -489,7 +489,12 @@ test.describe('J2b — HTTP reference source', () => {
   // for Canada, so both sub-tests exercise the same real currency (CAD),
   // never a hand-picked assertion divorced from the actual recorded data.
 
-  test('with network: selecting Country=Canada runs country-facts live and shows CAD', async ({
+  // The live half reaches countriesnow.space from the real agent process, which no browser route can answer and
+  // whose guarded dialer refuses a loopback stand-in. A third-party outage then failed the required journey check
+  // (run 40191458979: run_query answered 503 SOURCE_UNAVAILABLE). So it is tagged @live-network: the gated journey
+  // run leaves it out (playwright.config.ts), and the non-gating "live HTTP source" step of the journey job runs it
+  // with DATATUG_E2E_LIVE_NETWORK=1. The offline sub-test below stays gated and needs no network.
+  test('with network: selecting Country=Canada runs country-facts live and shows CAD', { tag: '@live-network' }, async ({
     agentServer,
     page,
   }) => {
