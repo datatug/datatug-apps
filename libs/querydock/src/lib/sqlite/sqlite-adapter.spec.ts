@@ -51,6 +51,56 @@ async function query(
   return { ...result, columns, rows };
 }
 describe('real official SQLite WASM adapter', () => {
+  it('uses native statement boundaries for EXPLAIN and never executes an admitted mutation or rejected script', async () => {
+    const db = await database();
+    const rows: (readonly QueryDockCell[])[] = [];
+    const sink = {
+      columns: () => undefined,
+      row: (row: readonly QueryDockCell[]) => {
+        rows.push(row);
+        return true;
+      },
+    };
+    await db.query(
+      {
+        ...bindNamedParameters(
+          "SELECT ';' AS label, * FROM vessels WHERE id = :id",
+          { id: { type: 'number', value: 1 } },
+          'sqlite',
+        ),
+        mode: 'explain',
+      },
+      sink,
+    );
+    expect(rows.flat().map(String).join(' ')).toMatch(/SEARCH|SCAN/i);
+    await db.query(
+      {
+        ...bindNamedParameters('DELETE FROM vessels', {}, 'sqlite'),
+        mode: 'explain',
+      },
+      sink,
+    );
+    expect(
+      (await query(db, 'SELECT COUNT(*) FROM vessels')).rows.flat().map(String),
+    ).toEqual(['2']);
+    await expect(
+      db.query(
+        {
+          ...bindNamedParameters(
+            "DELETE FROM vessels; SELECT ';'",
+            {},
+            'sqlite',
+          ),
+          mode: 'explain',
+        },
+        sink,
+      ),
+    ).rejects.toThrow('one');
+    expect(
+      (await query(db, 'SELECT COUNT(*) FROM vessels')).rows.flat().map(String),
+    ).toEqual(['2']);
+  });
+
   it('pins the actual SQLite version and native enforceable 128MiB WASM maximum', async () => {
     expect(adapter.engineVersion).toBe('3.54.1');
     const module = await loadQueryDockSqliteModule();

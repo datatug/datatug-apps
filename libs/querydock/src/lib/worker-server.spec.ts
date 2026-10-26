@@ -94,6 +94,35 @@ function setup(overrides: Partial<QueryDockDatabase> = {}) {
   return { scope, db, adapter, factory, steps, disposed, initialize, run };
 }
 describe('worker server phase/stream boundary (fake adapters)', () => {
+  it('passes runtime-only explain mode and rejects unknown modes before applying schema or executing queries', async () => {
+    const h = setup();
+    await h.initialize();
+    h.scope.send({
+      op: 'run',
+      generation: 1,
+      mode: 'explain',
+      snapshot: validateSnapshot(vectors[0].snapshot),
+    });
+    await h.scope.until('complete');
+    expect(h.db.query).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'explain' }),
+      expect.anything(),
+    );
+    const invalid = setup();
+    await invalid.initialize();
+    invalid.scope.listener?.({
+      data: {
+        op: 'run',
+        generation: 1,
+        mode: 'analyze',
+        snapshot: validateSnapshot(vectors[0].snapshot),
+      },
+    });
+    await invalid.scope.until('error');
+    expect(invalid.db.query).not.toHaveBeenCalled();
+    expect(invalid.db.applySchema).not.toHaveBeenCalled();
+  });
+
   it('opens fresh state, applies schema then seed, and only then executes a separately bound query', async () => {
     const fixture = validateSnapshot(vectors[0].snapshot);
     const snapshot = {

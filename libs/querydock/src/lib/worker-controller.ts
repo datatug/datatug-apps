@@ -21,6 +21,7 @@ interface Session {
   readonly worker: QueryDockWorkerLike;
   readonly generation: number;
   readonly snapshot: QueryDockSnapshot;
+  readonly mode?: 'explain';
   readonly resolve: (result: QueryDockRunResult) => void;
   readonly reject: (error: Error) => void;
   readonly stream: QueryDockResultStream;
@@ -44,6 +45,12 @@ export class QueryDockWorkerController implements QueryDockExecutor {
         'disposed',
       );
     this.invalidate('replacement');
+    if (request.mode !== undefined && request.mode !== 'explain')
+      throw new QueryDockRuntimeError(
+        'engine',
+        'Invalid run mode.',
+        'protocol',
+      );
     let snapshot: QueryDockSnapshot;
     try {
       snapshot = validateSnapshot(request.snapshot);
@@ -77,6 +84,7 @@ export class QueryDockWorkerController implements QueryDockExecutor {
         worker,
         generation: this.#generation,
         snapshot,
+        ...(request.mode ? { mode: request.mode } : {}),
         resolve,
         reject,
         stream: new QueryDockResultStream(),
@@ -227,6 +235,7 @@ export class QueryDockWorkerController implements QueryDockExecutor {
           op: 'run',
           generation: session.generation,
           snapshot: session.snapshot,
+          ...(session.mode ? { mode: session.mode } : {}),
         });
         return;
       }

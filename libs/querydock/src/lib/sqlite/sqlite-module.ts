@@ -1,6 +1,7 @@
+import { QUERYDOCK_ENGINE_VERSIONS } from '../engine-versions';
 import initSqlite3 from '@sqlite.org/sqlite-wasm';
 import type { Sqlite3Static } from '@sqlite.org/sqlite-wasm';
-export const QUERYDOCK_SQLITE_VERSION = '3.54.1';
+export const QUERYDOCK_SQLITE_VERSION = QUERYDOCK_ENGINE_VERSIONS.sqlite;
 export const QUERYDOCK_SQLITE_PACKAGE_VERSION = '3.54.1-build1';
 export interface QueryDockSqliteModule {
   readonly sqlite3: Sqlite3Static;

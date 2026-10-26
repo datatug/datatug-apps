@@ -117,7 +117,14 @@ export function serveQueryDockWorker(
         });
         return;
       }
-      protocolObject(value, ['op', 'generation', 'snapshot']);
+      protocolObject(value, [
+        'op',
+        'generation',
+        'snapshot',
+        ...(Object.hasOwn(data, 'mode') ? ['mode'] : []),
+      ]);
+      if (Object.hasOwn(data, 'mode') && data['mode'] !== 'explain')
+        throw new Error('Invalid run mode.');
       if (data['op'] !== 'run' || state !== 'ready' || !adapter)
         throw new Error('Worker is not ready for a run.');
       state = 'running';
@@ -150,23 +157,29 @@ export function serveQueryDockWorker(
         await database.applySeed(snapshot.seed);
         if (isCancelled()) return;
         pane = 'query';
-        const result = await database.query(bound, {
-          columns: (columns) => {
-            if (state !== 'running') return;
-            send({
-              op: 'columns',
-              generation,
-              columns: stream.setColumns(columns),
-            });
+        const result = await database.query(
+          {
+            ...bound,
+            ...(data['mode'] === 'explain' ? { mode: 'explain' as const } : {}),
           },
-          row: (row) => {
-            if (state !== 'running') return false;
-            const accepted = stream.addRow(row);
-            if (!accepted) return false;
-            send({ op: 'rows', generation, rows: [accepted] });
-            return true;
+          {
+            columns: (columns) => {
+              if (state !== 'running') return;
+              send({
+                op: 'columns',
+                generation,
+                columns: stream.setColumns(columns),
+              });
+            },
+            row: (row) => {
+              if (state !== 'running') return false;
+              const accepted = stream.addRow(row);
+              if (!accepted) return false;
+              send({ op: 'rows', generation, rows: [accepted] });
+              return true;
+            },
           },
-        });
+        );
         if (isCancelled()) return;
         if (!stream.initialized)
           send({ op: 'columns', generation, columns: stream.setColumns([]) });

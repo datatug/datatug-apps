@@ -2,3 +2,8 @@
 @import '@ionic/angular/css/normalize.css';
 @import '@ionic/angular/css/structure.css';
 @import '@ionic/angular/css/typography.css';
+html,
+body {
+  min-width: 0;
+  margin: 0;
+}

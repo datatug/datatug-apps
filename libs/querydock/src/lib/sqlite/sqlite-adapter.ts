@@ -186,7 +186,11 @@ class SqliteDatabase implements QueryDockDatabase {
     this.#assertOpen();
     this.#phase = 'query';
     const before = this.#db.changes(true);
-    const captured = this.#script(query.sql, query.values, true);
+    const sql =
+      query.mode === 'explain'
+        ? `EXPLAIN QUERY PLAN ${this.#singleStatement(query.sql)}`
+        : query.sql;
+    const captured = this.#script(sql, query.values, true);
     sink.columns(captured.columns);
     for (const row of captured.stream.rows) if (!sink.row(row)) break;
     const metadata = this.#schema();
@@ -195,6 +199,53 @@ class SqliteDatabase implements QueryDockDatabase {
       schema: metadata.tables,
       truncated: captured.stream.truncated || metadata.truncated,
     };
+  }
+  /** Native prepare/tail admission runs no statements, including when a later statement is rejected. */
+  #singleStatement(sql: string): string {
+    const { capi: c, wasm } = this.#sqlite;
+    const bytes = encoder.encode(sql);
+    if (sql.includes('\0') || bytes.length > 512 * 1024)
+      throw new Error('Invalid SQL source.');
+    const pointer = wasm.alloc(bytes.length + 1),
+      holders = wasm.allocPtr(2);
+    let offset = 0,
+      count = 0,
+      single = '';
+    try {
+      wasm.heap8u().set(bytes, pointer);
+      wasm.poke8(pointer + bytes.length, 0);
+      while (offset < bytes.length) {
+        wasm.pokePtr(holders[0], 0);
+        this.#check(
+          c.sqlite3_prepare_v3(
+            this.#db,
+            pointer + offset,
+            bytes.length - offset,
+            0,
+            holders[0],
+            holders[1],
+          ),
+        );
+        const statement = wasm.peekPtr(holders[0]),
+          next = wasm.peekPtr(holders[1]) - pointer;
+        if (next <= offset)
+          throw new Error('SQLite did not advance its statement parser.');
+        offset = next;
+        if (!statement) continue;
+        try {
+          count++;
+          single = c.sqlite3_sql(statement) ?? '';
+        } finally {
+          c.sqlite3_finalize(statement);
+        }
+      }
+      if (count !== 1)
+        throw new Error('Explain supports one statement, without ANALYZE.');
+      return single;
+    } finally {
+      wasm.dealloc(pointer);
+      wasm.dealloc(holders[0]);
+    }
   }
   #script(
     sql: string,
@@ -418,7 +469,7 @@ class SqliteDatabase implements QueryDockDatabase {
   }
 }
 export async function createQueryDockSqliteAdapter(
-  engineVersion = QUERYDOCK_SQLITE_VERSION,
+  engineVersion: string = QUERYDOCK_SQLITE_VERSION,
   wasmUrl?: string,
 ): Promise<QueryDockEngineAdapter> {
   if (engineVersion !== QUERYDOCK_SQLITE_VERSION)

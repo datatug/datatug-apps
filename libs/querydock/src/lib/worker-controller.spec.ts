@@ -60,6 +60,24 @@ function setup() {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 describe('dedicated-worker run lifecycle (protocol doubles, not engine acceptance)', () => {
+  it('owns the runtime explain mode and rejects unknown caller modes before worker allocation', async () => {
+    const { controller, workers, request } = setup();
+    await expect(
+      controller.run({ ...request(), mode: 'analyze' } as unknown as Parameters<
+        typeof controller.run
+      >[0]),
+    ).rejects.toMatchObject({ code: 'protocol' });
+    expect(workers).toHaveLength(0);
+    const pending = controller.run({ ...request(), mode: 'explain' });
+    workers[0].ready();
+    expect(workers[0].requests[1]).toMatchObject({
+      op: 'run',
+      mode: 'explain',
+    });
+    workers[0].complete();
+    await pending;
+  });
+
   it('separates 60 second initialization and 10 second fixture/query deadlines', async () => {
     const { controller, workers, request } = setup();
     const pending = controller.run(request());

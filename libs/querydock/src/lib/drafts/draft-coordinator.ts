@@ -39,7 +39,8 @@ export class QueryDockDraftCoordinator {
   readonly notice = LOCAL_DRAFT_NOTICE;
   #initialized = false;
   #disposed = false;
-  #loading: Promise<void> | undefined;
+  #loading: Promise<boolean> | undefined;
+  #initializing: Promise<void> | undefined;
   #saving: Promise<void> | undefined;
   #revision = 1;
   #savedRevision = 0;
@@ -78,24 +79,30 @@ export class QueryDockDraftCoordinator {
   /** Call before enabling edit controls. Concurrent callers share the same restore. */
   initialize(): Promise<void> {
     this.#alive();
-    if (this.#loading) return this.#loading;
-    if (this.#initialized) return Promise.resolve();
-    return this.#load();
+    if (this.#initializing) return this.#initializing;
+    if (this.#initialized && !this.#loading) return Promise.resolve();
+    const pending = (this.#loading ?? this.#load())
+      .then(() => undefined)
+      .finally(() => {
+        this.#initializing = undefined;
+      });
+    this.#initializing = pending;
+    return pending;
   }
-  /** Explicit destructive restore. UI must offer download before discarding unsaved edits. */
-  reloadStored(): Promise<void> {
+  /** Explicit destructive restore. True means stored data was applied; false keeps recovery buffers necessary. */
+  reloadStored(): Promise<boolean> {
     this.#alive();
     if (this.#saving)
       throw new Error('Wait for the current save before reloading drafts.');
     if (this.#loading) return this.#loading;
     return this.#load();
   }
-  #load(): Promise<void> {
+  #load(): Promise<boolean> {
     this.#status.set({ phase: 'loading', message: 'Loading browser drafts…' });
     const pending = (async () => {
       try {
         const restored = await this.repository.load();
-        if (this.#disposed) return;
+        if (this.#disposed) return false;
         if (restored) {
           const valid = freezeDraftWorkspace(validateDraftWorkspace(restored));
           this.#workspace.set(valid);
@@ -114,14 +121,16 @@ export class QueryDockDraftCoordinator {
           this.#lastSaved.set(null);
           this.#revision++;
         }
+        return Boolean(restored);
       } catch (error) {
-        if (this.#disposed) return;
+        if (this.#disposed) return false;
         this.#initialized = true;
         this.#readFailed = true;
         this.#failure(
           error,
           'Could not restore browser drafts. Download JSON to protect your in-memory draft; retry loading before saving.',
         );
+        return false;
       }
     })().finally(() => {
       this.#loading = undefined;

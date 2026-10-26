@@ -12,6 +12,8 @@ export type QueryDockPane =
 /** Worker generations are owned by the controller, never supplied by callers. */
 export interface QueryDockRunRequest {
   readonly snapshot: QueryDockSnapshot;
+  /** Runtime-only: plan a single statement without executing it. */
+  readonly mode?: 'explain';
 }
 export interface QueryDockExecutionError {
   readonly pane: QueryDockPane;

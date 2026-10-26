@@ -18,6 +18,7 @@ export type QueryDockWorkerRequest =
       readonly op: 'run';
       readonly generation: number;
       readonly snapshot: QueryDockSnapshot;
+      readonly mode?: 'explain';
     }
   | { readonly op: 'cancel'; readonly generation: number };
 export type QueryDockWorkerReply =

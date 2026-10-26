@@ -8,6 +8,7 @@ export interface NamedParameterToken {
   readonly end: number;
 }
 export interface QueryDockBoundQuery {
+  readonly mode?: 'explain';
   readonly sql: string;
   readonly values: readonly QueryDockBindingValue[];
   readonly names: readonly string[];

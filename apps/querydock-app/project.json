@@ -24,6 +24,11 @@
             "glob": "sqlite3.wasm",
             "input": "node_modules/@sqlite.org/sqlite-wasm/dist",
             "output": "."
+          },
+          {
+            "glob": "**/*",
+            "input": "dist/querydock-engine-assets",
+            "output": "."
           }
         ],
         "styles": ["apps/querydock-app/src/styles.scss"],
@@ -53,7 +58,8 @@
           "extractLicenses": false,
           "sourceMap": true
         }
-      }
+      },
+      "dependsOn": ["prepare-engines"]
     },
     "serve": {
       "continuous": true,
@@ -75,6 +81,19 @@
       "executor": "nx:run-commands",
       "options": {
         "command": "tsc --project apps/querydock-app/tsconfig.app.json --noEmit"
+      }
+    },
+    "prepare-engines": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/querydock-engine-assets"],
+      "options": {
+        "command": "node libs/querydock/src/lib/analytics/prepare-assets.mjs dist/querydock-engine-assets"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "vitest run --config apps/querydock-app/vite.config.mts"
       }
     }
   }

@@ -340,7 +340,27 @@ class DuckDbDatabase implements QueryDockDatabase {
     schema: DuckDbSchemaTable[];
     truncated: boolean;
   }> {
-    const statements = await this.statements(query.sql, query.values);
+    let statements = await this.statements(query.sql, query.values);
+    if (query.mode === 'explain') {
+      if (
+        statements.length !== 1 ||
+        !['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'].includes(
+          statements[0].words[0] ?? '',
+        )
+      )
+        throw new QueryDockRuntimeError(
+          'query',
+          'Explain supports one SELECT or DML statement, without ANALYZE.',
+          'query',
+        );
+      statements = [
+        {
+          ...statements[0],
+          sql: `EXPLAIN ${statements[0].sql}`,
+          words: ['EXPLAIN'],
+        },
+      ];
+    }
     let changes = 0;
     for (let i = 0; i < statements.length; i++)
       changes += await this.execute(

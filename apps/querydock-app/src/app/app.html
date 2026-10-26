@@ -1,51 +1,661 @@
 <ion-app>
-  <ion-header
-    ><ion-toolbar><ion-title>QueryDock</ion-title></ion-toolbar></ion-header
-  >
+  <ion-header>
+    <ion-toolbar color="light">
+      <ion-title
+        ><span class="brand-mark" aria-hidden="true">⚓</span> QueryDock<span
+          class="brand-suffix"
+          >.run</span
+        ></ion-title
+      >
+      <ion-buttons slot="end">
+        <ion-button
+          [disabled]="!workspace.ready() || !!workspace.running() || !!workspace.validationError() || hasParameterError()"
+          (click)="run()"
+          color="primary"
+          fill="solid"
+          >{{ t('run') }} <span class="shortcut">⌘/Ctrl ↵</span></ion-button
+        >
+        <ion-button [disabled]="!workspace.running()" (click)="cancelRun()"
+          >{{ t('cancel') }}</ion-button
+        >
+      </ion-buttons>
+    </ion-toolbar>
+  </ion-header>
   <ion-content>
-    <main>
-      <h1>{{ snapshot().title }}</h1>
-      <p>
-        Snapshot preview · {{ snapshot().engine }} {{ snapshot().engineVersion
-        }}
-      </p>
-      <p>
-        Browser execution and local autosave are being built. This preview
-        displays the portable fixture.
-      </p>
-      <ion-card>
-        <ion-item-divider color="light"
-          ><ion-label>Schema</ion-label></ion-item-divider
-        >
-        <ion-card-content>
-          <pre>{{ snapshot().schemaSql }}</pre>
-        </ion-card-content>
-      </ion-card>
-      <ion-card>
-        <ion-item-divider color="light"
-          ><ion-label>Seed SQL</ion-label></ion-item-divider
-        >
-        <ion-card-content><pre>{{ seedSql() }}</pre></ion-card-content>
-      </ion-card>
-      <ion-card>
-        <ion-item-divider color="light"
-          ><ion-label>Named queries</ion-label></ion-item-divider
-        >
-        <ion-card-content>
-          <nav aria-label="Queries">
-            @for (query of snapshot().queries; track query.id) {
-            <ion-button
-              size="small"
-              [fill]="query.id === snapshot().activeQueryId ? 'solid' : 'outline'"
-              [attr.aria-pressed]="query.id === snapshot().activeQueryId"
-              (click)="selectQuery(query.id)"
-              >{{ query.name }}</ion-button
+    <main class="workspace-shell">
+      <section class="workspace-controls" [attr.aria-label]="t('localFiddles')">
+        <ion-item>
+          <ion-select
+            [label]="t('selectFiddle')"
+            interface="popover"
+            [value]="workspace.drafts.workspace().activeFiddleId"
+            [disabled]="!workspace.ready()"
+            (ionChange)="selectFiddle($event.detail.value)"
+          >
+            @for (draft of workspace.drafts.workspace().drafts; track draft.id)
+            {
+            <ion-select-option
+              [value]="draft.id"
+              [disabled]="!workspace.ready()"
+              >{{ draft.snapshot.title }}</ion-select-option
             >
             }
-          </nav>
-          <pre>{{ activeQuery().sql }}</pre>
-        </ion-card-content>
-      </ion-card>
+          </ion-select>
+        </ion-item>
+        <div class="button-row">
+          <ion-button
+            size="small"
+            [disabled]="!workspace.ready()"
+            (click)="createFiddle()"
+            >{{ t('newFiddle') }}</ion-button
+          >
+          <ion-button
+            size="small"
+            fill="outline"
+            [disabled]="!workspace.ready()"
+            (click)="duplicateFiddle()"
+            >{{ t('duplicate') }}</ion-button
+          >
+          <ion-button
+            size="small"
+            fill="clear"
+            color="danger"
+            [disabled]="!workspace.ready() || workspace.drafts.workspace().drafts.length === 1"
+            (click)="deleteFiddle()"
+            >{{ t('delete') }}</ion-button
+          >
+        </div>
+        <ion-item
+          ><ion-select
+            [label]="t('engine')"
+            interface="popover"
+            [value]="snapshot().engine"
+            [disabled]="!workspace.ready()"
+            (ionChange)="setEngine($event.detail.value)"
+            >@for (engine of engineNames; track engine) {
+            <ion-select-option [value]="engine" [disabled]="!workspace.ready()"
+              >{{ engine === 'postgres' ? 'PostgreSQL · PGlite' : engine ===
+              'sqlite' ? 'SQLite' : 'DuckDB' }} {{ engines[engine]
+              }}</ion-select-option
+            >
+            }</ion-select
+          ></ion-item
+        >
+        <ion-item
+          ><ion-select
+            [label]="t('language')"
+            interface="popover"
+            [value]="locale()"
+            (ionChange)="setLocale($event.detail.value)"
+            ><ion-select-option value="en" [disabled]="!workspace.ready()"
+              >English</ion-select-option
+            ><ion-select-option value="ru" [disabled]="!workspace.ready()"
+              >Русский</ion-select-option
+            ></ion-select
+          ></ion-item
+        >
+      </section>
+      <ion-item class="title-field"
+        ><ion-input
+          [label]="t('title')"
+          labelPlacement="stacked"
+          [value]="snapshot().title"
+          [disabled]="!workspace.ready()"
+          (ionInput)="renameFiddle($event.detail.value ?? '')"
+      /></ion-item>
+      <div class="button-row import-export">
+        <input
+          #snapshotFile
+          type="file"
+          accept=".json,application/json"
+          hidden
+          (change)="importFile($event, 'snapshot')"
+        />
+        <ion-button
+          size="small"
+          fill="outline"
+          [disabled]="!workspace.ready()"
+          (click)="snapshotFile.click()"
+          >{{ t('importSnapshot') }}</ion-button
+        >
+        <ion-button
+          size="small"
+          fill="outline"
+          [disabled]="!workspace.ready()"
+          (click)="exportSnapshot()"
+          >{{ t('exportSnapshot') }}</ion-button
+        >
+        <ion-button size="small" fill="clear" (click)="exportRecovery()"
+          >{{ t('recovery') }}</ion-button
+        >
+      </div>
+      @if (!workspace.ready()) {
+      <p class="state" role="status">
+        <ion-spinner name="dots" /> {{ t('loading') }}
+      </p>
+      } @if (actionError()) {
+      <p class="error" role="alert">{{ actionError() }}</p>
+      } @if (workspace.validationError() || hasParameterError()) {
+      <p class="error" role="alert">
+        {{ t('editInvalid') }} {{ workspace.validationError() }} {{
+        mappingError() }}
+      </p>
+      }
+      <div class="workbench">
+        <aside [attr.aria-label]="t('schema')" class="schema-rail">
+          <ion-card>
+            <ion-item-divider color="light"
+              ><ion-label>{{ t('schema') }}</ion-label></ion-item-divider
+            >
+            <ion-card-content>
+              @if (schemaTables(); as tables) { @for (table of tables; track
+              table.schema + '.' + table.name) {
+              <details open>
+                <summary>
+                  {{ table.schema ? table.schema + '.' : '' }}{{ table.name }}
+                  <small>{{ table.kind }}</small>
+                </summary>
+                <ul>
+                  @for (column of table.columns; track column.name) {
+                  <li>
+                    <span>{{ column.name }}</span>
+                    <small
+                      >{{ column.type }} {{ column.primaryKeyPosition ? 'PK' :
+                      '' }} {{ column.nullable ? '' : 'NOT NULL' }}</small
+                    >
+                  </li>
+                  }
+                </ul>
+              </details>
+              } @empty {
+              <p>{{ t('noSchema') }}</p>
+              } } @else {
+              <p>{{ t('noSchema') }}</p>
+              }
+              <p class="privacy">
+                <strong>{{ t('ready') }}</strong><br />{{ t('privacy') }}
+              </p>
+              <small
+                >{{ t('snapshotVersion') }}: {{ snapshot().engineVersion
+                }}</small
+              >
+            </ion-card-content>
+          </ion-card>
+        </aside>
+        <div class="editor-workspace">
+          <div class="editor-columns">
+            <div class="schema-seed">
+              <ion-card>
+                <ion-item-divider color="light"
+                  ><ion-label
+                    >{{ t('schema') }}
+                    <small>{{ t('schemaHint') }}</small></ion-label
+                  ><ion-button
+                    slot="end"
+                    size="small"
+                    fill="clear"
+                    [disabled]="!workspace.ready()"
+                    (click)="schemaFile.click()"
+                    >{{ t('importSchema') }}</ion-button
+                  ></ion-item-divider
+                >
+                <input
+                  #schemaFile
+                  type="file"
+                  accept=".sql,text/plain"
+                  hidden
+                  (change)="importFile($event, 'schema')"
+                />
+                <ion-card-content class="editor-content"
+                  >@defer (when workspace.ready()) {
+                  <sneat-datatug-sql
+                    [sql]="snapshot().schemaSql"
+                    [readonly]="false"
+                    [disabled]="!workspace.ready()"
+                    [ariaLabel]="t('schema')"
+                    (sqlChanged)="setSchema($event)"
+                  />
+                  } @placeholder {
+                  <p class="state">{{ t('loading') }}</p>
+                  }</ion-card-content
+                >
+              </ion-card>
+              <ion-card>
+                <ion-item-divider color="light"
+                  ><ion-label>{{ t('seed') }}</ion-label
+                  ><ion-button
+                    slot="end"
+                    size="small"
+                    fill="clear"
+                    [disabled]="!workspace.ready()"
+                    (click)="seedFile.click()"
+                    >{{ t('importSeed') }}</ion-button
+                  ></ion-item-divider
+                >
+                <input
+                  #seedFile
+                  type="file"
+                  accept=".sql,.json,.csv,text/plain,application/json,text/csv"
+                  hidden
+                  (change)="importFile($event, 'seed')"
+                />
+                <ion-card-content class="editor-content">
+                  <div
+                    class="format-buttons"
+                    role="group"
+                    [attr.aria-label]="t('seedFormat')"
+                  >
+                    @for (format of ['sql', 'json', 'csv']; track format) {
+                    <ion-button
+                      size="small"
+                      [fill]="snapshot().seed.format === format ? 'solid' : 'outline'"
+                      [attr.aria-pressed]="snapshot().seed.format === format"
+                      [disabled]="!workspace.ready()"
+                      (click)="setSeedFormat(format)"
+                      >{{ format.toUpperCase() }}</ion-button
+                    >
+                    }
+                  </div>
+                  @if (snapshot().seed.format !== 'sql') {
+                  <ion-item
+                    ><ion-select
+                      [label]="t('selectedFile')"
+                      interface="popover"
+                      [value]="seedTableIndex()"
+                      (ionChange)="selectSeedTable(+$event.detail.value)"
+                      [disabled]="!workspace.ready()"
+                      >@for (table of $any(snapshot().seed).tables; track
+                      $index) {
+                      <ion-select-option
+                        [value]="$index"
+                        [disabled]="!workspace.ready()"
+                        >{{ table.fileName }} → {{ table.table
+                        }}</ion-select-option
+                      >
+                      }</ion-select
+                    ></ion-item
+                  >
+                  <div class="button-row">
+                    <ion-button
+                      size="small"
+                      fill="clear"
+                      [disabled]="!workspace.ready()"
+                      (click)="addTable()"
+                      >{{ t('addTable') }}</ion-button
+                    ><ion-button
+                      size="small"
+                      fill="clear"
+                      color="danger"
+                      [disabled]="!workspace.ready() || !tableSeed()"
+                      (click)="removeTable()"
+                      >{{ t('removeTable') }}</ion-button
+                    >
+                  </div>
+                  @if (tableSeed(); as table) {
+                  <ion-item
+                    ><ion-input
+                      [label]="t('table')"
+                      labelPlacement="stacked"
+                      [value]="table.table"
+                      (ionInput)="setTableField('table', $event.detail.value ?? '')"
+                      [disabled]="!workspace.ready()"
+                  /></ion-item>
+                  <ion-item
+                    ><ion-input
+                      [label]="t('fileName')"
+                      labelPlacement="stacked"
+                      [value]="table.fileName"
+                      (ionInput)="setTableField('fileName', $event.detail.value ?? '')"
+                      [disabled]="!workspace.ready()"
+                  /></ion-item>
+                  <ion-item
+                    ><ion-input
+                      [label]="t('columns')"
+                      labelPlacement="stacked"
+                      [value]="columnsText()"
+                      (ionChange)="setColumns($event.detail.value ?? '')"
+                      [disabled]="!workspace.ready()"
+                  /></ion-item>
+                  <p class="hint">{{ t('mapped') }}</p>
+                  } @else {
+                  <p class="state">{{ t('noTable') }}</p>
+                  } } @if (snapshot().seed.format === 'sql' || tableSeed()) {
+                  @defer (when workspace.ready()) {
+                  <sneat-datatug-sql
+                    [sql]="seedSource()"
+                    [language]="snapshot().seed.format === 'sql' ? 'SQL' : snapshot().seed.format === 'json' ? 'JSON' : 'CSV'"
+                    [autoCloseBrackets]="snapshot().seed.format !== 'csv'"
+                    [readonly]="false"
+                    [disabled]="!workspace.ready()"
+                    [ariaLabel]="t('seed')"
+                    (sqlChanged)="setSeedSource($event)"
+                  />
+                  } @placeholder {
+                  <p class="state">{{ t('loading') }}</p>
+                  } }
+                </ion-card-content>
+              </ion-card>
+            </div>
+            <ion-card class="query-card">
+              <ion-item-divider color="light"
+                ><ion-label>{{ t('query') }}</ion-label
+                ><ion-button
+                  slot="end"
+                  size="small"
+                  fill="clear"
+                  [disabled]="!workspace.ready()"
+                  (click)="queryFile.click()"
+                  >{{ t('importQuery') }}</ion-button
+                ></ion-item-divider
+              >
+              <input
+                #queryFile
+                type="file"
+                accept=".sql,text/plain"
+                hidden
+                (change)="importFile($event, 'query')"
+              />
+              <ion-card-content class="editor-content">
+                <nav class="query-tabs" [attr.aria-label]="t('queries')">
+                  @for (tab of snapshot().queries; track tab.id) {
+                  <ion-button
+                    size="small"
+                    [fill]="tab.id === snapshot().activeQueryId ? 'solid' : 'outline'"
+                    [attr.aria-pressed]="tab.id === snapshot().activeQueryId"
+                    [disabled]="!workspace.ready()"
+                    (click)="selectQuery(tab.id)"
+                    >{{ tab.name }}</ion-button
+                  >
+                  }
+                </nav>
+                <div class="button-row">
+                  <ion-button
+                    size="small"
+                    fill="clear"
+                    [disabled]="!workspace.ready()"
+                    (click)="createQuery()"
+                    >{{ t('newQuery') }}</ion-button
+                  ><ion-button
+                    size="small"
+                    fill="clear"
+                    [disabled]="!workspace.ready()"
+                    (click)="duplicateQuery()"
+                    >{{ t('duplicate') }}</ion-button
+                  ><ion-button
+                    size="small"
+                    fill="clear"
+                    color="danger"
+                    [disabled]="!workspace.ready() || snapshot().queries.length === 1"
+                    (click)="deleteQuery()"
+                    >{{ t('delete') }}</ion-button
+                  >
+                </div>
+                <ion-item
+                  ><ion-input
+                    [label]="t('queryName')"
+                    labelPlacement="stacked"
+                    [value]="query().name"
+                    [disabled]="!workspace.ready()"
+                    (ionInput)="renameQuery($event.detail.value ?? '')"
+                /></ion-item>
+                @defer (when workspace.ready()) {
+                <sneat-datatug-sql
+                  [sql]="query().sql"
+                  [readonly]="false"
+                  [disabled]="!workspace.ready()"
+                  [ariaLabel]="t('query')"
+                  (sqlChanged)="setQuery($event)"
+                />
+                } @placeholder {
+                <p class="state">{{ t('loading') }}</p>
+                }
+                <section [attr.aria-label]="t('parameters')" class="parameters">
+                  <h2>{{ t('parameters') }}</h2>
+                  @for (name of workspace.parameterNames(); track name) {
+                  <div class="parameter-row">
+                    <strong>:{{ name }}</strong>
+                    <ion-item
+                      ><ion-select
+                        [label]="t('type')"
+                        interface="popover"
+                        [value]="parameterType(name)"
+                        (ionChange)="setParameterType(name, $event.detail.value)"
+                        [disabled]="!workspace.ready()"
+                        ><ion-select-option
+                          value=""
+                          [disabled]="!workspace.ready()"
+                          >{{ t('missing') }}</ion-select-option
+                        >@for (type of ['string', 'number', 'boolean', 'null'];
+                        track type) {
+                        <ion-select-option
+                          [value]="type"
+                          [disabled]="!workspace.ready()"
+                          >{{ t($any(type)) }}</ion-select-option
+                        >
+                        }</ion-select
+                      ></ion-item
+                    >
+                    @if (parameterType(name) === 'boolean') {
+                    <ion-item
+                      ><ion-select
+                        [label]="t('value')"
+                        interface="popover"
+                        [value]="parameterValue(name)"
+                        (ionChange)="setBoolean(name, $event.detail.value)"
+                        [disabled]="!workspace.ready()"
+                        ><ion-select-option
+                          value="true"
+                          [disabled]="!workspace.ready()"
+                          >true</ion-select-option
+                        ><ion-select-option
+                          value="false"
+                          [disabled]="!workspace.ready()"
+                          >false</ion-select-option
+                        ></ion-select
+                      ></ion-item
+                    >
+                    } @else if (parameterType(name) === 'null') {
+                    <span>NULL</span> } @else if (parameterType(name)) {
+                    <ion-item
+                      ><ion-input
+                        [label]="t('value')"
+                        labelPlacement="stacked"
+                        [value]="parameterValue(name)"
+                        [inputmode]="parameterType(name) === 'number' ? 'decimal' : 'text'"
+                        (ionInput)="setParameterValue(name, $event.detail.value ?? '')"
+                        [disabled]="!workspace.ready()"
+                    /></ion-item>
+                    }
+                    <ion-button
+                      size="small"
+                      fill="clear"
+                      [disabled]="!workspace.ready()"
+                      (click)="removeParameter(name)"
+                      >{{ t('remove') }}</ion-button
+                    >
+                    @if (parameterErrors()[name]) {
+                    <p class="error" role="alert">
+                      {{ parameterErrors()[name] }}
+                    </p>
+                    }
+                  </div>
+                  } @empty {
+                  <p class="hint">:name</p>
+                  }
+                </section>
+              </ion-card-content>
+            </ion-card>
+          </div>
+          <ion-card class="results-card">
+            <ion-item-divider color="light"
+              ><ion-label>{{ t('results') }}</ion-label
+              ><ion-button
+                slot="end"
+                size="small"
+                fill="clear"
+                [disabled]="!workspace.ready() || !!workspace.running() || !!workspace.validationError() || hasParameterError()"
+                (click)="run('explain')"
+                >{{ t('explain') }}</ion-button
+              ></ion-item-divider
+            >
+            <ion-card-content>
+              <ion-segment
+                [scrollable]="true"
+                [value]="workspace.view()"
+                (ionChange)="workspace.view.set($any($event.detail.value))"
+                [attr.aria-label]="t('results')"
+                >@for (view of ['results', 'chart', 'plan', 'messages']; track
+                view) {
+                <ion-segment-button [value]="view"
+                  ><ion-label
+                    >{{ t($any(view)) }}</ion-label
+                  ></ion-segment-button
+                >
+                }</ion-segment
+              >
+              @if (workspace.running()) {
+              <p class="state" role="status">
+                <ion-spinner name="dots" /> {{ t('running') }} {{
+                t('initializing') }}
+              </p>
+              } @if (workspace.result(); as result) {
+              <p class="result-summary">
+                {{ result.rows.length }} {{ t('rows') }} · {{
+                result.columns.length }} {{ t('columnsCount') }} · {{
+                result.durationMs.toFixed(1) }} ms · {{ result.engine }} {{
+                result.engineVersion }} · {{ result.changes }} {{ t('changes')
+                }}
+              </p>
+              @if (result.truncated) {
+              <p class="warning" role="status">{{ t('truncated') }}</p>
+              } } @switch (workspace.view()) { @case ('results') { @if
+              (workspace.result(); as result) {
+              <div class="csv-controls">
+                <ion-item
+                  ><ion-checkbox
+                    [checked]="safeCsv()"
+                    (ionChange)="safeCsv.set($event.detail.checked)"
+                    >{{ t('spreadsheetSafe') }}</ion-checkbox
+                  ></ion-item
+                ><ion-button size="small" fill="outline" (click)="exportCsv()"
+                  >{{ t('exportCsv') }}</ion-button
+                >
+              </div>
+              <p class="hint">{{ t('csvNotice') }}</p>
+              <p class="column-types">
+                @for (column of result.columns; track $index) {
+                <span>{{ column.name }}: {{ column.type }}</span> }
+              </p>
+              <div class="grid-pane">
+                @defer (when workspace.result()) {
+                <sneat-datatug-results-grid
+                  [columnDefs]="gridColumns()"
+                  [rowData]="gridRows()"
+                  [snapshotKey]="result"
+                  [showToolbar]="false"
+                  [localeText]="gridLocale()"
+                  [overlayNoRowsTemplate]="locale() === 'ru' ? '<span>Нет строк</span>' : '<span>No rows returned</span>'"
+                />
+                }
+              </div>
+              } @else if (!workspace.running()) {
+              <p class="state">{{ t('noResults') }}</p>
+              } } @case ('chart') {
+              <div class="chart-fields">
+                <ion-item
+                  ><ion-select
+                    [label]="t('category')"
+                    interface="popover"
+                    [value]="categoryIndex() < 0 ? categoryOptions()[0]?.index : categoryIndex()"
+                    (ionChange)="categoryIndex.set(+$event.detail.value)"
+                    [disabled]="!workspace.ready()"
+                    >@for (column of categoryOptions(); track column.index) {
+                    <ion-select-option
+                      [value]="column.index"
+                      [disabled]="!workspace.ready()"
+                      >{{ column.name }}</ion-select-option
+                    >
+                    }</ion-select
+                  ></ion-item
+                ><ion-item
+                  ><ion-select
+                    [label]="t('measure')"
+                    interface="popover"
+                    [value]="measureIndex() < 0 ? measureOptions()[0]?.index : measureIndex()"
+                    (ionChange)="measureIndex.set(+$event.detail.value)"
+                    [disabled]="!workspace.ready()"
+                    >@for (column of measureOptions(); track column.index) {
+                    <ion-select-option
+                      [value]="column.index"
+                      [disabled]="!workspace.ready()"
+                      >{{ column.name }}</ion-select-option
+                    >
+                    }</ion-select
+                  ></ion-item
+                >
+              </div>
+              @if (chart(); as bars) {
+              <ol class="category-bars">
+                @for (bar of bars; track bar.sourceRow) {
+                <li>
+                  <span>{{ bar.category }}</span
+                  ><span class="bar-track" aria-hidden="true"
+                    ><span
+                      [style.width.%]="bar.value / chartMaximum() * 100"
+                    ></span></span
+                  ><strong>{{ bar.value }}</strong>
+                </li>
+                }
+              </ol>
+              } @else {
+              <p class="state">{{ t('noChart') }}</p>
+              } } @case ('plan') { @if (workspace.plan(); as plan) {
+              <p>
+                {{ plan.engine }} {{ plan.engineVersion }} · {{
+                plan.durationMs.toFixed(1) }} ms
+              </p>
+              @if (plan.truncated) {
+              <p class="warning">{{ t('truncated') }}</p>
+              }
+              <pre class="plan-output">{{ planText() }}</pre>
+              } @else {
+              <p class="state">{{ t('noPlan') }}</p>
+              } } @case ('messages') { @for (message of workspace.messages();
+              track $index) {
+              <pre class="message" [class.error]="!!workspace.error()">
+{{ message }}</pre>
+              } @empty {
+              <p class="state">{{ t('noMessages') }}</p>
+              } } }
+            </ion-card-content>
+          </ion-card>
+        </div>
+      </div>
     </main>
   </ion-content>
+  <ion-footer
+    ><div class="save-footer">
+      <span
+        role="status"
+        [class.error]="workspace.drafts.status().phase === 'error' || !!workspace.validationError() || hasParameterError()"
+        >{{ saveLabel() }}</span
+      ><span>{{ t('notice') }}</span>@if (workspace.drafts.status().phase ===
+      'error') {
+      <details>
+        <summary>{{ t('rawError') }}</summary>
+        {{ workspace.drafts.status().message }}
+      </details>
+      <ion-button
+        size="small"
+        fill="clear"
+        (click)="workspace.drafts.retrySave()"
+        >{{ t('retry') }}</ion-button
+      ><ion-button size="small" fill="clear" (click)="reload()"
+        >{{ t('reload') }}</ion-button
+      >
+      }<ion-button size="small" fill="clear" (click)="exportRecovery()"
+        >{{ t('recovery') }}</ion-button
+      >
+    </div></ion-footer
+  >
 </ion-app>

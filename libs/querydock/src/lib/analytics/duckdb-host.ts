@@ -1,3 +1,4 @@
+import { QUERYDOCK_ENGINE_VERSIONS } from '../engine-versions';
 import type { Table, RecordBatch, Schema } from 'apache-arrow';
 import type { DuckDBConfig, ScriptTokens } from '@duckdb/duckdb-wasm';
 
@@ -26,5 +27,5 @@ export interface DuckDbHost {
 }
 export const DUCKDB_PACKAGE_VERSION = '1.33.1-dev57.0';
 /** Verified from getVersion() on the exact published WASM package, not its npm version. */
-export const DUCKDB_ENGINE_VERSION = '1.5.4';
+export const DUCKDB_ENGINE_VERSION = QUERYDOCK_ENGINE_VERSIONS.duckdb;
 export const DUCKDB_ASSET_DIRECTORY = `engines/duckdb/${DUCKDB_PACKAGE_VERSION}`;

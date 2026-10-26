@@ -1,3 +1,4 @@
+import { QUERYDOCK_ENGINE_VERSIONS } from '../engine-versions';
 import { BoundedAnalyticsSchema } from './schema-bounds';
 import { PGlite, MemoryFS, type Results } from '@electric-sql/pglite';
 import type { QueryDockCell } from '../execution';
@@ -18,7 +19,7 @@ import {
   type PostgresStatement,
 } from './postgres-script';
 export const PGLITE_PACKAGE_VERSION = '0.5.11';
-export const POSTGRES_ENGINE_VERSION = '18.6';
+export const POSTGRES_ENGINE_VERSION = QUERYDOCK_ENGINE_VERSIONS.postgres;
 export const POSTGRES_ASSET_DIRECTORY = `engines/pglite/${PGLITE_PACKAGE_VERSION}`;
 /** Pinned Emscripten MEMFS mayOpen runs on resolved nodes, including symlink targets. */
 interface PrivateFsNode {
@@ -138,6 +139,28 @@ class PostgresDatabase implements QueryDockDatabase {
       this.parse,
       query.values,
     );
+    if (query.mode === 'explain') {
+      if (
+        statements.length !== 1 ||
+        ![
+          'SelectStmt',
+          'InsertStmt',
+          'UpdateStmt',
+          'DeleteStmt',
+          'MergeStmt',
+        ].includes(statements[0].kind)
+      )
+        throw new QueryDockRuntimeError(
+          'query',
+          'Explain supports one SELECT or DML statement, without ANALYZE.',
+          'query',
+        );
+      statements[0] = {
+        ...statements[0],
+        sql: `EXPLAIN (FORMAT TEXT) ${statements[0].sql}`,
+        kind: 'ExplainStmt',
+      };
+    }
     let changes = 0;
     for (let i = 0; i < statements.length; i++) {
       const result = await this.execute(statements[i]);

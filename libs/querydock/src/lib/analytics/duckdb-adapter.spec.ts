@@ -71,6 +71,80 @@ async function run(
   };
 }
 describe('real pinned DuckDB WASM', () => {
+  it(
+    'plans a single native statement without executing it and refuses scripts before mutations',
+    async () =>
+      usingDatabase(async (db) => {
+        await run(
+          db,
+          'CREATE TABLE explain_check(i INTEGER); INSERT INTO explain_check VALUES (1)',
+        );
+        const stream = new QueryDockResultStream();
+        const result = await db.query(
+          {
+            ...bindNamedParameters(
+              'SELECT * FROM explain_check WHERE i = :n',
+              { n: { type: 'number', value: 1 } },
+              'duckdb',
+            ),
+            mode: 'explain',
+          },
+          {
+            columns: (columns) => stream.setColumns(columns),
+            row: (row) => !!stream.addRow(row),
+          },
+        );
+        expect(result.changes).toBe(0);
+        expect(stream.rows.flat().join(' ')).toMatch(
+          /SCAN|Scan|explain_check|PROJECTION/i,
+        );
+        const sink = { columns: () => undefined, row: () => true };
+        await db.query(
+          {
+            ...bindNamedParameters('DELETE FROM explain_check', {}, 'duckdb'),
+            mode: 'explain',
+          },
+          sink,
+        );
+        expect(
+          (await run(db, 'SELECT COUNT(*) FROM explain_check')).rows
+            .flat()
+            .map(String),
+        ).toEqual(['1']);
+        await expect(
+          db.query(
+            {
+              ...bindNamedParameters(
+                "DELETE FROM explain_check; SELECT ';'",
+                {},
+                'duckdb',
+              ),
+              mode: 'explain',
+            },
+            sink,
+          ),
+        ).rejects.toThrow('one');
+        expect(
+          (await run(db, 'SELECT COUNT(*) FROM explain_check')).rows
+            .flat()
+            .map(String),
+        ).toEqual(['1']);
+        const literal = new QueryDockResultStream();
+        await db.query(
+          {
+            ...bindNamedParameters("SELECT 'a;b'", {}, 'duckdb'),
+            mode: 'explain',
+          },
+          {
+            columns: (columns) => literal.setColumns(columns),
+            row: (row) => !!literal.addRow(row),
+          },
+        );
+        expect(literal.rows.length).toBeGreaterThan(0);
+      }),
+    30000,
+  );
+
   it('reports actual engine pin and rejects package version as engine version', async () => {
     expect(bindings.getVersion()).toBe('v1.5.4');
     await expect(createDuckDbAdapter(host, '1.33.1-dev57.0')).rejects.toThrow(
