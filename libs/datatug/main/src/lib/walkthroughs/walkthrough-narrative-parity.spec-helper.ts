@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 /** The exact Core revision whose narrative corpus bytes are copied below. */
 export const WALKTHROUGH_NARRATIVE_PARITY_CORE_COMMIT =
-  '0e4eeee51c93fb50959c5077738b1c983bf15d56';
+  '71415d5a513540a8b6045a36e144ec30e4efb86f';
 
 export const WALKTHROUGH_NARRATIVE_PARITY_SOURCE_PREFIX =
   'pkg/walkthrough/testdata/';
@@ -13,7 +13,7 @@ export const WALKTHROUGH_NARRATIVE_PARITY_SOURCE_PREFIX =
 export const WALKTHROUGH_NARRATIVE_PARITY_ROOT = join(
   dirname(fileURLToPath(import.meta.url)),
   'fixtures',
-  'core-narrative-0e4eeee',
+  'core-narrative-71415d5',
 );
 
 export interface WalkthroughNarrativeCorpusIssue {

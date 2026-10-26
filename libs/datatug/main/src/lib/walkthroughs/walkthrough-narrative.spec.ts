@@ -596,10 +596,13 @@ describe('walkthrough narrative admission', () => {
       base,
       paddedSidecar(base.sidecarBytes, WALKTHROUGH_NARRATIVE_LIMITS.maxTextAssetBytes + 1),
     );
-    result = admit(over);
+    result = admitWalkthroughNarrative(over.bundle, over.authority, over.owner, {
+      sidecar: { reference: over.bundle.narrative, bytes: over.sidecarBytes },
+      catalogues: [],
+    });
     expect(result.admitted).toBe(false);
-    expect(result.issues[0]?.code).toBe('too_long');
-    expect(result.issues[0]?.message).toContain('64 KiB');
+    expect(result.issues[0]?.code).toBe('too_large');
+    expect(result.issues[0]?.message).toContain('byte budget');
   });
 
   it('refuses inherited Object property names as codec kinds', () => {

@@ -25,12 +25,12 @@ export const WALKTHROUGH_NARRATIVE_SCHEMA_VERSION = 1;
 
 /**
  * Parser and presentation bounds. Every text asset, including the narrative
- * sidecar, also carries the independent 64 KiB per-text-asset cap enforced by
- * `admitWalkthroughNarrative` accounting. `maxSidecarBytes` is only the
- * parser's outer untrusted-input ceiling and does not waive that cap.
+ * sidecar, carries the independent 64 KiB per-text-asset cap; the sidecar
+ * parser applies it directly and admission accounting applies it to every
+ * other contributed text asset.
  */
 export const WALKTHROUGH_NARRATIVE_LIMITS = Object.freeze({
-  maxSidecarBytes: 6 * 1024 * 1024,
+  maxSidecarBytes: 64 * 1024,
   maxTextBytes: 6 * 1024 * 1024,
   maxCatalogueBytes: 64 * 1024,
   maxTextAssetBytes: 64 * 1024,
