@@ -25,6 +25,40 @@ export const WALKTHROUGH_TRAINING_PARITY_ROOT = join(
   'core-9430537',
 );
 
+/** The exact Core revision whose locale profile fixtures are copied below. */
+export const WALKTHROUGH_LOCALE_PARITY_CORE_COMMIT =
+  '4f7b3997a076e54bde659eb52195fc55984846f7';
+
+export const WALKTHROUGH_LOCALE_PARITY_SOURCE_PREFIX =
+  'pkg/walkthrough/testdata/locale/';
+
+export const WALKTHROUGH_LOCALE_PARITY_ROOT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'fixtures',
+  'core-locale-4f7b399',
+  'locale',
+);
+
+/** Byte hashes of the copied Core locale fixtures at the pinned commit. */
+export const WALKTHROUGH_LOCALE_FIXTURE_SHA256 = Object.freeze({
+  'locale-tables.json':
+    '7328cbddaa0f4450eeb730ebca222cedf9bd9c7a16a8037f3d3ad22a4e5ccad6',
+  'locale-provenance.json':
+    '7393eef9cc369af54f5e5f56d1fec9e484723198b61b2075fdfd1e307854a9cb',
+  'locale-corpus.json':
+    'cb788dd7a4be4fc9a42c6458b975f4139895ea8b3c63eedf5dff272fa18a8ba8',
+} as const);
+
+export function readWalkthroughLocaleBytes(name: string): Uint8Array {
+  return new Uint8Array(readFileSync(join(WALKTHROUGH_LOCALE_PARITY_ROOT, name)));
+}
+
+export function sha256WalkthroughLocaleFile(name: string): string {
+  return createHash('sha256')
+    .update(readFileSync(join(WALKTHROUGH_LOCALE_PARITY_ROOT, name)))
+    .digest('hex');
+}
+
 export interface WalkthroughCorpusIssue {
   readonly code: string;
   readonly path: string;

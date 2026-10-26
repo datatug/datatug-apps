@@ -34,6 +34,17 @@ Checks, mutate Work or render UI.
   pure `consume`/`revisit`/`no-match` decisions with stable reasons. Consuming
   once, pause/scheduling, retained-completion storage and authority lifecycle
   remain runtime owner work.
+- `admitAuthoredLocale(tag)` / `normalizeVisitorLocale(tag)` — the two pure
+  BCP-47 entry points. Authored `/2` locale fields must be registered in the
+  pinned IANA snapshots; visitor requests keep syntactically well-formed
+  unknown values for the later exact / primary-language / fallback selection.
+  Both enforce the 64-character bound, grammar, duplicate checks, preferred
+  values, contextual extlang replacement, explicit-script/variant-order/private
+  tail preservation and extension-singleton ordering. The returned canonical
+  `tag` is the comparison key for rejecting colliding catalogue tags; no
+  catalogue selection, timing or rendering happens here.
+- `WalkthroughLocaleError` / `localeResultError` — the recoverable locale
+  refusal shape and its independent issue snapshot.
 - `WalkthroughIssueCode` / `WalkthroughContractError` — stable refusal codes and
   the single-issue error shape.
 
@@ -92,5 +103,14 @@ versioned /2 training corpus at `943053767769e9b44dda9eb701bd25703b03a574`,
 including registry and envelope shape vectors. Each `provenance` file records
 every file hash and its corpus hash; the training provenance also records the
 unchanged base /1 corpus hash. The parity specs re-hash the checked-in bytes and
-run every vector through the explicit entry point named by `operation`. Tests
-never read a sibling checkout or the network.
+run every vector through the explicit entry point named by `operation`.
+
+`fixtures/core-locale-4f7b399/locale/` contains byte-identical copies of the
+pinned locale tables, provenance and expected-value corpus from Core commit
+`4f7b3997a076e54bde659eb52195fc55984846f7`. `walkthrough-locale-tables.ts` is
+generated from that fixture by
+`fixtures/generate-locale-tables.mjs`; the locale spec asserts the committed
+table hash, every inventory and every grandfathered/redundant record without
+reading a sibling checkout, the network or Intl.
+
+Tests never read a sibling checkout or the network.
