@@ -167,6 +167,34 @@ function snapshotProject(ref: IProjectRef): IProjectRef {
   };
 }
 
+/**
+ * The opaque identity of one navigation this coordinator issued. It travels in
+ * the router's own transient `NavigationExtras.info` (never in the URL, history
+ * state, storage or a log) and is compared by object identity only, so a real
+ * visitor navigation can never be mistaken for the coordinator's own echo.
+ */
+interface SelfNavigationToken {
+  readonly selfNavigation: true;
+}
+
+/**
+ * What one issued navigation was for, bound to the context that issued it. Only
+ * the reload this exact navigation caused may carry a retained presentation, and
+ * only while this identity, credential generation, address, chapter and
+ * declaration revision still hold.
+ */
+interface SelfNavigationRecord {
+  readonly issuedGeneration: number;
+  readonly identity: string;
+  readonly credentialGeneration: number;
+  readonly walkthroughId: string;
+  readonly chapterId: string;
+  readonly declaringProject: IProjectRef | undefined;
+  readonly resolvedProject: IProjectRef | undefined;
+  /** The declaration revision of the issuing context; never another revision. */
+  readonly revision: string;
+}
+
 function routeParams(route: ActivatedRoute): Record<string, string> {
   const params: Record<string, string> = {};
   for (const snapshot of route.snapshot.pathFromRoot) {
@@ -427,26 +455,26 @@ export class WalkthroughRouteCoordinator {
   #pendingPresentation:
     | {
         readonly generation: number;
-        readonly sourceKey: string;
         readonly walkthroughId: string;
+        readonly identity: string;
+        readonly credentialGeneration: number;
         readonly raw: string | null;
       }
     | undefined;
   /**
-   * The chapter/mode address this coordinator itself is navigating to. Its
-   * query echo must not overwrite a newer user presentation that arrived while
-   * the navigation was in flight, and a reload it causes may carry that newer
-   * presentation across the same source and walkthrough.
+   * The navigations this coordinator itself issued, each under its own opaque
+   * token. A query echo is ignored only while the router is executing the very
+   * navigation that token was issued for, so a genuine visitor navigation to the
+   * same mode/address is still a real presentation choice. A reload may carry
+   * the retained presentation across only when it is the exact navigation
+   * recorded here and that record's whole context is still current.
    */
-  #selfNavigation:
-    | {
-        readonly sourceKey: string;
-        readonly walkthroughId: string;
-        readonly chapterId: string;
-        readonly mode: WalkthroughMode;
-      }
-    | undefined;
-  #navigationInFlight = false;
+  readonly #selfNavigations = new Map<
+    SelfNavigationToken,
+    SelfNavigationRecord
+  >();
+  /** Changes on a same-uid credential authority event, never on a plain reload. */
+  #credentialGeneration = 0;
   #suspended = false;
   #destroyed = false;
   #ownerEventsBound = false;
@@ -497,10 +525,11 @@ export class WalkthroughRouteCoordinator {
 
   /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
   public applyRouteMode(raw: string | null): void {
-    if (this.#navigationInFlight && this.#isSelfNavigationEcho(raw)) {
-      // Our own canonicalization/copy navigation echoed its target mode back.
-      // It never overwrites the newest presentation a user chose while that
-      // navigation was still in flight.
+    if (this.#isSelfNavigationEcho()) {
+      // The router is running exactly the navigation this coordinator issued.
+      // Its own query echo never overwrites the newest presentation a visitor
+      // chose while that navigation was still in flight. A user navigation to
+      // the same mode/address is a different router navigation, and is real.
       return;
     }
     const chapter = this.chapter();
@@ -533,14 +562,7 @@ export class WalkthroughRouteCoordinator {
     if (this.access()?.kind === 'allowed') {
       if (next !== this.mode()) this.#switchMode(next);
       if (raw !== null && raw !== next) {
-        const route = this.#route;
-        if (!route) return;
-        void this.#router.navigate([], {
-          relativeTo: route,
-          queryParams: { mode: next },
-          queryParamsHandling: 'merge',
-          replaceUrl: true,
-        });
+        this.#navigateOwnQuery({ mode: next });
       }
     }
   }
@@ -610,9 +632,14 @@ export class WalkthroughRouteCoordinator {
     const alive = (): boolean =>
       generation === this.#generation && !controller.signal.aborted;
 
+    // The actual router navigation this load belongs to, captured while the
+    // router still executes it. Only the exact recorded coordinator navigation
+    // may carry a retained presentation across a reload it caused.
+    const selfNavigation = this.#currentSelfNavigation();
+
     // A presentation query retained for a different source, walkthrough or
     // user navigation belongs to that older context only; the carry decision
-    // is made once this load's source identity is known below.
+    // is made once this load's started address and declaration are known below.
     this.#resetSurface();
     this.phase.set('loading');
 
@@ -645,10 +672,6 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.#sourceKey = sourceQualifierKey(routed);
-    // Only the reload caused by this coordinator's own canonicalization
-    // navigation may carry the newest presentation across generations; a user
-    // source or chapter navigation starts from the address it actually named.
-    this.#carryPresentation(generation);
     if (!isValidProjectRef(routed)) {
       this.#fail({
         kind: 'invalid-address',
@@ -680,6 +703,9 @@ export class WalkthroughRouteCoordinator {
       declaring = snapshotProject(pointer.declaringProject);
     }
     this.declaringProject.set(declaring);
+    // The declaring origin this load started from, before the reader's own
+    // normalization: a carry record is issued against this same value.
+    const startedDeclaring = snapshotProject(declaring);
 
     const source = await this.#reader.read({
       project: declaring,
@@ -724,6 +750,18 @@ export class WalkthroughRouteCoordinator {
       }
     }
 
+    // Only the reload caused by the exact coordinator navigation recorded here
+    // may carry the retained presentation across generations; every other
+    // source, chapter, project or principal change drops it and follows the
+    // address it actually named.
+    this.#carryPresentation(generation, selfNavigation, {
+      routed,
+      declaring: startedDeclaring,
+      walkthroughId: rawId,
+      chapterId: chapter?.id ?? '',
+      revision: declaration.revision,
+    });
+
     // Reconcile the newest presentation query for this same admitted source:
     // a query-only mode navigation during the source wait cannot re-enter this
     // load, so its retained value wins over the initial route snapshot. A
@@ -750,7 +788,14 @@ export class WalkthroughRouteCoordinator {
         rawChapter !== chapter.id ||
         (addressedMode !== null && addressedMode !== mode)
       ) {
-        await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
+        await this.#navigateToChapter(
+          startedDeclaring,
+          routed,
+          rawId,
+          chapter.id,
+          mode,
+          true,
+        );
         if (!alive()) return;
         // A presentation the visitor chose while the canonicalization
         // navigation was in flight is newer than the address it just replaced.
@@ -758,7 +803,14 @@ export class WalkthroughRouteCoordinator {
         const settledMode =
           this.#route?.snapshot.queryParamMap.get('mode') ?? mode;
         if (settledMode !== mode) {
-          await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
+          await this.#navigateToChapter(
+            startedDeclaring,
+            routed,
+            rawId,
+            chapter.id,
+            mode,
+            true,
+          );
           if (!alive()) return;
           mode = this.#adoptPresentation(chapter, mode);
         }
@@ -789,7 +841,14 @@ export class WalkthroughRouteCoordinator {
             : undefined,
         );
         if (entry !== undefined) {
-          await this.#navigateToChapter(routed, rawId, entry.id, GUIDED, true);
+          await this.#navigateToChapter(
+            startedDeclaring,
+            routed,
+            rawId,
+            entry.id,
+            GUIDED,
+            true,
+          );
           return;
         }
       }
@@ -881,6 +940,7 @@ export class WalkthroughRouteCoordinator {
           decision.resolvedProject,
         );
         await this.#navigateToChapter(
+          declaring,
           decision.resolvedProject,
           rawId,
           chapter.id,
@@ -952,14 +1012,7 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.#switchMode(mode);
-    const route = this.#route;
-    if (!route) return;
-    void this.#router.navigate([], {
-      relativeTo: route,
-      queryParams: { mode },
-      queryParamsHandling: 'merge',
-      replaceUrl: true,
-    });
+    this.#navigateOwnQuery({ mode });
   }
 
   public openChapter(chapterId: string, mode?: WalkthroughMode): void {
@@ -1079,6 +1132,7 @@ export class WalkthroughRouteCoordinator {
       availability.resolvedProject,
     );
     await this.#navigateToChapter(
+      declaring,
       availability.resolvedProject,
       id,
       chapter.id,
@@ -1118,8 +1172,9 @@ export class WalkthroughRouteCoordinator {
 
   /**
    * Consumes the presentation query retained for this load's generation. A
-   * value retained for an older generation (or none) leaves the route snapshot
-   * value authoritative.
+   * value retained for an older generation, another principal or another
+   * credential generation (or none) leaves the route snapshot value
+   * authoritative.
    */
   #takePendingPresentation(
     generation: number,
@@ -1127,7 +1182,10 @@ export class WalkthroughRouteCoordinator {
   ): string | null {
     const pending = this.#pendingPresentation;
     this.#pendingPresentation = undefined;
-    return pending !== undefined && pending.generation === generation
+    return pending !== undefined &&
+      pending.generation === generation &&
+      pending.identity === this.identity() &&
+      pending.credentialGeneration === this.#credentialGeneration
       ? pending.raw
       : fallback;
   }
@@ -1136,8 +1194,9 @@ export class WalkthroughRouteCoordinator {
   #retainPresentation(raw: string | null): void {
     this.#pendingPresentation = {
       generation: this.#generation,
-      sourceKey: this.#sourceKey,
       walkthroughId: this.walkthroughId(),
+      identity: this.identity(),
+      credentialGeneration: this.#credentialGeneration,
       raw,
     };
   }
@@ -1152,7 +1211,12 @@ export class WalkthroughRouteCoordinator {
     fallback: WalkthroughMode,
   ): WalkthroughMode {
     const pending = this.#pendingPresentation;
-    if (pending === undefined || pending.generation !== this.#generation) {
+    if (
+      pending === undefined ||
+      pending.generation !== this.#generation ||
+      pending.identity !== this.identity() ||
+      pending.credentialGeneration !== this.#credentialGeneration
+    ) {
       return fallback;
     }
     const requested = modeOf(pending.raw);
@@ -1165,26 +1229,49 @@ export class WalkthroughRouteCoordinator {
   }
 
   /**
-   * A canonicalization navigation may reload the same source/chapter. Carry the
-   * newest presentation across only that reload, so a user's mode choice made
-   * while the navigation was in flight is not replaced by the address the
-   * coordinator itself was already dispatching. Every other load drops it.
+   * A reload this coordinator's own navigation caused may carry the newest
+   * presentation across it, so a visitor's mode choice made while that
+   * navigation was in flight is not replaced by the address the coordinator was
+   * already dispatching. The decision binds the actual router navigation (its
+   * opaque token), the full declaring-origin and destination project identity,
+   * the principal, the credential generation, the walkthrough, the canonical
+   * chapter and the declaration revision. Every other reload drops the value and
+   * follows the address it named.
    */
-  #carryPresentation(generation: number): void {
+  #carryPresentation(
+    generation: number,
+    self: SelfNavigationRecord | undefined,
+    context: {
+      readonly routed: IProjectRef;
+      readonly declaring: IProjectRef;
+      readonly walkthroughId: string;
+      readonly chapterId: string;
+      readonly revision: string;
+    },
+  ): void {
     const pending = this.#pendingPresentation;
-    const self = this.#selfNavigation;
-    const matchesSelf =
-      self !== undefined &&
-      self.sourceKey === this.#sourceKey &&
-      self.walkthroughId === this.walkthroughId() &&
-      self.chapterId === this.chapterId();
-    if (!matchesSelf) this.#selfNavigation = undefined;
+    if (pending === undefined) return;
+    if (pending.generation === generation) {
+      // Retained while this very load was pending: that is the newest
+      // presentation for this load, not a carry from an older context.
+      return;
+    }
     if (
-      pending === undefined ||
-      pending.generation >= generation ||
-      !matchesSelf ||
-      pending.sourceKey !== this.#sourceKey ||
-      pending.walkthroughId !== this.walkthroughId()
+      self === undefined ||
+      pending.generation > generation ||
+      self.issuedGeneration >= generation ||
+      self.identity !== this.identity() ||
+      pending.identity !== self.identity ||
+      self.credentialGeneration !== this.#credentialGeneration ||
+      pending.credentialGeneration !== self.credentialGeneration ||
+      self.walkthroughId !== context.walkthroughId ||
+      pending.walkthroughId !== context.walkthroughId ||
+      self.chapterId !== context.chapterId ||
+      self.revision !== context.revision ||
+      self.declaringProject === undefined ||
+      self.resolvedProject === undefined ||
+      !equalProjectRef(self.declaringProject, context.declaring) ||
+      !equalProjectRef(self.resolvedProject, context.routed)
     ) {
       this.#pendingPresentation = undefined;
       return;
@@ -1192,15 +1279,88 @@ export class WalkthroughRouteCoordinator {
     this.#pendingPresentation = { ...pending, generation };
   }
 
-  /** Whether an in-flight own navigation is echoing this presentation back. */
-  #isSelfNavigationEcho(raw: string | null): boolean {
-    const self = this.#selfNavigation;
-    return (
-      self !== undefined &&
-      self.sourceKey === this.#sourceKey &&
-      self.walkthroughId === this.walkthroughId() &&
-      modeOf(raw) === self.mode
-    );
+  /**
+   * Whether the router is executing exactly a navigation this coordinator
+   * issued. Only that navigation's own query echo is ignored; a genuine visitor
+   * navigation to the same mode/address is a different router navigation.
+   */
+  #isSelfNavigationEcho(): boolean {
+    return this.#currentSelfNavigation() !== undefined;
+  }
+
+  /**
+   * The recorded coordinator navigation the router is executing, looked up by
+   * the opaque token carried in the router's own transient `info` (assigned
+   * directly to the current `Navigation`, never cloned); never by a mode, URL
+   * or stored value.
+   */
+  #currentSelfNavigation(): SelfNavigationRecord | undefined {
+    const navigation = this.#router.currentNavigation();
+    const info = navigation?.extras?.info;
+    return info !== null && typeof info === 'object'
+      ? this.#selfNavigations.get(info as SelfNavigationToken)
+      : undefined;
+  }
+
+  /**
+   * Records one navigation this coordinator is about to issue. The token is the
+   * only proof of origin; its record is settled exactly once by that
+   * navigation's own completion, cancellation or error, and a stale settlement
+   * never touches another navigation's record.
+   */
+  #issueSelfNavigation(
+    input: {
+      readonly walkthroughId?: string;
+      readonly chapterId?: string;
+      readonly declaringProject?: IProjectRef;
+      readonly resolvedProject?: IProjectRef;
+    } = {},
+  ): SelfNavigationToken {
+    const token: SelfNavigationToken = Object.freeze({
+      selfNavigation: true as const,
+    });
+    const declaring = input.declaringProject ?? this.declaringProject();
+    const resolved = input.resolvedProject ?? this.resolvedProject();
+    this.#selfNavigations.set(token, {
+      issuedGeneration: this.#generation,
+      identity: this.identity(),
+      credentialGeneration: this.#credentialGeneration,
+      walkthroughId: input.walkthroughId ?? this.walkthroughId(),
+      chapterId: input.chapterId ?? this.chapter()?.id ?? '',
+      declaringProject:
+        declaring === undefined ? undefined : snapshotProject(declaring),
+      resolvedProject:
+        resolved === undefined ? undefined : snapshotProject(resolved),
+      revision: this.declaration()?.revision ?? '',
+    });
+    return token;
+  }
+
+  /** Consumes exactly one issued navigation's record; never another's. */
+  #settleSelfNavigation(token: SelfNavigationToken): void {
+    this.#selfNavigations.delete(token);
+  }
+
+  /**
+   * One query-only navigation this coordinator issues itself (mode
+   * canonicalization, a settled mode switch, the one-shot step cleanup): it
+   * carries its own token, so only its echo is ignored and only its own
+   * completion settles it.
+   */
+  #navigateOwnQuery(queryParams: Record<string, string | null>): void {
+    const route = this.#route;
+    if (!route) return;
+    const token = this.#issueSelfNavigation();
+    void this.#router
+      .navigate([], {
+        relativeTo: route,
+        queryParams,
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+        info: token,
+      })
+      .catch(() => false)
+      .finally(() => this.#settleSelfNavigation(token));
   }
 
   /** Fences every in-flight answer of the previous context. */
@@ -1210,8 +1370,9 @@ export class WalkthroughRouteCoordinator {
     this.#controller = undefined;
     this.#progress = undefined;
     this.#pendingPresentation = undefined;
-    this.#selfNavigation = undefined;
-    this.#navigationInFlight = false;
+    // Every navigation issued for the fenced context loses its origin proof:
+    // its later completion is just another router navigation, never a carry.
+    this.#selfNavigations.clear();
   }
 
   /** Clear the old private view before any async answer of the new context. */
@@ -1229,6 +1390,9 @@ export class WalkthroughRouteCoordinator {
    */
   #invalidateCredential(): void {
     if (this.#destroyed || !this.#installed) return;
+    // A same-uid credential change is a new authority generation even when the
+    // page is hidden: no presentation retained under the old one may carry.
+    ++this.#credentialGeneration;
     if (this.#suspended) {
       this.#fence();
       return;
@@ -1238,14 +1402,7 @@ export class WalkthroughRouteCoordinator {
 
   /** One-shot internal step continuation: remove it from the address. */
   #consumeStepQuery(): void {
-    const route = this.#route;
-    if (!route) return;
-    void this.#router.navigate([], {
-      relativeTo: route,
-      queryParams: { step: null },
-      queryParamsHandling: 'merge',
-      replaceUrl: true,
-    });
+    this.#navigateOwnQuery({ step: null });
   }
 
   #neighbourChapter(offset: number): WalkthroughChapter | undefined {
@@ -1406,6 +1563,7 @@ export class WalkthroughRouteCoordinator {
   }
 
   async #navigateToChapter(
+    declaringProject: IProjectRef,
     project: IProjectRef,
     walkthroughId: string,
     chapterId: string,
@@ -1424,22 +1582,30 @@ export class WalkthroughRouteCoordinator {
       });
       return;
     }
-    let navigated: boolean;
-    this.#selfNavigation = {
-      sourceKey: sourceQualifierKey(project),
+    // The opaque token marks exactly this navigation: the router hands it back
+    // through its own current Navigation while this navigation executes.
+    const token = this.#issueSelfNavigation({
       walkthroughId,
       chapterId,
-      mode,
-    };
-    this.#navigationInFlight = true;
+      declaringProject,
+      resolvedProject: project,
+    });
+    let navigated: boolean;
     try {
-      navigated = await this.#router.navigateByUrl(href, { replaceUrl });
+      navigated = await this.#router.navigateByUrl(href, {
+        replaceUrl,
+        info: token,
+      });
     } catch {
       navigated = false;
     } finally {
-      this.#navigationInFlight = false;
+      // Settles this navigation's own record only; a newer one is untouched.
+      this.#settleSelfNavigation(token);
     }
     if (!navigated && generation === this.#generation) {
+      // The router ignores a navigation to the address already displayed: the
+      // address already shows exactly what this navigation asked for.
+      if (this.#router.isActive(this.#router.parseUrl(href), true)) return;
       this.#fail({
         kind: 'unexpected',
         message: 'The walkthrough address could not be opened.',
