@@ -135,11 +135,31 @@ async function signUp(page: Page) {
   const email = `checkout-new-${crypto.randomUUID()}@example.test`;
   await page.locator('ion-input[name="email"] input').fill(email);
   await page.locator('ion-input[name="first_name"] input').fill('New');
-  await page.locator('ion-input[name="last_name"] input').fill('Customer');
+  const lastNameInput = page.locator(
+    'ion-input[name="last_name"] input:not(.cloned-input)',
+  );
+  await lastNameInput.fill('Customer');
+  // Finish Ionic's field blur/update and mobile focus scrolling before the
+  // single click, as the password sign-in helper does below.
+  await lastNameInput.blur();
+  await expect(
+    page.locator('ion-input[name="last_name"] input.cloned-input'),
+  ).toHaveCount(0);
+  await expect(page.locator('ion-input[name="first_name"]')).toHaveJSProperty(
+    'value',
+    'New',
+  );
+  await expect(page.locator('ion-input[name="last_name"]')).toHaveJSProperty(
+    'value',
+    'Customer',
+  );
+  const signUpButton = page.getByRole('button', { name: 'Sign up', exact: true });
+  await signUpButton.scrollIntoViewIfNeeded();
   await expect(
     page.locator('ion-button').filter({ hasText: /^Sign up$/ }),
   ).toHaveJSProperty('disabled', false);
-  await page.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await expect(signUpButton).toBeEnabled();
+  await signUpButton.click();
   await expect(
     page.getByText(`Signed in as ${email}`, { exact: true }),
   ).toBeVisible({ timeout: 20000 });
