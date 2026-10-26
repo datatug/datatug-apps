@@ -1,0 +1,916 @@
+/**
+ * Page-scoped ordinary `/1` walkthrough route coordinator.
+ *
+ * One owner per rendered walkthrough page: it reads the declaration from the
+ * declaring project, admits the chapter access gate before any readiness/target
+ * read, restores the same tab's progress and pointer, and exposes signal-based
+ * state for the route page (and, later, the persistent shell). Every async
+ * continuation is generation-fenced and aborted on the next load; a late
+ * project, ref or auth answer can never restore a previous private view.
+ *
+ * It never executes SQL/Checks/HTTP, never marks a step complete, never emits
+ * analytics and never resets a board session.
+ */
+import {
+  DestroyRef,
+  InjectionToken,
+  Injectable,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { tabStorage } from '@datatug/product-profiles';
+import {
+  equalProjectRef,
+  isValidProjectRef,
+  type IProjectRef,
+} from '../core/project-context';
+import {
+  routingParamProjectId,
+  routingParamSpaceId,
+  routingParamStoreId,
+} from '../core/datatug-routing-params';
+import { readProjectApiQuery } from '../nav/project-api-routing';
+import { projectPageHref, withQuery } from '../nav/project-page-href';
+import {
+  WALKTHROUGH_STATE_REJECTED_WARNING,
+  WalkthroughStateStore,
+  type WalkthroughMode,
+  type WalkthroughProgress,
+  type WalkthroughProgressStore,
+} from './walkthrough-state';
+import {
+  WALKTHROUGH_ID_PATTERN,
+  parseWalkthroughDeclaration,
+} from './walkthrough-declaration';
+import type {
+  WalkthroughChapter,
+  WalkthroughDeclaration,
+  WalkthroughStep,
+} from './walkthrough-contract';
+import type { WalkthroughIssue } from './walkthrough-error';
+import {
+  evaluateWalkthroughChapterAccess,
+  resolveWalkthroughChapter,
+  walkthroughChapterRequirement,
+  walkthroughReadiness,
+  walkthroughReadinessBlockedStepIds,
+  walkthroughReadinessNotice,
+  type WalkthroughAccessDecision,
+  type WalkthroughAssetExistence,
+} from './walkthrough-access';
+import { WalkthroughReadinessService } from './walkthrough-readiness.service';
+import {
+  WALKTHROUGH_TRAINING_COPY,
+  WALKTHROUGH_TRAINING_COPY_OWNER_DEPENDENCY,
+  type WalkthroughTrainingCopyAvailability,
+} from './walkthrough-training-copy';
+import {
+  WalkthroughSourceReaderService,
+  type WalkthroughSourceRefusalReason,
+} from './walkthrough-source-reader.service';
+
+/** The one bounded tab store, shared by every walkthrough route in this app tab. */
+export const WALKTHROUGH_TAB_STORE = new InjectionToken<WalkthroughStateStore>(
+  'WALKTHROUGH_TAB_STORE',
+  {
+    providedIn: 'root',
+    factory: () => new WalkthroughStateStore(tabStorage()),
+  },
+);
+
+export type WalkthroughPagePhase = 'loading' | 'ready' | 'error';
+
+export type WalkthroughChapterStatus =
+  | 'not-started'
+  | 'in-progress'
+  | 'complete';
+
+export interface WalkthroughChapterRow {
+  readonly chapter: WalkthroughChapter;
+  readonly requirement: 'anonymous' | 'signed-in' | 'training-copy' | 'unknown';
+  readonly status: WalkthroughChapterStatus;
+}
+
+export type WalkthroughStepStatus = 'pending' | 'complete' | 'skipped';
+
+export interface WalkthroughStepRow {
+  readonly step: WalkthroughStep;
+  readonly status: WalkthroughStepStatus;
+  /** The eligible cursor of the current mode (guided or explore). */
+  readonly next: boolean;
+  /** Marked, not skipped/completed, while the readiness prerequisite is unmet. */
+  readonly blocked: boolean;
+  readonly needsNewer: boolean;
+}
+
+export type WalkthroughPageFailure =
+  | { readonly kind: 'invalid-address'; readonly message: string }
+  | {
+      readonly kind: 'source';
+      readonly reason: WalkthroughSourceRefusalReason;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'declaration';
+      readonly newerClient: boolean;
+      readonly issues: readonly WalkthroughIssue[];
+    }
+  | {
+      readonly kind: 'chapter-not-found';
+      readonly chapterId: string;
+      readonly message: string;
+    }
+  | { readonly kind: 'unexpected'; readonly message: string };
+
+export interface WalkthroughResumePointer {
+  readonly chapterId: string;
+  readonly title: string;
+  readonly mode: WalkthroughMode;
+}
+
+const GUIDED = 'guided';
+const EXPLORE = 'explore';
+
+function snapshotProject(ref: IProjectRef): IProjectRef {
+  return {
+    storeId: ref.storeId,
+    projectId: ref.projectId,
+    ...(ref.spaceID === undefined ? {} : { spaceID: ref.spaceID }),
+    ...(ref.projectApi === undefined ? {} : { projectApi: ref.projectApi }),
+    ...(ref.branch === undefined ? {} : { branch: ref.branch }),
+  };
+}
+
+function routeParams(route: ActivatedRoute): Record<string, string> {
+  const params: Record<string, string> = {};
+  for (const snapshot of route.snapshot.pathFromRoot) {
+    Object.assign(params, snapshot.params);
+  }
+  return params;
+}
+
+function modeOf(raw: string | null): WalkthroughMode | undefined {
+  return raw === GUIDED || raw === EXPLORE ? raw : undefined;
+}
+
+function chapterHasMode(
+  chapter: WalkthroughChapter,
+  mode: WalkthroughMode,
+): boolean {
+  return chapter.steps.some((step) => step.modes.includes(mode));
+}
+
+function chapterStatus(
+  chapter: WalkthroughChapter,
+  progress: WalkthroughProgress,
+): WalkthroughChapterStatus {
+  const consumed = new Set([...progress.completed, ...progress.skipped]);
+  const done = chapter.steps.filter((step) => consumed.has(step.id)).length;
+  if (done === chapter.steps.length) return 'complete';
+  return done > 0 ? 'in-progress' : 'not-started';
+}
+
+function stepStatus(
+  step: WalkthroughStep,
+  progress: WalkthroughProgress,
+): WalkthroughStepStatus {
+  if (progress.completed.includes(step.id)) return 'complete';
+  if (progress.skipped.includes(step.id)) return 'skipped';
+  return 'pending';
+}
+
+/** The eligible cursor of one chapter and mode; never another chapter's cursor. */
+export function chapterCursorStepId(
+  chapter: WalkthroughChapter,
+  progress: Pick<WalkthroughProgress, 'cursor'>,
+  mode: WalkthroughMode,
+): string {
+  const eligible = chapter.steps.filter((step) =>
+    step.modes.includes(mode),
+  );
+  if (eligible.length === 0) return '';
+  if (
+    progress.cursor !== null &&
+    eligible.some((step) => step.id === progress.cursor)
+  ) {
+    return progress.cursor;
+  }
+  if (eligible.some((step) => step.id === chapter.entryStepId)) {
+    return chapter.entryStepId;
+  }
+  return eligible[0]?.id ?? '';
+}
+
+@Injectable()
+export class WalkthroughRouteCoordinator {
+  /**
+   * A route-level provider's own ActivatedRoute is the router root route; the
+   * page binds its matched child here before the first load.
+   */
+  readonly #injectedRoute = inject(ActivatedRoute, { optional: true });
+  #route?: ActivatedRoute;
+  #installed = false;
+
+  readonly #store = inject(WALKTHROUGH_TAB_STORE);
+  readonly #reader = inject(WalkthroughSourceReaderService);
+  readonly #readiness = inject(WalkthroughReadinessService);
+  readonly #trainingCopies = inject(WALKTHROUGH_TRAINING_COPY);
+  readonly #router = inject(Router);
+  readonly #destroyRef = inject(DestroyRef);
+
+  readonly phase = signal<WalkthroughPagePhase>('loading');
+  readonly failure = signal<WalkthroughPageFailure | undefined>(undefined);
+  readonly declaration = signal<WalkthroughDeclaration | undefined>(undefined);
+  readonly chapter = signal<WalkthroughChapter | undefined>(undefined);
+  readonly walkthroughId = signal('');
+  readonly chapterId = signal('');
+  readonly mode = signal<WalkthroughMode>(EXPLORE);
+  readonly chapters = signal<readonly WalkthroughChapterRow[]>([]);
+  readonly steps = signal<readonly WalkthroughStepRow[]>([]);
+  readonly cursorStepId = signal('');
+  readonly access = signal<WalkthroughAccessDecision | undefined>(undefined);
+  readonly readiness = signal<WalkthroughAssetExistence | undefined>(undefined);
+  readonly readinessNotice = signal<string | undefined>(undefined);
+  readonly trainingCopy = signal<
+    WalkthroughTrainingCopyAvailability | undefined
+  >(undefined);
+  readonly trainingCopyBusy = signal(false);
+  readonly declaringProject = signal<IProjectRef | undefined>(undefined);
+  readonly resolvedProject = signal<IProjectRef | undefined>(undefined);
+  readonly storageWarning = signal<string | undefined>(undefined);
+  readonly resume = signal<WalkthroughResumePointer | undefined>(undefined);
+
+  readonly loading = computed(() => this.phase() === 'loading');
+  readonly chapterRequirement = computed(() => {
+    const chapter = this.chapter();
+    return chapter ? walkthroughChapterRequirement(chapter) : undefined;
+  });
+  readonly guidedAvailable = computed(() => {
+    const chapter = this.chapter();
+    return chapter ? chapterHasMode(chapter, GUIDED) : false;
+  });
+  readonly indexHref = computed(() => {
+    const project = this.resolvedProject();
+    const id = this.walkthroughId();
+    return project && id ? projectPageHref(project, ['walkthrough', id]) : '/';
+  });
+  readonly projectHref = computed(() => {
+    const project = this.resolvedProject();
+    return project ? projectPageHref(project) : '/';
+  });
+  readonly previousChapter = computed(() =>
+    this.#neighbourChapter(-1),
+  );
+  readonly nextChapter = computed(() => this.#neighbourChapter(1));
+
+  #signedIn = false;
+  #resolved?: IProjectRef;
+  #progress?: WalkthroughProgressStore;
+  #generation = 0;
+  #controller?: AbortController;
+
+  public constructor() {
+    this.#destroyRef.onDestroy(() => this.destroy());
+  }
+
+  /** Binds the page's matched child route before the first `load()`. */
+  public bindRoute(route: ActivatedRoute): void {
+    this.#route ??= route;
+  }
+
+  public setSignedIn(signedIn: boolean): Promise<void> | void {
+    if (this.#signedIn === signedIn) return;
+    this.#signedIn = signedIn;
+    if (this.#installed) return this.load();
+  }
+
+  /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
+  public applyRouteMode(raw: string | null): void {
+    const chapter = this.chapter();
+    if (!chapter || this.access()?.kind !== 'allowed') return;
+    const requested = modeOf(raw);
+    const next: WalkthroughMode =
+      requested !== undefined && chapterHasMode(chapter, requested)
+        ? requested
+        : EXPLORE;
+    if (next !== this.mode()) this.#switchMode(next);
+    if (raw !== null && raw !== next) {
+      const route = this.#route;
+      if (!route) return;
+      void this.#router.navigate([], {
+        relativeTo: route,
+        queryParams: { mode: next },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+    }
+  }
+
+  public async load(): Promise<void> {
+    const generation = ++this.#generation;
+    this.#controller?.abort();
+    const controller = new AbortController();
+    this.#controller = controller;
+    try {
+      await this.#load(generation, controller);
+    } catch {
+      if (generation === this.#generation && !controller.signal.aborted) {
+        this.#fail({
+          kind: 'unexpected',
+          message: 'This walkthrough could not be opened.',
+        });
+      }
+    }
+  }
+
+  async #load(
+    generation: number,
+    controller: AbortController,
+  ): Promise<void> {
+    const route = this.#route ?? this.#injectedRoute ?? undefined;
+    if (!route) return;
+    this.#route = route;
+    this.#installed = true;
+    const alive = (): boolean =>
+      generation === this.#generation && !controller.signal.aborted;
+
+    this.#resetSurface();
+    this.phase.set('loading');
+
+    const snapshot = route.snapshot;
+    const params = routeParams(route);
+    const rawId = snapshot.paramMap.get('walkthroughId') ?? '';
+    const rawChapter = snapshot.paramMap.get('chapterId') ?? '';
+    this.walkthroughId.set(rawId);
+    this.chapterId.set(rawChapter);
+
+    const storeId = params[routingParamStoreId] ?? '';
+    const projectId = params[routingParamProjectId] ?? '';
+    const spaceId = params[routingParamSpaceId];
+    let routed: IProjectRef;
+    try {
+      routed = {
+        storeId,
+        projectId,
+        ...(spaceId === undefined || spaceId === ''
+          ? {}
+          : { spaceID: spaceId }),
+        ...readProjectApiQuery(snapshot.queryParamMap),
+      };
+    } catch {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'This address is not a valid project address.',
+      });
+      return;
+    }
+    if (!isValidProjectRef(routed)) {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'This address is not a valid project address.',
+      });
+      return;
+    }
+    this.#resolved = snapshotProject(routed);
+    this.resolvedProject.set(this.#resolved);
+    if (!WALKTHROUGH_ID_PATTERN.test(rawId)) {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'This address does not name a valid walkthrough.',
+      });
+      return;
+    }
+
+    const pointerRead = this.#store.readActivePointer();
+    this.#mergeWarning(pointerRead.warning);
+    const pointer =
+      pointerRead.status === 'found' ? pointerRead.pointer : undefined;
+    let declaring = snapshotProject(routed);
+    if (
+      pointer !== undefined &&
+      pointer.walkthroughId === rawId &&
+      equalProjectRef(pointer.resolvedProject, routed) &&
+      !equalProjectRef(pointer.declaringProject, routed)
+    ) {
+      declaring = snapshotProject(pointer.declaringProject);
+    }
+    this.declaringProject.set(declaring);
+
+    const source = await this.#reader.read({
+      project: declaring,
+      walkthroughId: rawId,
+      signal: controller.signal,
+    });
+    if (!alive()) return;
+    if (source.kind === 'unavailable') {
+      this.#fail({
+        kind: 'source',
+        reason: source.reason,
+        message: source.message,
+      });
+      return;
+    }
+    declaring = source.declaringProject;
+    this.declaringProject.set(declaring);
+
+    const parsed = parseWalkthroughDeclaration(rawId, source.bytes);
+    if (!alive()) return;
+    if (!parsed.accepted || parsed.definition === undefined) {
+      this.#fail({
+        kind: 'declaration',
+        newerClient: parsed.newerClient,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    const declaration = parsed.definition;
+    this.declaration.set(declaration);
+
+    let chapter: WalkthroughChapter | undefined;
+    if (rawChapter !== '') {
+      chapter = resolveWalkthroughChapter(declaration.chapters, rawChapter);
+      if (chapter === undefined) {
+        this.#fail({
+          kind: 'chapter-not-found',
+          chapterId: rawChapter,
+          message: `This walkthrough has no chapter "${rawChapter}".`,
+        });
+        return;
+      }
+    }
+
+    const rawMode = snapshot.queryParamMap.get('mode');
+    const mode: WalkthroughMode = chapter
+      ? this.#modeFor(chapter, rawMode, pointer, rawId, declaring, routed)
+      : EXPLORE;
+    this.mode.set(mode);
+
+    if (chapter !== undefined) {
+      this.chapterId.set(chapter.id);
+      this.chapter.set(chapter);
+      // A former id or an unsupported/invalid explicit mode is replaced before
+      // the access gate and before any readiness read.
+      if (rawChapter !== chapter.id || (rawMode !== null && rawMode !== mode)) {
+        await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
+        return;
+      }
+    }
+
+    const stepIds = declaration.chapters.flatMap((candidate) =>
+      candidate.steps.map((step) => step.id),
+    );
+
+    if (chapter === undefined) {
+      const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
+      if (!alive()) return;
+      if (progress === undefined) return;
+      this.chapters.set(
+        declaration.chapters.map((candidate) => ({
+          chapter: candidate,
+          requirement: walkthroughChapterRequirement(candidate),
+          status: chapterStatus(candidate, progress.progress),
+        })),
+      );
+      if (
+        pointer !== undefined &&
+        pointer.walkthroughId === rawId &&
+        equalProjectRef(pointer.declaringProject, declaring) &&
+        equalProjectRef(pointer.resolvedProject, routed)
+      ) {
+        const resume = declaration.chapters.find(
+          (candidate) => candidate.id === pointer.chapterId,
+        );
+        if (resume !== undefined) {
+          this.resume.set({
+            chapterId: resume.id,
+            title: resume.title,
+            mode:
+              pointer.mode === GUIDED && !chapterHasMode(resume, GUIDED)
+                ? EXPLORE
+                : pointer.mode,
+          });
+        }
+      }
+      this.phase.set('ready');
+      return;
+    }
+
+    let availability: WalkthroughTrainingCopyAvailability = { kind: 'none' };
+    if (chapter.requires === 'training-copy') {
+      availability = await this.#resolveTrainingCopy(
+        declaring,
+        rawId,
+        chapter.id,
+      );
+      if (!alive()) return;
+      this.trainingCopy.set(availability);
+    }
+    const decision = evaluateWalkthroughChapterAccess(chapter, {
+      signedIn: this.#signedIn,
+      declaringProject: declaring,
+      resolvedProject: routed,
+      trainingCopy: availability,
+    });
+    if (!alive()) return;
+    this.access.set(decision);
+    switch (decision.kind) {
+      case 'sign-in':
+      case 'training-copy':
+      case 'unknown-requirement':
+        this.phase.set('ready');
+        return;
+      case 'continue-to-copy': {
+        this.#writePointer(
+          declaring,
+          rawId,
+          chapter.id,
+          mode,
+          decision.resolvedProject,
+        );
+        await this.#navigateToChapter(
+          decision.resolvedProject,
+          rawId,
+          chapter.id,
+          mode,
+          true,
+        );
+        return;
+      }
+      case 'allowed':
+        break;
+    }
+
+    const resolved = decision.resolvedProject;
+    this.#resolved = snapshotProject(resolved);
+    this.resolvedProject.set(this.#resolved);
+
+    const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
+    if (!alive()) return;
+    if (progress === undefined) return;
+
+    // Only now, after access is admitted, may the readiness asset be read.
+    const prerequisite = walkthroughReadiness(chapter);
+    if (prerequisite !== undefined) {
+      const readiness = await this.#readiness.check({
+        resolvedProject: resolved,
+        readiness: prerequisite,
+        signal: controller.signal,
+      });
+      if (!alive()) return;
+      this.readiness.set(readiness);
+      this.readinessNotice.set(
+        walkthroughReadinessNotice(chapter, readiness),
+      );
+    }
+
+    this.#writePointer(declaring, rawId, chapter.id, mode, resolved);
+    this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
+    this.phase.set('ready');
+  }
+
+  public setMode(mode: WalkthroughMode): void {
+    const chapter = this.chapter();
+    if (
+      chapter === undefined ||
+      this.access()?.kind !== 'allowed' ||
+      mode === this.mode() ||
+      !chapterHasMode(chapter, mode)
+    ) {
+      return;
+    }
+    this.#switchMode(mode);
+    const route = this.#route;
+    if (!route) return;
+    void this.#router.navigate([], {
+      relativeTo: route,
+      queryParams: { mode },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
+  public openChapter(chapterId: string, mode?: WalkthroughMode): void {
+    const href = this.chapterHref(chapterId, mode);
+    if (href !== '/') void this.#router.navigateByUrl(href);
+  }
+
+  /** The canonical address of one chapter in the project this page is reading. */
+  public chapterHref(
+    chapterId: string,
+    mode: WalkthroughMode = EXPLORE,
+  ): string {
+    const project = this.resolvedProject();
+    const id = this.walkthroughId();
+    if (!project || !id) return '/';
+    return withQuery(
+      projectPageHref(project, ['walkthrough', id, chapterId]),
+      `mode=${mode}`,
+    );
+  }
+
+  public openIndex(): void {
+    const href = this.indexHref();
+    if (href !== '/') void this.#router.navigateByUrl(href);
+  }
+
+  public signIn(): void {
+    void this.#router.navigate(['/login'], {
+      queryParams: { returnTo: this.#router.url },
+    });
+  }
+
+  public async requestTrainingCopy(): Promise<void> {
+    const chapter = this.chapter();
+    const declaring = this.declaringProject();
+    const id = this.walkthroughId();
+    if (chapter === undefined || declaring === undefined || !id) return;
+    const generation = this.#generation;
+    this.trainingCopyBusy.set(true);
+    let availability: WalkthroughTrainingCopyAvailability;
+    try {
+      availability = await this.#trainingCopies.requestCopy({
+        declaringProject: declaring,
+        walkthroughId: id,
+        chapterId: chapter.id,
+      });
+    } catch {
+      availability = {
+        kind: 'unavailable',
+        message:
+          'The project copy could not be started, so this chapter was not opened.',
+        ownerDependency: WALKTHROUGH_TRAINING_COPY_OWNER_DEPENDENCY,
+      };
+    }
+    if (generation !== this.#generation) return;
+    this.trainingCopyBusy.set(false);
+    this.trainingCopy.set(availability);
+    if (availability.kind !== 'ready') {
+      this.access.set({
+        kind: 'training-copy',
+        reason: chapter.requiresReason,
+        availability,
+      });
+      return;
+    }
+    const resolved = this.resolvedProject();
+    if (resolved && equalProjectRef(availability.resolvedProject, resolved)) {
+      await this.load();
+      return;
+    }
+    this.#writePointer(
+      declaring,
+      id,
+      chapter.id,
+      this.mode(),
+      availability.resolvedProject,
+    );
+    await this.#navigateToChapter(
+      availability.resolvedProject,
+      id,
+      chapter.id,
+      this.mode(),
+      true,
+    );
+  }
+
+  /** The shell's Exit/dismiss control (C) clears exactly this tab's pointer. */
+  public clearActivePointer(): void {
+    const result = this.#store.clearActivePointer();
+    this.#mergeWarning(result.warning);
+  }
+
+  public destroy(): void {
+    ++this.#generation;
+    this.#controller?.abort();
+    this.#controller = undefined;
+    this.#progress = undefined;
+  }
+
+  #neighbourChapter(offset: number): WalkthroughChapter | undefined {
+    const declaration = this.declaration();
+    const chapter = this.chapter();
+    if (!declaration || !chapter) return undefined;
+    const index = declaration.chapters.findIndex(
+      (candidate) => candidate.id === chapter.id,
+    );
+    return index < 0 ? undefined : declaration.chapters[index + offset];
+  }
+
+  #modeFor(
+    chapter: WalkthroughChapter,
+    raw: string | null,
+    pointer:
+      | {
+          readonly walkthroughId: string;
+          readonly chapterId: string;
+          readonly mode: WalkthroughMode;
+          readonly declaringProject: IProjectRef;
+          readonly resolvedProject: IProjectRef;
+        }
+      | undefined,
+    walkthroughId: string,
+    declaring: IProjectRef,
+    routed: IProjectRef,
+  ): WalkthroughMode {
+    const requested = modeOf(raw);
+    const fromPointer =
+      pointer !== undefined &&
+      pointer.walkthroughId === walkthroughId &&
+      pointer.chapterId === chapter.id &&
+      equalProjectRef(pointer.declaringProject, declaring) &&
+      equalProjectRef(pointer.resolvedProject, routed)
+        ? pointer.mode
+        : undefined;
+    const preferred: WalkthroughMode =
+      requested ?? fromPointer ?? EXPLORE;
+    return preferred === GUIDED && !chapterHasMode(chapter, GUIDED)
+      ? EXPLORE
+      : preferred;
+  }
+
+  #openProgress(
+    declaring: IProjectRef,
+    walkthroughId: string,
+    declaration: WalkthroughDeclaration,
+    stepIds: readonly string[],
+  ): WalkthroughProgressStore | undefined {
+    try {
+      const progress = this.#store.openProgress({
+        declaringProject: declaring,
+        walkthroughId,
+        revision: declaration.revision,
+        // The whole walkthrough's ids: opening one chapter never prunes
+        // another chapter's retained progress.
+        stepIds,
+      });
+      this.#progress = progress;
+      this.#mergeWarning(progress.openResult.warning);
+      return progress;
+    } catch {
+      this.#fail({
+        kind: 'unexpected',
+        message: 'This tab progress could not be opened.',
+      });
+      return undefined;
+    }
+  }
+
+  #refreshSteps(
+    chapter: WalkthroughChapter,
+    progress: WalkthroughProgress,
+    mode: WalkthroughMode,
+    readiness: WalkthroughAssetExistence | undefined,
+  ): void {
+    const blocked = new Set(
+      readiness !== undefined && readiness.kind !== 'exists'
+        ? walkthroughReadinessBlockedStepIds(chapter)
+        : [],
+    );
+    const cursor = chapterCursorStepId(chapter, progress, mode);
+    this.cursorStepId.set(cursor);
+    this.steps.set(
+      chapter.steps.map((step) => ({
+        step,
+        status: stepStatus(step, progress),
+        next: step.id === cursor,
+        blocked: blocked.has(step.id),
+        needsNewer: step.support === 'needs-newer',
+      })),
+    );
+  }
+
+  #switchMode(mode: WalkthroughMode): void {
+    const chapter = this.chapter();
+    const progress = this.#progress;
+    this.mode.set(mode);
+    if (chapter !== undefined && progress !== undefined) {
+      this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
+    }
+    const declaring = this.declaringProject();
+    const resolved = this.resolvedProject();
+    const id = this.walkthroughId();
+    if (declaring && resolved && id && chapter) {
+      this.#writePointer(declaring, id, chapter.id, mode, resolved);
+    }
+  }
+
+  #writePointer(
+    declaring: IProjectRef,
+    walkthroughId: string,
+    chapterId: string,
+    mode: WalkthroughMode,
+    resolvedProject: IProjectRef,
+  ): void {
+    try {
+      const result = this.#store.writeActivePointer({
+        declaringProject: declaring,
+        walkthroughId,
+        chapterId,
+        mode,
+        resolvedProject,
+      });
+      this.#mergeWarning(result.warning);
+      if (!result.applied && result.reason) {
+        this.#mergeWarning(
+          result.reason === 'too-large'
+            ? 'This walkthrough location is too large to remember in this tab.'
+            : WALKTHROUGH_STATE_REJECTED_WARNING,
+        );
+      }
+    } catch {
+      this.#mergeWarning(WALKTHROUGH_STATE_REJECTED_WARNING);
+    }
+  }
+
+  async #resolveTrainingCopy(
+    declaring: IProjectRef,
+    walkthroughId: string,
+    chapterId: string,
+  ): Promise<WalkthroughTrainingCopyAvailability> {
+    try {
+      return await this.#trainingCopies.resolve({
+        declaringProject: declaring,
+        walkthroughId,
+        chapterId,
+      });
+    } catch {
+      return {
+        kind: 'unavailable',
+        message:
+          'The project copy owner could not confirm a ready training copy, so this chapter was not opened.',
+        ownerDependency: WALKTHROUGH_TRAINING_COPY_OWNER_DEPENDENCY,
+      };
+    }
+  }
+
+  async #navigateToChapter(
+    project: IProjectRef,
+    walkthroughId: string,
+    chapterId: string,
+    mode: WalkthroughMode,
+    replaceUrl: boolean,
+  ): Promise<void> {
+    const generation = this.#generation;
+    const href = withQuery(
+      projectPageHref(project, ['walkthrough', walkthroughId, chapterId]),
+      `mode=${mode}`,
+    );
+    if (href === '/') {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'The walkthrough address cannot be represented for this project.',
+      });
+      return;
+    }
+    let navigated: boolean;
+    try {
+      navigated = await this.#router.navigateByUrl(href, { replaceUrl });
+    } catch {
+      navigated = false;
+    }
+    if (!navigated && generation === this.#generation) {
+      this.#fail({
+        kind: 'unexpected',
+        message: 'The walkthrough address could not be opened.',
+      });
+    }
+  }
+
+  #mergeWarning(warning: string | undefined): void {
+    if (warning !== undefined && this.storageWarning() === undefined) {
+      this.storageWarning.set(warning);
+    }
+  }
+
+  #resetSurface(): void {
+    this.#progress = undefined;
+    this.failure.set(undefined);
+    this.declaration.set(undefined);
+    this.chapter.set(undefined);
+    this.chapters.set([]);
+    this.steps.set([]);
+    this.cursorStepId.set('');
+    this.access.set(undefined);
+    this.readiness.set(undefined);
+    this.readinessNotice.set(undefined);
+    this.trainingCopy.set(undefined);
+    this.trainingCopyBusy.set(false);
+    this.storageWarning.set(undefined);
+    this.resume.set(undefined);
+    this.declaringProject.set(undefined);
+    this.resolvedProject.set(undefined);
+    this.mode.set(EXPLORE);
+  }
+
+  #fail(failure: WalkthroughPageFailure): void {
+    this.failure.set(failure);
+    this.phase.set('error');
+    this.chapters.set([]);
+    this.steps.set([]);
+    this.access.set(undefined);
+    this.readiness.set(undefined);
+    this.readinessNotice.set(undefined);
+  }
+}
