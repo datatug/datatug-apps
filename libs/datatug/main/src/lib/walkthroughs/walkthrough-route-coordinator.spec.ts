@@ -369,22 +369,7 @@ describe('WalkthroughRouteCoordinator', () => {
     authState$.next(NOT_AUTHENTICATED);
   }
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    authState$.next(NOT_AUTHENTICATED);
-    store = new WalkthroughStateStore(new MemoryTabStorage());
-    read.mockImplementation(async () => ({
-      kind: 'read',
-      declaringProject: DECLARING,
-      path: 'walkthroughs/tour/walkthrough.json',
-      bytes: declarationBytes(),
-      commit: COMMIT,
-      host: 'raw.githubusercontent.com',
-      byteLength: declarationBytes().byteLength,
-    }));
-    readinessCheck.mockResolvedValue({ kind: 'exists' });
-    resolveCopy.mockResolvedValue({ kind: 'none' });
-    requestCopy.mockResolvedValue({ kind: 'none' });
+  function configureTestBed(): void {
     TestBed.configureTestingModule({
       providers: [
         provideRouter(ROUTES),
@@ -401,6 +386,25 @@ describe('WalkthroughRouteCoordinator', () => {
         { provide: SneatAuthStateService, useValue: { authState: authState$ } },
       ],
     });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authState$.next(NOT_AUTHENTICATED);
+    store = new WalkthroughStateStore(new MemoryTabStorage());
+    read.mockImplementation(async () => ({
+      kind: 'read',
+      declaringProject: DECLARING,
+      path: 'walkthroughs/tour/walkthrough.json',
+      bytes: declarationBytes(),
+      commit: COMMIT,
+      host: 'raw.githubusercontent.com',
+      byteLength: declarationBytes().byteLength,
+    }));
+    readinessCheck.mockResolvedValue({ kind: 'exists' });
+    resolveCopy.mockResolvedValue({ kind: 'none' });
+    requestCopy.mockResolvedValue({ kind: 'none' });
+    configureTestBed();
   });
 
   async function open(
@@ -414,6 +418,26 @@ describe('WalkthroughRouteCoordinator', () => {
     });
     harness.detectChanges();
     return { harness, page: pageOf(harness) };
+  }
+
+  /**
+   * Replaces the source reader with a queue of deferred declaration answers so
+   * a real RouterTestingHarness case can change the route while the source wait
+   * is genuinely pending.
+   */
+  function deferReads(): Array<{
+    resolve: (value: unknown) => void;
+    signal?: AbortSignal;
+  }> {
+    const pending: Array<{
+      resolve: (value: unknown) => void;
+      signal?: AbortSignal;
+    }> = [];
+    read.mockImplementation(
+      (request: { signal?: AbortSignal }) =>
+        new Promise((resolve) => pending.push({ resolve, signal: request.signal })),
+    );
+    return pending;
   }
 
   function routerOf(): Router {
@@ -962,6 +986,180 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(read).toHaveBeenCalledTimes(calls);
   });
 
+  it('retains a Guided base-index query change during the pending declaration read', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    const pending = deferReads();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(indexUrl(DECLARING), WalkthroughPageComponent);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    // Same path, query-only navigation while the declaration is still pending.
+    await harness.navigateByUrl(
+      withQuery(indexUrl(DECLARING), 'mode=guided'),
+      WalkthroughPageComponent,
+    );
+    // A mode-only change never starts a duplicate source read.
+    expect(read).toHaveBeenCalledTimes(1);
+
+    pending[0]?.resolve(readResult(bytes));
+    // The admitted base entry opens the first unfinished chapter, whose
+    // canonical address performs its own (not duplicated) read.
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    pending[1]?.resolve(readResult(bytes));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(settled.state.mode()).toBe('guided');
+    expect(settled.state.chapter()?.id).toBe('alpha');
+    expect(settled.state.cursorStepId()).toBe('a1');
+    const pointer = store.readActivePointer();
+    expect(pointer.status).toBe('found');
+    if (pointer.status === 'found') {
+      expect(pointer.pointer.chapterId).toBe('alpha');
+      expect(pointer.pointer.mode).toBe('guided');
+    }
+  });
+
+  it('retains an Explore base-index query change during the pending declaration read', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    const pending = deferReads();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      withQuery(indexUrl(DECLARING), 'mode=guided'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    await harness.navigateByUrl(
+      withQuery(indexUrl(DECLARING), 'mode=explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+
+    pending[0]?.resolve(readResult(bytes));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(
+      withQuery(indexUrl(DECLARING), 'mode=explore'),
+    );
+    expect(settled.state.mode()).toBe('explore');
+    expect(settled.state.chapter()).toBeUndefined();
+    expect(settled.state.chapters().map((row) => row.chapter.id)).toEqual([
+      'alpha',
+      'beta',
+      'explore-only',
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains a Guided named-chapter query change during the pending declaration read without a second read', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
+    const seed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    seed.moveTo('a2');
+
+    const pending = deferReads();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha', 'explore'),
+      WalkthroughPageComponent,
+    );
+    const page = pageOf(harness);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha', 'guided'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+
+    pending[0]?.resolve(readResult(bytes));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(page.state.mode()).toBe('guided');
+    expect(page.state.chapter()?.id).toBe('alpha');
+    expect(page.state.cursorStepId()).toBe('a2');
+    expect(read).toHaveBeenCalledTimes(1);
+    const reopened = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    expect(reopened.progress.cursor).toBe('a2');
+    const pointer = store.readActivePointer();
+    expect(pointer.status).toBe('found');
+    if (pointer.status === 'found') {
+      expect(pointer.pointer.chapterId).toBe('alpha');
+      expect(pointer.pointer.mode).toBe('guided');
+    }
+  });
+
+  it('retains an Explore named-chapter query change during the pending declaration read without a second read', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
+    const seed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    seed.moveTo('a2');
+
+    const pending = deferReads();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha', 'guided'),
+      WalkthroughPageComponent,
+    );
+    const page = pageOf(harness);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha', 'explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+
+    pending[0]?.resolve(readResult(bytes));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'explore'));
+    expect(page.state.mode()).toBe('explore');
+    expect(page.state.chapter()?.id).toBe('alpha');
+    expect(page.state.cursorStepId()).toBe('a2');
+    expect(read).toHaveBeenCalledTimes(1);
+    const reopened = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    expect(reopened.progress.cursor).toBe('a2');
+  });
+
   it('reloads private context for an authenticated user A → user B switch', async () => {
     signInAs('user-a');
     const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
@@ -1177,35 +1375,175 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(requestCopy).not.toHaveBeenCalled();
   });
 
-  it('resolves a Guided base URL to the stored chapter or first unfinished chapter', async () => {
+  it('resolves a fresh Guided base URL to the first unfinished chapter', async () => {
     read.mockResolvedValue(readResult(declarationBytes({ chapters: twoStepChapters() })));
 
     const root = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
     expect(root.page.state.mode()).toBe('guided');
     expect(root.page.state.cursorStepId()).toBe('a1');
+  });
 
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [
-        provideRouter(ROUTES),
-        { provide: WalkthroughSourceReaderService, useValue: { read } },
-        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
-        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
-        { provide: WALKTHROUGH_TAB_STORE, useValue: store },
-        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
-      ],
+  it('opens a Guided base URL at the chapter owning the stored cursor, independently of the active pointer', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
+    const seed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
     });
+    seed.moveTo('b1');
+
+    // No active pointer at all: the retained cursor alone selects beta even
+    // though declaration order would open the still-unfinished alpha chapter.
+    const absent = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'beta', 'guided'));
+    expect(absent.page.state.cursorStepId()).toBe('b1');
+    expect(
+      store.openProgress({
+        declaringProject: DECLARING,
+        walkthroughId: 'tour',
+        revision,
+        stepIds,
+      }).progress.completed,
+    ).toEqual([]); // alpha/a1 is still pending, so it is not the fallback here.
+
+    // A pointer naming another walkthrough must not replace the cursor.
+    TestBed.resetTestingModule();
+    configureTestBed();
+    store.writeActivePointer({
+      declaringProject: DECLARING,
+      walkthroughId: 'other-tour',
+      chapterId: 'alpha',
+      mode: 'guided',
+      resolvedProject: DECLARING,
+    });
+    const other = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'beta', 'guided'));
+    expect(other.page.state.cursorStepId()).toBe('b1');
+
+    // A stale pointer chapter for this walkthrough must not replace the cursor.
+    TestBed.resetTestingModule();
+    configureTestBed();
     store.writeActivePointer({
       declaringProject: DECLARING,
       walkthroughId: 'tour',
-      chapterId: 'beta',
-      mode: 'explore',
+      chapterId: 'alpha',
+      mode: 'guided',
       resolvedProject: DECLARING,
     });
-    const stored = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    const stale = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'beta', 'guided'));
-    expect(stored.page.state.cursorStepId()).toBe('b1');
+    expect(stale.page.state.cursorStepId()).toBe('b1');
+
+    // Opening the entry never rewrote the retained cursor or another chapter.
+    expect(
+      store.openProgress({
+        declaringProject: DECLARING,
+        walkthroughId: 'tour',
+        revision,
+        stepIds,
+      }).progress.cursor,
+    ).toBe('b1');
+  });
+
+  it('falls back to the first unconsumed Guided step for an explore-only cursor', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
+    const seed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    seed.moveTo('e1');
+
+    const { page } = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(page.state.mode()).toBe('guided');
+    expect(page.state.cursorStepId()).toBe('a1');
+    expect(
+      store.openProgress({
+        declaringProject: DECLARING,
+        walkthroughId: 'tour',
+        revision,
+        stepIds,
+      }).progress.cursor,
+    ).toBe('e1');
+  });
+
+  it('shows the honest all-consumed terminal when no eligible Guided cursor remains', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
+    const progress = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    // The only stored cursor is explore-only, so no eligible Guided cursor
+    // exists and every Guided step is already completed.
+    progress.moveTo('e1');
+    progress.complete('a1');
+    progress.complete('a2');
+    progress.complete('b1');
+    progress.complete('b2');
+
+    const { harness, page } = await open(
+      withQuery(indexUrl(DECLARING), 'mode=guided'),
+    );
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(page.state.cursorStepId()).toBe('');
+    expect(page.state.terminal()).toBe('complete');
+    harness.detectChanges();
+    expect(
+      (harness.fixture.nativeElement as HTMLElement).innerHTML,
+    ).toContain('All steps in this mode are completed.');
+
+    const reopened = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    expect(reopened.progress.cursor).toBe('e1');
+    expect(reopened.progress.completed).toEqual(['a1', 'a2', 'b1', 'b2']);
+  });
+
+  it('shows an honest all-consumed (not complete) terminal for skipped Guided steps', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
+    const progress = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    progress.moveTo('e1');
+    progress.skip('a1');
+    progress.skip('a2');
+    progress.skip('b1');
+    progress.skip('b2');
+
+    const { harness, page } = await open(
+      withQuery(indexUrl(DECLARING), 'mode=guided'),
+    );
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(page.state.cursorStepId()).toBe('');
+    expect(page.state.terminal()).toBe('consumed');
+    harness.detectChanges();
+    expect(
+      (harness.fixture.nativeElement as HTMLElement).innerHTML,
+    ).toContain('skipped steps are not completed');
   });
 
   it('skips a chapter without guided steps at a Guided base URL', async () => {
@@ -1217,33 +1555,40 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.chapter()?.id).toBe('alpha');
   });
 
-  it('advances a named chapter past its completed or skipped entry step', async () => {
+  it('preserves an explicit completed or skipped stored cursor in a named chapter', async () => {
     const bytes = declarationBytes({ chapters: twoStepChapters() });
     read.mockResolvedValue(readResult(bytes));
     const revision = revisionOf(bytes);
+    const stepIds = ['a1', 'a2', 'b1', 'b2', 'e1'];
 
     const completed = store.openProgress({
       declaringProject: DECLARING,
       walkthroughId: 'tour',
       revision,
-      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+      stepIds,
     });
+    completed.moveTo('a1');
     completed.complete('a1');
 
     const first = await open(chapterUrl(DECLARING, 'alpha', 'guided'));
-    expect(first.page.state.cursorStepId()).toBe('a2');
-    expect(first.page.state.steps().find((row) => row.step.id === 'a1')?.status).toBe(
-      'complete',
-    );
+    // The stored cursor on the completed entry step is preserved: completion
+    // never silently advances past an explicit revisit position.
+    expect(first.page.state.cursorStepId()).toBe('a1');
+    expect(
+      first.page.state.steps().find((row) => row.step.id === 'a1')?.status,
+    ).toBe('complete');
+    expect(first.page.state.terminal()).toBeUndefined();
 
+    completed.moveTo('a2');
     completed.skip('a2');
     await first.page.state.load();
     await vi.waitFor(() => {
       first.harness.detectChanges();
       expect(first.page.state.phase()).toBe('ready');
     });
-    // a1 is completed and a2 skipped: the chapter is consumed, not complete.
-    expect(first.page.state.cursorStepId()).toBe('');
+    // a1 is completed and a2 skipped with the cursor on a2: the chapter is
+    // consumed, not complete, and the explicit skipped cursor is preserved.
+    expect(first.page.state.cursorStepId()).toBe('a2');
     expect(first.page.state.terminal()).toBe('consumed');
     const row = first.page.state.chapters().find((item) => item.chapter.id === 'alpha');
     expect(row?.status).not.toBe('complete');
@@ -1365,6 +1710,9 @@ describe('WalkthroughRouteCoordinator', () => {
       revision: revisionOf(bytes),
       stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
     });
+    // The cursor is outside alpha, so no eligible cursor remains in this
+    // chapter and the all-consumed fallback is the honest empty cursor.
+    progress.moveTo('b1');
     progress.complete('a1');
     progress.complete('a2');
 
@@ -1377,22 +1725,14 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(text).toContain('All steps in this mode are completed.');
 
     TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [
-        provideRouter(ROUTES),
-        { provide: WalkthroughSourceReaderService, useValue: { read } },
-        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
-        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
-        { provide: WALKTHROUGH_TAB_STORE, useValue: store },
-        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
-      ],
-    });
+    configureTestBed();
     const consumed = store.openProgress({
       declaringProject: DECLARING,
       walkthroughId: 'tour',
       revision: revisionOf(bytes),
       stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
     });
+    consumed.moveTo('b1');
     consumed.skip('a1');
     consumed.skip('a2');
 
@@ -1554,6 +1894,54 @@ describe('WalkthroughRouteCoordinator', () => {
     await vi.waitFor(() => {
       expect(routerOf().url).toBe(chapterUrl(DECLARING, 'secured', 'guided'));
     });
+  });
+
+  it('retains the sign-in continuation step for a revisited completed cursor', async () => {
+    const bytes = declarationBytes({ chapters: securedChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+    const stepIds = ['i1', 's1', 's2'];
+    const progress = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    progress.moveTo('s1');
+    progress.complete('s1');
+
+    const { harness, page } = await open(
+      chapterUrl(DECLARING, 'secured', 'guided'),
+    );
+    expect(page.state.access()).toEqual({
+      kind: 'sign-in',
+      reason: 'Sign in first.',
+    });
+    // The explicit cursor on the completed step survives the access gate.
+    expect(page.state.cursorStepId()).toBe('s1');
+
+    page.state.signIn();
+    await vi.waitFor(() => {
+      expect(routerOf().url.startsWith('/login?')).toBe(true);
+    });
+    const returnTo = new URLSearchParams(
+      routerOf().url.split('?')[1],
+    ).get('returnTo');
+    expect(returnTo).toBe(
+      withQuery(
+        projectPageHref(DECLARING, ['walkthrough', 'tour', 'secured']),
+        'mode=guided&step=s1',
+      ),
+    );
+
+    signInAs('user-a');
+    await harness.navigateByUrl(returnTo ?? '/', WalkthroughPageComponent);
+    const resumed = pageOf(harness);
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(resumed.state.access()?.kind).toBe('allowed');
+    });
+    expect(resumed.state.cursorStepId()).toBe('s1');
   });
 
   it('uses the declaring project and legitimate transport in the sign-in continuation', async () => {

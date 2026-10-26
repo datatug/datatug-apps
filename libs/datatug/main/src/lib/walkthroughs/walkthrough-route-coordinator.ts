@@ -232,11 +232,31 @@ function stepStatus(
 }
 
 /**
+ * The first step of one chapter that is eligible in `mode` and neither
+ * completed nor skipped. This is only the entry fallback; it never overrides an
+ * explicit stored cursor.
+ */
+function firstUnconsumedStepId(
+  chapter: WalkthroughChapter,
+  progress: Pick<WalkthroughProgress, 'completed' | 'skipped'>,
+  mode: WalkthroughMode,
+): string {
+  const consumed = new Set([...progress.completed, ...progress.skipped]);
+  return (
+    chapter.steps.find(
+      (step) => step.modes.includes(mode) && !consumed.has(step.id),
+    )?.id ?? ''
+  );
+}
+
+/**
  * The eligible cursor of one chapter and mode; never another chapter's cursor.
- * A stored cursor that left this chapter, is not eligible in this mode, or is
- * already consumed is replaced (for rendering) by the first step neither
- * completed nor skipped. All-consumed is the honest empty cursor: it never
- * points back at an entry/completed step.
+ * A stored cursor declared in this chapter and eligible in this mode is
+ * preserved even when that step is completed or skipped, so an explicit
+ * Previous/revisit position survives a reload. Only an absent cursor, or one
+ * that left this chapter or is not eligible in this mode, falls back to the
+ * first step neither completed nor skipped. All-consumed is the honest empty
+ * cursor: it never points back at a step the tab did not select.
  */
 export function chapterCursorStepId(
   chapter: WalkthroughChapter,
@@ -245,43 +265,50 @@ export function chapterCursorStepId(
 ): string {
   const eligible = chapter.steps.filter((step) => step.modes.includes(mode));
   if (eligible.length === 0) return '';
-  const consumed = new Set([...progress.completed, ...progress.skipped]);
   if (
     progress.cursor !== null &&
-    eligible.some(
-      (step) => step.id === progress.cursor && !consumed.has(step.id),
-    )
+    eligible.some((step) => step.id === progress.cursor)
   ) {
     return progress.cursor;
   }
-  const firstUnconsumed = eligible.find((step) => !consumed.has(step.id));
-  return firstUnconsumed?.id ?? '';
+  return firstUnconsumedStepId(chapter, progress, mode);
 }
 
 /**
  * The chapter a Guided base URL (`?mode=guided` on the walkthrough index)
- * opens: the stored chapter while it still has an eligible unconsumed guided
- * step, else the first chapter with one, else the stored/first guided chapter
- * as the honest all-consumed terminal. It never writes a cursor or prunes
- * another chapter's progress.
+ * opens: the chapter declaring this walkthrough's stored cursor when that step
+ * is eligible in Guided mode, even when it is completed or skipped; otherwise
+ * the first chapter with a Guided step neither completed nor skipped; otherwise
+ * the preferred (active-pointer) or first Guided chapter as the honest
+ * all-consumed terminal. The active pointer is only a terminal hint: it never
+ * substitutes for an eligible stored cursor or the first-unconsumed fallback.
+ * It never writes a cursor or prunes another chapter's progress.
  */
 function guidedEntryChapter(
   declaration: WalkthroughDeclaration,
   progress: WalkthroughProgress,
   preferredChapterId: string | undefined,
 ): WalkthroughChapter | undefined {
+  if (progress.cursor !== null) {
+    for (const chapter of declaration.chapters) {
+      if (
+        chapter.steps.some(
+          (step) =>
+            step.id === progress.cursor && step.modes.includes(GUIDED),
+        )
+      ) {
+        return chapter;
+      }
+    }
+  }
+  const unfinished = declaration.chapters.find(
+    (chapter) => firstUnconsumedStepId(chapter, progress, GUIDED) !== '',
+  );
+  if (unfinished !== undefined) return unfinished;
   const preferred =
     preferredChapterId === undefined
       ? undefined
       : resolveWalkthroughChapter(declaration.chapters, preferredChapterId);
-  const hasUnconsumedGuided = (chapter: WalkthroughChapter): boolean =>
-    chapterHasMode(chapter, GUIDED) &&
-    chapterCursorStepId(chapter, progress, GUIDED) !== '';
-  if (preferred !== undefined && hasUnconsumedGuided(preferred)) {
-    return preferred;
-  }
-  const unfinished = declaration.chapters.find(hasUnconsumedGuided);
-  if (unfinished !== undefined) return unfinished;
   if (preferred !== undefined && chapterHasMode(preferred, GUIDED)) {
     return preferred;
   }
@@ -388,6 +415,16 @@ export class WalkthroughRouteCoordinator {
   #controller?: AbortController;
   /** The source qualifiers (`projectApi`/`branch`) of the last load. */
   #sourceKey = '';
+  /**
+   * The newest presentation (`?mode=`) query observed while the declaration
+   * load of the current generation is still pending. A same-source query-only
+   * navigation cannot re-enter `#load`, so the admitted load reconciles this
+   * value instead of the mode captured in its initial route snapshot. A source,
+   * identity or disposal change fences the generation and clears it.
+   */
+  #pendingPresentation:
+    | { readonly generation: number; readonly raw: string | null }
+    | undefined;
   #suspended = false;
   #destroyed = false;
   #ownerEventsBound = false;
@@ -440,8 +477,15 @@ export class WalkthroughRouteCoordinator {
   public applyRouteMode(raw: string | null): void {
     const chapter = this.chapter();
     if (!chapter) {
-      // A Guided base URL on the index is not a presentation-only change.
-      if (raw === GUIDED && this.phase() === 'ready') void this.load();
+      if (this.phase() === 'loading') {
+        // The declaration is still being read: retain the newest presentation
+        // query so the admitted load of this same source reconciles it instead
+        // of publishing the mode captured before the navigation.
+        this.#pendingPresentation = { generation: this.#generation, raw };
+        return;
+      }
+      // A Guided base URL on the ready index is not a presentation-only change.
+      if (raw === GUIDED) void this.load();
       return;
     }
     if (this.access()?.kind !== 'allowed') return;
@@ -528,6 +572,9 @@ export class WalkthroughRouteCoordinator {
     const alive = (): boolean =>
       generation === this.#generation && !controller.signal.aborted;
 
+    // A presentation query retained for an older pending load belongs to that
+    // load only; this admitted load reconciles its own newest value below.
+    this.#pendingPresentation = undefined;
     this.#resetSurface();
     this.phase.set('loading');
 
@@ -635,7 +682,14 @@ export class WalkthroughRouteCoordinator {
       }
     }
 
-    const rawMode = snapshot.queryParamMap.get('mode');
+    // Reconcile the newest presentation query for this same admitted source:
+    // a query-only mode navigation during the source wait cannot re-enter this
+    // load, so its retained value wins over the initial route snapshot. A
+    // source/identity/disposal change already fenced this generation above.
+    const rawMode = this.#takePendingPresentation(
+      generation,
+      snapshot.queryParamMap.get('mode'),
+    );
     const mode: WalkthroughMode = chapter
       ? this.#modeFor(chapter, rawMode, pointer, rawId, declaring, routed)
       : EXPLORE;
@@ -662,9 +716,11 @@ export class WalkthroughRouteCoordinator {
       const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
       if (!alive()) return;
       if (progress === undefined) return;
-      // A Guided base URL opens the stored chapter/eligible cursor or the first
-      // unfinished chapter; a no-mode (or Explore) index remains the index.
-      if (snapshot.queryParamMap.get('mode') === GUIDED) {
+      // A Guided base URL opens the chapter owning the stored eligible cursor,
+      // else the first unfinished chapter; a no-mode (or Explore) index remains
+      // the index. `rawMode` already reconciled any query change during the
+      // source wait.
+      if (rawMode === GUIDED) {
         const entry = guidedEntryChapter(
           declaration,
           progress.progress,
@@ -990,12 +1046,29 @@ export class WalkthroughRouteCoordinator {
     }
   }
 
+  /**
+   * Consumes the presentation query retained for this load's generation. A
+   * value retained for an older generation (or none) leaves the route snapshot
+   * value authoritative.
+   */
+  #takePendingPresentation(
+    generation: number,
+    fallback: string | null,
+  ): string | null {
+    const pending = this.#pendingPresentation;
+    this.#pendingPresentation = undefined;
+    return pending !== undefined && pending.generation === generation
+      ? pending.raw
+      : fallback;
+  }
+
   /** Fences every in-flight answer of the previous context. */
   #fence(): void {
     ++this.#generation;
     this.#controller?.abort();
     this.#controller = undefined;
     this.#progress = undefined;
+    this.#pendingPresentation = undefined;
   }
 
   /** Clear the old private view before any async answer of the new context. */
