@@ -6,11 +6,11 @@ here; change Core, then re-copy and update the provenance constants together.
 | | |
 | --- | --- |
 | Core repository | `datatug/datatug-core` |
-| Core commit | `73db604504fae84905ff3b1ce38944fffd490bf4` |
+| Core commit | `704501dd1b46b2da330574b6bf8aa53a07a25a4d` |
 | Core source root | `pkg/walkthrough/testdata/` |
 | Copied paths | `testdata/corpus.json`, `testdata/provenance.json`, `testdata/declarations/*` |
 | Corpus format | `walkthrough-contracts-v1` |
-| Corpus SHA-256 | `b10844efba0234e8968baa121a7796cef85b3ca878681d1e8d4a7eccb22f7576` |
+| Corpus SHA-256 | `36afb9f3b454b27fc1c351a5cab255c15fade2560fe4cbb5ec3d0de491316b20` |
 
 `provenance.json` is copied from Core and records the SHA-256 of the corpus and
 of every declaration file. `walkthrough-parity.spec.ts` re-hashes the checked-in

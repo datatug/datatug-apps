@@ -80,7 +80,11 @@ describe('walkthrough /1 declaration contract', () => {
   it('reports a newer schema major without parsing the body', () => {
     for (const fixture of [
       'declarations/v1-schema-2-newer.json',
+      'declarations/v1-schema-10-newer.json',
+      'declarations/v1-schema-11-newer.json',
       'declarations/v1-schema-99-newer.json',
+      'declarations/v1-schema-100-newer.json',
+      'declarations/v1-schema-large-major-newer.json',
       'declarations/v1-schema-0-newer.json',
     ]) {
       const result = parseWalkthroughDeclaration(
@@ -187,6 +191,30 @@ describe('walkthrough /1 declaration contract', () => {
     expect(malformed.issues).toEqual([
       expect.objectContaining({ code: WalkthroughIssueCode.invalidUtf8 }),
     ]);
+  });
+
+  it('keeps a deeply nested opaque unknown target step-local', () => {
+    const depth = 5000;
+    const body =
+      '{"schema":"datatug-walkthrough/1","id":"tour","version":1,"title":"T",' +
+      '"chapters":[{"id":"start","title":"S","why":"W","steps":[{"id":"one",' +
+      '"title":"O","why":"W","target":{"kind":"future-deep-target","opaque":' +
+      '['.repeat(depth) +
+      '0' +
+      ']'.repeat(depth) +
+      '},"done":{"kind":"acknowledged"}}]}]}';
+    const bytes = new TextEncoder().encode(body);
+    expect(bytes.byteLength).toBeLessThan(64 * 1024);
+    const result = parseWalkthroughDeclaration('tour', bytes);
+    expect(result.accepted).toBe(true);
+    expect(result.definition?.chapters[0]?.entryStepId).toBe('one');
+    expect(result.definition?.chapters[0]?.steps[0]?.support).toBe(
+      'needs-newer',
+    );
+    expect(result.definition?.chapters[0]?.steps[0]?.target).toEqual({
+      kind: 'future-deep-target',
+      support: 'needs-newer',
+    });
   });
 
   it('normalizes escaped surrogates in values and identity keys', () => {

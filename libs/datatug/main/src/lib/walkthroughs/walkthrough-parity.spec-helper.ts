@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 /** The exact Core revision whose ordinary /1 corpus bytes are copied below. */
 export const WALKTHROUGH_PARITY_CORE_COMMIT =
-  '73db604504fae84905ff3b1ce38944fffd490bf4';
+  '704501dd1b46b2da330574b6bf8aa53a07a25a4d';
 
 export const WALKTHROUGH_PARITY_SOURCE_PREFIX = 'pkg/walkthrough/testdata/';
 
 export const WALKTHROUGH_PARITY_ROOT = join(
   dirname(fileURLToPath(import.meta.url)),
   'fixtures',
-  'core-73db604',
+  'core-704501d',
 );
 
 export interface WalkthroughCorpusIssue {

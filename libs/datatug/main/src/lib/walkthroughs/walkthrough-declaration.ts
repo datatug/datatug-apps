@@ -29,7 +29,7 @@ import {
 } from './walkthrough-json';
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
-const NEWER_SCHEMA_PATTERN = /^datatug-walkthrough\/(0|[2-9][0-9]*)$/u;
+const NEWER_SCHEMA_PATTERN = /^datatug-walkthrough\/(0|[2-9]|[1-9][0-9]+)$/u;
 const CANONICAL_INTEGER_PATTERN = /^(0|[1-9][0-9]*)$/u;
 
 const TOP_LEVEL_FIELDS = new Set([

@@ -42,8 +42,8 @@ closure imports no Angular, DOM, player, worker, network or storage code.
 
 ## Shared corpus
 
-`fixtures/core-73db604/` contains byte-identical copies of the canonical Core
-corpus at `73db604504fae84905ff3b1ce38944fffd490bf4`. `provenance.json` records
+`fixtures/core-704501d/` contains byte-identical copies of the canonical Core
+corpus at `704501dd1b46b2da330574b6bf8aa53a07a25a4d`. `provenance.json` records
 every file hash and the corpus hash; `walkthrough-parity.spec.ts` re-hashes the
 checked-in bytes and runs every vector. Tests never read a sibling checkout or
 the network.

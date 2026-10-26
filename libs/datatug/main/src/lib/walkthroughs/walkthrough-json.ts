@@ -3,9 +3,6 @@ import {
   refuseWalkthrough,
 } from './walkthrough-error';
 
-/** Parser-safety guard, not a declaration-content limit. */
-const MAX_JSON_DEPTH = 256;
-
 export type WalkthroughJson =
   | { readonly kind: 'null' }
   | { readonly kind: 'boolean'; readonly value: boolean }
@@ -43,12 +40,29 @@ export function jsonPointerIndex(path: string, index: number): string {
   return `${path}/${index}`;
 }
 
+interface ObjectFrame {
+  readonly kind: 'object';
+  readonly members: WalkthroughJsonMember[];
+  readonly keys: Set<string>;
+  pendingKey: string;
+}
+
+interface ArrayFrame {
+  readonly kind: 'array';
+  readonly items: WalkthroughJson[];
+}
+
+type Frame = ObjectFrame | ArrayFrame;
+
 /**
  * Decodes one JSON value with the strictness the declaration contract needs:
  * no duplicate keys after escape/surrogate normalization, no trailing data, no
  * unescaped controls and no lenient number spellings.
  *
- * `null` means the input did not decode; the caller reports invalid UTF-8.
+ * Parsing is iterative with a container stack and a path-segment stack.
+ * Nesting is bounded only by the 64 KiB input budget (the caller checks it),
+ * never by an invented depth cap, and a deeply nested declaration does not
+ * allocate a full path string per level. Paths are joined only for issues.
  */
 export function parseWalkthroughJson(text: string): WalkthroughJson {
   return new JsonParser(text).parse();
@@ -56,151 +70,215 @@ export function parseWalkthroughJson(text: string): WalkthroughJson {
 
 class JsonParser {
   private index = 0;
+  private readonly stack: Frame[] = [];
+  private readonly segments: string[] = [];
+  private root: WalkthroughJson | undefined;
+  private expectKey = false;
 
   constructor(private readonly text: string) {}
 
   parse(): WalkthroughJson {
-    const value = this.value('', 0);
-    this.skipSpace();
-    if (this.index !== this.text.length) {
-      refuseWalkthrough(
-        WalkthroughIssueCode.trailingData,
-        '',
-        'trailing data after the JSON value',
-      );
-    }
-    return value;
-  }
-
-  private value(path: string, depth: number): WalkthroughJson {
-    if (depth > MAX_JSON_DEPTH) {
-      refuseWalkthrough(
-        WalkthroughIssueCode.invalidJson,
-        path,
-        'JSON nesting is too deep',
-      );
-    }
-    this.skipSpace();
-    if (this.index >= this.text.length) {
-      refuseWalkthrough(
-        WalkthroughIssueCode.invalidJson,
-        path,
-        'unexpected end of JSON',
-      );
-    }
-    const char = this.text[this.index] as string;
-    if (char === '{') return this.object(path, depth);
-    if (char === '[') return this.array(path, depth);
-    if (char === '"') {
-      return { kind: 'string', value: this.stringValue(path) };
-    }
-    if (char === 't') return this.literal(path, 'true', true);
-    if (char === 'f') return this.literal(path, 'false', false);
-    if (char === 'n') return this.literal(path, 'null');
-    if (char === '-' || (char >= '0' && char <= '9')) {
-      return this.number(path);
-    }
-    refuseWalkthrough(
-      WalkthroughIssueCode.invalidJson,
-      path,
-      'unexpected character in JSON',
-    );
-  }
-
-  private object(path: string, depth: number): WalkthroughJson {
-    this.index += 1;
-    const members: WalkthroughJsonMember[] = [];
-    const seen = new Set<string>();
-    this.skipSpace();
-    if (this.text[this.index] === '}') {
-      this.index += 1;
-      return { kind: 'object', members };
-    }
     for (;;) {
       this.skipSpace();
-      if (this.text[this.index] !== '"') {
+      if (this.expectKey) {
+        const frame = this.stack[this.stack.length - 1];
+        if (frame === undefined || frame.kind !== 'object') {
+          refuseWalkthrough(
+            WalkthroughIssueCode.invalidJson,
+            this.currentPath(),
+            'expected an object key',
+          );
+        }
+        if (this.text[this.index] !== '"') {
+          refuseWalkthrough(
+            WalkthroughIssueCode.invalidJson,
+            this.currentPath(),
+            'expected an object key',
+          );
+        }
+        const key = this.stringValue();
+        if (frame.keys.has(key)) {
+          refuseWalkthrough(
+            WalkthroughIssueCode.duplicateKey,
+            jsonPointerChild(this.currentPath(), key),
+            'duplicate JSON object key',
+          );
+        }
+        frame.keys.add(key);
+        this.skipSpace();
+        if (this.text[this.index] !== ':') {
+          refuseWalkthrough(
+            WalkthroughIssueCode.invalidJson,
+            jsonPointerChild(this.currentPath(), key),
+            "expected ':' after an object key",
+          );
+        }
+        this.index += 1;
+        this.skipSpace();
+        frame.pendingKey = key;
+        this.segments.push(key);
+        this.expectKey = false;
+      }
+
+      if (this.index >= this.text.length) {
         refuseWalkthrough(
           WalkthroughIssueCode.invalidJson,
-          path,
-          'expected an object key',
+          this.currentPath(),
+          'unexpected end of JSON',
         );
       }
-      const key = this.stringValue(path);
-      const keyPath = jsonPointerChild(path, key);
-      if (seen.has(key)) {
-        refuseWalkthrough(
-          WalkthroughIssueCode.duplicateKey,
-          keyPath,
-          'duplicate JSON object key',
-        );
-      }
-      seen.add(key);
-      this.skipSpace();
-      if (this.text[this.index] !== ':') {
+
+      const char = this.text[this.index] as string;
+      if (char === '{') {
+        const frame: ObjectFrame = {
+          kind: 'object',
+          members: [],
+          keys: new Set<string>(),
+          pendingKey: '',
+        };
+        this.index += 1;
+        this.skipSpace();
+        if (this.text[this.index] === '}') {
+          this.index += 1;
+          this.attach({ kind: 'object', members: [] });
+        } else {
+          this.stack.push(frame);
+          this.expectKey = true;
+          continue;
+        }
+      } else if (char === '[') {
+        const frame: ArrayFrame = { kind: 'array', items: [] };
+        this.index += 1;
+        this.skipSpace();
+        if (this.text[this.index] === ']') {
+          this.index += 1;
+          this.attach({ kind: 'array', items: [] });
+        } else {
+          this.stack.push(frame);
+          this.segments.push('0');
+          this.expectKey = false;
+          continue;
+        }
+      } else if (char === '"') {
+        this.attach({ kind: 'string', value: this.stringValue() });
+      } else if (char === 't') {
+        this.attach(this.literal('true', true));
+      } else if (char === 'f') {
+        this.attach(this.literal('false', false));
+      } else if (char === 'n') {
+        this.attach(this.literal('null'));
+      } else if (char === '-' || (char >= '0' && char <= '9')) {
+        this.attach(this.number());
+      } else {
         refuseWalkthrough(
           WalkthroughIssueCode.invalidJson,
-          keyPath,
-          "expected ':' after an object key",
+          this.currentPath(),
+          'unexpected character in JSON',
         );
       }
-      this.index += 1;
-      const value = this.value(keyPath, depth + 1);
-      members.push({ key, value });
+
+      if (this.afterValue()) {
+        if (this.root === undefined) {
+          refuseWalkthrough(
+            WalkthroughIssueCode.invalidJson,
+            '',
+            'missing JSON value',
+          );
+        }
+        return this.root;
+      }
+    }
+  }
+
+  private afterValue(): boolean {
+    for (;;) {
+      if (this.stack.length === 0) {
+        this.skipSpace();
+        if (this.index !== this.text.length) {
+          refuseWalkthrough(
+            WalkthroughIssueCode.trailingData,
+            '',
+            'trailing data after the JSON value',
+          );
+        }
+        return true;
+      }
+      const frame = this.stack[this.stack.length - 1] as Frame;
       this.skipSpace();
+      if (frame.kind === 'array') {
+        const next = this.text[this.index];
+        if (next === ',') {
+          this.index += 1;
+          this.popSegment();
+          this.segments.push(String(frame.items.length));
+          this.expectKey = false;
+          return false;
+        }
+        if (next === ']') {
+          this.index += 1;
+          this.stack.pop();
+          this.popSegment();
+          this.attach({ kind: 'array', items: frame.items });
+          continue;
+        }
+        refuseWalkthrough(
+          WalkthroughIssueCode.invalidJson,
+          this.currentPath(),
+          "expected ',' or ']' in an array",
+        );
+      }
       const next = this.text[this.index];
       if (next === ',') {
         this.index += 1;
-        continue;
+        this.popSegment();
+        this.expectKey = true;
+        return false;
       }
       if (next === '}') {
         this.index += 1;
-        return { kind: 'object', members };
+        this.stack.pop();
+        this.popSegment();
+        this.attach({ kind: 'object', members: frame.members });
+        continue;
       }
       refuseWalkthrough(
         WalkthroughIssueCode.invalidJson,
-        path,
+        this.currentPath(),
         "expected ',' or '}' in an object",
       );
     }
   }
 
-  private array(path: string, depth: number): WalkthroughJson {
-    this.index += 1;
-    const items: WalkthroughJson[] = [];
-    this.skipSpace();
-    if (this.text[this.index] === ']') {
-      this.index += 1;
-      return { kind: 'array', items };
+  private attach(value: WalkthroughJson): void {
+    if (this.stack.length === 0) {
+      this.root = value;
+      return;
     }
-    for (let index = 0; ; index += 1) {
-      items.push(this.value(jsonPointerIndex(path, index), depth + 1));
-      this.skipSpace();
-      const next = this.text[this.index];
-      if (next === ',') {
-        this.index += 1;
-        continue;
-      }
-      if (next === ']') {
-        this.index += 1;
-        return { kind: 'array', items };
-      }
-      refuseWalkthrough(
-        WalkthroughIssueCode.invalidJson,
-        path,
-        "expected ',' or ']' in an array",
-      );
+    const frame = this.stack[this.stack.length - 1] as Frame;
+    if (frame.kind === 'array') {
+      frame.items.push(value);
+      return;
     }
+    frame.members.push({ key: frame.pendingKey, value });
   }
 
-  private literal(
-    path: string,
-    spelling: string,
-    boolean?: boolean,
-  ): WalkthroughJson {
+  private popSegment(): void {
+    if (this.segments.length > 0) this.segments.pop();
+  }
+
+  private currentPath(): string {
+    let path = '';
+    for (const segment of this.segments) {
+      path = jsonPointerChild(path, segment);
+    }
+    return path;
+  }
+
+  private literal(spelling: string, boolean?: boolean): WalkthroughJson {
     if (!this.text.startsWith(spelling, this.index)) {
       refuseWalkthrough(
         WalkthroughIssueCode.invalidJson,
-        path,
+        this.currentPath(),
         'invalid JSON literal',
       );
     }
@@ -209,7 +287,7 @@ class JsonParser {
     return { kind: 'boolean', value: boolean === true };
   }
 
-  private number(path: string): WalkthroughJson {
+  private number(): WalkthroughJson {
     const start = this.index;
     if (this.text[this.index] === '-') this.index += 1;
     const first = this.text[this.index];
@@ -220,7 +298,7 @@ class JsonParser {
     } else {
       refuseWalkthrough(
         WalkthroughIssueCode.invalidJson,
-        path,
+        this.currentPath(),
         'invalid JSON number',
       );
     }
@@ -229,7 +307,7 @@ class JsonParser {
       if (!this.consumeDigits()) {
         refuseWalkthrough(
           WalkthroughIssueCode.invalidJson,
-          path,
+          this.currentPath(),
           'invalid JSON number fraction',
         );
       }
@@ -242,7 +320,7 @@ class JsonParser {
       if (!this.consumeDigits()) {
         refuseWalkthrough(
           WalkthroughIssueCode.invalidJson,
-          path,
+          this.currentPath(),
           'invalid JSON number exponent',
         );
       }
@@ -265,7 +343,7 @@ class JsonParser {
    * unpaired surrogates become U+FFFD, matching the Go contract and the
    * repository's existing challenge strict-JSON treatment.
    */
-  private stringValue(path: string): string {
+  private stringValue(): string {
     this.index += 1;
     let value = '';
     while (this.index < this.text.length) {
@@ -280,7 +358,7 @@ class JsonParser {
         if (escaped === undefined) {
           refuseWalkthrough(
             WalkthroughIssueCode.invalidJson,
-            path,
+            this.currentPath(),
             'unterminated JSON escape',
           );
         }
@@ -313,14 +391,14 @@ class JsonParser {
             break;
           case 'u': {
             this.index += 1;
-            const unit = this.readHex4(path);
+            const unit = this.readHex4();
             value += this.codeUnit(unit);
             break;
           }
           default:
             refuseWalkthrough(
               WalkthroughIssueCode.invalidJson,
-              path,
+              this.currentPath(),
               'invalid JSON escape',
             );
         }
@@ -329,7 +407,7 @@ class JsonParser {
       if (char.charCodeAt(0) < 0x20) {
         refuseWalkthrough(
           WalkthroughIssueCode.invalidJson,
-          path,
+          this.currentPath(),
           'unescaped control character in JSON string',
         );
       }
@@ -338,7 +416,7 @@ class JsonParser {
     }
     refuseWalkthrough(
       WalkthroughIssueCode.invalidJson,
-      path,
+      this.currentPath(),
       'unterminated JSON string',
     );
   }
@@ -361,12 +439,12 @@ class JsonParser {
     return String.fromCharCode(unit);
   }
 
-  private readHex4(path: string): number {
+  private readHex4(): number {
     const value = this.peekHex4(this.index);
     if (value === undefined) {
       refuseWalkthrough(
         WalkthroughIssueCode.invalidJson,
-        path,
+        this.currentPath(),
         'invalid \\u escape',
       );
     }
