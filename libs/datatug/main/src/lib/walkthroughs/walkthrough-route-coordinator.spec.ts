@@ -302,6 +302,26 @@ function splitModeChapters(): unknown[] {
   ];
 }
 
+/** Two chapters, each reachable under a former id. */
+function formerIdChapters(): unknown[] {
+  return [
+    {
+      id: 'alpha',
+      formerIds: ['alpha-old'],
+      title: 'Alpha',
+      why: 'Alpha why.',
+      steps: [step('a1'), step('a2')],
+    },
+    {
+      id: 'beta',
+      formerIds: ['beta-old'],
+      title: 'Beta',
+      why: 'Beta why.',
+      steps: [step('b1'), step('b2')],
+    },
+  ];
+}
+
 function revisionOf(bytes: Uint8Array): string {
   const parsed = parseWalkthroughDeclaration('tour', bytes);
   if (!parsed.accepted || !parsed.definition) {
@@ -502,6 +522,9 @@ describe('WalkthroughRouteCoordinator', () => {
     const held = new Promise<void>((resolve) => (releaseHeld = resolve));
     const whenHeld = new Promise<void>((resolve) => (markHeld = resolve));
     let settled: Promise<boolean> = Promise.resolve(false);
+    // The real router call receives the exact extras the coordinator passed,
+    // transient `info` token included: this seam only delays a navigation, it
+    // never fabricates or replaces its identity.
     vi.spyOn(router, 'navigateByUrl').mockImplementation((target, extras) => {
       if (!deferred && target === url) {
         deferred = true;
@@ -523,6 +546,76 @@ describe('WalkthroughRouteCoordinator', () => {
   function pointerMode(): string | undefined {
     const pointer = store.readActivePointer();
     return pointer.status === 'found' ? pointer.pointer.mode : undefined;
+  }
+
+  function activePointer():
+    | {
+        readonly walkthroughId: string;
+        readonly chapterId: string;
+        readonly mode: string;
+        readonly declaringProject: IProjectRef;
+        readonly resolvedProject: IProjectRef;
+      }
+    | undefined {
+    const pointer = store.readActivePointer();
+    return pointer.status === 'found' ? pointer.pointer : undefined;
+  }
+
+  /**
+   * Puts the page in the exact shape R4-A1/A2 describe: a real canonicalization
+   * of the invalid `mode=bogus` address is held in flight in project A, and a
+   * genuine Guided choice is retained while it is pending. Every destination
+   * navigated next must start from its own address, never from that carry.
+   */
+  async function heldCanonicalizationWithRetainedChoice(
+    chapters: readonly unknown[],
+    origin: IProjectRef = DECLARING,
+  ): Promise<{
+    readonly harness: RouterTestingHarness;
+    readonly deferral: {
+      readonly whenHeld: Promise<void>;
+      release: () => Promise<boolean>;
+    };
+    readonly reads: number;
+  }> {
+    const bytes = declarationBytes({ chapters });
+    read.mockImplementation(async (request: { project: IProjectRef }) =>
+      readResult(bytes, request.project),
+    );
+    const deferral = deferNavigationTo(chapterUrl(origin, 'split', 'explore'));
+    const { harness } = await enter(
+      withQuery(
+        projectPageHref(origin, ['walkthrough', 'tour', 'split']),
+        'mode=bogus',
+      ),
+    );
+    await deferral.whenHeld;
+    await harness.navigateByUrl(
+      chapterUrl(origin, 'split', 'guided'),
+      WalkthroughPageComponent,
+    );
+    return { harness, deferral, reads: read.mock.calls.length };
+  }
+
+  /** Asserts one settled destination follows exactly its own address. */
+  function expectSettledDestination(
+    harness: RouterTestingHarness,
+    destination: IProjectRef,
+    mode: 'guided' | 'explore',
+    cursor: string,
+  ): void {
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(destination, 'split', mode));
+    expect(settled.state.mode()).toBe(mode);
+    expect(settled.state.cursorStepId()).toBe(cursor);
+    expect(settled.state.declaringProject()).toEqual(destination);
+    expect(settled.state.resolvedProject()).toEqual(destination);
+    const pointer = activePointer();
+    expect(pointer?.walkthroughId).toBe('tour');
+    expect(pointer?.chapterId).toBe('split');
+    expect(pointer?.mode).toBe(mode);
+    expect(pointer?.declaringProject).toEqual(destination);
+    expect(pointer?.resolvedProject).toEqual(destination);
   }
 
   it('reads the exact declaration path from the child route and canonicalizes a former chapter id', async () => {
@@ -1481,6 +1574,401 @@ describe('WalkthroughRouteCoordinator', () => {
     // The former-id canonicalization reloads once; the mode change itself and
     // the query canonicalization add no source read.
     expect(read).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('keeps the newest of two genuine mode choices while an invalid-mode canonicalization is held', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: splitModeChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'split', 'explore'),
+    );
+
+    const { harness } = await enter(
+      withQuery(
+        projectPageHref(DECLARING, ['walkthrough', 'tour', 'split']),
+        'mode=bogus',
+      ),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    // Two genuine visitor navigations while the coordinator's canonicalization
+    // to Explore is still held. The second one names the held target address,
+    // exactly like a real visitor returning to the mode they just left.
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split', 'guided'),
+      WalkthroughPageComponent,
+    );
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    // Releasing the held navigation is then the router's own same-address
+    // navigation: it is ignored, not treated as a failure or as the choice.
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'split', 'explore'));
+    expect(settled.state.mode()).toBe('explore');
+    expect(settled.state.cursorStepId()).toBe('e1');
+    expect(
+      settled.state.steps().find((row) => row.step.id === 'g1')?.next,
+    ).toBe(false);
+    expect(pointerMode()).toBe('explore');
+    expect(read).toHaveBeenCalledTimes(reads);
+  });
+
+  it('keeps the newest of two genuine mode choices across a deferred former-id canonicalization', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: splitModeChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'split', 'guided'),
+    );
+
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'split-old', 'guided'),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    // The visitor changes to Explore and back to Guided, the held target mode:
+    // the second navigation is a genuine router navigation, never an echo.
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split-old', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split-old', 'guided'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'split', 'guided'));
+    expect(settled.state.mode()).toBe('guided');
+    expect(settled.state.chapter()?.id).toBe('split');
+    expect(settled.state.cursorStepId()).toBe('g1');
+    expect(pointerMode()).toBe('guided');
+    // Only the former-id canonicalization reloads once; the two mode choices
+    // and the query canonicalization add no source read.
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('does not carry a retained presentation into a different project identity', async () => {
+    const destination: IProjectRef = {
+      storeId: 'github.com',
+      projectId: 'other@datatug',
+    };
+    const { harness, reads } = await heldCanonicalizationWithRetainedChoice(
+      splitModeChapters(),
+    );
+
+    await harness.navigateByUrl(
+      chapterUrl(destination, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    expectSettledDestination(harness, destination, 'explore', 'e1');
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+    expect(read.mock.calls.at(-1)?.[0]?.project).toEqual(destination);
+  });
+
+  it('does not carry a retained presentation into a different store identity', async () => {
+    // Both addresses use the same store route, so one page component and one
+    // coordinator see the store identity change as the only difference.
+    const origin: IProjectRef = { storeId: 'sqlite', projectId: 'p1' };
+    const destination: IProjectRef = { storeId: 'sqlite-2', projectId: 'p1' };
+    const { harness, reads } = await heldCanonicalizationWithRetainedChoice(
+      splitModeChapters(),
+      origin,
+    );
+
+    await harness.navigateByUrl(
+      chapterUrl(destination, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    expectSettledDestination(harness, destination, 'explore', 'e1');
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+    expect(read.mock.calls.at(-1)?.[0]?.project).toEqual(destination);
+  });
+
+  it('does not carry a retained presentation into a different Space identity', async () => {
+    // One Space route remains mounted, so only the Space identity changes.
+    const origin: IProjectRef = {
+      storeId: 'firestore',
+      projectId: 'p1',
+      spaceID: 'space-1',
+    };
+    const destination: IProjectRef = { ...origin, spaceID: 'space-2' };
+    const { harness, reads } = await heldCanonicalizationWithRetainedChoice(
+      splitModeChapters(),
+      origin,
+    );
+
+    await harness.navigateByUrl(
+      chapterUrl(destination, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    expectSettledDestination(harness, destination, 'explore', 'e1');
+    const resolved = pageOf(harness).state.resolvedProject();
+    expect(resolved?.spaceID).toBe('space-2');
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+    expect(read.mock.calls.at(-1)?.[0]?.project).toEqual(destination);
+  });
+
+  it('does not carry a retained presentation across an absent-versus-explicit transport difference', async () => {
+    const destination: IProjectRef = {
+      ...DECLARING,
+      projectApi: 'cloud',
+      branch: 'main',
+    };
+    const { harness, reads } = await heldCanonicalizationWithRetainedChoice(
+      splitModeChapters(),
+    );
+
+    await harness.navigateByUrl(
+      chapterUrl(destination, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    expectSettledDestination(harness, destination, 'explore', 'e1');
+    const resolved = pageOf(harness).state.resolvedProject();
+    expect(resolved?.projectApi).toBe('cloud');
+    expect(resolved?.branch).toBe('main');
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('does not carry a retained presentation into another chapter', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: formerIdChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'alpha', 'guided'),
+    );
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'alpha-old', 'guided'),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha-old', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'beta-old', 'guided'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'beta', 'guided'));
+    expect(settled.state.chapter()?.id).toBe('beta');
+    expect(settled.state.mode()).toBe('guided');
+    expect(settled.state.cursorStepId()).toBe('b1');
+    expect(pointerMode()).toBe('guided');
+    // The beta load and its former-id canonicalization reload, nothing else.
+    expect(read).toHaveBeenCalledTimes(reads + 2);
+  });
+
+  it('drops a retained presentation when the principal changes during a held canonicalization', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: formerIdChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'alpha', 'guided'),
+    );
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'alpha-old', 'guided'),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha-old', 'explore'),
+      WalkthroughPageComponent,
+    );
+
+    signInAs('user-a');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.identity()).toBe('user:user-a');
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+    expect(pageOf(harness).state.mode()).toBe('explore');
+    expect(pointerMode()).toBe('explore');
+
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    // The reload's own address owns the mode; the pre-switch Guided value was
+    // retained under the previous principal and never carries.
+    expect(settled.state.mode()).toBe('guided');
+    expect(settled.state.cursorStepId()).toBe('a1');
+    expect(settled.state.identity()).toBe('user:user-a');
+    expect(pointerMode()).toBe('guided');
+    expect(read).toHaveBeenCalledTimes(reads + 2);
+  });
+
+  it('drops a retained presentation on a same-uid credential authority change', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: formerIdChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'alpha', 'guided'),
+    );
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'alpha-old', 'guided'),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'alpha-old', 'explore'),
+      WalkthroughPageComponent,
+    );
+
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+      // The credential reload re-reads, and its former-id address then
+      // canonicalizes once; the credential event adds no other read.
+      expect(read).toHaveBeenCalledTimes(reads + 2);
+    });    expect(pageOf(harness).state.mode()).toBe('explore');
+
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(settled.state.mode()).toBe('guided');
+    expect(settled.state.cursorStepId()).toBe('a1');
+    expect(pointerMode()).toBe('guided');
+    // The release itself is a presentation-only navigation: no further read.
+    expect(read).toHaveBeenCalledTimes(reads + 2);
+  });
+
+  it('never resurrects a held canonicalization after the page is suspended', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: splitModeChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'split', 'guided'),
+    );
+    const { harness, page } = await enter(
+      chapterUrl(DECLARING, 'split-old', 'guided'),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split-old', 'explore'),
+      WalkthroughPageComponent,
+    );
+    page.ionViewDidLeave();
+    harness.detectChanges();
+    expect(page.state.phase()).toBe('loading');
+    expect(page.state.declaration()).toBeUndefined();
+
+    await deferral.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    harness.detectChanges();
+
+    expect(read).toHaveBeenCalledTimes(reads);
+    expect(page.state.phase()).toBe('loading');
+    expect(page.state.declaration()).toBeUndefined();
+    expect(page.state.access()).toBeUndefined();
+    expect(page.state.resolvedProject()).toBeUndefined();
+    expect(page.state.mode()).toBe('explore');
+  });
+
+  it('does not relabel a newer project context when the superseded navigation completes', async () => {
+    const bytes = declarationBytes({ chapters: splitModeChapters() });
+    read.mockImplementation(async (request: { project: IProjectRef }) =>
+      readResult(bytes, request.project),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'split', 'explore'),
+    );
+    const { harness } = await enter(
+      withQuery(
+        projectPageHref(DECLARING, ['walkthrough', 'tour', 'split']),
+        'mode=bogus',
+      ),
+    );
+    await deferral.whenHeld;
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split', 'guided'),
+      WalkthroughPageComponent,
+    );
+
+    const other: IProjectRef = {
+      storeId: 'github.com',
+      projectId: 'other@datatug',
+    };
+    await harness.navigateByUrl(
+      chapterUrl(other, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+    expectSettledDestination(harness, other, 'explore', 'e1');
+
+    // The superseded canonicalization completes only after the newer context:
+    // it may open its own address, but never restore the old carry into it.
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    expectSettledDestination(harness, DECLARING, 'explore', 'e1');
   });
 
   it('does not carry a pending presentation into a different source', async () => {
