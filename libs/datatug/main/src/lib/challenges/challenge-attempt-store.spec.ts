@@ -48,14 +48,9 @@ function start(
   return store.startAttempt(identity, keyPins, opened.lease, record);
 }
 
-function update(
-  store: ChallengeAttemptStore,
-  lease: Parameters<ChallengeAttemptStore['update']>[2],
-  record: ChallengeAttemptRecord,
-  keyPins: ChallengeAttemptPins = pins,
-  identity = IDENTITY,
-) {
-  return store.update(identity, keyPins, lease, record);
+function requiredLease(lease: Parameters<ChallengeAttemptStore['update']>[2] | undefined) {
+  if (!lease) throw new Error('Expected an admitted attempt lease');
+  return lease;
 }
 
 function state(store: ChallengeAttemptStore, keyPins: ChallengeAttemptPins = pins) {
@@ -201,7 +196,7 @@ describe('ChallengeAttemptStore', () => {
     const store = new ChallengeAttemptStore(storage);
     const first = start(store, attempt('a', { editorSql: 'older' }));
     storage.throwOnWrite = true;
-    const written = store.update(IDENTITY, pins, first.lease!, {
+    const written = store.update(IDENTITY, pins, requiredLease(first.lease), {
       ...attempt('a', { editorSql: 'newer' }),
     });
     expect(written.applied).toBe(true);
@@ -352,7 +347,7 @@ describe('ChallengeAttemptStore', () => {
     expect(foreign?.applied).toBe(true);
     // The foreign write evicted some A history and renewed A's cell, so the A
     // page's lease is dead. A stale repersist changes nothing.
-    const stale = cachedA.update(IDENTITY, pins, leaseA!, {
+    const stale = cachedA.update(IDENTITY, pins, requiredLease(leaseA), {
       ...attempt('a11', { editorSql: 'resurrected', createdAt: 11 }),
     });
     expect(stale.applied).toBe(false);
@@ -514,7 +509,7 @@ describe('ChallengeAttemptStore', () => {
       cached,
       attempt('old', { editorSql: 'SELECT old;', createdAt: 1 }),
     );
-    const oldLease = old.lease!;
+    const oldLease = requiredLease(old.lease);
     // Each of 20 other challenges keeps one active attempt. Adding the 20th
     // leaves no non-active candidate, so the oldest foreign active (this key's
     // only attempt) is evicted and its entry is removed.
@@ -596,7 +591,7 @@ describe('ChallengeAttemptStore', () => {
       cached,
       attempt('old', { editorSql: 'SELECT old;', createdAt: 1 }),
     );
-    const oldLease = old.lease!;
+    const oldLease = requiredLease(old.lease);
     // More distinct keys than the former 4096-entry removal-floor map. No
     // removal floor is kept now: the dead cell itself is the authority.
     for (let index = 0; index < 4_200; index += 1) {
@@ -703,7 +698,7 @@ describe('ChallengeAttemptStore', () => {
       last = store.startAttempt(
         IDENTITY,
         pins,
-        last.lease!,
+        requiredLease(last.lease),
         attempt(`m${String(index)}`, { createdAt: 100 + index }),
       );
       expect(last.applied).toBe(true);
