@@ -124,6 +124,15 @@ interface TabView {
   readonly widgets: BoardWidget[];
 }
 
+/** The exact applied draft a native ionChange may later commit. */
+interface PreviewDraftStamp {
+  readonly text: string;
+  readonly identity: string;
+  readonly cardId: string;
+  readonly loadGeneration: number;
+  readonly visit: number;
+}
+
 const PREVIEW_DEBOUNCE_MS = 300;
 
 const errorText = (error: unknown, fallback: string): string =>
@@ -198,6 +207,12 @@ export class CardPageComponent {
   private readonly loadGeneration = signal(0);
   private enteredOnce = false;
   private lastRouteLoadedKey: string | undefined;
+  /**
+   * The draft origin captured by each native ionInput. A later ionChange may
+   * commit only the draft it belongs to, so a scope/UID/authority, card reload,
+   * card switch, leave/re-enter or destroy between draft and commit is stale.
+   */
+  private readonly previewDraftStamps = new Map<string, PreviewDraftStamp>();
   private cardAdmission = signal<
     | {
         readonly identity: string;
@@ -691,6 +706,8 @@ export class CardPageComponent {
     // awaits the modal/API, and its host reuse key omits store/branch/Space/
     // transport, so the pre-await origin cannot be proven here.
     this.setPreviewText(id, String(pick.value), false);
+    // A lookup pick is not a typed draft: nothing may later commit it as one.
+    this.previewDraftStamps.delete(id);
     this.previewPicked.update((all) => ({ ...all, [id]: true }));
   }
 
@@ -715,7 +732,49 @@ export class CardPageComponent {
         message = 'Enter valid JSON.';
       }
     this.previewInputError.update((all) => ({ ...all, [id]: message }));
-    if (commit) this.publishPreviewTextCommit(id, text);
+    if (commit) {
+      this.publishPreviewTextCommit(id, text);
+      return;
+    }
+    const card = this.previewCard();
+    const identity = this.publicationIdentity();
+    const stamp =
+      card?.id && identity
+        ? this.publicationStamp(identity, card.id)
+        : undefined;
+    if (stamp && card?.id && identity)
+      this.previewDraftStamps.set(id, {
+        text,
+        identity,
+        cardId: card.id,
+        loadGeneration: stamp.loadGeneration,
+        visit: stamp.visit,
+      });
+    else this.previewDraftStamps.delete(id);
+  }
+
+  /**
+   * The native ionChange commit: the draft already applied this exact text.
+   * Publishing reads the applied preview/owner state and never calls
+   * `setPreviewText` again, so a commit cannot replay draft work. The commit
+   * must still belong to the exact draft/owner/load/visit that was typed.
+   */
+  protected onPreviewCommit(id: string, text: string): void {
+    if (this.destroyRef.destroyed) return;
+    if (this.previewText()[id] !== text) return;
+    const draft = this.previewDraftStamps.get(id);
+    if (!draft || draft.text !== text) return;
+    const identity = this.publicationIdentity();
+    if (!identity || draft.identity !== identity) return;
+    const current = this.publicationStamp(identity, draft.cardId);
+    if (
+      !current ||
+      current.cardId !== draft.cardId ||
+      current.loadGeneration !== draft.loadGeneration ||
+      current.visit !== draft.visit
+    )
+      return;
+    this.publishPreviewTextCommit(id, text);
   }
 
   /**
@@ -834,6 +893,9 @@ export class CardPageComponent {
       card?.id && identity
         ? this.publicationStamp(identity, card.id)
         : undefined;
+    // The form submits its own native batch; a stale typed draft must not later
+    // commit again as a second manual action.
+    this.previewDraftStamps.clear();
     // Snapshot the whole batch origin before the first synchronous publish: a
     // listener that navigates cannot cause the remainder to be relabelled.
     const text: Record<string, string> = {};

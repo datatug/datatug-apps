@@ -1,12 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  computed,
-  effect,
-  inject,
-  signal,
-  untracked,
-} from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -31,24 +23,13 @@ import {
 } from '@ionic/angular';
 import { routingParamStoreId } from '../../../core/datatug-routing-params';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
-import {
-  useIncidentPageReads,
-  type IncidentReadAdmission,
-} from '../../../incidents/incident-page-reads';
+import { useIncidentPageReads } from '../../../incidents/incident-page-reads';
 import { incidentContextQueryParams } from '../../../incidents/incident-route-context';
 import {
   incidentPageCommands,
   incidentPageQueryParams,
   incidentProjectRefFromUrl,
 } from '../../../incidents/incident-navigation';
-import {
-  equalProjectRef,
-  type IProjectRef,
-} from '../../../core/project-context';
-import {
-  GITHUB_AUTHORITY_CHANGED_EVENT,
-  GITHUB_SIGNED_OUT_EVENT,
-} from '../../../services/repo/github/github-user-token';
 import {
   IncidentFactView,
   AppendIncidentEventRequest,
@@ -57,10 +38,6 @@ import {
 import { IncidentReadPanelsComponent } from './incident-read-panels.component';
 import { agentBaseUrl } from '../../../services/repo/agent-url';
 import { projectPageHref } from '../../../nav/project-page-href';
-import { ProductActivityService } from '../../../services/product-activity.service';
-import { activityProjectFromRef } from '../../../services/product-activity-projection';
-import { SneatAuthStateService } from '@sneat/auth-core';
-import { resolveIncidentRouteScope } from '../../../incidents/incident-route-context';
 
 /**
  * The incident detail page. Its route (`incidents/:storeId/:incidentId`)
@@ -101,35 +78,6 @@ export class IncidentDetailPageComponent {
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly incidentClient = inject(IncidentClientService);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly productActivity = inject(ProductActivityService);
-  private readonly auth = inject(SneatAuthStateService, { optional: true });
-  /**
-   * A publication-only fence, not an auth owner: a same-UID credential
-   * replacement invalidates work started before it.
-   */
-  private readonly credentialGeneration = signal(0);
-  /** The exact native read origin captured before dispatch, plus its authority/visit. */
-  private readonly readAdmission = signal<
-    | {
-        readonly admission: IncidentReadAdmission;
-        readonly credentialGeneration: number;
-        readonly visit: number;
-      }
-    | undefined
-  >(undefined);
-  /** The same origin, only once its matching result settled in this live visit. */
-  private readonly settledRead = signal<
-    | {
-        readonly admission: IncidentReadAdmission;
-        readonly credentialGeneration: number;
-        readonly visit: number;
-      }
-    | undefined
-  >(undefined);
-  private lastPublishedVisitKey: string | undefined;
-  private readonly publicationVisit = signal(0);
-  private readonly publicationVisible = signal(true);
-  private enteredOnce = false;
   protected readonly contextMutationError = signal<string | undefined>(
     undefined,
   );
@@ -142,42 +90,9 @@ export class IncidentDetailPageComponent {
   >();
   private readonly page = useIncidentPageReads({
     onTargetChange: () => {
-      this.readAdmission.set(undefined);
-      this.settledRead.set(undefined);
-      this.lastPublishedVisitKey = undefined;
       this.contextMutationInFlight.set(undefined);
       this.contextMutationError.set(undefined);
       this.pendingContextMutations.clear();
-    },
-    onReadStart: (admission) => {
-      // This callback runs inside the native read effect: reading the host's
-      // visit/credential signals here would make that read react to them, so
-      // capture their values untracked.
-      const start = untracked(() => ({
-        admission,
-        credentialGeneration: this.credentialGeneration(),
-        visit: this.publicationVisit(),
-      }));
-      this.readAdmission.set(start);
-      this.settledRead.set(undefined);
-      this.lastPublishedVisitKey = undefined;
-    },
-    onReadSettled: (admission, result) => {
-      const start = this.readAdmission();
-      if (!start || start.admission.readId !== admission.readId) return;
-      if (
-        result.kind !== 'ok' ||
-        !this.publicationVisible() ||
-        this.destroyRef.destroyed ||
-        this.credentialGeneration() !== start.credentialGeneration ||
-        this.publicationVisit() !== start.visit
-      ) {
-        // A read that was pending when the page was left, or whose authority
-        // changed, is never admitted afterwards; a re-entry does not revive it.
-        this.settledRead.set(undefined);
-        return;
-      }
-      this.settledRead.set(start);
     },
   });
   private readonly routeParams = this.page.routeParams;
@@ -194,143 +109,6 @@ export class IncidentDetailPageComponent {
   protected readonly evidence = this.page.evidence;
   protected readonly participants = this.page.participants;
   protected readonly projects = this.page.projects;
-
-  constructor() {
-    const invalidateCredential = (): void => {
-      // Firebase authState does not announce a same-UID token replacement,
-      // forget or refusal; the accepted GitHub authority event does.
-      this.credentialGeneration.update((n) => n + 1);
-    };
-    globalThis.addEventListener?.(
-      GITHUB_SIGNED_OUT_EVENT,
-      invalidateCredential,
-    );
-    globalThis.addEventListener?.(
-      GITHUB_AUTHORITY_CHANGED_EVENT,
-      invalidateCredential,
-    );
-    this.destroyRef.onDestroy(() => {
-      globalThis.removeEventListener?.(
-        GITHUB_SIGNED_OUT_EVENT,
-        invalidateCredential,
-      );
-      globalThis.removeEventListener?.(
-        GITHUB_AUTHORITY_CHANGED_EVENT,
-        invalidateCredential,
-      );
-    });
-    if (this.auth)
-      this.auth.authState
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe(() => {
-          // A new principal invalidates pending work and admitted facts.
-          this.credentialGeneration.update((n) => n + 1);
-        });
-    // A real, currently displayed detail read is the visit; a timeline
-    // refresh, an error, a history (`at`) repaint or a stale response is not.
-    effect(() => {
-      const incident = this.incident();
-      const start = this.settledRead();
-      const visible = this.publicationVisible();
-      const visit = this.publicationVisit();
-      if (!incident || !start || !visible) return;
-      const { admission, credentialGeneration } = start;
-      // Neither a later credential nor a newer read may adopt this result.
-      if (credentialGeneration !== this.credentialGeneration()) return;
-      if (admission.at || !admission.project) return;
-      // The URL project must be the read's own project, not a later address
-      // that happens to share the four-field Incident scope.
-      if (admission.project.projectId !== admission.context.scope.project) return;
-      if (
-        incident.ref.storeId !== admission.context.scope.storeId ||
-        incident.ref.incidentId !== admission.incidentId
-      )
-        return;
-      const project = activityProjectFromRef(admission.project);
-      if (!project) return;
-      // This exact full project/context must still be the current address.
-      if (!this.incidentUrlStillNames(admission)) return;
-      const visitKey = JSON.stringify([admission.readId, visit]);
-      if (this.lastPublishedVisitKey === visitKey) return;
-      this.lastPublishedVisitKey = visitKey;
-      // Build both payloads before either publication: a reentrant listener
-      // navigating away cannot change what the other listeners receive.
-      const opened = {
-        signal: 'incident.opened' as const,
-        project,
-        incident: {
-          storeId: admission.context.scope.storeId,
-          incidentId: admission.incidentId,
-        },
-      };
-      const loaded = {
-        signal: 'route.loaded' as const,
-        project,
-        routeKind: 'incident',
-        assetIds: [admission.incidentId],
-      };
-      this.productActivity.publish(opened);
-      // The first publication may have made a listener leave, navigate or switch
-      // authority synchronously: only then is a second distinct fact allowed.
-      if (
-        !this.publicationVisible() ||
-        this.publicationVisit() !== visit ||
-        this.credentialGeneration() !== credentialGeneration ||
-        this.settledRead() !== start ||
-        !this.incidentUrlStillNames(admission)
-      )
-        return;
-      this.productActivity.publish(loaded);
-    });
-  }
-
-  /**
-   * True while the current URL still names the exact complete project and
-   * Incident scope that this read was dispatched with. It never supplies the
-   * payload; it only revokes an admission whose address changed underneath it.
-   */
-  private incidentUrlStillNames(admission: IncidentReadAdmission): boolean {
-    let project: IProjectRef | undefined;
-    try {
-      project = incidentProjectRefFromUrl(this.router.url);
-    } catch {
-      return false;
-    }
-    if (!project || !equalProjectRef(project, admission.project)) return false;
-    const context = admission.context;
-    const urlScope = resolveIncidentRouteScope(
-      this.page.queryParams(),
-      {},
-      this.routeParams().get(routingParamStoreId) || undefined,
-    );
-    if (
-      !urlScope ||
-      urlScope.agentStoreId !== context.agentStoreId ||
-      urlScope.storeId !== context.scope.storeId ||
-      urlScope.project !== context.scope.project ||
-      urlScope.environment !== context.scope.environment
-    )
-      return false;
-    const current = this.requestContext();
-    return (
-      !!current &&
-      current.agentStoreId === context.agentStoreId &&
-      current.scope.securityContextId === context.scope.securityContextId
-    );
-  }
-
-  ionViewWillEnter(): void {
-    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
-    this.enteredOnce = true;
-    this.publicationVisible.set(true);
-  }
-
-  ionViewWillLeave(): void {
-    // A cached page can be hidden without being destroyed: no pending read may
-    // publish into that hidden visit.
-    this.publicationVisible.set(false);
-    this.publicationVisit.update((n) => n + 1);
-  }
 
   protected readonly incidentListUrl = computed(() => {
     const context = this.requestContext();

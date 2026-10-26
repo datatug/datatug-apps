@@ -525,6 +525,7 @@
                     : null
                 "
                 (ionInput)="onParameterInput(p, $event.detail.value)"
+                (ionChange)="onParameterCommit(p, $event.detail.value)"
               />
               <ion-buttons slot="end">
                 <sneat-datatug-parameter-lookup-button

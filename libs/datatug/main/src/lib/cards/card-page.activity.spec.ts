@@ -140,15 +140,77 @@ describe('CardPage product activity publications', () => {
     ]);
   });
 
-  it('publishes a valid manual commit with the exact native value and type', async () => {
-    const { probe, seen } = await mount();
+  function control(
+    fixture: ReturnType<typeof TestBed.createComponent<CardPageComponent>>,
+    id: string,
+  ): HTMLElement {
+    const input = fixture.nativeElement.querySelector(
+      `[data-preview="${id}"]`,
+    );
+    if (!input) throw new Error(`The mounted preview control ${id} is missing`);
+    return input as HTMLElement;
+  }
+
+  function fire(
+    fixture: ReturnType<typeof TestBed.createComponent<CardPageComponent>>,
+    id: string,
+    type: 'ionInput' | 'ionChange',
+    value: string,
+  ): void {
+    control(fixture, id).dispatchEvent(
+      new CustomEvent(type, { detail: { value } }),
+    );
+  }
+
+  async function draft(
+    harness: Awaited<ReturnType<typeof mount>>,
+    id: string,
+    value: string,
+  ): Promise<void> {
+    fire(harness.fixture, id, 'ionInput', value);
+    await harness.fixture.whenStable();
+  }
+
+  async function commit(
+    harness: Awaited<ReturnType<typeof mount>>,
+    id: string,
+    value: string,
+  ): Promise<void> {
+    fire(harness.fixture, id, 'ionChange', value);
+    await harness.fixture.whenStable();
+  }
+
+  it('publishes a valid manual commit from the real template with the exact native value and type', async () => {
+    const harness = await mount();
+    const { seen } = harness;
     seen.length = 0;
 
-    // Adopting/hydrating the saved card never publishes an input.
-    probe.setPreviewText('customerId', 'C-1');
-    probe.setPreviewText('limit', '0');
-    probe.setPreviewText('active', 'false');
+    // Several live drafts publish nothing and keep the ordinary preview state.
+    await draft(harness, 'customerId', 'C');
+    await draft(harness, 'customerId', 'C-');
+    await draft(harness, 'customerId', 'C-1');
+    await draft(harness, 'limit', '0');
+    await draft(harness, 'active', 'false');
+    expect(seen).toEqual([]);
+    expect(
+      (harness.probe as unknown as { previewText(): Record<string, string> })
+        .previewText()['customerId'],
+    ).toBe('C-1');
 
+    const previewBefore = (
+      harness.probe as unknown as {
+        previewText(): Record<string, string>;
+      }
+    ).previewText();
+    await commit(harness, 'customerId', 'C-1');
+    await commit(harness, 'limit', '0');
+    await commit(harness, 'active', 'false');
+
+    // A genuine commit never calls setPreviewText again/native preview work.
+    expect(
+      (harness.probe as unknown as { previewText(): Record<string, string> })
+        .previewText(),
+    ).toBe(previewBefore);
     expect(seen).toEqual([
       {
         signal: 'parameter.set',
@@ -177,25 +239,34 @@ describe('CardPage product activity publications', () => {
     ]);
   });
 
-  it('does not publish a clear, an unknown parameter, or malformed record JSON', async () => {
-    const { probe, seen } = await mount();
+  it('does not publish invalid numeric/record input or a cleared value from the real template', async () => {
+    const harness = await mount();
+    const { seen } = harness;
     seen.length = 0;
 
-    probe.setPreviewText('customerId', '');
-    probe.setPreviewText('missing-parameter', 'x');
-    probe.setPreviewText('payload', '{not json');
-    probe.setPreviewText('payload', '{"a":1}');
+    await draft(harness, 'customerId', '');
+    await commit(harness, 'customerId', '');
+    await draft(harness, 'limit', 'not-a-number');
+    await commit(harness, 'limit', 'not-a-number');
+    await draft(harness, 'payload', '{not json');
+    await commit(harness, 'payload', '{not json');
+    // A valid record JSON is also not a scalar fact.
+    await draft(harness, 'payload', '{"a":1}');
+    await commit(harness, 'payload', '{"a":1}');
 
     expect(seen).toEqual([]);
-    expect(probe).toBeDefined();
   });
 
   it('publishes the actual native JS-number value when native coercion rounds or underflows', async () => {
-    const { probe, seen } = await mount();
+    const harness = await mount();
+    const { seen } = harness;
     seen.length = 0;
 
     const cases = ['9007199254740993', '1e-400', '1e3', '-0', '0'];
-    for (const raw of cases) probe.setPreviewText('limit', raw);
+    for (const raw of cases) {
+      await draft(harness, 'limit', raw);
+      await commit(harness, 'limit', raw);
+    }
 
     const expected = cases.map((raw) => {
       const native = coercePreviewValue('integer', raw);
@@ -220,20 +291,22 @@ describe('CardPage product activity publications', () => {
         activity.signal === 'parameter.set' ? activity.value : activity.signal,
       ),
     ).toEqual(expected);
-
-    // Native coercion keeps an invalid numeric input as text; that is not a
-    // finite numeric fact and must not be published as a number or a string.
-    probe.setPreviewText('limit', 'not-a-number');
-    expect(seen).toHaveLength(cases.length);
   });
 
-  it('counts a same-value manual change as a new commit', async () => {
-    const { probe, seen } = await mount();
+  it('counts two genuine same-value commit events as two commits, but no commit without an event', async () => {
+    const harness = await mount();
+    const { seen } = harness;
     seen.length = 0;
 
-    probe.setPreviewText('customerId', 'C-1');
-    probe.setPreviewText('customerId', 'C-1');
+    await draft(harness, 'customerId', 'C-1');
+    await commit(harness, 'customerId', 'C-1');
+    // Ionic emits no ionChange while the value is unchanged: a duplicate draft
+    // with no actual change must not publish.
+    await draft(harness, 'customerId', 'C-1');
+    expect(seen).toHaveLength(1);
 
+    // A second genuine native change event is a new commit.
+    await commit(harness, 'customerId', 'C-1');
     expect(seen).toHaveLength(2);
   });
 
@@ -444,5 +517,72 @@ describe('CardPage product activity publications', () => {
     probe.ionViewWillEnter();
     await vi.waitFor(() => expect(seen).toHaveLength(2));
     expect(seen[1]).toEqual(seen[0]);
+  });
+
+  it('withholds a draft commit after the actual same-UID GitHub authority changes', async () => {
+    const harness = await mount();
+    harness.seen.length = 0;
+    await draft(harness, 'limit', '5');
+
+    replaceGithubAuthority();
+    await commit(harness, 'limit', '5');
+
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toEqual([]);
+  });
+
+  it('withholds a draft commit after leave and re-enter', async () => {
+    const harness = await mount();
+    harness.seen.length = 0;
+    await draft(harness, 'limit', '5');
+
+    harness.probe.ionViewWillLeave();
+    harness.probe.ionViewWillEnter();
+    // The visit changed before the native draft could be committed.
+    fire(harness.fixture, 'limit', 'ionChange', '5');
+    await harness.fixture.whenStable();
+
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toEqual([]);
+  });
+
+  it('withholds a draft commit after the card is destroyed', async () => {
+    const harness = await mount();
+    harness.seen.length = 0;
+    await draft(harness, 'limit', '5');
+    harness.fixture.destroy();
+
+    (
+      harness.probe as unknown as {
+        onPreviewCommit(id: string, text: string): void;
+      }
+    ).onPreviewCommit('limit', '5');
+
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toEqual([]);
+  });
+
+  it('withholds a draft commit after the same card is reloaded as a new object', async () => {
+    const harness = await mount();
+    harness.seen.length = 0;
+    await draft(harness, 'limit', '5');
+
+    // The native owner adopts a fresh card object/load generation.
+    (
+      harness.probe as unknown as { adopt(card: ProjectCard): void }
+    ).adopt({ ...saved });
+    (
+      harness.probe as unknown as {
+        onPreviewCommit(id: string, text: string): void;
+      }
+    ).onPreviewCommit('limit', '5');
+    await harness.fixture.whenStable();
+
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toEqual([]);
   });
 });

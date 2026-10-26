@@ -93,6 +93,21 @@ interface CheckHarness {
     action: ReturnType<typeof vi.fn>;
   };
   clickRun(): Promise<void>;
+  /** Click Run without waiting for the deferred action to be dispatched. */
+  clickRunPending(): Promise<void>;
+}
+
+interface CheckProbe {
+  readonly selectedRun: () => CheckRun | undefined;
+  readonly retainedPending: () => boolean;
+  readonly retainedReviewed: () => boolean;
+  readonly runLinkNotice: () => { readonly runId: string } | undefined;
+  readonly retainedIntent: {
+    prepare(identity: string, payload: unknown): Promise<{
+      operationId: string;
+      payload: unknown;
+    }>;
+  };
 }
 
 interface TestAuthState {
@@ -174,22 +189,30 @@ describe('ChecksPage product activity publications', () => {
       authState,
       client,
       async clickRun() {
-        const input = fixture.nativeElement.querySelector(
-          'ion-textarea[aria-label="Order ID"]',
-        );
-        input.dispatchEvent(
-          new CustomEvent('ionInput', { detail: { value: '11045' } }),
-        );
-        const action = Array.from(
-          fixture.nativeElement.querySelectorAll(
-            'ion-button',
-          ) as NodeListOf<HTMLElement>,
-        ).find((button) => button.textContent?.trim() === 'Run Check');
-        action?.click();
+        clickRunButton();
         await vi.waitFor(() => expect(client.action).toHaveBeenCalledOnce());
         await fixture.whenStable();
       },
+      async clickRunPending() {
+        clickRunButton();
+        await Promise.resolve();
+      },
     };
+
+    function clickRunButton(): void {
+      const input = fixture.nativeElement.querySelector(
+        'ion-textarea[aria-label="Order ID"]',
+      );
+      input.dispatchEvent(
+        new CustomEvent('ionInput', { detail: { value: '11045' } }),
+      );
+      const action = Array.from(
+        fixture.nativeElement.querySelectorAll(
+          'ion-button',
+        ) as NodeListOf<HTMLElement>,
+      ).find((button) => button.textContent?.trim() === 'Run Check');
+      action?.click();
+    }
   }
 
   it('publishes the admitted Check ID and outcome after a completed run', async () => {
@@ -393,5 +416,117 @@ describe('ChecksPage product activity publications', () => {
     expect(
       harness.seen.filter((activity) => activity.signal === 'check.completed'),
     ).toEqual([]);
+  });
+
+  it('dispatches a prepare-pending run exactly once under its original operationId after leave and re-enter', async () => {
+    let resolvePrepare:
+      | ((value: { operationId: string; payload: unknown }) => void)
+      | undefined;
+    const prepare = vi.fn(
+      () =>
+        new Promise<{ operationId: string; payload: unknown }>((resolve) => {
+          resolvePrepare = resolve;
+        }),
+    );
+    const harness = await mount();
+    const probe = harness.page as unknown as CheckProbe;
+    probe.retainedIntent.prepare = prepare;
+
+    await harness.clickRunPending();
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    // A cached page is left and re-entered while prepare is still pending.
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    resolvePrepare?.({ operationId: 'operation-original', payload: {} });
+
+    await vi.waitFor(() => expect(harness.client.action).toHaveBeenCalledOnce());
+    // Ordinary native behavior: the original intent, not the later visit,
+    // owns the actual dispatch.
+    expect(harness.client.action.mock.calls[0][3]).toMatchObject({
+      operationId: 'operation-original',
+    });
+    await harness.fixture.whenStable();
+
+    expect(probe.selectedRun()).toEqual(run());
+    expect(probe.retainedPending()).toBe(false);
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('keeps ordinary retained receipt work when a run response settles after leave and re-enter', async () => {
+    const pendingAction = new Subject<{
+      receipt: string;
+      run: CheckRun;
+    }>();
+    const harness = await mount({ action: () => pendingAction.asObservable() });
+    await harness.clickRun();
+
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    pendingAction.next({
+      receipt: 'op-1',
+      run: run({ checkId: 'actual-admitted-check' }),
+    });
+    await harness.fixture.whenStable();
+
+    const probe = harness.page as unknown as CheckProbe;
+    // The native confirmed receipt and admitted selected run still complete.
+    expect(probe.selectedRun()).toEqual(
+      run({ checkId: 'actual-admitted-check' }),
+    );
+    expect(probe.retainedPending()).toBe(false);
+    expect(probe.retainedReviewed()).toBe(false);
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('keeps the ordinary selected run when the post-run refresh settles after leave and re-enter', async () => {
+    const refresh = new Subject<DetectiveState>();
+    let stateCalls = 0;
+    const harness = await mount({
+      state: () => {
+        stateCalls += 1;
+        return stateCalls === 1 ? of(state) : refresh.asObservable();
+      },
+      action: () =>
+        of({ receipt: 'op-1', run: run({ checkId: 'actual-admitted-check' }) }),
+    });
+    await harness.clickRun();
+    expect(stateCalls).toBeGreaterThan(1);
+
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    refresh.next(state);
+    await harness.fixture.whenStable();
+
+    const probe = harness.page as unknown as CheckProbe;
+    expect(probe.selectedRun()).toEqual(
+      run({ checkId: 'actual-admitted-check' }),
+    );
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('does not let a publication listener navigating during the fact suppress ordinary receipt work', async () => {
+    const harness = await mount();
+    TestBed.inject(ProductActivityService).subscribe((activity) => {
+      if (activity.signal === 'check.completed') harness.page.ionViewWillLeave();
+    });
+
+    await harness.clickRun();
+    await harness.fixture.whenStable();
+
+    const probe = harness.page as unknown as CheckProbe;
+    expect(probe.selectedRun()).toEqual(run());
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toHaveLength(1);
+    harness.fixture.destroy();
   });
 });

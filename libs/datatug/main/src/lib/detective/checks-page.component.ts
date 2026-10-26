@@ -1600,12 +1600,8 @@ export class ChecksPageComponent {
           : undefined;
       if (
         signal.aborted ||
-        !this.isRunPublicationCurrent(
-          identity,
-          credentialGeneration,
-          environment,
-          publicationVisit,
-        )
+        !this.isCurrentScope(identity) ||
+        environment !== this.environment()
       )
         return;
       if (intent) this.retainedPending.set(true);
@@ -1617,12 +1613,8 @@ export class ChecksPageComponent {
       );
       if (
         signal.aborted ||
-        !this.isRunPublicationCurrent(
-          identity,
-          credentialGeneration,
-          environment,
-          publicationVisit,
-        )
+        !this.isCurrentScope(identity) ||
+        environment !== this.environment()
       )
         return;
       if (!response.run)
@@ -1686,12 +1678,8 @@ export class ChecksPageComponent {
           );
         if (
           signal.aborted ||
-          !this.isRunPublicationCurrent(
-            identity,
-            credentialGeneration,
-            environment,
-            publicationVisit,
-          )
+          !this.isCurrentScope(identity) ||
+          environment !== this.environment()
         )
           return;
         admittedRun = retained.run;
@@ -1703,18 +1691,8 @@ export class ChecksPageComponent {
         this.retainedReviewed.set(false);
       }
       await this.refresh();
-      if (
-        signal.aborted ||
-        !this.isRunPublicationCurrent(
-          identity,
-          credentialGeneration,
-          environment,
-          publicationVisit,
-        )
-      )
-        return;
+      if (!this.isCurrentScope(identity)) return;
       this.selectedRun.set(admittedRun);
-      this.publishCheckCompleted(admittedRun, publicationVisit);
       this.retainedRunLink.set(
         retainedLink ? { ...retainedLink, runId: admittedRun.id } : undefined,
       );
@@ -1732,6 +1710,15 @@ export class ChecksPageComponent {
         response.run.outcome,
       );
       this.focusRunResult();
+      // Publication is strictly additive: every ordinary receipt effect above
+      // has already completed under the original native guards.
+      this.publishCheckCompleted(
+        admittedRun,
+        identity,
+        credentialGeneration,
+        environment,
+        publicationVisit,
+      );
     } catch (error) {
       this.retainedIntent.rejectConflict(error);
       if (this.retainedIntent.hasPending) this.retainedPending.set(true);
@@ -1753,9 +1740,10 @@ export class ChecksPageComponent {
     }
   }
   /**
-   * Every awaited seam of one run rechecks the visit it was started in: leaving
-   * (even when the cached page is re-entered before the run finishes) stops the
-   * publication permanently. The native run/execution ownership is untouched.
+   * The additive publication fence for one run: leaving (even when the cached
+   * page is re-entered before the run finishes) or changing authority stops the
+   * new fact permanently. Native run/execution and receipt ownership are
+   * untouched and use the original guards above.
    */
   private isRunPublicationCurrent(
     identity: string | undefined,
@@ -1774,13 +1762,28 @@ export class ChecksPageComponent {
   }
 
   /**
-   * Publishes the actual admitted run's own Check ID and outcome, after the
-   * existing current-scope fence. A pending/error/unknown outcome, a validator
-   * result or a requested-but-not-admitted version is never a completion.
+   * Publishes the actual admitted run's own Check ID and outcome. The complete
+   * publication fence is additive only: it can withhold this new fact, never
+   * the ordinary run/action/receipt work that already completed. A pending/
+   * error/unknown outcome, a validator result or a requested-but-not-admitted
+   * version is never a completion.
    */
-  private publishCheckCompleted(run: CheckRun, publicationVisit: number): void {
-    if (!this.publicationVisible() || this.destroyRef.destroyed) return;
-    if (this.publicationVisit() !== publicationVisit) return;
+  private publishCheckCompleted(
+    run: CheckRun,
+    identity: string | undefined,
+    credentialGeneration: number,
+    environment: string,
+    publicationVisit: number,
+  ): void {
+    if (
+      !this.isRunPublicationCurrent(
+        identity,
+        credentialGeneration,
+        environment,
+        publicationVisit,
+      )
+    )
+      return;
     if (run.executionStatus !== 'completed') return;
     if (run.outcome !== 'pass' && run.outcome !== 'fail') return;
     const project = activityProjectFromRef(this.scope.ref());

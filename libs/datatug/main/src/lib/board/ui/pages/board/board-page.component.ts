@@ -224,6 +224,15 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private readonly publicationVisible = signal(true);
   private enteredOnce = false;
   private lastRouteLoadedKey: string | undefined;
+  /**
+   * The exact draft origin for each parameter, captured by the native
+   * ionInput. A later ionChange may publish only the draft it belongs to, so a
+   * leave/re-enter or authority/scope change between draft and commit is stale.
+   */
+  private readonly parameterDraftStamps = new Map<
+    string,
+    { readonly identity: string | undefined; readonly visit: number }
+  >();
   private boardAdmission = signal<
     | {
         readonly identity: string;
@@ -1195,11 +1204,39 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** A hand edit replaces the "from lookup" label. */
+  /** A hand edit replaces the "from lookup" label. Draft input only, never a commit. */
   onParameterInput(parameter: IParamWithDefAndValue, raw: unknown): void {
     this.forgetLookupOrigin(parameter.def.id);
     this.setParameterValue(parameter, raw);
-    this.publishParameterSet(parameter, raw);
+    this.parameterDraftStamps.set(parameter.def.id, {
+      identity: this.publicationIdentity(),
+      visit: this.publicationVisit(),
+    });
+  }
+
+  /**
+   * The native ionChange commit. The draft already applied the value natively;
+   * this validates that exact applied native value and only publishes it. It
+   * must never set the value, clear the lookup origin or replay draft work.
+   */
+  onParameterCommit(parameter: IParamWithDefAndValue, raw: unknown): void {
+    if (this.destroyRef.destroyed) return;
+    const current = this.parameters()?.find(
+      (candidate) => candidate.def === parameter.def,
+    );
+    // A genuine change event describes the value the native input already
+    // holds; a stale or foreign event raw is never given this owner's authority.
+    if (!current || !Object.is(current.val, raw)) return;
+    const draft = this.parameterDraftStamps.get(parameter.def.id);
+    // The commit belongs to the draft that was actually typed in this owner
+    // visit. A leave/re-enter or authority/scope change since then is stale.
+    if (
+      !draft ||
+      draft.visit !== this.publicationVisit() ||
+      draft.identity !== this.publicationIdentity()
+    )
+      return;
+    this.publishParameterSet(current, current.val);
   }
 
   onLookupPicked(parameter: IParamWithDefAndValue, pick: ParameterLookupPick): void {
@@ -1224,7 +1261,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     parameter: IParamWithDefAndValue,
     raw: unknown,
   ): void {
-    if (!this.publicationVisible()) return;
+    if (!this.publicationVisible() || this.destroyRef.destroyed) return;
     if (!this.parameters()?.some((current) => current.def === parameter.def))
       return;
     const project = activityProjectFromRef(this.projectRef());

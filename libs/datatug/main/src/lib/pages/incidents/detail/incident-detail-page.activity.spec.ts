@@ -10,7 +10,6 @@ import {
   AgentContextService,
   InvestigationContextService,
 } from '@sneat/datatug-semantic';
-import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { IncidentDetailPageComponent } from './incident-detail-page.component';
@@ -22,7 +21,6 @@ import {
 } from '../../../incidents/models';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { ProductActivityService } from '../../../services/product-activity.service';
-import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../../../services/repo/github/github-user-token';
 import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
 
 const loadedIncident: IncidentDetail = {
@@ -46,27 +44,15 @@ interface IncidentHarness {
   };
   /** Every detail read the native seam dispatched, in order. */
   readonly reads: Subject<IncidentApiResult<IncidentDetail>>[];
-  readonly authState: BehaviorSubject<TestAuthState>;
   readonly securityContextId: ReturnType<typeof signal<string | undefined>>;
   setUrl(url: string): void;
   setQuery(query: Record<string, string>): void;
-}
-
-interface TestAuthState {
-  readonly status: string;
-  readonly user?: { readonly uid?: string };
-}
-
-/** The actual accepted no-detail event a replaced/forgotten/refused GitHub credential announces. */
-function replaceGithubAuthority(): void {
-  globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
 }
 
 describe('IncidentDetailPage product activity publications', () => {
   async function mount(options: {
     readonly currentUrl?: string;
     readonly query?: Record<string, string>;
-    readonly authState?: BehaviorSubject<TestAuthState>;
   } = {}): Promise<IncidentHarness> {
     const getReturns: Subject<IncidentApiResult<IncidentDetail>>[] = [];
     let currentUrl = options.currentUrl ?? projectUrl;
@@ -83,12 +69,6 @@ describe('IncidentDetailPage product activity publications', () => {
       ),
     );
     const securityContextId = signal<string | undefined>('ctx-current');
-    const authState =
-      options.authState ??
-      new BehaviorSubject<TestAuthState>({
-        status: 'authenticated',
-        user: { uid: 'sarah' },
-      });
     await TestBed.configureTestingModule({
       imports: [IncidentDetailPageComponent],
       providers: [
@@ -140,11 +120,13 @@ describe('IncidentDetailPage product activity publications', () => {
             }),
             events: vi.fn(() => of({ kind: 'ok', data: [] })),
             append: vi.fn(() =>
-              of({ kind: 'error', message: 'Append is unavailable in this test.' }),
+              of({
+                kind: 'error',
+                message: 'Append is unavailable in this test.',
+              }),
             ),
           },
         },
-        { provide: SneatAuthStateService, useValue: { authState } },
       ],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
     }).compileComponents();
@@ -167,7 +149,6 @@ describe('IncidentDetailPage product activity publications', () => {
           getReturns[getReturns.length - 1]?.next(value);
         },
       },
-      authState,
       securityContextId,
       setUrl(url: string) {
         currentUrl = url;
@@ -178,68 +159,73 @@ describe('IncidentDetailPage product activity publications', () => {
     };
   }
 
-  const expectedPair = [
-    {
-      signal: 'incident.opened',
-      project: { storeId: 'local', projectId: 'billing' },
-      incident: { storeId: 'ops', incidentId: 'INC-1' },
-    },
-    {
-      signal: 'route.loaded',
-      project: { storeId: 'local', projectId: 'billing' },
-      routeKind: 'incident',
-      assetIds: ['INC-1'],
-    },
-  ] as const;
+  function expectDetailShown(
+    harness: IncidentHarness,
+    incident: IncidentDetail = loadedIncident,
+  ): void {
+    expect(
+      (
+        harness.page as unknown as {
+          incident(): IncidentDetail | undefined;
+        }
+      ).incident(),
+    ).toEqual(incident);
+    expect(harness.fixture.nativeElement.textContent).toContain(incident.title);
+  }
 
-  it('publishes incident.opened and route.loaded only after the current detail read succeeds', async () => {
+  it('reads and shows the ordinary detail while publishing no Incident fact', async () => {
     const harness = await mount();
     await harness.fixture.whenStable();
+    expect(harness.reads).toHaveLength(1);
     expect(harness.seen).toEqual([]);
 
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
 
-    expect(harness.seen).toEqual(expectedPair);
+    expectDetailShown(harness);
+    // Both unsafe facts remain withheld to B2: the native read context cannot
+    // corroborate the full project source; a URL copy is not authority.
+    expect(harness.seen).toEqual([]);
   });
 
-  it('does not repeat the same visit for a timeline or projection refresh', async () => {
-    const harness = await mount();
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-    expect(harness.seen).toHaveLength(2);
-
-    // A context mutation can republish the projection; a timeline refresh is
-    // separate. Neither is a new visit.
-    const component = harness.page as unknown as {
-      incident: { set(value: IncidentDetail): void };
-      events: { set(value: IncidentStreamItem[]): void };
-    };
-    component.incident.set({ ...loadedIncident, title: 'Updated title' });
-    component.events.set([]);
-    await harness.fixture.whenStable();
-
-    expect(harness.seen).toHaveLength(2);
-  });
-
-  it('publishes nothing for an unavailable response', async () => {
+  it('shows the native unavailable message while publishing nothing', async () => {
     const harness = await mount();
     harness.result.next({
       kind: 'unavailable',
       message: 'The incident store is unavailable.',
     });
     await harness.fixture.whenStable();
+
+    expect(harness.fixture.nativeElement.textContent).toContain(
+      'The incident store is unavailable.',
+    );
     expect(harness.seen).toEqual([]);
   });
 
-  it('publishes nothing for a global incident URL without a project address', async () => {
+  it('shows a native read error while publishing nothing', async () => {
+    const harness = await mount();
+    harness.result.next({
+      kind: 'error',
+      message: 'The incident could not be read.',
+    });
+    await harness.fixture.whenStable();
+
+    expect(harness.fixture.nativeElement.textContent).toContain(
+      'The incident could not be read.',
+    );
+    expect(harness.seen).toEqual([]);
+  });
+
+  it('still reads a global incident URL without a project address, withholding both facts', async () => {
     const harness = await mount({ currentUrl: '/incidents/ops/INC-1' });
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
+
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('publishes nothing for a history (at) read', async () => {
+  it('still reads a history (at) detail, withholding both facts', async () => {
     const harness = await mount({
       currentUrl: `${projectUrl}?at=2026-10-01T00:00:00Z`,
       query: {
@@ -251,49 +237,35 @@ describe('IncidentDetailPage product activity publications', () => {
     });
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
+
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('publishes nothing when the address names another project', async () => {
+  it('withholds both facts when the initial unchanged URL names another project', async () => {
     const harness = await mount({
       currentUrl: '/store/local/project/other/incidents/ops/INC-1',
     });
+    // The address never changes during the read: a URL-only authority would
+    // accept it, which is exactly why the publisher is withheld.
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
+
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('never publishes a pending read after the principal or credential changes', async () => {
+  it('withholds both facts for a pending read whose transport qualifier changed', async () => {
     const harness = await mount();
-    harness.authState.next({
-      status: 'authenticated',
-      user: { uid: 'someone-else' },
-    });
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-    expect(harness.seen).toEqual([]);
-  });
-
-  it('never publishes a pending read after the actual same-UID GitHub authority changes', async () => {
-    const harness = await mount();
-    replaceGithubAuthority();
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-    expect(harness.seen).toEqual([]);
-  });
-
-  it('never publishes a read that started before the URL transport qualifier changed', async () => {
-    const harness = await mount();
-    // The incident scope fields the native read was dispatched with stay equal;
-    // only the full project transport address changes before the result.
     harness.setUrl(`${projectUrl}?projectApi=local&branch=other-branch`);
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
 
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('never publishes a read that started before the URL transport qualifier disappeared', async () => {
+  it('withholds both facts for a pending read whose transport qualifier disappeared', async () => {
     const harness = await mount({
       currentUrl: `${projectUrl}?projectApi=local&branch=main`,
     });
@@ -301,19 +273,21 @@ describe('IncidentDetailPage product activity publications', () => {
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
 
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('never publishes a read that started before the URL project store changed', async () => {
+  it('withholds both facts for a pending read whose project store changed', async () => {
     const harness = await mount();
     harness.setUrl('/store/other/project/billing/incidents/ops/INC-1');
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
 
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('never publishes a read that started before the URL project became Space-owned', async () => {
+  it('withholds both facts for a pending read whose project became Space-owned', async () => {
     const harness = await mount();
     harness.setUrl(
       '/space/space-1/store/firestore/project/billing/incidents/ops/INC-1',
@@ -321,6 +295,7 @@ describe('IncidentDetailPage product activity publications', () => {
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
 
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
@@ -340,10 +315,10 @@ describe('IncidentDetailPage product activity publications', () => {
     await harness.fixture.whenStable();
     expect(harness.seen).toEqual([]);
 
-    // Only the native read under the new environment may admit its own result.
     nextRead.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
-    expect(harness.seen).toEqual(expectedPair);
+    expectDetailShown(harness);
+    expect(harness.seen).toEqual([]);
   });
 
   it('never adopts an old pending result under a changed security context', async () => {
@@ -360,99 +335,54 @@ describe('IncidentDetailPage product activity publications', () => {
 
     nextRead.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
-    expect(harness.seen).toEqual(expectedPair);
-  });
-
-  it('withholds old loaded facts after the actual GitHub authority changes', async () => {
-    const harness = await mount();
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-    expect(harness.seen).toHaveLength(2);
-
-    replaceGithubAuthority();
-    harness.page.ionViewWillLeave();
-    harness.page.ionViewWillEnter();
-    await harness.fixture.whenStable();
-
-    expect(harness.seen).toHaveLength(2);
-  });
-
-  it('stops the second fact when the incident.opened listener navigates away', async () => {
-    const harness = await mount();
-    TestBed.inject(ProductActivityService).subscribe((activity) => {
-      if (activity.signal === 'incident.opened')
-        harness.setUrl(
-          `${projectUrl}?projectApi=local&branch=other-branch`,
-        );
-    });
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-
-    expect(harness.seen).toEqual([expectedPair[0]]);
-  });
-
-  it('stops the second fact when the incident.opened listener leaves the page', async () => {
-    const harness = await mount();
-    TestBed.inject(ProductActivityService).subscribe((activity) => {
-      if (activity.signal === 'incident.opened') harness.page.ionViewWillLeave();
-    });
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-
-    expect(harness.seen).toEqual([expectedPair[0]]);
-  });
-
-  it('stops the second fact when the incident.opened listener switches authority', async () => {
-    const harness = await mount();
-    TestBed.inject(ProductActivityService).subscribe((activity) => {
-      if (activity.signal === 'incident.opened') replaceGithubAuthority();
-    });
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-
-    expect(harness.seen).toEqual([expectedPair[0]]);
-  });
-
-  it('invalidates a read that was pending when the page was hidden', async () => {
-    const harness = await mount();
-    harness.page.ionViewWillEnter();
-    harness.page.ionViewWillLeave();
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-    expect(harness.seen).toEqual([]);
-
-    harness.page.ionViewWillEnter();
-    await harness.fixture.whenStable();
+    expectDetailShown(harness);
     expect(harness.seen).toEqual([]);
   });
 
-  it('publishes the pair again for a genuine cached revisit of the same asset', async () => {
-    const harness = await mount();
-    harness.page.ionViewWillEnter();
-    harness.result.next({ kind: 'ok', data: loadedIncident });
-    await harness.fixture.whenStable();
-    expect(harness.seen).toHaveLength(2);
-
-    harness.page.ionViewWillLeave();
-    harness.page.ionViewWillEnter();
-    await harness.fixture.whenStable();
-
-    expect(harness.seen).toHaveLength(4);
-    expect(harness.seen.slice(2)).toEqual(expectedPair);
-  });
-
-  it('never relabels an admitted read under a silently changed URL qualifier', async () => {
+  it('keeps a cache/timeline/projection refresh ordinary and publishes nothing', async () => {
     const harness = await mount();
     harness.result.next({ kind: 'ok', data: loadedIncident });
     await harness.fixture.whenStable();
-    expect(harness.seen).toHaveLength(2);
+    expectDetailShown(harness);
 
-    harness.setUrl(`${projectUrl}?projectApi=local&branch=other-branch`);
-    (harness.page as unknown as {
+    const component = harness.page as unknown as {
       incident: { set(value: IncidentDetail): void };
-    }).incident.set({ ...loadedIncident, title: 'Projected again' });
+      events: { set(value: IncidentStreamItem[]): void };
+    };
+    component.incident.set({ ...loadedIncident, title: 'Updated title' });
+    component.events.set([]);
     await harness.fixture.whenStable();
 
-    expect(harness.seen).toHaveLength(2);
+    expectDetailShown(harness, { ...loadedIncident, title: 'Updated title' });
+    expect(harness.seen).toEqual([]);
+  });
+
+  it('publishes nothing when a pending read settles after destroy', async () => {
+    const harness = await mount();
+    harness.fixture.destroy();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toEqual([]);
+  });
+
+  it('publishes nothing for a genuine read after a cached leave and re-enter', async () => {
+    // The page keeps its native read behavior; only the publication lifecycle
+    // was removed, so a second mount/read is still silent.
+    const harness = await mount();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expectDetailShown(harness);
+
+    harness.fixture.destroy();
+    await harness.fixture.whenStable();
+    TestBed.resetTestingModule();
+    const second = await mount();
+    second.result.next({ kind: 'ok', data: loadedIncident });
+    await second.fixture.whenStable();
+
+    expectDetailShown(second);
+    expect(harness.seen).toEqual([]);
+    expect(second.seen).toEqual([]);
   });
 });
