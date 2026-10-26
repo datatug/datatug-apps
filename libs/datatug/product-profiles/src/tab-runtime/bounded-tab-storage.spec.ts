@@ -677,6 +677,37 @@ describe('BoundedTabStore restored metadata bounds', () => {
     expect(bounded.limits.maxGenerations).toBe(256);
   });
 
+  it('bounds the generation ledger and refuses an evicted writer conservatively', () => {
+    const storage = new MemoryStorage();
+    const bounded = store(storage, { maxGenerations: 1 });
+    const firstGeneration = bounded.acquireGeneration('first');
+    const secondGeneration = bounded.acquireGeneration('second');
+    expect(firstGeneration).not.toBe(secondGeneration);
+    // The first key's generation entry was evicted; its writer is refused
+    // rather than silently accepted.
+    expect(
+      bounded.writeIfGeneration('first', 'one', firstGeneration),
+    ).toMatchObject({ applied: false, reason: 'stale' });
+    expect(
+      bounded.writeIfGeneration('second', 'two', secondGeneration),
+    ).toMatchObject({ applied: true, generation: expect.any(Number) });
+    expect(bounded.read('first')).toEqual({ found: false });
+  });
+
+  it('advances a tracked generation on every plain write', () => {
+    const storage = new MemoryStorage();
+    const bounded = store(storage);
+    const generation = bounded.acquireGeneration('key');
+    expect(bounded.write('key', 'one')).toMatchObject({ applied: true });
+    expect(
+      bounded.writeIfGeneration('key', 'two', generation),
+    ).toMatchObject({ applied: false, reason: 'stale' });
+    const current = bounded.acquireGeneration('key');
+    expect(
+      bounded.writeIfGeneration('key', 'two', current),
+    ).toMatchObject({ applied: true });
+  });
+
   it('keeps caller limits authoritative for instances sharing one namespace', () => {
     const storage = new MemoryStorage();
     const bounded = store(storage, { maxEntries: 2, maxTotalBytes: 1_000 });
