@@ -668,6 +668,15 @@ describe('BoundedTabStore restored metadata bounds', () => {
     });
   });
 
+  it('ignores undefined runtime overrides instead of weakening a limit', () => {
+    const bounded = store(new MemoryStorage(), {
+      maxEntries: undefined as unknown as number,
+      maxGenerations: undefined as unknown as number,
+    });
+    expect(bounded.limits.maxEntries).toBe(64);
+    expect(bounded.limits.maxGenerations).toBe(256);
+  });
+
   it('keeps caller limits authoritative for instances sharing one namespace', () => {
     const storage = new MemoryStorage();
     const bounded = store(storage, { maxEntries: 2, maxTotalBytes: 1_000 });

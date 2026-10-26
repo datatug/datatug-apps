@@ -304,14 +304,18 @@ function isEnumerableStorage(
   readonly length: number;
   key(index: number): string | null;
 } {
-  const candidate = storage as TabStoragePort & {
-    readonly length?: unknown;
-    key?: unknown;
-  };
-  return (
-    typeof candidate.length === 'number' &&
-    typeof candidate.key === 'function'
-  );
+  try {
+    const candidate = storage as TabStoragePort & {
+      readonly length?: unknown;
+      key?: unknown;
+    };
+    return (
+      typeof candidate.length === 'number' &&
+      typeof candidate.key === 'function'
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -339,9 +343,26 @@ export class BoundedTabStore {
       throw new Error('A bounded tab store needs a namespace.');
     this.#storage = storage;
     this.#namespace = options.namespace;
+    const overrides = options.limits ?? {};
     this.limits = Object.freeze({
-      ...DEFAULT_BOUNDED_TAB_LIMITS,
-      ...options.limits,
+      maxValueBytes:
+        overrides.maxValueBytes ?? DEFAULT_BOUNDED_TAB_LIMITS.maxValueBytes,
+      maxEntries:
+        overrides.maxEntries ?? DEFAULT_BOUNDED_TAB_LIMITS.maxEntries,
+      maxTotalBytes:
+        overrides.maxTotalBytes ?? DEFAULT_BOUNDED_TAB_LIMITS.maxTotalBytes,
+      maxTombstones:
+        overrides.maxTombstones ?? DEFAULT_BOUNDED_TAB_LIMITS.maxTombstones,
+      maxKeyChars:
+        overrides.maxKeyChars ?? DEFAULT_BOUNDED_TAB_LIMITS.maxKeyChars,
+      maxMetadataBytes:
+        overrides.maxMetadataBytes ??
+        DEFAULT_BOUNDED_TAB_LIMITS.maxMetadataBytes,
+      maxGenerations:
+        overrides.maxGenerations ?? DEFAULT_BOUNDED_TAB_LIMITS.maxGenerations,
+      maxNamespaceBytes:
+        overrides.maxNamespaceBytes ??
+        DEFAULT_BOUNDED_TAB_LIMITS.maxNamespaceBytes,
     });
     this.#realm = realmFor(storage, options.namespace, this.limits);
   }
@@ -842,7 +863,12 @@ export class BoundedTabStore {
     const storage = this.#storage;
     if (storage === undefined) return new Map();
     if (!isEnumerableStorage(storage)) return new Map();
-    const length = storage.length;
+    let length: number;
+    try {
+      length = storage.length;
+    } catch {
+      return 'untrusted';
+    }
     if (
       !Number.isSafeInteger(length) ||
       length < 0 ||
