@@ -95,6 +95,20 @@
       "options": {
         "command": "vitest run --config apps/querydock-app/vite.config.mts"
       }
+    },
+    "e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/e2e/run.mjs"
+      }
+    },
+    "typecheck-e2e": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc -p apps/querydock-app/tsconfig.e2e.json"
+      }
     }
   }
 }

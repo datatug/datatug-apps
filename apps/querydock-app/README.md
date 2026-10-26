@@ -12,4 +12,36 @@ Schema, SQL/JSON/CSV seed/table mapping, named parameters and results have Engli
 
 Explain is runtime-only: native parser/tokenizer boundaries admit one supported statement before execution, and the adapter issues EXPLAIN without ANALYZE. Scripts are refused before any query statement executes. Results, Chart, Plan and Messages stay on this page; Cmd/Ctrl+Enter runs and Escape cancels. Fixture edits, selection changes and engine switches terminate/fence the old run. Responsive CSS stacks panels below 700px and keeps editor/result scrolling inside their panes.
 
-Node WASM, DOM component and production build checks are separate from browser acceptance. Browser asset loading/CSP/network isolation, real-browser cancellation, 390px layout and visual brand review remain to be exercised when a browser is available; no hosted acceptance is claimed by these checks.
+Node WASM, DOM component and production build checks complement the local Chromium journey below, which exercises asset loading, network isolation, cancellation and 390px layout. Hosted routing/CSP, Firefox/WebKit and final brand review remain unverified; local checks do not establish hosted acceptance.
+
+## Permanent browser journey
+
+Run `pnpm nx run querydock-app:e2e` with Node 24.20.0 and the installed
+Playwright Chromium (`pnpm exec playwright install chromium` on a fresh CI host).
+The target builds the production app and pinned first-party engine assets first.
+It runs one headless worker in fresh browser contexts, with the actual shared
+CodeMirror editor, AG Grid and native PostgreSQL/SQLite/DuckDB workers.
+
+The runner owns a temporary HTTP server bound only to `127.0.0.1` with port `0`.
+It prints its PID/origin and closes the listener/connections in `finally` after
+Playwright exits; SIGINT/SIGTERM are forwarded to Playwright so teardown runs.
+No existing browser profiles, accounts or external service are used. Browser
+request assertions include worker requests and reject external origins and
+non-GET requests. The storage-failure test deliberately throws only from
+IndexedDB `put`; query engines and their results are never replaced.
+Passive `Worker.prototype` receipts delegate native messages/termination
+unchanged, observing dispatch, cancellation and the actual 10-second deadline.
+They do not change clocks or inject worker replies.
+
+Artifacts default to `coverage/apps/querydock-app-e2e/results`; set
+`QUERYDOCK_E2E_ARTIFACTS` to a retained CI artifact directory. Failures include
+traces/screenshots; layout tests record desktop/mobile English/Russian images.
+Run `tsc -p apps/querydock-app/tsconfig.e2e.json` for the browser test source check.
+This local production-preview test establishes browser behavior, not deployed
+routing, hosted CSP, cross-browser acceptance or a total browser memory ceiling.
+
+The existing CI `nx affected --target=e2e` lane discovers this target. The runner
+always appends `--workers=1`, preserving serial engine contexts even when a fleet
+caller forwards a larger worker count. The named `chromium` project accepts the
+existing CI browser selection. Retain `coverage/apps/querydock-app-e2e` as a CI
+artifact for screenshots and failure traces.

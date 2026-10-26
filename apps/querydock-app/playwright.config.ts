@@ -1,0 +1,28 @@
+import { defineConfig, devices } from '@playwright/test';
+if (!process.env['QUERYDOCK_E2E_ORIGIN'])
+  throw new Error(
+    'Run through querydock-app:e2e so the ephemeral server is owned and torn down.',
+  );
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: '*.spec.ts',
+  workers: 1,
+  projects: [{ name: 'chromium' }],
+  fullyParallel: false,
+  retries: 0,
+  timeout: 120_000,
+  expect: { timeout: 20_000 },
+  outputDir:
+    process.env['QUERYDOCK_E2E_ARTIFACTS'] ??
+    '../../coverage/apps/querydock-app-e2e/results',
+  reporter: [['list']],
+  use: {
+    ...devices['Desktop Chrome'],
+    baseURL: process.env['QUERYDOCK_E2E_ORIGIN'],
+    headless: true,
+    actionTimeout: 15_000,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    acceptDownloads: true,
+  },
+});

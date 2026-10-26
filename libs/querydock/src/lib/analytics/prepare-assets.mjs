@@ -65,6 +65,27 @@ for (const pkg of packages) {
       throw new Error('PostgreSQL parser must be exactly 1.6.2');
     await build({
       entryPoints: [join(parserRoot, 'v18/index.js')],
+      plugins: [
+        {
+          name: 'parser-module-relative-wasm',
+          setup(builder) {
+            builder.onLoad({ filter: /libpg-query\.js$/ }, async ({ path }) => {
+              const source = await readFile(path, 'utf8');
+              const workerBase = '_scriptName=self.location.href';
+              if (!source.includes(workerBase))
+                throw new Error('Pinned parser worker asset locator changed.');
+              // A module imported by a worker must resolve WASM beside this module,
+              // rather than beside the top-level Angular worker bundle.
+              return {
+                contents:
+                  source.replace(workerBase, '_scriptName=import.meta.url') +
+                  '\nexport default PgQueryModule;\n',
+                loader: 'js',
+              };
+            });
+          },
+        },
+      ],
       define: { process: 'undefined' },
       external: ['node:fs', 'node:crypto'],
       outfile: join(target, 'postgres-parser.mjs'),

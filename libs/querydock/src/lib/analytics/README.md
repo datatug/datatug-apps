@@ -48,9 +48,13 @@ terminates the engine computation. All trusted asset initialization, including
 the PostgreSQL parser WASM, finishes before the worker's fetch/XHR/WebSocket/
 WebTransport/EventSource/importScripts capabilities are sealed.
 
-These entries remain unwired until Task 6. Real Node WASM tests and generated
-asset tests do not prove browser asset loading, CSP, cancellation or hosted
-acceptance. No completed three-engine browser journey is claimed here.
+The standalone QueryDock app registers these entries through its selected-engine
+executor. `pnpm nx run querydock-app:e2e` builds the production assets and runs
+the real three-engine Chromium journey, including cancellation and deadlines.
+The pinned PostgreSQL parser bundle resolves its WASM beside the imported module,
+independently of the top-level Angular worker location. Node WASM and asset checks
+alone do not prove browser loading; localhost browser journeys do not establish
+hosted CSP, deployed routing, other browsers or a total browser memory ceiling.
 
 ## SQL and result behavior
 
