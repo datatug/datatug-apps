@@ -26,6 +26,15 @@ export const WalkthroughIssueCode = Object.freeze({
   captureNotAllowed: 'capture_not_allowed',
   missingExploreEntry: 'missing_explore_entry',
   invalidEntryTarget: 'invalid_entry_target',
+  invalidPath: 'invalid_path',
+  missingContext: 'missing_context',
+  notAdmitted: 'not_admitted',
+  mismatch: 'mismatch',
+  pinMismatch: 'pin_mismatch',
+  digestMismatch: 'digest_mismatch',
+  byteCountMismatch: 'byte_count_mismatch',
+  inconsistentSummary: 'inconsistent_summary',
+  ineligible: 'ineligible',
 } as const);
 
 export type WalkthroughIssueCode =

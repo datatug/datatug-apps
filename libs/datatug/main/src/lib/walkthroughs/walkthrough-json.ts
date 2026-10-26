@@ -4,12 +4,20 @@ import {
 } from './walkthrough-error';
 
 export type WalkthroughJson =
-  | { readonly kind: 'null' }
-  | { readonly kind: 'boolean'; readonly value: boolean }
-  | { readonly kind: 'number'; readonly lexeme: string }
-  | { readonly kind: 'string'; readonly value: string }
-  | { readonly kind: 'array'; readonly items: readonly WalkthroughJson[] }
-  | { readonly kind: 'object'; readonly members: readonly WalkthroughJsonMember[] };
+  | { readonly kind: 'null'; readonly raw?: string }
+  | { readonly kind: 'boolean'; readonly value: boolean; readonly raw?: string }
+  | { readonly kind: 'number'; readonly lexeme: string; readonly raw?: string }
+  | { readonly kind: 'string'; readonly value: string; readonly raw?: string }
+  | {
+      readonly kind: 'array';
+      readonly items: readonly WalkthroughJson[];
+      readonly raw?: string;
+    }
+  | {
+      readonly kind: 'object';
+      readonly members: readonly WalkthroughJsonMember[];
+      readonly raw?: string;
+    };
 
 export interface WalkthroughJsonMember {
   readonly key: string;
@@ -42,6 +50,7 @@ export function jsonPointerIndex(path: string, index: number): string {
 
 interface ObjectFrame {
   readonly kind: 'object';
+  readonly start: number;
   readonly members: WalkthroughJsonMember[];
   readonly keys: Set<string>;
   pendingKey: string;
@@ -49,6 +58,7 @@ interface ObjectFrame {
 
 interface ArrayFrame {
   readonly kind: 'array';
+  readonly start: number;
   readonly items: WalkthroughJson[];
 }
 
@@ -129,9 +139,11 @@ class JsonParser {
       }
 
       const char = this.text[this.index] as string;
+      const start = this.index;
       if (char === '{') {
         const frame: ObjectFrame = {
           kind: 'object',
+          start,
           members: [],
           keys: new Set<string>(),
           pendingKey: '',
@@ -140,19 +152,27 @@ class JsonParser {
         this.skipSpace();
         if (this.text[this.index] === '}') {
           this.index += 1;
-          this.attach({ kind: 'object', members: [] });
+          this.attach({
+            kind: 'object',
+            members: [],
+            raw: this.text.slice(start, this.index),
+          });
         } else {
           this.stack.push(frame);
           this.expectKey = true;
           continue;
         }
       } else if (char === '[') {
-        const frame: ArrayFrame = { kind: 'array', items: [] };
+        const frame: ArrayFrame = { kind: 'array', start, items: [] };
         this.index += 1;
         this.skipSpace();
         if (this.text[this.index] === ']') {
           this.index += 1;
-          this.attach({ kind: 'array', items: [] });
+          this.attach({
+            kind: 'array',
+            items: [],
+            raw: this.text.slice(start, this.index),
+          });
         } else {
           this.stack.push(frame);
           this.segments.push('0');
@@ -160,15 +180,33 @@ class JsonParser {
           continue;
         }
       } else if (char === '"') {
-        this.attach({ kind: 'string', value: this.stringValue() });
+        const value = this.stringValue();
+        this.attach({
+          kind: 'string',
+          value,
+          raw: this.text.slice(start, this.index),
+        });
       } else if (char === 't') {
-        this.attach(this.literal('true', true));
+        this.attach({
+          ...this.literal('true', true),
+          raw: this.text.slice(start, this.index),
+        });
       } else if (char === 'f') {
-        this.attach(this.literal('false', false));
+        this.attach({
+          ...this.literal('false', false),
+          raw: this.text.slice(start, this.index),
+        });
       } else if (char === 'n') {
-        this.attach(this.literal('null'));
+        this.attach({
+          ...this.literal('null'),
+          raw: this.text.slice(start, this.index),
+        });
       } else if (char === '-' || (char >= '0' && char <= '9')) {
-        this.attach(this.number());
+        const value = this.number();
+        this.attach({
+          ...value,
+          raw: this.text.slice(start, this.index),
+        });
       } else {
         refuseWalkthrough(
           WalkthroughIssueCode.invalidJson,
@@ -218,7 +256,11 @@ class JsonParser {
           this.index += 1;
           this.stack.pop();
           this.popSegment();
-          this.attach({ kind: 'array', items: frame.items });
+          this.attach({
+            kind: 'array',
+            items: frame.items,
+            raw: this.text.slice(frame.start, this.index),
+          });
           continue;
         }
         refuseWalkthrough(
@@ -238,7 +280,11 @@ class JsonParser {
         this.index += 1;
         this.stack.pop();
         this.popSegment();
-        this.attach({ kind: 'object', members: frame.members });
+        this.attach({
+          kind: 'object',
+          members: frame.members,
+          raw: this.text.slice(frame.start, this.index),
+        });
         continue;
       }
       refuseWalkthrough(

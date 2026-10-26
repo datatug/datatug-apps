@@ -1,16 +1,24 @@
 import {
+  WALKTHROUGH_COMPLETION_WHOLE_CHALLENGE,
   WALKTHROUGH_LIMITS,
+  WALKTHROUGH_MAX_ATTEMPT_ID_LENGTH,
   WALKTHROUGH_SCHEMA_V1,
+  WALKTHROUGH_SCHEMA_V2,
+  type WalkthroughAssetReference,
   type WalkthroughChapter,
+  type WalkthroughCheckpointMapping,
   type WalkthroughCondition,
+  type WalkthroughContentPin,
   type WalkthroughDeclaration,
   type WalkthroughExit,
   type WalkthroughNamedValue,
+  type WalkthroughPackageReference,
   type WalkthroughParseResult,
   type WalkthroughScalar,
   type WalkthroughStep,
   type WalkthroughSupport,
   type WalkthroughTarget,
+  type WalkthroughTrainingParseResult,
   type WalkthroughValue,
 } from './walkthrough-contract';
 import { sha256Hex } from './walkthrough-digest';
@@ -28,9 +36,13 @@ import {
   type WalkthroughJson,
 } from './walkthrough-json';
 
-const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
+export const WALKTHROUGH_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
 const NEWER_SCHEMA_PATTERN = /^datatug-walkthrough\/(0|[2-9]|[1-9][0-9]+)$/u;
 const CANONICAL_INTEGER_PATTERN = /^(0|[1-9][0-9]*)$/u;
+export const WALKTHROUGH_CHALLENGE_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
+const LOWER_HEX_64 = /^[0-9a-f]{64}$/u;
+const HEX_64 = /^[0-9a-fA-F]{64}$/u;
+const HEX_40 = /^[0-9a-fA-F]{40}$/u;
 
 const TOP_LEVEL_FIELDS = new Set([
   'schema',
@@ -41,6 +53,7 @@ const TOP_LEVEL_FIELDS = new Set([
   'chapters',
   'finish',
 ]);
+const TRAINING_TOP_LEVEL_FIELDS = new Set([...TOP_LEVEL_FIELDS, 'trainingPackage', 'narrative']);
 const CHAPTER_FIELDS = new Set([
   'id',
   'formerIds',
@@ -63,8 +76,20 @@ const STEP_FIELDS = new Set([
   'capture',
   'needs',
 ]);
+const TRAINING_STEP_FIELDS = new Set([...STEP_FIELDS, 'kind', 'segmentId']);
 const VALUE_FIELDS = new Set(['captured', 'default']);
 const EXIT_FIELDS = new Set(['chapter', 'walkthrough', 'target', 'index']);
+const ASSET_REFERENCE_FIELDS = new Set(['path', 'sha256', 'bytes']);
+const PACKAGE_REFERENCE_FIELDS = new Set([
+  'id',
+  'revision',
+  'path',
+  'sha256',
+  'bytes',
+]);
+const CONTENT_PIN_GIT_FIELDS = new Set(['kind', 'commit']);
+const CONTENT_PIN_DIGEST_FIELDS = new Set(['kind', 'sha256']);
+const CHECKPOINT_FIELDS = new Set(['id', 'completion']);
 
 const TARGET_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
   'table-record': new Set(['kind', 'source', 'table', 'key']),
@@ -77,6 +102,11 @@ const TARGET_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
   incident: new Set(['kind', 'incident']),
   check: new Set(['kind', 'checkId']),
   none: new Set(['kind']),
+};
+
+const TRAINING_TARGET_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  challenge: new Set(['kind', 'challengeId', 'revision']),
+  'training-case': new Set(['kind', 'manifestCaseId', 'trainingPackage']),
 };
 
 const CONDITION_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -93,13 +123,28 @@ const CONDITION_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
   acknowledged: new Set(['kind']),
 };
 
+const TRAINING_CONDITION_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'dialogue-finished': new Set(['kind']),
+  'challenge-passed': new Set(['kind', 'checkpoints']),
+};
+
 const KNOWN_TARGET_KINDS = new Set(Object.keys(TARGET_FIELDS));
 const KNOWN_CONDITION_KINDS = new Set(Object.keys(CONDITION_FIELDS));
+const TRAINING_TARGET_KINDS = new Set([
+  ...KNOWN_TARGET_KINDS,
+  ...Object.keys(TRAINING_TARGET_FIELDS),
+]);
+const TRAINING_CONDITION_KINDS = new Set([
+  ...KNOWN_CONDITION_KINDS,
+  ...Object.keys(TRAINING_CONDITION_FIELDS),
+]);
 const CAPTURE_CONDITION_KINDS = new Set([
   'parameter-value',
   'record-selected',
   'incident-open',
 ]);
+
+export type WalkthroughProfile = 'ordinary' | 'training';
 
 interface CaptureDeclaration {
   readonly name: string;
@@ -144,22 +189,24 @@ function issueOf(error: unknown): WalkthroughIssue {
   };
 }
 
-/**
- * Validates one ordinary /1 declaration. `directoryId` is the `<id>` in
- * `walkthroughs/<id>/walkthrough.json`; it must equal the declaration ID.
- * The input bytes are never retained or mutated.
- */
-export function parseWalkthroughDeclaration(
-  directoryId: string,
+/** @internal Strict object decode shared with the registry/envelope parsers. */
+export interface WalkthroughDecodedObject {
+  readonly root?: WalkthroughJson;
+  readonly issue?: WalkthroughIssue;
+}
+
+/** @internal Strict object decode shared with the registry/envelope parsers. */
+export function decodeWalkthroughJsonObject(
   bytes: Uint8Array,
-): WalkthroughParseResult {
-  const digest = sha256Hex(bytes);
+): WalkthroughDecodedObject {
   if (bytes.byteLength > WALKTHROUGH_LIMITS.maxDeclarationBytes) {
-    return refusal(digest, {
-      code: WalkthroughIssueCode.tooLarge,
-      path: '',
-      message: 'declaration exceeds 64 KiB',
-    });
+    return {
+      issue: {
+        code: WalkthroughIssueCode.tooLarge,
+        path: '',
+        message: 'declaration exceeds 64 KiB',
+      },
+    };
   }
   let text: string;
   try {
@@ -167,23 +214,91 @@ export function parseWalkthroughDeclaration(
       bytes,
     );
   } catch {
-    return refusal(digest, {
-      code: WalkthroughIssueCode.invalidUtf8,
-      path: '',
-      message: 'declaration must be valid UTF-8',
-    });
+    return {
+      issue: {
+        code: WalkthroughIssueCode.invalidUtf8,
+        path: '',
+        message: 'declaration must be valid UTF-8',
+      },
+    };
   }
   let root: WalkthroughJson;
   try {
     root = parseWalkthroughJson(text);
   } catch (error) {
-    return refusal(digest, issueOf(error));
+    return { issue: issueOf(error) };
   }
   if (root.kind !== 'object') {
+    return {
+      issue: {
+        code: WalkthroughIssueCode.notObject,
+        path: '',
+        message: 'declaration root must be a JSON object',
+      },
+    };
+  }
+  return { root };
+}
+
+/**
+ * Validates one ordinary /1 declaration. `directoryId` is the `<id>` in
+ * `walkthroughs/<id>/walkthrough.json`; it must equal the declaration ID.
+ * The input bytes are never retained or mutated.
+ */
+interface ProfileParseResult {
+  readonly accepted: boolean;
+  readonly newerClient: boolean;
+  readonly digest: string;
+  readonly definition?: CheckerDeclaration;
+  readonly issues: readonly WalkthroughIssue[];
+}
+
+/**
+ * Validates one ordinary /1 declaration. `directoryId` is the `<id>` in
+ * `walkthroughs/<id>/walkthrough.json`; it must equal the declaration ID. The
+ * input bytes are never retained or mutated. A /2 declaration is reported as a
+ * newer-client result exactly as before the explicit /2 entry point existed.
+ */
+export function parseWalkthroughDeclaration(
+  directoryId: string,
+  bytes: Uint8Array,
+): WalkthroughParseResult {
+  return parseWithProfile(directoryId, bytes, 'ordinary') as WalkthroughParseResult;
+}
+
+/**
+ * Validates one explicit datatug-walkthrough/2 declaration. It shares the
+ * ordinary JSON/variant machinery without widening ordinary /1 admission. The
+ * returned definition is structurally valid only: package, Case, challenge and
+ * source-context authority still require `resolveWalkthroughTraining`.
+ */
+export function parseWalkthroughTrainingDeclaration(
+  directoryId: string,
+  bytes: Uint8Array,
+): WalkthroughTrainingParseResult {
+  return parseWithProfile(
+    directoryId,
+    bytes,
+    'training',
+  ) as unknown as WalkthroughTrainingParseResult;
+}
+
+function parseWithProfile(
+  directoryId: string,
+  bytes: Uint8Array,
+  profile: WalkthroughProfile,
+): ProfileParseResult {
+  const digest = sha256Hex(bytes);
+  const decoded = decodeWalkthroughJsonObject(bytes);
+  if (decoded.issue !== undefined) {
+    return refusal(digest, decoded.issue);
+  }
+  const root = decoded.root;
+  if (root === undefined) {
     return refusal(digest, {
-      code: WalkthroughIssueCode.notObject,
+      code: WalkthroughIssueCode.invalidJson,
       path: '',
-      message: 'declaration root must be a JSON object',
+      message: 'invalid JSON',
     });
   }
   const schemaValue = jsonMember(root, 'schema');
@@ -201,22 +316,23 @@ export function parseWalkthroughDeclaration(
       message: 'schema must be a string',
     });
   }
-  if (schemaValue.value !== WALKTHROUGH_SCHEMA_V1) {
-    if (NEWER_SCHEMA_PATTERN.test(schemaValue.value)) {
-      return {
-        accepted: false,
-        newerClient: true,
-        digest,
-        issues: [],
-      };
+  const expectedSchema =
+    profile === 'training' ? WALKTHROUGH_SCHEMA_V2 : WALKTHROUGH_SCHEMA_V1;
+  if (schemaValue.value !== expectedSchema) {
+    const newer =
+      profile === 'training'
+        ? isLaterMajor(schemaValue.value, '2')
+        : NEWER_SCHEMA_PATTERN.test(schemaValue.value);
+    if (newer) {
+      return { accepted: false, newerClient: true, digest, issues: [] };
     }
     return refusal(digest, {
       code: WalkthroughIssueCode.invalidValue,
       path: '/schema',
-      message: 'schema must be "datatug-walkthrough/1"',
+      message: `schema must be "${expectedSchema}"`,
     });
   }
-  const checker = new Checker();
+  const checker = new Checker(profile);
   const definition = checker.declaration(root, directoryId);
   if (checker.issues.length === 0) {
     return {
@@ -235,21 +351,41 @@ export function parseWalkthroughDeclaration(
   };
 }
 
-function refusal(
-  digest: string,
-  issue: WalkthroughIssue,
-): WalkthroughParseResult {
+function schemaMajor(schema: string): string | undefined {
+  if (!NEWER_SCHEMA_PATTERN.test(schema)) return undefined;
+  return schema.slice('datatug-walkthrough/'.length);
+}
+
+function isLaterMajor(schema: string, bound: string): boolean {
+  const major = schemaMajor(schema);
+  if (major === undefined) return false;
+  if (major.length !== bound.length) return major.length > bound.length;
+  return major > bound;
+}
+
+function refusal(digest: string, issue: WalkthroughIssue): ProfileParseResult {
   return { accepted: false, newerClient: false, digest, issues: [issue] };
 }
 
-class Checker {
+/** @internal Shared closed-shape machinery; not part of the documented API. */
+export interface CheckerDeclaration extends WalkthroughDeclaration {
+  readonly trainingPackage?: WalkthroughPackageReference;
+  readonly narrative?: WalkthroughAssetReference;
+}
+
+/** @internal Shared closed-shape machinery; not part of the documented API. */
+export class Checker {
+
   readonly issues: WalkthroughIssue[] = [];
-  private nextStepOrdinal = 0;
-  private readonly chapterIdentities = new Map<string, string>();
-  private readonly stepIdentities = new Map<string, string>();
-  private readonly captures: CaptureDeclaration[] = [];
-  private readonly captureRefs: CaptureReference[] = [];
-  private readonly chapterPaths: string[] = [];
+  nextStepOrdinal = 0;
+  readonly chapterIdentities = new Map<string, string>();
+  readonly stepIdentities = new Map<string, string>();
+  readonly captures: CaptureDeclaration[] = [];
+  readonly captureRefs: CaptureReference[] = [];
+  readonly chapterPaths: string[] = [];
+  trainingPackage: WalkthroughPackageReference | undefined;
+
+  constructor(readonly profile: WalkthroughProfile = 'ordinary') {}
 
   report(code: WalkthroughIssueCode, path: string, message: string): void {
     this.issues.push({ code, path, message });
@@ -258,8 +394,12 @@ class Checker {
   declaration(
     root: WalkthroughJson,
     directoryId: string,
-  ): WalkthroughDeclaration {
-    this.rejectUnknown(root, '', TOP_LEVEL_FIELDS);
+  ): CheckerDeclaration {
+    this.rejectUnknown(
+      root,
+      '',
+      this.profile === 'training' ? TRAINING_TOP_LEVEL_FIELDS : TOP_LEVEL_FIELDS,
+    );
     const id = this.requiredId(root, '', 'id');
     if (id !== '' && id !== directoryId) {
       this.report(
@@ -271,6 +411,32 @@ class Checker {
     const version = this.versionField(root, '');
     const title = this.textLimited(root, '', 'title', 120, true);
     const summary = this.textLimited(root, '', 'summary', 0, false);
+
+    let trainingPackage: WalkthroughPackageReference | undefined;
+    let narrative: WalkthroughAssetReference | undefined;
+    if (this.profile === 'training') {
+      const packageValue = jsonMember(root, 'trainingPackage');
+      if (packageValue === undefined) {
+        this.report(
+          WalkthroughIssueCode.missingField,
+          '/trainingPackage',
+          'required field is missing',
+        );
+      } else {
+        trainingPackage = this.packageReference(packageValue, '/trainingPackage');
+        this.trainingPackage = trainingPackage;
+      }
+      const narrativeValue = jsonMember(root, 'narrative');
+      if (narrativeValue === undefined) {
+        this.report(
+          WalkthroughIssueCode.missingField,
+          '/narrative',
+          'required field is missing',
+        );
+      } else {
+        narrative = this.assetReference(narrativeValue, '/narrative');
+      }
+    }
 
     const chapters: WalkthroughChapter[] = [];
     const chapterValues = this.arrayField(root, '', 'chapters', true, 1, 20);
@@ -299,7 +465,10 @@ class Checker {
     this.checkChapterReferences(chapters, finish);
     this.checkCaptures();
     return {
-      schema: WALKTHROUGH_SCHEMA_V1,
+      schema:
+        this.profile === 'training'
+          ? WALKTHROUGH_SCHEMA_V2
+          : WALKTHROUGH_SCHEMA_V1,
       id,
       version,
       title,
@@ -307,10 +476,12 @@ class Checker {
       chapters,
       finish,
       revision: '',
+      ...(trainingPackage === undefined ? {} : { trainingPackage }),
+      ...(narrative === undefined ? {} : { narrative }),
     };
   }
 
-  private chapter(value: WalkthroughJson, path: string): WalkthroughChapter {
+  chapter(value: WalkthroughJson, path: string): WalkthroughChapter {
     if (value.kind !== 'object') {
       this.report(WalkthroughIssueCode.invalidType, path, 'must be a JSON object');
       return emptyChapter();
@@ -415,6 +586,9 @@ class Checker {
         ),
       );
     }
+    if (this.profile === 'training') {
+      this.checkChapterCheckpoints(steps, path);
+    }
     let entryStepId = '';
     let entryFound = false;
     if (steps.length > 0) {
@@ -454,7 +628,7 @@ class Checker {
     };
   }
 
-  private step(
+  step(
     value: WalkthroughJson,
     path: string,
     chapterHasReadiness: boolean,
@@ -486,7 +660,12 @@ class Checker {
     }
     const ordinal = this.nextStepOrdinal;
     this.nextStepOrdinal += 1;
-    this.rejectUnknown(value, path, STEP_FIELDS);
+    this.rejectUnknown(
+      value,
+      path,
+      this.profile === 'training' ? TRAINING_STEP_FIELDS : STEP_FIELDS,
+    );
+    const kind = this.profile === 'training' ? this.parseStepKind(value, path) : '';
 
     id = this.requiredId(value, path, 'id');
     if (id !== '') {
@@ -563,7 +742,22 @@ class Checker {
 
     capture = this.optionalId(value, path, 'capture');
     if (capture !== '') {
-      if (done.support === 'supported' && !CAPTURE_CONDITION_KINDS.has(done.kind)) {
+      if (kind === 'scripted-dialogue') {
+        this.report(
+          WalkthroughIssueCode.captureNotAllowed,
+          jsonPointerChild(path, 'capture'),
+          'a scripted-dialogue step cannot capture',
+        );
+      } else if (kind === 'challenge') {
+        this.report(
+          WalkthroughIssueCode.captureNotAllowed,
+          jsonPointerChild(path, 'capture'),
+          'a challenge step cannot capture',
+        );
+      } else if (
+        done.support === 'supported' &&
+        !CAPTURE_CONDITION_KINDS.has(done.kind)
+      ) {
         this.report(
           WalkthroughIssueCode.captureNotAllowed,
           jsonPointerChild(path, 'capture'),
@@ -603,10 +797,199 @@ class Checker {
       }
     }
 
-    return { id, title, why, hint, modes, target, done, capture, needs, support };
+    return {
+      id,
+      title,
+      why,
+      hint,
+      modes,
+      target,
+      done,
+      capture,
+      needs,
+      support,
+      ...(this.profile === 'training'
+        ? {
+            kind,
+            segmentId: this.checkStepVariant(
+              value,
+              path,
+              kind,
+              target,
+              done,
+              capture,
+              needs,
+            ),
+          }
+        : {}),
+    };
   }
 
-  private target(
+  /**
+   * Applies the closed /2 step-kind registry. An unknown kind is reported and
+   * an empty kind stops further variant checks.
+   */
+  parseStepKind(value: WalkthroughJson, path: string): string {
+    let kind = 'standard';
+    const kindValue = jsonMember(value, 'kind');
+    if (kindValue !== undefined) {
+      if (kindValue.kind !== 'string') {
+        this.report(
+          WalkthroughIssueCode.invalidType,
+          jsonPointerChild(path, 'kind'),
+          'must be a string',
+        );
+        return '';
+      }
+      if (
+        kindValue.value !== 'standard' &&
+        kindValue.value !== 'scripted-dialogue' &&
+        kindValue.value !== 'challenge'
+      ) {
+        this.report(
+          WalkthroughIssueCode.invalidValue,
+          jsonPointerChild(path, 'kind'),
+          'step kind must be standard, scripted-dialogue or challenge',
+        );
+        return '';
+      }
+      kind = kindValue.value;
+    }
+    return kind;
+  }
+
+  /**
+   * Applies the exact /2 variant pairings. An unknown target or condition kind
+   * keeps the ordinary step-local newer-client policy.
+   */
+  checkStepVariant(
+    value: WalkthroughJson,
+    path: string,
+    kind: string,
+    target: WalkthroughTarget,
+    done: WalkthroughCondition,
+    capture: string,
+    needs: string,
+  ): string {
+    if (kind === '') return '';
+    const segmentId = this.optionalId(value, path, 'segmentId');
+    const segmentPresent = jsonHasMember(value, 'segmentId');
+    switch (kind) {
+      case 'standard':
+        if (segmentPresent) {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(path, 'segmentId'),
+            'segmentId is allowed only on a scripted-dialogue step',
+          );
+        }
+        if (target.support === 'supported' && target.kind === 'challenge') {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(jsonPointerChild(path, 'target'), 'kind'),
+            'a challenge target requires a challenge step',
+          );
+        }
+        if (
+          done.support === 'supported' &&
+          (done.kind === 'challenge-passed' ||
+            done.kind === 'dialogue-finished')
+        ) {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(jsonPointerChild(path, 'done'), 'kind'),
+            `${done.kind} requires a scripted-dialogue or challenge step`,
+          );
+        }
+        break;
+      case 'scripted-dialogue':
+        if (!segmentPresent) {
+          this.report(
+            WalkthroughIssueCode.missingField,
+            jsonPointerChild(path, 'segmentId'),
+            'required field is missing',
+          );
+        }
+        if (target.support === 'supported' && target.kind !== 'none') {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(jsonPointerChild(path, 'target'), 'kind'),
+            'a scripted-dialogue target must be none',
+          );
+        }
+        if (done.support === 'supported' && done.kind !== 'dialogue-finished') {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(jsonPointerChild(path, 'done'), 'kind'),
+            'a scripted-dialogue done must be dialogue-finished',
+          );
+        }
+        if (needs !== '') {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(path, 'needs'),
+            'needs is not allowed on a scripted-dialogue step',
+          );
+        }
+        break;
+      case 'challenge':
+        if (segmentPresent) {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(path, 'segmentId'),
+            'segmentId is allowed only on a scripted-dialogue step',
+          );
+        }
+        if (target.support === 'supported' && target.kind !== 'challenge') {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(jsonPointerChild(path, 'target'), 'kind'),
+            'a challenge step target must be a challenge target',
+          );
+        }
+        if (done.support === 'supported' && done.kind !== 'challenge-passed') {
+          this.report(
+            WalkthroughIssueCode.invalidValue,
+            jsonPointerChild(jsonPointerChild(path, 'done'), 'kind'),
+            'a challenge step done must be challenge-passed',
+          );
+        }
+        break;
+    }
+    return segmentId;
+  }
+
+  /** Rejects a checkpoint id repeated within one chapter. */
+  checkChapterCheckpoints(steps: readonly WalkthroughStep[], path: string): void {
+    const seen = new Map<string, string>();
+    const stepsPath = jsonPointerChild(path, 'steps');
+    for (const [stepIndex, step] of steps.entries()) {
+      const checkpoints = step.done.checkpoints;
+      if (step.done.kind !== 'challenge-passed' || checkpoints === undefined) {
+        continue;
+      }
+      const checkpointsPath = jsonPointerChild(
+        jsonPointerChild(jsonPointerIndex(stepsPath, stepIndex), 'done'),
+        'checkpoints',
+      );
+      for (const [checkpointIndex, checkpoint] of checkpoints.entries()) {
+        if (checkpoint.id === '') continue;
+        const checkpointPath = `${jsonPointerIndex(checkpointsPath, checkpointIndex)}/id`;
+        const existing = seen.get(checkpoint.id);
+        if (existing !== undefined) {
+          this.report(
+            WalkthroughIssueCode.duplicateId,
+            checkpointPath,
+            `checkpoint id "${checkpoint.id}" is already declared at ${existing}`,
+          );
+          continue;
+        }
+        seen.set(checkpoint.id, checkpointPath);
+      }
+    }
+  }
+
+  target(
     value: WalkthroughJson,
     path: string,
     ordinal: number,
@@ -633,10 +1016,16 @@ class Checker {
       return { kind: '', support: 'needs-newer' };
     }
     const kind = kindValue.value;
-    if (!KNOWN_TARGET_KINDS.has(kind)) {
+    const knownKinds =
+      this.profile === 'training' ? TRAINING_TARGET_KINDS : KNOWN_TARGET_KINDS;
+    if (!knownKinds.has(kind)) {
       return { kind, support: 'needs-newer' };
     }
-    this.rejectUnknown(value, path, TARGET_FIELDS[kind] ?? new Set<string>());
+    this.rejectUnknown(
+      value,
+      path,
+      TARGET_FIELDS[kind] ?? TRAINING_TARGET_FIELDS[kind] ?? new Set<string>(),
+    );
     switch (kind) {
       case 'table-record':
         return {
@@ -716,11 +1105,45 @@ class Checker {
         };
       case 'none':
         return { kind, support: 'supported' };
+      case 'challenge':
+        return {
+          kind,
+          support: 'supported',
+          challengeId: this.challengeId(value, path),
+          revision: this.challengeRevisionNamed(value, path, 'revision'),
+        };
+      case 'training-case': {
+        const parsed = {
+          manifestCaseId: this.requiredId(value, path, 'manifestCaseId'),
+          trainingPackage: this.packageReferenceField(
+            value,
+            path,
+            'trainingPackage',
+          ),
+        };
+        const declared = this.trainingPackage;
+        if (
+          declared !== undefined &&
+          declared.path !== '' &&
+          parsed.trainingPackage.path !== '' &&
+          !samePackageReference(declared, parsed.trainingPackage)
+        ) {
+          this.report(
+            WalkthroughIssueCode.mismatch,
+            jsonPointerChild(
+              jsonPointerChild(path, 'trainingPackage'),
+              'id',
+            ),
+            'training-case trainingPackage must equal the declaration trainingPackage field for field',
+          );
+        }
+        return { kind, support: 'supported', ...parsed };
+      }
     }
     return { kind, support: 'supported' };
   }
 
-  private condition(
+  condition(
     value: WalkthroughJson,
     path: string,
   ): WalkthroughCondition {
@@ -746,10 +1169,20 @@ class Checker {
       return { kind: '', support: 'needs-newer' };
     }
     const kind = kindValue.value;
-    if (!KNOWN_CONDITION_KINDS.has(kind)) {
+    const knownKinds =
+      this.profile === 'training'
+        ? TRAINING_CONDITION_KINDS
+        : KNOWN_CONDITION_KINDS;
+    if (!knownKinds.has(kind)) {
       return { kind, support: 'needs-newer' };
     }
-    this.rejectUnknown(value, path, CONDITION_FIELDS[kind] ?? new Set<string>());
+    this.rejectUnknown(
+      value,
+      path,
+      CONDITION_FIELDS[kind] ??
+        TRAINING_CONDITION_FIELDS[kind] ??
+        new Set<string>(),
+    );
     switch (kind) {
       case 'parameter-value': {
         const equals = this.optionalLiteral(value, path, 'equals');
@@ -828,12 +1261,51 @@ class Checker {
           support: 'supported',
           untilCard: this.optionalText(value, path, 'untilCard'),
         };
+      case 'dialogue-finished':
+        return { kind, support: 'supported' };
+      case 'challenge-passed':
+        return {
+          kind,
+          support: 'supported',
+          checkpoints: this.checkpointMappings(value, path),
+        };
       default:
         return { kind, support: 'supported' };
     }
   }
 
-  private exit(value: WalkthroughJson, path: string): WalkthroughExit {
+  /** Parses exactly one closed {id, completion: whole-challenge} mapping. */
+  checkpointMappings(
+    object: WalkthroughJson,
+    path: string,
+  ): readonly WalkthroughCheckpointMapping[] {
+    const values = this.arrayField(object, path, 'checkpoints', true, 1, 1);
+    const mappings: WalkthroughCheckpointMapping[] = [];
+    for (const [index, value] of (values ?? []).entries()) {
+      const mappingPath = jsonPointerIndex(
+        jsonPointerChild(path, 'checkpoints'),
+        index,
+      );
+      if (value.kind !== 'object') {
+        this.report(
+          WalkthroughIssueCode.invalidType,
+          mappingPath,
+          'must be a JSON object',
+        );
+        continue;
+      }
+      this.rejectUnknown(value, mappingPath, CHECKPOINT_FIELDS);
+      mappings.push({
+        id: this.requiredId(value, mappingPath, 'id'),
+        completion: this.enumField(value, mappingPath, 'completion', true, [
+          WALKTHROUGH_COMPLETION_WHOLE_CHALLENGE,
+        ]),
+      });
+    }
+    return mappings;
+  }
+
+  exit(value: WalkthroughJson, path: string): WalkthroughExit {
     if (value.kind !== 'object') {
       this.report(WalkthroughIssueCode.invalidType, path, 'must be a JSON object');
       return { kind: 'index' };
@@ -880,7 +1352,7 @@ class Checker {
     return { kind: 'index' };
   }
 
-  private value(
+  value(
     value: WalkthroughJson,
     path: string,
     ordinal: number,
@@ -961,7 +1433,7 @@ class Checker {
     };
   }
 
-  private scalarValue(
+  scalarValue(
     value: WalkthroughJson,
     path: string,
     allowNull: boolean,
@@ -992,7 +1464,7 @@ class Checker {
     }
   }
 
-  private namedValues(
+  namedValues(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1032,7 +1504,7 @@ class Checker {
     return values;
   }
 
-  private checkChapterReferences(
+  checkChapterReferences(
     chapters: readonly WalkthroughChapter[],
     finish: WalkthroughExit,
   ): void {
@@ -1071,7 +1543,7 @@ class Checker {
     }
   }
 
-  private checkCaptures(): void {
+  checkCaptures(): void {
     const seen = new Map<string, CaptureDeclaration>();
     const first = new Map<string, CaptureDeclaration>();
     for (const declaration of this.captures) {
@@ -1107,7 +1579,7 @@ class Checker {
     }
   }
 
-  private recordChapterIdentity(name: string, path: string): void {
+  recordChapterIdentity(name: string, path: string): void {
     if (name === '') return;
     const existing = this.chapterIdentities.get(name);
     if (existing !== undefined) {
@@ -1121,7 +1593,7 @@ class Checker {
     this.chapterIdentities.set(name, path);
   }
 
-  private rejectUnknown(
+  rejectUnknown(
     object: WalkthroughJson,
     path: string,
     allowed: ReadonlySet<string>,
@@ -1138,7 +1610,7 @@ class Checker {
     }
   }
 
-  private text(
+  text(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1167,7 +1639,7 @@ class Checker {
     return { value: value.value, ok: true };
   }
 
-  private textLimited(
+  textLimited(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1186,7 +1658,7 @@ class Checker {
     return text.value;
   }
 
-  private requiredId(
+  requiredId(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1196,7 +1668,7 @@ class Checker {
     return this.checkId(text.value, jsonPointerChild(path, name));
   }
 
-  private optionalId(
+  optionalId(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1214,7 +1686,7 @@ class Checker {
     return this.checkId(value.value, jsonPointerChild(path, name));
   }
 
-  private idValue(value: WalkthroughJson, path: string): string {
+  idValue(value: WalkthroughJson, path: string): string {
     if (value.kind !== 'string') {
       this.report(WalkthroughIssueCode.invalidType, path, 'must be a string ID');
       return '';
@@ -1222,8 +1694,8 @@ class Checker {
     return this.checkId(value.value, path);
   }
 
-  private checkId(value: string, path: string): string {
-    if (!ID_PATTERN.test(value)) {
+  checkId(value: string, path: string): string {
+    if (!WALKTHROUGH_ID_PATTERN.test(value)) {
       this.report(
         WalkthroughIssueCode.invalidValue,
         path,
@@ -1234,7 +1706,7 @@ class Checker {
     return value;
   }
 
-  private versionField(object: WalkthroughJson, path: string): string {
+  versionField(object: WalkthroughJson, path: string): string {
     const value = jsonMember(object, 'version');
     if (value === undefined) {
       this.report(
@@ -1268,7 +1740,7 @@ class Checker {
     return value.lexeme;
   }
 
-  private boolField(
+  boolField(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1296,7 +1768,7 @@ class Checker {
     return value.value;
   }
 
-  private arrayField(
+  arrayField(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1340,7 +1812,7 @@ class Checker {
     return value.items;
   }
 
-  private optionalArray(
+  optionalArray(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1358,7 +1830,7 @@ class Checker {
     return value.items;
   }
 
-  private assetString(
+  assetString(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1376,7 +1848,7 @@ class Checker {
     return text.value;
   }
 
-  private optionalText(
+  optionalText(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1384,7 +1856,7 @@ class Checker {
     return this.text(object, path, name, false).value;
   }
 
-  private enumField(
+  enumField(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1419,7 +1891,7 @@ class Checker {
     return '';
   }
 
-  private optionalInteger(
+  optionalInteger(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1445,7 +1917,7 @@ class Checker {
     return value.lexeme;
   }
 
-  private optionalLiteral(
+  optionalLiteral(
     object: WalkthroughJson,
     path: string,
     name: string,
@@ -1454,6 +1926,326 @@ class Checker {
     if (value === undefined) return undefined;
     return this.scalarValue(value, jsonPointerChild(path, name), true);
   }
+  /** Parses exactly {path, sha256, bytes}. */
+  assetReference(value: WalkthroughJson, path: string): WalkthroughAssetReference {
+    if (value.kind !== 'object') {
+      this.report(WalkthroughIssueCode.invalidType, path, 'must be a JSON object');
+      return { path: '', sha256: '', bytes: '' };
+    }
+    this.rejectUnknown(value, path, ASSET_REFERENCE_FIELDS);
+    return {
+      path: this.assetPath(value, path, 'path', true),
+      sha256: this.lowerDigest(value, path, 'sha256', true),
+      bytes: this.positiveInteger(value, path, 'bytes', true),
+    };
+  }
+
+  /** Parses exactly {id, revision, path, sha256, bytes}. */
+  packageReference(
+    value: WalkthroughJson,
+    path: string,
+  ): WalkthroughPackageReference {
+    if (value.kind !== 'object') {
+      this.report(WalkthroughIssueCode.invalidType, path, 'must be a JSON object');
+      return { id: '', revision: '', path: '', sha256: '', bytes: '' };
+    }
+    this.rejectUnknown(value, path, PACKAGE_REFERENCE_FIELDS);
+    return {
+      id: this.requiredId(value, path, 'id'),
+      revision: this.positiveInteger(value, path, 'revision', true),
+      path: this.assetPath(value, path, 'path', true),
+      sha256: this.lowerDigest(value, path, 'sha256', true),
+      bytes: this.positiveInteger(value, path, 'bytes', true),
+    };
+  }
+
+  packageReferenceField(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+  ): WalkthroughPackageReference {
+    const value = jsonMember(object, name);
+    if (value === undefined) {
+      this.report(
+        WalkthroughIssueCode.missingField,
+        jsonPointerChild(path, name),
+        'required field is missing',
+      );
+      return { id: '', revision: '', path: '', sha256: '', bytes: '' };
+    }
+    return this.packageReference(value, jsonPointerChild(path, name));
+  }
+
+  /** Parses exactly one {kind: git, commit} or {kind: digest, sha256}. */
+  contentPin(value: WalkthroughJson, path: string): WalkthroughContentPin {
+    if (value.kind !== 'object') {
+      this.report(WalkthroughIssueCode.invalidType, path, 'must be a JSON object');
+      return { kind: 'digest', sha256: '' };
+    }
+    const kindValue = jsonMember(value, 'kind');
+    if (kindValue === undefined) {
+      this.report(
+        WalkthroughIssueCode.missingField,
+        jsonPointerChild(path, 'kind'),
+        'required field is missing',
+      );
+      return { kind: 'digest', sha256: '' };
+    }
+    if (kindValue.kind !== 'string') {
+      this.report(
+        WalkthroughIssueCode.invalidType,
+        jsonPointerChild(path, 'kind'),
+        'must be a string',
+      );
+      return { kind: 'digest', sha256: '' };
+    }
+    if (kindValue.value === 'git') {
+      this.rejectUnknown(value, path, CONTENT_PIN_GIT_FIELDS);
+      const commit = this.text(value, path, 'commit', true);
+      if (!commit.ok) return { kind: 'git', commit: '' };
+      if (!HEX_40.test(commit.value)) {
+        this.report(
+          WalkthroughIssueCode.invalidValue,
+          jsonPointerChild(path, 'commit'),
+          'must be a 40-character hexadecimal commit',
+        );
+        return { kind: 'git', commit: '' };
+      }
+      return { kind: 'git', commit: commit.value.toLowerCase() };
+    }
+    if (kindValue.value === 'digest') {
+      this.rejectUnknown(value, path, CONTENT_PIN_DIGEST_FIELDS);
+      return {
+        kind: 'digest',
+        sha256: this.lowerDigest(value, path, 'sha256', true),
+      };
+    }
+    this.report(
+      WalkthroughIssueCode.invalidValue,
+      jsonPointerChild(path, 'kind'),
+      'kind must be git or digest',
+    );
+    return { kind: 'digest', sha256: '' };
+  }
+
+  assetPath(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+    required: boolean,
+  ): string {
+    const text = this.text(object, path, name, required);
+    if (!text.ok) return '';
+    if (!validAssetPath(text.value)) {
+      this.report(
+        WalkthroughIssueCode.invalidPath,
+        jsonPointerChild(path, name),
+        'must be a safe project-relative path without empty, . or .. segments, backslash, scheme, query or fragment',
+      );
+      return '';
+    }
+    return text.value;
+  }
+
+  lowerDigest(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+    required: boolean,
+  ): string {
+    const text = this.text(object, path, name, required);
+    if (!text.ok) return '';
+    if (!LOWER_HEX_64.test(text.value)) {
+      this.report(
+        WalkthroughIssueCode.invalidValue,
+        jsonPointerChild(path, name),
+        'must be 64 lowercase hexadecimal characters',
+      );
+      return '';
+    }
+    return text.value;
+  }
+
+  hexDigest(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+    required: boolean,
+  ): string {
+    const text = this.text(object, path, name, required);
+    if (!text.ok) return '';
+    if (!HEX_64.test(text.value)) {
+      this.report(
+        WalkthroughIssueCode.invalidValue,
+        jsonPointerChild(path, name),
+        'must be 64 hexadecimal characters',
+      );
+      return '';
+    }
+    return text.value.toLowerCase();
+  }
+
+  /** Canonical positive decimal lexeme with no machine-integer cap. */
+  positiveInteger(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+    required: boolean,
+  ): string {
+    const value = jsonMember(object, name);
+    if (value === undefined) {
+      if (required) {
+        this.report(
+          WalkthroughIssueCode.missingField,
+          jsonPointerChild(path, name),
+          'required field is missing',
+        );
+      }
+      return '';
+    }
+    if (value.kind !== 'number') {
+      this.report(
+        WalkthroughIssueCode.invalidType,
+        jsonPointerChild(path, name),
+        'must be a number',
+      );
+      return '';
+    }
+    if (!canonicalInteger(value.lexeme) || value.lexeme === '0') {
+      this.report(
+        WalkthroughIssueCode.invalidValue,
+        jsonPointerChild(path, name),
+        'must be a positive canonical integer',
+      );
+      return '';
+    }
+    return value.lexeme;
+  }
+
+  challengeId(object: WalkthroughJson, path: string): string {
+    const text = this.text(object, path, 'challengeId', true);
+    if (!text.ok) return '';
+    if (!WALKTHROUGH_CHALLENGE_ID_PATTERN.test(text.value)) {
+      this.report(
+        WalkthroughIssueCode.invalidValue,
+        jsonPointerChild(path, 'challengeId'),
+        'must match ^[a-z][a-z0-9-]{0,63}$',
+      );
+      return '';
+    }
+    return text.value;
+  }
+
+  challengeRevisionNamed(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+  ): string {
+    const revision = this.positiveInteger(object, path, name, true);
+    if (revision === '') return '';
+    if (!walkthroughIntegerAtMost(revision, '1000000')) {
+      this.report(
+        WalkthroughIssueCode.invalidValue,
+        jsonPointerChild(path, name),
+        'must be between 1 and 1000000',
+      );
+      return '';
+    }
+    return revision;
+  }
+
+  attemptID(object: WalkthroughJson, path: string): string {
+    const text = this.text(object, path, 'attemptId', true);
+    if (!text.ok) return '';
+    if (!isValidWalkthroughAttemptId(text.value)) {
+      this.report(
+        WalkthroughIssueCode.invalidValue,
+        jsonPointerChild(path, 'attemptId'),
+        'must be 1..128 printable ASCII characters',
+      );
+      return '';
+    }
+    return text.value;
+  }
+
+  requiredBool(
+    object: WalkthroughJson,
+    path: string,
+    name: string,
+  ): boolean | undefined {
+    const value = jsonMember(object, name);
+    if (value === undefined) {
+      this.report(
+        WalkthroughIssueCode.missingField,
+        jsonPointerChild(path, name),
+        'required field is missing',
+      );
+      return undefined;
+    }
+    if (value.kind !== 'boolean') {
+      this.report(
+        WalkthroughIssueCode.invalidType,
+        jsonPointerChild(path, name),
+        'must be a boolean',
+      );
+      return undefined;
+    }
+    return value.value;
+  }
+}
+
+function samePackageReference(
+  left: WalkthroughPackageReference,
+  right: WalkthroughPackageReference,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.revision === right.revision &&
+    left.path === right.path &&
+    left.sha256 === right.sha256 &&
+    left.bytes === right.bytes
+  );
+}
+
+function validAssetPath(path: string): boolean {
+  if (
+    path === '' ||
+    path.startsWith('/') ||
+    /[\\?#:]/u.test(path)
+  ) {
+    return false;
+  }
+  for (let index = 0; index < path.length; index += 1) {
+    const code = path.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  for (const segment of path.split('/')) {
+    if (
+      segment === '' ||
+      segment === '.' ||
+      segment === '..' ||
+      segment !== segment.trim()
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function walkthroughIntegerAtMost(value: string, bound: string): boolean {
+  if (value.length !== bound.length) return value.length < bound.length;
+  return value <= bound;
+}
+
+export function isValidWalkthroughAttemptId(value: string): boolean {
+  if (value.length === 0 || value.length > WALKTHROUGH_MAX_ATTEMPT_ID_LENGTH) {
+    return false;
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code > 0x7e) return false;
+  }
+  return true;
 }
 
 function emptyChapter(): WalkthroughChapter {

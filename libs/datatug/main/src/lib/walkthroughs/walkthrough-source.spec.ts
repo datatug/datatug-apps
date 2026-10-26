@@ -1,0 +1,329 @@
+import {
+  equalAssetReference,
+  equalContentPin,
+  equalPackageReference,
+  resolveWalkthroughTraining,
+  validContentPin,
+  verifyAssetReferenceBytes,
+  walkthroughDeclaredIdentity,
+  type WalkthroughChallengeBinding,
+  type WalkthroughPackageInventory,
+  type WalkthroughProjectAuthority,
+  type WalkthroughProjectBinding,
+  type WalkthroughProjectIdentity,
+  type WalkthroughSourceContext,
+  type WalkthroughTrainingOwnerContext,
+} from './walkthrough-source';
+import type {
+  WalkthroughAssetReference,
+  WalkthroughContentPin,
+  WalkthroughPackageReference,
+  WalkthroughTrainingDeclaration,
+} from './walkthrough-contract';
+import { parseWalkthroughTrainingDeclaration } from './walkthrough-declaration';
+import {
+  readWalkthroughTrainingDeclarationBytes,
+  sha256Bytes,
+} from './walkthrough-parity.spec-helper';
+
+const SHA = (character: string) => character.repeat(64);
+const COMMIT = 'a'.repeat(40);
+
+function identity(name: string): WalkthroughProjectIdentity {
+  return { ownerOpaque: name };
+}
+
+function admitted(name: string): WalkthroughTrainingDeclaration {
+  const result = parseWalkthroughTrainingDeclaration(
+    'training-demo',
+    readWalkthroughTrainingDeclarationBytes(`declarations-v2/${name}.json`),
+  );
+  expect(result.accepted, name).toBe(true);
+  const definition = result.definition;
+  if (definition === undefined) throw new Error(`${name} was not admitted`);
+  return definition;
+}
+
+function authority(overrides: Partial<WalkthroughProjectAuthority> = {}) {
+  return {
+    bindProject: (): WalkthroughProjectBinding => {
+      throw new Error('unexpected bindProject');
+    },
+    admitProject: (): WalkthroughProjectIdentity => {
+      throw new Error('unexpected admitProject');
+    },
+    equalProject: (left: WalkthroughProjectIdentity, right: WalkthroughProjectIdentity) =>
+      left.ownerOpaque === right.ownerOpaque,
+    ...overrides,
+  } satisfies WalkthroughProjectAuthority;
+}
+
+function owners(
+  overrides: Partial<WalkthroughTrainingOwnerContext> = {},
+): WalkthroughTrainingOwnerContext {
+  return {
+    admitPackage: (): WalkthroughPackageInventory => {
+      throw new Error('unexpected admitPackage');
+    },
+    admitAsset: () => undefined,
+    admitChallenge: (): WalkthroughChallengeBinding => {
+      throw new Error('unexpected admitChallenge');
+    },
+    ...overrides,
+  };
+}
+
+function source(declaration: WalkthroughTrainingDeclaration): WalkthroughSourceContext {
+  return {
+    project: identity('declaring-project'),
+    contentPin: { kind: 'git', commit: COMMIT },
+    declarationSha256: declaration.revision,
+  };
+}
+
+function inventory(
+  declaration: WalkthroughTrainingDeclaration,
+): WalkthroughPackageInventory {
+  return { ref: declaration.trainingPackage, assets: [], cases: ['case-1'] };
+}
+
+function challengeOwners(
+  declaration: WalkthroughTrainingDeclaration,
+): WalkthroughTrainingOwnerContext {
+  return owners({
+    admitPackage: () => inventory(declaration),
+    admitChallenge: () => ({ challengeId: 'retry-query', revision: '1' }),
+  });
+}
+
+describe('walkthrough source pins', () => {
+  it('verifies exact byte length and digest before parsing', () => {
+    const bytes = new TextEncoder().encode('{"ok":true}');
+    const asset: WalkthroughAssetReference = {
+      path: 'training/package.json',
+      sha256: sha256Bytes(bytes),
+      bytes: String(bytes.byteLength),
+    };
+    expect(verifyAssetReferenceBytes(asset, bytes)).toBeUndefined();
+    expect(
+      verifyAssetReferenceBytes({ ...asset, bytes: '1' }, bytes)?.code,
+    ).toBe('byte_count_mismatch');
+    expect(
+      verifyAssetReferenceBytes({ ...asset, sha256: SHA('0') }, bytes)?.code,
+    ).toBe('digest_mismatch');
+  });
+
+  it('compares references and content pins exactly', () => {
+    const asset: WalkthroughAssetReference = {
+      path: 'a',
+      sha256: SHA('a'),
+      bytes: '1',
+    };
+    expect(equalAssetReference(asset, { ...asset })).toBe(true);
+    expect(equalAssetReference(asset, { ...asset, path: 'b' })).toBe(false);
+    const pkg: WalkthroughPackageReference = { ...asset, id: 'p', revision: '1' };
+    expect(equalPackageReference(pkg, { ...pkg })).toBe(true);
+    expect(equalPackageReference(pkg, { ...pkg, revision: '2' })).toBe(false);
+    expect(equalPackageReference(pkg, { ...pkg, id: 'q' })).toBe(false);
+
+    const git: WalkthroughContentPin = { kind: 'git', commit: COMMIT };
+    const digest: WalkthroughContentPin = { kind: 'digest', sha256: SHA('b') };
+    expect(validContentPin(git)).toBe(true);
+    expect(validContentPin({ kind: 'git', commit: 'main' })).toBe(false);
+    expect(validContentPin(digest)).toBe(true);
+    expect(validContentPin({ kind: 'digest', sha256: SHA('B') })).toBe(false);
+    expect(equalContentPin(git, { ...git })).toBe(true);
+    expect(equalContentPin(git, digest)).toBe(false);
+    expect(equalContentPin(digest, { kind: 'digest', sha256: SHA('c') })).toBe(
+      false,
+    );
+  });
+
+  it('exposes the declared walkthrough identity', () => {
+    const declaration = admitted('v2-minimal');
+    expect(walkthroughDeclaredIdentity(declaration)).toEqual({
+      id: 'training-demo',
+      revision: declaration.revision,
+      chapters: ['retries'],
+    });
+  });
+});
+
+describe('walkthrough training resolution', () => {
+  it('refuses missing authority or context and never admits a bundle', () => {
+    const declaration = admitted('v2-minimal');
+    const valid = source(declaration);
+    const port = authority();
+    const owner = challengeOwners(declaration);
+    expect(
+      resolveWalkthroughTraining(undefined, valid, port, owner).admitted,
+    ).toBe(false);
+    expect(
+      resolveWalkthroughTraining(declaration, valid, undefined, owner).issues[0]
+        ?.code,
+    ).toBe('missing_context');
+    expect(
+      resolveWalkthroughTraining(declaration, valid, port, undefined).issues[0]
+        ?.code,
+    ).toBe('missing_context');
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        { ...valid, project: { ownerOpaque: undefined } },
+        port,
+        owner,
+      ).issues[0]?.code,
+    ).toBe('missing_context');
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        { ...valid, contentPin: { kind: 'git', commit: 'main' } },
+        port,
+        owner,
+      ).issues[0]?.code,
+    ).toBe('pin_mismatch');
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        { ...valid, declarationSha256: 'abc' },
+        port,
+        owner,
+      ).issues[0]?.code,
+    ).toBe('digest_mismatch');
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        { ...valid, declarationSha256: SHA('0') },
+        port,
+        owner,
+      ).issues[0]?.code,
+    ).toBe('digest_mismatch');
+  });
+
+  it('refuses unadmitted or mismatched owner context', () => {
+    const declaration = admitted('v2-minimal');
+    const valid = source(declaration);
+    const port = authority();
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        valid,
+        port,
+        owners({
+          admitPackage: () => {
+            throw new Error('package unavailable');
+          },
+        }),
+      ).issues[0]?.code,
+    ).toBe('not_admitted');
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        valid,
+        port,
+        owners({
+          admitPackage: () => ({
+            ref: { ...declaration.trainingPackage, id: 'other' },
+            assets: [],
+            cases: [],
+          }),
+        }),
+      ).issues[0]?.code,
+    ).toBe('mismatch');
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        valid,
+        port,
+        owners({
+          admitPackage: () => inventory(declaration),
+          admitAsset: () => {
+            throw new Error('asset unavailable');
+          },
+        }),
+      ).issues[0]?.code,
+    ).toBe('not_admitted');
+    const challengeRefused = resolveWalkthroughTraining(
+      declaration,
+      valid,
+      port,
+      owners({
+        admitPackage: () => inventory(declaration),
+        admitChallenge: () => {
+          throw new Error('manifest unavailable');
+        },
+      }),
+    );
+    expect(challengeRefused.issues[0]?.code).toBe('not_admitted');
+    expect(challengeRefused.issues[0]?.path).toBe(
+      '/chapters/0/steps/0/target/challengeId',
+    );
+    const wrongChallenge = resolveWalkthroughTraining(
+      declaration,
+      valid,
+      port,
+      owners({
+        admitPackage: () => inventory(declaration),
+        admitChallenge: () => ({ challengeId: 'other', revision: '1' }),
+      }),
+    );
+    expect(wrongChallenge.issues[0]?.code).toBe('mismatch');
+  });
+
+  it('admits the challenge and Case identities once every owner agrees', () => {
+    const declaration = admitted('v2-minimal');
+    const resolution = resolveWalkthroughTraining(
+      declaration,
+      source(declaration),
+      authority(),
+      challengeOwners(declaration),
+    );
+    expect(resolution.admitted).toBe(true);
+    if (!resolution.admitted) return;
+    expect(resolution.bundle.walkthroughId).toBe('training-demo');
+    expect(resolution.bundle.chapters).toEqual(['retries']);
+    expect(resolution.bundle.challengeSteps).toEqual([
+      {
+        chapterId: 'retries',
+        stepId: 'solve',
+        challengeId: 'retry-query',
+        revision: '1',
+        checkpointId: 'result',
+      },
+    ]);
+    expect(resolution.bundle.narrativeSha256).toBe(
+      declaration.narrative.sha256,
+    );
+    expect(resolution.bundle.trainingPackageSha256).toBe(
+      declaration.trainingPackage.sha256,
+    );
+
+    const caseDeclaration = admitted('v2-standard-training-case');
+    const caseResolution = resolveWalkthroughTraining(
+      caseDeclaration,
+      source(caseDeclaration),
+      authority(),
+      owners({ admitPackage: () => inventory(caseDeclaration) }),
+    );
+    expect(caseResolution.admitted).toBe(true);
+    if (caseResolution.admitted) {
+      expect(caseResolution.bundle.cases).toEqual(['case-1']);
+    }
+    const missingCase = resolveWalkthroughTraining(
+      caseDeclaration,
+      source(caseDeclaration),
+      authority(),
+      owners({
+        admitPackage: () => ({
+          ref: caseDeclaration.trainingPackage,
+          assets: [],
+          cases: [],
+        }),
+      }),
+    );
+    expect(missingCase.issues[0]?.code).toBe('not_admitted');
+    expect(missingCase.issues[0]?.path).toBe(
+      '/chapters/0/steps/0/target/manifestCaseId',
+    );
+  });
+});
