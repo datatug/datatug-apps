@@ -339,9 +339,7 @@ describe('ChallengeGuidedPanelComponent', () => {
   });
 
   it('masks its owned evidence popover synchronously and dismisses only that overlay on pause', async () => {
-    const dismiss = vi.fn(
-      async (_data?: unknown, _role?: string, _id?: string) => true,
-    );
+    const dismiss = vi.fn<PopoverController['dismiss']>(async () => true);
     const { fixture, coordinator } = create({ dismiss });
     coordinator.manifest.set(manifest());
     coordinator.phase.set('ready');
@@ -391,9 +389,7 @@ describe('ChallengeGuidedPanelComponent', () => {
   });
 
   it('dismisses its owned overlay on teardown without touching other dialogs', async () => {
-    const dismiss = vi.fn(
-      async (_data?: unknown, _role?: string, _id?: string) => true,
-    );
+    const dismiss = vi.fn<PopoverController['dismiss']>(async () => true);
     const { fixture } = create({ dismiss });
     await fixture.whenStable();
     const component = fixture.componentInstance as unknown as {

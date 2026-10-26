@@ -1158,7 +1158,6 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     storeId: STORE_ID_GITHUB_COM,
     projectId: 'datatug-demo-projects@datatug@demo-project-1',
   };
-  const environmentIds = ['local', 'dev', 'prod', 'QA', 'UAT'];
   const environments: IEnvironmentFull[] = [
     {
       id: 'local',
