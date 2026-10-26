@@ -81,10 +81,13 @@
         } @else {
           @if (challenge.completed()) {
             <ion-note data-testid="challenge-solve-frozen">
-              @if (challenge.frozenSolveMillis(); as frozen) {
+              @let frozen = challenge.frozenSolveMillis();
+              @if (frozen !== undefined) {
                 Attempt complete · <span data-testid="challenge-timer-digits">{{ (frozen / 1000).toFixed(1) }}s</span> active · solve time frozen.
+              } @else if (challenge.mode() === 'untimed') {
+                Attempt complete · untimed · no solve time recorded.
               } @else {
-                Attempt complete · solve time was not restored after reload.
+                Attempt complete · solve time is not retained in this session.
               }
             </ion-note>
           } @else {
