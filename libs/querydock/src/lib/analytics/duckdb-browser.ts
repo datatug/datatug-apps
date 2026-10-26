@@ -5,6 +5,7 @@ import { QueryDockRuntimeError } from '../execution-errors';
 import { DUCKDB_ASSET_DIRECTORY } from './duckdb-host';
 import { createDuckDbAdapter } from './duckdb-adapter';
 import { sealWorkerNetwork } from './worker-network';
+import { loadVerifiedDuckDbModule, DUCKDB_WASM_URL } from './duckdb-bootstrap';
 interface BrowserModule {
   readonly createDuckDB: typeof Blocking.createDuckDB;
   readonly VoidLogger: typeof Blocking.VoidLogger;
@@ -39,7 +40,8 @@ export async function createBrowserDuckDbAdapter(
       'DuckDB requires WebAssembly exception handling in this browser.',
       'engine',
     );
-  const wasm = new URL('duckdb-eh.wasm', base).href;
+  const verifiedModule = await loadVerifiedDuckDbModule();
+  const wasm = DUCKDB_WASM_URL;
   const engine = await sdk.createDuckDB(
     {
       mvp: { mainModule: wasm, mainWorker: '' },
@@ -48,6 +50,27 @@ export async function createBrowserDuckDbAdapter(
     new sdk.VoidLogger(),
     sdk.BROWSER_RUNTIME,
   );
+  // Pinned SDK's browser hook normally fetches and streams directly into WASM.
+  // Supply only the already verified module, without another fetch or blob URL.
+  // Keep its runtime initialization contract (bindings_browser_base).
+  Object.defineProperty(engine, 'instantiateWasm', {
+    value: (
+      imports: WebAssembly.Imports,
+      success: (
+        instance: WebAssembly.Instance,
+        module: WebAssembly.Module,
+      ) => void,
+    ) => {
+      Object.defineProperty(globalThis, 'DUCKDB_RUNTIME', {
+        value: sdk.BROWSER_RUNTIME,
+        writable: true,
+        configurable: true,
+      });
+      const instance = new WebAssembly.Instance(verifiedModule, imports);
+      success(instance, verifiedModule);
+      return instance.exports;
+    },
+  });
   try {
     await engine.instantiate(() => undefined);
     const adapter = await createDuckDbAdapter(

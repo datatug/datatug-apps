@@ -2,7 +2,7 @@
 
 > **Web UI:** follow the [Sneat web UI bible](https://github.com/sneat-co/sneat-specs/blob/main/standards/frontend-ux/README.md).
 
-Independent Angular/Ionic zoneless SQL workspace at `/sql/`, with first-party bundles and engine assets beneath `/_querydock/`. PostgreSQL/PGlite is the initial engine; SQLite and DuckDB load only when selected for a run. Every Run/Explain creates a dedicated worker and a fresh fixture. The engine asset preparation target runs before `pnpm nx build querydock-app --configuration=production` and copies pinned WASM/data/licenses into `dist/apps/querydock-app/browser`. Domain routing remains owned by the later edge dispatcher.
+Independent Angular/Ionic zoneless SQL workspace at `/sql/`, with first-party bundles and most engine assets beneath `/_querydock/`. PostgreSQL/PGlite is the initial engine; SQLite and DuckDB load only when selected for a run. Every Run/Explain creates a dedicated worker and a fresh fixture. The engine asset preparation target runs before `pnpm nx build querydock-app --configuration=production` and copies pinned WASM/data/licenses into `dist/apps/querydock-app/browser`. Domain routing remains owned by the later edge dispatcher.
 
 The workspace reuses the shared DataTug SQL source editor and results grid through narrow `@datatug/query-ui/*` entries, with no billing or telemetry providers. Firebase authentication is loaded only after an explicit online save/delete intent; anonymous local work does not fetch its initializer chunk. SQL editing retains its shared defaults; JSON/CSV use the same lossless editor in plain-text mode. Local category charts reuse neutral category-bar preparation without hosted rights receipts. Charts admit complete results with distinct text categories and exact nonnegative safe integer counts; other shapes explain their limitation.
 
@@ -25,9 +25,10 @@ CodeMirror editor, AG Grid and native PostgreSQL/SQLite/DuckDB workers.
 The runner owns a temporary HTTP server bound only to `127.0.0.1` with port `0`.
 It prints its PID/origin and closes the listener/connections in `finally` after
 Playwright exits; SIGINT/SIGTERM are forwarded to Playwright so teardown runs.
-No existing browser profiles, accounts or external service are used. Browser
-request assertions include worker requests and reject external origins and
-non-GET requests. The storage-failure test deliberately throws only from
+No existing browser profiles or accounts are used. Browser request assertions
+include worker requests and admit only first-party assets plus the exact pinned
+DuckDB CDN URL, with no credentials/referrer; other origins and non-GET requests
+are rejected. The storage-failure test deliberately throws only from
 IndexedDB `put`; query engines and their results are never replaced.
 Passive `Worker.prototype` receipts delegate native messages/termination
 unchanged, observing dispatch, cancellation and the actual 10-second deadline.
@@ -48,60 +49,41 @@ artifact for screenshots and failure traces.
 
 ## QueryDock Worker deployment package
 
-`pnpm nx run querydock-app:package-deploy` builds the original Angular output,
-then prepares **separate** `dist/apps/querydock-deploy/{assets,worker.mjs,serve.mjs,manifest.json}`.
-The original `dist/apps/querydock-app/browser` and native conformance assets remain
-intact. Normal files are copied to `assets/_querydock/`; the shell is placed at
-`assets/sql/index.html`. Only files at or above the static-asset cap are replaced
-by ordered, SHA256-addressed chunks of at most 8 MiB. Packaging verifies every
-copy and reconstructed original, each chunk length/hash, bounded manifest size,
-and every deploy file being strictly below 25 MiB. The pinned DuckDB EH WASM is
-35,913,747 bytes and produces five chunks; its browser URL remains unchanged.
+DuckDB lazily downloads only its pinned engine WASM from
+`https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/dist/duckdb-eh.wasm`.
+The download omits credentials and referrer, rejects redirects, and bounds the
+decoded body to 35,913,747 bytes. Web Crypto verifies SHA256
+`3abdec74989dcc54d2f2ea5621f611f3c45db1e7dff2f408476014d82beb2029`
+before compilation or instantiation. A failed download or integrity check ends
+that run; Run explicitly retries with a fresh worker. Initialization requires
+network availability; there is no offline guarantee. jsDelivr receives IP and
+asset-request metadata, never query text, seed data or parameters. SQL executes
+locally after the worker network seal and independent engine I/O restrictions.
+Application JavaScript, the blocking SDK and dedicated worker remain first-party.
 
-`apps/querydock-app/wrangler.jsonc` binds only these local assets. It declares no
-routes, account, secrets, external origin or bucket, and disables workers.dev and
-preview URLs. The Worker serves `/sql/` and extensionless `/sql/...` shell routes,
-normal `/_querydock/...` assets, and exactly the oversized URLs in the generated
-manifest. Chunk paths are internal to the binding and return 404 externally.
-All requests invoke the Worker (`run_worker_first`); other methods return 405.
+`pnpm nx run querydock-app:package-deploy` creates separate
+`dist/apps/querydock-deploy` output. It verifies the original local WASM fixture
+against the same pin, excludes only that file from deployment, and preserves all
+other engine assets. The Angular output and native conformance fixture remain
+unchanged. Every deployed static asset must remain below Cloudflare's 25 MiB
+limit. No chunk reconstruction remains. The app Worker serves GET/HEAD SPA and
+asset routes; missing assets return 404 and other methods return 405.
 
-Reconstruction opens one chunk reader at a time, awaits bounded 64 KiB writes,
-and hashes each chunk and the complete stream with native `crypto.DigestStream`.
-It does not clone/tee or buffer a whole file. `FixedLengthStream` carries the full
-length; one final byte is withheld until every digest and length verifies.
-Missing, short, extra, corrupt or reordered content therefore errors the body
-instead of successfully completing a truncated download. Only full-asset MIME,
-length, digest ETag and immutable cache headers are emitted. GET/HEAD,
-If-Match/If-None-Match are supported; Range deliberately returns the full 200
-without advertising range support. Reader cancellation propagates upstream.
+Focused checks: `querydock-app:test-deploy`, `querydock-app:typecheck-deploy` and
+`querydock-app:e2e-deploy`. They use owned ephemeral loopback workerd/Chromium
+processes and dispose them on exit. Browser CDN checks require public network
+access. Local evidence does not establish hosted routing, CSP, cache, billing or
+browser-memory acceptance. Final promotion and authenticated publishing retain
+their approved gates.
 
-Focused local checks:
-
-- `pnpm nx run querydock-app:test-deploy`: deterministic packaging plus real
-  workerd HTTP, full pinned WASM download, fault, cancellation/backpressure and
-  concurrent-stream checks. Fault tests intentionally produce workerd body-error
-  diagnostics and assert that clients cannot complete those bodies.
-- `pnpm nx run querydock-app:typecheck-deploy`: strict JS typecheck using current
-  Wrangler-generated binding/runtime declarations in a removed temporary folder.
-- `pnpm nx run querydock-app:e2e-deploy`: existing real DuckDB browser journey,
-  through the production Worker and ASSETS, serial fresh headless Chromium.
-  Owned loopback listener uses port 0; `finally` disposes workerd and signal
-  handlers forward termination to Playwright. The pinned Wrangler supplies
-  Miniflare; no second simulator dependency is installed.
-
-This resolves the individual static-file size constraint, not all hosting
-limits. Per request the complete oversized payload is hashed twice (chunk and
-whole), so CPU work scales with bytes; local wall timings do not establish edge
-CPU consumption or Free-plan suitability. Before promotion, the deployment
-owner must assess the actual account's CPU budget, traffic/billing, isolate
-memory under concurrency, cache behavior and hosted CSP/routing. No total
-browser-memory ceiling or hosted acceptance follows from these local checks.
-Current platform limits and stream APIs are documented at
-[Worker limits](https://developers.cloudflare.com/workers/platform/limits/),
-[DigestStream](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)
-and [FixedLengthStream](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/).
-Engine pinning, the DataTug host and deployment workflows are unchanged. Final
-promotion/routing and authenticated publishing retain their approved gates.
+The deployment CSP separates document and dedicated-worker policies. Workers
+allow only first-party scripts and first-party/the pinned CDN origin for trusted
+bootstrap fetches, and prohibit nested workers; the runtime still pins the full
+URL and seals network after initialization. Document scripts use exact generated
+inline-script hashes. The document policy does not yet admit Firebase. Verifying and adding its exact
+auth script/frame/connect origins before enabling Save/login remains a join
+gate; the engine-worker policy must stay narrow. No authenticated browser
+acceptance is claimed here.
 
 ## Authenticated publishing preparation
 
@@ -157,8 +139,8 @@ is auth.sneat.co. The owning DataTug auth-domain documentation records cross-sit
 storage/popup problems in some browsers. Adding querydock.run to authorized
 domains alone does not prove provider login. Task 6 must verify actual provider
 popups and the final same-origin API, live private rules and edge CSP. This batch
-adds no auth bridge, provider configuration or COOP header. The CDN/Worker CSP
-integration and PostgreSQL empty-SQL-seed fix are separate pending join checks.
+adds no auth bridge, provider configuration or COOP header. Combined auth CSP/bootstrap verification and the PostgreSQL empty-seed browser
+regression remain join checks; the empty-setup adapter fix is included here.
 
 ## Actual engine-loading feedback
 

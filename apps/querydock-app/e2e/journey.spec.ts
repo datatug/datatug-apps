@@ -1,12 +1,16 @@
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+const CDN =
+  'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/dist/duckdb-eh.wasm';
+const headerChecks = new WeakMap<Page, Promise<void>[]>();
 const pageErrors = new WeakMap<Page, string[]>();
 const network = new WeakMap<
   Page,
   { url: string; method: string; body: string | null }[]
 >();
 test.afterEach(async ({ page }, info) => {
+  await Promise.all(headerChecks.get(page) ?? []);
   const requests = network.get(page) ?? [];
   expect(pageErrors.get(page) ?? [], 'unhandled browser errors').toEqual([]);
   for (const request of requests) {
@@ -19,7 +23,8 @@ test.afterEach(async ({ page }, info) => {
       url.pathname.replace(/^\/_querydock\//, ''),
     );
     expect(
-      url.pathname === '/sql/' ||
+      request.url === CDN ||
+        url.pathname === '/sql/' ||
         (url.pathname.startsWith('/_querydock/') &&
           existsSync(resolve('dist/apps/querydock-app/browser', asset))),
       'only the document and built static assets may be requested',
@@ -34,6 +39,7 @@ test.afterEach(async ({ page }, info) => {
   expect(
     requests.filter(
       (request) =>
+        request.url !== CDN &&
         !request.url.startsWith(process.env['QUERYDOCK_E2E_ORIGIN'] + '/'),
     ),
   ).toEqual([]);
@@ -55,16 +61,31 @@ async function receipt(page: Page): Promise<WorkerReceipt> {
 test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
+  const checks: Promise<void>[] = [];
+  headerChecks.set(page, checks);
+  page.on('console', (message) => {
+    if (/violates.*Content Security Policy/i.test(message.text()))
+      errors.push(message.text());
+  });
   page.on('pageerror', (error) => errors.push(error.message));
   const requests: { url: string; method: string; body: string | null }[] = [];
   network.set(page, requests);
-  page.context().on('request', (request) =>
+  page.context().on('request', (request) => {
+    if (request.url() === CDN) {
+      checks.push(
+        request.allHeaders().then((headers) => {
+          expect(headers['referer'] ?? '').toBe('');
+          expect(headers['cookie'] ?? '').toBe('');
+          expect(headers['authorization'] ?? '').toBe('');
+        }),
+      );
+    }
     requests.push({
       url: request.url(),
       method: request.method(),
       body: request.postData(),
-    }),
-  );
+    });
+  });
 
   await page.addInitScript(() => {
     const record = { runs: 0, lastRun: 0, terminations: 0 };
@@ -385,7 +406,9 @@ for (const engine of Object.keys(versions) as Engine[]) {
     ).toBeVisible();
     expect(requests.filter((r) => r.method !== 'GET')).toEqual([]);
     const origin = new URL(page.url()).origin;
-    expect(requests.filter((r) => !r.url.startsWith(origin + '/'))).toEqual([]);
+    expect(
+      requests.filter((r) => r.url !== CDN && !r.url.startsWith(origin + '/')),
+    ).toEqual([]);
     expect(
       requests.some((r) =>
         /private_harbour|missing_private_table|minimum|INSERT%20INTO/.test(
@@ -660,4 +683,102 @@ test('strict snapshot and payload import failures preserve the current local dra
     });
   await expect(page.locator('[role=alert]').first()).toContainText(/limit/i);
   expect((await receipt(page)).runs).toBe(before.runs);
+});
+
+for (const failure of ['missing', 'corrupt'] as const) {
+  test(`DuckDB CDN ${failure} fails before instantiation and explicit Run retries`, async ({
+    page,
+  }) => {
+    const compiled: string[] = [];
+    page.on('console', (message) => {
+      if (message.text() === 'TEST_LARGE_WASM_COMPILE')
+        compiled.push(message.text());
+    });
+    await page.route('**/worker-*.js', async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      await route.fulfill({
+        response,
+        body: `const originalCompile=WebAssembly.compile; WebAssembly.compile=function(bytes){if(bytes.byteLength>1000000)console.log('TEST_LARGE_WASM_COMPILE');return originalCompile.call(this,bytes)};\n${source}`,
+      });
+    });
+    await page.route(CDN, (route) =>
+      route.fulfill(
+        failure === 'missing'
+          ? { status: 503, headers: { 'Access-Control-Allow-Origin': '*' } }
+          : {
+              status: 200,
+              body: Buffer.alloc(35913747),
+              contentType: 'application/wasm',
+              headers: { 'Access-Control-Allow-Origin': '*' },
+            },
+      ),
+    );
+    await open(page);
+    await importSnapshot(page, snapshot('duckdb'));
+    await page
+      .context()
+      .addCookies([
+        {
+          name: 'cdn_private_marker',
+          value: 'must_not_send',
+          url: CDN,
+          secure: true,
+          sameSite: 'None',
+        },
+      ]);
+    await page.evaluate(() =>
+      history.replaceState(
+        {},
+        '',
+        '/sql/?private_marker=must_not_send#private_marker',
+      ),
+    );
+
+    await page.getByRole('button', { name: /^Run/ }).click();
+    await expect(page.locator('.message.error')).toContainText(
+      failure === 'missing'
+        ? 'download failed'
+        : 'integrity verification failed',
+      { timeout: 65000 },
+    );
+    expect(compiled).toEqual([]);
+    await page.unroute(CDN);
+    await run(page, 'duckdb');
+    expect(compiled).toHaveLength(1);
+  });
+}
+
+test('DuckDB CDN bootstrap cancellation terminates the worker and explicit Run recovers', async ({
+  page,
+}) => {
+  let requested!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    requested = resolve;
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(CDN, async (route) => {
+    requested();
+    await held;
+    await route.abort().catch(() => undefined);
+  });
+  try {
+    await open(page);
+    await importSnapshot(page, snapshot('duckdb'));
+    const before = await receipt(page);
+    await page.getByRole('button', { name: /^Run/ }).click();
+    await pending;
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect
+      .poll(async () => (await receipt(page)).terminations)
+      .toBeGreaterThan(before.terminations);
+    await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
+  } finally {
+    release();
+    await page.unroute(CDN);
+  }
+  await run(page, 'duckdb');
 });
