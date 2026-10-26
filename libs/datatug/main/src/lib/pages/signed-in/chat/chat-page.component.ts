@@ -886,8 +886,9 @@ export class ChatPageComponent {
     if (!['checkboxSelected', 'rowClicked', 'spaceKey', 'keyboardSelectAll', 'uiSelectAll'].includes(event.source)) return;
     const rows = event.api.getSelectedNodes().map((node) => (node.data as { __sourceRowIndex?: number } | undefined)?.__sourceRowIndex)
       .filter((index): index is number => Number.isInteger(index));
-    // A checkbox toggled while the previous selection is still being saved must not be lost: the grid already shows
-    // it, so the workspace has to follow. Keep only the latest grid state and save it once the save in flight ends.
+    // A checkbox toggled while the previous workspace save is still running must not be lost: the grid already shows
+    // it, so the workspace has to follow. Keep only the latest grid state and save it once that save ends. A toggle
+    // made while another operation blocks workspace actions (submit, session load or rename) is still dropped.
     this.pendingGridSelection = { recordSetId: turn.recordSetId, rows };
     void this.flushGridSelection();
   }
