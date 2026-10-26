@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  open,
   mkdir,
   readdir,
   copyFile,
@@ -9,12 +8,10 @@ import {
   stat,
   rm,
 } from 'node:fs/promises';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateManifest } from './serve.mjs';
+
 export const CAP = 25 * 1024 ** 2;
-export const CHUNK = 8 * 1024 ** 2;
-const sourceDir = dirname(fileURLToPath(import.meta.url));
 export async function* files(root, prefix = '') {
   for (const entry of (
     await readdir(join(root, prefix), { withFileTypes: true })
@@ -26,134 +23,88 @@ export async function* files(root, prefix = '') {
     else if (entry.isFile()) yield path;
   }
 }
-async function hashFile(path, hash = createHash('sha256')) {
-  const handle = await open(path);
-  try {
-    for await (const bytes of handle.createReadStream()) hash.update(bytes);
-  } finally {
-    await handle.close();
-  }
-  return hash;
-}
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const OMIT = 'engines/duckdb/1.33.1-dev57.0/duckdb-eh.wasm';
+const PIN = '3abdec74989dcc54d2f2ea5621f611f3c45db1e7dff2f408476014d82beb2029';
 export async function packageApp(input, output) {
   input = resolve(input);
   output = resolve(output);
   if (
-    input === output ||
-    output.startsWith(input + '/') ||
-    input.startsWith(output + '/')
+    output === input ||
+    output.startsWith(input + sep) ||
+    input.startsWith(output + sep)
   )
-    throw new Error('Deploy directory must be separate');
+    throw new Error(
+      'Deployment output must be separate from the original build',
+    );
+  const wasm = await readFile(join(input, OMIT));
+  if (wasm.length !== 35913747 || hash(wasm) !== PIN)
+    throw new Error('Pinned local DuckDB WASM fixture mismatch');
   await rm(output, { recursive: true, force: true });
-  await mkdir(join(output, 'assets/_querydock/_chunks'), { recursive: true });
-  const manifest = { version: 1, assets: [] };
   for await (const relative of files(input)) {
-    const src = join(input, relative),
-      length = (await stat(src)).size;
-    const url = '/_querydock/' + relative.split('\\').join('/');
-    if (length < CAP) {
-      const dest = join(
-        output,
-        'assets',
-        relative === 'index.html' ? 'sql/index.html' : url,
-      );
-      await mkdir(dirname(dest), { recursive: true });
-      await copyFile(src, dest);
-      continue;
+    if (relative === OMIT) continue;
+    const source = join(input, relative);
+    if ((await stat(source)).size >= CAP)
+      throw new Error(`Oversized static asset: ${relative}`);
+    const target = join(output, 'assets/_querydock', relative);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(source, target);
+    if (relative === 'index.html') {
+      await mkdir(join(output, 'assets/sql'), { recursive: true });
+      await copyFile(source, join(output, 'assets/sql/index.html'));
     }
-    const asset = { url, length, sha256: '', chunks: [] },
-      full = createHash('sha256');
-    const handle = await open(src);
-    try {
-      for (let offset = 0; offset < length; offset += CHUNK) {
-        const bytes = Buffer.alloc(Math.min(CHUNK, length - offset));
-        let read = 0;
-        while (read < bytes.length) {
-          const next = await handle.read(
-            bytes,
-            read,
-            bytes.length - read,
-            offset + read,
-          );
-          if (!next.bytesRead)
-            throw new Error('Source changed during packaging');
-          read += next.bytesRead;
-        }
-        full.update(bytes);
-        const sha256 = createHash('sha256').update(bytes).digest('hex');
-        const path = `/_querydock/_chunks/${sha256}.bin`;
-        await writeFile(join(output, 'assets', path), bytes);
-        asset.chunks.push({ path, length: bytes.length, sha256 });
-      }
-    } finally {
-      await handle.close();
-    }
-    asset.sha256 = full.digest('hex');
-    manifest.assets.push(asset);
   }
-  validateManifest(manifest);
-  const json = JSON.stringify(manifest, null, 2) + '\n';
-  if (Buffer.byteLength(json) > 128 * 1024)
-    throw new Error('Manifest too large');
-  await writeFile(join(output, 'manifest.json'), json);
-  await copyFile(join(sourceDir, 'serve.mjs'), join(output, 'serve.mjs'));
+  await copyFile(
+    new URL('./serve.mjs', import.meta.url),
+    join(output, 'serve.mjs'),
+  );
+  // Angular's production critical-CSS loader is an inline script. Authorize
+  // exact build bytes rather than allowing arbitrary inline scripts.
+  const html = await readFile(join(input, 'index.html'), 'utf8');
+  const scriptHashes = [
+    ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi),
+  ]
+    .filter((match) => !/\bsrc\s*=/i.test(match[1]))
+    .map(
+      (match) =>
+        `sha256-${createHash('sha256').update(match[2]).digest('base64')}`,
+    );
   await writeFile(
     join(output, 'worker.mjs'),
-    `import { createHandler } from './serve.mjs';\nexport default createHandler(${json.trim()});\n`,
+    `import { createHandler } from './serve.mjs';\nexport default createHandler(${JSON.stringify(scriptHashes)});\n`,
   );
   await verifyApp(input, output);
-  return manifest;
+  return { omitted: OMIT, sha256: PIN };
 }
 export async function verifyApp(input, output) {
-  const manifest = validateManifest(
-    JSON.parse(await readFile(join(output, 'manifest.json'), 'utf8')),
-  );
-  const entries = new Map(manifest.assets.map((a) => [a.url, a]));
-  for await (const path of files(output))
-    if ((await stat(join(output, path))).size >= CAP)
-      throw new Error(`Oversized deploy file: ${path}`);
+  for await (const relative of files(join(output, 'assets')))
+    if ((await stat(join(output, 'assets', relative))).size >= CAP)
+      throw new Error(`Oversized static asset: ${relative}`);
   for await (const relative of files(input)) {
-    const src = join(input, relative),
-      url = '/_querydock/' + relative.split('\\').join('/');
-    const asset = entries.get(url),
-      expected = (await hashFile(src)).digest('hex');
-    if (!asset) {
-      const dest = join(
-        output,
-        'assets',
-        relative === 'index.html' ? 'sql/index.html' : url,
-      );
-      if ((await hashFile(dest)).digest('hex') !== expected)
-        throw new Error('Copy mismatch');
-    } else {
-      const full = createHash('sha256');
-      let length = 0;
-      for (const chunk of asset.chunks) {
-        const path = join(output, 'assets', chunk.path);
-        if (
-          (await stat(path)).size !== chunk.length ||
-          (await hashFile(path)).digest('hex') !== chunk.sha256
-        )
-          throw new Error('Chunk mismatch');
-        length += chunk.length;
-        await hashFile(path, full);
+    const target = join(output, 'assets/_querydock', relative);
+    if (relative === OMIT) {
+      try {
+        await stat(target);
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
       }
-      if (
-        length !== asset.length ||
-        asset.sha256 !== expected ||
-        full.digest('hex') !== expected
-      )
-        throw new Error('Reconstruction mismatch');
+      throw new Error('Deployment must omit CDN WASM');
     }
+    if (
+      hash(await readFile(join(input, relative))) !==
+      hash(await readFile(target))
+    )
+      throw new Error(`Static asset mismatch: ${relative}`);
   }
 }
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  const manifest = await packageApp(
-    process.argv[2] ?? 'dist/apps/querydock-app/browser',
-    process.argv[3] ?? 'dist/apps/querydock-deploy',
+)
+  console.log(
+    await packageApp(
+      process.argv[2] ?? 'dist/apps/querydock-app/browser',
+      process.argv[3] ?? 'dist/apps/querydock-deploy',
+    ),
   );
-  console.log(JSON.stringify(manifest, null, 2));
-}

@@ -25,7 +25,7 @@ try {
       '-c',
       'apps/querydock-app/playwright.config.ts',
       '--grep',
-      'duckdb: real bindings',
+      'real bindings|DuckDB CDN',
       ...process.argv.slice(2),
       '--workers=1',
     ],
