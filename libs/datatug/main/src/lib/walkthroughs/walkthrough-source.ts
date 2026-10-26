@@ -6,7 +6,8 @@
  * a canonical project serialization. Project identity is an opaque snapshot
  * owned by an injected adapter; package, Case, asset and challenge authority
  * comes from an injected validated-owner context. Test doubles prove wiring
- * only, never authority.
+ * only, never authority. An admitted bundle deep-snapshots the declaration and
+ * pins so later caller mutation cannot change it.
  */
 import {
   WalkthroughIssueCode,
@@ -19,6 +20,11 @@ import {
   type WalkthroughTrainingDeclaration,
 } from './walkthrough-contract';
 import { sha256Hex } from './walkthrough-digest';
+import {
+  snapshotContentPin,
+  snapshotProjectIdentity,
+  snapshotTrainingDeclaration,
+} from './walkthrough-snapshot';
 
 /** The resolved declaring-project context; deliberately not a declaration field. */
 export interface WalkthroughSourceContext {
@@ -241,10 +247,28 @@ export function resolveWalkthroughTraining(
       'the resolved declaration digest does not match the declaration bytes',
     );
   }
+  // A digest source pins the exact declaration bytes, so its content digest
+  // must be the parsed declaration digest itself rather than a second,
+  // independently supplied value.
+  if (
+    source.contentPin.kind === 'digest' &&
+    source.contentPin.sha256 !== declaration.revision
+  ) {
+    return refusal(
+      WalkthroughIssueCode.pinMismatch,
+      '',
+      'a digest content pin must equal the exact declaration digest',
+    );
+  }
+
+  // Snapshot before asking any owner to admit anything: the parsed declaration
+  // and source context stay caller-owned and mutable, while the admitted bundle
+  // must never borrow them.
+  const snapshot = snapshotTrainingDeclaration(declaration);
 
   let inventory: WalkthroughPackageInventory;
   try {
-    inventory = owners.admitPackage(declaration.trainingPackage);
+    inventory = owners.admitPackage(snapshot.trainingPackage);
   } catch (error) {
     return refusal(
       WalkthroughIssueCode.notAdmitted,
@@ -252,7 +276,7 @@ export function resolveWalkthroughTraining(
       error instanceof Error ? error.message : 'package not admitted',
     );
   }
-  if (!equalPackageReference(inventory.ref, declaration.trainingPackage)) {
+  if (!equalPackageReference(inventory.ref, snapshot.trainingPackage)) {
     return refusal(
       WalkthroughIssueCode.mismatch,
       '/trainingPackage',
@@ -260,7 +284,7 @@ export function resolveWalkthroughTraining(
     );
   }
   try {
-    owners.admitAsset(declaration.narrative);
+    owners.admitAsset(snapshot.narrative);
   } catch (error) {
     return refusal(
       WalkthroughIssueCode.notAdmitted,
@@ -272,7 +296,7 @@ export function resolveWalkthroughTraining(
   const challengeSteps: WalkthroughAdmittedChallengeStep[] = [];
   const cases: string[] = [];
   const issues: WalkthroughIssue[] = [];
-  for (const [chapterIndex, chapter] of declaration.chapters.entries()) {
+  for (const [chapterIndex, chapter] of snapshot.chapters.entries()) {
     for (const [stepIndex, step] of chapter.steps.entries()) {
       const path = `/chapters/${chapterIndex}/steps/${stepIndex}`;
       if (step.target.kind === 'training-case') {
@@ -333,16 +357,16 @@ export function resolveWalkthroughTraining(
   return {
     admitted: true,
     bundle: {
-      declaration,
-      project: source.project,
-      contentPin: source.contentPin,
-      declarationSha256: declaration.revision,
-      narrative: declaration.narrative,
-      narrativeSha256: declaration.narrative.sha256,
-      trainingPackage: declaration.trainingPackage,
-      trainingPackageSha256: declaration.trainingPackage.sha256,
-      walkthroughId: declaration.id,
-      chapters: declaration.chapters.map((chapter) => chapter.id),
+      declaration: snapshot,
+      project: snapshotProjectIdentity(source.project),
+      contentPin: snapshotContentPin(source.contentPin),
+      declarationSha256: snapshot.revision,
+      narrative: snapshot.narrative,
+      narrativeSha256: snapshot.narrative.sha256,
+      trainingPackage: snapshot.trainingPackage,
+      trainingPackageSha256: snapshot.trainingPackage.sha256,
+      walkthroughId: snapshot.id,
+      chapters: snapshot.chapters.map((chapter) => chapter.id),
       challengeSteps,
       cases,
     },

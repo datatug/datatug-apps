@@ -28,6 +28,12 @@ const SHA = (character: string) => character.repeat(64);
 const COMMIT = 'a'.repeat(40);
 const ENVELOPE_PROJECT = '"demo@datatug@x@HEAD"';
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+function mutable<T>(value: T): Mutable<T> {
+  return value as Mutable<T>;
+}
+
 function identity(name: string): WalkthroughProjectIdentity {
   return { ownerOpaque: name };
 }
@@ -220,7 +226,7 @@ describe('walkthrough story registry admission', () => {
     ).toBe('pin_mismatch');
 
     const digestEntry = registryEntry({
-      contentPin: { kind: 'digest', sha256: SHA('d') },
+      contentPin: { kind: 'digest', sha256: SHA('c') },
     });
     const digestAdmission = admitWalkthroughStoryChapter(
       digestEntry,
@@ -253,6 +259,83 @@ describe('walkthrough story registry admission', () => {
         authority({ bindProject: () => publicBinding() }),
       ).issues[0]?.code,
     ).toBe('pin_mismatch');
+
+    const mismatchedDigest = registryEntry({
+      contentPin: { kind: 'digest', sha256: SHA('d') },
+    });
+    const digestPort = authority({
+      bindProject: () => ({
+        ...publicBinding(),
+        commit: '',
+        digestAddressed: true,
+      }),
+    });
+    expect(
+      admitWalkthroughStoryChapter(
+        mismatchedDigest,
+        'retries',
+        declared(),
+        digestPort,
+      ).issues[0]?.code,
+    ).toBe('pin_mismatch');
+  });
+
+  it('does not admit a shape-valid entry whose digest pin is unbound', () => {
+    const parsed = parseWalkthroughStoryRegistryEntry(
+      readWalkthroughTrainingDeclarationBytes(
+        'declarations-v2/registry-digest-pin.json',
+      ),
+    );
+    expect(parsed.entry?.contentPin).toEqual({
+      kind: 'digest',
+      sha256: SHA('e'),
+    });
+    expect(parsed.entry?.declarationSha256).toBe(SHA('c'));
+    if (parsed.entry === undefined) return;
+    const admission = admitWalkthroughStoryChapter(
+      parsed.entry,
+      'retries',
+      { ...declared(), revision: parsed.entry.declarationSha256 },
+      authority({
+        bindProject: () => ({
+          ...publicBinding(),
+          commit: '',
+          digestAddressed: true,
+        }),
+      }),
+    );
+    expect(admission.route).toBeUndefined();
+    expect(admission.issues[0]?.code).toBe('pin_mismatch');
+  });
+
+  it('snapshots the admitted registry descriptor independently of its entry', () => {
+    const entry = registryEntry({
+      contentPin: { kind: 'digest', sha256: SHA('c') },
+    });
+    const admission = admitWalkthroughStoryChapter(
+      entry,
+      'retries',
+      declared(),
+      authority({
+        bindProject: () => ({
+          ...publicBinding(),
+          commit: '',
+          digestAddressed: true,
+        }),
+      }),
+    );
+    const route = admission.route;
+    expect(route).toBeDefined();
+    if (route === undefined) return;
+    expect(route.contentPin).not.toBe(entry.contentPin);
+
+    const callerEntry = mutable(entry);
+    const callerPin = callerEntry.contentPin;
+    if (callerPin.kind !== 'digest') return;
+    mutable(callerPin).sha256 = SHA('d');
+    callerEntry.declarationSha256 = SHA('d');
+    expect(route.contentPin).toEqual({ kind: 'digest', sha256: SHA('c') });
+    expect(route.declarationSha256).toBe(SHA('c'));
   });
 
   it('parses the closed registry shape', () => {
@@ -298,6 +381,48 @@ describe('walkthrough checkpoint envelope', () => {
         authority({ admitProject: () => ({ ownerOpaque: undefined }) }),
       ).issues[0]?.code,
     ).toBe('not_admitted');
+  });
+
+  it('requires a digest content pin to equal the declaration digest', () => {
+    const port = authority({
+      admitProject: () => identity('envelope-project'),
+    });
+    const matching = parseEnvelope({
+      contentPin: { kind: 'digest', sha256: SHA('c') },
+    });
+    expect(
+      admitWalkthroughCheckpointEnvelope(matching, port).envelope,
+    ).toBeDefined();
+
+    const mismatched = parseEnvelope({
+      contentPin: { kind: 'digest', sha256: SHA('d') },
+    });
+    const refused = admitWalkthroughCheckpointEnvelope(mismatched, port);
+    expect(refused.envelope).toBeUndefined();
+    expect(refused.issues[0]?.code).toBe('pin_mismatch');
+    expect(refused.issues[0]?.path).toBe('/contentPin');
+  });
+
+  it('snapshots the admitted envelope independently of its draft', () => {
+    const draft = parseEnvelope();
+    const admission = admitWalkthroughCheckpointEnvelope(
+      draft,
+      authority({ admitProject: () => identity('envelope-project') }),
+    );
+    const envelopeValue = admission.envelope;
+    expect(envelopeValue).toBeDefined();
+    if (envelopeValue === undefined) return;
+    expect(envelopeValue.contentPin).not.toBe(draft.contentPin);
+
+    const caller = mutable(draft);
+    const callerPin = caller.contentPin;
+    if (callerPin.kind !== 'git') return;
+    mutable(callerPin).commit = 'b'.repeat(40);
+    caller.outcome = 'failed';
+    caller.complete = false;
+    expect(envelopeValue.contentPin).toEqual({ kind: 'git', commit: COMMIT });
+    expect(envelopeValue.outcome).toBe('passed');
+    expect(envelopeValue.complete).toBe(true);
   });
 });
 
@@ -375,7 +500,7 @@ describe('walkthrough checkpoint matching', () => {
     const envelopeValue = envelope();
     const cases: readonly [string, WalkthroughActiveWait, WalkthroughCheckpointEnvelope][] = [
       [WALKTHROUGH_MATCH_REASONS.authorityStale, { ...wait(), authorityGeneration: '2' }, envelopeValue],
-      [WALKTHROUGH_MATCH_REASONS.pinMismatch, { ...wait(), contentPin: { kind: 'digest', sha256: SHA('d') } }, envelopeValue],
+      [WALKTHROUGH_MATCH_REASONS.pinMismatch, { ...wait(), contentPin: { kind: 'git', commit: 'b'.repeat(40) } }, envelopeValue],
       [WALKTHROUGH_MATCH_REASONS.declarationMismatch, { ...wait(), declarationSha256: SHA('d') }, envelopeValue],
       [WALKTHROUGH_MATCH_REASONS.narrativeMismatch, { ...wait(), narrativeSha256: SHA('d') }, envelopeValue],
       [WALKTHROUGH_MATCH_REASONS.packageMismatch, { ...wait(), trainingPackageSha256: SHA('d') }, envelopeValue],
@@ -477,10 +602,17 @@ describe('walkthrough checkpoint matching', () => {
 
   it('rejects an unvalidated or inconsistent active wait', () => {
     expect(validateWalkthroughActiveWait(wait())).toEqual([]);
+    expect(
+      validateWalkthroughActiveWait({
+        ...wait(),
+        contentPin: { kind: 'digest', sha256: SHA('c') },
+      }),
+    ).toEqual([]);
     const invalid: readonly Partial<WalkthroughActiveWait>[] = [
       { project: { ownerOpaque: undefined } },
       { authorityGeneration: '0' },
       { contentPin: { kind: 'git', commit: 'main' } },
+      { contentPin: { kind: 'digest', sha256: SHA('d') } },
       { declarationSha256: 'abc' },
       { narrativeSha256: SHA('A') },
       { walkthroughId: 'Bad' },
@@ -496,6 +628,16 @@ describe('walkthrough checkpoint matching', () => {
     for (const change of invalid) {
       expect(validateWalkthroughActiveWait({ ...wait(), ...change }).length).toBeGreaterThan(0);
     }
+    expect(
+      matchWalkthroughCheckpointEnvelope(
+        { ...wait(), contentPin: { kind: 'digest', sha256: SHA('d') } },
+        envelope(),
+        authority(),
+      ),
+    ).toEqual({
+      verdict: 'no-match',
+      reason: WALKTHROUGH_MATCH_REASONS.waitInvalid,
+    });
   });
 });
 

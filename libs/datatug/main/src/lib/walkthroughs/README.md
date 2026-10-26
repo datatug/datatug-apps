@@ -28,8 +28,8 @@ Checks, mutate Work or render UI.
   pin agreement and chapter lookup. Admission returns a route descriptor, never
   an invented walkthrough URL.
 - `parseWalkthroughCheckpointEnvelope` / `admitWalkthroughCheckpointEnvelope` —
-  the closed envelope shape (the opaque `project` value is handed to the owner
-  adapter as its exact input text) and owner resolution.
+  the closed envelope shape (the opaque `project` value is retained as its exact
+  input text) and owner resolution into an independent snapshot.
 - `matchWalkthroughCheckpointEnvelope` / `matchWalkthroughRetainedCompletion` —
   pure `consume`/`revisit`/`no-match` decisions with stable reasons. Consuming
   once, pause/scheduling, retained-completion storage and authority lifecycle
@@ -40,6 +40,20 @@ Checks, mutate Work or render UI.
 `sha256Hex` in `walkthrough-digest.ts` is a synchronous, dependency-free SHA-256
 so the exact-byte revision is available without a Node built-in. The module
 closure imports no Angular, DOM, player, worker, network or storage code.
+
+## Pins and snapshots
+
+A digest content pin identifies the exact declaration bytes, so wherever it
+binds — resolution, registry admission, envelope admission and an active wait —
+it must equal the parsed declaration digest itself. A shape-valid record whose
+digest pin and declaration digest disagree is never admitted.
+
+A parsed declaration, registry entry or envelope draft stays caller-owned and
+mutable. Admission deep-snapshots every contract-owned input (chapters, steps,
+target/condition mappings, references, pins and the envelope's project text) and
+returns outputs that never alias caller structures. The opaque project identity
+value is deliberately not copied: snapshotting it remains the trusted owner
+adapter's responsibility.
 
 ## Boundaries
 

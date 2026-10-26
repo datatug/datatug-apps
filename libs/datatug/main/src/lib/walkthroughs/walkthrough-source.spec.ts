@@ -29,6 +29,12 @@ import {
 const SHA = (character: string) => character.repeat(64);
 const COMMIT = 'a'.repeat(40);
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+function mutable<T>(value: T): Mutable<T> {
+  return value as Mutable<T>;
+}
+
 function identity(name: string): WalkthroughProjectIdentity {
   return { ownerOpaque: name };
 }
@@ -354,5 +360,123 @@ describe('walkthrough training resolution', () => {
     expect(missingCase.issues[0]?.path).toBe(
       '/chapters/0/steps/0/target/manifestCaseId',
     );
+  });
+});
+
+describe('walkthrough training resolution pins and snapshots', () => {
+  it('requires a digest content pin to equal the parsed declaration digest', () => {
+    const declaration = admitted('v2-minimal');
+    const owners = challengeOwners(declaration);
+    const matching = {
+      ...source(declaration),
+      contentPin: { kind: 'digest', sha256: declaration.revision },
+    } as const;
+    expect(
+      resolveWalkthroughTraining(declaration, matching, authority(), owners)
+        .admitted,
+    ).toBe(true);
+
+    const mismatched = {
+      ...matching,
+      contentPin: { kind: 'digest', sha256: SHA('d') },
+    } as const;
+    const refused = resolveWalkthroughTraining(
+      declaration,
+      mismatched,
+      authority(),
+      owners,
+    );
+    expect(refused.admitted).toBe(false);
+    if (refused.admitted) return;
+    expect(refused.issues[0]?.code).toBe('pin_mismatch');
+
+    // Two consistent but wrong fields cannot be paired to satisfy resolution:
+    // the digest pin must equal the exact parsed declaration digest.
+    const consistentButWrong = {
+      ...mismatched,
+      declarationSha256: SHA('d'),
+    } as const;
+    expect(
+      resolveWalkthroughTraining(
+        declaration,
+        consistentButWrong,
+        authority(),
+        owners,
+      ).admitted,
+    ).toBe(false);
+  });
+
+  it('snapshots the admitted bundle independently of caller structures', () => {
+    const declaration = mutable(admitted('v2-minimal'));
+    const context = mutable(source(declaration));
+    const resolution = resolveWalkthroughTraining(
+      declaration,
+      context,
+      authority(),
+      challengeOwners(declaration),
+    );
+    expect(resolution.admitted).toBe(true);
+    if (!resolution.admitted) return;
+    const bundle = resolution.bundle;
+
+    expect(bundle.declaration).not.toBe(declaration);
+    expect(bundle.declaration.chapters).not.toBe(declaration.chapters);
+    expect(bundle.declaration.chapters[0]).not.toBe(declaration.chapters[0]);
+    expect(bundle.declaration.chapters[0].steps[0]).not.toBe(
+      declaration.chapters[0].steps[0],
+    );
+    expect(bundle.declaration.trainingPackage).not.toBe(
+      declaration.trainingPackage,
+    );
+    expect(bundle.declaration.narrative).not.toBe(declaration.narrative);
+    expect(bundle.contentPin).not.toBe(context.contentPin);
+    expect(bundle.project).not.toBe(context.project);
+
+    // Mutate every caller-owned level after admission.
+    context.contentPin = { kind: 'digest', sha256: SHA('d') };
+    mutable(context.project).ownerOpaque = 'changed';
+    declaration.id = 'changed';
+    mutable(declaration.trainingPackage).id = 'changed';
+    mutable(declaration.trainingPackage).sha256 = SHA('0');
+    mutable(declaration.narrative).path = 'changed';
+    const chapter = mutable(declaration.chapters[0]);
+    chapter.id = 'changed';
+    chapter.formerIds = [...chapter.formerIds, 'changed'];
+    const challengeStep = mutable(chapter.steps[0]);
+    challengeStep.id = 'changed';
+    challengeStep.modes = [...challengeStep.modes, 'extra'];
+    mutable(challengeStep.target).challengeId = 'changed';
+    const checkpoint = challengeStep.done.checkpoints?.[0];
+    if (checkpoint !== undefined) mutable(checkpoint).id = 'changed';
+    const dialogueStep = mutable(chapter.steps[1]);
+    dialogueStep.segmentId = 'changed';
+
+    expect(bundle.declaration.id).toBe('training-demo');
+    expect(bundle.declaration.trainingPackage.id).toBe('training-demo');
+    expect(bundle.declaration.trainingPackage.sha256).toBe(SHA('a'));
+    expect(bundle.declaration.narrative.path).toBe(
+      'walkthroughs/training-demo/narrative.json',
+    );
+    expect(bundle.declaration.chapters[0].id).toBe('retries');
+    expect(bundle.declaration.chapters[0].formerIds).toEqual([]);
+    expect(bundle.declaration.chapters[0].steps[0].id).toBe('solve');
+    expect(bundle.declaration.chapters[0].steps[0].modes).toEqual([
+      'guided',
+      'explore',
+    ]);
+    expect(bundle.declaration.chapters[0].steps[0].target.challengeId).toBe(
+      'retry-query',
+    );
+    expect(
+      bundle.declaration.chapters[0].steps[0].done.checkpoints?.[0]?.id,
+    ).toBe('result');
+    expect(bundle.declaration.chapters[0].steps[1].segmentId).toBe(
+      'discussion',
+    );
+    expect(bundle.contentPin).toEqual({ kind: 'git', commit: COMMIT });
+    expect(bundle.project.ownerOpaque).toBe('declaring-project');
+    expect(bundle.chapters).toEqual(['retries']);
+    chapter.id = 'later';
+    expect(bundle.chapters).toEqual(['retries']);
   });
 });

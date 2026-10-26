@@ -3,9 +3,11 @@
  *
  * Strict shape parsing is deliberately separate from owner admission: a URL
  * spelling never proves public readability, and an envelope's opaque project
- * value is admitted only by its owning adapter. Matching is pure and returns a
- * decision only; consuming once, pause/scheduling, retained-completion storage
- * and authority lifecycle remain runtime owner work.
+ * value is admitted only by its owning adapter. A digest content pin must equal
+ * the declaration digest wherever it binds. Admitted descriptors and envelopes
+ * are independent snapshots, never aliases of caller structures. Matching is
+ * pure and returns a decision only; consuming once, pause/scheduling, retained-
+ * completion storage and authority lifecycle remain runtime owner work.
  */
 import {
   WALKTHROUGH_CHALLENGE_ID_PATTERN,
@@ -30,6 +32,10 @@ import {
   type WalkthroughProjectAuthority,
   type WalkthroughProjectIdentity,
 } from './walkthrough-source';
+import {
+  snapshotContentPin,
+  snapshotProjectIdentity,
+} from './walkthrough-snapshot';
 
 // ---------------------------------------------------------------------------
 // Public story registry entry
@@ -207,6 +213,17 @@ export function admitWalkthroughStoryChapter(
       'the registry content pin is not one exact immutable pin',
     );
   }
+  // A digest source pins the exact declaration bytes: a shape-valid entry whose
+  // digest pin and declaration digest disagree is not an admitted alias.
+  if (
+    entry.contentPin.kind === 'digest' &&
+    entry.contentPin.sha256 !== entry.declarationSha256
+  ) {
+    return registryRefusal(
+      WalkthroughIssueCode.pinMismatch,
+      'a digest content pin must equal the declaration digest',
+    );
+  }
   let binding;
   try {
     binding = authority.bindProject(entry.projectUrl);
@@ -254,7 +271,7 @@ export function admitWalkthroughStoryChapter(
       projectUrl: binding.canonicalUrl,
       walkthroughId: entry.walkthroughId,
       chapterId,
-      contentPin: entry.contentPin,
+      contentPin: snapshotContentPin(entry.contentPin),
       declarationSha256: entry.declarationSha256,
     },
     issues: [],
@@ -513,6 +530,23 @@ export function admitWalkthroughCheckpointEnvelope(
       ],
     };
   }
+  // A digest source's content pin is the exact declaration digest, so the two
+  // fields must agree before this shape can become an admitted envelope.
+  if (
+    draft.contentPin.kind === 'digest' &&
+    draft.contentPin.sha256 !== draft.declarationSha256
+  ) {
+    return {
+      envelope: undefined,
+      issues: [
+        {
+          code: WalkthroughIssueCode.pinMismatch,
+          path: '/contentPin',
+          message: 'a digest content pin must equal the declaration digest',
+        },
+      ],
+    };
+  }
   let project: WalkthroughProjectIdentity;
   try {
     project = authority.admitProject(draft.projectRaw);
@@ -540,7 +574,22 @@ export function admitWalkthroughCheckpointEnvelope(
       ],
     };
   }
-  return { envelope: { ...draft, project }, issues: [] };
+  // Every contract-owned field is snapshotted; the opaque owner identity value
+  // stays the adapter's snapshot responsibility.
+  return {
+    envelope: {
+      ...snapshotEnvelopeDraft(draft),
+      project: snapshotProjectIdentity(project),
+    },
+    issues: [],
+  };
+}
+
+/** Snapshots only the caller-owned structures of a shape-valid draft. */
+function snapshotEnvelopeDraft(
+  source: WalkthroughEnvelopeDraft,
+): WalkthroughEnvelopeDraft {
+  return { ...source, contentPin: snapshotContentPin(source.contentPin) };
 }
 
 // ---------------------------------------------------------------------------
@@ -659,6 +708,15 @@ export function validateWalkthroughActiveWait(
     report(
       WalkthroughIssueCode.pinMismatch,
       'the active wait content pin is not one exact immutable pin',
+    );
+  }
+  if (
+    wait.contentPin.kind === 'digest' &&
+    wait.contentPin.sha256 !== wait.declarationSha256
+  ) {
+    report(
+      WalkthroughIssueCode.pinMismatch,
+      'a digest content pin must equal the declaration digest',
     );
   }
   if (
