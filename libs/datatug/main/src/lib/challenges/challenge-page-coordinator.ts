@@ -32,7 +32,6 @@ import {
   type ChallengeAttemptPins,
   type ChallengeAttemptRecord,
   type ChallengeAttemptState,
-  type ChallengeAttemptWrite,
 } from './challenge-attempt-store';
 import type {
   ChallengeManifest,
