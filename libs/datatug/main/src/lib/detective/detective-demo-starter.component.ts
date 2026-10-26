@@ -7,6 +7,7 @@ import {
   signal,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { IonButton, IonNote, IonSpinner } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -36,7 +37,9 @@ interface StarterAuthState {
  * session. The public demo pages sign visitors in anonymously, and an anonymous uid must not count as signed in:
  * it would skip the Google sign-in and the server would refuse the request.
  */
-export function isSignedInForDemo(state: StarterAuthState | undefined): boolean {
+export function isSignedInForDemo(
+  state: StarterAuthState | undefined,
+): boolean {
   return (
     state?.status === 'authenticated' &&
     !!state.user?.uid &&
@@ -48,6 +51,10 @@ export function isSignedInForDemo(state: StarterAuthState | undefined): boolean 
 export function demoStarterErrorMessage(error: unknown): string {
   if (error instanceof TimeoutError) {
     return 'Signing in or creating the demo took too long. Check your connection and try again.';
+  }
+  if (error instanceof HttpErrorResponse && error.status === 409) {
+    // Not the editor's "definition changed" wording: this is the demo opener, not a save.
+    return 'Your private Detective demo could not be opened. Try again; if it keeps failing, contact support.';
   }
   const code = (error as { code?: unknown } | null)?.code;
   switch (code) {
@@ -92,9 +99,9 @@ export function demoStarterErrorMessage(error: unknown): string {
   `,
 })
 export class DetectiveDemoStarterComponent {
-  readonly destination = input<'checks' | 'detective' | 'sessions' | 'incidents'>(
-    'detective',
-  );
+  readonly destination = input<
+    'checks' | 'detective' | 'sessions' | 'incidents'
+  >('detective');
   private readonly auth = inject(SneatAuthStateService);
   private readonly client = inject(DetectiveClientService);
   private readonly router = inject(Router);

@@ -701,8 +701,25 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
   await page
     .locator('ion-app')
     .evaluate((app) => app.classList.remove('ion-palette-dark'));
-  await editor.press(`${mod}+Z`);
-  await expectEditorSource(page, editor, `${original}\n`);
+  // Native typing may form several history events when an assertion or browser
+  // action crosses CodeMirror's grouping interval. Every Undo must remove part
+  // of this edit while preserving the saved source and isolated newline.
+  const beforeTyping = `${original}\n`;
+  let undoSource = editedSource;
+  for (
+    let step = 0;
+    undoSource !== beforeTyping && step < editedSource.length - beforeTyping.length;
+    step++
+  ) {
+    await editor.press(`${mod}+Z`);
+    await expect.poll(() => copyEditorSource(page, editor)).not.toBe(undoSource);
+    const nextSource = await copyEditorSource(page, editor);
+    expect(nextSource.startsWith(beforeTyping)).toBe(true);
+    expect(editedSource.startsWith(nextSource)).toBe(true);
+    expect(nextSource.length).toBeLessThan(undoSource.length);
+    undoSource = nextSource;
+  }
+  await expectEditorSource(page, editor, beforeTyping);
   await editor.press(`${mod}+Z`);
   await expectEditorSource(page, editor, original);
 
