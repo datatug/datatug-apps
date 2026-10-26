@@ -74,9 +74,11 @@ export const DATATUG_TELEGRAM_API_BASE_URL =
             <p>Complete authorization in Telegram. You’ll stay on this page.</p>
           </ion-label>
         </ion-item>
-        <ion-item
-          ><sneat-login-with-telegram [isUserAuthenticated]="true"
-        /></ion-item>
+        @for (uid of linkerUserIDs(); track uid) {
+          <ion-item
+            ><sneat-login-with-telegram [isUserAuthenticated]="true"
+          /></ion-item>
+        }
       }
     </ion-list>
   `,
@@ -98,4 +100,10 @@ export class DatatugTelegramAccountComponent {
         account.startsWith('telegram::'),
       ) ?? false,
   );
+  // A ready-to-ready account switch may never render a loading state. Key
+  // the control so its outstanding popup callbacks are destroyed for that UID.
+  readonly linkerUserIDs = computed(() => {
+    const uid = this.user()?.user?.uid;
+    return this.accountState() === 'ready' && uid ? [uid] : [];
+  });
 }
