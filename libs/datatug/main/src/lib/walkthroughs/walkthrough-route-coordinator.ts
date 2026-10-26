@@ -1,0 +1,1486 @@
+/**
+ * Page-scoped ordinary `/1` walkthrough route coordinator.
+ *
+ * One owner per rendered walkthrough page: it reads the declaration from the
+ * declaring project, admits the chapter access gate before any readiness/target
+ * read, restores the same tab's progress and pointer, and exposes signal-based
+ * state for the route page (and, later, the persistent shell). Every async
+ * continuation is generation-fenced and aborted on the next load; a late
+ * project, ref or auth answer can never restore a previous private view.
+ *
+ * It never executes SQL/Checks/HTTP, never marks a step complete, never emits
+ * analytics and never resets a board session.
+ */
+import {
+  DestroyRef,
+  InjectionToken,
+  Injectable,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
+import { tabStorage } from '@datatug/product-profiles';
+import {
+  equalProjectRef,
+  isValidProjectRef,
+  type IProjectRef,
+} from '../core/project-context';
+import {
+  routingParamProjectId,
+  routingParamSpaceId,
+  routingParamStoreId,
+} from '../core/datatug-routing-params';
+import { readProjectApiQuery } from '../nav/project-api-routing';
+import { projectPageHref, withQuery } from '../nav/project-page-href';
+import {
+  WALKTHROUGH_STATE_REJECTED_WARNING,
+  WalkthroughStateStore,
+  type WalkthroughMode,
+  type WalkthroughProgress,
+  type WalkthroughProgressStore,
+} from './walkthrough-state';
+import {
+  WALKTHROUGH_ID_PATTERN,
+  parseWalkthroughDeclaration,
+} from './walkthrough-declaration';
+import type {
+  WalkthroughChapter,
+  WalkthroughDeclaration,
+  WalkthroughStep,
+} from './walkthrough-contract';
+import type { WalkthroughIssue } from './walkthrough-error';
+import {
+  evaluateWalkthroughChapterAccess,
+  resolveWalkthroughChapter,
+  walkthroughChapterRequirement,
+  walkthroughReadiness,
+  walkthroughReadinessBlockedStepIds,
+  walkthroughReadinessNotice,
+  type WalkthroughAccessDecision,
+  type WalkthroughAssetExistence,
+} from './walkthrough-access';
+import { WalkthroughReadinessService } from './walkthrough-readiness.service';
+import {
+  WALKTHROUGH_TRAINING_COPY,
+  WALKTHROUGH_TRAINING_COPY_OWNER_DEPENDENCY,
+  type WalkthroughTrainingCopyAvailability,
+} from './walkthrough-training-copy';
+import {
+  WalkthroughSourceReaderService,
+  type WalkthroughSourceRefusalReason,
+} from './walkthrough-source-reader.service';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
+
+/** The one bounded tab store, shared by every walkthrough route in this app tab. */
+export const WALKTHROUGH_TAB_STORE = new InjectionToken<WalkthroughStateStore>(
+  'WALKTHROUGH_TAB_STORE',
+  {
+    providedIn: 'root',
+    factory: () => new WalkthroughStateStore(tabStorage()),
+  },
+);
+
+export type WalkthroughPagePhase = 'loading' | 'ready' | 'error';
+
+export type WalkthroughChapterStatus =
+  | 'not-started'
+  | 'in-progress'
+  | 'complete';
+
+export interface WalkthroughChapterRow {
+  readonly chapter: WalkthroughChapter;
+  readonly requirement: 'anonymous' | 'signed-in' | 'training-copy' | 'unknown';
+  readonly status: WalkthroughChapterStatus;
+  /** Declared steps of this chapter. */
+  readonly stepCount: number;
+  /** Genuinely completed steps; skipped steps are never counted here. */
+  readonly completedStepCount: number;
+  /** Skipped steps, shown separately from completion. */
+  readonly skippedStepCount: number;
+}
+
+export type WalkthroughStepStatus = 'pending' | 'complete' | 'skipped';
+
+export interface WalkthroughStepRow {
+  readonly step: WalkthroughStep;
+  readonly status: WalkthroughStepStatus;
+  /** The eligible cursor of the current mode (guided or explore). */
+  readonly next: boolean;
+  /** Marked, not skipped/completed, while the readiness prerequisite is unmet. */
+  readonly blocked: boolean;
+  readonly needsNewer: boolean;
+}
+
+export type WalkthroughPageFailure =
+  | { readonly kind: 'invalid-address'; readonly message: string }
+  | {
+      readonly kind: 'source';
+      readonly reason: WalkthroughSourceRefusalReason;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'declaration';
+      readonly newerClient: boolean;
+      readonly issues: readonly WalkthroughIssue[];
+    }
+  | {
+      readonly kind: 'chapter-not-found';
+      readonly chapterId: string;
+      readonly message: string;
+    }
+  | { readonly kind: 'unexpected'; readonly message: string };
+
+export interface WalkthroughResumePointer {
+  readonly chapterId: string;
+  readonly title: string;
+  readonly mode: WalkthroughMode;
+}
+
+const GUIDED = 'guided';
+const EXPLORE = 'explore';
+
+/** The identity of a visitor with no authenticated principal. */
+export const WALKTHROUGH_ANONYMOUS_IDENTITY = 'anonymous';
+
+/** A query source qualifier that could not be read at all. */
+const INVALID_SOURCE_KEY = '\u0000invalid-source';
+
+export type WalkthroughTerminal = 'complete' | 'consumed';
+
+function sourceQualifierKey(
+  ref: Pick<IProjectRef, 'projectApi' | 'branch'>,
+): string {
+  return `${ref.projectApi ?? ''}\u0000${ref.branch ?? ''}`;
+}
+
+function snapshotProject(ref: IProjectRef): IProjectRef {
+  return {
+    storeId: ref.storeId,
+    projectId: ref.projectId,
+    ...(ref.spaceID === undefined ? {} : { spaceID: ref.spaceID }),
+    ...(ref.projectApi === undefined ? {} : { projectApi: ref.projectApi }),
+    ...(ref.branch === undefined ? {} : { branch: ref.branch }),
+  };
+}
+
+function routeParams(route: ActivatedRoute): Record<string, string> {
+  const params: Record<string, string> = {};
+  for (const snapshot of route.snapshot.pathFromRoot) {
+    Object.assign(params, snapshot.params);
+  }
+  return params;
+}
+
+function modeOf(raw: string | null): WalkthroughMode | undefined {
+  return raw === GUIDED || raw === EXPLORE ? raw : undefined;
+}
+
+function chapterHasMode(
+  chapter: WalkthroughChapter,
+  mode: WalkthroughMode,
+): boolean {
+  return chapter.steps.some((step) => step.modes.includes(mode));
+}
+
+function chapterStatus(
+  chapter: WalkthroughChapter,
+  progress: WalkthroughProgress,
+): WalkthroughChapterStatus {
+  const total = chapter.steps.length;
+  if (total === 0) return 'not-started';
+  const completed = chapter.steps.filter((step) =>
+    progress.completed.includes(step.id),
+  ).length;
+  // Only genuinely completed steps may claim completion; skipping every step
+  // consumes the chapter but never completes it.
+  if (completed === total) return 'complete';
+  const skipped = chapter.steps.some((step) =>
+    progress.skipped.includes(step.id),
+  );
+  return completed > 0 || skipped ? 'in-progress' : 'not-started';
+}
+
+function chapterRow(
+  chapter: WalkthroughChapter,
+  progress: WalkthroughProgress,
+): WalkthroughChapterRow {
+  return {
+    chapter,
+    requirement: walkthroughChapterRequirement(chapter),
+    status: chapterStatus(chapter, progress),
+    stepCount: chapter.steps.length,
+    completedStepCount: chapter.steps.filter((step) =>
+      progress.completed.includes(step.id),
+    ).length,
+    skippedStepCount: chapter.steps.filter((step) =>
+      progress.skipped.includes(step.id),
+    ).length,
+  };
+}
+
+function stepStatus(
+  step: WalkthroughStep,
+  progress: WalkthroughProgress,
+): WalkthroughStepStatus {
+  if (progress.completed.includes(step.id)) return 'complete';
+  if (progress.skipped.includes(step.id)) return 'skipped';
+  return 'pending';
+}
+
+/**
+ * The first step of one chapter that is eligible in `mode` and neither
+ * completed nor skipped. This is only the entry fallback; it never overrides an
+ * explicit stored cursor.
+ */
+function firstUnconsumedStepId(
+  chapter: WalkthroughChapter,
+  progress: Pick<WalkthroughProgress, 'completed' | 'skipped'>,
+  mode: WalkthroughMode,
+): string {
+  const consumed = new Set([...progress.completed, ...progress.skipped]);
+  return (
+    chapter.steps.find(
+      (step) => step.modes.includes(mode) && !consumed.has(step.id),
+    )?.id ?? ''
+  );
+}
+
+/**
+ * The eligible cursor of one chapter and mode; never another chapter's cursor.
+ * A stored cursor declared in this chapter and eligible in this mode is
+ * preserved even when that step is completed or skipped, so an explicit
+ * Previous/revisit position survives a reload. Only an absent cursor, or one
+ * that left this chapter or is not eligible in this mode, falls back to the
+ * first step neither completed nor skipped. All-consumed is the honest empty
+ * cursor: it never points back at a step the tab did not select.
+ */
+export function chapterCursorStepId(
+  chapter: WalkthroughChapter,
+  progress: Pick<WalkthroughProgress, 'cursor' | 'completed' | 'skipped'>,
+  mode: WalkthroughMode,
+): string {
+  const eligible = chapter.steps.filter((step) => step.modes.includes(mode));
+  if (eligible.length === 0) return '';
+  if (
+    progress.cursor !== null &&
+    eligible.some((step) => step.id === progress.cursor)
+  ) {
+    return progress.cursor;
+  }
+  return firstUnconsumedStepId(chapter, progress, mode);
+}
+
+/**
+ * The chapter a Guided base URL (`?mode=guided` on the walkthrough index)
+ * opens: the chapter declaring this walkthrough's stored cursor when that step
+ * is eligible in Guided mode, even when it is completed or skipped; otherwise
+ * the first chapter with a Guided step neither completed nor skipped; otherwise
+ * the preferred (active-pointer) or first Guided chapter as the honest
+ * all-consumed terminal. The active pointer is only a terminal hint: it never
+ * substitutes for an eligible stored cursor or the first-unconsumed fallback.
+ * It never writes a cursor or prunes another chapter's progress.
+ */
+function guidedEntryChapter(
+  declaration: WalkthroughDeclaration,
+  progress: WalkthroughProgress,
+  preferredChapterId: string | undefined,
+): WalkthroughChapter | undefined {
+  if (progress.cursor !== null) {
+    for (const chapter of declaration.chapters) {
+      if (
+        chapter.steps.some(
+          (step) =>
+            step.id === progress.cursor && step.modes.includes(GUIDED),
+        )
+      ) {
+        return chapter;
+      }
+    }
+  }
+  const unfinished = declaration.chapters.find(
+    (chapter) => firstUnconsumedStepId(chapter, progress, GUIDED) !== '',
+  );
+  if (unfinished !== undefined) return unfinished;
+  const preferred =
+    preferredChapterId === undefined
+      ? undefined
+      : resolveWalkthroughChapter(declaration.chapters, preferredChapterId);
+  if (preferred !== undefined && chapterHasMode(preferred, GUIDED)) {
+    return preferred;
+  }
+  return declaration.chapters.find((chapter) =>
+    chapterHasMode(chapter, GUIDED),
+  );
+}
+
+@Injectable()
+export class WalkthroughRouteCoordinator {
+  /**
+   * A route-level provider's own ActivatedRoute is the router root route; the
+   * page binds its matched child here before the first load.
+   */
+  readonly #injectedRoute = inject(ActivatedRoute, { optional: true });
+  #route?: ActivatedRoute;
+  #installed = false;
+
+  readonly #store = inject(WALKTHROUGH_TAB_STORE);
+  readonly #reader = inject(WalkthroughSourceReaderService);
+  readonly #readiness = inject(WalkthroughReadinessService);
+  readonly #trainingCopies = inject(WALKTHROUGH_TRAINING_COPY);
+  readonly #router = inject(Router);
+  readonly #destroyRef = inject(DestroyRef);
+
+  readonly phase = signal<WalkthroughPagePhase>('loading');
+  readonly failure = signal<WalkthroughPageFailure | undefined>(undefined);
+  readonly declaration = signal<WalkthroughDeclaration | undefined>(undefined);
+  readonly chapter = signal<WalkthroughChapter | undefined>(undefined);
+  readonly walkthroughId = signal('');
+  readonly chapterId = signal('');
+  readonly mode = signal<WalkthroughMode>(EXPLORE);
+  readonly chapters = signal<readonly WalkthroughChapterRow[]>([]);
+  readonly steps = signal<readonly WalkthroughStepRow[]>([]);
+  readonly cursorStepId = signal('');
+  readonly access = signal<WalkthroughAccessDecision | undefined>(undefined);
+  readonly readiness = signal<WalkthroughAssetExistence | undefined>(undefined);
+  readonly readinessNotice = signal<string | undefined>(undefined);
+  readonly trainingCopy = signal<
+    WalkthroughTrainingCopyAvailability | undefined
+  >(undefined);
+  readonly trainingCopyBusy = signal(false);
+  readonly declaringProject = signal<IProjectRef | undefined>(undefined);
+  readonly resolvedProject = signal<IProjectRef | undefined>(undefined);
+  readonly storageWarning = signal<string | undefined>(undefined);
+  readonly resume = signal<WalkthroughResumePointer | undefined>(undefined);
+  /** The current principal, `user:<uid>` or the anonymous identity. */
+  readonly identity = signal(WALKTHROUGH_ANONYMOUS_IDENTITY);
+  /** The chapter this one continues from, when the declaration still has it. */
+  readonly prerequisiteChapter = computed(() => {
+    const declaration = this.declaration();
+    const chapter = this.chapter();
+    if (!declaration || !chapter || chapter.continuesFrom === '') {
+      return undefined;
+    }
+    return resolveWalkthroughChapter(
+      declaration.chapters,
+      chapter.continuesFrom,
+    );
+  });
+  /**
+   * The honest terminal of the current chapter/mode: every eligible step is
+   * completed, or every eligible step is consumed with at least one skip. It
+   * never navigates and never turns a skip into a completion.
+   */
+  readonly terminal = computed<WalkthroughTerminal | undefined>(() => {
+    const rows = this.steps();
+    const mode = this.mode();
+    const eligible = rows.filter((row) => row.step.modes.includes(mode));
+    if (eligible.length === 0) return undefined;
+    if (eligible.some((row) => row.status === 'pending')) return undefined;
+    return eligible.every((row) => row.status === 'complete')
+      ? 'complete'
+      : 'consumed';
+  });
+
+  readonly loading = computed(() => this.phase() === 'loading');
+  readonly chapterRequirement = computed(() => {
+    const chapter = this.chapter();
+    return chapter ? walkthroughChapterRequirement(chapter) : undefined;
+  });
+  readonly guidedAvailable = computed(() => {
+    const chapter = this.chapter();
+    return chapter ? chapterHasMode(chapter, GUIDED) : false;
+  });
+  readonly indexHref = computed(() => {
+    const project = this.resolvedProject();
+    const id = this.walkthroughId();
+    return project && id ? projectPageHref(project, ['walkthrough', id]) : '/';
+  });
+  readonly projectHref = computed(() => {
+    const project = this.resolvedProject();
+    return project ? projectPageHref(project) : '/';
+  });
+  readonly previousChapter = computed(() =>
+    this.#neighbourChapter(-1),
+  );
+  readonly nextChapter = computed(() => this.#neighbourChapter(1));
+
+  #signedIn = false;
+  #resolved?: IProjectRef;
+  #progress?: WalkthroughProgressStore;
+  #generation = 0;
+  #controller?: AbortController;
+  /** The source qualifiers (`projectApi`/`branch`) of the last load. */
+  #sourceKey = '';
+  /**
+   * The newest presentation (`?mode=`) query observed for the admitted load of
+   * the current generation, from the source wait through any deferred
+   * canonicalization, training-copy resolve and readiness check. A same-source
+   * query-only navigation cannot re-enter `#load`, so every later seam
+   * reconciles this value instead of the mode captured in its initial route
+   * snapshot. A source, identity or disposal change fences the generation and
+   * clears it.
+   */
+  #pendingPresentation:
+    | {
+        readonly generation: number;
+        readonly sourceKey: string;
+        readonly walkthroughId: string;
+        readonly raw: string | null;
+      }
+    | undefined;
+  /**
+   * The chapter/mode address this coordinator itself is navigating to. Its
+   * query echo must not overwrite a newer user presentation that arrived while
+   * the navigation was in flight, and a reload it causes may carry that newer
+   * presentation across the same source and walkthrough.
+   */
+  #selfNavigation:
+    | {
+        readonly sourceKey: string;
+        readonly walkthroughId: string;
+        readonly chapterId: string;
+        readonly mode: WalkthroughMode;
+      }
+    | undefined;
+  #navigationInFlight = false;
+  #suspended = false;
+  #destroyed = false;
+  #ownerEventsBound = false;
+
+  public constructor() {
+    // A same-uid credential change never changes the Firebase uid, so the page's
+    // auth stream cannot carry it; both GitHub authority events own their own
+    // fencing here. No token, fingerprint or payload is read.
+    try {
+      globalThis.addEventListener?.(GITHUB_SIGNED_OUT_EVENT, this.#onSignedOut);
+      globalThis.addEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        this.#onAuthorityChanged,
+      );
+      this.#ownerEventsBound = true;
+    } catch {
+      this.#ownerEventsBound = false;
+    }
+    this.#destroyRef.onDestroy(() => this.destroy());
+  }
+
+  readonly #onSignedOut = (): void => {
+    this.setIdentity(WALKTHROUGH_ANONYMOUS_IDENTITY);
+  };
+
+  readonly #onAuthorityChanged = (): void => {
+    this.#invalidateCredential();
+  };
+
+  /** Binds the page's matched child route before the first `load()`. */
+  public bindRoute(route: ActivatedRoute): void {
+    this.#route ??= route;
+  }
+
+  /**
+   * The page's current principal (`user:<uid>` or anonymous). Every genuine
+   * change — including user A to user B while both are authenticated — fences
+   * the old private context, clears it synchronously and reloads.
+   */
+  public setIdentity(identity: string): void {
+    const next = identity === '' ? WALKTHROUGH_ANONYMOUS_IDENTITY : identity;
+    if (this.identity() === next) return;
+    this.identity.set(next);
+    this.#signedIn = next !== WALKTHROUGH_ANONYMOUS_IDENTITY;
+    if (!this.#installed || this.#suspended || this.#destroyed) return;
+    this.#invalidateAndReload();
+  }
+
+  /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
+  public applyRouteMode(raw: string | null): void {
+    if (this.#navigationInFlight && this.#isSelfNavigationEcho(raw)) {
+      // Our own canonicalization/copy navigation echoed its target mode back.
+      // It never overwrites the newest presentation a user chose while that
+      // navigation was still in flight.
+      return;
+    }
+    const chapter = this.chapter();
+    if (!chapter) {
+      if (this.phase() === 'loading') {
+        // The declaration is still being read: retain the newest presentation
+        // query so the admitted load of this same source reconciles it instead
+        // of publishing the mode captured before the navigation.
+        this.#retainPresentation(raw);
+        return;
+      }
+      // A Guided base URL on the ready index is not a presentation-only change.
+      if (raw === GUIDED) void this.load();
+      return;
+    }
+    const requested = modeOf(raw);
+    const next: WalkthroughMode =
+      requested !== undefined && chapterHasMode(chapter, requested)
+        ? requested
+        : EXPLORE;
+    // An in-flight admitted load and a training-copy gate both have a later
+    // continuation that must use the newest presentation. A settled allowed
+    // chapter switches below; a settled other gate keeps its existing behavior.
+    if (
+      this.phase() === 'loading' ||
+      this.access()?.kind === 'training-copy'
+    ) {
+      this.#retainPresentation(raw);
+    }
+    if (this.access()?.kind === 'allowed') {
+      if (next !== this.mode()) this.#switchMode(next);
+      if (raw !== null && raw !== next) {
+        const route = this.#route;
+        if (!route) return;
+        void this.#router.navigate([], {
+          relativeTo: route,
+          queryParams: { mode: next },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+      }
+    }
+  }
+
+  /**
+   * Applies a query-only navigation. A `projectApi`/`branch` change is a real
+   * source/transport change and reloads (refusing an invalid qualifier); a
+   * `?mode=` change stays a lightweight mode switch.
+   */
+  public applyRouteQuery(query: ParamMap): void {
+    let nextKey: string;
+    try {
+      nextKey = sourceQualifierKey(readProjectApiQuery(query));
+    } catch {
+      nextKey = INVALID_SOURCE_KEY;
+    }
+    if (nextKey !== this.#sourceKey) {
+      void this.load();
+      return;
+    }
+    this.applyRouteMode(query.get('mode'));
+  }
+
+  /** Ionic has kept this page alive but left it: show no private content. */
+  public suspend(): void {
+    if (this.#destroyed) return;
+    this.#suspended = true;
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('loading');
+  }
+
+  /** A cached page is visible again: re-read under the current identity. */
+  public reenter(): void {
+    if (this.#destroyed) return;
+    const wasSuspended = this.#suspended;
+    this.#suspended = false;
+    if (wasSuspended) void this.load();
+  }
+
+  public async load(): Promise<void> {
+    if (this.#destroyed || this.#suspended) return;
+    const generation = ++this.#generation;
+    this.#controller?.abort();
+    const controller = new AbortController();
+    this.#controller = controller;
+    try {
+      await this.#load(generation, controller);
+    } catch {
+      if (generation === this.#generation && !controller.signal.aborted) {
+        this.#fail({
+          kind: 'unexpected',
+          message: 'This walkthrough could not be opened.',
+        });
+      }
+    }
+  }
+
+  async #load(
+    generation: number,
+    controller: AbortController,
+  ): Promise<void> {
+    const route = this.#route ?? this.#injectedRoute ?? undefined;
+    if (!route) return;
+    this.#route = route;
+    this.#installed = true;
+    const alive = (): boolean =>
+      generation === this.#generation && !controller.signal.aborted;
+
+    // A presentation query retained for a different source, walkthrough or
+    // user navigation belongs to that older context only; the carry decision
+    // is made once this load's source identity is known below.
+    this.#resetSurface();
+    this.phase.set('loading');
+
+    const snapshot = route.snapshot;
+    const params = routeParams(route);
+    const rawId = snapshot.paramMap.get('walkthroughId') ?? '';
+    const rawChapter = snapshot.paramMap.get('chapterId') ?? '';
+    this.walkthroughId.set(rawId);
+    this.chapterId.set(rawChapter);
+
+    const storeId = params[routingParamStoreId] ?? '';
+    const projectId = params[routingParamProjectId] ?? '';
+    const spaceId = params[routingParamSpaceId];
+    let routed: IProjectRef;
+    try {
+      routed = {
+        storeId,
+        projectId,
+        ...(spaceId === undefined || spaceId === ''
+          ? {}
+          : { spaceID: spaceId }),
+        ...readProjectApiQuery(snapshot.queryParamMap),
+      };
+    } catch {
+      this.#sourceKey = INVALID_SOURCE_KEY;
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'This address is not a valid project address.',
+      });
+      return;
+    }
+    this.#sourceKey = sourceQualifierKey(routed);
+    // Only the reload caused by this coordinator's own canonicalization
+    // navigation may carry the newest presentation across generations; a user
+    // source or chapter navigation starts from the address it actually named.
+    this.#carryPresentation(generation);
+    if (!isValidProjectRef(routed)) {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'This address is not a valid project address.',
+      });
+      return;
+    }
+    this.#resolved = snapshotProject(routed);
+    this.resolvedProject.set(this.#resolved);
+    if (!WALKTHROUGH_ID_PATTERN.test(rawId)) {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'This address does not name a valid walkthrough.',
+      });
+      return;
+    }
+
+    const pointerRead = this.#store.readActivePointer();
+    this.#mergeWarning(pointerRead.warning);
+    const pointer =
+      pointerRead.status === 'found' ? pointerRead.pointer : undefined;
+    let declaring = snapshotProject(routed);
+    if (
+      pointer !== undefined &&
+      pointer.walkthroughId === rawId &&
+      equalProjectRef(pointer.resolvedProject, routed) &&
+      !equalProjectRef(pointer.declaringProject, routed)
+    ) {
+      declaring = snapshotProject(pointer.declaringProject);
+    }
+    this.declaringProject.set(declaring);
+
+    const source = await this.#reader.read({
+      project: declaring,
+      walkthroughId: rawId,
+      signal: controller.signal,
+    });
+    if (!alive()) return;
+    if (source.kind === 'unavailable') {
+      this.#fail({
+        kind: 'source',
+        reason: source.reason,
+        message: source.message,
+      });
+      return;
+    }
+    declaring = source.declaringProject;
+    this.declaringProject.set(declaring);
+
+    const parsed = parseWalkthroughDeclaration(rawId, source.bytes);
+    if (!alive()) return;
+    if (!parsed.accepted || parsed.definition === undefined) {
+      this.#fail({
+        kind: 'declaration',
+        newerClient: parsed.newerClient,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    const declaration = parsed.definition;
+    this.declaration.set(declaration);
+
+    let chapter: WalkthroughChapter | undefined;
+    if (rawChapter !== '') {
+      chapter = resolveWalkthroughChapter(declaration.chapters, rawChapter);
+      if (chapter === undefined) {
+        this.#fail({
+          kind: 'chapter-not-found',
+          chapterId: rawChapter,
+          message: `This walkthrough has no chapter "${rawChapter}".`,
+        });
+        return;
+      }
+    }
+
+    // Reconcile the newest presentation query for this same admitted source:
+    // a query-only mode navigation during the source wait cannot re-enter this
+    // load, so its retained value wins over the initial route snapshot. A
+    // source/identity/disposal change already fenced this generation above.
+    const rawMode = this.#takePendingPresentation(
+      generation,
+      snapshot.queryParamMap.get('mode'),
+    );
+    let mode: WalkthroughMode = chapter
+      ? this.#modeFor(chapter, rawMode, pointer, rawId, declaring, routed)
+      : EXPLORE;
+    this.mode.set(mode);
+
+    if (chapter !== undefined) {
+      this.chapterId.set(chapter.id);
+      this.chapter.set(chapter);
+      // A former id or an unsupported/invalid explicit mode is replaced before
+      // the access gate and before any readiness read. A query-only
+      // canonicalization may reuse this very component (no new paramMap), so
+      // the admitted load continues here instead of waiting for a reload.
+      const addressedMode =
+        this.#route?.snapshot.queryParamMap.get('mode') ?? rawMode;
+      if (
+        rawChapter !== chapter.id ||
+        (addressedMode !== null && addressedMode !== mode)
+      ) {
+        await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
+        if (!alive()) return;
+        // A presentation the visitor chose while the canonicalization
+        // navigation was in flight is newer than the address it just replaced.
+        mode = this.#adoptPresentation(chapter, mode);
+        const settledMode =
+          this.#route?.snapshot.queryParamMap.get('mode') ?? mode;
+        if (settledMode !== mode) {
+          await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
+          if (!alive()) return;
+          mode = this.#adoptPresentation(chapter, mode);
+        }
+      }
+    }
+
+    const stepIds = declaration.chapters.flatMap((candidate) =>
+      candidate.steps.map((step) => step.id),
+    );
+
+    if (chapter === undefined) {
+      const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
+      if (!alive()) return;
+      if (progress === undefined) return;
+      // A Guided base URL opens the chapter owning the stored eligible cursor,
+      // else the first unfinished chapter; a no-mode (or Explore) index remains
+      // the index. `rawMode` already reconciled any query change during the
+      // source wait.
+      if (rawMode === GUIDED) {
+        const entry = guidedEntryChapter(
+          declaration,
+          progress.progress,
+          pointer !== undefined &&
+            pointer.walkthroughId === rawId &&
+            equalProjectRef(pointer.declaringProject, declaring) &&
+            equalProjectRef(pointer.resolvedProject, routed)
+            ? pointer.chapterId
+            : undefined,
+        );
+        if (entry !== undefined) {
+          await this.#navigateToChapter(routed, rawId, entry.id, GUIDED, true);
+          return;
+        }
+      }
+      this.chapters.set(
+        declaration.chapters.map((candidate) =>
+          chapterRow(candidate, progress.progress),
+        ),
+      );
+      if (
+        pointer !== undefined &&
+        pointer.walkthroughId === rawId &&
+        equalProjectRef(pointer.declaringProject, declaring) &&
+        equalProjectRef(pointer.resolvedProject, routed)
+      ) {
+        const resume = declaration.chapters.find(
+          (candidate) => candidate.id === pointer.chapterId,
+        );
+        if (resume !== undefined) {
+          this.resume.set({
+            chapterId: resume.id,
+            title: resume.title,
+            mode:
+              pointer.mode === GUIDED && !chapterHasMode(resume, GUIDED)
+                ? EXPLORE
+                : pointer.mode,
+          });
+        }
+      }
+      this.#pendingPresentation = undefined;
+      this.phase.set('ready');
+      return;
+    }
+
+    let availability: WalkthroughTrainingCopyAvailability = { kind: 'none' };
+    // The copy owner is consulted only for a signed-in visitor: an anonymous
+    // training-copy chapter is a sign-in gate, not a copy request.
+    if (
+      walkthroughChapterRequirement(chapter) === 'training-copy' &&
+      this.#signedIn
+    ) {
+      availability = await this.#resolveTrainingCopy(
+        declaring,
+        rawId,
+        chapter.id,
+      );
+      if (!alive()) return;
+      this.trainingCopy.set(availability);
+      // The visitor may have chosen the other presentation while the copy
+      // owner was answering; the gate and any copy continuation use the newest.
+      mode = this.#adoptPresentation(chapter, mode);
+    }
+    const decision = evaluateWalkthroughChapterAccess(chapter, {
+      signedIn: this.#signedIn,
+      declaringProject: declaring,
+      resolvedProject: routed,
+      trainingCopy: availability,
+    });
+    if (!alive()) return;
+    this.access.set(decision);
+    switch (decision.kind) {
+      case 'sign-in':
+      case 'training-copy':
+      case 'unknown-requirement': {
+        // The sign-in continuation carries the current eligible step, but a
+        // denied chapter's steps are never rendered or marked.
+        if (decision.kind === 'sign-in') {
+          const progress = this.#openProgress(
+            declaring,
+            rawId,
+            declaration,
+            stepIds,
+          );
+          if (!alive()) return;
+          if (progress === undefined) return;
+          this.cursorStepId.set(
+            chapterCursorStepId(chapter, progress.progress, mode),
+          );
+        }
+        this.#pendingPresentation = undefined;
+        this.phase.set('ready');
+        return;
+      }
+      case 'continue-to-copy': {
+        this.#writePointer(
+          declaring,
+          rawId,
+          chapter.id,
+          mode,
+          decision.resolvedProject,
+        );
+        await this.#navigateToChapter(
+          decision.resolvedProject,
+          rawId,
+          chapter.id,
+          mode,
+          true,
+        );
+        return;
+      }
+      case 'allowed':
+        break;
+    }
+
+    const resolved = decision.resolvedProject;
+    this.#resolved = snapshotProject(resolved);
+    this.resolvedProject.set(this.#resolved);
+
+    const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
+    if (!alive()) return;
+    if (progress === undefined) return;
+
+    // An internal `?step=` continuation from sign-in is admitted only against
+    // this declared chapter and mode, then consumed exactly once. A stale or
+    // hostile step value is stripped without touching progress.
+    const requestedStep = snapshot.queryParamMap.get('step') ?? '';
+    if (requestedStep !== '') {
+      if (
+        chapter.steps.some(
+          (step) =>
+            step.id === requestedStep && step.modes.includes(mode),
+        )
+      ) {
+        progress.moveTo(requestedStep);
+      }
+      this.#consumeStepQuery();
+    }
+
+    // Only now, after access is admitted, may the readiness asset be read.
+    const prerequisite = walkthroughReadiness(chapter);
+    if (prerequisite !== undefined) {
+      const readiness = await this.#readiness.check({
+        resolvedProject: resolved,
+        readiness: prerequisite,
+        signal: controller.signal,
+      });
+      if (!alive()) return;
+      this.readiness.set(readiness);
+      this.readinessNotice.set(
+        walkthroughReadinessNotice(chapter, readiness),
+      );
+      // The newest presentation chosen while readiness was pending owns the
+      // settled cursor and pointer; a stale local mode never overwrites them.
+      mode = this.#adoptPresentation(chapter, mode);
+    }
+
+    this.#writePointer(declaring, rawId, chapter.id, mode, resolved);
+    this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
+    this.#pendingPresentation = undefined;
+    this.phase.set('ready');
+  }
+
+  public setMode(mode: WalkthroughMode): void {
+    const chapter = this.chapter();
+    if (
+      chapter === undefined ||
+      this.access()?.kind !== 'allowed' ||
+      mode === this.mode() ||
+      !chapterHasMode(chapter, mode)
+    ) {
+      return;
+    }
+    this.#switchMode(mode);
+    const route = this.#route;
+    if (!route) return;
+    void this.#router.navigate([], {
+      relativeTo: route,
+      queryParams: { mode },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
+  public openChapter(chapterId: string, mode?: WalkthroughMode): void {
+    const href = this.chapterHref(chapterId, mode);
+    if (href !== '/') void this.#router.navigateByUrl(href);
+  }
+
+  /** The canonical address of one chapter in the project this page is reading. */
+  public chapterHref(
+    chapterId: string,
+    mode: WalkthroughMode = EXPLORE,
+  ): string {
+    const project = this.resolvedProject();
+    const id = this.walkthroughId();
+    if (!project || !id) return '/';
+    return withQuery(
+      projectPageHref(project, ['walkthrough', id, chapterId]),
+      `mode=${mode}`,
+    );
+  }
+
+  public openIndex(): void {
+    const href = this.indexHref();
+    if (href !== '/') void this.#router.navigateByUrl(href);
+  }
+
+  /**
+   * The sign-in continuation is rebuilt from admitted state, never from the
+   * current URL: declaring project + canonical chapter + mode + validated
+   * current step only. Unknown SQL/q/captured/token/referrer query and fragment
+   * content, an editor return URL and a resolved copy identity are all dropped.
+   */
+  public signIn(): void {
+    void this.#router.navigate(['/login'], {
+      queryParams: { returnTo: this.#signInReturnTo() },
+    });
+  }
+
+  #signInReturnTo(): string {
+    const declaring = this.declaringProject();
+    const id = this.walkthroughId();
+    if (!declaring || !id) return '/';
+    const chapter = this.chapter();
+    if (!chapter) return projectPageHref(declaring, ['walkthrough', id]);
+    const mode = this.mode();
+    const href = withQuery(
+      projectPageHref(declaring, ['walkthrough', id, chapter.id]),
+      `mode=${mode}`,
+    );
+    const stepId = this.cursorStepId();
+    return stepId !== '' &&
+      chapter.steps.some(
+        (step) => step.id === stepId && step.modes.includes(mode),
+      )
+      ? withQuery(href, `step=${encodeURIComponent(stepId)}`)
+      : href;
+  }
+
+  public async requestTrainingCopy(): Promise<void> {
+    const chapter = this.chapter();
+    const declaring = this.declaringProject();
+    const id = this.walkthroughId();
+    if (
+      chapter === undefined ||
+      declaring === undefined ||
+      !id ||
+      this.#suspended ||
+      this.#destroyed ||
+      !this.#signedIn ||
+      walkthroughChapterRequirement(chapter) !== 'training-copy' ||
+      this.access()?.kind !== 'training-copy'
+    ) {
+      return;
+    }
+    const generation = this.#generation;
+    this.trainingCopyBusy.set(true);
+    let availability: WalkthroughTrainingCopyAvailability;
+    try {
+      availability = await this.#trainingCopies.requestCopy({
+        declaringProject: declaring,
+        walkthroughId: id,
+        chapterId: chapter.id,
+      });
+    } catch {
+      availability = {
+        kind: 'unavailable',
+        message:
+          'The project copy could not be started, so this chapter was not opened.',
+        ownerDependency: WALKTHROUGH_TRAINING_COPY_OWNER_DEPENDENCY,
+      };
+    }
+    if (generation !== this.#generation) return;
+    this.trainingCopyBusy.set(false);
+    this.trainingCopy.set(availability);
+    if (availability.kind !== 'ready') {
+      this.access.set({
+        kind: 'training-copy',
+        reason: chapter.requiresReason,
+        availability,
+      });
+      return;
+    }
+    // The copy continuation follows the newest admitted presentation, even one
+    // chosen while the owner was starting the copy.
+    const mode = this.#adoptPresentation(chapter, this.mode());
+    this.#pendingPresentation = undefined;
+    const resolved = this.resolvedProject();
+    if (resolved && equalProjectRef(availability.resolvedProject, resolved)) {
+      await this.load();
+      return;
+    }
+    this.#writePointer(
+      declaring,
+      id,
+      chapter.id,
+      mode,
+      availability.resolvedProject,
+    );
+    await this.#navigateToChapter(
+      availability.resolvedProject,
+      id,
+      chapter.id,
+      this.mode(),
+      true,
+    );
+  }
+
+  /** The shell's Exit/dismiss control (C) clears exactly this tab's pointer. */
+  public clearActivePointer(): void {
+    const result = this.#store.clearActivePointer();
+    this.#mergeWarning(result.warning);
+  }
+
+  public destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.#suspended = true;
+    this.#fence();
+    this.#resetSurface();
+    if (this.#ownerEventsBound) {
+      this.#ownerEventsBound = false;
+      try {
+        globalThis.removeEventListener?.(
+          GITHUB_SIGNED_OUT_EVENT,
+          this.#onSignedOut,
+        );
+        globalThis.removeEventListener?.(
+          GITHUB_AUTHORITY_CHANGED_EVENT,
+          this.#onAuthorityChanged,
+        );
+      } catch {
+        // A restricted global cannot hold this page's listener either.
+      }
+    }
+  }
+
+  /**
+   * Consumes the presentation query retained for this load's generation. A
+   * value retained for an older generation (or none) leaves the route snapshot
+   * value authoritative.
+   */
+  #takePendingPresentation(
+    generation: number,
+    fallback: string | null,
+  ): string | null {
+    const pending = this.#pendingPresentation;
+    this.#pendingPresentation = undefined;
+    return pending !== undefined && pending.generation === generation
+      ? pending.raw
+      : fallback;
+  }
+
+  /** Retains the newest presentation observed for the admitted load. */
+  #retainPresentation(raw: string | null): void {
+    this.#pendingPresentation = {
+      generation: this.#generation,
+      sourceKey: this.#sourceKey,
+      walkthroughId: this.walkthroughId(),
+      raw,
+    };
+  }
+
+  /**
+   * Adopts the newest retained presentation for an admitted chapter and mode.
+   * A requested mode the chapter does not support falls back to Explore, the
+   * same rule `applyRouteMode` uses for a settled page.
+   */
+  #adoptPresentation(
+    chapter: WalkthroughChapter,
+    fallback: WalkthroughMode,
+  ): WalkthroughMode {
+    const pending = this.#pendingPresentation;
+    if (pending === undefined || pending.generation !== this.#generation) {
+      return fallback;
+    }
+    const requested = modeOf(pending.raw);
+    const next: WalkthroughMode =
+      requested !== undefined && chapterHasMode(chapter, requested)
+        ? requested
+        : EXPLORE;
+    if (next !== this.mode()) this.mode.set(next);
+    return next;
+  }
+
+  /**
+   * A canonicalization navigation may reload the same source/chapter. Carry the
+   * newest presentation across only that reload, so a user's mode choice made
+   * while the navigation was in flight is not replaced by the address the
+   * coordinator itself was already dispatching. Every other load drops it.
+   */
+  #carryPresentation(generation: number): void {
+    const pending = this.#pendingPresentation;
+    const self = this.#selfNavigation;
+    const matchesSelf =
+      self !== undefined &&
+      self.sourceKey === this.#sourceKey &&
+      self.walkthroughId === this.walkthroughId() &&
+      self.chapterId === this.chapterId();
+    if (!matchesSelf) this.#selfNavigation = undefined;
+    if (
+      pending === undefined ||
+      pending.generation >= generation ||
+      !matchesSelf ||
+      pending.sourceKey !== this.#sourceKey ||
+      pending.walkthroughId !== this.walkthroughId()
+    ) {
+      this.#pendingPresentation = undefined;
+      return;
+    }
+    this.#pendingPresentation = { ...pending, generation };
+  }
+
+  /** Whether an in-flight own navigation is echoing this presentation back. */
+  #isSelfNavigationEcho(raw: string | null): boolean {
+    const self = this.#selfNavigation;
+    return (
+      self !== undefined &&
+      self.sourceKey === this.#sourceKey &&
+      self.walkthroughId === this.walkthroughId() &&
+      modeOf(raw) === self.mode
+    );
+  }
+
+  /** Fences every in-flight answer of the previous context. */
+  #fence(): void {
+    ++this.#generation;
+    this.#controller?.abort();
+    this.#controller = undefined;
+    this.#progress = undefined;
+    this.#pendingPresentation = undefined;
+    this.#selfNavigation = undefined;
+    this.#navigationInFlight = false;
+  }
+
+  /** Clear the old private view before any async answer of the new context. */
+  #invalidateAndReload(): void {
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('loading');
+    void this.load();
+  }
+
+  /**
+   * The GitHub credential authority changed while the app identity did not:
+   * fence and clear now, then reload under the current credential. A hidden
+   * cached page stays fenced and reloads only on entry.
+   */
+  #invalidateCredential(): void {
+    if (this.#destroyed || !this.#installed) return;
+    if (this.#suspended) {
+      this.#fence();
+      return;
+    }
+    this.#invalidateAndReload();
+  }
+
+  /** One-shot internal step continuation: remove it from the address. */
+  #consumeStepQuery(): void {
+    const route = this.#route;
+    if (!route) return;
+    void this.#router.navigate([], {
+      relativeTo: route,
+      queryParams: { step: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
+  #neighbourChapter(offset: number): WalkthroughChapter | undefined {
+    const declaration = this.declaration();
+    const chapter = this.chapter();
+    if (!declaration || !chapter) return undefined;
+    const index = declaration.chapters.findIndex(
+      (candidate) => candidate.id === chapter.id,
+    );
+    return index < 0 ? undefined : declaration.chapters[index + offset];
+  }
+
+  #modeFor(
+    chapter: WalkthroughChapter,
+    raw: string | null,
+    pointer:
+      | {
+          readonly walkthroughId: string;
+          readonly chapterId: string;
+          readonly mode: WalkthroughMode;
+          readonly declaringProject: IProjectRef;
+          readonly resolvedProject: IProjectRef;
+        }
+      | undefined,
+    walkthroughId: string,
+    declaring: IProjectRef,
+    routed: IProjectRef,
+  ): WalkthroughMode {
+    const requested = modeOf(raw);
+    const fromPointer =
+      pointer !== undefined &&
+      pointer.walkthroughId === walkthroughId &&
+      pointer.chapterId === chapter.id &&
+      equalProjectRef(pointer.declaringProject, declaring) &&
+      equalProjectRef(pointer.resolvedProject, routed)
+        ? pointer.mode
+        : undefined;
+    const preferred: WalkthroughMode =
+      requested ?? fromPointer ?? EXPLORE;
+    return preferred === GUIDED && !chapterHasMode(chapter, GUIDED)
+      ? EXPLORE
+      : preferred;
+  }
+
+  #openProgress(
+    declaring: IProjectRef,
+    walkthroughId: string,
+    declaration: WalkthroughDeclaration,
+    stepIds: readonly string[],
+  ): WalkthroughProgressStore | undefined {
+    try {
+      const progress = this.#store.openProgress({
+        declaringProject: declaring,
+        walkthroughId,
+        revision: declaration.revision,
+        // The whole walkthrough's ids: opening one chapter never prunes
+        // another chapter's retained progress.
+        stepIds,
+      });
+      this.#progress = progress;
+      this.#mergeWarning(progress.openResult.warning);
+      return progress;
+    } catch {
+      this.#fail({
+        kind: 'unexpected',
+        message: 'This tab progress could not be opened.',
+      });
+      return undefined;
+    }
+  }
+
+  #refreshSteps(
+    chapter: WalkthroughChapter,
+    progress: WalkthroughProgress,
+    mode: WalkthroughMode,
+    readiness: WalkthroughAssetExistence | undefined,
+  ): void {
+    const blocked = new Set(
+      readiness !== undefined && readiness.kind !== 'exists'
+        ? walkthroughReadinessBlockedStepIds(chapter)
+        : [],
+    );
+    const cursor = chapterCursorStepId(chapter, progress, mode);
+    this.cursorStepId.set(cursor);
+    this.steps.set(
+      chapter.steps.map((step) => ({
+        step,
+        status: stepStatus(step, progress),
+        next: step.id === cursor,
+        blocked: blocked.has(step.id),
+        needsNewer: step.support === 'needs-newer',
+      })),
+    );
+  }
+
+  #switchMode(mode: WalkthroughMode): void {
+    const chapter = this.chapter();
+    const progress = this.#progress;
+    this.mode.set(mode);
+    if (chapter !== undefined && progress !== undefined) {
+      this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
+    }
+    const declaring = this.declaringProject();
+    const resolved = this.resolvedProject();
+    const id = this.walkthroughId();
+    if (declaring && resolved && id && chapter) {
+      this.#writePointer(declaring, id, chapter.id, mode, resolved);
+    }
+  }
+
+  #writePointer(
+    declaring: IProjectRef,
+    walkthroughId: string,
+    chapterId: string,
+    mode: WalkthroughMode,
+    resolvedProject: IProjectRef,
+  ): void {
+    try {
+      const result = this.#store.writeActivePointer({
+        declaringProject: declaring,
+        walkthroughId,
+        chapterId,
+        mode,
+        resolvedProject,
+      });
+      this.#mergeWarning(result.warning);
+      if (!result.applied && result.reason) {
+        this.#mergeWarning(
+          result.reason === 'too-large'
+            ? 'This walkthrough location is too large to remember in this tab.'
+            : WALKTHROUGH_STATE_REJECTED_WARNING,
+        );
+      }
+    } catch {
+      this.#mergeWarning(WALKTHROUGH_STATE_REJECTED_WARNING);
+    }
+  }
+
+  async #resolveTrainingCopy(
+    declaring: IProjectRef,
+    walkthroughId: string,
+    chapterId: string,
+  ): Promise<WalkthroughTrainingCopyAvailability> {
+    try {
+      return await this.#trainingCopies.resolve({
+        declaringProject: declaring,
+        walkthroughId,
+        chapterId,
+      });
+    } catch {
+      return {
+        kind: 'unavailable',
+        message:
+          'The project copy owner could not confirm a ready training copy, so this chapter was not opened.',
+        ownerDependency: WALKTHROUGH_TRAINING_COPY_OWNER_DEPENDENCY,
+      };
+    }
+  }
+
+  async #navigateToChapter(
+    project: IProjectRef,
+    walkthroughId: string,
+    chapterId: string,
+    mode: WalkthroughMode,
+    replaceUrl: boolean,
+  ): Promise<void> {
+    const generation = this.#generation;
+    const href = withQuery(
+      projectPageHref(project, ['walkthrough', walkthroughId, chapterId]),
+      `mode=${mode}`,
+    );
+    if (href === '/') {
+      this.#fail({
+        kind: 'invalid-address',
+        message: 'The walkthrough address cannot be represented for this project.',
+      });
+      return;
+    }
+    let navigated: boolean;
+    this.#selfNavigation = {
+      sourceKey: sourceQualifierKey(project),
+      walkthroughId,
+      chapterId,
+      mode,
+    };
+    this.#navigationInFlight = true;
+    try {
+      navigated = await this.#router.navigateByUrl(href, { replaceUrl });
+    } catch {
+      navigated = false;
+    } finally {
+      this.#navigationInFlight = false;
+    }
+    if (!navigated && generation === this.#generation) {
+      this.#fail({
+        kind: 'unexpected',
+        message: 'The walkthrough address could not be opened.',
+      });
+    }
+  }
+
+  #mergeWarning(warning: string | undefined): void {
+    if (warning !== undefined && this.storageWarning() === undefined) {
+      this.storageWarning.set(warning);
+    }
+  }
+
+  #resetSurface(): void {
+    this.#progress = undefined;
+    this.failure.set(undefined);
+    this.declaration.set(undefined);
+    this.chapter.set(undefined);
+    this.chapters.set([]);
+    this.steps.set([]);
+    this.cursorStepId.set('');
+    this.access.set(undefined);
+    this.readiness.set(undefined);
+    this.readinessNotice.set(undefined);
+    this.trainingCopy.set(undefined);
+    this.trainingCopyBusy.set(false);
+    this.storageWarning.set(undefined);
+    this.resume.set(undefined);
+    this.declaringProject.set(undefined);
+    this.resolvedProject.set(undefined);
+    this.mode.set(EXPLORE);
+  }
+
+  #fail(failure: WalkthroughPageFailure): void {
+    this.#pendingPresentation = undefined;
+    this.failure.set(failure);
+    this.phase.set('error');
+    this.chapters.set([]);
+    this.steps.set([]);
+    this.access.set(undefined);
+    this.readiness.set(undefined);
+    this.readinessNotice.set(undefined);
+  }
+}

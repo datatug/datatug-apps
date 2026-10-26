@@ -218,6 +218,8 @@ describe('the routes as registered', () => {
       'card',
       'cards',
       'boards',
+      'walkthrough/:walkthroughId',
+      'walkthrough/:walkthroughId/:chapterId',
       'sessions',
       'work/new',
       'work/:workItemId',

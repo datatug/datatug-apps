@@ -1,5 +1,6 @@
 import { SOURCE_ADAPTER_PROVIDERS } from './source-adapter-providers';
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
+import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { inject, NgModule } from '@angular/core';
 import { Router, RouterModule, Routes } from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
@@ -231,6 +232,13 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'card' &&
             /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
           (segments.length === 8 &&
+            segments[6].path === 'walkthrough' &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path)) ||
+          (segments.length === 9 &&
+            segments[6].path === 'walkthrough' &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path) &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[8].path)) ||
+          (segments.length === 8 &&
             segments[6].path === 'meanings' &&
             ['new-entity', 'entity', 'new-field', 'field'].includes(
               segments[7].path,
@@ -404,6 +412,9 @@ export const datatugRoutes: Routes = [
             (m) => m.BoardsPageComponent,
           ),
       },
+      // The ordinary /1 walkthrough keeps the same explicit unavailable state
+      // for a Space-owned project as the project route table does.
+      ...walkthroughRoutes,
       {
         path: 'sessions',
         providers: [SessionWorkspaceService],
