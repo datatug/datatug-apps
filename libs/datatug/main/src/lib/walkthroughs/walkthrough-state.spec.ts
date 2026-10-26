@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   BOUNDED_TAB_MEMORY_WARNING,
   WalkthroughActivityChannel,
+  type RecordSelectedActivity,
   type TabStoragePort,
 } from '@datatug/product-profiles/tab-runtime';
 import type { IProjectRef } from '../core/project-context';
@@ -169,7 +170,7 @@ describe('WalkthroughStateStore progress', () => {
       status: 'fresh',
       discardedCaptures: 0,
       discardedStepIds: [],
-      persisted: true,
+      persisted: false,
     });
     expect(opened.progress).toMatchObject({
       cursor: 'a',
@@ -811,5 +812,460 @@ describe('WalkthroughStateStore restart', () => {
       status: 'found',
       pointer: { walkthroughId: 'other-tour' },
     });
+  });
+});
+
+describe('WalkthroughStateStore stale handle revocation', () => {
+  const otherProject: IProjectRef = {
+    storeId: 'github',
+    projectId: 'other-project',
+    projectApi: 'cloud',
+    branch: 'main',
+  };
+
+  const otherCapture = scalar('saved', {
+    kind: 'string',
+    value: 'old',
+  });
+
+  it('refuses every mutation from every pre-restart handle', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const writer = open(state);
+    expect(writer.complete('a')).toMatchObject({ applied: true });
+    expect(writer.setCapture(otherCapture)).toMatchObject({ applied: true });
+    // Opened after the writes, so both are fully current before the reset.
+    const current = open(state);
+    const alsoCurrent = open(state);
+
+    const reset = state.restart({
+      declaringProject: declaring,
+      walkthroughId: 'tour',
+    });
+    expect(reset).toMatchObject({ progressRemoved: true, persisted: true });
+
+    for (const handle of [writer, current, alsoCurrent]) {
+      for (const attempt of [
+        handle.complete('b'),
+        handle.skip('c'),
+        handle.moveTo('b'),
+        handle.setCapture(otherCapture),
+        handle.setCapture(scalar('fresh', { kind: 'null' })),
+        handle.removeCapture('saved'),
+        handle.markEventEmitted('chapter:find'),
+        handle.restart(),
+      ]) {
+        expect(attempt).toMatchObject({
+          applied: false,
+          persisted: false,
+          reason: 'stale',
+        });
+      }
+      // A refused write never rewrites the handle's own snapshot either.
+      expect(handle.progress).toMatchObject({
+        completed: ['a'],
+        cursor: 'a',
+        captures: [otherCapture],
+      });
+    }
+
+    const fresh = open(state);
+    expect(fresh.openResult).toMatchObject({ status: 'fresh', persisted: false });
+    expect(fresh.progress).toMatchObject({
+      completed: [],
+      skipped: [],
+      captures: [],
+      cursor: 'a',
+    });
+    expect(fresh.complete('a')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    expect(open(state).progress.completed).toEqual(['a']);
+  });
+
+  it('refuses stale writes after a restart whose durable removal was denied', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const writer = open(state);
+    writer.complete('a');
+    const current = open(state);
+    storage.denyRemove = true;
+
+    const reset = state.restart({
+      declaringProject: declaring,
+      walkthroughId: 'tour',
+    });
+    expect(reset).toMatchObject({
+      progressRemoved: true,
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(writer.complete('b')).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+    expect(current.setCapture(otherCapture)).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+    const fresh = open(state);
+    expect(fresh.openResult.status).toBe('fresh');
+    expect(fresh.progress.completed).toEqual([]);
+    expect(fresh.complete('b')).toMatchObject({ applied: true });
+  });
+
+  it('revokes pre-migration handles so an older revision cannot roll back', () => {
+    const state = store();
+    const older = open(state, REVISION_A);
+    older.complete('a');
+    older.skip('b');
+    older.setCapture(otherCapture);
+    const migrated = open(state, REVISION_B, ['a', 'c']);
+    expect(migrated.openResult).toMatchObject({
+      status: 'migrated',
+      discardedCaptures: 1,
+      discardedStepIds: ['b'],
+    });
+
+    expect(older.complete('c')).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+    expect(older.setCapture(otherCapture)).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+    expect(older.restart()).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+
+    const reopened = open(state, REVISION_B, ['a', 'c']);
+    expect(reopened.openResult.status).toBe('restored');
+    expect(reopened.progress).toMatchObject({
+      revision: REVISION_B,
+      completed: ['a'],
+      captures: [],
+      cursor: 'c',
+    });
+    expect(reopened.complete('c')).toMatchObject({ applied: true });
+  });
+
+  it('does not let a sibling handle restore a capture another handle removed', () => {
+    const state = store();
+    const first = open(state);
+    first.setCapture(otherCapture);
+    const second = open(state);
+    expect(second.removeCapture('saved')).toMatchObject({ applied: true });
+    expect(first.setCapture(otherCapture)).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+    expect(open(state).progress.captures).toEqual([]);
+  });
+
+  it('does not let an older fresh handle overwrite a newer replacement', () => {
+    const state = store();
+    const stale = open(state);
+    const winner = open(state);
+    expect(winner.complete('a')).toMatchObject({ applied: true });
+    expect(stale.complete('b')).toMatchObject({
+      applied: false,
+      reason: 'stale',
+    });
+    expect(open(state).progress.completed).toEqual(['a']);
+  });
+
+  it('uses logical generations rather than the wall clock for back-to-back writes', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      const state = store();
+      const first = open(state);
+      const second = open(state);
+      expect(first.complete('a')).toMatchObject({ applied: true });
+      expect(second.complete('b')).toMatchObject({
+        applied: false,
+        reason: 'stale',
+      });
+      const third = open(state);
+      expect(third.moveTo('c')).toMatchObject({ applied: true });
+      expect(first.moveTo('b')).toMatchObject({
+        applied: false,
+        reason: 'stale',
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('preserves another project and walkthrough through suppression exhaustion', () => {
+    const storage = new MemoryStorage();
+    const otherKey = walkthroughProgressKey(otherProject, 'other-tour');
+    storage.values.set(
+      otherKey,
+      JSON.stringify({
+        namespace: 'datatug-walkthrough/1',
+        version: 1,
+        declaringProject: otherProject,
+        walkthroughId: 'other-tour',
+        revision: REVISION_A,
+        cursor: 'a',
+        completed: ['a'],
+        skipped: [],
+        captures: [],
+        emittedEventKeys: [],
+      }),
+    );
+    storage.denyRemove = true;
+    const state = store(storage);
+
+    // Exhaust the default tombstone budget through denied restarts of other
+    // walkthroughs in the same namespace.
+    for (let index = 0; index < 256; index += 1) {
+      const result = state.restart({
+        declaringProject: declaring,
+        walkthroughId: `tour-${String(index)}`,
+      });
+      expect(result.progressRemoved).toBe(true);
+    }
+    const refused = state.restart({
+      declaringProject: declaring,
+      walkthroughId: 'tour-over-budget',
+    });
+    expect(refused).toMatchObject({ progressRemoved: false, persisted: false });
+
+    // The other project's record was durable but never cached; it must still
+    // be restored and remain writable.
+    const other = state.openProgress({
+      declaringProject: otherProject,
+      walkthroughId: 'other-tour',
+      revision: REVISION_A,
+      stepIds: ['a', 'b', 'c'],
+    });
+    expect(other.openResult).toMatchObject({
+      status: 'restored',
+      persisted: true,
+    });
+    expect(other.progress.completed).toEqual(['a']);
+    expect(other.complete('b')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    expect(
+      state.openProgress({
+        declaringProject: otherProject,
+        walkthroughId: 'other-tour',
+        revision: REVISION_A,
+        stepIds: ['a', 'b', 'c'],
+      }).progress.completed,
+    ).toEqual(['a', 'b']);
+
+    // Two walkthroughs on the same project remain independent as well.
+    const sibling = state.openProgress({
+      declaringProject: declaring,
+      walkthroughId: 'sibling-tour',
+      revision: REVISION_A,
+      stepIds: ['a', 'b', 'c'],
+    });
+    expect(sibling.openResult.status).toBe('fresh');
+    expect(sibling.complete('c')).toMatchObject({ applied: true });
+    expect(other.progress.completed).toEqual(['a', 'b']);
+  });
+});
+
+describe('WalkthroughStateStore durability reporting', () => {
+  it('propagates the non-persistence warning on a successful pointer read', () => {
+    const memory = new WalkthroughStateStore(undefined);
+    expect(memory.writeActivePointer(pointer)).toMatchObject({
+      applied: true,
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(memory.readActivePointer()).toMatchObject({
+      status: 'found',
+      pointer,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+  });
+
+  it('reports actual durability for fresh, restored and no-change results', () => {
+    const memory = new WalkthroughStateStore(undefined);
+    const fresh = open(memory);
+    expect(fresh.openResult).toMatchObject({
+      status: 'fresh',
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(fresh.complete('a')).toMatchObject({
+      applied: true,
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(fresh.complete('a')).toMatchObject({
+      applied: false,
+      persisted: false,
+      reason: 'no-change',
+    });
+
+    const reopened = open(memory);
+    expect(reopened.openResult).toMatchObject({
+      status: 'restored',
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(reopened.moveTo('a')).toMatchObject({
+      applied: false,
+      persisted: false,
+      reason: 'no-change',
+    });
+  });
+
+  it('reports durable no-change results and recovers durability after a fallback', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const opened = open(state);
+    expect(opened.complete('a')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    expect(opened.complete('a')).toMatchObject({
+      applied: false,
+      persisted: true,
+      reason: 'no-change',
+    });
+
+    storage.denyRead = true;
+    const fallback = open(state);
+    expect(fallback.openResult).toMatchObject({
+      status: 'restored',
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(fallback.openResult.warning).toBe(BOUNDED_TAB_MEMORY_WARNING);
+    expect(fallback.complete('b')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+
+    storage.denyRead = false;
+    const recovered = open(state);
+    expect(recovered.openResult).toMatchObject({
+      status: 'restored',
+      persisted: true,
+    });
+    expect(recovered.openResult.warning).toBeUndefined();
+    expect(recovered.complete('c')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+  });
+});
+
+describe('WalkthroughStateStore arbitrary record columns', () => {
+  it('round-trips own __proto__, constructor, prototype and Unicode columns through channel and capture', () => {
+    const row = JSON.parse(
+      '{"__proto__":{"kind":"string","value":"row-proto"},' +
+        '"constructor":{"kind":"string","value":"row-constructor"},' +
+        '"prototype":{"kind":"string","value":"row-prototype"},' +
+        '"naïve 東京":{"kind":"string","value":"München 🙂"}}',
+    ) as Record<string, WalkthroughScalar>;
+    const key = JSON.parse(
+      '{"__proto__":{"kind":"string","value":"key-proto"}}',
+    ) as Record<string, WalkthroughScalar>;
+
+    const channel = new WalkthroughActivityChannel();
+    let observed: RecordSelectedActivity | undefined;
+    channel.subscribe((activity) => {
+      if (activity.signal === 'record.selected')
+        observed = activity as RecordSelectedActivity;
+    });
+    channel.publish({
+      signal: 'record.selected',
+      project: declaring,
+      asset: { kind: 'table', source: 'demodb', table: 'orders' },
+      key,
+      row,
+    });
+    if (!observed) throw new Error('record activity missing');
+
+    const state = store();
+    const opened = open(state);
+    expect(
+      opened.setCapture({
+        kind: 'record',
+        name: 'record',
+        value: {
+          identity: { kind: 'table', source: 'demodb', table: 'orders' },
+          key: observed.key,
+          row: observed.row,
+        },
+      }),
+    ).toMatchObject({ applied: true, persisted: true });
+
+    const restored = open(state);
+    const capture = restored.progress.captures[0];
+    if (capture?.kind !== 'record') throw new Error('record capture missing');
+    expect(Object.getPrototypeOf(capture.value.row)).toBe(Object.prototype);
+    expect(Object.hasOwn(capture.value.row, '__proto__')).toBe(true);
+    expect(capture.value.row['__proto__']).toEqual({
+      kind: 'string',
+      value: 'row-proto',
+    });
+    expect(capture.value.row['constructor']).toEqual({
+      kind: 'string',
+      value: 'row-constructor',
+    });
+    expect(capture.value.row['prototype']).toEqual({
+      kind: 'string',
+      value: 'row-prototype',
+    });
+    expect(capture.value.row['naïve 東京']).toEqual({
+      kind: 'string',
+      value: 'München 🙂',
+    });
+    expect(capture.value.key['__proto__']).toEqual({
+      kind: 'string',
+      value: 'key-proto',
+    });
+
+    // Mutating a defensive nested copy cannot change the retained record.
+    const view = restored.progress;
+    const viewCapture = view.captures[0];
+    if (viewCapture?.kind !== 'record') throw new Error('record missing');
+    Object.defineProperty(viewCapture.value.row, '__proto__', {
+      value: { kind: 'string', value: 'mutated' },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    expect(restored.progress.captures[0]).toMatchObject({
+      value: {
+        row: JSON.parse('{"__proto__":{"kind":"string","value":"row-proto"}}'),
+      },
+    });
+    expect(open(state).progress.captures[0]).toMatchObject({
+      value: {
+        row: JSON.parse('{"__proto__":{"kind":"string","value":"row-proto"}}'),
+      },
+    });
+  });
+
+  it('still rejects invalid scalars under arbitrary keys instead of coercing them', () => {
+    const opened = open(store());
+    expect(
+      opened.setCapture({
+        kind: 'record',
+        name: 'record',
+        value: {
+          identity: { kind: 'table', source: 'demodb', table: 'orders' },
+          key: {},
+          row: JSON.parse(
+            '{"__proto__":{"kind":"float","value":1.5},"constructor":{"kind":"number","lexeme":"01"}}',
+          ) as Record<string, WalkthroughScalar>,
+        },
+      }),
+    ).toMatchObject({ applied: false, persisted: false, reason: 'invalid' });
+    expect(opened.progress.captures).toEqual([]);
   });
 });

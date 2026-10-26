@@ -20,6 +20,7 @@ import {
   BOUNDED_TAB_MEMORY_WARNING,
   BoundedTabStore,
   utf8ByteLength,
+  type BoundedTabRemoveReason,
   type BoundedTabWriteReason,
   type TabStoragePort,
 } from '@datatug/product-profiles/tab-runtime';
@@ -97,7 +98,6 @@ const PROGRESS_FIELDS = new Set([
   'emittedEventKeys',
 ]);
 const SCALAR_KINDS = new Set(['null', 'boolean', 'number', 'string']);
-const DANGEROUS_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export type WalkthroughMode = 'guided' | 'explore';
 
@@ -186,7 +186,12 @@ export interface WalkthroughStateWriteResult {
 }
 
 export type WalkthroughPointerRead =
-  | { readonly status: 'found'; readonly pointer: WalkthroughActivePointer }
+  | {
+      readonly status: 'found';
+      readonly pointer: WalkthroughActivePointer;
+      /** Present when the pointer exists only in this tab realm's memory. */
+      readonly warning?: string;
+    }
   | { readonly status: 'missing'; readonly warning?: string }
   | {
       readonly status: 'rejected';
@@ -237,6 +242,7 @@ export interface WalkthroughRestartResult {
   readonly boardIds: readonly string[];
   readonly failedBoardIds: readonly string[];
   readonly persisted: boolean;
+  readonly progressReason?: BoundedTabRemoveReason;
   readonly warning?: string;
 }
 
@@ -412,17 +418,31 @@ function parseScalarMap(
   if (keys.length > WALKTHROUGH_STATE_MAX_MAP_CELLS) return undefined;
   const cells: Record<string, WalkthroughScalar> = {};
   for (const key of keys) {
-    if (
-      key.length === 0 ||
-      key.length > WALKTHROUGH_STATE_MAX_FIELD_CHARS ||
-      DANGEROUS_MAP_KEYS.has(key)
-    )
+    if (key.length === 0 || key.length > WALKTHROUGH_STATE_MAX_FIELD_CHARS)
       return undefined;
     const scalar = parseScalar(value[key]);
     if (scalar === undefined) return undefined;
-    cells[key] = scalar;
+    defineMapCell(cells, key, scalar);
   }
   return cells;
+}
+
+/**
+ * Own data properties only. Using `defineProperty` keeps a legitimate
+ * `__proto__`, `constructor` or `prototype` column as data instead of changing
+ * the map's prototype; inherited input is never widened into row data.
+ */
+function defineMapCell(
+  target: Record<string, WalkthroughScalar>,
+  key: string,
+  scalar: WalkthroughScalar,
+): void {
+  Object.defineProperty(target, key, {
+    value: scalar,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
 }
 
 function cloneScalarMap(
@@ -430,7 +450,7 @@ function cloneScalarMap(
 ): Record<string, WalkthroughScalar> {
   const copy: Record<string, WalkthroughScalar> = {};
   for (const [key, scalar] of Object.entries(map)) {
-    copy[key] = cloneScalar(scalar);
+    defineMapCell(copy, key, cloneScalar(scalar));
   }
   return copy;
 }
@@ -818,6 +838,7 @@ export class WalkthroughStateStore {
     return {
       status: 'found',
       pointer: clonePointer(pointer),
+      ...(read.warning === undefined ? {} : { warning: read.warning }),
     };
   }
 
@@ -863,10 +884,12 @@ export class WalkthroughStateStore {
     const stepSet = new Set(stepIds);
     if (read.oversized) {
       this.#storage.remove(key);
+      this.#storage.invalidateGeneration(key);
       return WalkthroughProgressStore.fromFresh(
         this.#storage,
         key,
         input,
+        this.#storage.acquireGeneration(key),
         {
           status: 'rejected',
           discardedCaptures: 0,
@@ -881,11 +904,14 @@ export class WalkthroughStateStore {
         this.#storage,
         key,
         input,
+        this.#storage.acquireGeneration(key),
         {
           status: 'fresh',
           discardedCaptures: 0,
           discardedStepIds: [],
-          persisted: true,
+          // A fresh record has not been written anywhere yet; claiming
+          // durability would be a lie in both the durable and fallback case.
+          persisted: false,
           ...(read.warning === undefined ? {} : { warning: read.warning }),
         },
       );
@@ -900,10 +926,12 @@ export class WalkthroughStateStore {
         (parsed.cursor !== null && !stepSet.has(parsed.cursor)));
     if (!parsed || invalidForSameRevision) {
       this.#storage.remove(key);
+      this.#storage.invalidateGeneration(key);
       return WalkthroughProgressStore.fromFresh(
         this.#storage,
         key,
         input,
+        this.#storage.acquireGeneration(key),
         {
           status: 'rejected',
           discardedCaptures: 0,
@@ -951,17 +979,23 @@ export class WalkthroughStateStore {
       emittedEventKeys: parsed.emittedEventKeys,
     };
     const rawNext = JSON.stringify(next);
-    let persisted = true;
+    let persisted = read.warning === undefined;
     let warning = read.warning;
     if (revisionChanged || JSON.stringify(parsed) !== rawNext) {
       const write = this.#storage.write(key, rawNext);
       persisted = write.persisted;
       warning = write.warning ?? warning;
     }
+    if (revisionChanged) {
+      // Even a refused migration write must not leave an older declaration
+      // revision writable through a handle opened before the change.
+      this.#storage.invalidateGeneration(key);
+    }
     return WalkthroughProgressStore.fromOpen(
       this.#storage,
       key,
       input,
+      this.#storage.acquireGeneration(key),
       next,
       {
         status: revisionChanged ? 'migrated' : 'restored',
@@ -984,9 +1018,14 @@ export class WalkthroughStateStore {
       throw new Error('Invalid walkthrough restart identity.');
     if (!ID_PATTERN.test(input.walkthroughId))
       throw new Error('Invalid walkthrough restart identity.');
-    const progress = this.#storage.remove(
-      walkthroughProgressKey(input.declaringProject, input.walkthroughId),
+    const progressKey = walkthroughProgressKey(
+      input.declaringProject,
+      input.walkthroughId,
     );
+    const progress = this.#storage.remove(progressKey);
+    // The owner reset is authoritative for every live handle even when the
+    // durable removal itself was denied or refused.
+    this.#storage.invalidateGeneration(progressKey);
     let pointerRemoved = false;
     let pointerPersisted = true;
     let warning =
@@ -1028,6 +1067,9 @@ export class WalkthroughStateStore {
       boardIds,
       failedBoardIds,
       persisted: progress.persisted && pointerPersisted,
+      ...(progress.reason === undefined
+        ? {}
+        : { progressReason: progress.reason }),
       ...(warning === undefined ? {} : { warning }),
     };
   }
@@ -1043,6 +1085,8 @@ export class WalkthroughProgressStore {
   readonly #input: WalkthroughProgressOpenInput;
   readonly #stepIds: readonly string[];
   #progress: WalkthroughProgress;
+  #generation: number;
+  #durable: boolean;
   readonly #openStatus: WalkthroughProgressOpenStatus;
   readonly #openDiscardedCaptures: number;
   readonly #openDiscardedStepIds: readonly string[];
@@ -1053,6 +1097,7 @@ export class WalkthroughProgressStore {
     store: BoundedTabStore,
     key: string,
     input: WalkthroughProgressOpenInput,
+    generation: number,
     progress: WalkthroughProgress,
     open: {
       readonly status: WalkthroughProgressOpenStatus;
@@ -1071,6 +1116,8 @@ export class WalkthroughProgressStore {
       stepIds: [...input.stepIds],
     };
     this.#stepIds = [...input.stepIds];
+    this.#generation = generation;
+    this.#durable = open.persisted;
     this.#progress = cloneProgress(progress);
     this.#openStatus = open.status;
     this.#openDiscardedCaptures = open.discardedCaptures;
@@ -1083,6 +1130,7 @@ export class WalkthroughProgressStore {
     store: BoundedTabStore,
     key: string,
     input: WalkthroughProgressOpenInput,
+    generation: number,
     open: {
       readonly status: WalkthroughProgressOpenStatus;
       readonly discardedCaptures: number;
@@ -1095,6 +1143,7 @@ export class WalkthroughProgressStore {
       store,
       key,
       input,
+      generation,
       freshProgress(input),
       open,
     );
@@ -1104,6 +1153,7 @@ export class WalkthroughProgressStore {
     store: BoundedTabStore,
     key: string,
     input: WalkthroughProgressOpenInput,
+    generation: number,
     progress: WalkthroughProgress,
     open: {
       readonly status: WalkthroughProgressOpenStatus;
@@ -1113,7 +1163,14 @@ export class WalkthroughProgressStore {
       readonly warning?: string;
     },
   ): WalkthroughProgressStore {
-    return new WalkthroughProgressStore(store, key, input, progress, open);
+    return new WalkthroughProgressStore(
+      store,
+      key,
+      input,
+      generation,
+      progress,
+      open,
+    );
   }
 
   /** Defensive nested copy of the loaded state. */
@@ -1141,7 +1198,7 @@ export class WalkthroughProgressStore {
   complete(stepId: string): WalkthroughStateWriteResult {
     if (!this.#hasStep(stepId))
       return { applied: false, persisted: false, reason: 'unknown-step' };
-    if (this.#progress.completed.includes(stepId)) return noChange();
+    if (this.#progress.completed.includes(stepId)) return this.#noChange();
     const completed = orderedByDeclaration(
       [...this.#progress.completed, stepId],
       this.#stepIds,
@@ -1156,7 +1213,7 @@ export class WalkthroughProgressStore {
   skip(stepId: string): WalkthroughStateWriteResult {
     if (!this.#hasStep(stepId))
       return { applied: false, persisted: false, reason: 'unknown-step' };
-    if (this.#progress.skipped.includes(stepId)) return noChange();
+    if (this.#progress.skipped.includes(stepId)) return this.#noChange();
     const skipped = orderedByDeclaration(
       [...this.#progress.skipped, stepId],
       this.#stepIds,
@@ -1171,7 +1228,7 @@ export class WalkthroughProgressStore {
   moveTo(stepId: string): WalkthroughStateWriteResult {
     if (!this.#hasStep(stepId))
       return { applied: false, persisted: false, reason: 'unknown-step' };
-    if (this.#progress.cursor === stepId) return noChange();
+    if (this.#progress.cursor === stepId) return this.#noChange();
     return this.#commit({ ...this.#progress, cursor: stepId });
   }
 
@@ -1201,7 +1258,7 @@ export class WalkthroughProgressStore {
     if (!captureName(name))
       return { applied: false, persisted: false, reason: 'invalid' };
     if (!this.#progress.captures.some((capture) => capture.name === name))
-      return noChange();
+      return this.#noChange();
     return this.#commit({
       ...this.#progress,
       captures: this.#progress.captures.filter(
@@ -1217,7 +1274,7 @@ export class WalkthroughProgressStore {
       key.length > 256
     )
       return { applied: false, persisted: false, reason: 'invalid' };
-    if (this.#progress.emittedEventKeys.includes(key)) return noChange();
+    if (this.#progress.emittedEventKeys.includes(key)) return this.#noChange();
     if (this.#progress.emittedEventKeys.length >= WALKTHROUGH_STATE_MAX_EVENT_KEYS)
       return { applied: false, persisted: false, reason: 'bound' };
     return this.#commit({
@@ -1239,8 +1296,16 @@ export class WalkthroughProgressStore {
     const raw = JSON.stringify(next);
     if (utf8ByteLength(raw) > WALKTHROUGH_STATE_MAX_PROGRESS_BYTES)
       return { applied: false, persisted: false, reason: 'too-large' };
-    const write = this.#store.write(this.#key, raw);
-    if (write.applied) this.#progress = cloneProgress(next);
+    const write = this.#store.writeIfGeneration(
+      this.#key,
+      raw,
+      this.#generation,
+    );
+    if (write.applied) {
+      this.#progress = cloneProgress(next);
+      this.#generation = write.generation ?? this.#generation;
+      this.#durable = write.persisted;
+    }
     return {
       applied: write.applied,
       persisted: write.persisted,
@@ -1248,8 +1313,8 @@ export class WalkthroughProgressStore {
       ...(write.warning === undefined ? {} : { warning: write.warning }),
     };
   }
-}
 
-function noChange(): WalkthroughStateWriteResult {
-  return { applied: false, persisted: true, reason: 'no-change' };
+  #noChange(): WalkthroughStateWriteResult {
+    return { applied: false, persisted: this.#durable, reason: 'no-change' };
+  }
 }

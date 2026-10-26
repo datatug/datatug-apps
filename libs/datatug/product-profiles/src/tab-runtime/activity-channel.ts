@@ -209,9 +209,16 @@ function cloneSnapshot<T>(value: T): T {
   }
   if (value && typeof value === 'object') {
     const source = value as Record<string, unknown>;
+    // `Object.defineProperty` (not assignment) so a legitimate own `__proto__`
+    // row column stays data instead of replacing the copy's prototype.
     const copy: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {
-      copy[key] = cloneSnapshot(source[key]);
+      Object.defineProperty(copy, key, {
+        value: cloneSnapshot(source[key]),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return copy as T;
   }

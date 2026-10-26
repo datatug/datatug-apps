@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BOUNDED_TAB_MEMORY_WARNING,
+  BOUNDED_TAB_METADATA_WARNING,
+  BOUNDED_TAB_SUPPRESSION_WARNING,
   BoundedTabStore,
   utf8ByteLength,
   type BoundedTabLimits,
@@ -8,24 +10,39 @@ import {
 } from './bounded-tab-storage';
 
 const NAMESPACE = 'datatug-test/1';
+const INDEX_KEY = `${NAMESPACE}\u0000index`;
 
 class MemoryStorage implements TabStoragePort {
   readonly values = new Map<string, string>();
   denyRead = false;
   denyWrite = false;
   denyRemove = false;
+  readonly denyReadKeys = new Set<string>();
+  readonly denyWriteKeys = new Set<string>();
 
   getItem(key: string): string | null {
-    if (this.denyRead) throw new Error('read denied');
+    if (this.denyRead || this.denyReadKeys.has(key))
+      throw new Error('read denied');
     return this.values.get(key) ?? null;
   }
   setItem(key: string, value: string): void {
-    if (this.denyWrite) throw new Error('write denied');
+    if (this.denyWrite || this.denyWriteKeys.has(key))
+      throw new Error('write denied');
     this.values.set(key, value);
   }
   removeItem(key: string): void {
     if (this.denyRemove) throw new Error('remove denied');
     this.values.delete(key);
+  }
+}
+
+/** A storage double that exposes the browser's bounded `length`/`key` enumeration. */
+class EnumerableMemoryStorage extends MemoryStorage {
+  get length(): number {
+    return this.values.size;
+  }
+  key(index: number): string | null {
+    return [...this.values.keys()][index] ?? null;
   }
 }
 
@@ -134,10 +151,12 @@ describe('BoundedTabStore', () => {
       found: false,
       warning: BOUNDED_TAB_MEMORY_WARNING,
     });
+    // The metadata could not be read either, so durable admission stops while
+    // the newer value remains available in memory.
     expect(bounded.write('key', 'memory')).toMatchObject({
       applied: true,
       persisted: false,
-      warning: BOUNDED_TAB_MEMORY_WARNING,
+      warning: BOUNDED_TAB_METADATA_WARNING,
     });
     expect(bounded.read('key')).toEqual({
       found: true,
@@ -170,7 +189,7 @@ describe('BoundedTabStore', () => {
     });
   });
 
-  it('turns a namespace memory-only when denied-removal tombstones would exceed the bound', () => {
+  it('refuses a denied removal at the tombstone bound without touching unrelated records', () => {
     const storage = new MemoryStorage();
     storage.denyRemove = true;
     const bounded = store(storage, { maxTombstones: 1 });
@@ -178,29 +197,30 @@ describe('BoundedTabStore', () => {
     bounded.write('second', 'two');
     bounded.write('keep', 'safe');
     bounded.remove('first');
-    expect(bounded.memoryOnly).toBe(false);
-    bounded.remove('second');
-    expect(bounded.memoryOnly).toBe(true);
+    expect(bounded.metadataTrusted).toBe(true);
+    expect(bounded.remove('second')).toMatchObject({
+      removed: false,
+      persisted: false,
+      reason: 'suppression-budget',
+      warning: BOUNDED_TAB_SUPPRESSION_WARNING,
+    });
     expect(storage.values.get('first')).toBe('one');
     expect(storage.values.get('second')).toBe('two');
+    expect(bounded.read('second')).toEqual({ found: true, value: 'two' });
     // Another record's already-loaded value is retained, not cleared by the
-    // namespace's memory-only mode.
+    // refused removal.
     expect(bounded.read('keep')).toMatchObject({
       found: true,
       value: 'safe',
-      warning: BOUNDED_TAB_MEMORY_WARNING,
     });
-    expect(bounded.read('first')).toEqual({
-      found: false,
-      warning: BOUNDED_TAB_MEMORY_WARNING,
-    });
+    // The first removal is still suppressed by its tombstone.
+    expect(bounded.read('first')).toEqual({ found: false });
     bounded.write('third', 'three');
     expect(bounded.read('third')).toMatchObject({
       found: true,
       value: 'three',
-      warning: BOUNDED_TAB_MEMORY_WARNING,
     });
-    expect(storage.values.has('third')).toBe(false);
+    expect(storage.values.get('third')).toBe('three');
     // The unrelated namespace still trusts its durable value.
     expect(store(storage, {}, 'datatug-other/1').read('first')).toEqual({
       found: true,
@@ -265,7 +285,7 @@ describe('BoundedTabStore', () => {
     expect(storage.values.has('a-very-long-key')).toBe(false);
   });
 
-  it('turns memory-only when the durable index is unreadable instead of trusting stale state', () => {
+  it('stops durable admission when the durable index is unreadable but keeps values readable', () => {
     const firstStorage = new MemoryStorage();
     expect(store(firstStorage).write('key', 'old')).toMatchObject({
       persisted: true,
@@ -281,10 +301,11 @@ describe('BoundedTabStore', () => {
     expect(bounded.write('key', 'new')).toEqual({
       applied: true,
       persisted: false,
+      reason: 'metadata-untrusted',
       evicted: [],
-      warning: BOUNDED_TAB_MEMORY_WARNING,
+      warning: BOUNDED_TAB_METADATA_WARNING,
     });
-    expect(bounded.memoryOnly).toBe(true);
+    expect(bounded.metadataTrusted).toBe(false);
     expect(bounded.read('key')).toEqual({
       found: true,
       value: 'new',
@@ -315,7 +336,7 @@ describe('BoundedTabStore', () => {
 
   it('works in memory when no port is available', () => {
     const bounded = store(undefined);
-    expect(bounded.memoryOnly).toBe(false);
+    expect(bounded.metadataTrusted).toBe(true);
     expect(bounded.write('key', 'value')).toMatchObject({
       applied: true,
       persisted: false,
@@ -348,6 +369,415 @@ describe('BoundedTabStore', () => {
       reason: 'invalid-key',
     });
     expect(bounded.read('12345')).toEqual({ found: false });
-    expect(bounded.remove('12345')).toEqual({ removed: false, persisted: false });
+    expect(bounded.remove('12345')).toMatchObject({
+      removed: false,
+      persisted: false,
+    });
+  });
+});
+
+describe('BoundedTabStore failure domains', () => {
+  it('preserves an unrelated durable record through denied removal and suppression exhaustion', () => {
+    const storage = new MemoryStorage();
+    storage.values.set('project-b', 'saved-b');
+    storage.values.set('project-b-2', 'saved-b-2');
+    storage.values.set('project-a-2', 'saved-a-2');
+    storage.denyRemove = true;
+    const bounded = store(storage, { maxTombstones: 1 });
+
+    expect(bounded.remove('project-a-1')).toMatchObject({
+      removed: true,
+      persisted: false,
+    });
+    // Suppression capacity is exhausted. The removal is refused before the
+    // record is window-dressed as gone; unrelated owners stay intact.
+    expect(bounded.remove('project-a-2')).toMatchObject({
+      removed: false,
+      persisted: false,
+      reason: 'suppression-budget',
+    });
+    expect(bounded.read('project-b')).toEqual({
+      found: true,
+      value: 'saved-b',
+    });
+    expect(bounded.read('project-b-2')).toEqual({
+      found: true,
+      value: 'saved-b-2',
+    });
+    // The refused removal left the target readable instead of pretending it
+    // vanished while its durable copy was still trusted.
+    expect(bounded.read('project-a-2')).toEqual({
+      found: true,
+      value: 'saved-a-2',
+    });
+
+    expect(bounded.write('project-b', 'new-b')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    // A different realm (same tab storage) reads the untouched record and the
+    // freshly persisted one; neither was hidden by A's denied removal.
+    const reopened = store(storage, { maxTombstones: 1 });
+    expect(reopened.read('project-b')).toEqual({
+      found: true,
+      value: 'new-b',
+    });
+    expect(reopened.read('project-b-2')).toEqual({
+      found: true,
+      value: 'saved-b-2',
+    });
+  });
+
+  it('preserves other owners through a denied read and denied write', () => {
+    const storage = new MemoryStorage();
+    storage.values.set('project-a', 'saved-a');
+    storage.values.set('project-b', 'saved-b');
+    const bounded = store(storage);
+
+    storage.denyReadKeys.add('project-a');
+    expect(bounded.read('project-a')).toMatchObject({
+      found: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(bounded.read('project-b')).toEqual({
+      found: true,
+      value: 'saved-b',
+    });
+
+    storage.denyWrite = true;
+    expect(bounded.write('project-a', 'memory-a')).toMatchObject({
+      applied: true,
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(bounded.read('project-b')).toEqual({
+      found: true,
+      value: 'saved-b',
+    });
+    storage.denyWrite = false;
+    expect(bounded.write('project-b-2', 'new-b-2')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    expect(storage.values.get('project-b')).toBe('saved-b');
+  });
+
+  it('keeps an uncached durable record visible when the memory budget is full', () => {
+    const storage = new MemoryStorage();
+    storage.values.set('project-b', 'saved-b');
+    const bounded = store(storage, { maxEntries: 1, maxTotalBytes: 100 });
+    storage.denyWrite = true;
+    expect(bounded.write('dirty', 'kept-only-in-memory')).toMatchObject({
+      applied: true,
+    });
+    // No clean cell can be evicted for project-b, but the durable value still
+    // exists and must be reported rather than silently looking fresh.
+    expect(bounded.read('project-b')).toEqual({
+      found: true,
+      value: 'saved-b',
+    });
+  });
+});
+
+describe('BoundedTabStore restored metadata bounds', () => {
+  const restoredCases: readonly {
+    readonly name: string;
+    readonly limits: Partial<BoundedTabLimits>;
+    readonly index: unknown;
+  }[] = [
+    {
+      name: 'entry count over maxEntries',
+      limits: { maxEntries: 1 },
+      index: {
+        version: 1,
+        entries: [
+          ['a', 1],
+          ['b', 1],
+          ['c', 1],
+        ],
+      },
+    },
+    {
+      name: 'aggregate bytes over maxTotalBytes',
+      limits: { maxEntries: 4, maxTotalBytes: 10 },
+      index: {
+        version: 1,
+        entries: [
+          ['a', 6],
+          ['b', 6],
+        ],
+      },
+    },
+    {
+      name: 'an overlong index key',
+      limits: { maxEntries: 4, maxKeyChars: 10 },
+      index: { version: 1, entries: [['12345678901', 1]] },
+    },
+    {
+      name: 'a duplicate index key',
+      limits: { maxEntries: 4 },
+      index: {
+        version: 1,
+        entries: [
+          ['a', 1],
+          ['a', 2],
+        ],
+      },
+    },
+    {
+      name: 'an oversized metadata record',
+      limits: { maxMetadataBytes: 16 },
+      index: { version: 1, entries: [['a-very-long-key', 1]] },
+    },
+    {
+      name: 'an unknown metadata field',
+      limits: { maxEntries: 4 },
+      index: { version: 1, entries: [['a', 1]], extra: true },
+    },
+  ];
+
+  for (const testCase of restoredCases) {
+    it(`does not trust restored metadata with ${testCase.name}`, () => {
+      const storage = new MemoryStorage();
+      storage.values.set('project-b', 'saved-b');
+      const restored = JSON.stringify(testCase.index);
+      storage.values.set(INDEX_KEY, restored);
+      const bounded = store(storage, testCase.limits);
+
+      // Admission is refused before applying: the new value is kept in memory
+      // so the older durable copy cannot win in this realm, but the unsafe
+      // index is neither trusted nor rewritten.
+      expect(bounded.write('a', 'xx')).toMatchObject({
+        applied: true,
+        persisted: false,
+      });
+      expect(storage.values.get(INDEX_KEY)).toBe(restored);
+      // The unrelated durable owner was never loaded into the cache and must
+      // still be readable even though durable admission stopped.
+      expect(bounded.read('project-b')).toEqual({
+        found: true,
+        value: 'saved-b',
+      });
+      // A fresh realm (new port, same durable bytes) still reaches the
+      // untouched durable value through a bounded extraction.
+      const reloaded = new MemoryStorage();
+      for (const [key, value] of storage.values) {
+        reloaded.values.set(key, value);
+      }
+      expect(store(reloaded, testCase.limits).read('project-b')).toEqual({
+        found: true,
+        value: 'saved-b',
+      });
+    });
+  }
+
+  it('keeps an unrelated owner writable in memory when metadata is untrusted', () => {
+    const storage = new MemoryStorage();
+    storage.values.set('project-b', 'saved-b');
+    storage.values.set(
+      INDEX_KEY,
+      JSON.stringify({
+        version: 1,
+        entries: Array.from({ length: 65 }, (_, index) => [
+          `key-${String(index)}`,
+          1,
+        ]),
+      }),
+    );
+    const bounded = store(storage);
+    expect(bounded.write('project-a', 'xx')).toMatchObject({
+      applied: true,
+      persisted: false,
+    });
+    expect(bounded.read('project-b')).toEqual({
+      found: true,
+      value: 'saved-b',
+    });
+    expect(bounded.write('project-b', 'new-b')).toMatchObject({
+      applied: true,
+      persisted: false,
+    });
+    expect(bounded.read('project-b')).toEqual({
+      found: true,
+      value: 'new-b',
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    // The durable copy is untouched, so another realm is not corrupted by the
+    // untrusted-metadata writes.
+    const reloaded = new MemoryStorage();
+    for (const [key, value] of storage.values) {
+      reloaded.values.set(key, value);
+    }
+    expect(store(reloaded).read('project-b')).toEqual({
+      found: true,
+      value: 'saved-b',
+    });
+  });
+
+  it('accepts restored metadata exactly at the configured bounds', () => {
+    const storage = new MemoryStorage();
+    storage.values.set(
+      INDEX_KEY,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          ['a', 3],
+          ['b', 3],
+        ],
+      }),
+    );
+    storage.values.set('a', 'one');
+    storage.values.set('b', 'two');
+    const bounded = store(storage, {
+      maxEntries: 2,
+      maxTotalBytes: 6,
+      maxValueBytes: 3,
+    });
+    expect(bounded.metadataTrusted).toBe(true);
+    expect(bounded.write('a', 'xxx')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    expect(bounded.read('b')).toEqual({ found: true, value: 'two' });
+  });
+
+  it('undoes a durable value whose namespace index cannot be recorded', () => {
+    const storage = new MemoryStorage();
+    const bounded = store(storage);
+    storage.denyWriteKeys.add(INDEX_KEY);
+    expect(bounded.write('key', 'value')).toMatchObject({
+      applied: true,
+      persisted: false,
+      warning: BOUNDED_TAB_METADATA_WARNING,
+    });
+    // The unrecorded durable entry was rolled back, so a later realm cannot
+    // admit more records than the recorded bound.
+    expect(storage.values.has('key')).toBe(false);
+    expect(bounded.metadataTrusted).toBe(false);
+    expect(bounded.read('key')).toEqual({
+      found: true,
+      value: 'value',
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    storage.denyWriteKeys.clear();
+    // Durable admission stays closed in this realm after the metadata failure.
+    expect(bounded.write('other', 'x')).toMatchObject({
+      applied: true,
+      persisted: false,
+      reason: 'metadata-untrusted',
+    });
+  });
+
+  it('keeps caller limits authoritative for instances sharing one namespace', () => {
+    const storage = new MemoryStorage();
+    const bounded = store(storage, { maxEntries: 2, maxTotalBytes: 1_000 });
+    expect(bounded.write('one', 'a')).toMatchObject({ applied: true });
+    // A differently configured instance must not silently widen the bound the
+    // first owner admitted for this shared realm.
+    expect(() => store(storage, { maxEntries: 3, maxTotalBytes: 1_000 })).toThrow(
+      /limits/,
+    );
+  });
+
+  it('discovers and migrates a bounded legacy record that predates the index', () => {
+    const storage = new EnumerableMemoryStorage();
+    const legacyKey = JSON.stringify([NAMESPACE, 'legacy-record']);
+    const newKey = JSON.stringify([NAMESPACE, 'new-record']);
+    storage.values.set(legacyKey, 'legacy');
+    const bounded = store(storage);
+
+    expect(bounded.read(legacyKey)).toEqual({
+      found: true,
+      value: 'legacy',
+    });
+    expect(bounded.write(newKey, 'new')).toMatchObject({
+      applied: true,
+      persisted: true,
+    });
+    const index = JSON.parse(storage.values.get(INDEX_KEY) ?? '{}') as {
+      entries?: [string, number][];
+    };
+    expect((index.entries ?? []).map(([key]) => key).sort()).toEqual(
+      [legacyKey, newKey].sort(),
+    );
+    expect(storage.values.get(legacyKey)).toBe('legacy');
+  });
+
+  it('refuses legacy discovery that is already over the configured bound', () => {
+    const storage = new EnumerableMemoryStorage();
+    const first = JSON.stringify([NAMESPACE, 'one']);
+    const second = JSON.stringify([NAMESPACE, 'two']);
+    storage.values.set(first, '1111');
+    storage.values.set(second, '2222');
+    const bounded = store(storage, { maxEntries: 1, maxTotalBytes: 100 });
+
+    expect(bounded.write('new', 'value')).toMatchObject({
+      applied: true,
+      persisted: false,
+    });
+    expect(bounded.read(first)).toEqual({ found: true, value: '1111' });
+    expect(bounded.read(second)).toEqual({ found: true, value: '2222' });
+  });
+});
+
+describe('BoundedTabStore namespace registry bounds', () => {
+  it('bounds the namespaces admitted for one port without evicting suppression state', () => {
+    const storage = new MemoryStorage();
+    const keeper = store(storage, {}, 'ns-0');
+    keeper.write('key', 'value');
+    storage.denyRemove = true;
+    expect(keeper.remove('key')).toMatchObject({
+      removed: true,
+      persisted: false,
+    });
+    storage.denyRemove = false;
+
+    let admitted = 1;
+    let refusal: unknown;
+    for (let index = 1; index < 1_024; index += 1) {
+      try {
+        store(storage, {}, `ns-${String(index)}`);
+        admitted += 1;
+      } catch (error) {
+        refusal = error;
+        break;
+      }
+    }
+    expect(refusal).toBeInstanceOf(Error);
+    expect(String(refusal)).toMatch(/namespace admission limit/i);
+    expect(admitted).toBeLessThan(1_024);
+    // The already-admitted owner keeps its suppression state: the registry
+    // refuses new namespaces instead of evicting live revocation metadata.
+    expect(store(storage, {}, 'ns-0').read('key')).toEqual({ found: false });
+    expect(storage.values.get('key')).toBe('value');
+  });
+
+  it('bounds namespace text and the no-port registry as well', async () => {
+    vi.resetModules();
+    const mod = await import('./bounded-tab-storage');
+    const freshStorage = new MemoryStorage();
+    expect(
+      () =>
+        new mod.BoundedTabStore(freshStorage, {
+          namespace: 'x'.repeat(8_192),
+        }),
+    ).toThrow(/namespace/i);
+
+    let admitted = 0;
+    let refusal: unknown;
+    for (let index = 0; index < 1_024; index += 1) {
+      try {
+        new mod.BoundedTabStore(undefined, {
+          namespace: `no-port-${String(index)}`,
+        });
+        admitted += 1;
+      } catch (error) {
+        refusal = error;
+        break;
+      }
+    }
+    expect(refusal).toBeInstanceOf(Error);
+    expect(String(refusal)).toMatch(/namespace admission limit/i);
+    expect(admitted).toBeLessThan(1_024);
   });
 });

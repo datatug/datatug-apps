@@ -51,14 +51,30 @@ const canonical: Board = {
 
 class MemoryStorage implements TutorialStorage {
   readonly values = new Map<string, string>();
+  denyRead = false;
+  denyWrite = false;
+  denyRemove = false;
   getItem(key: string): string | null {
+    if (this.denyRead) throw new Error('read denied');
     return this.values.get(key) ?? null;
   }
   setItem(key: string, value: string): void {
+    if (this.denyWrite) throw new Error('write denied');
     this.values.set(key, value);
   }
   removeItem(key: string): void {
+    if (this.denyRemove) throw new Error('remove denied');
     this.values.delete(key);
+  }
+}
+
+/** A storage double exposing the browser's bounded `length`/`key` enumeration. */
+class EnumerableStorage extends MemoryStorage {
+  get length(): number {
+    return this.values.size;
+  }
+  key(index: number): string | null {
+    return [...this.values.keys()][index] ?? null;
   }
 }
 
@@ -1174,5 +1190,120 @@ describe('tutorial-only held presentation views', () => {
       ),
     ).toBe(false);
     expect(session.presentationView('constructor')).toBeUndefined();
+  });
+});
+
+describe('tutorial board storage failure domains', () => {
+  const copy = (source: MemoryStorage): MemoryStorage => {
+    const target = new MemoryStorage();
+    for (const [key, value] of source.values) target.values.set(key, value);
+    return target;
+  };
+
+  it('preserves another durable scope through a denied removal of an invalid scope', async () => {
+    const seeded = new MemoryStorage();
+    const projectA = await TutorialBoardSession.open(
+      canonical,
+      'project-a',
+      seeded,
+    );
+    expect(projectA.next()).toBe(true);
+    const projectB = await TutorialBoardSession.open(
+      canonical,
+      'project-b',
+      seeded,
+    );
+    expect(projectB.next()).toBe(true);
+    const expectedB = ids(projectB.board);
+    const durableB = seeded.values.get(projectB.storageKey);
+
+    // A new tab realm: neither scope is cached yet.
+    const storage = copy(seeded);
+    storage.values.set(
+      projectA.storageKey,
+      JSON.stringify({ version: 2, revision: 'forged' }),
+    );
+    storage.denyRemove = true;
+    const rejected = await TutorialBoardSession.open(
+      canonical,
+      'project-a',
+      storage,
+    );
+    expect(ids(rejected.board)).toEqual([[], []]);
+    expect(storage.values.has(projectA.storageKey)).toBe(true);
+
+    const restoredB = await TutorialBoardSession.open(
+      canonical,
+      'project-b',
+      storage,
+    );
+    expect(ids(restoredB.board)).toEqual(expectedB);
+    expect(storage.values.get(projectB.storageKey)).toBe(durableB);
+  });
+
+  it('keeps a valid board scope usable when the namespace index is untrusted', async () => {
+    const seeded = new MemoryStorage();
+    const projectB = await TutorialBoardSession.open(
+      canonical,
+      'project-b',
+      seeded,
+    );
+    expect(projectB.next()).toBe(true);
+    const durableB = seeded.values.get(projectB.storageKey);
+    const storage = copy(seeded);
+    storage.values.set(
+      'datatug-board-tutorial/1\u0000index',
+      '{not json',
+    );
+    const restored = await TutorialBoardSession.open(
+      canonical,
+      'project-b',
+      storage,
+    );
+    expect(ids(restored.board)).toEqual(ids(projectB.board));
+
+    // Further edits remain usable in memory in this tab realm.
+    expect(restored.next()).toBe(true);
+    expect(ids(restored.board)).toEqual([['orders', 'countries'], []]);
+    const again = await TutorialBoardSession.open(
+      canonical,
+      'project-b',
+      storage,
+    );
+    expect(ids(again.board)).toEqual([['orders', 'countries'], []]);
+    // The unsafe index did not let a new value overwrite the durable record.
+    expect(storage.values.get(projectB.storageKey)).toBe(durableB);
+  });
+
+  it('discovers and migrates a legacy board record that predates the index', async () => {
+    const seeded = new MemoryStorage();
+    const legacy = await TutorialBoardSession.open(
+      canonical,
+      'legacy-scope',
+      seeded,
+    );
+    expect(legacy.next()).toBe(true);
+    const raw = seeded.values.get(legacy.storageKey);
+    if (raw === undefined) throw new Error('legacy board record missing');
+
+    // Only the pre-index owner record exists, exactly like a session written
+    // before bounded metadata was introduced.
+    const storage = new EnumerableStorage();
+    storage.values.set(legacy.storageKey, raw);
+    const restored = await TutorialBoardSession.open(
+      canonical,
+      'legacy-scope',
+      storage,
+    );
+    expect(ids(restored.board)).toEqual([['orders'], []]);
+    expect(restored.next()).toBe(true);
+    expect(ids(restored.board)).toEqual([['orders', 'countries'], []]);
+
+    const index = JSON.parse(
+      storage.values.get('datatug-board-tutorial/1\u0000index') ?? '{}',
+    ) as { entries?: [string, number][] };
+    expect((index.entries ?? []).map(([key]) => key)).toContain(
+      legacy.storageKey,
+    );
   });
 });

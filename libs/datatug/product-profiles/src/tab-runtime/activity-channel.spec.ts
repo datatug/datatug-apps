@@ -280,3 +280,110 @@ describe('WalkthroughActivityChannel', () => {
     expect(channel.listenerCount).toBe(0);
   });
 });
+
+describe('WalkthroughActivityChannel own-property maps', () => {
+  const jsonRow = (): Record<string, unknown> =>
+    JSON.parse(
+      '{"__proto__":{"kind":"string","value":"proto-cell"},' +
+        '"constructor":{"kind":"string","value":"constructor-cell"},' +
+        '"prototype":{"kind":"string","value":"prototype-cell"},' +
+        '"naïve 東京":{"kind":"string","value":"München 🙂"}}',
+    ) as Record<string, unknown>;
+
+  it('preserves own __proto__, constructor and prototype row columns as data', () => {
+    const channel = new WalkthroughActivityChannel();
+    let received: RecordSelectedActivity | undefined;
+    channel.subscribe((activity) => {
+      received = activity as RecordSelectedActivity;
+    });
+    const row = jsonRow();
+    channel.publish({
+      signal: 'record.selected',
+      project,
+      asset: { kind: 'query', queryId: 'orders' },
+      key: {},
+      row: row as RecordSelectedActivity['row'],
+    });
+
+    const delivered = received?.row as Record<string, unknown>;
+    expect(Object.keys(delivered).sort()).toEqual(
+      ['__proto__', 'constructor', 'naïve 東京', 'prototype'].sort(),
+    );
+    expect(Object.hasOwn(delivered, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(delivered)).toBe(Object.prototype);
+    expect(delivered['__proto__']).toEqual({
+      kind: 'string',
+      value: 'proto-cell',
+    });
+    expect(delivered['constructor']).toEqual({
+      kind: 'string',
+      value: 'constructor-cell',
+    });
+    expect(delivered['prototype']).toEqual({
+      kind: 'string',
+      value: 'prototype-cell',
+    });
+    expect(Object.isFrozen(delivered)).toBe(true);
+  });
+
+  it('does not widen inherited input into row data', () => {
+    const channel = new WalkthroughActivityChannel();
+    let received: RecordSelectedActivity | undefined;
+    channel.subscribe((activity) => {
+      received = activity as RecordSelectedActivity;
+    });
+    const row = Object.assign(
+      Object.create({ inherited: { kind: 'string', value: 'not-data' } }),
+      { own: { kind: 'string', value: 'data' } },
+    ) as RecordSelectedActivity['row'];
+    channel.publish({
+      signal: 'record.selected',
+      project,
+      asset: { kind: 'query', queryId: 'orders' },
+      key: {},
+      row,
+    });
+    const delivered = received?.row as Record<string, unknown>;
+    expect(Object.keys(delivered)).toEqual(['own']);
+    expect('inherited' in delivered).toBe(false);
+    expect(Object.getPrototypeOf(delivered)).toBe(Object.prototype);
+  });
+
+  it('keeps __proto__ columns isolated from caller and listener mutation', () => {
+    const channel = new WalkthroughActivityChannel();
+    const seen: RecordSelectedActivity[] = [];
+    channel.subscribe((activity) => {
+      const record = activity as RecordSelectedActivity;
+      seen.push(record);
+      expect(() => {
+        (record.row as Record<string, unknown>)['__proto__'] = {
+          kind: 'string',
+          value: 'listener',
+        };
+      }).toThrow(TypeError);
+    });
+    channel.subscribe((activity) => {
+      seen.push(activity as RecordSelectedActivity);
+    });
+    const row = jsonRow();
+    channel.publish({
+      signal: 'record.selected',
+      project,
+      asset: { kind: 'query', queryId: 'orders' },
+      key: {},
+      row: row as RecordSelectedActivity['row'],
+    });
+    (row as Record<string, unknown>)['__proto__'] = {
+      kind: 'string',
+      value: 'caller',
+    } as never;
+    expect(row).toBeDefined();
+    expect(
+      (seen[1].row as Record<string, unknown>)['__proto__'],
+    ).toEqual({ kind: 'string', value: 'proto-cell' });
+    expect(seen[0].row).not.toBe(seen[1].row);
+    expect(
+      (seen[0].row as Record<string, unknown>)['__proto__'],
+    ).not.toBe((seen[1].row as Record<string, unknown>)['__proto__']);
+  });
+});

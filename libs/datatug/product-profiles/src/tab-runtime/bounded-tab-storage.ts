@@ -5,12 +5,14 @@
  * This module is framework-free: it knows a three-method storage port, never
  * `Storage`, `window`, `localStorage`, Angular or any network transport. The
  * browser acquisition stays with the caller (`TutorialBoardSession.openBrowser`
- * today), so a pure consumer can pass a test double instead.
+ * today), so a pure consumer can pass a test double instead. A port may also
+ * expose the browser's bounded `length`/`key(i)` enumeration; the store then
+ * discovers legacy records that predate its own namespace index.
  *
  * The store is deliberately narrow. It stores opaque strings, bounds each
- * value and the namespace's records/metadata, and makes every refusal explicit.
- * It never truncates a value and never clears another namespace or another
- * caller's keys.
+ * value, the namespace's records/metadata/generations and the number and text
+ * of admitted namespaces, and makes every refusal explicit. It never truncates
+ * a value and never clears another namespace or another caller's keys.
  *
  * Failure policy (the lessons of the challenge attempt store, without its
  * leases or challenge authority):
@@ -18,13 +20,31 @@
  * - A denied read falls back to this tab's memory copy.
  * - A denied/quota write keeps the newer value in memory and never lets the
  *   older durable value win while this tab realm is alive.
- * - A denied removal records a bounded tombstone, so the old durable value is
- *   never read again. If the tombstone set cannot stay bounded, this namespace
- *   becomes irreversibly memory-only: durable values are neither read nor
- *   written for the rest of the realm, so a dropped tombstone cannot resurrect
- *   one. Other namespaces on the same port are unaffected.
- * - An oversized or unreadable bounded index also makes this namespace
- *   memory-only rather than trusting metadata whose bounds cannot be checked.
+ * - A denied removal records a per-record tombstone, so the old durable value
+ *   is never read again. Tombstones are never forgotten: when their bound is
+ *   exhausted the removal is refused instead of poisoning or clearing another
+ *   project, walkthrough or namespace.
+ * - Unreadable, oversized or over-bound namespace metadata stops *durable
+ *   admission* for that namespace, but it does not hide individual durable
+ *   values: reads keep working and new values are kept in memory with an
+ *   explicit warning.
+ * - A memory budget that cannot admit another clean copy still reports the
+ *   durable value (read-through), so an unrelated owner never looks like fresh
+ *   missing data merely because another record filled the cache.
+ *
+ * Stale-writer revocation:
+ *
+ * - `acquireGeneration` assigns a monotonic logical generation to a key in the
+ *   shared realm. `writeIfGeneration` only applies when the generation is
+ *   still current. A reset, removal, migration or sibling write advances the
+ *   generation, so an older handle is refused instead of restoring superseded
+ *   content. The clock is a counter, never a wall clock.
+ * - The generation ledger is bounded by `maxGenerations`. Evicting its oldest
+ *   entry can only cause a conservative `stale` refusal, never acceptance of
+ *   an old write.
+ * - The namespace registry itself is bounded; at the bound new admission is
+ *   refused rather than evicting a namespace whose tombstones or generations
+ *   still protect live handles.
  */
 
 /** The only storage surface this module needs. `sessionStorage` satisfies it structurally. */
@@ -41,12 +61,16 @@ export interface BoundedTabLimits {
   readonly maxEntries: number;
   /** Largest total UTF-8 value bytes in one namespace. */
   readonly maxTotalBytes: number;
-  /** Largest number of denied-removal tombstones kept before memory-only mode. */
+  /** Largest number of denied-removal tombstones kept before a removal is refused. */
   readonly maxTombstones: number;
   /** Largest storage-key length, in UTF-16 code units. */
   readonly maxKeyChars: number;
   /** Largest serialized namespace index, in UTF-8 bytes. */
   readonly maxMetadataBytes: number;
+  /** Largest number of logical write generations retained by one realm. */
+  readonly maxGenerations: number;
+  /** Largest namespace string, in UTF-8 bytes. */
+  readonly maxNamespaceBytes: number;
 }
 
 export const DEFAULT_BOUNDED_TAB_LIMITS: BoundedTabLimits = Object.freeze({
@@ -56,16 +80,36 @@ export const DEFAULT_BOUNDED_TAB_LIMITS: BoundedTabLimits = Object.freeze({
   maxTombstones: 256,
   maxKeyChars: 1_024,
   maxMetadataBytes: 32 * 1024,
+  maxGenerations: 256,
+  maxNamespaceBytes: 4_096,
 });
+
+/**
+ * Hard tab-realm registry bounds. Every distinct namespace keeps its cells,
+ * tombstones and generations; it is never evicted to admit a new namespace
+ * because dropping revocation metadata could revive a stale durable value.
+ */
+export const MAX_BOUNDED_TAB_NAMESPACES = 256;
+export const MAX_BOUNDED_TAB_NAMESPACE_BYTES = 64 * 1024;
+/** Largest number of storage keys inspected by one legacy discovery. */
+export const MAX_LEGACY_DISCOVERY_KEYS = 4_096;
 
 export const BOUNDED_TAB_MEMORY_WARNING =
   'This browser will not keep this tab state after a reload (session storage is unavailable, full or denied).';
+export const BOUNDED_TAB_METADATA_WARNING =
+  'This browser session cannot bound further state safely; new changes are kept in memory only.';
+export const BOUNDED_TAB_SUPPRESSION_WARNING =
+  'This browser refused a tab-state removal and its safe-removal budget is exhausted; the record was left unchanged.';
 
 export type BoundedTabWriteReason =
   | 'invalid-key'
   | 'value-too-large'
   | 'capacity'
-  | 'metadata-budget';
+  | 'metadata-budget'
+  | 'metadata-untrusted'
+  | 'stale';
+
+export type BoundedTabRemoveReason = 'suppression-budget' | 'invalid-key';
 
 export interface BoundedTabWriteResult {
   /** The live in-memory value was updated. */
@@ -76,6 +120,11 @@ export interface BoundedTabWriteResult {
   /** Live clean values dropped to stay inside the memory bound. */
   readonly evicted: readonly string[];
   readonly warning?: string;
+}
+
+export interface BoundedTabGenerationWriteResult extends BoundedTabWriteResult {
+  /** The new logical generation when the write was applied. */
+  readonly generation?: number;
 }
 
 export interface BoundedTabReadResult {
@@ -90,6 +139,7 @@ export interface BoundedTabRemoveResult {
   /** The value is gone from this realm (durably, or suppressed from durable reads). */
   readonly removed: boolean;
   readonly persisted: boolean;
+  readonly reason?: BoundedTabRemoveReason;
   readonly warning?: string;
 }
 
@@ -106,45 +156,99 @@ interface IndexEntry {
   readonly bytes: number;
 }
 
-interface Realm {
-  readonly cells: Map<string, Cell>;
-  readonly tombstones: Set<string>;
-  memoryOnly: boolean;
-  touch: number;
-  /** Loaded lazily from durable metadata; `undefined` means not read yet. */
-  index?: Map<string, number>;
-  indexReadable: boolean;
+interface GenerationEntry {
+  value: number;
+  touched: number;
 }
 
-const realmsByPort = new WeakMap<object, Map<string, Realm>>();
-const realmsWithoutPort = new Map<string, Realm>();
+interface Realm {
+  readonly limits: BoundedTabLimits;
+  readonly cells: Map<string, Cell>;
+  readonly tombstones: Set<string>;
+  readonly generations: Map<string, GenerationEntry>;
+  /** Monotonic clock for logical write generations. */
+  generationClock: number;
+  generationTouch: number;
+  /** Monotonic clock for memory-cell recency. */
+  touch: number;
+  /** The namespace index was validated and may be used/persisted. */
+  metadataTrusted: boolean;
+  /** Loaded lazily from durable metadata; `undefined` means not read yet. */
+  index?: Map<string, number>;
+}
+
+interface PortRegistry {
+  readonly realms: Map<string, Realm>;
+  bytes: number;
+}
+
+const realmsByPort = new WeakMap<object, PortRegistry>();
+const realmsWithoutPort: PortRegistry = { realms: new Map(), bytes: 0 };
+
+function registryFor(storage: TabStoragePort | undefined): PortRegistry {
+  if (storage === undefined) return realmsWithoutPort;
+  let registry = realmsByPort.get(storage);
+  if (registry === undefined) {
+    registry = { realms: new Map(), bytes: 0 };
+    realmsByPort.set(storage, registry);
+  }
+  return registry;
+}
+
+function sameLimits(
+  left: BoundedTabLimits,
+  right: BoundedTabLimits,
+): boolean {
+  return (
+    left.maxValueBytes === right.maxValueBytes &&
+    left.maxEntries === right.maxEntries &&
+    left.maxTotalBytes === right.maxTotalBytes &&
+    left.maxTombstones === right.maxTombstones &&
+    left.maxKeyChars === right.maxKeyChars &&
+    left.maxMetadataBytes === right.maxMetadataBytes &&
+    left.maxGenerations === right.maxGenerations &&
+    left.maxNamespaceBytes === right.maxNamespaceBytes
+  );
+}
 
 function realmFor(
   storage: TabStoragePort | undefined,
   namespace: string,
+  limits: BoundedTabLimits,
 ): Realm {
-  let byNamespace: Map<string, Realm>;
-  if (storage === undefined) {
-    byNamespace = realmsWithoutPort;
-  } else {
-    let existing = realmsByPort.get(storage);
-    if (existing === undefined) {
-      existing = new Map();
-      realmsByPort.set(storage, existing);
-    }
-    byNamespace = existing;
+  const namespaceBytes = utf8ByteLength(namespace);
+  if (namespaceBytes > limits.maxNamespaceBytes)
+    throw new Error(
+      'Bounded tab storage namespace is larger than the admitted namespace bound.',
+    );
+  const registry = registryFor(storage);
+  const existing = registry.realms.get(namespace);
+  if (existing !== undefined) {
+    if (!sameLimits(existing.limits, limits))
+      throw new Error(
+        'Bounded tab storage limits for a shared namespace must stay identical.',
+      );
+    return existing;
   }
-  let realm = byNamespace.get(namespace);
-  if (realm === undefined) {
-    realm = {
-      cells: new Map(),
-      tombstones: new Set(),
-      memoryOnly: false,
-      touch: 0,
-      indexReadable: true,
-    };
-    byNamespace.set(namespace, realm);
-  }
+  if (
+    registry.realms.size >= MAX_BOUNDED_TAB_NAMESPACES ||
+    registry.bytes + namespaceBytes > MAX_BOUNDED_TAB_NAMESPACE_BYTES
+  )
+    throw new Error(
+      'Bounded tab storage namespace admission limit reached for this tab.',
+    );
+  const realm: Realm = {
+    limits,
+    cells: new Map(),
+    tombstones: new Set(),
+    generations: new Map(),
+    generationClock: 0,
+    generationTouch: 0,
+    touch: 0,
+    metadataTrusted: true,
+  };
+  registry.realms.set(namespace, realm);
+  registry.bytes += namespaceBytes;
   return realm;
 }
 
@@ -181,17 +285,42 @@ function indexStorageKey(namespace: string): string {
   return `${namespace}\u0000index`;
 }
 
+/**
+ * Every owner key in this module is a JSON array whose first element is the
+ * namespace. This is also how legacy board records were written before the
+ * index existed, so the quoted first element is a safe discovery prefix.
+ */
+function namespaceKeyPrefix(namespace: string): string {
+  return JSON.stringify([namespace]).slice(0, -1);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isEnumerableStorage(
+  storage: TabStoragePort,
+): storage is TabStoragePort & {
+  readonly length: number;
+  key(index: number): string | null;
+} {
+  const candidate = storage as TabStoragePort & {
+    readonly length?: unknown;
+    key?: unknown;
+  };
+  return (
+    typeof candidate.length === 'number' &&
+    typeof candidate.key === 'function'
+  );
 }
 
 /**
  * A namespace-scoped bounded store over one tab storage port. Two instances
  * created for the same port and namespace share their live realm (cells,
- * tombstones and memory-only mode); different namespaces and different ports
- * never affect each other's bounds or failure state. The caller supplies the
- * already-namespaced storage key, because the board tutorial's key encoding is
- * part of its persisted contract.
+ * tombstones, generations and metadata trust); different namespaces and
+ * different ports never affect each other's bounds or failure state. The
+ * caller supplies the already-namespaced storage key, because the board
+ * tutorial's key encoding is part of its persisted contract.
  */
 export class BoundedTabStore {
   readonly limits: BoundedTabLimits;
@@ -214,28 +343,18 @@ export class BoundedTabStore {
       ...DEFAULT_BOUNDED_TAB_LIMITS,
       ...options.limits,
     });
-    this.#realm = realmFor(storage, options.namespace);
+    this.#realm = realmFor(storage, options.namespace, this.limits);
   }
 
-  /** Namespace-wide irreversibility: durable state is no longer read or written. */
-  get memoryOnly(): boolean {
-    return this.#realm.memoryOnly;
+  /** Namespace metadata was admitted; durable writes may use its index. */
+  get metadataTrusted(): boolean {
+    return this.#realm.metadataTrusted;
   }
 
   read(key: string): BoundedTabReadResult {
     if (!this.#validKey(key)) return { found: false };
     const realm = this.#realm;
     const cell = realm.cells.get(key);
-    if (realm.memoryOnly) {
-      this.#touch(key, cell);
-      return cell === undefined
-        ? { found: false, warning: BOUNDED_TAB_MEMORY_WARNING }
-        : {
-            found: true,
-            value: cell.raw,
-            warning: BOUNDED_TAB_MEMORY_WARNING,
-          };
-    }
     if (realm.tombstones.has(key))
       return this.#storage === undefined
         ? { found: false, warning: BOUNDED_TAB_MEMORY_WARNING }
@@ -286,8 +405,12 @@ export class BoundedTabStore {
       // and decides whether to clear it, exactly like malformed content.
       return { found: false, oversized: true };
     }
-    if (this.#reserveMemory(key, bytes) === undefined) {
-      return { found: false, warning: BOUNDED_TAB_MEMORY_WARNING };
+    const reserved = this.#reserveMemory(key, bytes);
+    if (reserved === undefined) {
+      // The cache is full of newer in-memory-only values. Report the durable
+      // value without retaining it: an untouched owner must not look missing.
+      this.#touch(key, cell);
+      return { found: true, value: raw };
     }
     if (cell === undefined) {
       realm.cells.set(key, { raw, bytes, dirty: false, touched: 0 });
@@ -301,8 +424,141 @@ export class BoundedTabStore {
   }
 
   write(key: string, value: string): BoundedTabWriteResult {
+    return this.#writeInternal(key, value);
+  }
+
+  /**
+   * Applies a write only when the key's logical generation is still current.
+   * A refused stale write leaves both durable and retained state untouched.
+   */
+  writeIfGeneration(
+    key: string,
+    value: string,
+    expected: number,
+  ): BoundedTabGenerationWriteResult {
+    const realm = this.#realm;
+    const generation = realm.generations.get(key);
+    if (generation === undefined || generation.value !== expected)
+      return {
+        applied: false,
+        persisted: false,
+        reason: 'stale',
+        evicted: [],
+      };
+    generation.touched = ++realm.generationTouch;
+    const result = this.#writeInternal(key, value);
+    if (!result.applied) return result;
+    return {
+      ...result,
+      generation: realm.generations.get(key)?.value ?? expected,
+    };
+  }
+
+  /**
+   * Returns the key's current logical generation, admitting a new one when the
+   * key has not been seen in this realm yet. Generations are monotonic
+   * counters, never wall-clock values.
+   */
+  acquireGeneration(key: string): number {
+    if (!this.#validKey(key)) return 0;
+    const realm = this.#realm;
+    const existing = realm.generations.get(key);
+    if (existing !== undefined) {
+      existing.touched = ++realm.generationTouch;
+      return existing.value;
+    }
+    if (realm.generations.size >= this.limits.maxGenerations) {
+      let oldestKey: string | undefined;
+      let oldestTouch = Number.POSITIVE_INFINITY;
+      for (const [candidate, entry] of realm.generations) {
+        if (entry.touched < oldestTouch) {
+          oldestTouch = entry.touched;
+          oldestKey = candidate;
+        }
+      }
+      if (oldestKey !== undefined) realm.generations.delete(oldestKey);
+    }
+    const value = ++realm.generationClock;
+    realm.generations.set(key, {
+      value,
+      touched: ++realm.generationTouch,
+    });
+    return value;
+  }
+
+  /** Advances a tracked generation so live handles for the key become stale. */
+  invalidateGeneration(key: string): void {
+    this.#bumpGeneration(key);
+  }
+
+  remove(key: string): BoundedTabRemoveResult {
     if (!this.#validKey(key))
-      return { applied: false, persisted: false, reason: 'invalid-key', evicted: [] };
+      return { removed: false, persisted: false, reason: 'invalid-key' };
+    const realm = this.#realm;
+    if (realm.tombstones.has(key)) {
+      realm.cells.delete(key);
+      return this.#storage === undefined
+        ? {
+            removed: true,
+            persisted: false,
+            warning: BOUNDED_TAB_MEMORY_WARNING,
+          }
+        : { removed: true, persisted: false };
+    }
+    if (this.#storage === undefined) {
+      realm.cells.delete(key);
+      this.#dropIndexEntry(key);
+      this.#bumpGeneration(key);
+      return {
+        removed: true,
+        persisted: false,
+        warning: BOUNDED_TAB_MEMORY_WARNING,
+      };
+    }
+    try {
+      this.#storage.removeItem(key);
+      realm.cells.delete(key);
+      this.#dropIndexEntry(key);
+      const metadataPersisted = !realm.metadataTrusted || this.#persistIndex();
+      this.#bumpGeneration(key);
+      return {
+        removed: true,
+        persisted: true,
+        ...(metadataPersisted
+          ? {}
+          : { warning: BOUNDED_TAB_METADATA_WARNING }),
+      };
+    } catch {
+      // A denied clear cannot be confirmed. The tombstone is what stops this
+      // and every later reader in the realm from trusting the old value. Never
+      // forget another suppression to make room: refuse before applying.
+      if (realm.tombstones.size >= this.limits.maxTombstones)
+        return {
+          removed: false,
+          persisted: false,
+          reason: 'suppression-budget',
+          warning: BOUNDED_TAB_SUPPRESSION_WARNING,
+        };
+      realm.cells.delete(key);
+      this.#dropIndexEntry(key);
+      realm.tombstones.add(key);
+      this.#bumpGeneration(key);
+      return {
+        removed: true,
+        persisted: false,
+        warning: BOUNDED_TAB_MEMORY_WARNING,
+      };
+    }
+  }
+
+  #writeInternal(key: string, value: string): BoundedTabWriteResult {
+    if (!this.#validKey(key))
+      return {
+        applied: false,
+        persisted: false,
+        reason: 'invalid-key',
+        evicted: [],
+      };
     const bytes = utf8ByteLength(value);
     if (bytes > this.limits.maxValueBytes)
       return {
@@ -313,12 +569,13 @@ export class BoundedTabStore {
       };
 
     const realm = this.#realm;
+    if (!realm.metadataTrusted)
+      return this.#writeMemoryOnly(key, value, bytes, 'metadata-untrusted');
     const loadedIndex = this.#loadIndex();
-    // Unreadable metadata has already made this namespace memory-only; the
-    // write still succeeds in memory, with the visible non-persistence warning.
-    const index =
-      loadedIndex === 'unreadable' ? new Map<string, number>() : loadedIndex;
+    if (loadedIndex === 'untrusted')
+      return this.#writeMemoryOnly(key, value, bytes, 'metadata-untrusted');
 
+    const index = loadedIndex;
     const previousBytes = index.get(key);
     if (index.size >= this.limits.maxEntries && previousBytes === undefined)
       return { applied: false, persisted: false, reason: 'capacity', evicted: [] };
@@ -327,9 +584,9 @@ export class BoundedTabStore {
     if (total - (previousBytes ?? 0) + bytes > this.limits.maxTotalBytes)
       return { applied: false, persisted: false, reason: 'capacity', evicted: [] };
 
-    const indexBytes =
-      this.#indexBytesAfter(index, key, bytes) > this.limits.maxMetadataBytes;
-    if (indexBytes)
+    if (
+      this.#indexBytesAfter(index, key, bytes) > this.limits.maxMetadataBytes
+    )
       return {
         applied: false,
         persisted: false,
@@ -342,6 +599,96 @@ export class BoundedTabStore {
       return { applied: false, persisted: false, reason: 'capacity', evicted: [] };
 
     const evicted = reserved;
+    this.#applyCell(key, value, bytes);
+    // A newly applied value supersedes whatever a denied removal suppressed.
+    realm.tombstones.delete(key);
+    this.#recordIndexEntry(key, bytes);
+
+    if (this.#storage === undefined) {
+      this.#bumpGeneration(key);
+      return {
+        applied: true,
+        persisted: false,
+        evicted,
+        warning: BOUNDED_TAB_MEMORY_WARNING,
+      };
+    }
+
+    try {
+      this.#storage.setItem(key, value);
+    } catch {
+      // The newer value stays in memory; the old durable value must never be
+      // returned while this realm is alive.
+      this.#bumpGeneration(key);
+      return {
+        applied: true,
+        persisted: false,
+        evicted,
+        warning: BOUNDED_TAB_MEMORY_WARNING,
+      };
+    }
+    const cellAfterWrite = realm.cells.get(key);
+    if (cellAfterWrite !== undefined) cellAfterWrite.dirty = false;
+    realm.tombstones.delete(key);
+
+    if (!this.#persistIndex()) {
+      // The value reached durable storage but its namespace metadata did not.
+      // Try to undo the value so an unrecorded entry cannot silently widen the
+      // next realm's admission; if the undo is also denied, report the durable
+      // write honestly and stop further durable admission in this realm.
+      let rolledBack = false;
+      try {
+        this.#storage.removeItem(key);
+        rolledBack = true;
+      } catch {
+        /* The value stays durable; the warning below reports the drift. */
+      }
+      this.#bumpGeneration(key);
+      if (rolledBack) {
+        const cellAfterRollback = realm.cells.get(key);
+        if (cellAfterRollback !== undefined) cellAfterRollback.dirty = true;
+        this.#dropIndexEntry(key);
+        return {
+          applied: true,
+          persisted: false,
+          evicted,
+          warning: BOUNDED_TAB_METADATA_WARNING,
+        };
+      }
+      return {
+        applied: true,
+        persisted: true,
+        evicted,
+        warning: BOUNDED_TAB_METADATA_WARNING,
+      };
+    }
+    this.#bumpGeneration(key);
+    return { applied: true, persisted: true, evicted };
+  }
+
+  #writeMemoryOnly(
+    key: string,
+    value: string,
+    bytes: number,
+    reason: BoundedTabWriteReason,
+  ): BoundedTabWriteResult {
+    const reserved = this.#reserveMemory(key, bytes);
+    if (reserved === undefined)
+      return { applied: false, persisted: false, reason: 'capacity', evicted: [] };
+    this.#applyCell(key, value, bytes);
+    this.#realm.tombstones.delete(key);
+    this.#bumpGeneration(key);
+    return {
+      applied: true,
+      persisted: false,
+      reason,
+      evicted: reserved,
+      warning: BOUNDED_TAB_METADATA_WARNING,
+    };
+  }
+
+  #applyCell(key: string, value: string, bytes: number): void {
+    const realm = this.#realm;
     const cell = realm.cells.get(key);
     if (cell !== undefined) {
       cell.raw = value;
@@ -356,76 +703,14 @@ export class BoundedTabStore {
         touched: ++realm.touch,
       });
     }
-    // A newly applied value supersedes whatever a denied removal suppressed.
-    realm.tombstones.delete(key);
-    this.#recordIndexEntry(key, bytes);
-
-    if (realm.memoryOnly || this.#storage === undefined)
-      return {
-        applied: true,
-        persisted: false,
-        evicted,
-        warning: BOUNDED_TAB_MEMORY_WARNING,
-      };
-
-    try {
-      this.#storage.setItem(key, value);
-    } catch {
-      // The newer value stays in memory; the old durable value must never be
-      // returned while this realm is alive.
-      return {
-        applied: true,
-        persisted: false,
-        evicted,
-        warning: BOUNDED_TAB_MEMORY_WARNING,
-      };
-    }
-    const cellAfterWrite = realm.cells.get(key);
-    if (cellAfterWrite !== undefined) cellAfterWrite.dirty = false;
-    realm.tombstones.delete(key);
-
-    if (!this.#persistIndex()) {
-      // The value is durable but its namespace metadata cannot be trusted, so
-      // this namespace stops reading/writing durable state for this realm.
-      return {
-        applied: true,
-        persisted: true,
-        evicted,
-        warning: BOUNDED_TAB_MEMORY_WARNING,
-      };
-    }
-    return { applied: true, persisted: true, evicted };
-  }
-
-  remove(key: string): BoundedTabRemoveResult {
-    if (!this.#validKey(key))
-      return { removed: false, persisted: false };
-    const realm = this.#realm;
-    realm.cells.delete(key);
-    const index = this.#loadIndex();
-    this.#dropIndexEntry(key);
-    if (index === 'unreadable' || realm.memoryOnly || this.#storage === undefined) {
-      this.#suppress(key);
-      return { removed: true, persisted: false, warning: BOUNDED_TAB_MEMORY_WARNING };
-    }
-    try {
-      this.#storage.removeItem(key);
-      realm.tombstones.delete(key);
-      this.#persistIndex();
-      return { removed: true, persisted: true };
-    } catch {
-      // A denied clear cannot be confirmed. The tombstone is what stops this
-      // and every later reader in the realm from trusting the old value.
-      this.#suppress(key);
-      return { removed: true, persisted: false, warning: BOUNDED_TAB_MEMORY_WARNING };
-    }
   }
 
   #validKey(key: string): boolean {
     return (
       typeof key === 'string' &&
       key.length > 0 &&
-      key.length <= this.limits.maxKeyChars
+      key.length <= this.limits.maxKeyChars &&
+      key !== indexStorageKey(this.#namespace)
     );
   }
 
@@ -472,10 +757,11 @@ export class BoundedTabStore {
     return oldest;
   }
 
-  #loadIndex(): Map<string, number> | 'unreadable' {
+  #loadIndex(): Map<string, number> | 'untrusted' {
     const realm = this.#realm;
     if (realm.index !== undefined) return realm.index;
-    if (realm.memoryOnly || this.#storage === undefined) {
+    if (!realm.metadataTrusted) return 'untrusted';
+    if (this.#storage === undefined) {
       realm.index = new Map();
       return realm.index;
     }
@@ -483,46 +769,120 @@ export class BoundedTabStore {
     try {
       raw = this.#storage.getItem(indexStorageKey(this.#namespace));
     } catch {
-      this.#enterMemoryOnly();
-      return 'unreadable';
+      realm.metadataTrusted = false;
+      return 'untrusted';
+    }
+    if (
+      raw !== null &&
+      utf8ByteLength(raw) > this.limits.maxMetadataBytes
+    ) {
+      realm.metadataTrusted = false;
+      return 'untrusted';
     }
     const index = new Map<string, number>();
     if (raw !== null) {
-      if (utf8ByteLength(raw) > this.limits.maxMetadataBytes) {
-        this.#enterMemoryOnly();
-        return 'unreadable';
-      }
       try {
         const parsed: unknown = JSON.parse(raw);
         if (
           !isRecord(parsed) ||
+          Object.keys(parsed).length !== 2 ||
           parsed['version'] !== 1 ||
-          !Array.isArray(parsed['entries'])
+          !Array.isArray(parsed['entries']) ||
+          parsed['entries'].length > this.limits.maxEntries
         ) {
-          this.#enterMemoryOnly();
-          return 'unreadable';
+          realm.metadataTrusted = false;
+          return 'untrusted';
         }
+        let total = 0;
         for (const entry of parsed['entries']) {
           if (
             !Array.isArray(entry) ||
             entry.length !== 2 ||
             typeof entry[0] !== 'string' ||
+            !this.#validKey(entry[0]) ||
             !Number.isSafeInteger(entry[1]) ||
             (entry[1] as number) < 0 ||
             (entry[1] as number) > this.limits.maxValueBytes ||
             index.has(entry[0])
           ) {
-            this.#enterMemoryOnly();
-            return 'unreadable';
+            realm.metadataTrusted = false;
+            return 'untrusted';
+          }
+          total += entry[1] as number;
+          if (total > this.limits.maxTotalBytes) {
+            realm.metadataTrusted = false;
+            return 'untrusted';
           }
           index.set(entry[0], entry[1] as number);
         }
       } catch {
-        this.#enterMemoryOnly();
-        return 'unreadable';
+        realm.metadataTrusted = false;
+        return 'untrusted';
       }
+    } else {
+      const discovered = this.#discoverLegacyIndex();
+      if (discovered === 'untrusted') {
+        realm.metadataTrusted = false;
+        return 'untrusted';
+      }
+      for (const [key, bytes] of discovered) index.set(key, bytes);
     }
     realm.index = index;
+    return index;
+  }
+
+  /**
+   * Bounded discovery of owner records written before this store's index
+   * existed (notably legacy board sessions). Without enumeration the index
+   * stays empty, which only under-counts legacy records; reads never depend on
+   * the index. Enumeration that cannot complete within its bound is treated as
+   * untrusted rather than silently forgetting known durable entries.
+   */
+  #discoverLegacyIndex(): Map<string, number> | 'untrusted' {
+    const storage = this.#storage;
+    if (storage === undefined) return new Map();
+    if (!isEnumerableStorage(storage)) return new Map();
+    const length = storage.length;
+    if (
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      length > MAX_LEGACY_DISCOVERY_KEYS
+    )
+      return 'untrusted';
+    const prefix = namespaceKeyPrefix(this.#namespace);
+    const index = new Map<string, number>();
+    let total = 0;
+    for (let position = 0; position < length; position += 1) {
+      let key: string | null;
+      try {
+        key = storage.key(position);
+      } catch {
+        return 'untrusted';
+      }
+      if (
+        typeof key !== 'string' ||
+        !key.startsWith(prefix) ||
+        key === indexStorageKey(this.#namespace)
+      )
+        continue;
+      if (!this.#validKey(key) || index.has(key)) return 'untrusted';
+      let raw: string | null;
+      try {
+        raw = storage.getItem(key);
+      } catch {
+        return 'untrusted';
+      }
+      if (raw === null) continue;
+      const bytes = utf8ByteLength(raw);
+      if (bytes > this.limits.maxValueBytes) return 'untrusted';
+      total += bytes;
+      if (
+        index.size + 1 > this.limits.maxEntries ||
+        total > this.limits.maxTotalBytes
+      )
+        return 'untrusted';
+      index.set(key, bytes);
+    }
     return index;
   }
 
@@ -563,43 +923,30 @@ export class BoundedTabStore {
 
   #persistIndex(): boolean {
     const realm = this.#realm;
-    if (realm.memoryOnly || this.#storage === undefined) return false;
+    if (!realm.metadataTrusted) return false;
+    if (this.#storage === undefined) return false;
     const index = realm.index ?? new Map<string, number>();
     const raw = JSON.stringify({
       version: 1,
       entries: [...index].map(([key, bytes]) => [key, bytes]),
     });
     if (utf8ByteLength(raw) > this.limits.maxMetadataBytes) {
-      this.#enterMemoryOnly();
+      realm.metadataTrusted = false;
       return false;
     }
     try {
       this.#storage.setItem(indexStorageKey(this.#namespace), raw);
       return true;
     } catch {
-      this.#enterMemoryOnly();
+      realm.metadataTrusted = false;
       return false;
     }
   }
 
-  #suppress(key: string): void {
-    const realm = this.#realm;
-    if (realm.memoryOnly) return;
-    if (realm.tombstones.has(key)) return;
-    if (realm.tombstones.size >= this.limits.maxTombstones) {
-      this.#enterMemoryOnly();
-      return;
-    }
-    realm.tombstones.add(key);
-  }
-
-  /**
-   * Irreversible for this namespace in this realm: no durable value is ever
-   * trusted again, because a suppression that could not be kept would allow an
-   * older durable value to win. Memory cells are kept and other namespaces are
-   * untouched.
-   */
-  #enterMemoryOnly(): void {
-    this.#realm.memoryOnly = true;
+  #bumpGeneration(key: string): void {
+    const generation = this.#realm.generations.get(key);
+    if (generation === undefined) return;
+    generation.value = ++this.#realm.generationClock;
+    generation.touched = ++this.#realm.generationTouch;
   }
 }
