@@ -1,18 +1,39 @@
-# Ordinary walkthrough `/1` contract (TypeScript)
+# Walkthrough contracts (TypeScript)
 
-Pure, framework-free mirror of
-`datatug-core/pkg/walkthrough`. It validates one
+Pure, framework-free mirror of `datatug-core/pkg/walkthrough`. It validates one
 `walkthroughs/<id>/walkthrough.json` declaration and returns a typed definition
-or structured recoverable issues. It does not navigate, observe activity,
-record progress, run SQL/Checks or render UI.
+or structured recoverable issues, and it owns the /2 training declaration, the
+source pins, the public story registry shape and the external checkpoint
+envelope. It does not navigate, observe activity, record progress, run SQL or
+Checks, mutate Work or render UI.
 
 ## Entry points
 
-- `parseWalkthroughDeclaration(directoryId, bytes)` — the only parser. The
-  result's `definition` is present only when `accepted` is true.
-- `walkthroughProjection(definition)` — the stable normalized view shared with
-  the Go contract and the raw-byte conformance corpus.
+- `parseWalkthroughDeclaration(directoryId, bytes)` — ordinary /1 admission. A
+  /2 document is a `newerClient` result, exactly as before /2 existed.
+- `parseWalkthroughTrainingDeclaration(directoryId, bytes)` — the explicit /2
+  entry point. Its `definition` is structurally valid only; owner authority
+  still requires `resolveWalkthroughTraining`.
+- `walkthroughProjection(definition)` / `walkthroughTrainingProjection(definition)`
+  — the stable normalized views shared with the Go contract and the raw-byte
+  conformance corpus.
 - `walkthroughDeclarationPath(id)` — the exact project-relative location.
+- `resolveWalkthroughTraining(declaration, source, authority, owners)` — binds
+  the resolved source context and owner-admitted package, asset, Case and
+  challenge identities. Missing adapter/context refuses; no bundle is exposed.
+- `verifyAssetReferenceBytes(ref, bytes)` — exact length and SHA-256 before any
+  parse.
+- `parseWalkthroughStoryRegistryEntry` / `admitWalkthroughStoryChapter` — strict
+  registry shape, then owner-established canonical immutable URL, public scope,
+  pin agreement and chapter lookup. Admission returns a route descriptor, never
+  an invented walkthrough URL.
+- `parseWalkthroughCheckpointEnvelope` / `admitWalkthroughCheckpointEnvelope` —
+  the closed envelope shape (the opaque `project` value is retained as its exact
+  input text) and owner resolution into an independent snapshot.
+- `matchWalkthroughCheckpointEnvelope` / `matchWalkthroughRetainedCompletion` —
+  pure `consume`/`revisit`/`no-match` decisions with stable reasons. Consuming
+  once, pause/scheduling, retained-completion storage and authority lifecycle
+  remain runtime owner work.
 - `WalkthroughIssueCode` / `WalkthroughContractError` — stable refusal codes and
   the single-issue error shape.
 
@@ -20,30 +41,56 @@ record progress, run SQL/Checks or render UI.
 so the exact-byte revision is available without a Node built-in. The module
 closure imports no Angular, DOM, player, worker, network or storage code.
 
+## Pins and snapshots
+
+A digest content pin identifies the exact declaration bytes, so wherever it
+binds — resolution, registry admission, envelope admission and an active wait —
+it must equal the parsed declaration digest itself. A shape-valid record whose
+digest pin and declaration digest disagree is never admitted.
+
+A parsed declaration, registry entry or envelope draft stays caller-owned and
+mutable. Admission deep-snapshots every contract-owned input (chapters, steps,
+target/condition mappings, references, pins and the envelope's project text) and
+returns outputs that never alias caller structures. The opaque project identity
+value is deliberately not copied: snapshotting it remains the trusted owner
+adapter's responsibility.
+
 ## Boundaries
 
-- `/1` only. Any other schema major is a newer-client result; `/2`-only fields
-  in a `/1` file are fatal unknown fields.
+- `/1` only through `parseWalkthroughDeclaration`, `/2` only through
+  `parseWalkthroughTrainingDeclaration`. Later majors are newer-client results
+  for both entry points; `/1` rejects every /2-only field and `/2` refuses a /1
+  document rather than down-converting it.
 - An unknown target/condition `kind` is step-local `needs-newer`; its opaque
-  body is discarded, and unrelated steps stay usable. A `/2` discriminator in a
-  `/1` file follows the same rule.
+  body is discarded, and unrelated steps stay usable. In /2 a dialogue or
+  challenge step keeps that policy for an unknown target/condition kind instead
+  of becoming a fatal pairing error.
+- Unknown step kinds and wrong /2 variant pairings reject the training package.
+  A scripted-dialogue step requires `segmentId`, a `none` target, a
+  `dialogue-finished` done and no capture/needs; a challenge step requires a
+  challenge target, `challenge-passed` with exactly one whole-challenge
+  checkpoint and no segmentId/capture.
 - Captures may be produced only by `parameter-value`, `record-selected` and
-  `incident-open`. An unknown condition may carry a capture under the
-  parent-agreed precedence, but exposes no executable producer and emits no
-  value. Later known targets keep their mandatory literal defaults.
+  `incident-open`, and never by a /2 dialogue or challenge step.
 - A captured `default` may be `null` only for the `incident` target's
-  `incident` value.
-- Unknown fields reject at every object level. Escaped lone surrogates become
-  U+FFFD in values and keys, matching the Go contract. Character budgets count
-  code points; byte budgets count exact input bytes.
+  `incident` value. Unknown fields reject at every object level. Escaped lone
+  surrogates become U+FFFD in values and keys, matching the Go contract.
+  Character budgets count code points; byte budgets count exact input bytes.
+- Positive integers keep their canonical decimal lexeme with no
+  machine-integer cap, so `2^53`, the `uint64` boundary and larger values
+  survive exactly. Fractions, exponents, signs, zero and `null` refuse.
 - A `{ "walkthrough": "<id>" }` exit is checked against the ID grammar; the
-  referenced walkthrough's existence in the same project is external caller
-  context. Target asset existence/readability is also external.
+  referenced walkthrough's existence and target asset existence are external
+  caller context.
 
 ## Shared corpus
 
-`fixtures/core-704501d/` contains byte-identical copies of the canonical Core
-corpus at `704501dd1b46b2da330574b6bf8aa53a07a25a4d`. `provenance.json` records
-every file hash and the corpus hash; `walkthrough-parity.spec.ts` re-hashes the
-checked-in bytes and runs every vector. Tests never read a sibling checkout or
-the network.
+`fixtures/core-704501d/` contains byte-identical copies of the canonical /1
+corpus at `704501dd1b46b2da330574b6bf8aa53a07a25a4d`.
+`fixtures/core-9430537/` contains byte-identical copies of the separately
+versioned /2 training corpus at `943053767769e9b44dda9eb701bd25703b03a574`,
+including registry and envelope shape vectors. Each `provenance` file records
+every file hash and its corpus hash; the training provenance also records the
+unchanged base /1 corpus hash. The parity specs re-hash the checked-in bytes and
+run every vector through the explicit entry point named by `operation`. Tests
+never read a sibling checkout or the network.

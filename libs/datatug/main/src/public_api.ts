@@ -120,6 +120,71 @@ export {
   type WalkthroughValue,
 } from './lib/walkthroughs/walkthrough-contract';
 export { parseWalkthroughDeclaration } from './lib/walkthroughs/walkthrough-declaration';
+
+// Opt-in walkthrough /2 training declaration, source pins, registry and
+// checkpoint contracts. Pure and framework-free like the /1 contract above.
+export {
+  WALKTHROUGH_SCHEMA_V2,
+  WALKTHROUGH_MAX_ATTEMPT_ID_LENGTH,
+  WALKTHROUGH_COMPLETION_WHOLE_CHALLENGE,
+  walkthroughAssetReferenceProjection,
+  walkthroughPackageReferenceProjection,
+  walkthroughContentPinProjection,
+  walkthroughTrainingProjection,
+  type WalkthroughAssetReference,
+  type WalkthroughCheckpointMapping,
+  type WalkthroughContentPin,
+  type WalkthroughPackageReference,
+  type WalkthroughTrainingDeclaration,
+  type WalkthroughTrainingParseResult,
+} from './lib/walkthroughs/walkthrough-contract';
+export { parseWalkthroughTrainingDeclaration } from './lib/walkthroughs/walkthrough-declaration';
+export {
+  equalAssetReference,
+  equalContentPin,
+  equalPackageReference,
+  resolveWalkthroughTraining,
+  validContentPin,
+  verifyAssetReferenceBytes,
+  walkthroughDeclaredIdentity,
+  type WalkthroughAdmittedChallengeStep,
+  type WalkthroughAdmittedTraining,
+  type WalkthroughChallengeBinding,
+  type WalkthroughDeclaredWalkthrough,
+  type WalkthroughPackageInventory,
+  type WalkthroughProjectAuthority,
+  type WalkthroughProjectBinding,
+  type WalkthroughProjectIdentity,
+  type WalkthroughResolution,
+  type WalkthroughSourceContext,
+  type WalkthroughTrainingOwnerContext,
+} from './lib/walkthroughs/walkthrough-source';
+export {
+  WALKTHROUGH_ENVELOPE_OUTCOMES,
+  WALKTHROUGH_MATCH_REASONS,
+  admitWalkthroughCheckpointEnvelope,
+  admitWalkthroughStoryChapter,
+  matchWalkthroughCheckpointEnvelope,
+  matchWalkthroughRetainedCompletion,
+  parseWalkthroughCheckpointEnvelope,
+  parseWalkthroughStoryRegistryEntry,
+  projectWalkthroughEnvelopeDraft,
+  projectWalkthroughStoryRegistryEntry,
+  validateWalkthroughActiveWait,
+  type WalkthroughActiveWait,
+  type WalkthroughCheckpointEnvelope,
+  type WalkthroughCompletionRecord,
+  type WalkthroughDialogueChallengeBinding,
+  type WalkthroughEnvelopeAdmission,
+  type WalkthroughEnvelopeDraft,
+  type WalkthroughEnvelopeResult,
+  type WalkthroughMatchDecision,
+  type WalkthroughMatchVerdict,
+  type WalkthroughRegistryAdmission,
+  type WalkthroughRouteDescriptor,
+  type WalkthroughStoryRegistryEntry,
+  type WalkthroughStoryRegistryResult,
+} from './lib/walkthroughs/walkthrough-envelope';
 export {
   WalkthroughContractError,
   WalkthroughIssueCode,
