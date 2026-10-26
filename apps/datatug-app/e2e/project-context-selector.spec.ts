@@ -12,6 +12,11 @@ test.skip(
 );
 
 
+// The first assertion after a cold load (goto/reload in a fresh document) waits for the dev-mode app to boot and then
+// read the project's environments from the GitHub fake: the app's first GitHub request alone came 4.2 s after goto on
+// CI's 2-vCPU runner (run 40243461442), so the 5 s default flaked with all five choices rendered just after it.
+const coldLoad = { timeout: 20_000 };
+
 test('environment selector follows project data, URL, reload, and Clear', async ({
   page,
 }) => {
@@ -19,7 +24,7 @@ test('environment selector follows project data, URL, reload, and Clear', async 
   const selector = page.locator('sneat-datatug-menu-env-selector ion-select');
   const environmentControls = page.locator('sneat-datatug-menu-env-selector');
   const choices = environmentControls.getByRole('group', { name: 'Choose an environment' });
-  await expect(choices.getByRole('button')).toHaveCount(5);
+  await expect(choices.getByRole('button')).toHaveCount(5, coldLoad);
   await expect(selector).toHaveCount(0);
   await expect(page.locator('sneat-datatug-project-menu-top').getByRole('link', { name: 'Environments', exact: true })).toHaveCount(0);
   await environmentControls.getByRole('link', { name: 'Environments', exact: true }).click();
@@ -46,7 +51,7 @@ test('environment selector follows project data, URL, reload, and Clear', async 
   const reloadedSelector = page.locator(
     'sneat-datatug-menu-env-selector ion-select',
   );
-  await expect(reloadedSelector).toHaveJSProperty('value', 'local');
+  await expect(reloadedSelector).toHaveJSProperty('value', 'local', coldLoad);
 
   await page
     .locator('sneat-datatug-menu-env-selector ion-button[color="medium"]')
@@ -58,6 +63,8 @@ test('environment selector follows project data, URL, reload, and Clear', async 
   await expect(choices.getByRole('button')).toHaveCount(5);
   await page.reload();
   await expect(page).toHaveURL(/\/demo-project-1\/?$/);
+  // Wait for the reloaded project's environments, so the Clear button's absence below is checked on a booted page.
+  await expect(choices.getByRole('button')).toHaveCount(5, coldLoad);
   await expect(
     page.locator('sneat-datatug-menu-env-selector ion-button[color="medium"]'),
   ).toHaveCount(0);

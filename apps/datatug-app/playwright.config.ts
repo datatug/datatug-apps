@@ -160,6 +160,8 @@ export default defineConfig({
       testDir: './e2e/journey',
       // The session-continuity journey has its own agent fixture (and CLI pin, DATATUG_SESSION_CLI_REF).
       testIgnore: ['session-continuity.spec.ts'],
+      // @live-network tests call a third-party service from the real agent; only the non-gating live step opts in.
+      grepInvert: process.env['DATATUG_E2E_LIVE_NETWORK'] ? undefined : /@live-network/,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: demodbChromiumLaunch,
