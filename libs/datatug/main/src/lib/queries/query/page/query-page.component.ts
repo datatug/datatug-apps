@@ -491,6 +491,13 @@ import {
   IParameter,
   IParameterDef,
 } from '../../../models/definition/parameter';
+import { ProductActivityService } from '../../../services/product-activity.service';
+import {
+  activityNumberScalar,
+  activityProjectFromRef,
+  activityScalarFromTypedValue,
+} from '../../../services/product-activity-projection';
+import type { WalkthroughActivityScalar } from '@datatug/product-profiles/tab-runtime';
 import { httpRequestSaveProblem } from '../../http-request-rules';
 import {
   IHttpQueryRequest,
@@ -835,6 +842,24 @@ function nativeTypedValue(parameter: IParameterDef, raw: string): TypedValue {
           'This integer cannot be represented losslessly by SQL.',
         );
   return value;
+}
+
+/** One validated native editor value as the accepted activity scalar; numbers keep the editor lexeme. */
+function nativeParameterScalar(
+  value: TypedValue,
+  raw: string,
+): WalkthroughActivityScalar | undefined {
+  if (value.type === 'boolean')
+    return typeof value.value === 'boolean'
+      ? { kind: 'boolean', value: value.value }
+      : undefined;
+  if (value.type === 'integer' || value.type === 'decimal')
+    // Already a canonical native decimal string: keep it losslessly, however long.
+    return activityNumberScalar(value.value);
+  if (value.type === 'number')
+    // The native owner already validated a JS number; keep its shortest exact form.
+    return activityNumberScalar(raw) ?? activityScalarFromTypedValue(value.value);
+  return activityScalarFromTypedValue(value.value);
 }
 
 /** A parameter's declared default (the saved demo value), typed; undefined when absent or invalid. */
@@ -1441,6 +1466,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly agentContext = inject(AgentContextService);
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly coordinator = inject(Coordinator);
+  private readonly productActivity = inject(ProductActivityService);
   private readonly queryEditorStateService = inject(QueryEditorStateService);
   private readonly envService = inject(EnvironmentService);
   private readonly changeDetector = inject(ChangeDetectorRef);
@@ -9168,7 +9194,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public onNativeParameterPicked(parameter: IParameterDef, pick: ParameterLookupPick): void {
-    this.setNativeParameterInput(parameter, String(pick.value));
+    // Ordinary pick application only. Publishing a lookup pick as activity is
+    // withheld to B2: the lookup child captures only its parameter, awaits the
+    // modal/API, and its host reuse key omits store/branch/Space/transport, so
+    // an old pick cannot be proven to belong to the current query/project/auth
+    // visit here. Manual native commits still publish (see setNativeParameterInput).
+    this.setNativeParameterInput(parameter, String(pick.value), false);
     if (!this.nativeParameterErrors().has(parameter.id) && this.nativeParameterValue(parameter.id) === String(pick.value))
       this.lookupPickedParameters.set(new Set(this.lookupPickedParameters()).add(parameter.id));
   }
@@ -9228,6 +9259,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public setNativeParameterInput(
     parameter: IParameterDef,
     input: string | null | undefined,
+    commit = true,
   ): void {
     if (this.isHostedProject && this.retainedQueryPending()) {
       this.runError.set(
@@ -9254,6 +9286,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ),
       );
       this.editBinding(parameter.id, value);
+      if (commit) this.publishNativeParameter(parameter, value, raw);
     } catch {
       this.clearBinding(parameter.id);
       this.nativeParameterErrors.set(
@@ -9263,6 +9296,32 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ),
       );
     }
+  }
+
+  /**
+   * Publishes one valid native user commit (typed input or lookup pick) for the
+   * ordinary saved query actually open. Defaults, rebinds, restores and invalid
+   * drafts never reach here, and an in-progress keystroke (`commit = false`)
+   * waits for the input's own change commit.
+   */
+  private publishNativeParameter(
+    parameter: IParameterDef,
+    value: TypedValue,
+    raw: string,
+  ): void {
+    const project = activityProjectFromRef(this.project?.ref);
+    const queryId = this.queryId;
+    if (!project || !queryId) return;
+    const scalar = nativeParameterScalar(value, raw);
+    if (!scalar) return;
+    this.productActivity.publish({
+      signal: 'parameter.set',
+      project,
+      owner: 'query',
+      ownerId: queryId,
+      name: parameter.id,
+      value: scalar,
+    });
   }
 
   public chooseContextCohort(parameterId: string, factKey: string): void {
