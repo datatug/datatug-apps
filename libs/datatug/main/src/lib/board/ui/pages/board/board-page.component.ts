@@ -96,6 +96,13 @@ import { isProjectItemNotFound } from '../../../../core/project-item-not-found.e
 import { projectPageHref } from '../../../../nav/project-page-href';
 import { ErrorStateComponent } from '../../../../components/error-state/error-state.component';
 import { currentTutorialStep, tutorialSteps } from './tutorial-scenario';
+import { ProductActivityService } from '../../../../services/product-activity.service';
+import {
+  activityNumberScalar,
+  activityProjectFromRef,
+  activityScalarFromTypedValue,
+} from '../../../../services/product-activity-projection';
+import type { WalkthroughActivityScalar } from '@datatug/product-profiles/tab-runtime';
 
 interface TutorialEditor {
   readonly key: string;
@@ -116,6 +123,22 @@ interface TutorialStatus {
   readonly canNext: boolean;
   readonly canPrevious: boolean;
   readonly isComplete: boolean;
+}
+
+/** A validated board input as the accepted activity scalar, keeping a numeric lexeme the person typed. */
+function boardParameterScalar(
+  value: IParameterValueWithoutID,
+  raw: unknown,
+): WalkthroughActivityScalar | undefined {
+  if (value.type === 'boolean' || value.type === 'bit')
+    return typeof value.value === 'boolean'
+      ? { kind: 'boolean', value: value.value }
+      : undefined;
+  if (['integer', 'number', 'float', 'money'].includes(value.type))
+    return activityNumberScalar(
+      typeof raw === 'string' ? raw : String(value.value),
+    );
+  return activityScalarFromTypedValue(value.value);
 }
 
 @Component({
@@ -178,6 +201,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private readonly dataTugNavContext = inject(DatatugNavContextService);
   private readonly queryParamsService = inject(QueryParamsService);
   private readonly agentContext = inject(AgentContextService);
+  private readonly productActivity = inject(ProductActivityService);
 
   // Signals, not plain fields: this app is zoneless
   // (provideZonelessChangeDetection(), main.ts) — every one of these is
@@ -531,6 +555,14 @@ export class BoardPageComponent implements OnInit, OnDestroy {
             this.setParameterValue(parameter, def.defaultValue);
         }
         this.loading.set(false);
+        const project = activityProjectFromRef(this.projectRef());
+        if (project && board?.id)
+          this.productActivity.publish({
+            signal: 'route.loaded',
+            project,
+            routeKind: 'board',
+            assetIds: [board.id],
+          });
         if (this.tutorialRequested()) void this.openTutorial();
       });
   }
@@ -661,6 +693,19 @@ export class BoardPageComponent implements OnInit, OnDestroy {
             }
           : undefined,
       );
+    const project = activityProjectFromRef(ref);
+    if (project)
+      this.productActivity.publish({
+        signal: 'board-tutorial.progress',
+        project,
+        // The canonical saved board is the identity; cards are the working copy only.
+        boardId: session.canonical.id,
+        complete: session.isComplete,
+        cards:
+          working.rows?.flatMap((row) =>
+            (row.cards ?? []).map((card) => card.id),
+          ) ?? [],
+      });
   }
 
   addNextTutorialCard(): void {
@@ -1027,6 +1072,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   onParameterInput(parameter: IParamWithDefAndValue, raw: unknown): void {
     this.forgetLookupOrigin(parameter.def.id);
     this.setParameterValue(parameter, raw);
+    this.publishParameterSet(parameter, raw);
   }
 
   onLookupPicked(parameter: IParamWithDefAndValue, pick: ParameterLookupPick): void {
@@ -1036,6 +1082,40 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     this.usage.lookupUsed(this.projectRef());
     if (!this.parameterErrors()[parameter.def.id])
       this.lookupOrigins.update((origins) => ({ ...origins, [parameter.def.id]: true }));
+    this.publishParameterSet(parameter, pick.value);
+  }
+
+  /**
+   * Publishes only a user-committed, valid value of the board that is actually
+   * shown. `setParameterValue`'s default/asynchronous hydration path never
+   * reaches here, so loading a board is not a parameter action.
+   */
+  private publishParameterSet(
+    parameter: IParamWithDefAndValue,
+    raw: unknown,
+  ): void {
+    if (!this.parameters()?.some((current) => current.def === parameter.def))
+      return;
+    const project = activityProjectFromRef(this.projectRef());
+    const boardId = this.boardDef()?.id;
+    if (!project || !boardId || this.parameterErrors()[parameter.def.id])
+      return;
+    let value: IParameterValueWithoutID | undefined;
+    try {
+      value = parseBoardParameterValue(parameter.def, raw);
+    } catch {
+      return;
+    }
+    const scalar = value && boardParameterScalar(value, raw);
+    if (!scalar) return;
+    this.productActivity.publish({
+      signal: 'parameter.set',
+      project,
+      owner: 'board',
+      ownerId: boardId,
+      name: parameter.def.id,
+      value: scalar,
+    });
   }
 
   private forgetLookupOrigin(id: string): void {

@@ -91,6 +91,11 @@ import {
   CardNotFoundError,
   ProjectCardsService,
 } from './project-cards.service';
+import { ProductActivityService } from '../services/product-activity.service';
+import {
+  activityProjectFromRef,
+  activityScalarFromTypedValue,
+} from '../services/product-activity-projection';
 
 addIcons({
   addOutline,
@@ -166,6 +171,7 @@ export class CardPageComponent {
   private readonly router = inject(Router);
   private readonly alerts = inject(AlertController);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly productActivity = inject(ProductActivityService);
   protected readonly ctx = injectCardsContext();
   protected readonly cache = inject(PROJECT_CARD_RESULTS);
   protected readonly kindLabels = WIDGET_KIND_LABELS;
@@ -304,6 +310,14 @@ export class CardPageComponent {
         next: (card) => {
           this.adopt(card);
           this.loading.set(false);
+          const project = activityProjectFromRef(this.ctx.ref());
+          if (project && card.id)
+            this.productActivity.publish({
+              signal: 'route.loaded',
+              project,
+              routeKind: 'card',
+              assetIds: [card.id],
+            });
         },
         error: (error: unknown) => {
           this.loading.set(false);
@@ -547,6 +561,7 @@ export class CardPageComponent {
   protected previewLookupPicked(id: string, pick: ParameterLookupPick): void {
     this.setPreviewText(id, String(pick.value));
     this.previewPicked.update((all) => ({ ...all, [id]: true }));
+    this.publishPreviewParameter(id, pick.value);
   }
 
   protected asParameterDef(param: object): IParameterDef {
@@ -581,6 +596,32 @@ export class CardPageComponent {
     }
     this.previewText.set(text);
     this.previewInputError.set({});
+    for (const p of this.previewCard()?.parameters ?? []) {
+      const value = values[p.id];
+      if (value === undefined || value === null) continue;
+      this.publishPreviewParameter(p.id, value);
+    }
+  }
+
+  /**
+   * Publishes a card-owned input only when the card being previewed and the
+   * project are both real. The card owner ID is the card's own ID, never a
+   * nested widget's query ID.
+   */
+  private publishPreviewParameter(name: string, value: unknown): void {
+    const card = this.previewCard();
+    const project = activityProjectFromRef(this.ctx.ref());
+    if (!card?.id || !project) return;
+    const scalar = activityScalarFromTypedValue(value);
+    if (!scalar) return;
+    this.productActivity.publish({
+      signal: 'parameter.set',
+      project,
+      owner: 'card',
+      ownerId: card.id,
+      name,
+      value: scalar,
+    });
   }
   protected refreshPreview(): void {
     this.view()?.refresh();

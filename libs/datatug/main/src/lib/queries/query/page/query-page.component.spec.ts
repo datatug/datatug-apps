@@ -55,6 +55,8 @@ import { GithubProjectReaderService } from '../../../services/repo/github/github
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
 import type { QueryDispatchRequest } from '../../query-dispatch';
 import type { DetectiveState } from '../../../detective/models';
+import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
+import { ProductActivityService } from '../../../services/product-activity.service';
 import { graphFixturePlan } from '../../public-data/native-graph.spec-helper';
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { createOutputStores, replaceGraphOutput, openLocalResult, deleteLocalResult, type LocalResultDescriptor } from '../../federated-local-results';
@@ -11399,6 +11401,43 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
     component.onNativeParameterPicked(customer, { value: '012', key: { type: 'string', value: '012' } });
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
+  });
+
+  it('publishes a native parameter only for a committed valid user value or lookup pick', async () => {
+    const albumId: IParameterDef = { id: 'AlbumId', type: 'integer' };
+    component = await createComponent({ ...legacySqlDef, parameters: [albumId] });
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) => seen.push(activity));
+
+    // An in-progress keystroke commits the binding but is not the user's commit.
+    component.setNativeParameterInput(albumId, '12', false);
+    expect(seen).toEqual([]);
+    // The input's own change commit publishes the lossless native lexeme.
+    component.setNativeParameterInput(albumId, '12');
+    // Invalid drafts and a clear are not parameter values.
+    component.setNativeParameterInput(albumId, 'abc');
+    component.setNativeParameterInput(albumId, '');
+    // A lookup pick is a commit too.
+    component.onNativeParameterPicked(albumId, { value: 7, key: { type: 'integer', value: '7' } });
+
+    expect(seen).toEqual([
+      {
+        signal: 'parameter.set',
+        project: project.ref,
+        owner: 'query',
+        ownerId: legacySqlDef.id,
+        name: 'AlbumId',
+        value: { kind: 'number', lexeme: '12' },
+      },
+      {
+        signal: 'parameter.set',
+        project: project.ref,
+        owner: 'query',
+        ownerId: legacySqlDef.id,
+        name: 'AlbumId',
+        value: { kind: 'number', lexeme: '7' },
+      },
+    ]);
   });
 
   it('blocks direct Run for invalid optional SQL input before agent dispatch and accepts lossless signed integers', async () => {

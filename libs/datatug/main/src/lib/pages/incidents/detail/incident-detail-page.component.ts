@@ -1,4 +1,11 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -38,6 +45,8 @@ import {
 import { IncidentReadPanelsComponent } from './incident-read-panels.component';
 import { agentBaseUrl } from '../../../services/repo/agent-url';
 import { projectPageHref } from '../../../nav/project-page-href';
+import { ProductActivityService } from '../../../services/product-activity.service';
+import { activityProjectFromRef } from '../../../services/product-activity-projection';
 
 /**
  * The incident detail page. Its route (`incidents/:storeId/:incidentId`)
@@ -78,6 +87,8 @@ export class IncidentDetailPageComponent {
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly incidentClient = inject(IncidentClientService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly productActivity = inject(ProductActivityService);
+  private lastPublishedVisitKey: string | undefined;
   protected readonly contextMutationError = signal<string | undefined>(
     undefined,
   );
@@ -109,6 +120,55 @@ export class IncidentDetailPageComponent {
   protected readonly evidence = this.page.evidence;
   protected readonly participants = this.page.participants;
   protected readonly projects = this.page.projects;
+
+  constructor() {
+    // A real, currently displayed detail read is the visit; a timeline
+    // refresh, an error, a history (`at`) repaint or a stale response is not.
+    effect(() => {
+      const context = this.requestContext();
+      const incident = this.incident();
+      const incidentId = this.incidentId();
+      if (!context || !incident || !incidentId) return;
+      if (this.page.queryParams().get('at')) return;
+      const projectRef = incidentProjectRefFromUrl(this.router.url);
+      if (
+        !projectRef ||
+        projectRef.projectId !== context.scope.project ||
+        incident.ref.storeId !== context.scope.storeId ||
+        incident.ref.incidentId !== incidentId
+      )
+        return;
+      const project = activityProjectFromRef(projectRef);
+      if (!project) return;
+      const visitKey = JSON.stringify([
+        project.storeId,
+        project.projectId,
+        project.spaceID,
+        project.projectApi,
+        project.branch,
+        context.agentStoreId,
+        context.scope.storeId,
+        incidentId,
+      ]);
+      if (this.lastPublishedVisitKey === visitKey) return;
+      this.lastPublishedVisitKey = visitKey;
+      // Build both payloads before either publication: a reentrant listener
+      // navigating away cannot change what the other listeners receive.
+      const opened = {
+        signal: 'incident.opened' as const,
+        project,
+        incident: { storeId: context.scope.storeId, incidentId },
+      };
+      const loaded = {
+        signal: 'route.loaded' as const,
+        project,
+        routeKind: 'incident',
+        assetIds: [incidentId],
+      };
+      this.productActivity.publish(opened);
+      this.productActivity.publish(loaded);
+    });
+  }
 
   protected readonly incidentListUrl = computed(() => {
     const context = this.requestContext();

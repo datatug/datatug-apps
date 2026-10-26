@@ -109,6 +109,8 @@ import { PageContentComponent } from '../components/page-content/page-content.co
 import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
 import { shieldCheckmarkOutline } from 'ionicons/icons';
 import { summarizeCheck } from './check-summary';
+import { ProductActivityService } from '../services/product-activity.service';
+import { activityProjectFromRef } from '../services/product-activity-projection';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
 
@@ -193,6 +195,7 @@ export class ChecksPageComponent {
   private readonly document = inject(DOCUMENT);
   protected readonly scope = useDetectivePageContext();
   private readonly destroyRef = inject(DestroyRef);
+  private readonly productActivity = inject(ProductActivityService);
   private runLifetime = new AbortController();
   private readonly nativeRunLifetime = useNativeRunLifetime();
   private readonly evidenceInjector = inject(Injector);
@@ -368,6 +371,30 @@ export class ChecksPageComponent {
     this.busy.set(false);
     this.error.set('');
     this.message.set('');
+  });
+  private lastRouteLoadedKey: string | undefined;
+  /** A matching Check route has settled for the current project scope. */
+  private readonly publishRouteLoaded = effect(() => {
+    const check = this.current();
+    if (!check) return;
+    const project = activityProjectFromRef(this.scope.ref());
+    if (!project) return;
+    const key = JSON.stringify([
+      project.storeId,
+      project.projectId,
+      project.spaceID,
+      project.projectApi,
+      project.branch,
+      check.id,
+    ]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project,
+      routeKind: 'check',
+      assetIds: [check.id],
+    });
   });
   private isCurrentScope(identity: string | undefined): boolean {
     return !!identity && identity === this.pageIdentity();
@@ -1592,6 +1619,7 @@ export class ChecksPageComponent {
       await this.refresh();
       if (!this.isCurrentScope(identity)) return;
       this.selectedRun.set(admittedRun);
+      this.publishCheckCompleted(admittedRun);
       this.retainedRunLink.set(
         retainedLink ? { ...retainedLink, runId: admittedRun.id } : undefined,
       );
@@ -1628,6 +1656,23 @@ export class ChecksPageComponent {
     } finally {
       if (this.isCurrentScope(identity)) this.busy.set(false);
     }
+  }
+  /**
+   * Publishes the actual admitted run's own Check ID and outcome, after the
+   * existing current-scope fence. A pending/error/unknown outcome, a validator
+   * result or a requested-but-not-admitted version is never a completion.
+   */
+  private publishCheckCompleted(run: CheckRun): void {
+    if (run.executionStatus !== 'completed') return;
+    if (run.outcome !== 'pass' && run.outcome !== 'fail') return;
+    const project = activityProjectFromRef(this.scope.ref());
+    if (!project || !run.checkId) return;
+    this.productActivity.publish({
+      signal: 'check.completed',
+      project,
+      checkId: run.checkId,
+      outcome: run.outcome,
+    });
   }
   protected viewRun(run: CheckRun): void {
     this.selectedRun.set(run);
