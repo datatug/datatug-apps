@@ -1,3 +1,10 @@
+// @vitest-module-isolation
+// This spec pins a genuinely fresh Emscripten module's 8 MiB cold-start memory. The production engine caches one
+// module per JS realm on purpose (a second initialization in the same realm corrupts the runtime), so if another
+// grading spec in the same shared worker has already used that module and grown its WASM memory, the first
+// assertion below would observe the grown buffer instead of the cold start. The marker keeps this file out of the
+// shared `datatug-main:test` run; `test-isolated` (its declared dependency) runs it exactly once in its own module
+// graph. The native-growth ceiling, real 100 MiB allocation and refusal of 140 MiB below are unchanged.
 import type { Sqlite3Static } from '@sqlite.org/sqlite-wasm';
 import { ChallengeRuntimeError } from './challenge-errors';
 import {
