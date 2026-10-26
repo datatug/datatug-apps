@@ -28,9 +28,16 @@
  *   admission* for that namespace, but it does not hide individual durable
  *   values: reads keep working and new values are kept in memory with an
  *   explicit warning.
+ * - A removal loads and validates the namespace's durable accounting before it
+ *   mutates anything, so it never replaces another owner's index with an empty
+ *   one. When that accounting cannot be trusted, the durable value is removed
+ *   but the index is left untouched and the metadata failure is reported.
  * - A memory budget that cannot admit another clean copy still reports the
  *   durable value (read-through), so an unrelated owner never looks like fresh
  *   missing data merely because another record filled the cache.
+ * - Constructor limits must be finite safe integers inside their documented
+ *   per-field ranges. Invalid configuration is rejected before any namespace
+ *   state is created or admitted instead of silently disabling a bound.
  *
  * Stale-writer revocation:
  *
@@ -55,21 +62,46 @@ export interface TabStoragePort {
 }
 
 export interface BoundedTabLimits {
-  /** Largest single value, in UTF-8 bytes. Larger values are refused, never truncated. */
+  /**
+   * Largest single value, in UTF-8 bytes. A safe integer in
+   * `0..Number.MAX_SAFE_INTEGER`; `0` admits only empty values.
+   */
   readonly maxValueBytes: number;
-  /** Largest number of records in one namespace. */
+  /**
+   * Largest number of records in one namespace. A safe integer in
+   * `0..Number.MAX_SAFE_INTEGER`; `0` admits no records.
+   */
   readonly maxEntries: number;
-  /** Largest total UTF-8 value bytes in one namespace. */
+  /**
+   * Largest total UTF-8 value bytes in one namespace. A safe integer in
+   * `0..Number.MAX_SAFE_INTEGER`; `0` admits only empty values.
+   */
   readonly maxTotalBytes: number;
-  /** Largest number of denied-removal tombstones kept before a removal is refused. */
+  /**
+   * Largest number of denied-removal tombstones kept before a removal is
+   * refused. A safe integer in `0..Number.MAX_SAFE_INTEGER`; `0` refuses every
+   * denied removal.
+   */
   readonly maxTombstones: number;
-  /** Largest storage-key length, in UTF-16 code units. */
+  /**
+   * Largest storage-key length, in UTF-16 code units. A safe integer in
+   * `0..Number.MAX_SAFE_INTEGER`; `0` admits no keys.
+   */
   readonly maxKeyChars: number;
-  /** Largest serialized namespace index, in UTF-8 bytes. */
+  /**
+   * Largest serialized namespace index, in UTF-8 bytes. A safe integer in
+   * `0..Number.MAX_SAFE_INTEGER`; `0` keeps every write in memory.
+   */
   readonly maxMetadataBytes: number;
-  /** Largest number of logical write generations retained by one realm. */
+  /**
+   * Largest number of logical write generations retained by one realm. A safe
+   * integer in `1..Number.MAX_SAFE_INTEGER`; the ledger always needs one slot.
+   */
   readonly maxGenerations: number;
-  /** Largest namespace string, in UTF-8 bytes. */
+  /**
+   * Largest namespace string, in UTF-8 bytes. A safe integer in
+   * `1..Number.MAX_SAFE_INTEGER`; an admitted namespace is never empty.
+   */
   readonly maxNamespaceBytes: number;
 }
 
@@ -211,6 +243,23 @@ function sameLimits(
   );
 }
 
+/**
+ * Rejects a limit that would make a comparison false or meaningless instead of
+ * silently falling back to a permissive default. `Number.isSafeInteger` also
+ * excludes `NaN`, both infinities and fractional values.
+ */
+function checkedLimit(
+  field: keyof BoundedTabLimits,
+  value: number,
+  minimum: number,
+): number {
+  if (!Number.isSafeInteger(value) || value < minimum)
+    throw new Error(
+      `Bounded tab storage limit ${field} must be a safe integer between ${String(minimum)} and ${String(Number.MAX_SAFE_INTEGER)}.`,
+    );
+  return value;
+}
+
 function realmFor(
   storage: TabStoragePort | undefined,
   namespace: string,
@@ -344,25 +393,51 @@ export class BoundedTabStore {
     this.#storage = storage;
     this.#namespace = options.namespace;
     const overrides = options.limits ?? {};
+    // Validate every resolved value before `realmFor` creates or joins a realm,
+    // so a rejected configuration consumes no namespace slot or text budget.
     this.limits = Object.freeze({
-      maxValueBytes:
+      maxValueBytes: checkedLimit(
+        'maxValueBytes',
         overrides.maxValueBytes ?? DEFAULT_BOUNDED_TAB_LIMITS.maxValueBytes,
-      maxEntries:
+        0,
+      ),
+      maxEntries: checkedLimit(
+        'maxEntries',
         overrides.maxEntries ?? DEFAULT_BOUNDED_TAB_LIMITS.maxEntries,
-      maxTotalBytes:
+        0,
+      ),
+      maxTotalBytes: checkedLimit(
+        'maxTotalBytes',
         overrides.maxTotalBytes ?? DEFAULT_BOUNDED_TAB_LIMITS.maxTotalBytes,
-      maxTombstones:
+        0,
+      ),
+      maxTombstones: checkedLimit(
+        'maxTombstones',
         overrides.maxTombstones ?? DEFAULT_BOUNDED_TAB_LIMITS.maxTombstones,
-      maxKeyChars:
+        0,
+      ),
+      maxKeyChars: checkedLimit(
+        'maxKeyChars',
         overrides.maxKeyChars ?? DEFAULT_BOUNDED_TAB_LIMITS.maxKeyChars,
-      maxMetadataBytes:
+        0,
+      ),
+      maxMetadataBytes: checkedLimit(
+        'maxMetadataBytes',
         overrides.maxMetadataBytes ??
-        DEFAULT_BOUNDED_TAB_LIMITS.maxMetadataBytes,
-      maxGenerations:
+          DEFAULT_BOUNDED_TAB_LIMITS.maxMetadataBytes,
+        0,
+      ),
+      maxGenerations: checkedLimit(
+        'maxGenerations',
         overrides.maxGenerations ?? DEFAULT_BOUNDED_TAB_LIMITS.maxGenerations,
-      maxNamespaceBytes:
+        1,
+      ),
+      maxNamespaceBytes: checkedLimit(
+        'maxNamespaceBytes',
         overrides.maxNamespaceBytes ??
-        DEFAULT_BOUNDED_TAB_LIMITS.maxNamespaceBytes,
+          DEFAULT_BOUNDED_TAB_LIMITS.maxNamespaceBytes,
+        1,
+      ),
     });
     this.#realm = realmFor(storage, options.namespace, this.limits);
   }
@@ -518,6 +593,10 @@ export class BoundedTabStore {
     const realm = this.#realm;
     if (realm.tombstones.has(key)) {
       realm.cells.delete(key);
+      // Every successful removal, including this repeated confirmation of an
+      // existing tombstone, revokes writers that acquired a generation before
+      // it. Suppression itself is retained.
+      this.#bumpGeneration(key);
       return this.#storage === undefined
         ? {
             removed: true,
@@ -536,11 +615,19 @@ export class BoundedTabStore {
         warning: BOUNDED_TAB_MEMORY_WARNING,
       };
     }
+    // Load and validate the actual durable accounting before mutating it. A
+    // fresh realm has no cached index; persisting straight away would replace
+    // every other owner's recorded entry with an empty index. When the metadata
+    // cannot be trusted this marks the realm untrusted, so the persist below is
+    // skipped and the unknown accounting is left untouched.
+    this.#loadIndex();
     try {
       this.#storage.removeItem(key);
       realm.cells.delete(key);
       this.#dropIndexEntry(key);
-      const metadataPersisted = !realm.metadataTrusted || this.#persistIndex();
+      // A trusted index is rewritten without the removed entry. Untrusted or
+      // unreadable metadata is never replaced: the failure is reported instead.
+      const metadataPersisted = this.#persistIndex();
       this.#bumpGeneration(key);
       return {
         removed: true,
