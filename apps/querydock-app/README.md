@@ -4,7 +4,7 @@
 
 Independent Angular/Ionic zoneless SQL workspace at `/sql/`, with first-party bundles and engine assets beneath `/_querydock/`. PostgreSQL/PGlite is the initial engine; SQLite and DuckDB load only when selected for a run. Every Run/Explain creates a dedicated worker and a fresh fixture. The engine asset preparation target runs before `pnpm nx build querydock-app --configuration=production` and copies pinned WASM/data/licenses into `dist/apps/querydock-app/browser`. Domain routing remains owned by the later edge dispatcher.
 
-The workspace reuses the shared DataTug SQL source editor and results grid through narrow `@datatug/query-ui/*` entries, with no authentication, billing or telemetry providers. SQL editing retains its shared defaults; JSON/CSV use the same lossless editor in plain-text mode. Local category charts reuse neutral category-bar preparation without hosted rights receipts. Charts admit complete results with distinct text categories and exact nonnegative safe integer counts; other shapes explain their limitation.
+The workspace reuses the shared DataTug SQL source editor and results grid through narrow `@datatug/query-ui/*` entries, with no billing or telemetry providers. Firebase authentication is loaded only after an explicit online save/delete intent; anonymous local work does not fetch its initializer chunk. SQL editing retains its shared defaults; JSON/CSV use the same lossless editor in plain-text mode. Local category charts reuse neutral category-bar preparation without hosted rights receipts. Charts admit complete results with distinct text categories and exact nonnegative safe integer counts; other shapes explain their limitation.
 
 Fiddles/query tabs, complete snapshots and active selection autosave atomically to IndexedDB. Storage failure keeps edits in memory and offers JSON recovery; corrupt/unsupported storage is never replaced by a silent default. Cross-tab revision conflicts require an explicit reload after downloading edits. Invalid editor/parameter/mapping input remains visibly unsaved and blocks runs or selections that could discard it. Snapshot JSON import/export uses the strict shared codec; recovery JSON can additionally include unsaved editor buffers and the full local workspace.
 
@@ -102,3 +102,71 @@ Current platform limits and stream APIs are documented at
 and [FixedLengthStream](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/).
 Engine pinning, the DataTug host and deployment workflows are unchanged. Final
 promotion/routing and authenticated publishing retain their approved gates.
+
+## Authenticated publishing preparation
+
+Save online opens a lazy Firebase-only Ionic modal using the published
+`@sneat/auth-ui/provider-buttons` secondary entry from auth-ui 0.27.42. It does
+not instantiate SneatAuthStateService, SneatUserService, Firestore or analytics.
+SDK/provider code is loaded before provider buttons enable; the fresh click calls
+Firebase directly. Cancel/error leaves the same editors and raw buffers mounted.
+The explicit publication confirmation states that anyone with the unlisted link
+can view the full schema, seed, queries and parameter values. Invalid editor,
+parameter or mapping buffers block Save and Share.
+
+The coordinator uses the fixed same-origin `/api/querydock/fiddles` HTTP API;
+credentials are omitted, redirects are refused, and a freshly obtained Firebase
+ID token belongs only to that mutation's Authorization header. User identity and
+non-anonymous/captured-user authority are rechecked around token acquisition.
+Local identity/digest/generation and account epoch checks fence suspended login,
+hash, token and HTTP completions. Exact captured JSON bodies/idempotency keys
+persist before sending and survive unknown outcomes; changed snapshots get new
+keys without discarding earlier recovery attempts. Successful receipts are
+validated against the sent digest, revision and canonical pinned URL.
+
+Online metadata uses a separate IndexedDB database, outside portable snapshots.
+It retains owner-bound receipts, uncertain attempts, recovered publication IDs,
+local Fork provenance and pending deletions. A transaction compares the prior
+metadata before replacing it, preventing stale tabs from erasing cleanup state.
+Recovery storage failure stops mutations before losing their retry information.
+A late recovered create cannot replace a newer active publication binding.
+
+Public latest/pinned URLs open through credentialless no-store reads. The bounded
+snapshot and canonical digest are verified before opening a local copy; refreshing
+an unchanged pinned copy reuses it. Share copies only a receipt matching the
+complete current canonical snapshot. Fork creates a separate local draft with
+local provenance and performs no online write. Revision conflicts retain edits
+and offer either a latest local copy or an explicitly confirmed append-base
+refresh; a subsequent save gets a new key/expected revision.
+
+Delete and cleanup retry require account authority but do not require a valid
+runnable draft. Invalid raw buffers and removed local drafts therefore cannot
+block an owner from retrying retained cleanup metadata. Public 404 is never
+interpreted as physical-cleanup completion; only authenticated DELETE 204 clears
+pending state. Interrupted cleanup can retain quota indefinitely without retry.
+
+Local evidence is provided by the app/coordinator/metadata tests and permanent
+`publishing.spec.ts` browser journeys: anonymous code/network isolation, mounted
+buffer preservation, blocked provider initialization, credentialless pinned
+reads/refresh, exact Share and local Fork. Public-read browser replies are offline
+contract fixtures, not deployed storage acceptance. Popup cancellation and token
+races use explicit unit seams; no live account publishing is claimed.
+
+The shared Firebase project is sneat-eur3-1 and the existing shared helper domain
+is auth.sneat.co. The owning DataTug auth-domain documentation records cross-site
+storage/popup problems in some browsers. Adding querydock.run to authorized
+domains alone does not prove provider login. Task 6 must verify actual provider
+popups and the final same-origin API, live private rules and edge CSP. This batch
+adds no auth bridge, provider configuration or COOP header. The CDN/Worker CSP
+integration and PostgreSQL empty-SQL-seed fix are separate pending join checks.
+
+## Actual engine-loading feedback
+
+Run/Explain show an indeterminate toolbar indicator immediately while the selected
+engine initializes, then a distinct running-query label after the worker's
+validated initialized reply. The callback is runtime-only and carries no query,
+seed or parameter values; snapshots and worker protocol messages are unchanged.
+Generation fencing clears/ignores late phases on edits, cancellation, errors and
+disposal. No percent or ETA is inferred. `loading.spec.ts` holds actual WASM
+responses for all three engines, captures English desktop/Russian 390px loading
+screenshots, then exercises running, cancellation and real recovery queries.

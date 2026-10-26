@@ -353,3 +353,59 @@ describe('dedicated-worker run lifecycle (protocol doubles, not engine acceptanc
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('local runtime phase observer', () => {
+  it.each(['sqlite', 'postgres', 'duckdb'] as const)(
+    'reports real initialization/running boundaries for %s without serializing observers',
+    async (engine) => {
+      const { controller, workers, request } = setup(),
+        onPhase = vi.fn();
+      const versions = { sqlite: '3.54.1', postgres: '18.6', duckdb: '1.5.4' };
+      const pending = controller.run({
+        snapshot: {
+          ...request().snapshot,
+          engine,
+          engineVersion: versions[engine],
+        },
+        onPhase,
+      });
+      expect(onPhase.mock.calls).toEqual([['initializing']]);
+      expect(workers[0].requests).toHaveLength(1);
+      expect(JSON.stringify(workers[0].requests)).not.toContain('onPhase');
+      workers[0].emit({
+        op: 'initialized',
+        generation: workers[0].generation,
+        engine,
+        engineVersion: versions[engine],
+      });
+      expect(onPhase.mock.calls).toEqual([['initializing'], ['running']]);
+      expect(workers[0].requests[1].op).toBe('run');
+      workers[0].complete();
+      await pending;
+      controller.dispose();
+    },
+  );
+  it('ignores observer errors and fences callbacks from cancelled sessions', async () => {
+    const { controller, workers, request } = setup(),
+      callback = vi.fn(() => {
+        throw new Error('view observer failed');
+      });
+    const pending = controller.run({ ...request(), onPhase: callback });
+    const failure = expect(pending).rejects.toMatchObject({
+      code: 'cancelled',
+    });
+    const late = workers[0].onmessage;
+    controller.cancel();
+    late?.({
+      data: {
+        op: 'initialized',
+        generation: workers[0].generation,
+        engine: 'sqlite',
+        engineVersion: '3.54.1',
+      },
+    });
+    await failure;
+    expect(callback).toHaveBeenCalledExactlyOnceWith('initializing');
+    controller.dispose();
+  });
+});

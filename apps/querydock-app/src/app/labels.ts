@@ -53,7 +53,8 @@ const en = {
     'Safe mode prefixes formula-like text with an apostrophe. Disable it only when you need the original text.',
   truncated: 'Truncated: row, column, cell-data or schema limit reached.',
   loading: 'Loading…',
-  running: 'Running…',
+  running: 'Running query…',
+  loadingEngine: 'Loading engine…',
   initializing:
     'Engine initialization can take up to 60 seconds; execution is limited to 10 seconds.',
   saved: 'Saved only in this browser',
@@ -73,7 +74,7 @@ const en = {
   close: 'Close',
   ready: 'Runs in your browser',
   privacy:
-    'Draft contents and queries stay local. Engine assets load from this site.',
+    'Local runs keep data in this browser. Only confirmed online publication sends your full snapshot.',
   mapped:
     'CSV needs a header; JSON accepts row objects/arrays. Mapped columns must match the source and schema.',
   selectedFile: 'Seed table file',
@@ -161,7 +162,8 @@ const ru: Record<LabelKey, string> = {
   truncated:
     'Усечение: достигнут лимит строк, столбцов, данных ячеек или схемы.',
   loading: 'Загрузка…',
-  running: 'Выполнение…',
+  running: 'Выполнение запроса…',
+  loadingEngine: 'Загрузка движка…',
   initializing:
     'Инициализация движка — до 60 секунд; выполнение — до 10 секунд.',
   saved: 'Сохранено только в этом браузере',
@@ -181,7 +183,7 @@ const ru: Record<LabelKey, string> = {
   close: 'Закрыть',
   ready: 'Выполняется в браузере',
   privacy:
-    'Черновики и запросы остаются локально. Файлы движков загружаются с этого сайта.',
+    'Локальные запуски сохраняют данные в браузере. Полный снимок отправляется только после подтверждения онлайн-публикации.',
   mapped:
     'CSV требует заголовок; JSON принимает объекты или массивы строк. Столбцы должны соответствовать данным и схеме.',
   selectedFile: 'Файл таблицы',

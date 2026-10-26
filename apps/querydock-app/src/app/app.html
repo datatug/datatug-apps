@@ -20,6 +20,16 @@
         >
       </ion-buttons>
     </ion-toolbar>
+    @if(workspace.running()){
+    <ion-toolbar color="light"
+      ><p class="state engine-status" role="status" aria-live="polite">
+        <ion-spinner
+          name="dots"
+          aria-hidden="true"
+        />{{workspace.phase()==='initializing'?engineLoadingText():t('running')}}
+      </p></ion-toolbar
+    >
+    }
   </ion-header>
   <ion-content>
     <main class="workspace-shell">
@@ -94,6 +104,97 @@
             ></ion-select
           ></ion-item
         >
+      </section>
+      <section class="publication-panel" [attr.aria-label]="p('title')">
+        <div class="button-row">
+          @if(signedIn()){<ion-button
+            size="small"
+            fill="clear"
+            (click)="signOutOnline()"
+            >{{p('signOut')}}</ion-button
+          >}
+          <ion-button
+            size="small"
+            [disabled]="!publication.ready() || publication.busy() || !workspace.ready() || !!workspace.validationError() || hasParameterError()"
+            (click)="saveOnline()"
+            >{{p('save')}}</ion-button
+          >
+          <ion-button
+            size="small"
+            fill="outline"
+            [disabled]="!publication.shareReceipt() || !!workspace.validationError() || hasParameterError()"
+            (click)="shareOnline()"
+            >{{p('share')}}</ion-button
+          >
+          <ion-button
+            size="small"
+            fill="clear"
+            [disabled]="!(publication.shareReceipt() || latestReceipt()) || !!workspace.validationError() || hasParameterError()"
+            (click)="forkLocally()"
+            >{{p('fork')}}</ion-button
+          >
+          @if(latestReceipt(); as saved){
+          <ion-button
+            size="small"
+            fill="clear"
+            [disabled]="publication.busy()"
+            (click)="openPublic(saved.id)"
+            >{{p('reviewLatest')}}</ion-button
+          >
+          <ion-button
+            size="small"
+            fill="clear"
+            [disabled]="publication.busy() || !!workspace.validationError() || hasParameterError()"
+            (click)="resolveRevision()"
+            >{{p('resolve')}}</ion-button
+          >
+          <ion-button
+            size="small"
+            fill="clear"
+            color="danger"
+            [disabled]="publication.busy()"
+            (click)="deleteOnline()"
+            >{{p('delete')}}</ion-button
+          >
+          }
+        </div>
+        @if(publication.busy()){
+        <p role="status">{{p('saving')}}</p>
+        } @if(publication.message()){
+        <p role="status">{{publication.message()}}</p>
+        } @if(publicNotice()){
+        <p role="status">{{publicNotice()}}</p>
+        } @if(copiedLink()){<a [href]="copiedLink()">{{copiedLink()}}</a>}
+        @for(attempt of publication.currentMetadata().attempts;track
+        attempt.key){
+        <ion-button
+          size="small"
+          fill="outline"
+          [disabled]="publication.busy() || !!workspace.validationError() || hasParameterError()"
+          (click)="publication.retry(workspace.drafts.workspace().activeFiddleId,attempt)"
+          >{{p('retry')}} · {{attempt.digest.slice(0,8)}}</ion-button
+        >
+        } @for(saved of recoveredPublications();track saved.uid +
+        saved.receipt.id){
+        <ion-button
+          size="small"
+          fill="clear"
+          color="danger"
+          [disabled]="publication.busy()"
+          (click)="publication.delete(workspace.drafts.workspace().activeFiddleId,saved.receipt.id,deleteConfirmation)"
+          >{{p('delete')}} · {{saved.receipt.id}}</ion-button
+        >
+        } @for(pending of pendingDeletions();track pending.uid + pending.id){
+        <p>{{p('pending')}}</p>
+        <ion-button
+          size="small"
+          fill="outline"
+          [disabled]="publication.busy() || !publication.ready() || !workspace.ready()"
+          data-action="retry-deletion"
+          (click)="retryDeletion(pending)"
+          >{{p('retryDelete')}}</ion-button
+        >
+        }
       </section>
       <ion-item class="title-field"
         ><ion-input
@@ -513,12 +614,7 @@
                 >
                 }</ion-segment
               >
-              @if (workspace.running()) {
-              <p class="state" role="status">
-                <ion-spinner name="dots" /> {{ t('running') }} {{
-                t('initializing') }}
-              </p>
-              } @if (workspace.result(); as result) {
+              @if (workspace.result(); as result) {
               <p class="result-summary">
                 {{ result.rows.length }} {{ t('rows') }} · {{
                 result.columns.length }} {{ t('columnsCount') }} · {{

@@ -2,7 +2,11 @@ import { computed, signal } from '@angular/core';
 import { QueryDockDraftCoordinator } from '../drafts/draft-coordinator';
 import type { DraftDownload } from '../drafts/draft-coordinator';
 import type { QueryDockDraftRepository } from '../drafts/indexeddb-repository';
-import type { QueryDockExecutor, QueryDockRunResult } from '../execution';
+import type {
+  QueryDockExecutor,
+  QueryDockRunResult,
+  QueryDockRunPhase,
+} from '../execution';
 import { QUERYDOCK_ENGINE_VERSIONS } from '../engine-versions';
 import { createQueryDockExecutor } from '../browser-executor';
 import { namedParameterTokens } from '../parameters';
@@ -24,6 +28,7 @@ export class QueryDockWorkspaceController {
   readonly validationError = signal('');
   readonly error = signal('');
   readonly running = signal<'query' | 'explain' | null>(null);
+  readonly phase = signal<QueryDockRunPhase | null>(null);
   readonly result = signal<QueryDockRunResult | null>(null);
   readonly plan = signal<QueryDockRunResult | null>(null);
   readonly view = signal<'results' | 'chart' | 'plan' | 'messages'>('results');
@@ -177,6 +182,7 @@ export class QueryDockWorkspaceController {
     this.#executor?.dispose();
     this.#executor = undefined;
     this.running.set(null);
+    this.phase.set(null);
     this.result.set(null);
     this.plan.set(null);
     this.error.set('');
@@ -204,11 +210,20 @@ export class QueryDockWorkspaceController {
       this.plan.set(null);
     }
     this.running.set(mode ?? 'query');
+    this.phase.set('initializing');
     this.view.set(mode ? 'plan' : 'results');
     try {
       this.#executor = this.executorFactory(snapshot.engine);
       const result = await this.#executor.run({
         snapshot,
+        onPhase: (phase) => {
+          if (
+            !this.#disposed &&
+            generation === this.#generation &&
+            this.running()
+          )
+            this.phase.set(phase);
+        },
         ...(mode ? { mode } : {}),
       });
       if (this.#disposed || generation !== this.#generation) return;
@@ -233,6 +248,7 @@ export class QueryDockWorkspaceController {
         this.#executor?.dispose();
         this.#executor = undefined;
         this.running.set(null);
+        this.phase.set(null);
       }
     }
   }

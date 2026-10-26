@@ -311,3 +311,22 @@ ion-segment-button {
   --color: #bdcadc;
   --color-checked: #ff9a4d;
 }
+
+.publication-panel {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0;
+  border-block: 1px solid var(--ion-color-light);
+  overflow-wrap: anywhere;
+}
+
+.engine-status {
+  margin: 0.35rem 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+.engine-status ion-spinner {
+  width: 1.2rem;
+  height: 1.2rem;
+}

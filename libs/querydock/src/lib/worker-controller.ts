@@ -3,6 +3,7 @@ import {
   QUERYDOCK_RUN_LIMITS,
   type QueryDockExecutor,
   type QueryDockRunRequest,
+  type QueryDockRunPhase,
   type QueryDockRunResult,
 } from './execution';
 import { QueryDockRuntimeError } from './execution-errors';
@@ -22,6 +23,7 @@ interface Session {
   readonly generation: number;
   readonly snapshot: QueryDockSnapshot;
   readonly mode?: 'explain';
+  readonly onPhase?: (phase: QueryDockRunPhase) => void;
   readonly resolve: (result: QueryDockRunResult) => void;
   readonly reject: (error: Error) => void;
   readonly stream: QueryDockResultStream;
@@ -84,6 +86,7 @@ export class QueryDockWorkerController implements QueryDockExecutor {
         worker,
         generation: this.#generation,
         snapshot,
+        ...(request.onPhase ? { onPhase: request.onPhase } : {}),
         ...(request.mode ? { mode: request.mode } : {}),
         resolve,
         reject,
@@ -112,6 +115,8 @@ export class QueryDockWorkerController implements QueryDockExecutor {
           ),
         );
       this.#deadline(session);
+      this.#phase(session, 'initializing');
+      if (this.#session !== session) return;
       this.#send(session, {
         op: 'initialize',
         generation: session.generation,
@@ -142,6 +147,13 @@ export class QueryDockWorkerController implements QueryDockExecutor {
   dispose(): void {
     this.#disposed = true;
     this.invalidate('cancel');
+  }
+  #phase(session: Session, phase: QueryDockRunPhase): void {
+    try {
+      session.onPhase?.(phase);
+    } catch {
+      /* A presentation observer cannot fail the database execution. */
+    }
   }
   #send(session: Session, message: QueryDockWorkerRequest): void {
     try {
@@ -230,6 +242,8 @@ export class QueryDockWorkerController implements QueryDockExecutor {
             'protocol',
           );
         session.phase = 'run';
+        this.#phase(session, 'running');
+        if (this.#session !== session) return;
         this.#deadline(session);
         this.#send(session, {
           op: 'run',

@@ -3,14 +3,24 @@ import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { TestBed, DeferBlockBehavior } from '@angular/core/testing';
 import { AlertController } from '@ionic/angular';
 import { describe, expect, it, vi } from 'vitest';
-import { App, QUERYDOCK_WORKSPACE } from './app';
+import {
+  App,
+  QUERYDOCK_WORKSPACE,
+  QUERYDOCK_LOGIN,
+  QUERYDOCK_PUBLICATION_REPOSITORY,
+} from './app';
+import type { PublicationSession } from './publishing/contracts';
 import { SAMPLE_SNAPSHOT } from './sample';
 import {
   QueryDockWorkspaceController,
   type QueryDockDraftWorkspace,
   type QueryDockRunResult,
   exportSnapshot,
+  snapshotDigest,
 } from '@datatug/querydock';
+vi.mock('./publishing/firebase-session', () => ({
+  signOutPublication: async () => undefined,
+}));
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((yes) => {
@@ -33,7 +43,9 @@ function fileEvent(source: string): Event {
     },
   } as unknown as Event;
 }
-async function mounted() {
+async function mounted(
+  login: () => Promise<PublicationSession | null> = async () => null,
+) {
   let stored: QueryDockDraftWorkspace | null = null;
   const repository = {
     load: async () => stored,
@@ -61,6 +73,15 @@ async function mounted() {
     deferBlockBehavior: DeferBlockBehavior.Playthrough,
     providers: [
       { provide: QUERYDOCK_WORKSPACE, useValue: controller },
+      { provide: QUERYDOCK_LOGIN, useValue: login },
+      {
+        provide: QUERYDOCK_PUBLICATION_REPOSITORY,
+        useValue: {
+          load: async () => ({}),
+          put: async () => undefined,
+          close: () => undefined,
+        },
+      },
       {
         provide: AlertController,
         useValue: {
@@ -294,4 +315,157 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     );
     fixture.destroy();
   });
+});
+
+describe('publishing preserves the mounted workspace', () => {
+  it('blocks invalid parameter/mapping buffers before login or HTTP', async () => {
+    const login = vi.fn(async () => null),
+      { component, fixture } = await mounted(login);
+    component.parameterErrors.set({ minimum: 'Invalid number' });
+    component.parameterBuffers.set({ minimum: 'invalid private raw value' });
+    component.mappingBuffer.set('[invalid raw mapping');
+    component.mappingError.set('Invalid mapping');
+    component.saveOnline();
+    await fixture.whenStable();
+    expect(login).not.toHaveBeenCalled();
+    expect(component.parameterBuffers().minimum).toBe(
+      'invalid private raw value',
+    );
+    expect(component.mappingBuffer()).toBe('[invalid raw mapping');
+  });
+  it('login cancellation preserves DOM identity, query selection and late invalid raw buffers', async () => {
+    const pending = deferred<PublicationSession | null>(),
+      login = vi.fn(() => pending.promise);
+    const { component, fixture, controller } = await mounted(login);
+    const before = fixture.nativeElement.querySelector('textarea'),
+      active = controller.query().id;
+    component.saveOnline();
+    await vi.waitFor(() => expect(login).toHaveBeenCalledOnce());
+    component.parameterBuffers.set({ minimum: 'not a number' });
+    component.parameterErrors.set({ minimum: 'Invalid number' });
+    component.mappingBuffer.set('[unfinished');
+    component.mappingError.set('unfinished');
+    pending.resolve(null);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('textarea')).toBe(before);
+    expect(controller.query().id).toBe(active);
+    expect(component.parameterBuffers().minimum).toBe('not a number');
+    expect(component.mappingBuffer()).toBe('[unfinished');
+  });
+  it('login errors keep the complete local snapshot and original raw values', async () => {
+    const login = vi.fn(async () => {
+      throw new Error('popup cancelled');
+    });
+    const { component, fixture, controller } = await mounted(login);
+    const before = exportSnapshot(controller.snapshot());
+    component.saveOnline();
+    await fixture.whenStable();
+    expect(exportSnapshot(controller.snapshot())).toBe(before);
+    expect(component.publication.message()).toContain('popup cancelled');
+  });
+});
+
+it('pending deletion remains reachable with invalid current editors and parameter/mapping buffers', async () => {
+  const account: PublicationSession = {
+    uid: 'owner',
+    epoch: () => 1,
+    currentUid: () => 'owner',
+    token: async () => 'request-token',
+  };
+  const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal('fetch', fetcher);
+  const { component, fixture, controller } = await mounted(async () => account);
+  const id = 'published_abcdefghijklmnop';
+  component.publication.metadata.set({
+    removed: { receipts: {}, attempts: [], deletions: [{ uid: 'owner', id }] },
+  });
+  controller.update((snapshot) => ({ ...snapshot, title: '' }));
+  component.parameterErrors.set({ minimum: 'invalid' });
+  component.parameterBuffers.set({ minimum: 'raw invalid' });
+  component.mappingError.set('invalid');
+  component.mappingBuffer.set('[unfinished');
+  await fixture.whenStable();
+  const button = fixture.nativeElement.querySelector(
+    'ion-button[data-action="retry-deletion"]',
+  ) as HTMLButtonElement | null;
+  expect(button).not.toBeNull();
+  expect(button?.disabled).toBe(false);
+  component.retryDeletion({ localId: 'removed', uid: 'owner', id });
+  await fixture.whenStable();
+  expect(fetcher).toHaveBeenCalledWith(
+    `/api/querydock/fiddles/${id}`,
+    expect.objectContaining({ method: 'DELETE', credentials: 'omit' }),
+  );
+  expect(component.parameterBuffers().minimum).toBe('raw invalid');
+  expect(component.mappingBuffer()).toBe('[unfinished');
+  expect(controller.validationError()).not.toBe('');
+});
+
+it('A then B publication selects B for Resolve/Delete and never falls back to another owner while signed in', async () => {
+  const a = 'ownerA',
+    b = 'ownerB',
+    idA = 'publication_aaaaaaaaaaaa',
+    idB = 'publication_bbbbbbbbbbbb';
+  let current = a;
+  const login = async (): Promise<PublicationSession> => {
+    const uid = current;
+    return {
+      uid,
+      epoch: () => 1,
+      currentUid: () => current,
+      token: async () => `token-${uid}`,
+    };
+  };
+  const fetcher = vi.fn(
+    async (_path: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      if (init?.method === 'GET')
+        return Response.json({
+          id: idB,
+          revision: 2,
+          digest: await snapshotDigest(SAMPLE_SNAPSHOT),
+          snapshot: SAMPLE_SNAPSHOT,
+        });
+      const body = JSON.parse(init?.body as string),
+        id = current === a ? idA : idB;
+      return Response.json({
+        id,
+        revision: 1,
+        digest: body.digest,
+        canonicalUrl: `https://querydock.run/sql/${id}/1`,
+      });
+    },
+  );
+  vi.stubGlobal('fetch', fetcher);
+  const { component, fixture } = await mounted(login);
+  component.saveOnline();
+  await vi.waitFor(() =>
+    expect(component.publication.currentMetadata().receipts[a]).toBeDefined(),
+  );
+  await component.signOutOnline();
+  current = b;
+  component.saveOnline();
+  await vi.waitFor(() =>
+    expect(component.publication.currentMetadata().receipts[b]).toBeDefined(),
+  );
+  expect(component.latestReceipt()?.id).toBe(idB);
+  expect(component.publication.shareReceipt()?.id).toBe(idB);
+  component.resolveRevision();
+  await vi.waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      `/api/querydock/fiddles/${idB}`,
+      expect.objectContaining({ method: 'GET' }),
+    ),
+  );
+  await fixture.whenStable();
+  component.deleteOnline();
+  await vi.waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      `/api/querydock/fiddles/${idB}`,
+      expect.objectContaining({ method: 'DELETE' }),
+    ),
+  );
+  await fixture.whenStable();
+  expect(component.latestReceipt()).toBeUndefined();
+  expect(component.publication.currentMetadata().receipts[a].id).toBe(idA);
 });

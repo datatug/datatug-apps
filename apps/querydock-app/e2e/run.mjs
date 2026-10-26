@@ -17,7 +17,9 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const relative =
-      url.pathname === '/sql/' || url.pathname === '/sql'
+      url.pathname === '/sql/' ||
+      url.pathname === '/sql' ||
+      /^\/sql\/[A-Za-z0-9_-]{16,128}(?:\/[1-9][0-9]*)?\/?$/.test(url.pathname)
         ? 'index.html'
         : decodeURIComponent(
             url.pathname.replace(/^\/(?:_querydock|sql)\//, ''),

@@ -64,7 +64,7 @@
     "@sneat/app-auth": "0.27.41",
     "@sneat/auth-core": "0.27.41",
     "@sneat/auth-models": "0.27.41",
-    "@sneat/auth-ui": "0.27.41",
+    "@sneat/auth-ui": "0.27.42",
     "@sneat/components": "0.27.41",
     "@sneat/core": "0.27.41",
     "@sneat/core-public": "0.27.41",

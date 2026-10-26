@@ -10,10 +10,13 @@ export const QUERYDOCK_RUN_LIMITS = Object.freeze({
 export type QueryDockPane =
   'schema' | 'seed' | 'query' | 'parameters' | 'engine';
 /** Worker generations are owned by the controller, never supplied by callers. */
+export type QueryDockRunPhase = 'initializing' | 'running';
 export interface QueryDockRunRequest {
   readonly snapshot: QueryDockSnapshot;
   /** Runtime-only: plan a single statement without executing it. */
   readonly mode?: 'explain';
+  /** Local observer only; never serialized or sent to a worker. No source/parameter data. */
+  readonly onPhase?: (phase: QueryDockRunPhase) => void;
 }
 export interface QueryDockExecutionError {
   readonly pane: QueryDockPane;

@@ -190,3 +190,41 @@ describe('QueryDock UI execution and draft orchestration', () => {
     controller.dispose();
   });
 });
+
+describe('engine initialization presentation phase', () => {
+  it('shows initializing before executor work, then running, and clears on completion', async () => {
+    const { controller, requests, pending } = setup();
+    await controller.initialize();
+    const running = controller.run();
+    expect(controller.phase()).toBe('initializing');
+    requests[0].onPhase?.('running');
+    expect(controller.phase()).toBe('running');
+    pending[0].resolve(result('native'));
+    await running;
+    expect(controller.phase()).toBeNull();
+    controller.dispose();
+  });
+  it('clears on error/cancel/edit/dispose and prevents late phases from reviving stale loading state', async () => {
+    for (const action of ['error', 'cancel', 'edit', 'dispose']) {
+      const { controller, requests, pending } = setup();
+      await controller.initialize();
+      const running = controller.run();
+      const phase = requests[0].onPhase;
+      if (action === 'error')
+        pending[0].reject(new Error('asset fetch failed'));
+      else if (action === 'cancel') controller.cancel();
+      else if (action === 'edit')
+        controller.update((v) => ({ ...v, title: 'Changed' }));
+      else controller.dispose();
+      if (action !== 'error') {
+        phase?.('running');
+        pending[0].resolve(result('late'));
+      }
+      await running;
+      expect(controller.phase()).toBeNull();
+      phase?.('running');
+      expect(controller.phase()).toBeNull();
+      controller.dispose();
+    }
+  });
+});

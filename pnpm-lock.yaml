@@ -144,8 +144,8 @@ importers:
         specifier: 0.27.41
         version: 0.27.41(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/auth-ui':
-        specifier: 0.27.41
-        version: 0.27.41(f1b7fb074acaf44461c2db49e05c2252)
+        specifier: 0.27.42
+        version: 0.27.42(f1b7fb074acaf44461c2db49e05c2252)
       '@sneat/components':
         specifier: 0.27.41
         version: 0.27.41(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.41(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))
@@ -5102,8 +5102,8 @@ packages:
       '@angular/core': '>=22.0.0 <23.0.0'
       '@sneat/extension-media-contract': ^0.1.1
 
-  '@sneat/auth-ui@0.27.41':
-    resolution: {integrity: sha512-wsERvv+tC/9RJzOI7y1qZNa0We5CIgWuBoNoj8ecFzMWAYOVd6jTFBLSklh1FPSLuwpIb2jJxyiq7rHWf512iQ==}
+  '@sneat/auth-ui@0.27.42':
+    resolution: {integrity: sha512-bTSOviY/uUkRQFEuQG+j4tBWPP06nYucqqfe3gDYJydsl2Ziz89qFd8+NgAVQ6AVN9W2Nfls5lYU67FSDdHGnA==}
     peerDependencies:
       '@angular/common': '>=22.0.0 <23.0.0'
       '@angular/core': '>=22.0.0 <23.0.0'
@@ -15966,7 +15966,7 @@ snapshots:
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
       tslib: 2.8.1
 
-  '@sneat/auth-ui@0.27.41(f1b7fb074acaf44461c2db49e05c2252)':
+  '@sneat/auth-ui@0.27.42(f1b7fb074acaf44461c2db49e05c2252)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
@@ -15980,6 +15980,7 @@ snapshots:
       '@sneat/random': 0.0.4(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/space-services': 0.27.41(cea581b0415a9d7c0b451e9af82f9351)
       firebase: 13.1.0
+      ionicons: 8.1.0
       tslib: 2.8.1
 
   '@sneat/build-info@0.27.41': {}
