@@ -14,7 +14,6 @@
  * fallback, fabricated endpoint or ordinary text re-encoding is used.
  */
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
 import {
   formatGithubProjectId,
   readGithubProjectIdDetail,
@@ -37,6 +36,10 @@ import {
   WALKTHROUGH_LIMITS,
   walkthroughDeclarationPath,
 } from './walkthrough-contract';
+import {
+  firstValueFromOwned,
+  WalkthroughConsumerAbortedError,
+} from './walkthrough-abort';
 
 const GITHUB_STORE_IDS = new Set(['github', 'github.com']);
 const GITHUB_STORE_ID = 'github.com';
@@ -175,9 +178,15 @@ export class WalkthroughSourceReaderService {
 
     let info: IGithubReadInfo;
     try {
-      info = await firstValueFrom(this.github.readInfo(addressed));
+      info = await firstValueFromOwned(
+        this.github.readInfo(addressed),
+        request.signal,
+      );
     } catch (error) {
-      if (request.signal?.aborted) {
+      if (
+        request.signal?.aborted ||
+        error instanceof WalkthroughConsumerAbortedError
+      ) {
         return refusal('cancelled', 'The declaration read was cancelled.');
       }
       return refusal(

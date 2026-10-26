@@ -77,6 +77,9 @@ function sharedQueryPage(rest: string): boolean {
     rest === '/cards/new' ||
     /^\/card\/[A-Za-z0-9_-]{1,128}$/.test(rest) ||
     rest === '/checks' ||
+    /^\/walkthrough\/[A-Za-z0-9_-]{1,128}(?:\/[A-Za-z0-9_-]{1,128})?$/.test(
+      rest,
+    ) ||
     rest === '/watch' ||
     /^\/watch\/[A-Za-z0-9_-]{1,128}$/.test(rest) ||
     rest === '/detective' ||

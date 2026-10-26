@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, type Observable } from 'rxjs';
+import { Observable, of } from 'rxjs';
 import type { IProjectRef } from '../core/project-context';
 import {
   GithubBinaryAssetError,
@@ -206,5 +206,39 @@ describe('WalkthroughSourceReaderService', () => {
     });
     expect(result).toMatchObject({ kind: 'unavailable', reason: 'cancelled' });
     expect(readInfo).not.toHaveBeenCalled();
+  });
+
+  it('settles an aborted visit-resolution wait, unsubscribes and never reads late bytes', async () => {
+    let observer: {
+      next: (value: IGithubReadInfo) => void;
+      complete: () => void;
+    } = { next: () => undefined, complete: () => undefined };
+    const teardown = vi.fn();
+    readInfo.mockReturnValue(
+      new Observable<IGithubReadInfo>((subscriber) => {
+        observer = subscriber;
+        return teardown;
+      }),
+    );
+    const controller = new AbortController();
+
+    const promise = service().read({
+      project: { storeId: 'github.com', projectId: 'demo@datatug' },
+      walkthroughId: 'tour',
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    await expect(promise).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'cancelled',
+      message: 'The declaration read was cancelled.',
+    });
+    expect(teardown).toHaveBeenCalledTimes(1);
+
+    observer.next(info());
+    controller.abort();
+    expect(teardown).toHaveBeenCalledTimes(1);
+    expect(binaryRead).not.toHaveBeenCalled();
   });
 });

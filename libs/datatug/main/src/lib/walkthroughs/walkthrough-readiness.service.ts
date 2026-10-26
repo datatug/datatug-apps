@@ -5,10 +5,11 @@
  * service evaluates the prerequisite in the resolved project only after the
  * access gate has been admitted. It never denies the chapter: a missing asset
  * or an asset kind with no real adapter is returned as data, and the page marks
- * the `needs: readiness` steps.
+ * the `needs: readiness` steps. The wait is owned by this consumer's signal:
+ * an abort settles it as cancelled and unsubscribes, so a late owner value can
+ * never turn an abandoned check into `exists`.
  */
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
 import {
   isProjectItemNotFound,
 } from '../core/project-item-not-found.error';
@@ -20,6 +21,10 @@ import {
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
 import type { WalkthroughCondition } from './walkthrough-contract';
 import type { WalkthroughAssetExistence } from './walkthrough-access';
+import {
+  firstValueFromOwned,
+  WalkthroughConsumerAbortedError,
+} from './walkthrough-abort';
 
 export interface WalkthroughReadinessRequest {
   /** The resolved project of the admitted chapter (a verified training copy when there is one). */
@@ -59,17 +64,24 @@ export class WalkthroughReadinessService {
     }
     try {
       if (asset === 'board') {
-        await firstValueFrom(
+        await firstValueFromOwned(
           this.assets.board(request.resolvedProject, id, undefined, {
             requireExisting: true,
           }),
+          request.signal,
         );
       } else {
-        await firstValueFrom(this.cards.getCard(request.resolvedProject, id));
+        await firstValueFromOwned(
+          this.cards.getCard(request.resolvedProject, id),
+          request.signal,
+        );
       }
       return { kind: 'exists' };
     } catch (error) {
-      if (request.signal?.aborted) {
+      if (
+        request.signal?.aborted ||
+        error instanceof WalkthroughConsumerAbortedError
+      ) {
         return {
           kind: 'unavailable',
           message: 'The readiness check was cancelled.',

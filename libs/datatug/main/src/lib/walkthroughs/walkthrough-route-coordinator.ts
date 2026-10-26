@@ -19,7 +19,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
 import { tabStorage } from '@datatug/product-profiles';
 import {
   equalProjectRef,
@@ -70,6 +70,10 @@ import {
   WalkthroughSourceReaderService,
   type WalkthroughSourceRefusalReason,
 } from './walkthrough-source-reader.service';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
 
 /** The one bounded tab store, shared by every walkthrough route in this app tab. */
 export const WALKTHROUGH_TAB_STORE = new InjectionToken<WalkthroughStateStore>(
@@ -91,6 +95,12 @@ export interface WalkthroughChapterRow {
   readonly chapter: WalkthroughChapter;
   readonly requirement: 'anonymous' | 'signed-in' | 'training-copy' | 'unknown';
   readonly status: WalkthroughChapterStatus;
+  /** Declared steps of this chapter. */
+  readonly stepCount: number;
+  /** Genuinely completed steps; skipped steps are never counted here. */
+  readonly completedStepCount: number;
+  /** Skipped steps, shown separately from completion. */
+  readonly skippedStepCount: number;
 }
 
 export type WalkthroughStepStatus = 'pending' | 'complete' | 'skipped';
@@ -133,6 +143,20 @@ export interface WalkthroughResumePointer {
 const GUIDED = 'guided';
 const EXPLORE = 'explore';
 
+/** The identity of a visitor with no authenticated principal. */
+export const WALKTHROUGH_ANONYMOUS_IDENTITY = 'anonymous';
+
+/** A query source qualifier that could not be read at all. */
+const INVALID_SOURCE_KEY = '\u0000invalid-source';
+
+export type WalkthroughTerminal = 'complete' | 'consumed';
+
+function sourceQualifierKey(
+  ref: Pick<IProjectRef, 'projectApi' | 'branch'>,
+): string {
+  return `${ref.projectApi ?? ''}\u0000${ref.branch ?? ''}`;
+}
+
 function snapshotProject(ref: IProjectRef): IProjectRef {
   return {
     storeId: ref.storeId,
@@ -166,10 +190,36 @@ function chapterStatus(
   chapter: WalkthroughChapter,
   progress: WalkthroughProgress,
 ): WalkthroughChapterStatus {
-  const consumed = new Set([...progress.completed, ...progress.skipped]);
-  const done = chapter.steps.filter((step) => consumed.has(step.id)).length;
-  if (done === chapter.steps.length) return 'complete';
-  return done > 0 ? 'in-progress' : 'not-started';
+  const total = chapter.steps.length;
+  if (total === 0) return 'not-started';
+  const completed = chapter.steps.filter((step) =>
+    progress.completed.includes(step.id),
+  ).length;
+  // Only genuinely completed steps may claim completion; skipping every step
+  // consumes the chapter but never completes it.
+  if (completed === total) return 'complete';
+  const skipped = chapter.steps.some((step) =>
+    progress.skipped.includes(step.id),
+  );
+  return completed > 0 || skipped ? 'in-progress' : 'not-started';
+}
+
+function chapterRow(
+  chapter: WalkthroughChapter,
+  progress: WalkthroughProgress,
+): WalkthroughChapterRow {
+  return {
+    chapter,
+    requirement: walkthroughChapterRequirement(chapter),
+    status: chapterStatus(chapter, progress),
+    stepCount: chapter.steps.length,
+    completedStepCount: chapter.steps.filter((step) =>
+      progress.completed.includes(step.id),
+    ).length,
+    skippedStepCount: chapter.steps.filter((step) =>
+      progress.skipped.includes(step.id),
+    ).length,
+  };
 }
 
 function stepStatus(
@@ -181,26 +231,63 @@ function stepStatus(
   return 'pending';
 }
 
-/** The eligible cursor of one chapter and mode; never another chapter's cursor. */
+/**
+ * The eligible cursor of one chapter and mode; never another chapter's cursor.
+ * A stored cursor that left this chapter, is not eligible in this mode, or is
+ * already consumed is replaced (for rendering) by the first step neither
+ * completed nor skipped. All-consumed is the honest empty cursor: it never
+ * points back at an entry/completed step.
+ */
 export function chapterCursorStepId(
   chapter: WalkthroughChapter,
-  progress: Pick<WalkthroughProgress, 'cursor'>,
+  progress: Pick<WalkthroughProgress, 'cursor' | 'completed' | 'skipped'>,
   mode: WalkthroughMode,
 ): string {
-  const eligible = chapter.steps.filter((step) =>
-    step.modes.includes(mode),
-  );
+  const eligible = chapter.steps.filter((step) => step.modes.includes(mode));
   if (eligible.length === 0) return '';
+  const consumed = new Set([...progress.completed, ...progress.skipped]);
   if (
     progress.cursor !== null &&
-    eligible.some((step) => step.id === progress.cursor)
+    eligible.some(
+      (step) => step.id === progress.cursor && !consumed.has(step.id),
+    )
   ) {
     return progress.cursor;
   }
-  if (eligible.some((step) => step.id === chapter.entryStepId)) {
-    return chapter.entryStepId;
+  const firstUnconsumed = eligible.find((step) => !consumed.has(step.id));
+  return firstUnconsumed?.id ?? '';
+}
+
+/**
+ * The chapter a Guided base URL (`?mode=guided` on the walkthrough index)
+ * opens: the stored chapter while it still has an eligible unconsumed guided
+ * step, else the first chapter with one, else the stored/first guided chapter
+ * as the honest all-consumed terminal. It never writes a cursor or prunes
+ * another chapter's progress.
+ */
+function guidedEntryChapter(
+  declaration: WalkthroughDeclaration,
+  progress: WalkthroughProgress,
+  preferredChapterId: string | undefined,
+): WalkthroughChapter | undefined {
+  const preferred =
+    preferredChapterId === undefined
+      ? undefined
+      : resolveWalkthroughChapter(declaration.chapters, preferredChapterId);
+  const hasUnconsumedGuided = (chapter: WalkthroughChapter): boolean =>
+    chapterHasMode(chapter, GUIDED) &&
+    chapterCursorStepId(chapter, progress, GUIDED) !== '';
+  if (preferred !== undefined && hasUnconsumedGuided(preferred)) {
+    return preferred;
   }
-  return eligible[0]?.id ?? '';
+  const unfinished = declaration.chapters.find(hasUnconsumedGuided);
+  if (unfinished !== undefined) return unfinished;
+  if (preferred !== undefined && chapterHasMode(preferred, GUIDED)) {
+    return preferred;
+  }
+  return declaration.chapters.find((chapter) =>
+    chapterHasMode(chapter, GUIDED),
+  );
 }
 
 @Injectable()
@@ -241,6 +328,35 @@ export class WalkthroughRouteCoordinator {
   readonly resolvedProject = signal<IProjectRef | undefined>(undefined);
   readonly storageWarning = signal<string | undefined>(undefined);
   readonly resume = signal<WalkthroughResumePointer | undefined>(undefined);
+  /** The current principal, `user:<uid>` or the anonymous identity. */
+  readonly identity = signal(WALKTHROUGH_ANONYMOUS_IDENTITY);
+  /** The chapter this one continues from, when the declaration still has it. */
+  readonly prerequisiteChapter = computed(() => {
+    const declaration = this.declaration();
+    const chapter = this.chapter();
+    if (!declaration || !chapter || chapter.continuesFrom === '') {
+      return undefined;
+    }
+    return resolveWalkthroughChapter(
+      declaration.chapters,
+      chapter.continuesFrom,
+    );
+  });
+  /**
+   * The honest terminal of the current chapter/mode: every eligible step is
+   * completed, or every eligible step is consumed with at least one skip. It
+   * never navigates and never turns a skip into a completion.
+   */
+  readonly terminal = computed<WalkthroughTerminal | undefined>(() => {
+    const rows = this.steps();
+    const mode = this.mode();
+    const eligible = rows.filter((row) => row.step.modes.includes(mode));
+    if (eligible.length === 0) return undefined;
+    if (eligible.some((row) => row.status === 'pending')) return undefined;
+    return eligible.every((row) => row.status === 'complete')
+      ? 'complete'
+      : 'consumed';
+  });
 
   readonly loading = computed(() => this.phase() === 'loading');
   readonly chapterRequirement = computed(() => {
@@ -270,26 +386,65 @@ export class WalkthroughRouteCoordinator {
   #progress?: WalkthroughProgressStore;
   #generation = 0;
   #controller?: AbortController;
+  /** The source qualifiers (`projectApi`/`branch`) of the last load. */
+  #sourceKey = '';
+  #suspended = false;
+  #destroyed = false;
+  #ownerEventsBound = false;
 
   public constructor() {
+    // A same-uid credential change never changes the Firebase uid, so the page's
+    // auth stream cannot carry it; both GitHub authority events own their own
+    // fencing here. No token, fingerprint or payload is read.
+    try {
+      globalThis.addEventListener?.(GITHUB_SIGNED_OUT_EVENT, this.#onSignedOut);
+      globalThis.addEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        this.#onAuthorityChanged,
+      );
+      this.#ownerEventsBound = true;
+    } catch {
+      this.#ownerEventsBound = false;
+    }
     this.#destroyRef.onDestroy(() => this.destroy());
   }
+
+  readonly #onSignedOut = (): void => {
+    this.setIdentity(WALKTHROUGH_ANONYMOUS_IDENTITY);
+  };
+
+  readonly #onAuthorityChanged = (): void => {
+    this.#invalidateCredential();
+  };
 
   /** Binds the page's matched child route before the first `load()`. */
   public bindRoute(route: ActivatedRoute): void {
     this.#route ??= route;
   }
 
-  public setSignedIn(signedIn: boolean): Promise<void> | void {
-    if (this.#signedIn === signedIn) return;
-    this.#signedIn = signedIn;
-    if (this.#installed) return this.load();
+  /**
+   * The page's current principal (`user:<uid>` or anonymous). Every genuine
+   * change — including user A to user B while both are authenticated — fences
+   * the old private context, clears it synchronously and reloads.
+   */
+  public setIdentity(identity: string): void {
+    const next = identity === '' ? WALKTHROUGH_ANONYMOUS_IDENTITY : identity;
+    if (this.identity() === next) return;
+    this.identity.set(next);
+    this.#signedIn = next !== WALKTHROUGH_ANONYMOUS_IDENTITY;
+    if (!this.#installed || this.#suspended || this.#destroyed) return;
+    this.#invalidateAndReload();
   }
 
   /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
   public applyRouteMode(raw: string | null): void {
     const chapter = this.chapter();
-    if (!chapter || this.access()?.kind !== 'allowed') return;
+    if (!chapter) {
+      // A Guided base URL on the index is not a presentation-only change.
+      if (raw === GUIDED && this.phase() === 'ready') void this.load();
+      return;
+    }
+    if (this.access()?.kind !== 'allowed') return;
     const requested = modeOf(raw);
     const next: WalkthroughMode =
       requested !== undefined && chapterHasMode(chapter, requested)
@@ -308,7 +463,44 @@ export class WalkthroughRouteCoordinator {
     }
   }
 
+  /**
+   * Applies a query-only navigation. A `projectApi`/`branch` change is a real
+   * source/transport change and reloads (refusing an invalid qualifier); a
+   * `?mode=` change stays a lightweight mode switch.
+   */
+  public applyRouteQuery(query: ParamMap): void {
+    let nextKey: string;
+    try {
+      nextKey = sourceQualifierKey(readProjectApiQuery(query));
+    } catch {
+      nextKey = INVALID_SOURCE_KEY;
+    }
+    if (nextKey !== this.#sourceKey) {
+      void this.load();
+      return;
+    }
+    this.applyRouteMode(query.get('mode'));
+  }
+
+  /** Ionic has kept this page alive but left it: show no private content. */
+  public suspend(): void {
+    if (this.#destroyed) return;
+    this.#suspended = true;
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('loading');
+  }
+
+  /** A cached page is visible again: re-read under the current identity. */
+  public reenter(): void {
+    if (this.#destroyed) return;
+    const wasSuspended = this.#suspended;
+    this.#suspended = false;
+    if (wasSuspended) void this.load();
+  }
+
   public async load(): Promise<void> {
+    if (this.#destroyed || this.#suspended) return;
     const generation = ++this.#generation;
     this.#controller?.abort();
     const controller = new AbortController();
@@ -360,12 +552,14 @@ export class WalkthroughRouteCoordinator {
         ...readProjectApiQuery(snapshot.queryParamMap),
       };
     } catch {
+      this.#sourceKey = INVALID_SOURCE_KEY;
       this.#fail({
         kind: 'invalid-address',
         message: 'This address is not a valid project address.',
       });
       return;
     }
+    this.#sourceKey = sourceQualifierKey(routed);
     if (!isValidProjectRef(routed)) {
       this.#fail({
         kind: 'invalid-address',
@@ -451,10 +645,12 @@ export class WalkthroughRouteCoordinator {
       this.chapterId.set(chapter.id);
       this.chapter.set(chapter);
       // A former id or an unsupported/invalid explicit mode is replaced before
-      // the access gate and before any readiness read.
+      // the access gate and before any readiness read. A query-only
+      // canonicalization may reuse this very component (no new paramMap), so
+      // the admitted load continues here instead of waiting for a reload.
       if (rawChapter !== chapter.id || (rawMode !== null && rawMode !== mode)) {
         await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
-        return;
+        if (!alive()) return;
       }
     }
 
@@ -466,12 +662,28 @@ export class WalkthroughRouteCoordinator {
       const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
       if (!alive()) return;
       if (progress === undefined) return;
+      // A Guided base URL opens the stored chapter/eligible cursor or the first
+      // unfinished chapter; a no-mode (or Explore) index remains the index.
+      if (snapshot.queryParamMap.get('mode') === GUIDED) {
+        const entry = guidedEntryChapter(
+          declaration,
+          progress.progress,
+          pointer !== undefined &&
+            pointer.walkthroughId === rawId &&
+            equalProjectRef(pointer.declaringProject, declaring) &&
+            equalProjectRef(pointer.resolvedProject, routed)
+            ? pointer.chapterId
+            : undefined,
+        );
+        if (entry !== undefined) {
+          await this.#navigateToChapter(routed, rawId, entry.id, GUIDED, true);
+          return;
+        }
+      }
       this.chapters.set(
-        declaration.chapters.map((candidate) => ({
-          chapter: candidate,
-          requirement: walkthroughChapterRequirement(candidate),
-          status: chapterStatus(candidate, progress.progress),
-        })),
+        declaration.chapters.map((candidate) =>
+          chapterRow(candidate, progress.progress),
+        ),
       );
       if (
         pointer !== undefined &&
@@ -498,7 +710,12 @@ export class WalkthroughRouteCoordinator {
     }
 
     let availability: WalkthroughTrainingCopyAvailability = { kind: 'none' };
-    if (chapter.requires === 'training-copy') {
+    // The copy owner is consulted only for a signed-in visitor: an anonymous
+    // training-copy chapter is a sign-in gate, not a copy request.
+    if (
+      walkthroughChapterRequirement(chapter) === 'training-copy' &&
+      this.#signedIn
+    ) {
       availability = await this.#resolveTrainingCopy(
         declaring,
         rawId,
@@ -518,9 +735,25 @@ export class WalkthroughRouteCoordinator {
     switch (decision.kind) {
       case 'sign-in':
       case 'training-copy':
-      case 'unknown-requirement':
+      case 'unknown-requirement': {
+        // The sign-in continuation carries the current eligible step, but a
+        // denied chapter's steps are never rendered or marked.
+        if (decision.kind === 'sign-in') {
+          const progress = this.#openProgress(
+            declaring,
+            rawId,
+            declaration,
+            stepIds,
+          );
+          if (!alive()) return;
+          if (progress === undefined) return;
+          this.cursorStepId.set(
+            chapterCursorStepId(chapter, progress.progress, mode),
+          );
+        }
         this.phase.set('ready');
         return;
+      }
       case 'continue-to-copy': {
         this.#writePointer(
           declaring,
@@ -549,6 +782,22 @@ export class WalkthroughRouteCoordinator {
     const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
     if (!alive()) return;
     if (progress === undefined) return;
+
+    // An internal `?step=` continuation from sign-in is admitted only against
+    // this declared chapter and mode, then consumed exactly once. A stale or
+    // hostile step value is stripped without touching progress.
+    const requestedStep = snapshot.queryParamMap.get('step') ?? '';
+    if (requestedStep !== '') {
+      if (
+        chapter.steps.some(
+          (step) =>
+            step.id === requestedStep && step.modes.includes(mode),
+        )
+      ) {
+        progress.moveTo(requestedStep);
+      }
+      this.#consumeStepQuery();
+    }
 
     // Only now, after access is admitted, may the readiness asset be read.
     const prerequisite = walkthroughReadiness(chapter);
@@ -615,17 +864,54 @@ export class WalkthroughRouteCoordinator {
     if (href !== '/') void this.#router.navigateByUrl(href);
   }
 
+  /**
+   * The sign-in continuation is rebuilt from admitted state, never from the
+   * current URL: declaring project + canonical chapter + mode + validated
+   * current step only. Unknown SQL/q/captured/token/referrer query and fragment
+   * content, an editor return URL and a resolved copy identity are all dropped.
+   */
   public signIn(): void {
     void this.#router.navigate(['/login'], {
-      queryParams: { returnTo: this.#router.url },
+      queryParams: { returnTo: this.#signInReturnTo() },
     });
+  }
+
+  #signInReturnTo(): string {
+    const declaring = this.declaringProject();
+    const id = this.walkthroughId();
+    if (!declaring || !id) return '/';
+    const chapter = this.chapter();
+    if (!chapter) return projectPageHref(declaring, ['walkthrough', id]);
+    const mode = this.mode();
+    const href = withQuery(
+      projectPageHref(declaring, ['walkthrough', id, chapter.id]),
+      `mode=${mode}`,
+    );
+    const stepId = this.cursorStepId();
+    return stepId !== '' &&
+      chapter.steps.some(
+        (step) => step.id === stepId && step.modes.includes(mode),
+      )
+      ? withQuery(href, `step=${encodeURIComponent(stepId)}`)
+      : href;
   }
 
   public async requestTrainingCopy(): Promise<void> {
     const chapter = this.chapter();
     const declaring = this.declaringProject();
     const id = this.walkthroughId();
-    if (chapter === undefined || declaring === undefined || !id) return;
+    if (
+      chapter === undefined ||
+      declaring === undefined ||
+      !id ||
+      this.#suspended ||
+      this.#destroyed ||
+      !this.#signedIn ||
+      walkthroughChapterRequirement(chapter) !== 'training-copy' ||
+      this.access()?.kind !== 'training-copy'
+    ) {
+      return;
+    }
     const generation = this.#generation;
     this.trainingCopyBusy.set(true);
     let availability: WalkthroughTrainingCopyAvailability;
@@ -682,10 +968,68 @@ export class WalkthroughRouteCoordinator {
   }
 
   public destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.#suspended = true;
+    this.#fence();
+    this.#resetSurface();
+    if (this.#ownerEventsBound) {
+      this.#ownerEventsBound = false;
+      try {
+        globalThis.removeEventListener?.(
+          GITHUB_SIGNED_OUT_EVENT,
+          this.#onSignedOut,
+        );
+        globalThis.removeEventListener?.(
+          GITHUB_AUTHORITY_CHANGED_EVENT,
+          this.#onAuthorityChanged,
+        );
+      } catch {
+        // A restricted global cannot hold this page's listener either.
+      }
+    }
+  }
+
+  /** Fences every in-flight answer of the previous context. */
+  #fence(): void {
     ++this.#generation;
     this.#controller?.abort();
     this.#controller = undefined;
     this.#progress = undefined;
+  }
+
+  /** Clear the old private view before any async answer of the new context. */
+  #invalidateAndReload(): void {
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('loading');
+    void this.load();
+  }
+
+  /**
+   * The GitHub credential authority changed while the app identity did not:
+   * fence and clear now, then reload under the current credential. A hidden
+   * cached page stays fenced and reloads only on entry.
+   */
+  #invalidateCredential(): void {
+    if (this.#destroyed || !this.#installed) return;
+    if (this.#suspended) {
+      this.#fence();
+      return;
+    }
+    this.#invalidateAndReload();
+  }
+
+  /** One-shot internal step continuation: remove it from the address. */
+  #consumeStepQuery(): void {
+    const route = this.#route;
+    if (!route) return;
+    void this.#router.navigate([], {
+      relativeTo: route,
+      queryParams: { step: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   }
 
   #neighbourChapter(offset: number): WalkthroughChapter | undefined {

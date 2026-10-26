@@ -5,7 +5,7 @@ import {
   computed,
   inject,
 } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   IonBackButton,
@@ -28,17 +28,32 @@ import {
   type ViewDidLeave,
   type ViewWillEnter,
 } from '@ionic/angular';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import { map, of } from 'rxjs';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
 import {
+  WALKTHROUGH_ANONYMOUS_IDENTITY,
   WalkthroughRouteCoordinator,
   type WalkthroughChapterRow,
-  type WalkthroughChapterStatus,
   type WalkthroughPageFailure,
   type WalkthroughStepRow,
 } from './walkthrough-route-coordinator';
+
+/**
+ * The page's private-context identity: a real Firebase uid only for an
+ * authenticated, non-anonymous principal. The raw token/email never enters it.
+ */
+function walkthroughIdentity(
+  authState: ISneatAuthState | null | undefined,
+): string {
+  const user = authState?.user;
+  return authState?.status === 'authenticated' &&
+    !!user?.uid &&
+    user.isAnonymous !== true
+    ? `user:${user.uid}`
+    : WALKTHROUGH_ANONYMOUS_IDENTITY;
+}
 
 /**
  * The ordinary `/1` walkthrough route page: the walkthrough index
@@ -82,20 +97,6 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
   public readonly state = inject(WalkthroughRouteCoordinator);
   private readonly route = inject(ActivatedRoute);
   private readonly auth = inject(SneatAuthStateService, { optional: true });
-  /** Ionic may keep this page alive; the first entry is already loaded by the route subscriptions. */
-  private entered = false;
-
-  protected readonly signedIn = toSignal(
-    this.auth?.authState.pipe(
-      map(
-        (authState) =>
-          authState?.status === 'authenticated' &&
-          !!authState.user?.uid &&
-          authState.user.isAnonymous !== true,
-      ),
-    ) ?? of(false),
-    { initialValue: false },
-  );
 
   protected readonly title = computed(
     () =>
@@ -107,17 +108,20 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
   public constructor() {
     this.state.bindRoute(this.route);
     const destroyRef = inject(DestroyRef);
+    // Identity first: the first declaration load must use the current
+    // principal, and a later user A → user B switch is not just a boolean.
+    const identity$ =
+      this.auth?.authState.pipe(map(walkthroughIdentity)) ??
+      of(WALKTHROUGH_ANONYMOUS_IDENTITY);
+    identity$
+      .pipe(takeUntilDestroyed(destroyRef))
+      .subscribe((identity) => this.state.setIdentity(identity));
     this.route.paramMap
       .pipe(takeUntilDestroyed(destroyRef))
       .subscribe(() => void this.state.load());
     this.route.queryParamMap
       .pipe(takeUntilDestroyed(destroyRef))
-      .subscribe((query) => this.state.applyRouteMode(query.get('mode')));
-    // The auth answer may change after the page opened (sign-in, sign-out,
-    // another account), so the access gate is re-evaluated — never a stale gate.
-    this.auth?.authState
-      .pipe(takeUntilDestroyed(destroyRef))
-      .subscribe(() => void this.state.setSignedIn(this.signedIn()));
+      .subscribe((query) => this.state.applyRouteQuery(query));
   }
 
   protected changeMode(value: string | number | undefined): void {
@@ -128,24 +132,31 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
 
   /** Ionic can cache and re-enter this page: re-read the declaration and gate. */
   public ionViewWillEnter(): void {
-    if (!this.entered) {
-      this.entered = true;
-      return;
-    }
-    void this.state.load();
+    // The route subscriptions already load the first entry; reenter() only
+    // reloads after a real Ionic-cached leave.
+    this.state.reenter();
   }
 
-  /** A page left while a declaration, readiness or auth answer is in flight fences it. */
+  /**
+   * A cached page is only suspended, not destroyed: it clears its private
+   * view and fences in-flight answers, then reloads on the next real entry.
+   * Final owner-event disposal happens once, with the component itself.
+   */
   public ionViewDidLeave(): void {
-    this.state.destroy();
+    this.state.suspend();
   }
 
-  protected chapterStatusLabel(status: WalkthroughChapterStatus): string {
-    switch (status) {
+  protected chapterStatusLabel(row: WalkthroughChapterRow): string {
+    switch (row.status) {
       case 'complete':
         return 'Complete';
       case 'in-progress':
-        return 'In progress';
+        if (row.completedStepCount === 0) {
+          return `No steps completed · ${row.skippedStepCount} skipped`;
+        }
+        return row.skippedStepCount === 0
+          ? `In progress · ${row.completedStepCount} of ${row.stepCount} completed`
+          : `${row.completedStepCount} of ${row.stepCount} completed · ${row.skippedStepCount} skipped`;
       default:
         return 'Not started';
     }

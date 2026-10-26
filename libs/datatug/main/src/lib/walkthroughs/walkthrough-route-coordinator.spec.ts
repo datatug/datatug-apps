@@ -1,3 +1,4 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import {
@@ -6,6 +7,29 @@ import {
   type Routes,
 } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import {
+  SneatAuthStateService,
+  type ISneatAuthState,
+} from '@sneat/auth-core';
+import { addIcons } from 'ionicons';
+import {
+  alertCircleOutline,
+  arrowBack,
+  arrowBackOutline,
+  arrowForwardCircleOutline,
+  checkmarkCircle,
+  chevronBack,
+  chevronBackOutline,
+  chevronForwardOutline,
+  copyOutline,
+  ellipse,
+  ellipseOutline,
+  logInOutline,
+  lockClosedOutline,
+  saveOutline,
+  warningOutline,
+} from 'ionicons/icons';
+import { BehaviorSubject } from 'rxjs';
 import type { IProjectRef } from '../core/project-context';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { githubProjectMatcher } from '../routes/github-project-routes';
@@ -23,6 +47,33 @@ import {
   WALKTHROUGH_TRAINING_COPY,
   type WalkthroughTrainingCopyAvailability,
 } from './walkthrough-training-copy';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
+
+// The app registers its icon set in main.ts. Mirror the icons this real
+// template uses so happy-dom renders embedded SVGs instead of fetching them.
+addIcons({
+  alertCircleOutline,
+  arrowBack,
+  arrowBackOutline,
+  arrowForwardCircleOutline,
+  checkmarkCircle,
+  chevronBack,
+  chevronBackOutline,
+  chevronForwardOutline,
+  copyOutline,
+  ellipse,
+  ellipseOutline,
+  logInOutline,
+  lockClosedOutline,
+  saveOutline,
+  warningOutline,
+});
+
+@Component({ template: '', standalone: true })
+class LoginHarnessComponent {}
 
 const COMMIT = 'a'.repeat(40);
 const DECLARING: IProjectRef = {
@@ -122,6 +173,102 @@ function declarationBytes(options: DeclarationOptions = {}): Uint8Array {
   );
 }
 
+function readResult(
+  bytes: Uint8Array = declarationBytes(),
+  declaringProject: IProjectRef = DECLARING,
+): unknown {
+  return {
+    kind: 'read',
+    declaringProject,
+    path: 'walkthroughs/tour/walkthrough.json',
+    bytes,
+    commit: COMMIT,
+    host: 'raw.githubusercontent.com',
+    byteLength: bytes.byteLength,
+  };
+}
+
+function step(
+  id: string,
+  modes?: readonly string[],
+): Record<string, unknown> {
+  return {
+    id,
+    title: id,
+    why: `${id} why`,
+    ...(modes === undefined ? {} : { modes }),
+    target: { kind: 'query', queryId: 'q1' },
+    done: { kind: 'query-run' },
+  };
+}
+
+function twoStepChapters(reverse = false): unknown[] {
+  const alpha = {
+    id: 'alpha',
+    formerIds: ['alpha-old'],
+    title: 'Alpha',
+    why: 'Alpha why.',
+    steps: [step('a1'), step('a2')],
+  };
+  const beta = {
+    id: 'beta',
+    title: 'Beta',
+    why: 'Beta why.',
+    steps: [step('b1'), step('b2')],
+  };
+  const exploreOnly = {
+    id: 'explore-only',
+    title: 'Explore only',
+    why: 'No guided steps.',
+    steps: [step('e1', ['explore'])],
+  };
+  return reverse ? [exploreOnly, alpha, beta] : [alpha, beta, exploreOnly];
+}
+
+function securedChapters(): unknown[] {
+  return [
+    {
+      id: 'intro',
+      title: 'Intro',
+      why: 'Intro why.',
+      steps: [step('i1')],
+    },
+    {
+      id: 'secured',
+      title: 'Secured',
+      why: 'Secured why.',
+      requires: 'signed-in',
+      requiresReason: 'Sign in first.',
+      steps: [step('s1'), step('s2')],
+    },
+  ];
+}
+
+function prerequisiteChapters(continuesFrom = 'intro'): unknown[] {
+  return [
+    {
+      id: 'intro',
+      title: 'Intro chapter',
+      why: 'Intro why.',
+      steps: [step('i1')],
+    },
+    {
+      id: 'mid',
+      title: 'Middle chapter',
+      why: 'Middle why.',
+      steps: [step('m1')],
+    },
+    {
+      id: 'follow',
+      title: 'Follow chapter',
+      why: 'Follow why.',
+      continuesFrom,
+      readiness: { kind: 'asset-exists', asset: 'board', id: 'b1' },
+      steps: [{ ...step('open'), needs: 'readiness' }],
+    },
+  ];
+}
+
 function revisionOf(bytes: Uint8Array): string {
   const parsed = parseWalkthroughDeclaration('tour', bytes);
   if (!parsed.accepted || !parsed.definition) {
@@ -165,7 +312,38 @@ const ROUTES: Routes = [
     path: 'space/:spaceId/store/:storeId/project/:projectId',
     children: walkthroughRoutes(),
   },
+  { path: 'login', component: LoginHarnessComponent },
 ];
+
+/** Per-test tab storage: the production memory fallback is realm-global. */
+class MemoryTabStorage {
+  readonly #values = new Map<string, string>();
+
+  public getItem(key: string): string | null {
+    return this.#values.get(key) ?? null;
+  }
+
+  public setItem(key: string, value: string): void {
+    this.#values.set(key, value);
+  }
+
+  public removeItem(key: string): void {
+    this.#values.delete(key);
+  }
+}
+
+const NOT_AUTHENTICATED: ISneatAuthState = { status: 'notAuthenticated' };
+
+function authenticated(uid: string): ISneatAuthState {
+  return {
+    status: 'authenticated',
+    user: {
+      uid,
+      isAnonymous: false,
+      emailVerified: true,
+    } as unknown as NonNullable<ISneatAuthState['user']>,
+  };
+}
 
 function pageOf(harness: RouterTestingHarness): WalkthroughPageComponent {
   const debug = harness.fixture.debugElement.query(
@@ -180,11 +358,21 @@ describe('WalkthroughRouteCoordinator', () => {
   const readinessCheck = vi.fn();
   const resolveCopy = vi.fn();
   const requestCopy = vi.fn();
+  const authState$ = new BehaviorSubject<ISneatAuthState>(NOT_AUTHENTICATED);
   let store: WalkthroughStateStore;
+
+  function signInAs(uid: string): void {
+    authState$.next(authenticated(uid));
+  }
+
+  function signOut(): void {
+    authState$.next(NOT_AUTHENTICATED);
+  }
 
   beforeEach(() => {
     vi.clearAllMocks();
-    store = new WalkthroughStateStore(undefined);
+    authState$.next(NOT_AUTHENTICATED);
+    store = new WalkthroughStateStore(new MemoryTabStorage());
     read.mockImplementation(async () => ({
       kind: 'read',
       declaringProject: DECLARING,
@@ -210,6 +398,7 @@ describe('WalkthroughRouteCoordinator', () => {
           useValue: { resolve: resolveCopy, requestCopy },
         },
         { provide: WALKTHROUGH_TAB_STORE, useValue: store },
+        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
       ],
     });
   });
@@ -296,7 +485,7 @@ describe('WalkthroughRouteCoordinator', () => {
       ),
     ).toBeTruthy();
 
-    await page.state.setSignedIn(true);
+    signInAs('user-a');
     await vi.waitFor(() => {
       harness.detectChanges();
       expect(page.state.access()?.kind).toBe('allowed');
@@ -479,6 +668,7 @@ describe('WalkthroughRouteCoordinator', () => {
       ready = true;
       return { kind: 'ready', resolvedProject: COPY };
     });
+    signInAs('user-a');
 
     const { harness, page } = await open(chapterUrl(DECLARING, 'gated'));
     expect(page.state.access()?.kind).toBe('training-copy');
@@ -521,6 +711,19 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(read).toHaveBeenLastCalledWith(
       expect.objectContaining({ project: DECLARING, walkthroughId: 'tour' }),
     );
+
+    // A sign-in continuation from the copy names the declaring project, never
+    // the resolved copy and never the current (possibly hostile) URL.
+    refreshed.state.signIn();
+    await vi.waitFor(() => expect(routerOf().url.startsWith('/login?')).toBe(true));
+    const returnTo = new URLSearchParams(
+      routerOf().url.split('?')[1],
+    ).get('returnTo');
+    expect(returnTo).toContain(
+      projectPageHref(DECLARING, ['walkthrough', 'tour', 'gated']),
+    );
+    expect(returnTo).not.toContain(COPY.projectId);
+    expect(returnTo).not.toContain('/query');
   });
 
   it('fences a late declaration answer of an older load', async () => {
@@ -579,9 +782,9 @@ describe('WalkthroughRouteCoordinator', () => {
     );
 
     const { page } = await open(chapterUrl(DECLARING, 'follow'));
-    void page.state.setSignedIn(true);
+    signInAs('user-a');
     await vi.waitFor(() => expect(readinessCheck).toHaveBeenCalledTimes(1));
-    await page.state.setSignedIn(false);
+    signOut();
     await vi.waitFor(() => expect(page.state.access()?.kind).toBe('sign-in'));
 
     resolveReadiness({ kind: 'exists' });
@@ -678,6 +881,790 @@ describe('WalkthroughRouteCoordinator', () => {
     });
     expect(page.state.failure()).toMatchObject({ kind: 'invalid-address' });
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('reloads on a query-only source/transport change and refuses an invalid qualifier', async () => {
+    read.mockImplementation(async (request: { project: IProjectRef }) =>
+      request.project.projectApi === undefined
+        ? readResult()
+        : {
+            kind: 'unavailable',
+            reason: 'unsupported-project-store',
+            message: 'The project API transport has no original-byte source.',
+          },
+    );
+    const { harness, page } = await open(chapterUrl(DECLARING, 'find'));
+    expect(page.state.access()?.kind).toBe('allowed');
+    expect(read).toHaveBeenCalledTimes(1);
+
+    // Same path and same path params; only the source/transport query changed.
+    await harness.navigateByUrl(
+      withQuery(chapterUrl(DECLARING, 'find'), 'projectApi=cloud&branch=main'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('error');
+    });
+    expect(page.state.failure()).toMatchObject({
+      kind: 'source',
+      reason: 'unsupported-project-store',
+    });
+    expect(page.state.chapter()).toBeUndefined();
+    expect(page.state.access()).toBeUndefined();
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        project: expect.objectContaining({
+          projectApi: 'cloud',
+          branch: 'main',
+        }),
+      }),
+    );
+
+    // The reverse transition admits fresh bytes again, not the old surface.
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'find'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.access()?.kind).toBe('allowed');
+    });
+    expect(page.state.chapter()?.id).toBe('find');
+    expect(read).toHaveBeenCalledTimes(3);
+
+    // A malformed half-qualifier refuses instead of falling back anonymously.
+    await harness.navigateByUrl(
+      withQuery(chapterUrl(DECLARING, 'find'), 'projectApi=cloud'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('error');
+    });
+    expect(page.state.failure()).toMatchObject({ kind: 'invalid-address' });
+    expect(page.state.chapter()).toBeUndefined();
+  });
+
+  it('keeps a mode-only query navigation from re-reading the declaration', async () => {
+    const { harness, page } = await open(chapterUrl(DECLARING, 'find'));
+    const calls = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'find', 'guided'),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.mode()).toBe('guided');
+    });
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'find', 'guided'));
+    expect(read).toHaveBeenCalledTimes(calls);
+  });
+
+  it('reloads private context for an authenticated user A → user B switch', async () => {
+    signInAs('user-a');
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    expect(page.state.identity()).toBe('user:user-a');
+    expect(page.state.access()?.kind).toBe('allowed');
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(readinessCheck).toHaveBeenCalledTimes(1);
+
+    readinessCheck.mockResolvedValue({ kind: 'missing' });
+    signInAs('user-b');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.identity()).toBe('user:user-b');
+      expect(page.state.readiness()).toEqual({ kind: 'missing' });
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(readinessCheck).toHaveBeenCalledTimes(2);
+    expect(page.state.access()?.kind).toBe('allowed');
+  });
+
+  it('fences and reloads on a same-uid credential authority change', async () => {
+    signInAs('user-a');
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    expect(read).toHaveBeenCalledTimes(1);
+
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(page.state.access()?.kind).toBe('allowed');
+    });
+    expect(page.state.identity()).toBe('user:user-a');
+    expect(readinessCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears and fences a pending source read when the user signs out', async () => {
+    signInAs('user-a');
+    let resolveFirst: (value: unknown) => void = () => undefined;
+    let firstSignal: AbortSignal | undefined;
+    read.mockImplementationOnce((request: { signal?: AbortSignal }) => {
+      firstSignal = request.signal;
+      return new Promise((resolve) => (resolveFirst = resolve));
+    });
+
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'follow'),
+      WalkthroughPageComponent,
+    );
+    const page = pageOf(harness);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    signOut();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.access()?.kind).toBe('sign-in');
+    });
+    expect(firstSignal?.aborted).toBe(true);
+    harness.detectChanges();
+    expect((harness.fixture.nativeElement as HTMLElement).innerHTML).toContain(
+      'Sign in to follow this customer.',
+    );
+
+    resolveFirst(readResult());
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(page.state.access()?.kind).toBe('sign-in');
+    expect(page.state.identity()).toBe('anonymous');
+  });
+
+  it('fences and clears a pending readiness answer on sign-out after admission', async () => {
+    signInAs('user-a');
+    let resolveReadiness: (value: unknown) => void = () => undefined;
+    readinessCheck.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReadiness = resolve)),
+    );
+
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'follow'),
+      WalkthroughPageComponent,
+    );
+    const page = pageOf(harness);
+    await vi.waitFor(() => expect(readinessCheck).toHaveBeenCalledTimes(1));
+    expect(page.state.access()?.kind).toBe('allowed');
+
+    signOut();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.access()?.kind).toBe('sign-in');
+    });
+    resolveReadiness({ kind: 'exists' });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(page.state.access()?.kind).toBe('sign-in');
+    expect(page.state.readiness()).toBeUndefined();
+    expect(readinessCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a pending readiness answer on a same-uid credential refusal', async () => {
+    signInAs('user-a');
+    let resolveReadiness: (value: unknown) => void = () => undefined;
+    readinessCheck.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReadiness = resolve)),
+    );
+
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'follow'),
+      WalkthroughPageComponent,
+    );
+    const page = pageOf(harness);
+    await vi.waitFor(() => expect(readinessCheck).toHaveBeenCalledTimes(1));
+
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(readinessCheck).toHaveBeenCalledTimes(2);
+      expect(page.state.access()?.kind).toBe('allowed');
+    });
+    resolveReadiness({ kind: 'missing' });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(page.state.readiness()).toEqual({ kind: 'exists' });
+    expect(page.state.readinessNotice()).toBeUndefined();
+    expect(page.state.identity()).toBe('user:user-a');
+  });
+
+  it('suspends a cached page with no fetch or DOM resurrection, then reenters fresh', async () => {
+    signInAs('user-a');
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    const calls = read.mock.calls.length;
+
+    page.ionViewDidLeave();
+    harness.detectChanges();
+    const html = (): string =>
+      (harness.fixture.nativeElement as HTMLElement).innerHTML ?? '';
+    expect(html()).not.toContain('Follow the customer');
+    expect(page.state.declaration()).toBeUndefined();
+    expect(page.state.access()).toBeUndefined();
+    expect(page.state.readiness()).toBeUndefined();
+
+    signInAs('user-b');
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    harness.detectChanges();
+
+    expect(read).toHaveBeenCalledTimes(calls);
+    expect(html()).not.toContain('Follow the customer');
+    expect(page.state.declaration()).toBeUndefined();
+    expect(page.state.access()).toBeUndefined();
+
+    page.ionViewWillEnter();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.access()?.kind).toBe('allowed');
+    });
+    expect(page.state.identity()).toBe('user:user-b');
+    expect(read.mock.calls.length).toBeGreaterThan(calls);
+    expect(html()).toContain('Follow the customer');
+  });
+
+  it('releases owner events once with the component and never reloads after destruction', async () => {
+    const { harness } = await open(chapterUrl(DECLARING, 'find'));
+    const calls = read.mock.calls.length;
+
+    harness.fixture.destroy();
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    globalThis.dispatchEvent(new Event(GITHUB_SIGNED_OUT_EVENT));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(read).toHaveBeenCalledTimes(calls);
+  });
+
+  it('asks an anonymous visitor to sign in before any training-copy owner call', async () => {
+    const { harness, page } = await open(chapterUrl(DECLARING, 'gated'));
+
+    expect(page.state.access()).toEqual({
+      kind: 'sign-in',
+      reason: 'Copy the project to practice.',
+    });
+    expect(resolveCopy).not.toHaveBeenCalled();
+    await page.state.requestTrainingCopy();
+    expect(requestCopy).not.toHaveBeenCalled();
+    expect(readinessCheck).not.toHaveBeenCalled();
+    harness.detectChanges();
+    expect(
+      harness.fixture.nativeElement.querySelector(
+        '[data-testid="walkthrough-access-signin"]',
+      ),
+    ).toBeTruthy();
+
+    signInAs('user-a');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.access()?.kind).toBe('training-copy');
+    });
+    expect(resolveCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a direct copy request outside an admitted training-copy context', async () => {
+    signInAs('user-a');
+    const { page } = await open(chapterUrl(DECLARING, 'find'));
+    await page.state.requestTrainingCopy();
+    expect(requestCopy).not.toHaveBeenCalled();
+
+    page.ionViewDidLeave();
+    await page.state.requestTrainingCopy();
+    expect(requestCopy).not.toHaveBeenCalled();
+  });
+
+  it('resolves a Guided base URL to the stored chapter or first unfinished chapter', async () => {
+    read.mockResolvedValue(readResult(declarationBytes({ chapters: twoStepChapters() })));
+
+    const root = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(root.page.state.mode()).toBe('guided');
+    expect(root.page.state.cursorStepId()).toBe('a1');
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(ROUTES),
+        { provide: WalkthroughSourceReaderService, useValue: { read } },
+        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
+        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        { provide: WALKTHROUGH_TAB_STORE, useValue: store },
+        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
+      ],
+    });
+    store.writeActivePointer({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      chapterId: 'beta',
+      mode: 'explore',
+      resolvedProject: DECLARING,
+    });
+    const stored = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'beta', 'guided'));
+    expect(stored.page.state.cursorStepId()).toBe('b1');
+  });
+
+  it('skips a chapter without guided steps at a Guided base URL', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: twoStepChapters(true) })),
+    );
+    const { page } = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(page.state.chapter()?.id).toBe('alpha');
+  });
+
+  it('advances a named chapter past its completed or skipped entry step', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+
+    const completed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+    });
+    completed.complete('a1');
+
+    const first = await open(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(first.page.state.cursorStepId()).toBe('a2');
+    expect(first.page.state.steps().find((row) => row.step.id === 'a1')?.status).toBe(
+      'complete',
+    );
+
+    completed.skip('a2');
+    await first.page.state.load();
+    await vi.waitFor(() => {
+      first.harness.detectChanges();
+      expect(first.page.state.phase()).toBe('ready');
+    });
+    // a1 is completed and a2 skipped: the chapter is consumed, not complete.
+    expect(first.page.state.cursorStepId()).toBe('');
+    expect(first.page.state.terminal()).toBe('consumed');
+    const row = first.page.state.chapters().find((item) => item.chapter.id === 'alpha');
+    expect(row?.status).not.toBe('complete');
+    expect(
+      first.page.state.steps().find((item) => item.step.id === 'a2')?.status,
+    ).toBe('skipped');
+    first.harness.detectChanges();
+    expect(
+      (first.harness.fixture.nativeElement as HTMLElement).innerHTML,
+    ).toContain('Skipped');
+  });
+
+  it('keeps terminal completion mode-appropriate', async () => {
+    const bytes = declarationBytes({
+      chapters: [
+        {
+          id: 'mixed',
+          title: 'Mixed modes',
+          why: 'Mixed.',
+          steps: [step('g1', ['guided']), step('e1', ['explore'])],
+        },
+      ],
+    });
+    read.mockResolvedValue(readResult(bytes));
+    const progress = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: revisionOf(bytes),
+      stepIds: ['g1', 'e1'],
+    });
+    progress.complete('g1');
+
+    const { page } = await open(chapterUrl(DECLARING, 'mixed', 'guided'));
+    expect(page.state.terminal()).toBe('complete');
+    page.state.setMode('explore');
+    await vi.waitFor(() => expect(page.state.mode()).toBe('explore'));
+    expect(page.state.terminal()).toBeUndefined();
+    expect(
+      page.state.steps().find((row) => row.step.id === 'e1')?.status,
+    ).toBe('pending');
+  });
+
+  it('falls back to Explore when a named chapter excludes Guided mode', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: revisionOf(bytes),
+      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+    });
+
+    const { page } = await open(chapterUrl(DECLARING, 'explore-only', 'guided'));
+    expect(page.state.mode()).toBe('explore');
+    expect(page.state.cursorStepId()).toBe('e1');
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'explore-only', 'explore'));
+  });
+
+  it('resolves a former chapter id and refuses a missing chapter at a Guided base URL', async () => {
+    read.mockResolvedValue(readResult(declarationBytes({ chapters: twoStepChapters() })));
+    const former = await open(chapterUrl(DECLARING, 'alpha-old', 'guided'));
+    expect(former.page.state.chapter()?.id).toBe('alpha');
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+
+    await former.harness.navigateByUrl(
+      chapterUrl(DECLARING, 'missing', 'guided'),
+      WalkthroughPageComponent,
+    );
+    const missing = pageOf(former.harness);
+    await vi.waitFor(() => {
+      former.harness.detectChanges();
+      expect(missing.state.phase()).toBe('error');
+    });
+    expect(missing.state.failure()).toMatchObject({
+      kind: 'chapter-not-found',
+      chapterId: 'missing',
+    });
+    expect(missing.state.access()).toBeUndefined();
+  });
+
+  it('keeps completed progress through a /1 revision migration and re-derives the cursor', async () => {
+    const firstBytes = declarationBytes({ chapters: twoStepChapters() });
+    const firstRevision = revisionOf(firstBytes);
+    const seed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: firstRevision,
+      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+    });
+    seed.complete('a1');
+    seed.moveTo('b2');
+
+    const migratedBytes = declarationBytes({
+      title: 'Migrated title',
+      chapters: twoStepChapters(),
+    });
+    read.mockResolvedValue(readResult(migratedBytes));
+    const { page } = await open(chapterUrl(DECLARING, 'alpha', 'guided'));
+
+    expect(page.state.declaration()?.title).toBe('Migrated title');
+    expect(page.state.cursorStepId()).toBe('a2');
+    const reopened = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: revisionOf(migratedBytes),
+      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+    });
+    expect(reopened.progress.completed).toEqual(['a1']);
+    expect(reopened.progress.cursor).toBe('a2');
+    expect(reopened.openResult.status).toBe('restored');
+  });
+
+  it('presents an honest all-consumed terminal without navigating', async () => {
+    const bytes = declarationBytes({ chapters: twoStepChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const progress = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: revisionOf(bytes),
+      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+    });
+    progress.complete('a1');
+    progress.complete('a2');
+
+    const { harness, page } = await open(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(page.state.cursorStepId()).toBe('');
+    expect(page.state.terminal()).toBe('complete');
+    harness.detectChanges();
+    const text = (harness.fixture.nativeElement as HTMLElement).innerHTML ?? '';
+    expect(text).toContain('All steps in this mode are completed.');
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(ROUTES),
+        { provide: WalkthroughSourceReaderService, useValue: { read } },
+        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
+        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        { provide: WALKTHROUGH_TAB_STORE, useValue: store },
+        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
+      ],
+    });
+    const consumed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: revisionOf(bytes),
+      stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
+    });
+    consumed.skip('a1');
+    consumed.skip('a2');
+
+    const skipped = await open(chapterUrl(DECLARING, 'alpha', 'guided'));
+    expect(skipped.page.state.cursorStepId()).toBe('');
+    expect(skipped.page.state.terminal()).toBe('consumed');
+    skipped.harness.detectChanges();
+    expect(
+      (skipped.harness.fixture.nativeElement as HTMLElement).innerHTML,
+    ).toContain('skipped steps are not completed');
+  });
+
+  it('renders honest all-skipped, mixed and all-completed index rows', async () => {
+    const bytes = declarationBytes();
+    read.mockResolvedValue(readResult(bytes));
+    const revision = revisionOf(bytes);
+    const stepIds = ['pick', 'open', 'copy-step', 'next-step'];
+
+    const allSkipped = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    for (const id of stepIds) allSkipped.skip(id);
+    const skippedIndex = await open(indexUrl(DECLARING));
+    expect(
+      skippedIndex.page.state.chapters().map((row) => row.status),
+    ).toEqual(['in-progress', 'in-progress', 'in-progress', 'in-progress']);
+    skippedIndex.harness.detectChanges();
+    const skippedText =
+      (skippedIndex.harness.fixture.nativeElement as HTMLElement).innerHTML ??
+      '';
+    expect(skippedText).not.toContain('Complete');
+    expect(skippedText).toContain('No steps completed');
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(ROUTES),
+        { provide: WalkthroughSourceReaderService, useValue: { read } },
+        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
+        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        { provide: WALKTHROUGH_TAB_STORE, useValue: store },
+        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
+      ],
+    });
+    const mixed = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    mixed.complete('pick');
+    mixed.skip('next-step');
+    const mixedIndex = await open(indexUrl(DECLARING));
+    const follow = mixedIndex.page.state.chapters().find(
+      (row) => row.chapter.id === 'follow',
+    );
+    expect(follow).toMatchObject({
+      status: 'in-progress',
+      completedStepCount: 0,
+      skippedStepCount: 1,
+    });
+    mixedIndex.harness.detectChanges();
+    expect(
+      (mixedIndex.harness.fixture.nativeElement as HTMLElement).innerHTML,
+    ).toContain('1 skipped');
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(ROUTES),
+        { provide: WalkthroughSourceReaderService, useValue: { read } },
+        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
+        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        { provide: WALKTHROUGH_TAB_STORE, useValue: store },
+        { provide: SneatAuthStateService, useValue: { authState: authState$ } },
+      ],
+    });
+    const allCompleted = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+    });
+    for (const id of stepIds) allCompleted.complete(id);
+    const completedIndex = await open(indexUrl(DECLARING));
+    expect(
+      completedIndex.page.state.chapters().map((row) => row.status),
+    ).toEqual(['complete', 'complete', 'complete', 'complete']);
+    completedIndex.harness.detectChanges();
+    expect(
+      (completedIndex.harness.fixture.nativeElement as HTMLElement).innerHTML,
+    ).toContain('Complete');
+  });
+
+  it('builds an IDs-only sign-in continuation and consumes its step once', async () => {
+    const bytes = declarationBytes({ chapters: securedChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const progress = store.openProgress({
+      declaringProject: DECLARING,
+      walkthroughId: 'tour',
+      revision: revisionOf(bytes),
+      stepIds: ['i1', 's1', 's2'],
+    });
+    progress.moveTo('s2');
+
+    const hostile = `${chapterUrl(
+      DECLARING,
+      'secured',
+      'guided',
+    )}&q=DROP%20TABLE&captured=secret&token=abc&referrer=https%3A%2F%2Fevil.test#fragment`;
+    const { harness, page } = await open(hostile);
+    expect(page.state.access()).toEqual({
+      kind: 'sign-in',
+      reason: 'Sign in first.',
+    });
+    expect(page.state.cursorStepId()).toBe('s2');
+
+    page.state.signIn();
+    await vi.waitFor(() => {
+      expect(routerOf().url.startsWith('/login?')).toBe(true);
+    });
+    const returnTo = new URLSearchParams(
+      routerOf().url.split('?')[1],
+    ).get('returnTo');
+    expect(returnTo).toBe(
+      withQuery(
+        projectPageHref(DECLARING, ['walkthrough', 'tour', 'secured']),
+        'mode=guided&step=s2',
+      ),
+    );
+    expect(returnTo).not.toContain('q=');
+    expect(returnTo).not.toContain('captured');
+    expect(returnTo).not.toContain('token');
+    expect(returnTo).not.toContain('referrer');
+    expect(returnTo).not.toContain('%23');
+    expect(returnTo).not.toContain('#');
+
+    // Same-tab progress is retained across the sign-in round trip.
+    expect(
+      store.openProgress({
+        declaringProject: DECLARING,
+        walkthroughId: 'tour',
+        revision: revisionOf(bytes),
+        stepIds: ['i1', 's1', 's2'],
+      }).progress.cursor,
+    ).toBe('s2');
+
+    signInAs('user-a');
+    await harness.navigateByUrl(returnTo ?? '/', WalkthroughPageComponent);
+    const resumed = pageOf(harness);
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(resumed.state.access()?.kind).toBe('allowed');
+    });
+    expect(resumed.state.cursorStepId()).toBe('s2');
+    await vi.waitFor(() => {
+      expect(routerOf().url).toBe(chapterUrl(DECLARING, 'secured', 'guided'));
+    });
+  });
+
+  it('uses the declaring project and legitimate transport in the sign-in continuation', async () => {
+    const transport: IProjectRef = {
+      ...DECLARING,
+      projectApi: 'cloud',
+      branch: 'main',
+    };
+    read.mockImplementation(async (request: { project: IProjectRef }) =>
+      readResult(declarationBytes(), request.project),
+    );
+    const { page } = await open(
+      withQuery(
+        projectPageHref(transport, ['walkthrough', 'tour', 'follow']),
+        'mode=explore',
+      ),
+    );
+    expect(page.state.access()?.kind).toBe('sign-in');
+
+    page.state.signIn();
+    await vi.waitFor(() => expect(routerOf().url.startsWith('/login?')).toBe(true));
+    const returnTo = new URLSearchParams(
+      routerOf().url.split('?')[1],
+    ).get('returnTo');
+    expect(returnTo).toBe(
+      withQuery(
+        projectPageHref(transport, ['walkthrough', 'tour', 'follow']),
+        'mode=explore&step=open',
+      ),
+    );
+    expect(returnTo).toContain('projectApi=cloud');
+    expect(returnTo).toContain('branch=main');
+  });
+
+  it('keeps a legitimate Space project address in the sign-in continuation', async () => {
+    const spaceRef: IProjectRef = {
+      storeId: 'firestore',
+      projectId: 'p1',
+      spaceID: 'space-1',
+    };
+    read.mockImplementation(async (request: { project: IProjectRef }) =>
+      readResult(declarationBytes(), request.project),
+    );
+    const { page } = await open(
+      withQuery(
+        projectPageHref(spaceRef, ['walkthrough', 'tour', 'follow']),
+        'mode=explore',
+      ),
+    );
+    expect(page.state.access()?.kind).toBe('sign-in');
+
+    page.state.signIn();
+    await vi.waitFor(() => expect(routerOf().url.startsWith('/login?')).toBe(true));
+    const returnTo = new URLSearchParams(
+      routerOf().url.split('?')[1],
+    ).get('returnTo');
+    expect(returnTo).toContain('/space/space-1/store/firestore/project/p1/');
+    expect(returnTo).toBe(
+      withQuery(
+        projectPageHref(spaceRef, ['walkthrough', 'tour', 'follow']),
+        'mode=explore&step=open',
+      ),
+    );
+  });
+
+  it('renders the declared prerequisite chapter, not simply the previous chapter', async () => {
+    const bytes = declarationBytes({ chapters: prerequisiteChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    readinessCheck.mockResolvedValue({ kind: 'missing' });
+
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    expect(page.state.prerequisiteChapter()?.id).toBe('intro');
+    expect(page.state.readinessNotice()).toContain('is not in this project');
+    const step = page.state.steps().find((row) => row.step.id === 'open');
+    expect(step?.status).toBe('pending');
+    expect(step?.blocked).toBe(true);
+
+    harness.detectChanges();
+    const readinessCard = harness.fixture.nativeElement.querySelector(
+      '[data-testid="walkthrough-readiness"]',
+    ) as HTMLElement | null;
+    expect(readinessCard?.textContent).toContain('Intro chapter');
+    const link = readinessCard?.querySelector('a') as HTMLAnchorElement | null;
+    expect(link?.getAttribute('href')).toContain('/walkthrough/tour/intro');
+    const text = (harness.fixture.nativeElement as HTMLElement).innerHTML ?? '';
+    expect(text).toContain('Waiting for the chapter prerequisite');
+    expect(text).not.toContain('Completed');
+  });
+
+  it('shows an unavailable prerequisite notice and keeps the blocked step incomplete', async () => {
+    const bytes = declarationBytes({ chapters: prerequisiteChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    readinessCheck.mockResolvedValue({
+      kind: 'unavailable',
+      message: 'No readiness adapter exists.',
+    });
+
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    expect(page.state.prerequisiteChapter()?.id).toBe('intro');
+    harness.detectChanges();
+    const text = (harness.fixture.nativeElement as HTMLElement).innerHTML ?? '';
+    expect(text).toContain('No readiness adapter exists.');
+    expect(text).toContain('Intro chapter');
+    const readinessCard = harness.fixture.nativeElement.querySelector(
+      '[data-testid="walkthrough-readiness"]',
+    ) as HTMLElement | null;
+    expect(readinessCard?.querySelectorAll('a').length).toBe(2);
+    const blocked = page.state.steps().find((row) => row.step.id === 'open');
+    expect(blocked?.status).toBe('pending');
+    expect(blocked?.blocked).toBe(true);
+    expect(blocked?.status).not.toBe('complete');
   });
 });
 

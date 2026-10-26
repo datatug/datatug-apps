@@ -199,7 +199,12 @@
                         }
                         @if (row.blocked) {
                           <p class="walkthrough-step-note">
-                            Waiting for the chapter prerequisite.
+                            Waiting for the chapter prerequisite@if (
+                              state.prerequisiteChapter();
+                              as prerequisite
+                            ) {
+                              : {{ prerequisite.title }}
+                            }.
                           </p>
                         }
                         <p
@@ -212,6 +217,21 @@
                     </ion-item>
                   }
                 </ion-list>
+
+                @if (state.terminal(); as terminal) {
+                  <p
+                    class="walkthrough-terminal"
+                    data-testid="walkthrough-terminal"
+                    role="status"
+                  >
+                    @if (terminal === 'complete') {
+                      All steps in this mode are completed.
+                    } @else {
+                      No steps remain in this mode; skipped steps are not
+                      completed.
+                    }
+                  </p>
+                }
               </ion-card-content>
             </ion-card>
 
@@ -223,6 +243,22 @@
                 testId="walkthrough-readiness"
               >
                 <p role="status">{{ readinessNotice }}</p>
+                @if (state.prerequisiteChapter(); as prerequisite) {
+                  <p>
+                    This chapter continues from
+                    <a
+                      [routerLink]="
+                        state.chapterHref(prerequisite.id, state.mode())
+                      "
+                      >{{ prerequisite.title }}</a
+                    >.
+                  </p>
+                } @else if (chapter.continuesFrom) {
+                  <p>
+                    The chapter it continues from is not declared in this
+                    walkthrough.
+                  </p>
+                }
                 <a noticeActions [routerLink]="state.indexHref()"
                   >Walkthrough index</a
                 >
@@ -322,7 +358,7 @@
                         {{ row.chapter.requiresReason }}
                       </p>
                     }
-                    <p>{{ chapterStatusLabel(row.status) }}</p>
+                    <p>{{ chapterStatusLabel(row) }}</p>
                   </ion-label>
                   <ion-icon
                     slot="end"

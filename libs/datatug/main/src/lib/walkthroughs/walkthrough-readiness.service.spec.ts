@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import { ProjectItemNotFoundError } from '../core/project-item-not-found.error';
 import {
   CardNotFoundError,
@@ -87,6 +87,57 @@ describe('WalkthroughReadinessService', () => {
     expect(result.ownerDependency).toBe('walkthrough-readiness-query');
     expect(board).not.toHaveBeenCalled();
     expect(card).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting, unsubscribes and ignores a late success when aborted', async () => {
+    let observer: {
+      next: (value: unknown) => void;
+      complete: () => void;
+    } = { next: () => undefined, complete: () => undefined };
+    const teardown = vi.fn();
+    board.mockReturnValue(
+      new Observable((subscriber) => {
+        observer = subscriber;
+        return teardown;
+      }),
+    );
+    const controller = new AbortController();
+
+    const promise = TestBed.inject(WalkthroughReadinessService).check({
+      resolvedProject: REF,
+      readiness: readiness('board', 'b1'),
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    await expect(promise).resolves.toEqual({
+      kind: 'unavailable',
+      message: 'The readiness check was cancelled.',
+    });
+    expect(teardown).toHaveBeenCalledTimes(1);
+
+    // A late owner value must not revive the settled consumer; a repeated
+    // abort must not dispose the subscription twice.
+    observer.next({ id: 'b1' });
+    controller.abort();
+    expect(teardown).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the abort listener on an ordinary error and maps it like before', async () => {
+    const add = vi.spyOn(AbortSignal.prototype, 'addEventListener');
+    const remove = vi.spyOn(AbortSignal.prototype, 'removeEventListener');
+    board.mockReturnValue(throwError(() => new ProjectItemNotFoundError('board', 'b1')));
+    const controller = new AbortController();
+
+    await expect(
+      TestBed.inject(WalkthroughReadinessService).check({
+        resolvedProject: REF,
+        readiness: readiness('board', 'b1'),
+        signal: controller.signal,
+      }),
+    ).resolves.toEqual({ kind: 'missing' });
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('never reads when the request was already cancelled', async () => {

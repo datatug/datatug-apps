@@ -68,6 +68,27 @@ describe('evaluateWalkthroughChapterAccess', () => {
     });
   });
 
+  it('asks an anonymous visitor to sign in before a training-copy answer is considered', () => {
+    const copyChapter = chapter({
+      requires: 'training-copy',
+      requiresReason: 'Copy it first.',
+    });
+    for (const trainingCopy of [
+      { kind: 'none' },
+      { kind: 'unavailable', message: 'Not yet.', ownerDependency: 'owner' },
+      { kind: 'ready', resolvedProject: COPY },
+    ] as WalkthroughTrainingCopyAvailability[]) {
+      expect(
+        evaluateWalkthroughChapterAccess(copyChapter, {
+          signedIn: false,
+          declaringProject: DECLARING,
+          resolvedProject: COPY,
+          trainingCopy,
+        }),
+      ).toEqual({ kind: 'sign-in', reason: 'Copy it first.' });
+    }
+  });
+
   it('opens a training-copy chapter only in the copy the owner reports ready', () => {
     expect(
       evaluateWalkthroughChapterAccess(

@@ -67,10 +67,13 @@ export type WalkthroughAccessDecision =
     };
 
 /**
- * Admits one chapter from the declaration and the owner answers. On the
- * declaring project, a `training-copy` chapter may only continue to a copy the
- * owner reports ready; on a resolved copy, the same owner must confirm that
- * very project is the ready same-origin copy. A URL never grants that.
+ * Admits one chapter from the declaration and the owner answers. A
+ * `training-copy` chapter always requires an authenticated non-anonymous
+ * visitor first, so an anonymous visitor is asked to sign in and the copy
+ * owner is never consulted. On the declaring project, a `training-copy`
+ * chapter may only continue to a copy the owner reports ready; on a resolved
+ * copy, the same owner must confirm that very project is the ready same-origin
+ * copy. A URL never grants that.
  */
 export function evaluateWalkthroughChapterAccess(
   chapter: Pick<WalkthroughChapter, 'requires' | 'requiresReason'>,
@@ -85,6 +88,11 @@ export function evaluateWalkthroughChapterAccess(
         ? { kind: 'allowed', resolvedProject: context.resolvedProject }
         : { kind: 'sign-in', reason: chapter.requiresReason };
     case 'training-copy': {
+      // Copying is an explicit signed-in owner action: an anonymous visitor is
+      // asked to sign in first, and the owner copy port is never consulted.
+      if (!context.signedIn) {
+        return { kind: 'sign-in', reason: chapter.requiresReason };
+      }
       const availability = context.trainingCopy;
       const onDeclaring = equalProjectRef(
         context.resolvedProject,

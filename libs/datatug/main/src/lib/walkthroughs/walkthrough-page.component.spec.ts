@@ -1,6 +1,24 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { signal } from '@angular/core';
+import { addIcons } from 'ionicons';
+import {
+  alertCircleOutline,
+  arrowBack,
+  arrowBackOutline,
+  arrowForwardCircleOutline,
+  checkmarkCircle,
+  chevronBack,
+  chevronBackOutline,
+  chevronForwardOutline,
+  copyOutline,
+  ellipse,
+  ellipseOutline,
+  logInOutline,
+  lockClosedOutline,
+  saveOutline,
+  warningOutline,
+} from 'ionicons/icons';
 import { of } from 'rxjs';
 import type { IProjectRef } from '../core/project-context';
 import type { WalkthroughChapter, WalkthroughDeclaration } from './walkthrough-contract';
@@ -10,6 +28,26 @@ import {
   type WalkthroughChapterRow,
   type WalkthroughStepRow,
 } from './walkthrough-route-coordinator';
+
+// The app registers its icon set in main.ts. Mirror the icons this real
+// template uses so happy-dom renders embedded SVGs instead of fetching them.
+addIcons({
+  alertCircleOutline,
+  arrowBack,
+  arrowBackOutline,
+  arrowForwardCircleOutline,
+  checkmarkCircle,
+  chevronBack,
+  chevronBackOutline,
+  chevronForwardOutline,
+  copyOutline,
+  ellipse,
+  ellipseOutline,
+  logInOutline,
+  lockClosedOutline,
+  saveOutline,
+  warningOutline,
+});
 
 const REF: IProjectRef = { storeId: 'github.com', projectId: 'demo@datatug' };
 
@@ -78,6 +116,9 @@ function coordinatorDouble(overrides: Record<string, unknown> = {}) {
     resolvedProject: signal(REF),
     storageWarning: signal<string | undefined>(undefined),
     resume: signal(undefined),
+    identity: signal('anonymous'),
+    prerequisiteChapter: signal<WalkthroughChapter | undefined>(undefined),
+    terminal: signal(undefined),
     loading: signal(false),
     chapterRequirement: signal('anonymous'),
     guidedAvailable: signal(true),
@@ -87,8 +128,11 @@ function coordinatorDouble(overrides: Record<string, unknown> = {}) {
     nextChapter: signal(undefined),
     bindRoute: vi.fn(),
     load: vi.fn(),
-    setSignedIn: vi.fn(),
+    setIdentity: vi.fn(),
     applyRouteMode: vi.fn(),
+    applyRouteQuery: vi.fn(),
+    suspend: vi.fn(),
+    reenter: vi.fn(),
     setMode: vi.fn(),
     openChapter: vi.fn(),
     openIndex: vi.fn(),
@@ -158,6 +202,9 @@ describe('WalkthroughPageComponent', () => {
           chapter: chapter('find', 'Find the customer'),
           requirement: 'anonymous',
           status: 'complete',
+          stepCount: 1,
+          completedStepCount: 1,
+          skippedStepCount: 0,
         },
       ]),
     });
@@ -241,6 +288,104 @@ describe('WalkthroughPageComponent', () => {
     expect(button).toBeTruthy();
     button?.click();
     expect(state.signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('labels all-skipped chapters honestly, never as complete', async () => {
+    const declaration = {
+      schema: 'datatug-walkthrough/1',
+      id: 'tour',
+      version: '1',
+      title: 'Tour title',
+      summary: '',
+      chapters: [],
+      finish: { kind: 'index' as const },
+      revision: 'a'.repeat(64),
+    };
+    const state = coordinatorDouble({
+      declaration: signal<WalkthroughDeclaration | undefined>(declaration),
+      chapters: signal<readonly WalkthroughChapterRow[]>([
+        {
+          chapter: chapter('skipped', 'All skipped'),
+          requirement: 'anonymous',
+          status: 'in-progress',
+          stepCount: 2,
+          completedStepCount: 0,
+          skippedStepCount: 2,
+        },
+        {
+          chapter: chapter('mixed', 'Mixed'),
+          requirement: 'anonymous',
+          status: 'in-progress',
+          stepCount: 2,
+          completedStepCount: 1,
+          skippedStepCount: 1,
+        },
+      ]),
+    });
+    const fixture = await render(state);
+    const text = (fixture.nativeElement as HTMLElement).innerHTML ?? '';
+    expect(text).not.toContain('Complete');
+    expect(text).toContain('No steps completed · 2 skipped');
+    expect(text).toContain('1 of 2 completed · 1 skipped');
+  });
+
+  it('renders the declared prerequisite chapter link and title', async () => {
+    const prerequisite = chapter('intro', 'Intro chapter');
+    const state = coordinatorDouble({
+      chapter: signal<WalkthroughChapter | undefined>({
+        ...chapter('follow', 'Follow the customer'),
+        continuesFrom: 'intro',
+      }),
+      access: signal({ kind: 'allowed' as const, resolvedProject: REF }),
+      prerequisiteChapter: signal<WalkthroughChapter | undefined>(prerequisite),
+      readinessNotice: signal(
+        'The prerequisite for this chapter is missing: the board "b1" is not in this project.',
+      ),
+      steps: signal<readonly WalkthroughStepRow[]>([
+        stepRow({
+          id: 'open',
+          title: 'Open the board',
+          needs: 'readiness',
+          blocked: true,
+        }),
+      ]),
+      chapterHref: vi.fn(() => '/walkthrough/tour/intro?mode=explore'),
+    });
+    const fixture = await render(state);
+    const card = fixture.nativeElement.querySelector(
+      '[data-testid="walkthrough-readiness"]',
+    ) as HTMLElement | null;
+    expect(card?.textContent).toContain('Intro chapter');
+    expect(
+      card?.querySelector('a')?.getAttribute('href'),
+    ).toContain('/walkthrough/tour/intro');
+    const step = fixture.nativeElement.querySelector(
+      '[data-testid="walkthrough-step-open"]',
+    ) as HTMLElement | null;
+    expect(step?.innerHTML).toContain('Waiting for the chapter prerequisite');
+    expect(step?.innerHTML).toContain('Intro chapter');
+    expect(step?.innerHTML).not.toContain('Completed');
+  });
+
+  it('renders the honest all-consumed terminal note without navigation', async () => {
+    const state = coordinatorDouble({
+      chapter: signal<WalkthroughChapter | undefined>(
+        chapter('follow', 'Follow the customer'),
+      ),
+      access: signal({ kind: 'allowed' as const, resolvedProject: REF }),
+      terminal: signal('consumed' as const),
+      steps: signal<readonly WalkthroughStepRow[]>([
+        stepRow({ id: 'one', title: 'One', status: 'skipped' }),
+      ]),
+    });
+    const fixture = await render(state);
+    const terminal = fixture.nativeElement.querySelector(
+      '[data-testid="walkthrough-terminal"]',
+    ) as HTMLElement | null;
+    expect(terminal?.textContent).toContain(
+      'skipped steps are not completed',
+    );
+    expect(state.openChapter).not.toHaveBeenCalled();
   });
 
   it('renders a declaration refusal and its issues', async () => {
