@@ -47,6 +47,20 @@ Checks, mutate Work or render UI.
   refusal shape and its independent issue snapshot.
 - `WalkthroughIssueCode` / `WalkthroughContractError` — stable refusal codes and
   the single-issue error shape.
+- `parseWalkthroughNarrativeSidecar(bytes)` — closed narrative sidecar schema 1
+  shape, bounds, event/payload registry, presentation hints and sidecar-local
+  references; returns a typed snapshot or structured issues.
+- `parseWalkthroughMessageCatalogue(bytes)` — closed catalogue with stable keys,
+  plain values and the 64 KiB file bound.
+- `selectWalkthroughNarrativeLocale(...)` — exact / primary-language / fallback
+  selection over the accepted locale profile; no Intl, browser language or
+  network lookup.
+- `admitWalkthroughNarrative(bundle, authority, owners, input)` — verifies every
+  supplied byte pin, parses sidecar/catalogues, closes declaration/segment/
+  event/actor/asset references, resolves Check/proposal/presentation-target
+  bindings and accounts the 6 MiB / 64 KiB text budgets. The narrative owner
+  extension composes the accepted a2 owner port; this is not a package loader.
+  No timing, settled state, execution, grading or UI is constructed.
 
 `sha256Hex` in `walkthrough-digest.ts` is a synchronous, dependency-free SHA-256
 so the exact-byte revision is available without a Node built-in. The module
@@ -107,7 +121,10 @@ run every vector through the explicit entry point named by `operation`.
 
 `fixtures/core-locale-70f5977/locale/` contains byte-identical copies of the
 pinned locale tables, provenance and expected-value corpus from Core commit
-`70f597790e19e8e61eec210112f0e9d544dfb795`. `walkthrough-locale-tables.ts` is
+`70f597790e19e8e61eec210112f0e9d544dfb795`. The narrative fixture directory
+contains the byte-identical narrative/catalogue/closure corpus and provenance;
+the parity spec re-hashes every raw byte file and runs the same complete
+inventory offline. `walkthrough-locale-tables.ts` is
 generated from that fixture by
 `fixtures/generate-locale-tables.mjs`; the locale spec asserts the committed
 table hash, every inventory and every grandfathered/redundant record without
