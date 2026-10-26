@@ -39,6 +39,23 @@
       "why": "The project the real datatug agent serves in the journey and card-link lanes (#515); same commit as the other demo pins since the TugQL migration (datatug-demo-project#88)."
     },
     {
+      "id": "demo-challenges",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "508415c039d9b7b5ab6b3cb742c69c82755f73a6",
+      "refs": [
+        "HEAD",
+        "main"
+      ],
+      "why": "The Challenge Execution Task 4 acceptance lane's QA project (testdata/challenge-e2e-project) and its authored timing/mixed-answer revisions. Selected with DATATUG_E2E_GITHUB_PINS=demo-challenges,demo-challenges-public so this lane's HEAD/main answers this commit; unrelated demo-browser lanes keep their own pin."
+    },
+    {
+      "id": "demo-challenges-public",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "2367ff86532b01bb2309a5b5b6e79713446e4862",
+      "refs": [],
+      "why": "The public demo delete-duplicates challenge revision the same lane reads at its exact pin (manifest 63,746 bytes, SHA-256 6d533e46569eddde4566f0215e20e548bf8c744da3bbfb86518a6a197bb89ebb; nine fixtures at demo-project-1/challenges/delete-duplicates)."
+    },
+    {
       "id": "meta-iso",
       "repo": "datatug/datatug-meta-iso",
       "sha": "068db7d8fd0a74c341f5a7ac6ed795f491f9db17",

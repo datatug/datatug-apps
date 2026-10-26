@@ -12,6 +12,7 @@
     "@dalgo/ovdb": "*",
     "@dalgo/sqlite-wasm": "*",
     "@openvaultdb/inprocess": "*",
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1",
     "ag-grid-angular": "^36.2.0",
     "ag-grid-community": "^36.2.0",
     "idb": "^8.0.3",

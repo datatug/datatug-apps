@@ -17,8 +17,31 @@ export const GITHUB_TOKEN_OWNER_STORAGE_KEY = 'datatug:github:token-owner';
 /**
  * Announced on `window` by the app when it removed the token at a Sneat sign-out or account switch
  * (`apps/datatug-app/src/github-redirect-capture.ts`, same name): the readers then drop what they read with it.
+ *
+ * This event keeps its sign-out meaning. A credential that is replaced, reconnected, forgotten or refused while
+ * the app identity stays the same is announced through {@link GITHUB_AUTHORITY_CHANGED_EVENT} instead, so a
+ * connected user is never reported as signed out.
  */
 export const GITHUB_SIGNED_OUT_EVENT = 'datatug:github-signed-out';
+
+/**
+ * Announced on `window` by this module (and by the app's redirect capture, same name) whenever the GitHub
+ * credential authority changes: a token is set or replaced, the token is forgotten, or GitHub refuses it. The
+ * app identity (Firebase uid) does not change in these cases, so a UID-keyed cache or training attempt cannot
+ * notice by itself.
+ *
+ * The event carries **no detail**: no token, no fingerprint, no owner and no URL. Listeners react by dropping
+ * what they read or opened with the old authority and by aborting pending work; they read the current token
+ * themselves if they need a new identity.
+ */
+export const GITHUB_AUTHORITY_CHANGED_EVENT = 'datatug:github-authority-changed';
+
+/** Announces a credential-authority change. A plain event: the payload must never identify the credential. */
+export function announceGithubAuthorityChanged(
+  target: Pick<EventTarget, 'dispatchEvent'> | undefined = globalThis,
+): void {
+  target?.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+}
 
 /** The cache identity of a reader that holds no token. */
 export const ANONYMOUS_GITHUB_IDENTITY = 'anonymous';
@@ -53,14 +76,21 @@ let rejected: string | undefined;
  */
 export function rejectGithubUserToken(token: string): void {
   rejected = githubTokenFingerprint(token);
+  let removed = false;
   try {
     if (globalThis.sessionStorage?.getItem(GITHUB_TOKEN_STORAGE_KEY) === token) {
       globalThis.sessionStorage.removeItem(GITHUB_TOKEN_STORAGE_KEY);
+      // The token is already gone: even if the owner removal fails below, the
+      // effective credential authority has changed and must be announced.
+      removed = true;
       globalThis.sessionStorage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
     }
   } catch {
     // Storage not available: the in-page rejection still applies.
   }
+  // Only a refusal of the credential this tab currently uses changes the
+  // authority; refusing some older token leaves the live reader identity alone.
+  if (removed) announceGithubAuthorityChanged();
 }
 
 /** `token`, unless GitHub has refused it in this page. */
@@ -89,14 +119,97 @@ export function readGithubUserToken(): string | undefined {
   }
 }
 
+/**
+ * Keeps `token` for `owner` and announces that the credential authority changed. Returns whether it was kept:
+ * blocked storage is "not signed in to GitHub", never a failure, and never a false authority change.
+ *
+ * The token and its owner are one credential pair. If the token write succeeds but the owner write throws, the pair is
+ * rolled back to the exact previous values; only when that rollback cannot be established is the credential-free
+ * authority invalidation announced, because a half-written pair means the effective authority is not known.
+ */
+export function rememberGithubUserToken(
+  token: string,
+  owner: string | undefined,
+): boolean {
+  let storage: Storage;
+  try {
+    const kept = globalThis.sessionStorage;
+    if (!kept) return false;
+    storage = kept;
+  } catch {
+    // Storage blocked: nothing can have been written.
+    return false;
+  }
+  let previousToken: string | null;
+  let previousOwner: string | null;
+  try {
+    previousToken = storage.getItem(GITHUB_TOKEN_STORAGE_KEY);
+    previousOwner = storage.getItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+  } catch {
+    // The previous pair cannot be read, so a partial write could not be
+    // reconciled. Do not write; no authority change is possible here.
+    return false;
+  }
+  try {
+    storage.setItem(GITHUB_TOKEN_STORAGE_KEY, token);
+    if (owner) {
+      storage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, owner);
+    } else {
+      storage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+    }
+  } catch {
+    // A token-first/owner-second failure must never leave a readable new token
+    // without its owner and without notifying readers.
+    if (
+      !restoreGithubCredentialPair(
+        storage,
+        previousToken,
+        previousOwner,
+      )
+    ) {
+      announceGithubAuthorityChanged();
+    }
+    return false;
+  }
+  announceGithubAuthorityChanged();
+  return true;
+}
+
+/**
+ * Restores the exact previous token/owner pair and verifies it. Returns whether
+ * the credential authority is provably the same as before the failed write.
+ */
+function restoreGithubCredentialPair(
+  storage: Storage,
+  token: string | null,
+  owner: string | null,
+): boolean {
+  try {
+    if (token === null) storage.removeItem(GITHUB_TOKEN_STORAGE_KEY);
+    else storage.setItem(GITHUB_TOKEN_STORAGE_KEY, token);
+    if (owner === null) storage.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+    else storage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, owner);
+    return (
+      storage.getItem(GITHUB_TOKEN_STORAGE_KEY) === token &&
+      storage.getItem(GITHUB_TOKEN_OWNER_STORAGE_KEY) === owner
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Removes the tab's GitHub token (sign-out). */
 export function forgetGithubUserToken(): void {
+  let removed = false;
   try {
-    globalThis.sessionStorage?.removeItem(GITHUB_TOKEN_STORAGE_KEY);
-    globalThis.sessionStorage?.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
+    const kept = globalThis.sessionStorage;
+    removed = kept ? kept.getItem(GITHUB_TOKEN_STORAGE_KEY) !== null : false;
+    kept?.removeItem(GITHUB_TOKEN_STORAGE_KEY);
+    kept?.removeItem(GITHUB_TOKEN_OWNER_STORAGE_KEY);
   } catch {
     // Nothing kept.
   }
+  if (removed) announceGithubAuthorityChanged();
 }
 
 /** How the GitHub readers get the user's token. Injected so a test says whether there is one. */

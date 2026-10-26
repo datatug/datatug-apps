@@ -1,0 +1,1414 @@
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  CHALLENGE_RUNTIME,
+  ChallengePageCoordinator,
+  challengePartAnswers,
+  challengePartFeedback,
+  challengeResultAsFederated,
+  emptyExpectation,
+  parseChallengeRoute,
+  type ChallengeQueryHost,
+} from './challenge-page-coordinator';
+import { ChallengeRuntime } from './challenge-runtime';
+import {
+  CHALLENGE_ATTEMPT_MEMORY_WARNING,
+  ChallengeAttemptStore,
+} from './challenge-attempt-store';
+import { InProcessChallengeWorker } from './challenge-runtime.spec-helper';
+import { ChallengeRuntimeError } from './challenge-errors';
+import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
+import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+import {
+  GITHUB_TOKEN_OWNER_STORAGE_KEY,
+  GITHUB_TOKEN_STORAGE_KEY,
+  forgetGithubUserToken,
+  rejectGithubUserToken,
+  rememberGithubUserToken,
+  resetGithubTokenRejection,
+} from '../services/repo/github/github-user-token';
+import {
+  CHALLENGE_PUBLIC_CHALLENGE_ID,
+  CHALLENGE_PUBLIC_PROJECT_COMMIT,
+  readPublicFixtures,
+  readPublicManifestBytes,
+} from './challenge-parity.spec-helper';
+
+const PROJECT_ID =
+  'datatug-demo-project@datatug@demo-project-1';
+const PROJECT_REF = {
+  storeId: 'github.com',
+  projectId: PROJECT_ID,
+  branch: 'main',
+};
+
+class ControlledStorage implements Storage {
+  public denyRemove = false;
+  public onGet?: (key: string) => void;
+  public readonly values = new Map<string, string>();
+  public get length(): number {
+    return this.values.size;
+  }
+  public clear(): void {
+    this.values.clear();
+  }
+  public getItem(key: string): string | null {
+    this.onGet?.(key);
+    return this.values.get(key) ?? null;
+  }
+  public key(index: number): string | null {
+    return [...this.values.keys()][index] ?? null;
+  }
+  public removeItem(key: string): void {
+    if (this.denyRemove) throw new Error('denied');
+    this.values.delete(key);
+  }
+  public setItem(key: string, value: string): void {
+    this.values.set(key, value);
+  }
+}
+
+class FakeHost implements ChallengeQueryHost {
+  public sql = '';
+  public result: unknown;
+  public error?: string;
+  public running = false;
+  public confirm = true;
+  public relinquished = false;
+  public readonly edits: string[] = [];
+  public setEditorSql(sql: string): void {
+    this.sql = sql;
+    this.edits.push(sql);
+  }
+  public readEditorSql(): string {
+    return this.sql;
+  }
+  public showResult(result: unknown): void {
+    this.result = result;
+  }
+  public clearResult(): void {
+    this.result = undefined;
+  }
+  public setRunError(message: string | undefined): void {
+    this.error = message;
+  }
+  public setRunning(running: boolean): void {
+    this.running = running;
+  }
+  public confirmReset(): boolean {
+    return this.confirm;
+  }
+  public relinquishEditor(): void {
+    this.relinquished = true;
+  }
+}
+
+function manifestBytes(timing?: 'off' | 'optional' | 'required'): Uint8Array {
+  const bytes = readPublicManifestBytes();
+  if (timing === undefined) return bytes;
+  const manifest = JSON.parse(new TextDecoder().decode(bytes)) as Record<
+    string,
+    unknown
+  >;
+  manifest['timing'] = timing;
+  return new TextEncoder().encode(JSON.stringify(manifest));
+}
+
+function binaryReader(timing?: 'off' | 'optional' | 'required') {
+  const fixtures = readPublicFixtures();
+  const manifest = manifestBytes(timing);
+  return {
+    read: vi.fn(async (request: { readonly path: string }) => {
+      if (request.path === `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`)
+        return {
+          bytes: manifest.slice(),
+          source: {
+            host: 'raw.githubusercontent.com',
+            identity: 'anonymous',
+            org: 'datatug',
+            repo: 'datatug-demo-project',
+            folder: 'demo-project-1',
+            path: request.path,
+            repositoryPath: `demo-project-1/${request.path}`,
+            commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+            bytes: manifest.byteLength,
+            fromMirror: false,
+          },
+        };
+      const match =
+        /^challenges\/[^/]+\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+      const fixture = match ? fixtures[match[1]] : undefined;
+      if (fixture === undefined) throw new Error('fixture unavailable');
+      return {
+        bytes: fixture.slice(),
+        source: {
+          host: 'raw.githubusercontent.com',
+          identity: 'anonymous',
+          org: 'datatug',
+          repo: 'datatug-demo-project',
+          folder: 'demo-project-1',
+          path: request.path,
+          repositoryPath: `demo-project-1/${request.path}`,
+          commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+          bytes: fixture.byteLength,
+          fromMirror: false,
+        },
+      };
+    }),
+  };
+}
+
+function configure(
+  timing?: 'off' | 'optional' | 'required',
+  commit = CHALLENGE_PUBLIC_PROJECT_COMMIT,
+  runtime = new ChallengeRuntime({
+    createWorker: () => new InProcessChallengeWorker(),
+  }),
+  options: {
+    readonly keepStorage?: boolean;
+    readonly reader?: ReturnType<typeof binaryReader>;
+  } = {},
+): {
+  readonly coordinator: ChallengePageCoordinator;
+  readonly host: FakeHost;
+  readonly reader: ReturnType<typeof binaryReader>;
+} {
+  if (!options.keepStorage) sessionStorage.clear();
+  const reader = options.reader ?? binaryReader(timing);
+  const route = {
+    snapshot: {
+      data: { challenge: true },
+      paramMap: convertToParamMap({
+        challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+        revision: '1',
+      }),
+      queryParamMap: convertToParamMap({ commit }),
+    },
+  };
+  TestBed.configureTestingModule({
+    providers: [
+      ChallengePageCoordinator,
+      { provide: ActivatedRoute, useValue: route },
+      { provide: GithubProjectBinaryReaderService, useValue: reader },
+      {
+        provide: GithubProjectReaderService,
+        useValue: { getQuery: vi.fn() },
+      },
+      {
+        provide: CHALLENGE_RUNTIME,
+        useValue: runtime,
+      },
+    ],
+  });
+  const coordinator = TestBed.inject(ChallengePageCoordinator);
+  const host = new FakeHost();
+  expect(coordinator.establish()).toBe(true);
+  coordinator.attachHost(host);
+  coordinator.setIdentity('anonymous');
+  coordinator.setProject(PROJECT_REF);
+  return { coordinator, host, reader };
+}
+
+async function opened(
+  timing?: 'off' | 'optional' | 'required',
+): Promise<ReturnType<typeof configure>> {
+  const context = configure(timing);
+  await context.coordinator.ensureOpen();
+  expect(context.coordinator.phase()).toBe('ready');
+  return context;
+}
+
+/** Drives the real store past its tab-wide 20-attempt bound and returns its notice. */
+async function evictRetainedAttempts(
+  coordinator: ChallengePageCoordinator,
+): Promise<string> {
+  for (let index = 0; index < 20; index += 1) {
+    expect(await coordinator.reset(true)).toBe(true);
+  }
+  expect(coordinator.attemptsHistory().length).toBeLessThanOrEqual(20);
+  const notice = coordinator.evictionNotice();
+  expect(notice).toContain('20 most recent attempts');
+  return notice as string;
+}
+
+describe('challenge route parsing', () => {
+  it('refuses a missing or mutable commit before any asset is read', () => {
+    expect(
+      parseChallengeRoute(
+        { challenge: true },
+        convertToParamMap({
+          challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+          revision: '1',
+        }),
+        convertToParamMap({ commit: 'main' }),
+      ),
+    ).toMatchObject({ active: true, error: expect.stringContaining('pinned') });
+  });
+
+  it('reads an exact immutable pin from explicit route data and params', () => {
+    expect(
+      parseChallengeRoute(
+        { challenge: true },
+        convertToParamMap({
+          challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+          revision: '1',
+        }),
+        convertToParamMap({ commit: CHALLENGE_PUBLIC_PROJECT_COMMIT }),
+      ),
+    ).toEqual({
+      active: true,
+      pin: {
+        challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+        revision: 1,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+    });
+  });
+
+  it('leaves ordinary query routes inactive', () => {
+    expect(
+      parseChallengeRoute(
+        {},
+        convertToParamMap({}),
+        convertToParamMap({}),
+      ),
+    ).toEqual({ active: false });
+  });
+});
+
+describe('ChallengePageCoordinator', () => {
+  it('coalesces a second same-context open onto the one in-flight load', async () => {
+    const gates: Array<() => void> = [];
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    // configure's setProject already started the one admitted context's load.
+    // A page re-entry, or an explicit caller retrying the SAME context, must
+    // join that operation instead of aborting and restarting its asset read.
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    let settled = false;
+    const shared = coordinator.ensureOpen().finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      manifestReads,
+      'the same context must not start a second manifest read',
+    ).toBe(1);
+    expect(settled, 'the caller awaits the actual shared open').toBe(false);
+    while (gates.length > 0) gates.shift()?.();
+    await shared;
+    expect(coordinator.phase()).toBe('ready');
+  });
+
+  it('opens afresh after a genuine identity invalidation, fencing the old read', async () => {
+    const gates: Array<() => void> = [];
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return inner(request);
+    });
+    const { coordinator, host } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    // A real authority change is NOT the same admitted context: it must abort
+    // and open again rather than join the old authority's read.
+    coordinator.setIdentity('user:alpha');
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    expect(manifestReads).toBe(2);
+    expect(coordinator.identity()).toBe('user:alpha');
+    // Release the old read first: it is fenced and must not restore anything.
+    gates.shift()?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(coordinator.phase()).toBe('loading');
+    // A repeated ensureOpen after the old read settled still belongs to the
+    // replacement's admitted context: it must join that operation, not start a
+    // third read. This fails if the old finalizer wrongly clears the new slot.
+    let joinedSettled = false;
+    const joined = coordinator.ensureOpen().finally(() => {
+      joinedSettled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      manifestReads,
+      'the repeated open must join the gated replacement, not read again',
+    ).toBe(2);
+    expect(
+      joinedSettled,
+      'the repeated caller stays pending until the replacement releases',
+    ).toBe(false);
+    while (gates.length > 0) gates.shift()?.();
+    await joined;
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.identity()).toBe('user:alpha');
+    expect(host.sql).toBe('');
+  });
+
+  it('retries a recoverable open error instead of reusing the settled attempt', async () => {
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    let failed = false;
+    reader.read.mockImplementation(async (request) => {
+      if (!failed && request.path.endsWith('/1.json')) {
+        failed = true;
+        throw new Error('network unavailable');
+      }
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    expect(coordinator.error()).toContain('network unavailable');
+    // The failed operation is settled, not stuck: an explicit retry starts a
+    // real new read and can reach ready.
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.manifest()).toBeDefined();
+  });
+
+  it('keeps the first entry error without re-reading when the page enters', async () => {
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      throw new Error('pinned manifest unavailable');
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    expect(manifestReads, 'one failed initial read only').toBe(1);
+    const displayed = coordinator.error();
+    expect(displayed).toContain('pinned manifest unavailable');
+    // ionViewWillEnter also runs on the very first entry. The initial open has
+    // already settled its error, so this entry must not repeat the same admitted
+    // pinned read or replace the exact error the person is reading. Only an
+    // explicit Retry (or a genuine context change) may reopen it.
+    coordinator.reenter();
+    expect(
+      manifestReads,
+      'initial entry after a settled failure must not read again',
+    ).toBe(1);
+    expect(coordinator.phase()).toBe('error');
+    expect(coordinator.error()).toBe(displayed);
+  });
+
+  it('reopens on an explicit retry after the initial entry error', async () => {
+    let manifestReads = 0;
+    let refuse = true;
+    const gates: Array<() => void> = [];
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (!request.path.endsWith('/1.json')) return inner(request);
+      manifestReads += 1;
+      if (refuse) throw new Error('temporary pinned read failure');
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    coordinator.reenter();
+    expect(
+      manifestReads,
+      'the failed initial entry is not retried implicitly',
+    ).toBe(1);
+    refuse = false;
+    // The explicit Retry remains recoverable: it starts a real read, and its
+    // caller awaits that operation rather than a settled placeholder.
+    let settled = false;
+    const retry = coordinator.ensureOpen().finally(() => {
+      settled = true;
+    });
+    expect(coordinator.phase()).toBe('loading');
+    expect(manifestReads, 'Retry reads the pinned manifest afresh').toBe(2);
+    expect(settled, 'the retry caller awaits the real open').toBe(false);
+    gates.shift()?.();
+    await retry;
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.manifest()).toBeDefined();
+    expect(manifestReads).toBe(2);
+  });
+
+  it('opens a fresh admitted load after a genuine leave and re-enter', async () => {
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (request.path.endsWith('/1.json')) manifestReads += 1;
+      return inner(request);
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(manifestReads).toBe(1);
+    coordinator.leave();
+    expect(coordinator.phase()).toBe('idle');
+    // This is a real leave/return, not the page's first entry: the cached page
+    // opens its own fresh admitted load.
+    coordinator.reenter();
+    expect(coordinator.phase()).toBe('loading');
+    expect(
+      manifestReads,
+      'a genuine return opens a fresh pinned read',
+    ).toBe(2);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(manifestReads).toBe(2);
+  });
+
+  it('opens a cold pinned route with a verified manifest and fresh fixtures', async () => {
+    const { coordinator, host, reader } = await opened('off');
+    expect(coordinator.manifest()?.challengeId).toBe(
+      CHALLENGE_PUBLIC_CHALLENGE_ID,
+    );
+    expect(coordinator.manifest()?.fixtureSuite.fixtures).toHaveLength(9);
+    expect(host.sql).toBe('');
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.definitionDigest()).toMatch(/^[a-f0-9]{64}$/u);
+    expect(reader.read).toHaveBeenCalledWith(
+      expect.objectContaining({ commit: CHALLENGE_PUBLIC_PROJECT_COMMIT }),
+    );
+  });
+
+  it('recovers a revoked empty-key pending lease with a fresh open and keeps the draft', async () => {
+    const storage = new ControlledStorage();
+    let purge: ChallengeAttemptStore | undefined;
+    let attemptReads = 0;
+    storage.onGet = (key) => {
+      if (!key.startsWith('datatug.challenge.attempt.v1/')) return;
+      attemptReads += 1;
+      if (attemptReads !== 2) return;
+      // An unrelated identity purge advances the shared structural epoch
+      // between this page's empty-key open and its first write.
+      purge ??= new ChallengeAttemptStore(storage);
+      purge.clearIdentity('anonymous');
+    };
+    vi.stubGlobal('sessionStorage', storage);
+    try {
+      const { coordinator } = await opened('off');
+      expect(coordinator.phase()).toBe('ready');
+      // The page asked for a fresh lease instead of dropping the attempt.
+      expect(coordinator.attemptsHistory()).toHaveLength(1);
+      expect(attemptReads).toBeGreaterThanOrEqual(4);
+      expect(coordinator.storageWarning()).toBeUndefined();
+      coordinator.updateEditorSql('SELECT 42;');
+      expect(coordinator.storageWarning()).toBeUndefined();
+      expect([...storage.values.values()]).toContainEqual(
+        expect.stringContaining('SELECT 42;'),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows the visible non-persistence warning in a poisoned page realm', async () => {
+    const storage = new ControlledStorage();
+    vi.stubGlobal('sessionStorage', storage);
+    const runtime = new ChallengeRuntime({
+      createWorker: () => new InProcessChallengeWorker(),
+    });
+    try {
+      const first = configure('off', CHALLENGE_PUBLIC_PROJECT_COMMIT, runtime);
+      await first.coordinator.ensureOpen();
+      first.coordinator.updateEditorSql('SELECT kept;');
+      storage.denyRemove = true;
+      const poisoner = new ChallengeAttemptStore(storage);
+      for (let index = 0; index < 4_097; index += 1) {
+        poisoner.clear('anonymous', {
+          projectId: PROJECT_ID,
+          projectPin: {
+            kind: 'git-commit',
+            commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+          },
+          challengeId: `purged-${String(index)}`,
+          revision: 1,
+          definitionDigest: 'a'.repeat(64),
+        });
+      }
+      storage.denyRemove = false;
+      TestBed.resetTestingModule();
+      const second = configure(
+        'off',
+        CHALLENGE_PUBLIC_PROJECT_COMMIT,
+        runtime,
+        { keepStorage: true },
+      );
+      await second.coordinator.ensureOpen();
+      expect(second.coordinator.phase()).toBe('ready');
+      expect(second.coordinator.storageWarning()).toBe(
+        CHALLENGE_ATTEMPT_MEMORY_WARNING,
+      );
+      expect(second.host.sql).toBe('SELECT kept;');
+      second.coordinator.updateEditorSql('SELECT kept further;');
+      expect(second.coordinator.storageWarning()).toBe(
+        CHALLENGE_ATTEMPT_MEMORY_WARNING,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fails recoverably on a cloud/local project without inventing a latest revision', async () => {
+    const context = configure();
+    context.coordinator.setProject({
+      storeId: 'local',
+      projectId: 'local-project',
+      projectApi: 'local',
+    });
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('error');
+    expect(context.coordinator.error()).toContain('only GitHub projects');
+  });
+
+  it('opens timing=off ready with no recorded solve time', async () => {
+    const { coordinator } = await opened('off');
+    expect(coordinator.timing()).toBe('off');
+    expect(coordinator.started()).toBe(true);
+    expect(coordinator.mode()).toBe('untimed');
+    expect(coordinator.editorLocked()).toBe(false);
+    expect(coordinator.elapsedMillis()).toBe(0);
+  });
+
+  it('requires an explicit mode for optional timing and keeps it immutable', async () => {
+    const { coordinator } = await opened('optional');
+    expect(coordinator.editorLocked()).toBe(true);
+    coordinator.startTimed();
+    expect(coordinator.mode()).toBe('timed');
+    expect(coordinator.editorLocked()).toBe(false);
+    coordinator.continueUntimed();
+    expect(coordinator.mode()).toBe('timed');
+  });
+
+  it('masks the editor for required timing until Start timed', async () => {
+    const { coordinator } = await opened('required');
+    expect(coordinator.editorLocked()).toBe(true);
+    coordinator.continueUntimed();
+    expect(coordinator.mode()).toBeUndefined();
+    coordinator.startTimed();
+    expect(coordinator.mode()).toBe('timed');
+    expect(coordinator.editorLocked()).toBe(false);
+  });
+
+  it('masks the editor and solving controls while paused, excluding pause reasons as a set', async () => {
+    const { coordinator } = await opened('optional');
+    coordinator.startTimed();
+    coordinator.pauseTimed();
+    expect(coordinator.editorLocked()).toBe(true);
+    expect(coordinator.pauseReasons()).toContain('manual');
+    coordinator.requestHint();
+    expect(coordinator.hintsRevealed()).toBe(0);
+    coordinator.setStructuredSelection('p', 'f', ['x']);
+    expect(coordinator.structuredSelections()).toEqual({});
+    coordinator.resumeTimed();
+    expect(coordinator.editorLocked()).toBe(false);
+    coordinator.requestHint();
+    expect(coordinator.hintsRevealed()).toBe(1);
+  });
+
+  it('runs exploration without awarding completion and shows rows through the host', async () => {
+    const { coordinator, host } = await opened('off');
+    coordinator.runExploration('SELECT * FROM customers;');
+    await vi.waitFor(() => expect(host.result).toBeDefined());
+    expect(coordinator.completed()).toBe(false);
+    expect(coordinator.submission()).toBeUndefined();
+    const result = host.result as {
+      readonly recordset: { readonly rows: readonly unknown[] };
+    };
+    expect(result.recordset.rows.length).toBeGreaterThan(0);
+  });
+
+  it('grades a wrong answer per part with fixture and invariant feedback', async () => {
+    const { coordinator } = await opened('off');
+    coordinator.updateEditorSql('DELETE FROM customers;');
+    await coordinator.submit();
+    expect(coordinator.completed()).toBe(false);
+    const submission = coordinator.submission();
+    expect(submission?.complete).toBe(false);
+    expect(submission?.cancelled).toBe(false);
+    const feedback = coordinator.feedback()[0];
+    expect(feedback.cases.length).toBeGreaterThan(0);
+    expect(feedback.cases.some((item) => item.outcome !== 'pass')).toBe(true);
+    expect(feedback.cases.some((item) => item.label.length > 0)).toBe(true);
+    expect(
+      feedback.cases.some((item) => item.invariantId !== undefined),
+    ).toBe(true);
+  });
+
+  it('awards completion only from a passing submission and keeps it after reset', async () => {
+    const { coordinator, host } = await opened('off');
+    const reference = coordinator.referenceFor(
+      coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    coordinator.updateEditorSql(reference ?? '');
+    host.sql = reference ?? '';
+    await coordinator.submit();
+    expect(coordinator.completed()).toBe(true);
+    expect(coordinator.completedAttempts()).toHaveLength(1);
+    host.confirm = false;
+    expect(await coordinator.resetWithConfirmation()).toBe(false);
+    expect(host.sql).toBe(reference);
+    host.confirm = true;
+    expect(await coordinator.resetWithConfirmation()).toBe(true);
+    expect(host.sql).toBe('');
+    expect(coordinator.completed()).toBe(false);
+    expect(coordinator.completedAttempts()).toHaveLength(1);
+  });
+
+  it('keeps assistance flags for an untimed attempt and never completes from Hint/Reveal', async () => {
+    const { coordinator } = await opened('optional');
+    coordinator.continueUntimed();
+    coordinator.requestHint();
+    expect(coordinator.hintsRevealed()).toBe(1);
+    coordinator.revealReference();
+    expect(coordinator.hintsRevealed()).toBe(1);
+    expect(coordinator.revealed()).toBe(true);
+    expect(coordinator.completed()).toBe(false);
+    expect(coordinator.submission()).toBeUndefined();
+  });
+
+  it('disposes an exploration copy on cancel with a reset notice and keeps the editor', async () => {
+    const { coordinator, host } = await opened('off');
+    host.sql = 'SELECT 1;';
+    coordinator.runExploration('SELECT 1;');
+    coordinator.cancelExploration();
+    expect(coordinator.running()).toBe(false);
+    expect(coordinator.notice()).toContain('exploration copy was disposed');
+    expect(host.sql).toBe('SELECT 1;');
+  });
+
+  it('disposes the exploration copy on the worker deadline and requires a reset', async () => {
+    const dispose = vi.fn();
+    const runtime = {
+      createExploration: () => ({
+        open: async () => {
+          throw new ChallengeRuntimeError(
+            'deadline',
+            'The fixture exceeded the 10 second challenge limit.',
+          );
+        },
+        run: vi.fn(),
+        dispose,
+        cancel: vi.fn(),
+      }),
+      createGradeRunner: vi.fn(),
+    } as unknown as ChallengeRuntime;
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      runtime,
+    );
+    await context.coordinator.ensureOpen();
+    context.host.sql = 'SELECT 1;';
+    context.coordinator.runExploration('SELECT 1;');
+    await vi.waitFor(() =>
+      expect(context.coordinator.notice()).toContain(
+        'exploration copy was disposed',
+      ),
+    );
+    expect(context.coordinator.running()).toBe(false);
+    expect(dispose).toHaveBeenCalled();
+    expect(context.host.sql).toBe('SELECT 1;');
+  });
+
+  it('disposes private work and the editor identity on leave, then reopens on re-enter', async () => {
+    const { coordinator, host } = await opened('off');
+    coordinator.leave();
+    expect(host.relinquished).toBe(true);
+    expect(coordinator.running()).toBe(false);
+    expect(coordinator.phase()).toBe('idle');
+    coordinator.reenter();
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('ready');
+  });
+
+  it('a route change fences in-flight loads and clears private visible state', async () => {    const { coordinator, host } = await opened('off');
+    host.sql = 'SELECT 1;';
+    (TestBed.inject(ActivatedRoute).snapshot as { queryParamMap: unknown }).queryParamMap =
+      convertToParamMap({ commit: 'b'.repeat(40) });
+    coordinator.syncFromRoute();
+    expect(coordinator.pin()?.commit).toBe('b'.repeat(40));
+    expect(host.result).toBeUndefined();
+    expect(['loading', 'ready', 'error', 'idle']).toContain(
+      coordinator.phase(),
+    );
+  });
+
+  it('reload restores a completed attempt without restarting its clock', async () => {
+    const { coordinator, host } = await opened('optional');
+    coordinator.startTimed();
+    const reference = coordinator.referenceFor(
+      coordinator.manifest()?.parts[0] as never,
+    );
+    host.sql = reference ?? '';
+    coordinator.updateEditorSql(reference ?? '');
+    await coordinator.submit();
+    expect(coordinator.completed()).toBe(true);
+    expect(coordinator.elapsedMillis()).toBeGreaterThanOrEqual(0);
+    // A completed result is not an editable/running draft.
+    coordinator.updateEditorSql('SELECT * FROM customers;');
+    expect(coordinator.sqlDrafts()['delete-duplicates']).toBe(reference);
+    // A fresh page instance reads the same bounded session state.
+    TestBed.resetTestingModule();
+    const second = configure(
+      'optional',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { keepStorage: true },
+    );
+    await second.coordinator.ensureOpen();
+    expect(second.host.sql).toBe(reference);
+    expect(second.coordinator.mode()).toBe('timed');
+    expect(second.coordinator.timingResumed()).toBe(false);
+    expect(second.coordinator.completed()).toBe(true);
+    expect(second.coordinator.frozenSolveMillis()).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(second.coordinator.elapsedMillis()).toBe(0);
+  });
+
+  it('isolates persisted attempts by identity so a sign-out cannot restore private SQL', async () => {
+    const { coordinator, host } = await opened('optional');
+    coordinator.continueUntimed();
+    host.sql = 'SELECT 42;';
+    coordinator.updateEditorSql(host.sql);
+    coordinator.setIdentity('user:alice');
+    await coordinator.ensureOpen();
+    expect(host.sql).toBe('');
+    host.sql = 'SELECT private;';
+    coordinator.updateEditorSql('SELECT private;');
+    coordinator.setIdentity('anonymous');
+    await coordinator.ensureOpen();
+    expect(host.sql).not.toContain('private');
+  });
+
+  it('fences an identity change during the initial asset load and clears the old visible state', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      await gate;
+      return inner(request);
+    });
+    const { coordinator, host } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    const opening = coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('loading');
+    host.result = { stale: true };
+    coordinator.setIdentity('user:alice');
+    expect(coordinator.phase()).toBe('loading');
+    expect(host.sql).toBe('');
+    expect(host.result).toBeUndefined();
+    release?.();
+    await opening;
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.identity()).toBe('user:alice');
+    expect(coordinator.manifest()).toBeDefined();
+    expect(host.result).toBeUndefined();
+    expect(host.sql).toBe('');
+  });
+
+  it('fences a true A->B->A identity load so only the newest generation can restore state', async () => {
+    const gates: Array<() => void> = [];
+    let manifestReads = 0;
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (request.path.endsWith('/1.json')) {
+        manifestReads += 1;
+        await new Promise<void>((resolve) => gates.push(resolve));
+      }
+      return inner(request);
+    });
+    const { coordinator, host } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader },
+    );
+    const first = coordinator.ensureOpen();
+    // A genuine A->B->A: the third context has the same identity as the first
+    // but a newer epoch, so it must not be mistaken for the first inflight open.
+    coordinator.setIdentity('user:b');
+    coordinator.setIdentity('anonymous');
+    // The explicit ensureOpen joins the already in-flight anonymous load, so
+    // the two identity changes are the only loads that add a read: 3 total.
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    expect(manifestReads).toBe(3);
+    // Release the oldest and the middle loads first: neither may win, even
+    // though the middle identity (user:b) differs from both A contexts.
+    gates[0]?.();
+    gates[1]?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(coordinator.identity()).toBe('anonymous');
+    expect(
+      coordinator.phase(),
+      'only the newest A-context load may leave loading',
+    ).toBe('loading');
+    gates[2]?.();
+    await first;
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.identity()).toBe('anonymous');
+    expect(manifestReads).toBe(3);
+    expect(host.result).toBeUndefined();
+  });
+
+  it('clears a private attempt on a same-uid credential replacement, forget or rejection', async () => {
+    const seedToken = (): void => {
+      sessionStorage.setItem(GITHUB_TOKEN_STORAGE_KEY, 'gho_a');
+      sessionStorage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, 'firebase-1');
+    };
+    const mutations: readonly (readonly [string, () => void])[] = [
+      [
+        'replacement/reconnect',
+        () => {
+          rememberGithubUserToken('gho_b', 'firebase-1');
+        },
+      ],
+      ['explicit forget', () => forgetGithubUserToken()],
+      ['rejection', () => rejectGithubUserToken('gho_a')],
+    ];
+    try {
+      for (const [label, mutate] of mutations) {
+        const { coordinator, host } = await opened('off');
+        seedToken();
+        coordinator.setIdentity('user:firebase-1');
+        await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+        host.sql = 'SELECT private;';
+        coordinator.updateEditorSql(host.sql);
+        host.result = { private: true };
+        expect(coordinator.sqlDrafts()['delete-duplicates']).toBe(
+          'SELECT private;',
+        );
+
+        mutate();
+
+        // The app identity is unchanged, but the old source's visible state is
+        // gone synchronously: editor, results, answers, assistance, completion.
+        expect(host.sql, label).toBe('');
+        expect(host.result, label).toBeUndefined();
+        expect(coordinator.completed(), label).toBe(false);
+        expect(coordinator.hintsRevealed(), label).toBe(0);
+        expect(coordinator.revealed(), label).toBe(false);
+        expect(coordinator.submission(), label).toBeUndefined();
+        expect(coordinator.sqlDrafts(), label).toEqual({});
+        expect(coordinator.identity(), label).toBe('user:firebase-1');
+        expect(coordinator.running(), label).toBe(false);
+        expect(host.running, label).toBe(false);
+
+        await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+        expect(host.sql).toBe('');
+        expect(
+          coordinator
+            .attemptsHistory()
+            .every((attempt) => !attempt.editorSql.includes('private')),
+        ).toBe(true);
+        TestBed.resetTestingModule();
+        sessionStorage.clear();
+        resetGithubTokenRejection();
+      }
+    } finally {
+      sessionStorage.clear();
+      resetGithubTokenRejection();
+    }
+  });
+
+  it('fences a same-uid credential change during the initial load, before pins exist', async () => {
+    sessionStorage.setItem(GITHUB_TOKEN_STORAGE_KEY, 'gho_a');
+    sessionStorage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, 'firebase-1');
+    const gates: Array<() => void> = [];
+    const reader = binaryReader('off');
+    const inner = reader.read.getMockImplementation();
+    if (inner === undefined) throw new Error('reader mock is missing');
+    reader.read.mockImplementation(async (request) => {
+      if (request.path.endsWith('/1.json')) {
+        await new Promise<void>((resolve) => gates.push(resolve));
+      }
+      return inner(request);
+    });
+    const { coordinator, host } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader, keepStorage: true },
+    );
+    coordinator.setIdentity('user:firebase-1');
+    await vi.waitFor(() => expect(gates.length).toBeGreaterThan(0));
+    expect(coordinator.phase()).toBe('loading');
+    expect(coordinator.pin()).toBeDefined();
+    host.result = { stale: true };
+    rememberGithubUserToken('gho_b', 'firebase-1');
+    expect(coordinator.phase()).toBe('loading');
+    expect(host.result).toBeUndefined();
+    expect(host.sql).toBe('');
+    // Release every fenced load in order until the replacement authority's
+    // load is the one that becomes ready.
+    await vi.waitFor(() => {
+      while (gates.length > 0) gates.shift()?.();
+      expect(coordinator.phase()).toBe('ready');
+    });
+    expect(coordinator.identity()).toBe('user:firebase-1');
+    expect(host.result).toBeUndefined();
+    expect(host.sql).toBe('');
+  });
+
+  it('ignores an exploration answer that arrives after a same-uid credential change', async () => {
+    const base = new ChallengeRuntime({
+      createWorker: () => new InProcessChallengeWorker(),
+    });
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const runtime = {
+      createExploration: (operation: 'read' | 'write') => {
+        const inner = base.createExploration(operation);
+        return {
+          open: inner.open.bind(inner),
+          dispose: inner.dispose.bind(inner),
+          run: async (sql: string) => {
+            await gate;
+            return inner.run(sql);
+          },
+        };
+      },
+      createGradeRunner: base.createGradeRunner.bind(base),
+    } as unknown as ChallengeRuntime;
+    const { coordinator, host } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      runtime,
+    );
+    await coordinator.ensureOpen();
+    coordinator.setIdentity('user:firebase-1');
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    sessionStorage.setItem(GITHUB_TOKEN_STORAGE_KEY, 'gho_a');
+    sessionStorage.setItem(GITHUB_TOKEN_OWNER_STORAGE_KEY, 'firebase-1');
+    coordinator.runExploration('SELECT private;');
+    expect(host.running).toBe(true);
+    rememberGithubUserToken('gho_b', 'firebase-1');
+    expect(host.running).toBe(false);
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(host.result).toBeUndefined();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(host.result).toBeUndefined();
+  });
+
+  it('preserves a valid attempt across valid->invalid->same-valid route changes', async () => {
+    const { coordinator, host } = await opened('off');
+    coordinator.updateEditorSql('SELECT * FROM customers;');
+    host.sql = 'SELECT * FROM customers;';
+    const route = TestBed.inject(ActivatedRoute);
+    const snapshot = route.snapshot as {
+      queryParamMap: unknown;
+      paramMap: unknown;
+      data: unknown;
+    };
+    snapshot.data = { challenge: true };
+    snapshot.paramMap = convertToParamMap({
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 'not-a-revision',
+    });
+    coordinator.syncFromRoute();
+    expect(coordinator.phase()).toBe('error');
+    expect(coordinator.error()).toContain('immutable revision');
+    expect(coordinator.pin()).toBeUndefined();
+    expect(coordinator.editorId()).toBe('');
+    // A project emission or Ionic re-entry must not reopen the old challenge.
+    coordinator.setProject(PROJECT_REF);
+    coordinator.reenter();
+    await coordinator.ensureOpen();
+    expect(coordinator.pin()).toBeUndefined();
+    expect(coordinator.phase()).toBe('error');
+    expect(host.relinquished).toBe(true);
+    // Restoring the same valid address reopens it.
+    snapshot.paramMap = convertToParamMap({
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: '1',
+    });
+    snapshot.queryParamMap = convertToParamMap({
+      commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+    });
+    coordinator.syncFromRoute();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.pin()?.revision).toBe(1);
+  });
+
+  it('pauses grading out of the solve time and freezes a successful attempt once', async () => {
+    const base = new ChallengeRuntime({
+      createWorker: () => new InProcessChallengeWorker(),
+    });
+    const runtime = {
+      createExploration: (operation: 'read' | 'write') =>
+        base.createExploration(operation),
+      createGradeRunner: (operation: 'read' | 'write') => {
+        const runner = base.createGradeRunner(operation);
+        return {
+          grade: async (
+            cases: Parameters<typeof runner.grade>[0],
+            options: Parameters<typeof runner.grade>[1],
+          ) => {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return runner.grade(cases, options);
+          },
+          cancel: () => runner.cancel(),
+        } as typeof runner;
+      },
+    } as unknown as ChallengeRuntime;
+    const context = configure('optional', CHALLENGE_PUBLIC_PROJECT_COMMIT, runtime);
+    await context.coordinator.ensureOpen();
+    context.coordinator.startTimed();
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.coordinator.updateEditorSql(reference ?? '');
+    context.host.sql = reference ?? '';
+    const before = context.coordinator.elapsedMillis();
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    const frozen = context.coordinator.elapsedMillis();
+    // The 300 ms grading pass is excluded from the solve time.
+    expect(frozen - before).toBeLessThan(150);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(context.coordinator.elapsedMillis()).toBe(frozen);
+    // A completed result and its frozen time survive a failed reset.
+    expect(await context.coordinator.reset(false)).toBe(false);
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.elapsedMillis()).toBe(frozen);
+    // Reset starts a new attempt; the old completion stays in history and a new
+    // clock starts from zero.
+    context.host.confirm = true;
+    context.coordinator.updateEditorSql('SELECT 1;');
+    expect(await context.coordinator.resetWithConfirmation()).toBe(true);
+    expect(context.coordinator.completed()).toBe(false);
+    expect(context.coordinator.elapsedMillis()).toBe(0);
+    expect(context.coordinator.completedAttempts()).toHaveLength(1);
+  });
+
+  it('keeps per-part SQL drafts in the one editor and sends each part independently', () => {
+    const manifest = {
+      parts: [
+        { id: 'first', answerKind: 'sql', title: 'First', required: true },
+        { id: 'second', answerKind: 'sql', title: 'Second', required: true },
+      ],
+    } as unknown as Parameters<typeof challengePartAnswers>[0];
+    const answers = challengePartAnswers(
+      manifest,
+      { first: 'SELECT 1;', second: 'SELECT 2;' },
+      {},
+      {},
+      {},
+    );
+    expect(answers).toEqual([
+      { partId: 'first', answerKind: 'sql', sql: 'SELECT 1;' },
+      { partId: 'second', answerKind: 'sql', sql: 'SELECT 2;' },
+    ]);
+  });
+
+  it('sends the learner expectation, never the manifest oracle, for a Check part', () => {
+    const manifest = {
+      parts: [
+        {
+          id: 'check-rows',
+          answerKind: 'check-definition',
+          title: 'Check',
+          required: true,
+          checkDefinition: {
+            queryIds: ['query-a'],
+            expectation: {
+              id: 'oracle',
+              scope: 'set',
+              kind: 'row-count',
+              severity: 'error',
+              expected: { type: 'integer', value: '3' },
+            },
+            cases: [],
+          },
+        },
+      ],
+    } as unknown as Parameters<typeof challengePartAnswers>[0];
+    const blank = challengePartAnswers(manifest, {}, {}, { 'check-rows': 'query-a' }, {});
+    expect(blank[0]).toMatchObject({
+      answerKind: 'check-definition',
+      queryId: 'query-a',
+      expectation: emptyExpectation('check-rows'),
+    });
+    expect(blank[0]).not.toMatchObject({ expectation: { expected: { value: '3' } } });
+    const typed = challengePartAnswers(
+      manifest,
+      {},
+      {},
+      { 'check-rows': 'query-a' },
+      {
+        'check-rows': {
+          id: 'check-rows-check',
+          scope: 'set',
+          kind: 'row-count',
+          severity: 'warning',
+          expected: { type: 'integer', value: '2' },
+        },
+      },
+    );
+    expect(typed[0]).toMatchObject({
+      expectation: { scope: 'set', kind: 'row-count', expected: { value: '2' } },
+    });
+  });
+
+  it('carries bounded row examples from grading into per-part feedback', () => {
+    const feedback = challengePartFeedback(
+      {
+        fixtureSuite: { fixtures: [{ id: 'f', label: 'Fixture F' }] },
+        parts: [{ id: 'p', title: 'Part', required: true, answerKind: 'sql' }],
+      } as never,
+      {
+        complete: false,
+        cancelled: false,
+        definitionDigest: 'd',
+        parts: [
+          {
+            partId: 'p',
+            answerKind: 'sql',
+            required: true,
+            outcome: 'fail',
+            executionStatus: 'completed',
+          },
+        ],
+        details: [
+          {
+            partId: 'p',
+            answerKind: 'sql',
+            result: {
+              outcome: 'fail',
+              executionStatus: 'completed',
+              cases: [
+                {
+                  fixture: 'f',
+                  outcome: 'fail',
+                  executionStatus: 'completed',
+                  problem: 'row-content',
+                  missing: 1,
+                  unexpected: 1,
+                  examples: ['missing: [1, "a"]', 'unexpected: [2, "b"]'],
+                },
+              ],
+            },
+          },
+        ],
+        blockingParts: ['p'],
+        errors: [],
+      } as never,
+    );
+    expect(feedback[0].cases[0].examples).toEqual([
+      'missing: [1, "a"]',
+      'unexpected: [2, "b"]',
+    ]);
+  });
+});
+
+describe('challenge result presentation adapter', () => {
+  it('maps typed bigint/string/null values into the existing result union', () => {
+    const result = challengeResultAsFederated(
+      {
+        columns: ['id', 'email', 'missing'],
+        columnStorage: ['integer', 'string', 'null'],
+        rows: [[2n, 'a@example.com', null]],
+        changes: 0,
+        memoryBytes: 1,
+      },
+      {
+        challengeId: 'c',
+        revision: 1,
+        fixtureId: 'f',
+        fixtureLabel: 'Fixture F',
+        fixtureSha256: 'a'.repeat(64),
+        observedAt: '2026-10-25T00:00:00.000Z',
+      },
+    );
+    expect(result.recordset.rows[0]).toEqual([
+      { type: 'integer', value: '2' },
+      { type: 'string', value: 'a@example.com' },
+      { type: 'null', value: null },
+    ]);
+    expect(result.provenance.mode).toBe('snapshot');
+    expect(result.browserExecution?.runtime).toBe('sqlite-fixture');
+    expect('commitSuccessfulResult' in result).toBe(false);
+  });
+
+  it('bounds feedback messages and includes fixture labels', () => {
+    const feedback = challengePartFeedback(
+      {
+        fixtureSuite: { fixtures: [{ id: 'f', label: 'Fixture F' }] },
+        parts: [
+          { id: 'p', title: 'Part', required: true, answerKind: 'sql' },
+        ],
+      } as never,
+      {
+        complete: false,
+        cancelled: false,
+        definitionDigest: 'd',
+        parts: [
+          {
+            partId: 'p',
+            answerKind: 'sql',
+            required: true,
+            outcome: 'fail',
+            executionStatus: 'completed',
+          },
+        ],
+        details: [
+          {
+            partId: 'p',
+            answerKind: 'sql',
+            result: {
+              outcome: 'fail',
+              executionStatus: 'completed',
+              cases: [
+                {
+                  fixture: 'f',
+                  outcome: 'fail',
+                  executionStatus: 'completed',
+                  problem: 'final-state',
+                  message: 'x'.repeat(1_000),
+                },
+              ],
+            },
+          },
+        ],
+        blockingParts: ['p'],
+        errors: [],
+      } as never,
+    );
+    expect(feedback[0].cases[0].label).toBe('Fixture F');
+    expect(feedback[0].cases[0].message?.length).toBeLessThanOrEqual(601);
+  });
+
+  it('keeps a real 20-attempt eviction notice visible across a later edit and Reset', async () => {
+    const { coordinator } = await opened('off');
+    const notice = await evictRetainedAttempts(coordinator);
+    expect(coordinator.attemptsHistory()).toHaveLength(20);
+
+    // A successful write after the eviction must not describe the already-removed attempts as present.
+    coordinator.updateEditorSql('-- later edit\nSELECT 1;');
+    expect(coordinator.evictionNotice()).toBe(notice);
+
+    // Reset is also a later successful write; it adds an attempt (and evicts again) but cannot
+    // un-remove the attempts the learner was told about.
+    expect(await coordinator.reset(true)).toBe(true);
+    expect(coordinator.attemptsHistory()).toHaveLength(20);
+    expect(coordinator.evictionNotice()).toBe(notice);
+  });
+
+  it('clears a real eviction notice when the project context changes', async () => {
+    const { coordinator } = await opened('off');
+    await evictRetainedAttempts(coordinator);
+
+    coordinator.setProject({
+      ...PROJECT_REF,
+      projectId: 'datatug-demo-project@datatug@demo-project-2',
+    });
+    // The teardown itself drops the previous project's notice.
+    expect(coordinator.evictionNotice()).toBeUndefined();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    // The new context owns only the attempt it just opened. A later write may
+    // issue a fresh notice because the tab-wide 20-attempt bound then trims the
+    // abandoned project's history, but that is not the stale project's notice.
+    expect(coordinator.attemptsHistory()).toHaveLength(1);
+  });
+
+  it('clears a real eviction notice when the challenge address changes', async () => {
+    const { coordinator } = await opened('off');
+    await evictRetainedAttempts(coordinator);
+
+    const snapshot = TestBed.inject(ActivatedRoute).snapshot as {
+      paramMap: unknown;
+    };
+    snapshot.paramMap = convertToParamMap({
+      challengeId: 'another-challenge',
+      revision: '1',
+    });
+    coordinator.syncFromRoute();
+    expect(coordinator.pin()?.challengeId).toBe('another-challenge');
+    expect(coordinator.evictionNotice()).toBeUndefined();
+    // The replacement address genuinely failed to load; no notice from the old
+    // challenge's evicted history may sit above that fresh state.
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('error'));
+    expect(coordinator.evictionNotice()).toBeUndefined();
+  });
+
+  it('clears a real eviction notice on same-uid credential authority invalidation', async () => {
+    try {
+      const { coordinator, host } = await opened('off');
+      coordinator.setIdentity('user:firebase-1');
+      await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+      await evictRetainedAttempts(coordinator);
+
+      rememberGithubUserToken('gho_b', 'firebase-1');
+      expect(coordinator.identity()).toBe('user:firebase-1');
+      expect(coordinator.evictionNotice()).toBeUndefined();
+      expect(coordinator.notice()).toContain('GitHub connection changed');
+      expect(host.sql).toBe('');
+
+      await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+      expect(coordinator.evictionNotice()).toBeUndefined();
+      expect(coordinator.attemptsHistory()).toHaveLength(1);
+    } finally {
+      sessionStorage.clear();
+      resetGithubTokenRejection();
+    }
+  });
+});

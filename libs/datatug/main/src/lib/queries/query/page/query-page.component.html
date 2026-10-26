@@ -72,7 +72,7 @@
       (retry)="retryQueryLoad()"
     />
   } @else {
-  @if (isQueryReadOnly() && queryDef()) {
+  @if (isQueryReadOnly() && queryDef() && !challengeActive()) {
     <p class="query-read-only-note" data-testid="query-read-only-note" role="note">
       {{ queryReadOnlyReason() }}
       @if (isTugqlQuery()) {
@@ -107,7 +107,7 @@
     />
   }
   <ng-template #personalQueries>
-      @if (semanticPersonalCopies().length) {
+      @if (!challengeActive() && semanticPersonalCopies().length) {
         <ion-item lines="none">
         <ion-select label="Personal queries on this device" placeholder="Open a saved copy" interface="popover" (ionChange)="openSemanticPersonalCopy($event.detail.value)">
           @for (copy of semanticPersonalCopies(); track copy.id) { <ion-select-option [value]="copy.id">{{ copy.title || copy.id }}</ion-select-option> }
@@ -119,7 +119,11 @@
     <ng-container *ngTemplateOutlet="personalQueries" />
   }
 
-  @if (isTextQueryWorkspace()) {
+  @if (isTextQueryWorkspace() || challengeActive()) {
+    @if (challengeActive()) {
+      <sneat-datatug-challenge-panel />
+    }
+    @if (!challengeEditorLocked()) {
     <sneat-query-workspace-layout [showResultsJump]="queryView() === 'author'">
       <div query-workspace-navigation>
         <ng-container *ngTemplateOutlet="personalQueries" />
@@ -149,6 +153,7 @@
         </div>
       }
     </sneat-query-workspace-layout>
+    }
   }
   <ng-template #queryEditor>
   <ng-template #workspaceTabs>
@@ -218,7 +223,7 @@
       </ion-popover>
     }
   </ng-template>
-  @if (project?.ref?.projectApi && !isTugqlAuthorJourney()) {
+  @if (project?.ref?.projectApi && !isTugqlAuthorJourney() && !challengeActive()) {
     <ion-item
       ><ion-label>Branch: {{ project.ref.branch }}</ion-label
       ><ion-button
@@ -1038,7 +1043,14 @@
               }
             </ion-item>
           }
-          <ng-container *ngTemplateOutlet="executionRuntime" />
+          @if (!challengeActive()) {
+            <ng-container *ngTemplateOutlet="executionRuntime" />
+          }
+          @if (challengeActive()) {
+            <ion-item lines="none" data-testid="challenge-exploration-target">
+              <ion-label class="ion-text-wrap"><p>Exploration runs only against the first pinned challenge fixture in a disposable browser worker. No connector, project environment or production runtime is used.</p></ion-label>
+            </ion-item>
+          }
           @if (httpLookupSteps().length) {
             <ion-list lines="none" class="http-source-steps" data-testid="http-source-steps" aria-label="HTTP source steps">
               @for (step of httpLookupSteps(); track $index) {
@@ -2033,11 +2045,13 @@
           (rowClicked)="authorResultRowClicked($event)"
         />
       </div>
-      <sneat-datatug-result-cell-cards
-        class="result-card-pane"
-        (paneOpen)="resultCardPaneOpen.set($event)"
-      />
-      @if (isTextQueryWorkspace() && displayedRecordset(); as currentRecordset) {
+      @if (!challengeActive()) {
+        <sneat-datatug-result-cell-cards
+          class="result-card-pane"
+          (paneOpen)="resultCardPaneOpen.set($event)"
+        />
+      }
+      @if (isTextQueryWorkspace() && !challengeActive() && displayedRecordset(); as currentRecordset) {
         @if (currentRowPaneOpen()) {
         <sneat-author-current-row
           [columns]="currentRecordset.columns"
@@ -2054,11 +2068,13 @@
       }
       </div>
     </div>
-    <sneat-datatug-http-row-action
-      [project]="project"
-      [row]="httpActionRow()"
-      [checkedRows]="httpCheckedRows()"
-    />
+    @if (!challengeActive()) {
+      <sneat-datatug-http-row-action
+        [project]="project"
+        [row]="httpActionRow()"
+        [checkedRows]="httpCheckedRows()"
+      />
+    }
     @if (resultChartUnavailableText(); as chartUnavailable) {
       <p class="ion-padding-horizontal" role="status" data-testid="chart-unavailable">{{ chartUnavailable }}</p>
     }

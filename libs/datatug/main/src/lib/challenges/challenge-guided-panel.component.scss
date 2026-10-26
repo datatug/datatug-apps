@@ -1,0 +1,49 @@
+:host {
+  display: block;
+}
+
+.challenge-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.challenge-diff-examples {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  font-family: var(--ion-font-family-mono, monospace);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.challenge-timing,
+.challenge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+}
+
+.challenge-assistance {
+  margin-top: 0.5rem;
+}
+
+.challenge-assistance pre,
+.challenge-parts pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.challenge-schema p {
+  font-family: var(--ion-font-family-mono, monospace);
+  font-size: 0.85rem;
+}

@@ -241,6 +241,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'browser-db',
   'card',
   'cards',
+  'challenge',
   'chat',
   'checks',
   'composer',

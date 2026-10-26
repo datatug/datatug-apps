@@ -5,6 +5,10 @@ status: Implementing
 
 # Feature: DataTug Work web workspace
 
+> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/datatug-work?op=request-change) |
+**Status:** Implementing
+**Source Ideas:** —
+
 ## Summary
 
 A project Work view and membership-scoped My Work view share one authoritative Incident, Detective Case and Task domain. The existing specialised Incident conversation, Detective investigation, Check, Query and Context Bag tools remain available. Work is for accountable data operations, investigation and evidence-backed follow-up.
@@ -41,6 +45,6 @@ All writes go through authorised HTTP APIs. Commands preserve an operation ID fo
 
 See [acceptance evidence](acceptance.md) for exact commands, source versions, observed results and screenshots.
 
-## Open questions
+## Open Questions
 
 Production rollout requires coordinated Backend/Core deployment, existing-project migration and the Backend-documented Firestore access-control audit. The implementation does not deploy or merge these draft PRs automatically.

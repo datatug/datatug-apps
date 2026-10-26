@@ -25,6 +25,7 @@ import {
 } from './github-project-reader.service';
 import { IGithubFileStore } from './github-file-store-api';
 import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
   GITHUB_SIGNED_OUT_EVENT,
   GITHUB_TOKEN_STORAGE_KEY,
   GITHUB_USER_TOKEN,
@@ -335,6 +336,9 @@ describe('a private listing never outlives the token', () => {
       signOut: () => {
         token = undefined;
       },
+      replaceToken: (next: string) => {
+        token = next;
+      },
     };
   }
 
@@ -368,6 +372,18 @@ describe('a private listing never outlives the token', () => {
         reader.listDirectory(`private@acme@@${SHA}`, ''),
       ).catch(() => []),
     ).toEqual([]);
+  });
+
+  it('drops the signed-in visit at a same-identity credential-authority change', async () => {
+    const { reader, replaceToken } = privateSetup();
+    await firstValueFrom(reader.listDirectory(PRIVATE_ID, ''));
+    const sessions = (reader as unknown as { sessions: Map<string, unknown> })
+      .sessions;
+    expect(sessions.size).toBe(1);
+    // The app user did not change; the GitHub token behind the same user did.
+    replaceToken('gho_replacement');
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    expect(sessions.size).toBe(0);
   });
 
   it('drops the signed-in visit at the sign-out event, before any further read', async () => {

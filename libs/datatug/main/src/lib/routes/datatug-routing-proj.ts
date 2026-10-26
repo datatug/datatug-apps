@@ -1,4 +1,5 @@
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
+import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
 import { RouterModule, Routes } from '@angular/router';
 import { savedQueryIsMissing } from './project-query-exists.guard';
 import { NgModule } from '@angular/core';
@@ -354,6 +355,19 @@ export const datatugProjectRoutes: Routes = [
           ),
       },
     ],
+  },
+  {
+    // Guided challenge mode: the existing query page, with an explicit
+    // training context and a page-scoped coordinator. The URL carries the
+    // immutable challenge revision; `?commit=<40-hex>` pins the project bytes.
+    // There is deliberately no business challenge id in shared components.
+    path: 'challenge/:challengeId/v/:revision',
+    data: { challenge: true },
+    providers: [ChallengePageCoordinator],
+    loadComponent: () =>
+      import('../queries/query/page/query-page.component').then(
+        (m) => m.QueryPageComponent,
+      ),
   },
   {
     // S158 (NG04002 on the founder's own reported URL, production build

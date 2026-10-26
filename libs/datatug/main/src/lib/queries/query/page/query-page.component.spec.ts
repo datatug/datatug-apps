@@ -3099,7 +3099,9 @@ select (
       resolve('libs/datatug/main/src/lib/queries/query/page/query-page.component.html'),
       'utf8',
     );
-    const start = html.indexOf('@if (isQueryReadOnly() && queryDef()) {');
+    const start = html.indexOf(
+      '@if (isQueryReadOnly() && queryDef() && !challengeActive()) {',
+    );
     const end = html.indexOf('@if (demoDraftRecovery()', start);
     expect(start).toBeGreaterThan(-1);
     // A moved or renamed end marker must fail here, not slice an empty or truncated template.

@@ -5,6 +5,10 @@ status: Implementing
 
 # Feature: Work and Watch integration
 
+> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/work-watch-integration?op=request-change) |
+**Status:** Implementing
+**Source Ideas:** —
+
 Version 1, 2026-10-24. The authoritative reviewed cross-service specification is
 `datatug/backend/spec/features/work-watch-integration/README.md` on the coordinated
 `datatug-work-watch` branch. Watches and Checks remain linked artefacts; Incident,
@@ -128,3 +132,7 @@ responses and uses the server's sharing requirement.
 Executed acceptance evidence and exact revisions are recorded separately in
 `acceptance.md`; this specification alone is not evidence of a passing browser
 journey.
+
+## Open Questions
+
+None at this time.

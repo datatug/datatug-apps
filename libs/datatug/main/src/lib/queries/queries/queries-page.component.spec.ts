@@ -5,7 +5,7 @@ import { ActivatedRoute, Params } from '@angular/router';
 import { Router } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { Firestore } from 'firebase/firestore';
-import { BehaviorSubject, NEVER, of } from 'rxjs';
+import { BehaviorSubject, NEVER, Subject, of } from 'rxjs';
 import { By } from '@angular/platform-browser';
 
 import { QueriesPageComponent } from './queries-page.component';
@@ -18,6 +18,14 @@ import { SqlEditorComponent } from '../../components/sqleditor/sql-editor.compon
 import { IProjectContext } from '../../nav/nav-models';
 import { IQueryDef, IQueryFolder, QueryType } from '../../models/definition/query-def';
 import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
+import {
+  ChallengeCatalogService,
+  type ChallengeCatalogEntry,
+} from '../../challenges/challenge-catalog.service';
+
+const emptyChallengeCatalog = () => ({
+  list: vi.fn(() => of({ entries: [] as readonly ChallengeCatalogEntry[] })),
+});
 
 describe('SqlQueriesPage', () => {
   let component: QueriesPageComponent;
@@ -46,6 +54,7 @@ describe('SqlQueriesPage', () => {
           },
         },
         provideMockErrorLogger(),
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -210,6 +219,7 @@ describe('QueriesPage dependency injection', () => {
         },
         { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
         { provide: Firestore, useValue: {} },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     });
   });
@@ -280,6 +290,7 @@ describe('QueriesPage -> QueriesTab project hand-off', () => {
         { provide: DatatugNavContextService, useValue: { currentProject: of(project) } },
         { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => NEVER) } },
         { provide: DatatugNavService, useValue: { goQuery } },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -336,6 +347,7 @@ describe('QueriesPage back button (G-A1c)', () => {
         { provide: DatatugNavContextService, useValue: { currentProject: of(project) } },
         { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => NEVER) } },
         { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -482,6 +494,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
           useValue: { getQueriesFolder: vi.fn(() => of(folder)) },
         },
         { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -564,5 +577,124 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     fixture.detectChanges(false);
 
     expect(tab().currentFolder.items?.map((i) => i.id)).toEqual(['q1']);
+  });
+});
+
+describe('QueriesPage challenge catalog', () => {
+  const refA = {
+    storeId: 'github.com',
+    projectId: 'repository@owner@demo-project-1',
+  } as const;
+  const refB = {
+    storeId: 'github.com',
+    projectId: 'repository@owner@demo-project-2',
+  } as const;
+  const entry = (
+    projectId: string,
+    challengeId: string,
+  ): ChallengeCatalogEntry => ({
+    challengeId,
+    revision: 1,
+    commit: 'a'.repeat(40),
+    href: `/project/github.com/owner/repository/challenge/${challengeId}/v/1?commit=${'a'.repeat(40)}`,
+  });
+
+  let list: ReturnType<typeof vi.fn>;
+  let requests: { ref: unknown; subject: Subject<unknown> }[];
+  let fixture: ComponentFixture<QueriesPageComponent>;
+  let projectContext: ProjectContextService;
+
+  beforeEach(async () => {
+    requests = [];
+    list = vi.fn((ref: unknown) => {
+      const subject = new Subject<unknown>();
+      requests.push({ ref, subject });
+      return subject.asObservable();
+    });
+    await TestBed.configureTestingModule({
+      imports: [QueriesPageComponent],
+      providers: [
+        provideMockErrorLogger(),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: of(makeParamMap({})),
+            paramMap: of({ get: () => null }),
+            snapshot: { paramMap: { get: () => null }, params: {} },
+          },
+        },
+        {
+          provide: Router,
+          useValue: { navigate: vi.fn(() => Promise.resolve(true)), events: of() },
+        },
+        { provide: ChallengeCatalogService, useValue: { list } },
+      ],
+    })
+      // Keep the page's real template so both query views and the challenge
+      // sibling are proved in the DOM; only unknown custom elements are stubbed.
+      .overrideComponent(QueriesPageComponent, {
+        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
+    projectContext = TestBed.inject(ProjectContextService);
+    projectContext.setCurrent(refA);
+    fixture = TestBed.createComponent(QueriesPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+    projectContext.setCurrent(undefined);
+    TestBed.resetTestingModule();
+  });
+
+  function html(): string {
+    return fixture.nativeElement.innerHTML as string;
+  }
+
+  it('shows the same challenge catalog link in the flat All and folder views', async () => {
+    expect(requests).toHaveLength(1);
+    requests[0].subject.next({ entries: [entry(refA.projectId, 'delete-duplicates')] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const challenge = entry(refA.projectId, 'delete-duplicates');
+    expect(html()).toContain('data-testid="project-challenges"');
+    expect(html()).toContain(challenge.href);
+    expect(html()).toContain('delete-duplicates');
+
+    fixture.componentInstance.setView('folders');
+    fixture.detectChanges();
+    expect(html()).toContain('data-testid="queries-by-folder"');
+    expect(html()).toContain('data-testid="project-challenges"');
+    expect(html()).toContain(challenge.href);
+
+    fixture.componentInstance.setView('all');
+    fixture.detectChanges();
+    expect(html()).toContain('data-testid="project-challenges"');
+    expect(html()).toContain(challenge.href);
+  });
+
+  it('never leaks a delayed previous project catalog into loading or error state', async () => {
+    expect(fixture.componentInstance.challengesLoading()).toBe(true);
+    projectContext.setCurrent(refB);
+    fixture.detectChanges();
+    expect(requests).toHaveLength(2);
+
+    // Project A fails after B has started: it owns neither the loading flag
+    // nor the error/entry state of the current project.
+    requests[0].subject.error(new Error('previous project failed'));
+    await fixture.whenStable();
+    expect(fixture.componentInstance.challengesLoading()).toBe(true);
+    expect(fixture.componentInstance.challengesError()).toBeUndefined();
+    expect(fixture.componentInstance.challenges()).toEqual([]);
+
+    const current = entry(refB.projectId, 'delete-duplicates');
+    requests[1].subject.next({ entries: [current] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.challengesLoading()).toBe(false);
+    expect(fixture.componentInstance.challengesError()).toBeUndefined();
+    expect(fixture.componentInstance.challenges()).toEqual([current]);
   });
 });

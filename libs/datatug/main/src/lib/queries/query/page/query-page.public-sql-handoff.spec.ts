@@ -19,6 +19,7 @@ import { DetectiveClientService } from '../../../detective/detective-client.serv
 import { QueryDispatchService } from '../../query-dispatch.service';
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
 import { QueryType, type ITextQueryRequest } from '../../../models/definition/query-def';
+import { ChallengePageCoordinator } from '../../../challenges/challenge-page-coordinator';
 import { publicHandoffConnection } from '../../public-sql-handoff.spec-helper';
 import { agentContextStub, createDispatchFixtures, detectiveClientStub, githubProjectActivityStub, queryDispatchTestStub } from './query-page.spec-helper';
 
@@ -27,14 +28,14 @@ const ref = { storeId: 'github.com', projectId: 'repository@owner@project' };
 const hash = new URLSearchParams({ sql, connection: 'public-fixture', run: '1' }).toString();
 
 describe('public SQL handoff in the existing editor', () => {
-  async function setup(options: { delayedProject?: boolean; catalog?: Promise<ReturnType<typeof publicHandoffConnection>[]>; params?: Record<string, string>; savedId?: string; fragment?: string; priorDraft?: boolean; delayedRoute?: boolean; queryString?: boolean } = {}) {
+  async function setup(options: { delayedProject?: boolean; catalog?: Promise<ReturnType<typeof publicHandoffConnection>[]>; params?: Record<string, string>; savedId?: string; fragment?: string; priorDraft?: boolean; delayedRoute?: boolean; queryString?: boolean; challenge?: boolean; challengeCoordinator?: Record<string, unknown> } = {}) {
     Object.defineProperty(window, 'history', { value: { ...window.history, state: {} }, writable: true, configurable: true });
     const project = new BehaviorSubject<IProjectContext | undefined>(options.delayedProject ? undefined : { ref } as IProjectContext);
     const params = new BehaviorSubject(convertToParamMap(options.params ?? (options.queryString ? { q: sql, queryType: 'sql', connection: 'public-fixture', run: '1' } : {})));
     const fragment = new BehaviorSubject<string | null>(options.fragment ?? (options.queryString ? null : hash));
-    const routeIds = convertToParamMap({ ...ref, ...(options.savedId ? { queryId: options.savedId } : {}) });
+    const routeIds = convertToParamMap({ ...ref, ...(options.savedId ? { queryId: options.savedId } : {}), ...(options.challenge ? { challengeId: 'delete-duplicates', revision: '1' } : {}) });
     const routeParams = new Subject<ReturnType<typeof convertToParamMap>>();
-    const route = { queryParamMap: params, fragment, paramMap: options.delayedRoute ? routeParams : of(routeIds), snapshot: { paramMap: routeIds, queryParamMap: params.value, fragment: fragment.value, params: {} }, children: [] };
+    const route = { queryParamMap: params, fragment, paramMap: options.delayedRoute ? routeParams : of(routeIds), snapshot: { ...(options.challenge ? { data: { challenge: true } } : {}), paramMap: routeIds, queryParamMap: params.value, fragment: fragment.value, params: {} }, children: [] };
     const fx = createDispatchFixtures();
     fx.dispatchBrowserResponse.mockResolvedValue({ recordset: { columns: [{ name: 'CustomerId', type: 'integer' }], rows: [[{ type: 'integer', value: 1 }]] }, totalRows: 1 });
     const dispatch = { ...queryDispatchTestStub(fx), connectionCatalog: vi.fn(() => options.catalog ?? Promise.resolve([publicHandoffConnection()])) };
@@ -57,6 +58,7 @@ describe('public SQL handoff in the existing editor', () => {
       { provide: DetectiveClientService, useValue: detectiveClientStub() },
       { provide: QueryDispatchService, useValue: dispatch },
       { provide: AgentContextService, useValue: agentContextStub() },
+      ...(options.challengeCoordinator ? [{ provide: ChallengePageCoordinator, useValue: options.challengeCoordinator }] : []),
     ] }).overrideComponent(QueryPageComponent, { set: { imports: [], providers: [],
       template: '<output>{{ queryBodyText() }}|{{ publicSqlHandoffLoading() }}|{{ publicSqlHandoffError() }}|{{ runError() }}</output>',
     } }).compileComponents();
@@ -230,5 +232,98 @@ describe('public SQL handoff in the existing editor', () => {
     h.params.next(h.route.snapshot.queryParamMap);
     await h.fixture.whenStable();
     expect(h.fx.dispatchStart).toHaveBeenCalledTimes(count);
+  });
+
+  function challengeCoordinatorStub(phase: 'loading' | 'error' | 'ready') {
+    return {
+      active: () => true,
+      phase: () => phase,
+      establish: () => true,
+      bindRoute: vi.fn(),
+      attachHost: vi.fn(),
+      setIdentity: vi.fn(),
+      setProject: vi.fn(),
+      syncFromRoute: vi.fn(),
+      updateEditorSql: vi.fn(),
+      manifest: () => undefined,
+      editorId: () => '',
+      editorLocked: () => false,
+      completed: () => false,
+      running: () => false,
+      submitting: () => false,
+      lockReason: () => undefined,
+      leave: vi.fn(),
+      reenter: vi.fn(),
+      destroy: vi.fn(),
+    };
+  }
+
+  it('blocks a public link on a challenge route before its coordinator is active', async () => {
+    const h = await setup({ challenge: true, queryString: true });
+    expect(h.component.challengeActive()).toBe(false);
+    expect(h.dispatch.connectionCatalog).not.toHaveBeenCalled();
+    expect(h.fx.dispatchStart).not.toHaveBeenCalled();
+    expect(h.component.queryBodyText()).toBeUndefined();
+    expect(h.component.queryId).toBe('');
+    expect(h.component.queryState).toMatchObject({ id: '' });
+  });
+
+  it.each(['loading', 'error', 'ready'] as const)(
+    'ignores q, queryType, connection and run while the routed challenge is %s',
+    async (phase) => {
+      const h = await setup({
+        challenge: true,
+        queryString: true,
+        challengeCoordinator: challengeCoordinatorStub(phase),
+      });
+      expect(h.component.challengeActive()).toBe(true);
+      expect(h.dispatch.connectionCatalog).not.toHaveBeenCalled();
+      expect(h.fx.dispatchStart).not.toHaveBeenCalled();
+      expect(h.component.queryBodyText()).toBeUndefined();
+      expect(h.component.queryId).toBe('');
+      expect(h.component.queryState).toMatchObject({ id: '' });
+    },
+  );
+
+  it.each(['loading', 'error'] as const)(
+    'ignores a legacy sql/run fragment while the routed challenge is %s',
+    async (phase) => {
+      const h = await setup({
+        challenge: true,
+        fragment: hash,
+        challengeCoordinator: challengeCoordinatorStub(phase),
+      });
+      expect(h.dispatch.connectionCatalog).not.toHaveBeenCalled();
+      expect(h.fx.dispatchStart).not.toHaveBeenCalled();
+      expect(h.component.queryBodyText()).toBeUndefined();
+      expect(h.component.queryState).toMatchObject({ id: '' });
+    },
+  );
+
+  it('never lets an ordinary source response create or run an editor after challenge entry', async () => {
+    let finish!: (value: ReturnType<typeof publicHandoffConnection>[]) => void;
+    const h = await setup({
+      catalog: new Promise((resolve) => {
+        finish = resolve;
+      }),
+    });
+    expect(h.dispatch.connectionCatalog).toHaveBeenCalledOnce();
+    const ordinaryState = h.component.queryState;
+    // The same live page is reused by the challenge route (cached context).
+    h.route.snapshot.data = { challenge: true };
+    h.route.snapshot.paramMap = convertToParamMap({
+      ...ref,
+      challengeId: 'delete-duplicates',
+      revision: '1',
+    });
+    h.params.next(convertToParamMap({}));
+    await h.fixture.whenStable();
+    h.component.ionViewWillLeave();
+    h.component.ionViewWillEnter();
+    finish([publicHandoffConnection()]);
+    await h.fixture.whenStable();
+    expect(h.fx.dispatchStart).not.toHaveBeenCalled();
+    expect(h.component.queryBodyText()).not.toBe(sql);
+    expect(h.component.queryState).toBe(ordinaryState);
   });
 });

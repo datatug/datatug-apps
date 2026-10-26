@@ -5,4 +5,10 @@ endings to LF and remove trailing whitespace; assertions and result content are
 unchanged. Original process output remains in the task runtime under `/tmp`.
 JSON receipts omit credentials and private configuration. Screenshots use only
 disposable fixture data. See the parent acceptance report for exact source
-revisions, test scope and limitations.
+revisions, test scope and limitations. The directory is underscore-prefixed so
+SpecScore treats these captures as supporting evidence rather than a child
+Feature; it is not a specification artefact.
+
+## Open Questions
+
+None at this time.

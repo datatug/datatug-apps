@@ -1,17 +1,21 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
   IonBackButton,
   IonButtons,
   IonCard,
+  IonCardContent,
   IonContent,
   IonHeader,
   IonIcon,
+  IonItem,
   IonItemDivider,
   IonLabel,
+  IonList,
   IonSegment,
   IonSegmentButton,
+  IonSpinner,
   IonToolbar,
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
@@ -30,6 +34,10 @@ import { QueriesTabComponent } from './queries-tab.component';
 import { PageContentComponent } from '../../components/page-content/page-content.component';
 import { ProjectQueriesPreviewComponent } from '../../pages/signed-in/project/project-queries-preview.component';
 import { SneatDatatugPageTitleComponent } from '../../components/page-title/sneat-datatug-page-title.component';
+import {
+  ChallengeCatalogService,
+  type ChallengeCatalogEntry,
+} from '../../challenges/challenge-catalog.service';
 
 const views = ['all', 'folders'] as const;
 type View = (typeof views)[number];
@@ -75,7 +83,11 @@ type Source = (typeof sources)[number];
     IonSegmentButton,
     IonLabel,
     IonCard,
+    IonCardContent,
+    IonItem,
     IonItemDivider,
+    IonList,
+    IonSpinner,
     QueriesTabComponent,
     ProjectQueriesPreviewComponent,
     PageContentComponent,
@@ -90,6 +102,12 @@ export class QueriesPageComponent
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly projectContext = inject(ProjectContextService);
+  private readonly challengeCatalog = inject(ChallengeCatalogService);
+  public readonly challenges = signal<readonly ChallengeCatalogEntry[]>([]);
+  public readonly challengesLoading = signal(false);
+  public readonly challengesError = signal<string | undefined>(undefined);
+  /** Races a slow catalog read from a previous project; only the latest may write. */
+  private challengesRequest = 0;
 
   public isActiveView = false;
 
@@ -113,6 +131,10 @@ export class QueriesPageComponent
   }
 
   constructor() {
+    effect(() => {
+      const ref = this.currentProjectRef();
+      void this.loadChallenges(ref);
+    });
     this.route.queryParamMap.subscribe((q) => {
       const tab = q.get('tab');
       const legacySource = sources.find((source) => source === tab);
@@ -134,6 +156,51 @@ export class QueriesPageComponent
       tab: null,
       folder: null,
     });
+  }
+
+  /**
+   * Lists the project's published challenge revisions beside both query views.
+   * A delayed read is applied only for the exact project key it began with, and
+   * only if no later read has superseded it, so a previous project's loading or
+   * error state can never overwrite the current one.
+   */
+  private async loadChallenges(
+    ref: IProjectContext['ref'] | undefined,
+  ): Promise<void> {
+    const key = ref ? JSON.stringify(ref) : '';
+    const request = ++this.challengesRequest;
+    this.challengesLoading.set(true);
+    this.challengesError.set(undefined);
+    this.challenges.set([]);
+    try {
+      const result = await new Promise<{
+        readonly entries: readonly ChallengeCatalogEntry[];
+        readonly error?: string;
+      }>((resolve) => {
+        this.challengeCatalog.list(ref).subscribe({
+          next: resolve,
+          error: (error: unknown) =>
+            resolve({
+              entries: [],
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Challenges could not be listed.',
+            }),
+        });
+      });
+      if (request !== this.challengesRequest) return;
+      if (key !== this.projectKey()) return;
+      this.challenges.set(result.entries);
+      this.challengesError.set(result.error);
+    } finally {
+      if (request === this.challengesRequest) this.challengesLoading.set(false);
+    }
+  }
+
+  private projectKey(): string {
+    const ref = this.currentProjectRef();
+    return ref ? JSON.stringify(ref) : '';
   }
 
   public setSource(value: unknown): void {

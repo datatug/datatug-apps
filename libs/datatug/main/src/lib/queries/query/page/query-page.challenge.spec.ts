@@ -1,0 +1,491 @@
+import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
+import { BehaviorSubject, of } from 'rxjs';
+import { describe, expect, it, vi } from 'vitest';
+import { QueryPageComponent } from './query-page.component';
+import { QueryEditorStateService } from '../../query-editor-state-service';
+import type { IQueryEditorState, IQueryState } from '../../../editor/models';
+import { QueryContextSqlService } from '../../query-context-sql.service';
+import { QueryDispatchService } from '../../query-dispatch.service';
+import { QueriesService } from '../../queries.service';
+import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
+import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
+import { DemoTableDraftService } from '../../demo-table-draft.service';
+import { Coordinator } from '../../../executor/coordinator';
+import { EnvironmentService } from '../../../services/unsorted/environment.service';
+import {
+  AgentContextService,
+  SemanticApiService,
+} from '@sneat/datatug-semantic';
+import { DetectiveClientService } from '../../../detective/detective-client.service';
+import { GitHubProjectActivityService } from '../../../services/project/github-project-activity.service';
+import { RandomIdService } from '@sneat/random';
+import {
+  mockErrorLogger,
+  provideMockErrorLogger,
+} from '../../../testing/error-logger.spec-helper';
+import {
+  agentContextStub,
+  createDispatchFixtures,
+  detectiveClientStub,
+  githubProjectActivityStub,
+  queryDispatchTestStub,
+} from './query-page.spec-helper';
+import {
+  CHALLENGE_RUNTIME,
+  ChallengePageCoordinator,
+} from '../../../challenges/challenge-page-coordinator';
+import { GithubProjectBinaryReaderService } from '../../../services/repo/github/github-project-binary-reader.service';
+import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
+import { ChallengeRuntime } from '../../../challenges/challenge-runtime';
+import { InProcessChallengeWorker } from '../../../challenges/challenge-runtime.spec-helper';
+import {
+  CHALLENGE_PUBLIC_CHALLENGE_ID,
+  readPublicFixtures,
+  readPublicManifestBytes,
+} from '../../../challenges/challenge-parity.spec-helper';
+
+const fx = createDispatchFixtures();
+const COMMIT = 'a'.repeat(40);
+const PROJECT_REF = {
+  storeId: 'github.com',
+  projectId: 'datatug-demo-project@datatug@demo-project-1',
+  branch: 'main',
+};
+
+function challengeRoute() {
+  return {
+    data: { challenge: true },
+    queryParamMap: of(convertToParamMap({ commit: COMMIT })),
+    paramMap: of(
+      convertToParamMap({ challengeId: 'delete-duplicates', revision: '1' }),
+    ),
+    snapshot: {
+      data: { challenge: true },
+      paramMap: convertToParamMap({
+        challengeId: 'delete-duplicates',
+        revision: '1',
+      }),
+      queryParamMap: convertToParamMap({ commit: COMMIT }),
+      params: {},
+    },
+  };
+}
+
+/** A stateful stand-in for the shared singleton editor service: emits like the real one. */
+function challengeEditorService() {
+  let current: IQueryEditorState | undefined;
+  const states = new BehaviorSubject<IQueryEditorState | undefined>(undefined);
+  const emit = (next: IQueryEditorState | undefined): void => {
+    current = next;
+    states.next(next);
+  };
+  return {
+    queryEditorState: states.asObservable(),
+    newQuery: vi.fn((state: IQueryState) => {
+      emit({
+        currentQueryId: state.id,
+        activeQueries: [...(current?.activeQueries ?? []), state],
+      });
+      return state;
+    }),
+    updateQueryState: vi.fn((state: IQueryState) => {
+      emit({
+        currentQueryId: current?.currentQueryId,
+        activeQueries: (current?.activeQueries ?? []).map((item) =>
+          item.id === state.id ? state : item,
+        ),
+      });
+    }),
+    setCurrentQuery: vi.fn((id: string) => {
+      emit({
+        currentQueryId: id,
+        activeQueries: current?.activeQueries ?? [],
+      });
+    }),
+    getQueryState: vi.fn((id: string) =>
+      current?.activeQueries.find((item) => item.id === id),
+    ),
+    closeQuery: vi.fn((state: IQueryState) => {
+      emit({
+        currentQueryId:
+          current?.currentQueryId === state.id
+            ? undefined
+            : current?.currentQueryId,
+        activeQueries: (current?.activeQueries ?? []).filter(
+          (item) => item.id !== state.id,
+        ),
+      });
+    }),
+    openQuery: vi.fn(),
+    saveQuery: vi.fn(),
+  };
+}
+
+function challengeReader(options: { readonly twoSqlParts?: boolean } = {}) {
+  const fixtures = readPublicFixtures();
+  const parsedManifest = JSON.parse(
+    new TextDecoder().decode(readPublicManifestBytes()),
+  ) as { timing: string; parts: unknown[] };
+  parsedManifest.timing = 'off';
+  if (options.twoSqlParts) {
+    const first = parsedManifest.parts[0] as Record<string, unknown>;
+    parsedManifest.parts = [
+      first,
+      { ...first, id: 'delete-duplicates-again', title: 'Second SQL part' },
+    ];
+  }
+  const manifest = new TextEncoder().encode(JSON.stringify(parsedManifest));
+  return {
+    read: vi.fn(async (request: { readonly path: string }) => {
+      if (request.path === `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`)
+        return { bytes: manifest.slice() };
+      const match =
+        /^challenges\/[^/]+\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+      const fixture = match ? fixtures[match[1]] : undefined;
+      if (fixture === undefined) throw new Error('fixture unavailable');
+      return { bytes: fixture.slice() };
+    }),
+  };
+}
+
+describe('QueryPageComponent guided challenge adapter', () => {
+  async function create(
+    options: {
+      readonly reader?: { read: ReturnType<typeof vi.fn> };
+      readonly twoSqlParts?: boolean;
+      readonly keepStorage?: boolean;
+      readonly logger?: ReturnType<typeof mockErrorLogger>;
+    } = {},
+  ): Promise<QueryPageComponent> {
+    if (!options.keepStorage) sessionStorage.clear();
+    Object.defineProperty(window, 'history', {
+      value: { ...window.history, state: { query: undefined } },
+      writable: true,
+      configurable: true,
+    });
+    const editor = challengeEditorService();
+    await TestBed.configureTestingModule({
+      imports: [QueryPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        ChallengePageCoordinator,
+        { provide: ProjectMeaningsService, useValue: {} },
+        {
+          provide: GitHubProjectActivityService,
+          useValue: githubProjectActivityStub(),
+        },
+        provideMockErrorLogger(options.logger),
+        {
+          provide: RandomIdService,
+          useValue: { newRandomId: vi.fn(() => 'test-id') },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of(undefined),
+            currentEnv: of(undefined),
+            setCurrentEnvironment: vi.fn(),
+          },
+        },
+        { provide: ActivatedRoute, useValue: challengeRoute() },
+        {
+          provide: Router,
+          useValue: {
+            navigate: vi.fn(() => Promise.resolve(true)),
+            events: of(),
+            currentNavigation: vi.fn(() => null),
+            lastSuccessfulNavigation: vi.fn(() => null),
+          },
+        },
+        {
+          provide: QueryContextSqlService,
+          useValue: { setSql: vi.fn(), setTarget: vi.fn() },
+        },
+        {
+          provide: DemoTableDraftService,
+          useValue: { read: vi.fn(), consume: vi.fn() },
+        },
+        {
+          provide: QueriesService,
+          useValue: {
+            devicePersonal: { list: vi.fn(async () => []) },
+            authentication: () => of({ status: 'anonymous' }),
+            branches: vi.fn(() => of({ branches: [], currentBranch: 'main' })),
+          },
+        },
+        { provide: Coordinator, useValue: { execute: vi.fn() } },
+        {
+          provide: QueryEditorStateService,
+          useValue: editor,
+        },
+        { provide: EnvironmentService, useValue: { getEnvSummary: vi.fn() } },
+        { provide: SemanticApiService, useValue: { runQuery: vi.fn() } },
+        { provide: DetectiveClientService, useValue: detectiveClientStub() },
+        { provide: QueryDispatchService, useValue: queryDispatchTestStub(fx) },
+        { provide: AgentContextService, useValue: agentContextStub() },
+        {
+          provide: GithubProjectBinaryReaderService,
+          useValue: options.reader ?? challengeReader({ twoSqlParts: options.twoSqlParts }),
+        },
+        {
+          provide: GithubProjectReaderService,
+          useValue: { getQuery: vi.fn() },
+        },
+        {
+          provide: CHALLENGE_RUNTIME,
+          useValue: new ChallengeRuntime({
+            createWorker: () => new InProcessChallengeWorker(),
+          }),
+        },
+      ],
+    })
+      .overrideComponent(QueryPageComponent, {
+        set: {
+          imports: [],
+          template: '',
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(QueryPageComponent);
+    fixture.detectChanges();
+    return fixture.componentInstance;
+  }
+
+  it('establishes training identity before subscriptions and installs an empty starter in the existing editor', async () => {
+    const component = await create();
+    const editor = TestBed.inject(QueryEditorStateService);
+    expect(component.challengeActive()).toBe(true);
+    expect(TestBed.inject(ChallengePageCoordinator).pin()).toEqual({
+      challengeId: 'delete-duplicates',
+      revision: 1,
+      commit: COMMIT,
+    });
+    expect(editor.newQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: expect.stringContaining('challenge/delete-duplicates/v/1/'),
+        isNew: true,
+        queryType: 'SQL',
+        request: { queryType: 'SQL', text: '' },
+        def: expect.objectContaining({
+          id: expect.stringContaining('challenge/delete-duplicates/v/1/'),
+          request: { queryType: 'SQL', text: '' },
+        }),
+        saveSupported: true,
+      }),
+    );
+    expect(editor.setCurrentQuery).toHaveBeenCalled();
+    // The normal change handler derives the body from `state.def.request`: a
+    // request-only transient state would render `undefined` here.
+    expect(component.queryBodyText()).toBe('');
+  });
+
+  it('edits the cold real editor state and submits each SQL part draft independently', async () => {
+    const component = await create({ twoSqlParts: true });
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(component.queryBodyText()).toBe('');
+    const reference = coordinator.referenceFor(
+      coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+
+    component.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: reference ?? '' } }),
+    );
+    expect(component.queryBodyText()).toBe(reference);
+    expect(coordinator.sqlDrafts()['delete-duplicates']).toBe(reference);
+
+    coordinator.selectSqlPart('delete-duplicates-again');
+    expect(component.queryBodyText()).toBe('');
+    component.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: 'SELECT 1;' } }),
+    );
+    expect(coordinator.sqlDrafts()).toMatchObject({
+      'delete-duplicates': reference,
+      'delete-duplicates-again': 'SELECT 1;',
+    });
+
+    await coordinator.submit();
+    expect(coordinator.completed()).toBe(false);
+    expect(
+      coordinator.feedback().find((part) => part.partId === 'delete-duplicates')
+        ?.outcome,
+    ).toBe('pass');
+    expect(
+      coordinator.feedback().find(
+        (part) => part.partId === 'delete-duplicates-again',
+      )?.outcome,
+    ).toBe('fail');
+
+    component.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: reference ?? '' } }),
+    );
+    await coordinator.submit();
+    expect(coordinator.completed()).toBe(true);
+
+    coordinator.selectSqlPart('delete-duplicates');
+    expect(component.queryBodyText()).toBe(reference);
+  });
+
+  it('edits and resets an environment-less challenge attempt without an editor-state error or an invented environment', async () => {
+    const logger = mockErrorLogger();
+    const component = await create({ logger });
+    const editor = TestBed.inject(QueryEditorStateService);
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+
+    component.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: 'SELECT 1 AS value' } }),
+    );
+    expect(component.queryBodyText()).toBe('SELECT 1 AS value');
+    expect(coordinator.sqlDrafts()['delete-duplicates']).toBe(
+      'SELECT 1 AS value',
+    );
+
+    // A guided attempt is not a project query: the real editor service can
+    // hand this handler an empty environment list (the challenge project has no
+    // logical environments). Indexing `[0]` threw inside the handler, and the
+    // error logger's visible toast then stole focus mid-typing.
+    const attempt = editor.getQueryState(component.queryId ?? '');
+    expect(attempt).toBeDefined();
+    logger.logError.mockClear();
+    editor.updateQueryState({ ...(attempt as IQueryState), environments: [] });
+    expect(
+      logger.logError,
+      'an environment-less challenge state is not an error',
+    ).not.toHaveBeenCalled();
+    expect(component.queryState.environments).toEqual([]);
+    expect(
+      component.activeEnv,
+      'no project environment may be invented for the challenge attempt',
+    ).toBeUndefined();
+
+    // Reset is the same cold transaction the diagnostic browser case repeats:
+    // it clears the rendered editor through another environment-less state.
+    expect(await coordinator.reset(true)).toBe(true);
+    expect(component.queryBodyText()).toBe('');
+    expect(logger.logError).not.toHaveBeenCalled();
+    expect(component.queryState.environments).toEqual([]);
+    expect(component.activeEnv).toBeUndefined();
+  });
+
+  it('restores per-part SQL drafts and the active part on a cold reload', async () => {
+    const first = await create({ twoSqlParts: true });
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    first.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: 'SELECT 1;' } }),
+    );
+    coordinator.selectSqlPart('delete-duplicates-again');
+    first.queryTextChanged(
+      new CustomEvent('ionChange', { detail: { value: 'SELECT 2;' } }),
+    );
+    expect(coordinator.sqlDrafts()).toMatchObject({
+      'delete-duplicates': 'SELECT 1;',
+      'delete-duplicates-again': 'SELECT 2;',
+    });
+
+    TestBed.resetTestingModule();
+    const second = await create({ twoSqlParts: true, keepStorage: true });
+    const reloaded = TestBed.inject(ChallengePageCoordinator);
+    reloaded.setProject(PROJECT_REF);
+    await reloaded.ensureOpen();
+    await vi.waitFor(() => expect(reloaded.phase()).toBe('ready'));
+    expect(reloaded.selectedSqlPartId()).toBe('delete-duplicates-again');
+    expect(reloaded.sqlDrafts()).toMatchObject({
+      'delete-duplicates': 'SELECT 1;',
+      'delete-duplicates-again': 'SELECT 2;',
+    });
+    expect(second.queryBodyText()).toBe('SELECT 2;');
+  });
+
+  it('masks Run while the attempt is not started and keeps ordinary dispatch out of training mode', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    expect(component.nativeRunDisabled()).toBe(true);
+    expect(component.nativeRunBlock()?.message).toBeTruthy();
+
+    const run = vi.spyOn(coordinator, 'runExploration');
+    component.runQuery();
+    expect(run).toHaveBeenCalledWith('');
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+
+    // Direct handler calls, not only the hidden UI, must not reach production execution.
+    component['runQueryWithPinnedInput']();
+    await component['runHostedSavedQuery'](
+      { storeId: 'github.com', projectId: 'repo@org' },
+      'query',
+      undefined,
+      0,
+    );
+    await component['runSessionQuery']();
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+  });
+
+  it('dispatches guided Run even while an ordinary public handoff reports loading', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    const run = vi.spyOn(coordinator, 'runExploration');
+    component.publicSqlHandoffLoading.set(true);
+    component.runQuery();
+    expect(run).toHaveBeenCalledWith('');
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    component.publicSqlHandoffLoading.set(false);
+  });
+
+  it('proves direct Save, branch, runtime and environment handlers cannot write or select production targets', async () => {
+    const component = await create();
+    const editor = TestBed.inject(QueryEditorStateService);
+    const queries = TestBed.inject(QueriesService);
+    const router = TestBed.inject(Router);
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    const selectedBefore = component.selectedWorkingCopy();
+    const environmentsBefore = component.agentRunEnvironments().length;
+
+    component.saveChanges();
+    component.reloadSavedQuery();
+    component.loadQueryBranches();
+    component.queryBranchChanged(
+      new CustomEvent('ionChange', { detail: { value: 'production' } }),
+    );
+    component.selectWorkingCopy('production');
+    component.selectAgentRunEnvironment('production');
+    component.changeHostedEnvironment('production');
+    await component.loadWorkingCopies();
+
+    expect(editor.saveQuery).not.toHaveBeenCalled();
+    expect(queries.branches).not.toHaveBeenCalled();
+    expect(component.selectedWorkingCopy()).toBe(selectedBefore);
+    expect(component.agentRunEnvironments().length).toBe(environmentsBefore);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(coordinator.notice()).toBeUndefined();
+  });
+
+  it('does not normalise the pinned challenge URL or manufacture a saved query id', async () => {
+    const component = await create();
+    const router = TestBed.inject(Router);
+    component.updateUrl();
+    component['setQueryId']('manufactured-query');
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(component.queryId).not.toBe('manufactured-query');
+  });
+
+  it('releases the singleton editor identity on leave and reinstalls it on re-entry', async () => {
+    const component = await create();
+    const editor = TestBed.inject(QueryEditorStateService);
+    component.ionViewWillLeave();
+    expect(editor.closeQuery).toHaveBeenCalled();
+    component.ionViewWillEnter();
+    expect(editor.newQuery).toHaveBeenCalled();
+  });
+});
