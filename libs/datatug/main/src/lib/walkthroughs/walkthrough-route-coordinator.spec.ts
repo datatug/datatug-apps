@@ -269,6 +269,39 @@ function prerequisiteChapters(continuesFrom = 'intro'): unknown[] {
   ];
 }
 
+/** A chapter whose readiness can be deferred and whose steps differ by mode. */
+function readinessModeChapters(): unknown[] {
+  return [
+    {
+      id: 'intro',
+      title: 'Intro chapter',
+      why: 'Intro why.',
+      steps: [step('i1')],
+    },
+    {
+      id: 'ready',
+      title: 'Ready chapter',
+      why: 'Ready why.',
+      continuesFrom: 'intro',
+      readiness: { kind: 'asset-exists', asset: 'board', id: 'b1' },
+      steps: [step('g1', ['guided']), step('e1', ['explore'])],
+    },
+  ];
+}
+
+/** One chapter whose eligible cursor differs per mode. */
+function splitModeChapters(): unknown[] {
+  return [
+    {
+      id: 'split',
+      formerIds: ['split-old'],
+      title: 'Split chapter',
+      why: 'Split why.',
+      steps: [step('g1', ['guided']), step('e1', ['explore'])],
+    },
+  ];
+}
+
 function revisionOf(bytes: Uint8Array): string {
   const parsed = parseWalkthroughDeclaration('tour', bytes);
   if (!parsed.accepted || !parsed.definition) {
@@ -442,6 +475,54 @@ describe('WalkthroughRouteCoordinator', () => {
 
   function routerOf(): Router {
     return TestBed.inject(Router);
+  }
+
+  /** Enters a URL without waiting for the deferred owner answer to settle. */
+  async function enter(
+    url: string,
+  ): Promise<{ harness: RouterTestingHarness; page: WalkthroughPageComponent }> {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(url, WalkthroughPageComponent);
+    return { harness, page: pageOf(harness) };
+  }
+
+  /**
+   * Holds the first navigation to an exact URL so a test can change the
+   * presentation while a real canonicalization navigation is in flight.
+   */
+  function deferNavigationTo(url: string): {
+    readonly whenHeld: Promise<void>;
+    release: () => Promise<boolean>;
+  } {
+    const router = routerOf();
+    const original = router.navigateByUrl.bind(router);
+    let deferred = false;
+    let releaseHeld: () => void = () => undefined;
+    let markHeld: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (releaseHeld = resolve));
+    const whenHeld = new Promise<void>((resolve) => (markHeld = resolve));
+    let settled: Promise<boolean> = Promise.resolve(false);
+    vi.spyOn(router, 'navigateByUrl').mockImplementation((target, extras) => {
+      if (!deferred && target === url) {
+        deferred = true;
+        markHeld();
+        settled = held.then(() => original(target, extras));
+        return settled;
+      }
+      return original(target, extras);
+    });
+    return {
+      whenHeld,
+      release: () => {
+        releaseHeld();
+        return settled;
+      },
+    };
+  }
+
+  function pointerMode(): string | undefined {
+    const pointer = store.readActivePointer();
+    return pointer.status === 'found' ? pointer.pointer.mode : undefined;
   }
 
   it('reads the exact declaration path from the child route and canonicalizes a former chapter id', async () => {
@@ -1160,8 +1241,289 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(reopened.progress.cursor).toBe('a2');
   });
 
-  it('reloads private context for an authenticated user A → user B switch', async () => {
+  it('continues to a ready copy in the Guided presentation chosen while the training-copy check was pending', async () => {
     signInAs('user-a');
+    const copy: { answer?: WalkthroughTrainingCopyAvailability } = {};
+    let resolveCheck: (value: WalkthroughTrainingCopyAvailability) => void =
+      () => undefined;
+    resolveCopy.mockImplementation(() =>
+      copy.answer === undefined
+        ? new Promise<WalkthroughTrainingCopyAvailability>((resolve) => {
+            resolveCheck = resolve;
+          })
+        : Promise.resolve(copy.answer),
+    );
+
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'gated', 'explore'),
+    );
+    await vi.waitFor(() => expect(resolveCopy).toHaveBeenCalledTimes(1));
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'gated', 'guided'),
+      WalkthroughPageComponent,
+    );
+    // A same-source presentation change cannot re-read the declaration.
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    copy.answer = { kind: 'ready', resolvedProject: COPY };
+    resolveCheck(copy.answer);
+
+    await vi.waitFor(() =>
+      expect(routerOf().url).toBe(chapterUrl(COPY, 'gated', 'guided')),
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(settled.state.access()?.kind).toBe('allowed');
+    expect(settled.state.mode()).toBe('guided');
+    expect(settled.state.resolvedProject()).toEqual(COPY);
+    expect(pointerMode()).toBe('guided');
+    // One canonical read of the copy continuation, never one for the mode.
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('continues to a ready copy in the Explore presentation chosen while the training-copy check was pending', async () => {
+    signInAs('user-a');
+    const copy: { answer?: WalkthroughTrainingCopyAvailability } = {};
+    let resolveCheck: (value: WalkthroughTrainingCopyAvailability) => void =
+      () => undefined;
+    resolveCopy.mockImplementation(() =>
+      copy.answer === undefined
+        ? new Promise<WalkthroughTrainingCopyAvailability>((resolve) => {
+            resolveCheck = resolve;
+          })
+        : Promise.resolve(copy.answer),
+    );
+
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'gated', 'guided'),
+    );
+    await vi.waitFor(() => expect(resolveCopy).toHaveBeenCalledTimes(1));
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'gated', 'explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    copy.answer = { kind: 'ready', resolvedProject: COPY };
+    resolveCheck(copy.answer);
+
+    await vi.waitFor(() =>
+      expect(routerOf().url).toBe(chapterUrl(COPY, 'gated', 'explore')),
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(settled.state.access()?.kind).toBe('allowed');
+    expect(settled.state.mode()).toBe('explore');
+    expect(settled.state.resolvedProject()).toEqual(COPY);
+    expect(pointerMode()).toBe('explore');
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('settles readiness with the Guided presentation chosen while the check was pending', async () => {
+    const bytes = declarationBytes({ chapters: readinessModeChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    let resolveReadiness: (value: unknown) => void = () => undefined;
+    readinessCheck.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReadiness = resolve)),
+    );
+
+    const { harness, page } = await enter(
+      chapterUrl(DECLARING, 'ready', 'explore'),
+    );
+    await vi.waitFor(() => expect(readinessCheck).toHaveBeenCalledTimes(1));
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'ready', 'guided'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    resolveReadiness({ kind: 'exists' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'ready', 'guided'));
+    expect(page.state.mode()).toBe('guided');
+    expect(page.state.cursorStepId()).toBe('g1');
+    expect(
+      page.state.steps().find((row) => row.step.id === 'g1')?.next,
+    ).toBe(true);
+    expect(
+      page.state.steps().find((row) => row.step.id === 'e1')?.next,
+    ).toBe(false);
+    expect(pointerMode()).toBe('guided');
+    expect(readinessCheck).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(reads);
+  });
+
+  it('settles readiness with the Explore presentation chosen while the check was pending', async () => {
+    const bytes = declarationBytes({ chapters: readinessModeChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    let resolveReadiness: (value: unknown) => void = () => undefined;
+    readinessCheck.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReadiness = resolve)),
+    );
+
+    const { harness, page } = await enter(
+      chapterUrl(DECLARING, 'ready', 'guided'),
+    );
+    await vi.waitFor(() => expect(readinessCheck).toHaveBeenCalledTimes(1));
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'ready', 'explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    resolveReadiness({ kind: 'exists' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'ready', 'explore'));
+    expect(page.state.mode()).toBe('explore');
+    expect(page.state.cursorStepId()).toBe('e1');
+    expect(
+      page.state.steps().find((row) => row.step.id === 'e1')?.next,
+    ).toBe(true);
+    expect(
+      page.state.steps().find((row) => row.step.id === 'g1')?.next,
+    ).toBe(false);
+    expect(pointerMode()).toBe('explore');
+    expect(readinessCheck).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(reads);
+  });
+
+  it('keeps the Guided presentation chosen while an invalid-mode canonicalization was in flight', async () => {
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: splitModeChapters() })),
+    );
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'split', 'explore'),
+    );
+
+    const { harness, page } = await enter(
+      withQuery(
+        projectPageHref(DECLARING, ['walkthrough', 'tour', 'split']),
+        'mode=bogus',
+      ),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split', 'guided'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'split', 'guided'));
+    expect(page.state.mode()).toBe('guided');
+    expect(page.state.cursorStepId()).toBe('g1');
+    expect(pointerMode()).toBe('guided');
+    expect(read).toHaveBeenCalledTimes(reads);
+  });
+
+  it('does not let a deferred former-id canonicalization restore the Explore mode', async () => {
+    const bytes = declarationBytes({ chapters: splitModeChapters() });
+    read.mockResolvedValue(readResult(bytes));
+    const deferral = deferNavigationTo(
+      chapterUrl(DECLARING, 'split', 'guided'),
+    );
+
+    const { harness } = await enter(
+      chapterUrl(DECLARING, 'split-old', 'guided'),
+    );
+    await deferral.whenHeld;
+    const reads = read.mock.calls.length;
+
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split-old', 'explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    await deferral.release();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.phase()).toBe('ready');
+    });
+
+    const settled = pageOf(harness);
+    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'split', 'explore'));
+    expect(settled.state.mode()).toBe('explore');
+    expect(settled.state.chapter()?.id).toBe('split');
+    expect(settled.state.cursorStepId()).toBe('e1');
+    expect(pointerMode()).toBe('explore');
+    // The former-id canonicalization reloads once; the mode change itself and
+    // the query canonicalization add no source read.
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('does not carry a pending presentation into a different source', async () => {
+    const bytes = declarationBytes({ chapters: splitModeChapters() });
+    const pending = deferReads();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split', 'guided'),
+      WalkthroughPageComponent,
+    );
+    const page = pageOf(harness);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    // A query-only Explore change is retained for the admitted load...
+    await harness.navigateByUrl(
+      chapterUrl(DECLARING, 'split', 'explore'),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+
+    // ...but a real source change must drop it and obey its own address mode.
+    await harness.navigateByUrl(
+      withQuery(
+        chapterUrl(DECLARING, 'split', 'guided'),
+        'projectApi=cloud&branch=main',
+      ),
+      WalkthroughPageComponent,
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+
+    pending[0]?.resolve(readResult(bytes));
+    pending[1]?.resolve(readResult(bytes));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    expect(page.state.mode()).toBe('guided');
+    expect(routerOf().url).toContain('projectApi=cloud');
+    expect(routerOf().url).toContain('mode=guided');
+  });
+
+  it('reloads private context for an authenticated user A → user B switch', async () => {    signInAs('user-a');
     const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
     expect(page.state.identity()).toBe('user:user-a');
     expect(page.state.access()?.kind).toBe('allowed');

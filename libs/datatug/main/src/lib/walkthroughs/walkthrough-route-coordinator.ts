@@ -416,15 +416,37 @@ export class WalkthroughRouteCoordinator {
   /** The source qualifiers (`projectApi`/`branch`) of the last load. */
   #sourceKey = '';
   /**
-   * The newest presentation (`?mode=`) query observed while the declaration
-   * load of the current generation is still pending. A same-source query-only
-   * navigation cannot re-enter `#load`, so the admitted load reconciles this
-   * value instead of the mode captured in its initial route snapshot. A source,
-   * identity or disposal change fences the generation and clears it.
+   * The newest presentation (`?mode=`) query observed for the admitted load of
+   * the current generation, from the source wait through any deferred
+   * canonicalization, training-copy resolve and readiness check. A same-source
+   * query-only navigation cannot re-enter `#load`, so every later seam
+   * reconciles this value instead of the mode captured in its initial route
+   * snapshot. A source, identity or disposal change fences the generation and
+   * clears it.
    */
   #pendingPresentation:
-    | { readonly generation: number; readonly raw: string | null }
+    | {
+        readonly generation: number;
+        readonly sourceKey: string;
+        readonly walkthroughId: string;
+        readonly raw: string | null;
+      }
     | undefined;
+  /**
+   * The chapter/mode address this coordinator itself is navigating to. Its
+   * query echo must not overwrite a newer user presentation that arrived while
+   * the navigation was in flight, and a reload it causes may carry that newer
+   * presentation across the same source and walkthrough.
+   */
+  #selfNavigation:
+    | {
+        readonly sourceKey: string;
+        readonly walkthroughId: string;
+        readonly chapterId: string;
+        readonly mode: WalkthroughMode;
+      }
+    | undefined;
+  #navigationInFlight = false;
   #suspended = false;
   #destroyed = false;
   #ownerEventsBound = false;
@@ -475,35 +497,51 @@ export class WalkthroughRouteCoordinator {
 
   /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
   public applyRouteMode(raw: string | null): void {
+    if (this.#navigationInFlight && this.#isSelfNavigationEcho(raw)) {
+      // Our own canonicalization/copy navigation echoed its target mode back.
+      // It never overwrites the newest presentation a user chose while that
+      // navigation was still in flight.
+      return;
+    }
     const chapter = this.chapter();
     if (!chapter) {
       if (this.phase() === 'loading') {
         // The declaration is still being read: retain the newest presentation
         // query so the admitted load of this same source reconciles it instead
         // of publishing the mode captured before the navigation.
-        this.#pendingPresentation = { generation: this.#generation, raw };
+        this.#retainPresentation(raw);
         return;
       }
       // A Guided base URL on the ready index is not a presentation-only change.
       if (raw === GUIDED) void this.load();
       return;
     }
-    if (this.access()?.kind !== 'allowed') return;
     const requested = modeOf(raw);
     const next: WalkthroughMode =
       requested !== undefined && chapterHasMode(chapter, requested)
         ? requested
         : EXPLORE;
-    if (next !== this.mode()) this.#switchMode(next);
-    if (raw !== null && raw !== next) {
-      const route = this.#route;
-      if (!route) return;
-      void this.#router.navigate([], {
-        relativeTo: route,
-        queryParams: { mode: next },
-        queryParamsHandling: 'merge',
-        replaceUrl: true,
-      });
+    // An in-flight admitted load and a training-copy gate both have a later
+    // continuation that must use the newest presentation. A settled allowed
+    // chapter switches below; a settled other gate keeps its existing behavior.
+    if (
+      this.phase() === 'loading' ||
+      this.access()?.kind === 'training-copy'
+    ) {
+      this.#retainPresentation(raw);
+    }
+    if (this.access()?.kind === 'allowed') {
+      if (next !== this.mode()) this.#switchMode(next);
+      if (raw !== null && raw !== next) {
+        const route = this.#route;
+        if (!route) return;
+        void this.#router.navigate([], {
+          relativeTo: route,
+          queryParams: { mode: next },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+      }
     }
   }
 
@@ -572,9 +610,9 @@ export class WalkthroughRouteCoordinator {
     const alive = (): boolean =>
       generation === this.#generation && !controller.signal.aborted;
 
-    // A presentation query retained for an older pending load belongs to that
-    // load only; this admitted load reconciles its own newest value below.
-    this.#pendingPresentation = undefined;
+    // A presentation query retained for a different source, walkthrough or
+    // user navigation belongs to that older context only; the carry decision
+    // is made once this load's source identity is known below.
     this.#resetSurface();
     this.phase.set('loading');
 
@@ -607,6 +645,10 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.#sourceKey = sourceQualifierKey(routed);
+    // Only the reload caused by this coordinator's own canonicalization
+    // navigation may carry the newest presentation across generations; a user
+    // source or chapter navigation starts from the address it actually named.
+    this.#carryPresentation(generation);
     if (!isValidProjectRef(routed)) {
       this.#fail({
         kind: 'invalid-address',
@@ -690,7 +732,7 @@ export class WalkthroughRouteCoordinator {
       generation,
       snapshot.queryParamMap.get('mode'),
     );
-    const mode: WalkthroughMode = chapter
+    let mode: WalkthroughMode = chapter
       ? this.#modeFor(chapter, rawMode, pointer, rawId, declaring, routed)
       : EXPLORE;
     this.mode.set(mode);
@@ -702,9 +744,24 @@ export class WalkthroughRouteCoordinator {
       // the access gate and before any readiness read. A query-only
       // canonicalization may reuse this very component (no new paramMap), so
       // the admitted load continues here instead of waiting for a reload.
-      if (rawChapter !== chapter.id || (rawMode !== null && rawMode !== mode)) {
+      const addressedMode =
+        this.#route?.snapshot.queryParamMap.get('mode') ?? rawMode;
+      if (
+        rawChapter !== chapter.id ||
+        (addressedMode !== null && addressedMode !== mode)
+      ) {
         await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
         if (!alive()) return;
+        // A presentation the visitor chose while the canonicalization
+        // navigation was in flight is newer than the address it just replaced.
+        mode = this.#adoptPresentation(chapter, mode);
+        const settledMode =
+          this.#route?.snapshot.queryParamMap.get('mode') ?? mode;
+        if (settledMode !== mode) {
+          await this.#navigateToChapter(routed, rawId, chapter.id, mode, true);
+          if (!alive()) return;
+          mode = this.#adoptPresentation(chapter, mode);
+        }
       }
     }
 
@@ -761,6 +818,7 @@ export class WalkthroughRouteCoordinator {
           });
         }
       }
+      this.#pendingPresentation = undefined;
       this.phase.set('ready');
       return;
     }
@@ -779,6 +837,9 @@ export class WalkthroughRouteCoordinator {
       );
       if (!alive()) return;
       this.trainingCopy.set(availability);
+      // The visitor may have chosen the other presentation while the copy
+      // owner was answering; the gate and any copy continuation use the newest.
+      mode = this.#adoptPresentation(chapter, mode);
     }
     const decision = evaluateWalkthroughChapterAccess(chapter, {
       signedIn: this.#signedIn,
@@ -807,6 +868,7 @@ export class WalkthroughRouteCoordinator {
             chapterCursorStepId(chapter, progress.progress, mode),
           );
         }
+        this.#pendingPresentation = undefined;
         this.phase.set('ready');
         return;
       }
@@ -868,10 +930,14 @@ export class WalkthroughRouteCoordinator {
       this.readinessNotice.set(
         walkthroughReadinessNotice(chapter, readiness),
       );
+      // The newest presentation chosen while readiness was pending owns the
+      // settled cursor and pointer; a stale local mode never overwrites them.
+      mode = this.#adoptPresentation(chapter, mode);
     }
 
     this.#writePointer(declaring, rawId, chapter.id, mode, resolved);
     this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
+    this.#pendingPresentation = undefined;
     this.phase.set('ready');
   }
 
@@ -996,6 +1062,10 @@ export class WalkthroughRouteCoordinator {
       });
       return;
     }
+    // The copy continuation follows the newest admitted presentation, even one
+    // chosen while the owner was starting the copy.
+    const mode = this.#adoptPresentation(chapter, this.mode());
+    this.#pendingPresentation = undefined;
     const resolved = this.resolvedProject();
     if (resolved && equalProjectRef(availability.resolvedProject, resolved)) {
       await this.load();
@@ -1005,7 +1075,7 @@ export class WalkthroughRouteCoordinator {
       declaring,
       id,
       chapter.id,
-      this.mode(),
+      mode,
       availability.resolvedProject,
     );
     await this.#navigateToChapter(
@@ -1062,6 +1132,77 @@ export class WalkthroughRouteCoordinator {
       : fallback;
   }
 
+  /** Retains the newest presentation observed for the admitted load. */
+  #retainPresentation(raw: string | null): void {
+    this.#pendingPresentation = {
+      generation: this.#generation,
+      sourceKey: this.#sourceKey,
+      walkthroughId: this.walkthroughId(),
+      raw,
+    };
+  }
+
+  /**
+   * Adopts the newest retained presentation for an admitted chapter and mode.
+   * A requested mode the chapter does not support falls back to Explore, the
+   * same rule `applyRouteMode` uses for a settled page.
+   */
+  #adoptPresentation(
+    chapter: WalkthroughChapter,
+    fallback: WalkthroughMode,
+  ): WalkthroughMode {
+    const pending = this.#pendingPresentation;
+    if (pending === undefined || pending.generation !== this.#generation) {
+      return fallback;
+    }
+    const requested = modeOf(pending.raw);
+    const next: WalkthroughMode =
+      requested !== undefined && chapterHasMode(chapter, requested)
+        ? requested
+        : EXPLORE;
+    if (next !== this.mode()) this.mode.set(next);
+    return next;
+  }
+
+  /**
+   * A canonicalization navigation may reload the same source/chapter. Carry the
+   * newest presentation across only that reload, so a user's mode choice made
+   * while the navigation was in flight is not replaced by the address the
+   * coordinator itself was already dispatching. Every other load drops it.
+   */
+  #carryPresentation(generation: number): void {
+    const pending = this.#pendingPresentation;
+    const self = this.#selfNavigation;
+    const matchesSelf =
+      self !== undefined &&
+      self.sourceKey === this.#sourceKey &&
+      self.walkthroughId === this.walkthroughId() &&
+      self.chapterId === this.chapterId();
+    if (!matchesSelf) this.#selfNavigation = undefined;
+    if (
+      pending === undefined ||
+      pending.generation >= generation ||
+      !matchesSelf ||
+      pending.sourceKey !== this.#sourceKey ||
+      pending.walkthroughId !== this.walkthroughId()
+    ) {
+      this.#pendingPresentation = undefined;
+      return;
+    }
+    this.#pendingPresentation = { ...pending, generation };
+  }
+
+  /** Whether an in-flight own navigation is echoing this presentation back. */
+  #isSelfNavigationEcho(raw: string | null): boolean {
+    const self = this.#selfNavigation;
+    return (
+      self !== undefined &&
+      self.sourceKey === this.#sourceKey &&
+      self.walkthroughId === this.walkthroughId() &&
+      modeOf(raw) === self.mode
+    );
+  }
+
   /** Fences every in-flight answer of the previous context. */
   #fence(): void {
     ++this.#generation;
@@ -1069,6 +1210,8 @@ export class WalkthroughRouteCoordinator {
     this.#controller = undefined;
     this.#progress = undefined;
     this.#pendingPresentation = undefined;
+    this.#selfNavigation = undefined;
+    this.#navigationInFlight = false;
   }
 
   /** Clear the old private view before any async answer of the new context. */
@@ -1282,10 +1425,19 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     let navigated: boolean;
+    this.#selfNavigation = {
+      sourceKey: sourceQualifierKey(project),
+      walkthroughId,
+      chapterId,
+      mode,
+    };
+    this.#navigationInFlight = true;
     try {
       navigated = await this.#router.navigateByUrl(href, { replaceUrl });
     } catch {
       navigated = false;
+    } finally {
+      this.#navigationInFlight = false;
     }
     if (!navigated && generation === this.#generation) {
       this.#fail({
@@ -1322,6 +1474,7 @@ export class WalkthroughRouteCoordinator {
   }
 
   #fail(failure: WalkthroughPageFailure): void {
+    this.#pendingPresentation = undefined;
     this.failure.set(failure);
     this.phase.set('error');
     this.chapters.set([]);
