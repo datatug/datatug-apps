@@ -109,6 +109,37 @@
       "options": {
         "command": "tsc -p apps/querydock-app/tsconfig.e2e.json"
       }
+    },
+    "package-deploy": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "outputs": ["{workspaceRoot}/dist/apps/querydock-deploy"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/package.mjs"
+      }
+    },
+    "test-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test apps/querydock-app/deploy/package.test.mjs apps/querydock-app/deploy/worker.test.mjs"
+      },
+      "dependsOn": ["package-deploy"]
+    },
+    "e2e-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["package-deploy", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/browser.mjs"
+      }
+    },
+    "typecheck-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node apps/querydock-app/deploy/typecheck.mjs"
+      }
     }
   }
 }

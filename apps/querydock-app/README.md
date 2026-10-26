@@ -45,3 +45,60 @@ always appends `--workers=1`, preserving serial engine contexts even when a flee
 caller forwards a larger worker count. The named `chromium` project accepts the
 existing CI browser selection. Retain `coverage/apps/querydock-app-e2e` as a CI
 artifact for screenshots and failure traces.
+
+## QueryDock Worker deployment package
+
+`pnpm nx run querydock-app:package-deploy` builds the original Angular output,
+then prepares **separate** `dist/apps/querydock-deploy/{assets,worker.mjs,serve.mjs,manifest.json}`.
+The original `dist/apps/querydock-app/browser` and native conformance assets remain
+intact. Normal files are copied to `assets/_querydock/`; the shell is placed at
+`assets/sql/index.html`. Only files at or above the static-asset cap are replaced
+by ordered, SHA256-addressed chunks of at most 8 MiB. Packaging verifies every
+copy and reconstructed original, each chunk length/hash, bounded manifest size,
+and every deploy file being strictly below 25 MiB. The pinned DuckDB EH WASM is
+35,913,747 bytes and produces five chunks; its browser URL remains unchanged.
+
+`apps/querydock-app/wrangler.jsonc` binds only these local assets. It declares no
+routes, account, secrets, external origin or bucket, and disables workers.dev and
+preview URLs. The Worker serves `/sql/` and extensionless `/sql/...` shell routes,
+normal `/_querydock/...` assets, and exactly the oversized URLs in the generated
+manifest. Chunk paths are internal to the binding and return 404 externally.
+All requests invoke the Worker (`run_worker_first`); other methods return 405.
+
+Reconstruction opens one chunk reader at a time, awaits bounded 64 KiB writes,
+and hashes each chunk and the complete stream with native `crypto.DigestStream`.
+It does not clone/tee or buffer a whole file. `FixedLengthStream` carries the full
+length; one final byte is withheld until every digest and length verifies.
+Missing, short, extra, corrupt or reordered content therefore errors the body
+instead of successfully completing a truncated download. Only full-asset MIME,
+length, digest ETag and immutable cache headers are emitted. GET/HEAD,
+If-Match/If-None-Match are supported; Range deliberately returns the full 200
+without advertising range support. Reader cancellation propagates upstream.
+
+Focused local checks:
+
+- `pnpm nx run querydock-app:test-deploy`: deterministic packaging plus real
+  workerd HTTP, full pinned WASM download, fault, cancellation/backpressure and
+  concurrent-stream checks. Fault tests intentionally produce workerd body-error
+  diagnostics and assert that clients cannot complete those bodies.
+- `pnpm nx run querydock-app:typecheck-deploy`: strict JS typecheck using current
+  Wrangler-generated binding/runtime declarations in a removed temporary folder.
+- `pnpm nx run querydock-app:e2e-deploy`: existing real DuckDB browser journey,
+  through the production Worker and ASSETS, serial fresh headless Chromium.
+  Owned loopback listener uses port 0; `finally` disposes workerd and signal
+  handlers forward termination to Playwright. The pinned Wrangler supplies
+  Miniflare; no second simulator dependency is installed.
+
+This resolves the individual static-file size constraint, not all hosting
+limits. Per request the complete oversized payload is hashed twice (chunk and
+whole), so CPU work scales with bytes; local wall timings do not establish edge
+CPU consumption or Free-plan suitability. Before promotion, the deployment
+owner must assess the actual account's CPU budget, traffic/billing, isolate
+memory under concurrency, cache behavior and hosted CSP/routing. No total
+browser-memory ceiling or hosted acceptance follows from these local checks.
+Current platform limits and stream APIs are documented at
+[Worker limits](https://developers.cloudflare.com/workers/platform/limits/),
+[DigestStream](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)
+and [FixedLengthStream](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/).
+Engine pinning, the DataTug host and deployment workflows are unchanged. Final
+promotion/routing and authenticated publishing retain their approved gates.
