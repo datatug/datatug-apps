@@ -1,6 +1,6 @@
 import { computed, effect, inject, signal, type Signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, type ParamMap } from '@angular/router';
+import { ActivatedRoute, type ParamMap, Router } from '@angular/router';
 import {
   AgentContextService,
   type ContextScope,
@@ -23,16 +23,37 @@ import {
 } from './incident-evidence-targets';
 import { IncidentClientService } from './incident-client.service';
 import { resolveIncidentRouteScope } from './incident-route-context';
+import { incidentProjectRefFromUrl } from './incident-navigation';
+import type { IProjectRef } from '../core/project-context';
 import {
   incidentStatusProjection,
   type IncidentStatusSentence,
 } from './incident-status-projection';
 import type {
+  IncidentApiResult,
   IncidentDetail,
   IncidentParticipant,
   IncidentRequestContext,
   IncidentStreamItem,
 } from './models';
+
+/**
+ * The exact origin of one native incident detail read, captured synchronously
+ * when it is dispatched. The full project address (including the optional
+ * Space/transport/branch qualifiers and their absence) is read from the URL at
+ * that moment, never reconstructed from a later URL after the result.
+ */
+export interface IncidentReadAdmission {
+  /** Monotonic id of this actual dispatch, so an old result cannot be re-admitted. */
+  readonly readId: number;
+  /** The complete project the URL named when the read was dispatched. */
+  readonly project: IProjectRef | undefined;
+  /** The exact non-secret request context the native read used. */
+  readonly context: IncidentRequestContext;
+  readonly incidentId: string;
+  /** A history read is never the current visible visit. */
+  readonly at?: string;
+}
 
 export interface IncidentPageReads {
   readonly routeParams: Signal<ParamMap>;
@@ -62,8 +83,22 @@ export interface IncidentPageReads {
  */
 export function useIncidentPageReads(options?: {
   readonly onTargetChange?: () => void;
+  /**
+   * Called synchronously when the native detail read is dispatched, with the
+   * exact full project/context/IncidentRef origin captured before any await.
+   */
+  readonly onReadStart?: (admission: IncidentReadAdmission) => void;
+  /**
+   * Called when that exact read settles. The result is never allowed to adopt a
+   * newer URL/project identity; a caller compares the same admission it kept.
+   */
+  readonly onReadSettled?: (
+    admission: IncidentReadAdmission,
+    result: IncidentApiResult<IncidentDetail>,
+  ) => void;
 }): IncidentPageReads {
   const route = inject(ActivatedRoute);
+  const router = inject(Router);
   const navContext = inject(DatatugNavContextService);
   const agentContext = inject(AgentContextService);
   const investigationContext = inject(InvestigationContextService);
@@ -157,6 +192,7 @@ export function useIncidentPageReads(options?: {
   });
 
   let recoveryTargetKey: string | undefined;
+  let readSequence = 0;
   let selectedInvestigationScope: Omit<ContextScope, 'agentUrl'> | undefined;
   const staleRecoveryAttempted = signal(false);
   const staleRecoveryInProgress = signal(false);
@@ -221,6 +257,25 @@ export function useIncidentPageReads(options?: {
     }
     activateInvestigationContext(context);
 
+    // Capture the complete read origin before dispatching anything: this is the
+    // only full project address that may authorize this read's later result.
+    const readId = ++readSequence;
+    let project: IProjectRef | undefined;
+    try {
+      project = incidentProjectRefFromUrl(router.url);
+    } catch {
+      // A malformed transport qualifier never becomes an inferred binding.
+      project = undefined;
+    }
+    const admission: IncidentReadAdmission = {
+      readId,
+      project,
+      context,
+      incidentId: currentIncidentId,
+      ...(at ? { at } : {}),
+    };
+    options?.onReadStart?.(admission);
+
     isLoading.set(true);
     isTimelineLoading.set(true);
     let recoverySubscription: { unsubscribe(): void } | undefined;
@@ -269,6 +324,7 @@ export function useIncidentPageReads(options?: {
           result.code === 'STALE_CONTEXT' &&
           recoverStaleContext()
         ) {
+          options?.onReadSettled?.(admission, result);
           return;
         }
         isLoading.set(false);
@@ -277,6 +333,7 @@ export function useIncidentPageReads(options?: {
         } else {
           unavailableMessage.set(result.message);
         }
+        options?.onReadSettled?.(admission, result);
       });
     const eventsSubscription = incidentClient
       .events(context, currentIncidentId)

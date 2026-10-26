@@ -5,6 +5,7 @@ import { widgetAtTabPath } from '../../components/board-widget/nested-tab-path';
 import { parseBoardParameterValue } from '../../../core/board-parameter-value';
 import {
   Component,
+  DestroyRef,
   OnDestroy,
   OnInit,
   computed,
@@ -107,6 +108,10 @@ import type {
   WalkthroughActivityScalar,
 } from '@datatug/product-profiles/tab-runtime';
 import { SneatAuthStateService } from '@sneat/auth-core';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../../../../services/repo/github/github-user-token';
 
 interface TutorialEditor {
   readonly key: string;
@@ -208,6 +213,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private readonly agentContext = inject(AgentContextService);
   private readonly productActivity = inject(ProductActivityService);
   private readonly auth = inject(SneatAuthStateService, { optional: true });
+  private readonly destroyRef = inject(DestroyRef);
   /**
    * A publication-only fence, not an auth owner: it observes the one accepted
    * auth stream so a same-UID credential replacement invalidates work started
@@ -493,6 +499,31 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private readonly destroyed$ = new Subject<void>();
 
   constructor() {
+    const invalidateCredential = (): void => {
+      // A same-UID token replacement/forget/refusal changes the credential
+      // authority without a Firebase authState notification. Old publication
+      // admissions stay invalid; only a native reread under the new authority
+      // can admit a fact again.
+      this.credentialGeneration.update((n) => n + 1);
+    };
+    globalThis.addEventListener?.(
+      GITHUB_SIGNED_OUT_EVENT,
+      invalidateCredential,
+    );
+    globalThis.addEventListener?.(
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+      invalidateCredential,
+    );
+    this.destroyRef.onDestroy(() => {
+      globalThis.removeEventListener?.(
+        GITHUB_SIGNED_OUT_EVENT,
+        invalidateCredential,
+      );
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        invalidateCredential,
+      );
+    });
     if (this.auth)
       this.auth.authState
         .pipe(takeUntil(this.destroyed$))
@@ -782,7 +813,15 @@ export class BoardPageComponent implements OnInit, OnDestroy {
           : undefined,
       );
     const project = activityProjectFromRef(ref);
-    if (project && this.publicationVisible())
+    const admission = this.boardAdmission();
+    const identity = this.publicationIdentity();
+    if (
+      project &&
+      this.publicationVisible() &&
+      admission &&
+      identity === admission.identity &&
+      admission.boardId === session.canonical.id
+    )
       this.productActivity.publish({
         signal: 'board-tutorial.progress',
         project,
@@ -1190,7 +1229,17 @@ export class BoardPageComponent implements OnInit, OnDestroy {
       return;
     const project = activityProjectFromRef(this.projectRef());
     const boardId = this.boardDef()?.id;
-    if (!project || !boardId || this.parameterErrors()[parameter.def.id])
+    const admission = this.boardAdmission();
+    const identity = this.publicationIdentity();
+    if (
+      !project ||
+      !boardId ||
+      !admission ||
+      !identity ||
+      admission.identity !== identity ||
+      admission.boardId !== boardId ||
+      this.parameterErrors()[parameter.def.id]
+    )
       return;
     let value: IParameterValueWithoutID | undefined;
     try {

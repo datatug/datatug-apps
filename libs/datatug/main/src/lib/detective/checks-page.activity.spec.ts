@@ -19,6 +19,7 @@ import { SessionContextApiService } from '../session-context/session-context-api
 import { RetainedEvidenceApiService } from '../evidence/retained-evidence-api.service';
 import { type CheckDefinition, type CheckRun, type DetectiveState } from './models';
 import { ProductActivityService } from '../services/product-activity.service';
+import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
 
 const ref = {
   storeId: 'firestore',
@@ -97,7 +98,11 @@ interface CheckHarness {
 interface TestAuthState {
   readonly status: string;
   readonly user?: { readonly uid?: string };
-  readonly token?: string;
+}
+
+/** The actual accepted no-detail event a replaced/forgotten/refused GitHub credential announces. */
+function replaceGithubAuthority(): void {
+  globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
 }
 
 describe('ChecksPage product activity publications', () => {
@@ -275,16 +280,94 @@ describe('ChecksPage product activity publications', () => {
       status: 'authenticated',
       user: { uid: 'someone-else' },
     });
-    harness.authState.next({
-      status: 'authenticated',
-      user: { uid: 'someone-else' },
-      token: 'replaced',
-    });
     pendingAction.next({
       receipt: 'op-1',
       run: run({ checkId: 'actual-admitted-check' }),
     });
     await Promise.resolve();
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('never publishes a pending run after the actual same-UID GitHub authority changes', async () => {
+    const pendingAction = new Subject<{
+      receipt: string;
+      run: CheckRun;
+    }>();
+    const harness = await mount({ action: () => pendingAction.asObservable() });
+    await harness.clickRun();
+    replaceGithubAuthority();
+    pendingAction.next({
+      receipt: 'op-1',
+      run: run({ checkId: 'actual-admitted-check' }),
+    });
+    await harness.fixture.whenStable();
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('never stamps a deferred initial state read as admitted after the principal changes', async () => {
+    const pendingState = new Subject<DetectiveState>();
+    const harness = await mount({ state: () => pendingState.asObservable() });
+    expect(harness.seen).toEqual([]);
+
+    harness.authState.next({
+      status: 'authenticated',
+      user: { uid: 'someone-else' },
+    });
+    pendingState.next(state);
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('never stamps a deferred initial state read as admitted under replaced authority', async () => {
+    const pendingState = new Subject<DetectiveState>();
+    const harness = await mount({ state: () => pendingState.asObservable() });
+    expect(harness.seen).toEqual([]);
+
+    replaceGithubAuthority();
+    pendingState.next(state);
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('never publishes an old state after the actual GitHub authority changes', async () => {
+    const harness = await mount();
+    expect(harness.seen).toHaveLength(1);
+
+    replaceGithubAuthority();
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toHaveLength(1);
+    harness.fixture.destroy();
+  });
+
+  it('never publishes a run that was pending when the page was left and re-entered', async () => {
+    const pendingAction = new Subject<{
+      receipt: string;
+      run: CheckRun;
+    }>();
+    const harness = await mount({ action: () => pendingAction.asObservable() });
+    await harness.clickRun();
+
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    pendingAction.next({
+      receipt: 'op-1',
+      run: run({ checkId: 'actual-admitted-check' }),
+    });
+    await harness.fixture.whenStable();
+
     expect(
       harness.seen.filter((activity) => activity.signal === 'check.completed'),
     ).toEqual([]);

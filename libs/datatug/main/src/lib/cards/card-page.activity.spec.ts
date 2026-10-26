@@ -14,7 +14,10 @@ import {
   demoRef,
 } from './cards-test-harness.spec-helper';
 import { ProductActivityService } from '../services/product-activity.service';
+import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
+import { coercePreviewValue } from './card-model';
 import { QueriesService } from '../queries/queries.service';
+import { convertToParamMap } from '@angular/router';
 import type { IProjectRef } from '../core/project-context';
 
 const otherRef: IProjectRef = {
@@ -57,7 +60,11 @@ interface CardActivityProbe {
 interface TestAuthState {
   readonly status: string;
   readonly user?: { readonly uid?: string };
-  readonly token?: string;
+}
+
+/** The actual accepted no-detail event a replaced/forgotten/refused GitHub credential announces. */
+function replaceGithubAuthority(): void {
+  globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
 }
 
 describe('CardPage product activity publications', () => {
@@ -69,6 +76,11 @@ describe('CardPage product activity publications', () => {
     seen: WalkthroughActivity[];
     project: BehaviorSubject<unknown>;
     authState: BehaviorSubject<TestAuthState>;
+    route: {
+      paramMap: BehaviorSubject<unknown>;
+      queryParamMap: BehaviorSubject<unknown>;
+    };
+    fixture: ReturnType<typeof TestBed.createComponent<CardPageComponent>>;
     unmount: () => void;
   }> {
     const authState =
@@ -110,6 +122,8 @@ describe('CardPage product activity publications', () => {
       seen,
       project: harness.project,
       authState,
+      route: harness.route,
+      fixture,
       unmount: () => fixture.destroy(),
     };
   }
@@ -174,6 +188,43 @@ describe('CardPage product activity publications', () => {
 
     expect(seen).toEqual([]);
     expect(probe).toBeDefined();
+  });
+
+  it('publishes the actual native JS-number value when native coercion rounds or underflows', async () => {
+    const { probe, seen } = await mount();
+    seen.length = 0;
+
+    const cases = ['9007199254740993', '1e-400', '1e3', '-0', '0'];
+    for (const raw of cases) probe.setPreviewText('limit', raw);
+
+    const expected = cases.map((raw) => {
+      const native = coercePreviewValue('integer', raw);
+      return {
+        kind: 'number',
+        lexeme: Object.is(native, -0) ? '-0' : String(native),
+      };
+    });
+    // The native value JavaScript actually holds, not the lossless-looking text.
+    expect(String(coercePreviewValue('integer', '9007199254740993'))).toBe(
+      '9007199254740992',
+    );
+    expect(expected.map((value) => value.lexeme)).toEqual([
+      '9007199254740992',
+      '0',
+      '1000',
+      '-0',
+      '0',
+    ]);
+    expect(
+      seen.map((activity) =>
+        activity.signal === 'parameter.set' ? activity.value : activity.signal,
+      ),
+    ).toEqual(expected);
+
+    // Native coercion keeps an invalid numeric input as text; that is not a
+    // finite numeric fact and must not be published as a number or a string.
+    probe.setPreviewText('limit', 'not-a-number');
+    expect(seen).toHaveLength(cases.length);
   });
 
   it('counts a same-value manual change as a new commit', async () => {
@@ -261,6 +312,85 @@ describe('CardPage product activity publications', () => {
     ]);
   });
 
+  it('stops a multi-parameter batch when a listener leaves and re-enters the page', async () => {
+    const { probe, seen } = await mount();
+    seen.length = 0;
+    let changed = false;
+    TestBed.inject(ProductActivityService).subscribe((activity) => {
+      if (changed || activity.signal !== 'parameter.set') return;
+      changed = true;
+      probe.ionViewWillLeave();
+      probe.ionViewWillEnter();
+    });
+
+    probe.previewValuesEntered({ customerId: 'C-1', limit: 10, active: true });
+
+    expect(
+      seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toHaveLength(1);
+  });
+
+  it('stops a multi-parameter batch when a listener switches to another card of the same project', async () => {
+    const otherCard: ProjectCard = { ...saved, id: 'other' };
+    let requestedCard = saved;
+    const { probe, seen, route, fixture } = await mount({
+      getCard: () => of(requestedCard),
+    });
+    seen.length = 0;
+    await vi.waitFor(() => expect(probe.previewCard()).toBeTruthy());
+    let changed = false;
+    TestBed.inject(ProductActivityService).subscribe((activity) => {
+      if (changed || activity.signal !== 'parameter.set') return;
+      changed = true;
+      requestedCard = otherCard;
+      route.paramMap.next(convertToParamMap({ cardId: 'other' }));
+    });
+
+    probe.previewValuesEntered({ customerId: 'C-1', limit: 10, active: true });
+    await fixture.whenStable();
+
+    expect(
+      seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toHaveLength(1);
+  });
+
+  it('stops a batch when the same card is loaded again as a new object', async () => {
+    const { probe, seen, project, fixture } = await mount();
+    seen.length = 0;
+    let changed = false;
+    TestBed.inject(ProductActivityService).subscribe((activity) => {
+      if (changed || activity.signal !== 'parameter.set') return;
+      changed = true;
+      // The native owner reloads the same card id under the same project and
+      // visit; only the admitted load object/generation is new.
+      project.next({ ref: { ...demoRef } });
+      fixture.detectChanges();
+    });
+
+    probe.previewValuesEntered({ customerId: 'C-1', limit: 10, active: true });
+
+    expect(
+      seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toHaveLength(1);
+  });
+
+  it('stops a multi-parameter batch when the page is destroyed on the first event', async () => {
+    const { probe, seen, unmount } = await mount();
+    seen.length = 0;
+    let changed = false;
+    TestBed.inject(ProductActivityService).subscribe((activity) => {
+      if (changed || activity.signal !== 'parameter.set') return;
+      changed = true;
+      unmount();
+    });
+
+    probe.previewValuesEntered({ customerId: 'C-1', limit: 10, active: true });
+
+    expect(
+      seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toHaveLength(1);
+  });
+
   it('never publishes a pending card read after the principal or credential changes', async () => {
     const first = new Subject<ProjectCard>();
     const { authState, seen } = await mount({
@@ -273,19 +403,36 @@ describe('CardPage product activity publications', () => {
     expect(seen).toEqual([]);
   });
 
-  it('never publishes a pending card read after a same-UID credential replacement', async () => {
+  it('never publishes a pending card read after the actual same-UID GitHub authority changes', async () => {
     const first = new Subject<ProjectCard>();
-    const { authState, seen } = await mount({
+    const { seen, fixture } = await mount({
       getCard: () => first.asObservable(),
     });
-    authState.next({
-      status: 'authenticated',
-      user: { uid: 'sarah' },
-      token: 'replaced',
-    });
+    replaceGithubAuthority();
     first.next(saved);
-    await Promise.resolve();
+    await fixture.whenStable();
     expect(seen).toEqual([]);
+  });
+
+  it('withholds old card facts and manual commits after the actual GitHub authority changes', async () => {
+    const { probe, seen, fixture } = await mount();
+    seen.length = 0;
+
+    replaceGithubAuthority();
+    probe.setPreviewText('limit', '5');
+    expect(seen).toEqual([]);
+
+    // A native reread under the new authority re-admits the card.
+    probe.ionViewWillEnter();
+    await vi.waitFor(() =>
+      expect(
+        seen.filter((activity) => activity.signal === 'route.loaded'),
+      ).toHaveLength(1),
+    );
+    await fixture.whenStable();
+    expect(
+      seen.filter((activity) => activity.signal === 'parameter.set'),
+    ).toEqual([]);
   });
 
   it('emits once per genuine cached revisit after the card page was entered', async () => {

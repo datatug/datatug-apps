@@ -95,12 +95,15 @@ import {
 } from './project-cards.service';
 import { ProductActivityService } from '../services/product-activity.service';
 import {
-  activityNumberScalar,
   activityProjectFromRef,
   activityScalarFromTypedValue,
 } from '../services/product-activity-projection';
 import { isLocalProjectRef } from '../core/project-context';
 import { agentBaseUrl } from '../services/repo/agent-url';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
 import type {
   WalkthroughActivityProject,
   WalkthroughActivityScalar,
@@ -191,6 +194,8 @@ export class CardPageComponent {
   private readonly credentialGeneration = signal(0);
   private readonly publicationVisit = signal(0);
   private readonly publicationVisible = signal(true);
+  /** Increments whenever a card read settles, so an old batch cannot survive it. */
+  private readonly loadGeneration = signal(0);
   private enteredOnce = false;
   private lastRouteLoadedKey: string | undefined;
   private cardAdmission = signal<
@@ -322,6 +327,29 @@ export class CardPageComponent {
   protected readonly addable: EditableWidgetKind[] = ['text', 'fields', 'SQL'];
 
   constructor() {
+    const invalidateCredential = (): void => {
+      // A same-UID token replacement/forget/refusal is a real authority change
+      // that Firebase authState does not announce. Old admissions stay invalid.
+      this.credentialGeneration.update((n) => n + 1);
+    };
+    globalThis.addEventListener?.(
+      GITHUB_SIGNED_OUT_EVENT,
+      invalidateCredential,
+    );
+    globalThis.addEventListener?.(
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+      invalidateCredential,
+    );
+    this.destroyRef.onDestroy(() => {
+      globalThis.removeEventListener?.(
+        GITHUB_SIGNED_OUT_EVENT,
+        invalidateCredential,
+      );
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        invalidateCredential,
+      );
+    });
     if (this.auth)
       this.auth.authState
         .pipe(takeUntilDestroyed(this.destroyRef))
@@ -506,6 +534,7 @@ export class CardPageComponent {
   }
 
   private adopt(card: ProjectCard): void {
+    this.loadGeneration.update((n) => n + 1);
     this.card.set(card);
     this.baseline.set(JSON.stringify(finishCard(card)));
     this.jsonText.set(JSON.stringify(card, null, 2));
@@ -701,6 +730,8 @@ export class CardPageComponent {
     const project = activityProjectFromRef(this.ctx.ref());
     const identity = this.publicationIdentity();
     if (!card?.id || !parameter || !project || !identity) return;
+    const stamp = this.publicationStamp(identity, card.id);
+    if (!stamp) return;
     let native: unknown;
     try {
       native = coercePreviewValue(parameter.type, text);
@@ -710,10 +741,11 @@ export class CardPageComponent {
     }
     // Blank means "not supplied" in the card preview: the native clear state.
     if (native === undefined) return;
-    const scalar = this.previewScalar(parameter.type, native, text);
+    const scalar = this.previewScalar(parameter.type, native);
     if (!scalar) return;
-    // Re-check after native coercion: context changed synchronously with the commit.
-    if (this.publicationIdentity() !== identity) return;
+    // Re-check after native coercion and before the synchronous publish: a
+    // listener may have navigated, switched cards or left during coercion.
+    if (!this.isPublicationStampCurrent(stamp)) return;
     this.productActivity.publish({
       signal: 'parameter.set',
       project,
@@ -724,16 +756,73 @@ export class CardPageComponent {
     });
   }
 
+  /**
+   * A numeric card parameter is admitted by the native owner through
+   * `Number(text)`: the event says what the preview really holds (shortest
+   * round-tripping form, `-0` preserved), not a more precise-looking lexeme the
+   * person typed. Non-numeric owners keep their native typed value.
+   */
   private previewScalar(
     type: string,
     native: unknown,
-    text: string,
   ): WalkthroughActivityScalar | undefined {
-    if (typeof native === 'number')
-      return (
-        activityNumberScalar(text) ?? activityScalarFromTypedValue(native)
-      );
+    if (['integer', 'number', 'float', 'money'].includes(type)) {
+      if (typeof native !== 'number' || !Number.isFinite(native))
+        return undefined;
+      return activityScalarFromTypedValue(native);
+    }
     return activityScalarFromTypedValue(native);
+  }
+
+  /**
+   * The full origin of one distinct card publication, captured before the first
+   * synchronous publish. It includes the visible visit, the admitted card/load
+   * object generation and the current route card id, so a reentrant listener
+   * cannot let the remainder of a batch ship under a new card or visit.
+   */
+  private publicationStamp(
+    identity: string,
+    cardId: string,
+  ): {
+    readonly identity: string;
+    readonly cardId: string;
+    readonly loadGeneration: number;
+    readonly visit: number;
+  } | undefined {
+    if (!this.publicationVisible() || this.destroyRef.destroyed)
+      return undefined;
+    if (this.cardId() !== cardId || this.card().id !== cardId) return undefined;
+    if (!this.isNew) {
+      const admission = this.cardAdmission();
+      if (!admission || admission.identity !== identity) return undefined;
+      if (admission.cardId !== cardId) return undefined;
+    }
+    return {
+      identity,
+      cardId,
+      loadGeneration: this.loadGeneration(),
+      visit: this.publicationVisit(),
+    };
+  }
+
+  private isPublicationStampCurrent(stamp: {
+    readonly identity: string;
+    readonly cardId: string;
+    readonly loadGeneration: number;
+    readonly visit: number;
+  }): boolean {
+    if (!this.publicationVisible() || this.destroyRef.destroyed) return false;
+    if (this.publicationVisit() !== stamp.visit) return false;
+    if (this.loadGeneration() !== stamp.loadGeneration) return false;
+    if (this.publicationIdentity() !== stamp.identity) return false;
+    if (this.cardId() !== stamp.cardId || this.card().id !== stamp.cardId)
+      return false;
+    if (!this.isNew) {
+      const admission = this.cardAdmission();
+      if (!admission || admission.identity !== stamp.identity) return false;
+      if (admission.cardId !== stamp.cardId) return false;
+    }
+    return true;
   }
 
   /** The card's own input form was filled in: the preview inputs show (and keep) the same values. */
@@ -741,6 +830,10 @@ export class CardPageComponent {
     const card = this.previewCard();
     const project = activityProjectFromRef(this.ctx.ref());
     const identity = this.publicationIdentity();
+    const stamp =
+      card?.id && identity
+        ? this.publicationStamp(identity, card.id)
+        : undefined;
     // Snapshot the whole batch origin before the first synchronous publish: a
     // listener that navigates cannot cause the remainder to be relabelled.
     const text: Record<string, string> = {};
@@ -754,9 +847,10 @@ export class CardPageComponent {
     }
     this.previewText.set(text);
     this.previewInputError.set({});
-    if (!card?.id || !project || !identity) return;
+    if (!card?.id || !project || !identity || !stamp) return;
     for (const commit of commits) {
-      if (this.publicationIdentity() !== identity) return;
+      // Immutable payloads alone do not authorize the rest of the batch.
+      if (!this.isPublicationStampCurrent(stamp)) return;
       this.productActivity.publish({
         signal: 'parameter.set',
         project,

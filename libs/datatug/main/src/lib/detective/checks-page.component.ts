@@ -113,6 +113,10 @@ import { summarizeCheck } from './check-summary';
 import { ProductActivityService } from '../services/product-activity.service';
 import { activityProjectFromRef } from '../services/product-activity-projection';
 import { SneatAuthStateService } from '@sneat/auth-core';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
 
@@ -219,6 +223,30 @@ export class ChecksPageComponent {
   protected readonly retainedPending = signal(false);
   protected readonly retainedReviewed = signal(false);
   constructor() {
+    const invalidateCredential = (): void => {
+      // The actual no-detail GitHub authority event: a replaced/forgotten/
+      // refused credential invalidates pending and admitted publications even
+      // while the Firebase uid stays the same.
+      this.credentialGeneration.update((n) => n + 1);
+    };
+    globalThis.addEventListener?.(
+      GITHUB_SIGNED_OUT_EVENT,
+      invalidateCredential,
+    );
+    globalThis.addEventListener?.(
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+      invalidateCredential,
+    );
+    this.destroyRef.onDestroy(() => {
+      globalThis.removeEventListener?.(
+        GITHUB_SIGNED_OUT_EVENT,
+        invalidateCredential,
+      );
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        invalidateCredential,
+      );
+    });
     if (this.auth)
       this.auth.authState.pipe(takeUntilDestroyed()).subscribe(() => {
         // A same-UID token replacement must also invalidate pending work.
@@ -592,11 +620,15 @@ export class ChecksPageComponent {
     this.error.set('');
     if (!context) return;
     this.loading.set(true);
+    // Capture the full admission before the native read is dispatched. The
+    // response may only be admitted under this exact identity and credential;
+    // a later credential change must never restamp the old response.
+    const admittedKey = this.admittedPageKey(identity);
     const subscription = this.client.state(context).subscribe({
       next: (state) => {
         if (!this.isCurrentScope(identity)) return;
         this.state.set(state);
-        this.admittedStateIdentity.set(this.admittedPageKey(identity));
+        this.admittedStateIdentity.set(admittedKey);
         if (context.kind === 'cloud') {
           this.availableEnvironments.set(
             (state.environments || []).map((id) => ({ id, title: id })),
@@ -1461,6 +1493,7 @@ export class ChecksPageComponent {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const credentialGeneration = this.credentialGeneration();
+    const publicationVisit = this.publicationVisit();
     const check = this.current();
     if (this.nativeSessionId()) {
       this.error.set(
@@ -1567,9 +1600,12 @@ export class ChecksPageComponent {
           : undefined;
       if (
         signal.aborted ||
-        this.credentialGeneration() !== credentialGeneration ||
-        !this.isCurrentScope(identity) ||
-        environment !== this.environment()
+        !this.isRunPublicationCurrent(
+          identity,
+          credentialGeneration,
+          environment,
+          publicationVisit,
+        )
       )
         return;
       if (intent) this.retainedPending.set(true);
@@ -1581,9 +1617,12 @@ export class ChecksPageComponent {
       );
       if (
         signal.aborted ||
-        this.credentialGeneration() !== credentialGeneration ||
-        !this.isCurrentScope(identity) ||
-        environment !== this.environment()
+        !this.isRunPublicationCurrent(
+          identity,
+          credentialGeneration,
+          environment,
+          publicationVisit,
+        )
       )
         return;
       if (!response.run)
@@ -1647,9 +1686,12 @@ export class ChecksPageComponent {
           );
         if (
           signal.aborted ||
-          this.credentialGeneration() !== credentialGeneration ||
-          !this.isCurrentScope(identity) ||
-          environment !== this.environment()
+          !this.isRunPublicationCurrent(
+            identity,
+            credentialGeneration,
+            environment,
+            publicationVisit,
+          )
         )
           return;
         admittedRun = retained.run;
@@ -1663,13 +1705,16 @@ export class ChecksPageComponent {
       await this.refresh();
       if (
         signal.aborted ||
-        this.destroyRef.destroyed ||
-        this.credentialGeneration() !== credentialGeneration ||
-        !this.isCurrentScope(identity)
+        !this.isRunPublicationCurrent(
+          identity,
+          credentialGeneration,
+          environment,
+          publicationVisit,
+        )
       )
         return;
       this.selectedRun.set(admittedRun);
-      this.publishCheckCompleted(admittedRun);
+      this.publishCheckCompleted(admittedRun, publicationVisit);
       this.retainedRunLink.set(
         retainedLink ? { ...retainedLink, runId: admittedRun.id } : undefined,
       );
@@ -1708,12 +1753,34 @@ export class ChecksPageComponent {
     }
   }
   /**
+   * Every awaited seam of one run rechecks the visit it was started in: leaving
+   * (even when the cached page is re-entered before the run finishes) stops the
+   * publication permanently. The native run/execution ownership is untouched.
+   */
+  private isRunPublicationCurrent(
+    identity: string | undefined,
+    credentialGeneration: number,
+    environment: string,
+    publicationVisit: number,
+  ): boolean {
+    return (
+      !this.destroyRef.destroyed &&
+      this.publicationVisible() &&
+      this.publicationVisit() === publicationVisit &&
+      this.credentialGeneration() === credentialGeneration &&
+      this.isCurrentScope(identity) &&
+      environment === this.environment()
+    );
+  }
+
+  /**
    * Publishes the actual admitted run's own Check ID and outcome, after the
    * existing current-scope fence. A pending/error/unknown outcome, a validator
    * result or a requested-but-not-admitted version is never a completion.
    */
-  private publishCheckCompleted(run: CheckRun): void {
+  private publishCheckCompleted(run: CheckRun, publicationVisit: number): void {
     if (!this.publicationVisible() || this.destroyRef.destroyed) return;
+    if (this.publicationVisit() !== publicationVisit) return;
     if (run.executionStatus !== 'completed') return;
     if (run.outcome !== 'pass' && run.outcome !== 'fail') return;
     const project = activityProjectFromRef(this.scope.ref());

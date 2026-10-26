@@ -18,6 +18,7 @@ import { QueryParamsService } from '../../../../core/services/QueryParamsService
 import { routingParamBoard } from '../../../../core/datatug-routing-params';
 import { TutorialBoardRuntime } from '../../../core/tutorial-board-runtime';
 import { ProductActivityService } from '../../../../services/product-activity.service';
+import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../../../../services/repo/github/github-user-token';
 import type { IProjectRef } from '../../../../core/project-context';
 
 const ref: IProjectRef = {
@@ -47,7 +48,11 @@ const board: Board = {
 interface TestAuthState {
   readonly status: string;
   readonly user?: { readonly uid?: string };
-  readonly token?: string;
+}
+
+/** The actual accepted no-detail event a replaced/forgotten/refused GitHub credential announces. */
+function replaceGithubAuthority(): void {
+  globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
 }
 
 describe('BoardPage product activity publications', () => {
@@ -253,14 +258,50 @@ describe('BoardPage product activity publications', () => {
     expect(seen).toEqual([]);
   });
 
-  it('never publishes a pending load after the same-UID credential is replaced', async () => {
+  it('never publishes a pending load after the actual same-UID GitHub authority changes', async () => {
     await mount();
-    authState.next({
-      status: 'authenticated',
-      user: { uid: 'sarah' },
-      token: 'a-replaced-token',
-    });
+    replaceGithubAuthority();
     await settle();
+    expect(seen).toEqual([]);
+  });
+
+  it('withholds old board facts and actions after the actual GitHub authority changes', async () => {
+    await mount();
+    await settle();
+    seen.length = 0;
+    replaceGithubAuthority();
+    const parameter = page
+      .parameters()
+      ?.find((candidate) => candidate.def.id === 'amount');
+    if (!parameter) throw new Error('The board fixture parameter is missing');
+
+    page.ionViewWillEnter();
+    page.onParameterInput(parameter, '1000');
+
+    expect(seen).toEqual([]);
+
+    // A native reread under the new authority is the only way back.
+    page.retryLoad();
+    await settle();
+    expect(seen).toEqual([
+      {
+        signal: 'route.loaded',
+        project: ref,
+        routeKind: 'board',
+        assetIds: ['showcase'],
+      },
+    ]);
+  });
+
+  it('withholds working tutorial state after the actual GitHub authority changes', async () => {
+    await mount('tutorial');
+    await settle();
+    await vi.waitFor(() => expect(page.tutorialBoard()).toBeTruthy());
+    seen.length = 0;
+
+    replaceGithubAuthority();
+    page.addNextTutorialCard();
+
     expect(seen).toEqual([]);
   });
 
