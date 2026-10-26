@@ -1,0 +1,51 @@
+<ion-app>
+  <ion-header
+    ><ion-toolbar><ion-title>QueryDock</ion-title></ion-toolbar></ion-header
+  >
+  <ion-content>
+    <main>
+      <h1>{{ snapshot().title }}</h1>
+      <p>
+        Snapshot preview · {{ snapshot().engine }} {{ snapshot().engineVersion
+        }}
+      </p>
+      <p>
+        Browser execution and local autosave are being built. This preview
+        displays the portable fixture.
+      </p>
+      <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Schema</ion-label></ion-item-divider
+        >
+        <ion-card-content>
+          <pre>{{ snapshot().schemaSql }}</pre>
+        </ion-card-content>
+      </ion-card>
+      <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Seed SQL</ion-label></ion-item-divider
+        >
+        <ion-card-content><pre>{{ seedSql() }}</pre></ion-card-content>
+      </ion-card>
+      <ion-card>
+        <ion-item-divider color="light"
+          ><ion-label>Named queries</ion-label></ion-item-divider
+        >
+        <ion-card-content>
+          <nav aria-label="Queries">
+            @for (query of snapshot().queries; track query.id) {
+            <ion-button
+              size="small"
+              [fill]="query.id === snapshot().activeQueryId ? 'solid' : 'outline'"
+              [attr.aria-pressed]="query.id === snapshot().activeQueryId"
+              (click)="selectQuery(query.id)"
+              >{{ query.name }}</ion-button
+            >
+            }
+          </nav>
+          <pre>{{ activeQuery().sql }}</pre>
+        </ion-card-content>
+      </ion-card>
+    </main>
+  </ion-content>
+</ion-app>

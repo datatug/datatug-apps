@@ -1,0 +1,21 @@
+:host {
+  display: block;
+}
+main {
+  max-width: 72rem;
+  margin: auto;
+  padding: 1rem;
+}
+pre {
+  white-space: pre;
+  overflow: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.5rem 0;
+}
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}

@@ -1,0 +1,41 @@
+import type { QueryDockEngine, QueryDockSnapshot } from './snapshot';
+/** Runtime-only contracts: these fields never belong in a saved snapshot. */
+export const QUERYDOCK_RUN_LIMITS = Object.freeze({
+  initializationMs: 60_000,
+  executionMs: 10_000,
+  rows: 1000,
+  columns: 100,
+  cellBytes: 1024 * 1024,
+});
+export type QueryDockPane =
+  'schema' | 'seed' | 'query' | 'parameters' | 'engine';
+export interface QueryDockRunRequest {
+  readonly generation: number;
+  readonly snapshot: QueryDockSnapshot;
+}
+export interface QueryDockExecutionError {
+  readonly pane: QueryDockPane;
+  readonly message: string;
+  /** Present only when supplied by the selected database engine. */
+  readonly line?: number;
+}
+export interface QueryDockColumn {
+  readonly name: string;
+  readonly type: string;
+}
+export type QueryDockCell = string | number | boolean | null | Uint8Array;
+export interface QueryDockRunResult {
+  readonly engine: QueryDockEngine;
+  readonly engineVersion: string;
+  readonly columns: readonly QueryDockColumn[];
+  readonly rows: readonly (readonly QueryDockCell[])[];
+  readonly durationMs: number;
+  readonly changes: number;
+  readonly truncated: boolean;
+}
+/** Implemented by the later dedicated-worker lifecycle, separate from the codec. */
+export interface QueryDockExecutor {
+  run(request: QueryDockRunRequest): Promise<QueryDockRunResult>;
+  cancel(): void;
+  dispose(): void;
+}

@@ -34,7 +34,8 @@
       "@sneat/datatug-main": ["./libs/datatug/main/src/public_api.ts"],
       "@sneat/datatug-semantic": ["./libs/datatug/semantic/src/public_api.ts"],
       "@sneat/datatug-semantic/fixtures/client-only-source-rights.json": ["./libs/datatug/semantic/src/contract/fixtures/client-only-source-rights.json"],
-      "@sneat/core/testing": ["./libs/testing/src/test-setup.ts"]
+      "@sneat/core/testing": ["./libs/testing/src/test-setup.ts"],
+      "@datatug/querydock": ["./libs/querydock/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

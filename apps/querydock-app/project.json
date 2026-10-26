@@ -1,0 +1,76 @@
+{
+  "name": "querydock-app",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "prefix": "querydock",
+  "sourceRoot": "apps/querydock-app/src",
+  "tags": ["scope:querydock", "type:app"],
+  "targets": {
+    "build": {
+      "executor": "@angular/build:application",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "outputPath": "dist/apps/querydock-app",
+        "browser": "apps/querydock-app/src/main.ts",
+        "tsConfig": "apps/querydock-app/tsconfig.app.json",
+        "inlineStyleLanguage": "scss",
+        "assets": [
+          {
+            "glob": "**/*",
+            "input": "apps/querydock-app/public"
+          }
+        ],
+        "styles": ["apps/querydock-app/src/styles.scss"],
+        "index": "apps/querydock-app/src/index.html",
+        "deployUrl": "/_querydock/",
+        "baseHref": "/sql/",
+        "polyfills": []
+      },
+      "configurations": {
+        "production": {
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "500kb",
+              "maximumError": "1mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "8kb"
+            }
+          ],
+          "outputHashing": "all"
+        },
+        "development": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true
+        }
+      }
+    },
+    "serve": {
+      "continuous": true,
+      "readyWhen": {
+        "signal": true
+      },
+      "executor": "@angular/build:dev-server",
+      "defaultConfiguration": "development",
+      "configurations": {
+        "production": {
+          "buildTarget": "querydock-app:build:production"
+        },
+        "development": {
+          "buildTarget": "querydock-app:build:development"
+        }
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --project apps/querydock-app/tsconfig.app.json --noEmit"
+      }
+    }
+  }
+}
