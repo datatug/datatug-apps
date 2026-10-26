@@ -135,6 +135,6 @@ export class SqlEditorComponent implements OnChanges, AfterViewInit {
     }
     const nextSource = getRawSource(update.state);
     if (nextSource === getRawSource(update.startState)) return;
-    this.onSqlChanged(nextSource);
+    queueMicrotask(() => this.onSqlChanged(nextSource));
   }
 }

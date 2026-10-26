@@ -259,7 +259,8 @@ export class AuthorCodeEditorComponent implements OnChanges, AfterViewInit {
 
   private captureUpdate(update: ViewUpdate): void {
     if (!update.docChanged) return;
-    this.textChange.emit(getRawSource(update.state));
+    const nextSource = getRawSource(update.state);
+    queueMicrotask(() => this.textChange.emit(nextSource));
   }
 }
 
