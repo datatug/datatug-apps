@@ -179,7 +179,7 @@ describe('ProjectService', () => {
   });
 
   // The cloud store's projects live in Firestore; the summary comes from the
-  // Firestore store service (which watches datatug_projects/{id}), NOT from
+  // Firestore store service (which watches ext/datatug/projects/{id}), NOT from
   // ProjectService itself — it used to throw 'Not implemented' here, which made
   // every cloud project page show "Something went wrong".
   it('reads a cloud (firestore) project summary from the firestore store service', () => {
