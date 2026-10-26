@@ -135,6 +135,11 @@ export class ChatPageComponent {
   readonly activeSessionId = signal('');
   readonly activeSessionTitle = computed(() => this.sessions().find((session) => session.id === this.activeSessionId())?.title || 'Chat session');
   readonly sessionBusy = signal(false);
+  /** The workspace save in flight (resolved when none is), so a later grid selection can wait for it. */
+  private workspaceActionInFlight: Promise<void> = Promise.resolve();
+  /** The newest grid selection not yet saved; only the latest state matters. */
+  private pendingGridSelection?: { recordSetId: string; rows: number[] };
+  private gridSelectionFlushing = false;
   readonly sessionState = signal<'loading' | 'ready' | 'error'>('loading');
   readonly sessionError = signal<string | undefined>(undefined);
   readonly renameModalOpen = signal(false);
@@ -772,8 +777,14 @@ export class ChatPageComponent {
     return gridRows;
   }
 
-  async workspaceAction(action: ChatWorkspaceAction): Promise<void> {
-    if (this.workspaceActionBlocked()) return;
+  workspaceAction(action: ChatWorkspaceAction): Promise<void> {
+    if (this.workspaceActionBlocked()) return Promise.resolve();
+    const run = this.runWorkspaceAction(action);
+    this.workspaceActionInFlight = run;
+    return run;
+  }
+
+  private async runWorkspaceAction(action: ChatWorkspaceAction): Promise<void> {
     const scope = this.scope();
     const sessionId = this.activeSessionId();
     const ref = this.projectRef();
@@ -875,8 +886,27 @@ export class ChatPageComponent {
     if (!['checkboxSelected', 'rowClicked', 'spaceKey', 'keyboardSelectAll', 'uiSelectAll'].includes(event.source)) return;
     const rows = event.api.getSelectedNodes().map((node) => (node.data as { __sourceRowIndex?: number } | undefined)?.__sourceRowIndex)
       .filter((index): index is number => Number.isInteger(index));
-    if (rows.length) void this.workspaceAction({ kind: 'select', recordSetId: turn.recordSetId, rows, title: `${rows.length} selected rows` });
-    else if (this.currentSelection()) void this.workspaceAction({ kind: 'clearSelection' });
+    // A checkbox toggled while the previous selection is still being saved must not be lost: the grid already shows
+    // it, so the workspace has to follow. Keep only the latest grid state and save it once the save in flight ends.
+    this.pendingGridSelection = { recordSetId: turn.recordSetId, rows };
+    void this.flushGridSelection();
+  }
+
+  private async flushGridSelection(): Promise<void> {
+    if (this.gridSelectionFlushing) return;
+    this.gridSelectionFlushing = true;
+    try {
+      while (this.pendingGridSelection) {
+        await this.workspaceActionInFlight;
+        const pending = this.pendingGridSelection;
+        this.pendingGridSelection = undefined;
+        const { recordSetId, rows } = pending;
+        if (rows.length) await this.workspaceAction({ kind: 'select', recordSetId, rows, title: `${rows.length} selected rows` });
+        else if (this.currentSelection()) await this.workspaceAction({ kind: 'clearSelection' });
+      }
+    } finally {
+      this.gridSelectionFlushing = false;
+    }
   }
 
   onGridCell(turn: ChatTurn, event: CellClickedEvent): void {

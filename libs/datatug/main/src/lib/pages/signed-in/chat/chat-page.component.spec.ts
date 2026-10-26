@@ -3,6 +3,7 @@ import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.servic
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import type { SelectionChangedEvent } from 'ag-grid-community';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
@@ -11,7 +12,7 @@ import { ChatJoinService } from '../../../chat/chat-join.service';
 import { ChatProviderService, providerPresets } from '../../../chat/chat-provider.service';
 import { ChatSessionService } from '../../../chat/chat-session.service';
 import { ChatTurn } from '../../../chat/chat.types';
-import { emptyChatWorkspace } from '../../../chat/chat-workspace';
+import { ChatWorkspaceAction, ChatWorkspaceState, emptyChatWorkspace } from '../../../chat/chat-workspace';
 import { ChinookChatDataService } from '../../../chat/chinook-chat-data.service';
 import { ChatPageComponent } from './chat-page.component';
 import { ProjectAIEligibilityService } from '../../../services/project/project-ai-eligibility.service';
@@ -39,6 +40,9 @@ describe('ChatPageComponent failed turns', () => {
     create: vi.fn(async () => session),
     load: vi.fn(async () => ({ session, turns: restored })),
     listBookmarks: vi.fn(async () => []),
+    workspaceAction: vi.fn<(scope: string, session: string, action: ChatWorkspaceAction) => Promise<ChatWorkspaceState>>(
+      async () => emptyChatWorkspace(),
+    ),
     context: vi.fn(() => ''),
     appendQuestion: vi.fn(async (_scope: string, _session: string, question: string): Promise<ChatTurn> => ({ id: 'new', question, state: 'loading' })),
     bindRecordSet: vi.fn(async (_scope: string, _session: string, tugql: string) => ({
@@ -158,6 +162,59 @@ describe('ChatPageComponent failed turns', () => {
       tugql: '{}',
       metrics: { requestBytes: 0, responseBytes: 0, interpretMs: 0 },
     }));
+  });
+
+  describe('result grid selection while a workspace save is in flight', () => {
+    const turn: ChatTurn = { id: 't1', question: 'Show customers', state: 'result', recordSetId: 'rs1' };
+    const gridEvent = (rows: number[]) => ({
+      source: 'checkboxSelected',
+      api: { getSelectedNodes: () => rows.map((index) => ({ data: { __sourceRowIndex: index } })) },
+    }) as unknown as SelectionChangedEvent;
+    const selectedState = (rows: number[]): ChatWorkspaceState => ({
+      ...emptyChatWorkspace(),
+      currentSelectionId: 'sel1',
+      selections: { sel1: { id: 'sel1', viewId: 'v1', title: `${rows.length} selected rows`, rows, columns: [], ranges: [], createdAt: '2026-10-26T00:00:00Z' } },
+    });
+    let saves: { action: ChatWorkspaceAction; done: (state: ChatWorkspaceState) => void }[];
+
+    beforeEach(() => {
+      saves = [];
+      store.workspaceAction.mockImplementation((_scope, _session, action) => new Promise((done) => saves.push({ action, done })));
+    });
+
+    it('saves the latest grid selection after the save in flight instead of dropping it', async () => {
+      await render([]);
+      const component = fixture.componentInstance;
+      component.onGridSelection(turn, gridEvent([0, 1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(1));
+      expect(saves.map((save) => save.action)).toEqual([{ kind: 'select', recordSetId: 'rs1', rows: [0, 1], title: '2 selected rows' }]);
+      // Two more toggles while the first save is still running: only the newest grid state is saved, once.
+      component.onGridSelection(turn, gridEvent([1]));
+      component.onGridSelection(turn, gridEvent([0, 1, 2]));
+      expect(saves).toHaveLength(1);
+      saves[0].done(selectedState([0, 1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(2));
+      expect(saves[1].action).toEqual({ kind: 'select', recordSetId: 'rs1', rows: [0, 1, 2], title: '3 selected rows' });
+      saves[1].done(selectedState([0, 1, 2]));
+      await fixture.whenStable();
+      expect(component.currentSelection()?.rows).toEqual([0, 1, 2]);
+      expect(saves).toHaveLength(2);
+    });
+
+    it('clears the selection when the last checkbox is unticked while the previous change is saving', async () => {
+      await render([]);
+      const component = fixture.componentInstance;
+      component.onGridSelection(turn, gridEvent([1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(1));
+      component.onGridSelection(turn, gridEvent([]));
+      expect(saves).toHaveLength(1);
+      saves[0].done(selectedState([1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(2));
+      expect(saves[1].action).toEqual({ kind: 'clearSelection' });
+      saves[1].done(emptyChatWorkspace());
+      await fixture.whenStable();
+      expect(component.currentSelection()).toBeUndefined();
+    });
   });
 
   it.each(['rename', 'clear', 'delete'] as const)('waits for the session menu dismissal before %s', async (kind) => {
