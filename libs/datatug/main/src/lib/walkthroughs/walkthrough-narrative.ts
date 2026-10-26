@@ -23,6 +23,12 @@ import { admitAuthoredLocale } from './walkthrough-locale';
 import { sha256Hex } from './walkthrough-digest';
 export const WALKTHROUGH_NARRATIVE_SCHEMA_VERSION = 1;
 
+/**
+ * Parser and presentation bounds. Every text asset, including the narrative
+ * sidecar, also carries the independent 64 KiB per-text-asset cap enforced by
+ * `admitWalkthroughNarrative` accounting. `maxSidecarBytes` is only the
+ * parser's outer untrusted-input ceiling and does not waive that cap.
+ */
 export const WALKTHROUGH_NARRATIVE_LIMITS = Object.freeze({
   maxSidecarBytes: 6 * 1024 * 1024,
   maxTextBytes: 6 * 1024 * 1024,

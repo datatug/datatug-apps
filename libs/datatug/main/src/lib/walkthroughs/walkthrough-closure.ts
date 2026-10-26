@@ -174,18 +174,20 @@ export type WalkthroughNarrativeResolution =
       readonly issues: readonly WalkthroughNarrativeIssue[];
     };
 
-const PACKAGE_CODEC_KINDS: Readonly<Record<string, 'text' | 'binary'>> =
-  Object.freeze({
-    'evidence-text': 'text',
-    'evidence-records': 'text',
-    'evidence-log': 'text',
-    'query-metadata': 'text',
-    'query-body-sql': 'text',
-    'check-definition': 'text',
-    'challenge-manifest': 'text',
-    'challenge-fixture': 'binary',
-    'watch-recommendation': 'text',
-  });
+const PACKAGE_CODEC_KINDS: ReadonlyMap<string, 'text' | 'binary'> = new Map<
+  string,
+  'text' | 'binary'
+>([
+  ['evidence-text', 'text'],
+  ['evidence-records', 'text'],
+  ['evidence-log', 'text'],
+  ['query-metadata', 'text'],
+  ['query-body-sql', 'text'],
+  ['check-definition', 'text'],
+  ['challenge-manifest', 'text'],
+  ['challenge-fixture', 'binary'],
+  ['watch-recommendation', 'text'],
+]);
 
 const EVIDENCE_KINDS = new Set([
   'evidence-text',
@@ -345,7 +347,7 @@ export function admitWalkthroughNarrative(
       sha256: bundle.narrative.sha256,
       pinnedBytes: bundle.narrative.bytes,
       actualBytes: input.sidecar.bytes.byteLength,
-      perAssetLimit: false,
+      perAssetLimit: true,
     },
   ];
   for (const catalogue of input.catalogues) {
@@ -458,6 +460,33 @@ function equalOwnerBindingKey(
   return authority.equalProject(left.project, right.project);
 }
 
+function equalCheckBinding(
+  left: WalkthroughCheckBinding,
+  right: WalkthroughCheckBinding,
+  authority: WalkthroughProjectAuthority,
+): boolean {
+  return (
+    equalOwnerBindingKey(left.binding, right.binding, authority) &&
+    left.checkId === right.checkId &&
+    left.definitionAssetId === right.definitionAssetId
+  );
+}
+
+function equalProposalBinding(
+  left: WalkthroughProposalBinding,
+  right: WalkthroughProposalBinding,
+  authority: WalkthroughProjectAuthority,
+): boolean {
+  return (
+    equalOwnerBindingKey(left.binding, right.binding, authority) &&
+    left.proposalId === right.proposalId &&
+    left.kind === right.kind &&
+    left.definitionId === right.definitionId &&
+    stringArraysEqual(left.evidenceIds, right.evidenceIds) &&
+    left.rationale === right.rationale
+  );
+}
+
 function validateNarrativeInventory(
   inventory: WalkthroughNarrativeInventory,
   a2: WalkthroughPackageInventory,
@@ -503,7 +532,7 @@ function validateNarrativeInventory(
       continue;
     }
     assetIds.add(asset.assetId);
-    if (!(asset.kind in PACKAGE_CODEC_KINDS)) {
+    if (!PACKAGE_CODEC_KINDS.has(asset.kind)) {
       issues.push({
         code: 'invalid_value',
         path: '',
@@ -561,7 +590,7 @@ function validateNarrativeInventory(
 }
 
 function isPackageTextKind(kind: string): boolean {
-  return PACKAGE_CODEC_KINDS[kind] === 'text';
+  return PACKAGE_CODEC_KINDS.get(kind) === 'text';
 }
 
 function isEvidenceKind(kind: string): boolean {
@@ -812,6 +841,13 @@ class NarrativeAdmission {
         message: 'the admitted Check id does not equal the requested id',
       });
     }
+    if (!this.inventory.checks.includes(binding.checkId)) {
+      issues.push({
+        code: 'not_admitted',
+        path,
+        message: 'the Check is not in the admitted package inventory',
+      });
+    }
     const asset = this.packageAsset(binding.definitionAssetId);
     if (asset === undefined || asset.kind !== 'check-definition') {
       issues.push({
@@ -975,20 +1011,23 @@ class NarrativeAdmission {
       return undefined;
     }
     const binding = snapshotPresentationTargetBinding(raw);
-    const issues = this.validateTargetBinding(binding, targetId, path);
-    if (issues.length > 0) {
-      this.issues.push(...issues);
+    const validated = this.validateTargetBinding(binding, targetId, path);
+    if (validated.issues.length > 0) {
+      this.issues.push(...validated.issues);
       return undefined;
     }
-    this.targets.set(targetId, binding);
-    return binding;
+    this.targets.set(targetId, validated.binding);
+    return validated.binding;
   }
 
   private validateTargetBinding(
     binding: WalkthroughPresentationTargetBinding,
     targetId: string,
     path: string,
-  ): WalkthroughNarrativeIssue[] {
+  ): {
+    readonly binding: WalkthroughPresentationTargetBinding;
+    readonly issues: WalkthroughNarrativeIssue[];
+  } {
     const issues: WalkthroughNarrativeIssue[] = [];
     if (!equalOwnerBindingKey(binding.binding, expectedBinding(this.bundle), this.authority)) {
       issues.push({
@@ -1011,20 +1050,32 @@ class NarrativeAdmission {
         message: 'the presentation target is not in the admitted package inventory',
       });
     }
+    const closure = binding.closure;
     if (
-      binding.closure === undefined ||
-      binding.closure.kind !== binding.kind ||
-      binding.closure.id !== binding.refId
+      closure === undefined ||
+      closure.kind !== binding.kind ||
+      closure.id !== binding.refId
     ) {
       issues.push({
         code: 'mismatch',
         path,
         message: 'the presentation target has no matching typed closure',
       });
-      return issues;
+      return { binding, issues };
     }
+    let validatedClosure: WalkthroughPresentationClosure = {
+      kind: closure.kind,
+      id: closure.id,
+    };
     switch (binding.kind) {
       case 'case':
+        if (closure.check !== undefined || closure.proposal !== undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation Case closure carries an unrelated typed binding',
+          });
+        }
         if (!this.inventory.cases.includes(binding.refId)) {
           issues.push({
             code: 'invalid_reference',
@@ -1034,6 +1085,13 @@ class NarrativeAdmission {
         }
         break;
       case 'incident':
+        if (closure.check !== undefined || closure.proposal !== undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation incident closure carries an unrelated typed binding',
+          });
+        }
         if (!this.inventory.incidents.includes(binding.refId)) {
           issues.push({
             code: 'invalid_reference',
@@ -1043,6 +1101,13 @@ class NarrativeAdmission {
         }
         break;
       case 'evidence': {
+        if (closure.check !== undefined || closure.proposal !== undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation evidence closure carries an unrelated typed binding',
+          });
+        }
         const asset = this.packageAsset(binding.refId);
         if (asset === undefined || !isEvidenceKind(asset.kind)) {
           issues.push({
@@ -1053,34 +1118,98 @@ class NarrativeAdmission {
         }
         break;
       }
-      case 'check':
+      case 'check': {
         if (!this.inventory.checks.includes(binding.refId)) {
           issues.push({
             code: 'invalid_reference',
             path,
             message: 'the presentation Check does not resolve',
           });
-        } else {
-          const before = this.issues.length;
-          if (this.resolveCheck(binding.refId, path) === undefined) {
-            issues.push(...this.issues.splice(before));
-          }
+          break;
         }
+        const before = this.issues.length;
+        const resolved = this.resolveCheck(binding.refId, path);
+        if (resolved === undefined) {
+          issues.push(...this.issues.splice(before));
+          break;
+        }
+        if (closure.check === undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation Check closure is absent',
+          });
+          break;
+        }
+        if (closure.proposal !== undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation Check closure carries a proposal binding',
+          });
+          break;
+        }
+        if (!equalCheckBinding(closure.check, resolved, this.authority)) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation Check closure does not match the resolved binding',
+          });
+          break;
+        }
+        validatedClosure = {
+          kind: closure.kind,
+          id: closure.id,
+          check: snapshotCheckBinding(resolved),
+        };
         break;
-      case 'proposal':
+      }
+      case 'proposal': {
         if (!this.inventory.proposals.includes(binding.refId)) {
           issues.push({
             code: 'invalid_reference',
             path,
             message: 'the presentation proposal does not resolve',
           });
-        } else {
-          const before = this.issues.length;
-          if (this.resolveProposal(binding.refId, path) === undefined) {
-            issues.push(...this.issues.splice(before));
-          }
+          break;
         }
+        const before = this.issues.length;
+        const resolved = this.resolveProposal(binding.refId, path);
+        if (resolved === undefined) {
+          issues.push(...this.issues.splice(before));
+          break;
+        }
+        if (closure.proposal === undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation proposal closure is absent',
+          });
+          break;
+        }
+        if (closure.check !== undefined) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation proposal closure carries a Check binding',
+          });
+          break;
+        }
+        if (!equalProposalBinding(closure.proposal, resolved, this.authority)) {
+          issues.push({
+            code: 'mismatch',
+            path,
+            message: 'the presentation proposal closure does not match the resolved binding',
+          });
+          break;
+        }
+        validatedClosure = {
+          kind: closure.kind,
+          id: closure.id,
+          proposal: snapshotProposalBinding(resolved),
+        };
         break;
+      }
       default:
         issues.push({
           code: 'invalid_value',
@@ -1088,7 +1217,7 @@ class NarrativeAdmission {
           message: 'the presentation target kind must be case, incident, evidence, check or proposal',
         });
     }
-    return issues;
+    return { binding: { ...binding, closure: validatedClosure }, issues };
   }
 
   private packageAsset(assetId: string): WalkthroughPackageAssetBinding | undefined {

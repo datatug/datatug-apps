@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { admitWalkthroughNarrative, walkthroughAdmittedNarrativeProjection } from './walkthrough-closure';
+import type {
+  WalkthroughCheckBinding,
+  WalkthroughPresentationTargetBinding,
+  WalkthroughProposalBinding,
+} from './walkthrough-closure';
 import {
   WALKTHROUGH_NARRATIVE_LIMITS,
   parseWalkthroughNarrativeSidecar,
@@ -29,6 +34,66 @@ import {
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined) throw new Error(`missing ${label}`);
   return value;
+}
+
+function checkTargetFixture(): NarrativeFixture {
+  const fixture = targetFixture();
+  const target = required(fixture.owner.targets.get('case-panel'), 'target');
+  const check = required(fixture.owner.checks.get('owner-check'), 'check');
+  fixture.owner.targets.set('case-panel', {
+    ...target,
+    kind: 'check',
+    refId: 'owner-check',
+    closure: {
+      kind: 'check',
+      id: 'owner-check',
+      check: snapshotCheck(check),
+    },
+  });
+  return fixture;
+}
+
+function proposalTargetFixture(): NarrativeFixture {
+  const fixture = targetFixture();
+  const target = required(fixture.owner.targets.get('case-panel'), 'target');
+  const proposal = required(fixture.owner.proposals.get('patch'), 'proposal');
+  fixture.owner.targets.set('case-panel', {
+    ...target,
+    kind: 'proposal',
+    refId: 'patch',
+    closure: {
+      kind: 'proposal',
+      id: 'patch',
+      proposal: snapshotProposal(proposal),
+    },
+  });
+  return fixture;
+}
+
+function withNestedCheck(
+  target: WalkthroughPresentationTargetBinding,
+  mutate: (check: WalkthroughCheckBinding) => WalkthroughCheckBinding,
+): WalkthroughPresentationTargetBinding {
+  const closure = required(target.closure, 'closure');
+  const check = required(closure.check, 'nested check');
+  return { ...target, closure: { ...closure, check: mutate(check) } };
+}
+
+function withNestedProposal(
+  target: WalkthroughPresentationTargetBinding,
+  mutate: (proposal: WalkthroughProposalBinding) => WalkthroughProposalBinding,
+): WalkthroughPresentationTargetBinding {
+  const closure = required(target.closure, 'closure');
+  const proposal = required(closure.proposal, 'nested proposal');
+  return { ...target, closure: { ...closure, proposal: mutate(proposal) } };
+}
+
+function paddedSidecar(source: Uint8Array, size: number): Uint8Array {
+  if (source.byteLength > size) throw new Error('sidecar exceeds target size');
+  const padded = new Uint8Array(size);
+  padded.set(source);
+  padded.fill(0x20, source.byteLength);
+  return padded;
 }
 
 function admit(fixture: NarrativeFixture, sidecar = fixture.sidecarBytes, catalogue = fixture.catalogueBytes) {
@@ -359,6 +424,192 @@ describe('walkthrough narrative admission', () => {
       proposals: [{ proposalId: 'patch', kind: 'query', definitionId: 'queries/retries' }],
       presentationTargets: [{ targetId: 'case-panel', kind: 'case', refId: 'case-one' }],
     });
+  });
+
+  it('refuses a Check outside the admitted package inventory', () => {
+    const fixture = targetFixture();
+    fixture.owner.narrative = { ...fixture.owner.narrative, checks: [] };
+    const result = admit(fixture);
+    expect(result.admitted).toBe(false);
+    expect(result.issues[0]).toMatchObject({
+      code: 'not_admitted',
+      path: '/events/2/payload/checkId',
+    });
+  });
+
+  it('validates the nested typed closure of a Check presentation target', () => {
+    const fixture = checkTargetFixture();
+    let result = admit(fixture);
+    expect(result.admitted).toBe(true);
+    if (!result.admitted) return;
+    expect(result.narrative.events[4]?.presentationTarget?.closure?.check?.checkId).toBe(
+      'owner-check',
+    );
+
+    const cases: readonly [string, (target: WalkthroughPresentationTargetBinding) => WalkthroughPresentationTargetBinding][] = [
+      ['nested closure absent', (target) => ({
+        ...target,
+        closure: { kind: 'check', id: 'owner-check' },
+      })],
+      ['nested check id mismatch', (target) => withNestedCheck(target, (check) => ({
+        ...check,
+        checkId: 'foreign-check',
+      }))],
+      ['nested definition missing', (target) => withNestedCheck(target, (check) => ({
+        ...check,
+        definitionAssetId: '',
+      }))],
+      ['nested definition mutated', (target) => withNestedCheck(target, (check) => ({
+        ...check,
+        definitionAssetId: 'evidence',
+      }))],
+      ['nested package pin', (target) => withNestedCheck(target, (check) => ({
+        ...check,
+        binding: { ...check.binding, package: { ...check.binding.package, id: 'other' } },
+      }))],
+      ['nested project pin', (target) => withNestedCheck(target, (check) => ({
+        ...check,
+        binding: { ...check.binding, project: { ownerOpaque: 'other-project' } },
+      }))],
+      ['nested content pin', (target) => withNestedCheck(target, (check) => ({
+        ...check,
+        binding: { ...check.binding, contentPin: { kind: 'git', commit: 'f'.repeat(40) } },
+      }))],
+      ['unrelated proposal nested', (target) => ({
+        ...target,
+        closure: {
+          ...required(target.closure, 'closure'),
+          proposal: snapshotProposal(required(fixture.owner.proposals.get('patch'), 'proposal')),
+        },
+      })],
+    ];
+    for (const [name, mutate] of cases) {
+      const mutated = checkTargetFixture();
+      const target = required(mutated.owner.targets.get('case-panel'), 'target');
+      mutated.owner.targets.set('case-panel', mutate(target));
+      result = admit(mutated);
+      expect(result.admitted, name).toBe(false);
+      expect(result.issues[0], name).toMatchObject({
+        code: 'mismatch',
+        path: '/events/4/payload/targetId',
+      });
+    }
+  });
+
+  it('validates the nested typed closure of a proposal presentation target', () => {
+    const fixture = proposalTargetFixture();
+    let result = admit(fixture);
+    expect(result.admitted).toBe(true);
+    if (!result.admitted) return;
+    expect(result.narrative.events[4]?.presentationTarget?.closure?.proposal?.proposalId).toBe(
+      'patch',
+    );
+
+    const cases: readonly [string, (target: WalkthroughPresentationTargetBinding) => WalkthroughPresentationTargetBinding][] = [
+      ['nested closure absent', (target) => ({
+        ...target,
+        closure: { kind: 'proposal', id: 'patch' },
+      })],
+      ['nested proposal id mismatch', (target) => withNestedProposal(target, (proposal) => ({
+        ...proposal,
+        proposalId: 'foreign-proposal',
+      }))],
+      ['nested proposal kind mismatch', (target) => withNestedProposal(target, (proposal) => ({
+        ...proposal,
+        kind: 'watch',
+      }))],
+      ['nested definition mutated', (target) => withNestedProposal(target, (proposal) => ({
+        ...proposal,
+        definitionId: 'queries/other',
+      }))],
+      ['nested evidence mutated', (target) => withNestedProposal(target, (proposal) => ({
+        ...proposal,
+        evidenceIds: ['owner-check-definition'],
+      }))],
+      ['nested rationale mutated', (target) => withNestedProposal(target, (proposal) => ({
+        ...proposal,
+        rationale: 'Different rationale.',
+      }))],
+      ['nested package pin', (target) => withNestedProposal(target, (proposal) => ({
+        ...proposal,
+        binding: { ...proposal.binding, package: { ...proposal.binding.package, id: 'other' } },
+      }))],
+      ['unrelated check nested', (target) => ({
+        ...target,
+        closure: {
+          ...required(target.closure, 'closure'),
+          check: snapshotCheck(required(fixture.owner.checks.get('owner-check'), 'check')),
+        },
+      })],
+    ];
+    for (const [name, mutate] of cases) {
+      const mutated = proposalTargetFixture();
+      const target = required(mutated.owner.targets.get('case-panel'), 'target');
+      mutated.owner.targets.set('case-panel', mutate(target));
+      result = admit(mutated);
+      expect(result.admitted, name).toBe(false);
+      expect(result.issues[0], name).toMatchObject({
+        code: 'mismatch',
+        path: '/events/4/payload/targetId',
+      });
+    }
+  });
+
+  it('refuses an unrelated nested closure on an untyped target', () => {
+    const fixture = targetFixture();
+    const target = required(fixture.owner.targets.get('case-panel'), 'target');
+    fixture.owner.targets.set('case-panel', {
+      ...target,
+      closure: {
+        ...required(target.closure, 'closure'),
+        check: snapshotCheck(required(fixture.owner.checks.get('owner-check'), 'check')),
+      },
+    });
+    const result = admit(fixture);
+    expect(result.admitted).toBe(false);
+    expect(result.issues[0]).toMatchObject({
+      code: 'mismatch',
+      path: '/events/4/payload/targetId',
+    });
+  });
+
+  it('applies the 64 KiB text-asset cap to the sidecar itself', () => {
+    const base = newNarrativeFixture();
+    const atLimitBytes = paddedSidecar(
+      base.sidecarBytes,
+      WALKTHROUGH_NARRATIVE_LIMITS.maxTextAssetBytes,
+    );
+    const atLimit = rebuildFixture(base, atLimitBytes);
+    let result = admit(atLimit);
+    expect(result.admitted).toBe(true);
+    if (result.admitted) {
+      expect(result.narrative.textBytes).toBe(
+        String(
+          WALKTHROUGH_NARRATIVE_LIMITS.maxTextAssetBytes +
+            atLimit.catalogueBytes.byteLength +
+            30,
+        ),
+      );
+    }
+
+    const over = rebuildFixture(
+      base,
+      paddedSidecar(base.sidecarBytes, WALKTHROUGH_NARRATIVE_LIMITS.maxTextAssetBytes + 1),
+    );
+    result = admit(over);
+    expect(result.admitted).toBe(false);
+    expect(result.issues[0]?.code).toBe('too_long');
+    expect(result.issues[0]?.message).toContain('64 KiB');
+  });
+
+  it('refuses inherited Object property names as codec kinds', () => {
+    for (const kind of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const fixture = newNarrativeFixture();
+      (fixture.owner.narrative.assets[1] as { kind: string }).kind = kind;
+      const result = admit(fixture);
+      expect(result.admitted, kind).toBe(false);
+      expect(result.issues[0]?.code, kind).toBe('invalid_value');
+    }
   });
 
   it('resolves a selected catalogue key through the pinned fallback', () => {

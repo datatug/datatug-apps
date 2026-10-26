@@ -74,6 +74,20 @@ interface CorpusOwner {
     readonly refId: string;
     readonly closureKind: string;
     readonly closureId: string;
+    readonly omitClosure?: boolean;
+    readonly closureCheck?: {
+      readonly checkId: string;
+      readonly definitionAssetId: string;
+      readonly wrongPackageBinding?: boolean;
+    };
+    readonly closureProposal?: {
+      readonly proposalId: string;
+      readonly kind: 'query' | 'check' | 'watch';
+      readonly definitionId: string;
+      readonly evidenceIds: readonly string[];
+      readonly rationale: string;
+      readonly wrongPackageBinding?: boolean;
+    };
   }[];
   readonly mutateOnSecondRead: boolean;
   readonly wrongPackageBinding: boolean;
@@ -89,6 +103,19 @@ interface CorpusAdmissionCase {
 
 function issuesOf(issues: readonly { code: string; path: string }[]) {
   return issues.map((issue) => ({ code: issue.code, path: issue.path }));
+}
+
+function otherPackageBinding(binding: WalkthroughOwnerBindingKey): WalkthroughOwnerBindingKey {
+  return {
+    ...binding,
+    package: {
+      id: 'other-package',
+      revision: '1',
+      path: 'training/package.json',
+      sha256: 'a'.repeat(64),
+      bytes: '100',
+    },
+  };
 }
 
 function assertSidecar(vector: WalkthroughNarrativeCorpusVector, bytes: Uint8Array): void {
@@ -255,12 +282,42 @@ function assertAdmission(vector: WalkthroughNarrativeCorpusVector, bytes: Uint8A
     });
   }
   for (const fixture of admissionCase.owner.targetBindings) {
+    const checkBinding =
+      fixture.closureCheck === undefined
+        ? undefined
+        : {
+            binding: fixture.closureCheck.wrongPackageBinding
+              ? otherPackageBinding(binding)
+              : binding,
+            checkId: fixture.closureCheck.checkId,
+            definitionAssetId: fixture.closureCheck.definitionAssetId,
+          };
+    const proposalBinding =
+      fixture.closureProposal === undefined
+        ? undefined
+        : {
+            binding: fixture.closureProposal.wrongPackageBinding
+              ? otherPackageBinding(binding)
+              : binding,
+            proposalId: fixture.closureProposal.proposalId,
+            kind: fixture.closureProposal.kind,
+            definitionId: fixture.closureProposal.definitionId,
+            evidenceIds: [...fixture.closureProposal.evidenceIds],
+            rationale: fixture.closureProposal.rationale,
+          };
     owner.targets.set(fixture.targetId, {
       binding,
       targetId: fixture.targetId,
       kind: fixture.kind,
       refId: fixture.refId,
-      closure: { kind: fixture.closureKind, id: fixture.closureId },
+      closure: fixture.omitClosure
+        ? undefined
+        : {
+            kind: fixture.closureKind,
+            id: fixture.closureId,
+            ...(checkBinding === undefined ? {} : { check: checkBinding }),
+            ...(proposalBinding === undefined ? {} : { proposal: proposalBinding }),
+          },
     });
   }
 
