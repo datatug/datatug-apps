@@ -2,6 +2,7 @@ import type {
   QueryDockCell,
   QueryDockColumn,
   QueryDockExecutionError,
+  QueryDockSchemaTable,
 } from './execution';
 import type { QueryDockEngine, QueryDockSnapshot } from './snapshot';
 import { QueryDockRuntimeError } from './execution-errors';
@@ -42,6 +43,7 @@ export type QueryDockWorkerReply =
       readonly durationMs: number;
       readonly changes: number;
       readonly truncated: boolean;
+      readonly schema?: readonly QueryDockSchemaTable[];
     }
   | {
       readonly op: 'error';

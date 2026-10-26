@@ -23,7 +23,19 @@ export interface QueryDockColumn {
   readonly name: string;
   readonly type: string;
 }
-export type QueryDockCell = string | number | boolean | null | Uint8Array;
+export type QueryDockCell =
+  string | number | bigint | boolean | null | Uint8Array;
+export interface QueryDockSchemaTable {
+  readonly schema: string;
+  readonly name: string;
+  readonly kind: 'table' | 'view';
+  readonly columns: readonly {
+    readonly name: string;
+    readonly type: string;
+    readonly nullable: boolean;
+    readonly primaryKeyPosition: number;
+  }[];
+}
 export interface QueryDockRunResult {
   readonly engine: QueryDockEngine;
   readonly engineVersion: string;
@@ -31,6 +43,7 @@ export interface QueryDockRunResult {
   readonly rows: readonly (readonly QueryDockCell[])[];
   readonly durationMs: number;
   readonly changes: number;
+  readonly schema?: readonly QueryDockSchemaTable[];
   readonly truncated: boolean;
 }
 /** Implemented by the later dedicated-worker lifecycle, separate from the codec. */

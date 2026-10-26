@@ -312,4 +312,26 @@ describe('dedicated-worker run lifecycle (protocol doubles, not engine acceptanc
     }
     expect(workers).toEqual([]);
   });
+  it('rejects malformed optional schema metadata before closing its pending promise', async () => {
+    const { controller, workers, request } = setup();
+    const rejected = expect(controller.run(request())).rejects.toMatchObject({
+      code: 'protocol',
+    });
+    const worker = workers[0];
+    worker.ready();
+    worker.emit({ op: 'columns', generation: worker.generation, columns: [] });
+    worker.onmessage?.({
+      data: {
+        op: 'complete',
+        generation: worker.generation,
+        durationMs: 1,
+        changes: 0,
+        truncated: false,
+        schema: [{ schema: 42, name: 't', kind: 'table', columns: [] }],
+      },
+    });
+    await rejected;
+    expect(worker.terminated).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

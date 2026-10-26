@@ -19,6 +19,11 @@
           {
             "glob": "**/*",
             "input": "apps/querydock-app/public"
+          },
+          {
+            "glob": "sqlite3.wasm",
+            "input": "node_modules/@sqlite.org/sqlite-wasm/dist",
+            "output": "."
           }
         ],
         "styles": ["apps/querydock-app/src/styles.scss"],

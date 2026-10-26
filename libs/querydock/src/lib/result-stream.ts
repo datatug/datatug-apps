@@ -10,6 +10,8 @@ const fail = (message: string): never => {
   throw new QueryDockRuntimeError('engine', message, 'protocol');
 };
 function cellBytes(cell: QueryDockCell): number {
+  if (typeof cell === 'bigint')
+    return encoder.encode(JSON.stringify(cell.toString())).byteLength;
   if (typeof cell === 'string') {
     assertUnicode(cell);
     // Refuse an oversized cell before creating another serialized copy of it.
@@ -35,6 +37,10 @@ export class QueryDockResultStream {
   #cellBytes = 0;
   #truncated = false;
   #stopped = false;
+  truncate(): void {
+    this.#truncated = true;
+    this.#stopped = true;
+  }
   get initialized(): boolean {
     return this.#columns !== undefined;
   }

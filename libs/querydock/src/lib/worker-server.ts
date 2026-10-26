@@ -2,6 +2,7 @@ import type {
   QueryDockColumn,
   QueryDockCell,
   QueryDockPane,
+  QueryDockSchemaTable,
 } from './execution';
 import { executionError } from './execution-errors';
 import { SnapshotError } from './strict-json';
@@ -26,7 +27,11 @@ export interface QueryDockDatabase {
   query(
     query: QueryDockBoundQuery,
     sink: QueryDockResultSink,
-  ): Promise<{ readonly changes: number }>;
+  ): Promise<{
+    readonly changes: number;
+    readonly schema?: readonly QueryDockSchemaTable[];
+    readonly truncated?: boolean;
+  }>;
   dispose(): void | Promise<void>;
 }
 export interface QueryDockEngineAdapter {
@@ -173,7 +178,8 @@ export function serveQueryDockWorker(
           generation,
           durationMs: Math.max(0, performance.now() - started),
           changes: result.changes,
-          truncated: stream.truncated,
+          truncated: stream.truncated || !!result.truncated,
+          ...(result.schema ? { schema: result.schema } : {}),
         });
       } finally {
         await database.dispose();

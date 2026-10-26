@@ -8,3 +8,5 @@ export * from './lib/result-stream';
 export * from './lib/worker-protocol';
 export * from './lib/worker-controller';
 export * from './lib/worker-server';
+export * from './lib/schema-metadata';
+export { createQueryDockSqliteExecutor } from './lib/sqlite/sqlite-browser';

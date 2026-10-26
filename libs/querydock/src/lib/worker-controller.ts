@@ -1,3 +1,4 @@
+import { validateSchemaMetadata } from './schema-metadata';
 import {
   QUERYDOCK_RUN_LIMITS,
   type QueryDockExecutor,
@@ -275,6 +276,7 @@ export class QueryDockWorkerController implements QueryDockExecutor {
             'durationMs',
             'changes',
             'truncated',
+            ...(Object.hasOwn(value, 'schema') ? ['schema'] : []),
           ]);
           if (
             !session.stream.initialized ||
@@ -291,6 +293,9 @@ export class QueryDockWorkerController implements QueryDockExecutor {
               'Invalid worker completion.',
               'protocol',
             );
+          const schema = Object.hasOwn(data, 'schema')
+            ? validateSchemaMetadata(data['schema'])
+            : undefined;
           this.#close(session);
           session.resolve({
             engine: session.snapshot.engine,
@@ -300,6 +305,7 @@ export class QueryDockWorkerController implements QueryDockExecutor {
             durationMs: data['durationMs'],
             changes: data['changes'],
             truncated: data['truncated'] || session.stream.truncated,
+            ...(schema ? { schema } : {}),
           });
           break;
         }
