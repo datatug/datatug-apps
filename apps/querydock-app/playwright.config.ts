@@ -6,6 +6,9 @@ if (!process.env['QUERYDOCK_E2E_ORIGIN'])
 export default defineConfig({
   testDir: './e2e',
   testMatch: '*.spec.ts',
+  testIgnore: process.env['QUERYDOCK_WORKER_PREVIEW']
+    ? []
+    : ['**/worker-csp.spec.ts'],
   workers: 1,
   projects: [{ name: 'chromium' }],
   fullyParallel: false,

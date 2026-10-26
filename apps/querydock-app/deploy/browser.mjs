@@ -1,5 +1,6 @@
 /** Owner: QueryDock deploy Playwright runner; dispose tears down workerd/listener. */
 import { spawn } from 'node:child_process';
+import { resolve } from 'node:path';
 import { localWorker } from './local.mjs';
 const worker = localWorker('dist/apps/querydock-deploy');
 let child;
@@ -25,13 +26,20 @@ try {
       '-c',
       'apps/querydock-app/playwright.config.ts',
       '--grep',
-      'real bindings|DuckDB CDN',
+      'real bindings|DuckDB CDN|engine loading|publishing:|Worker CSP|Worker PostgreSQL empty setup',
       ...process.argv.slice(2),
       '--workers=1',
     ],
     {
       stdio: 'inherit',
-      env: { ...process.env, QUERYDOCK_E2E_ORIGIN: origin },
+      env: {
+        ...process.env,
+        QUERYDOCK_E2E_ORIGIN: origin,
+        QUERYDOCK_WORKER_PREVIEW: '1',
+        QUERYDOCK_E2E_ARTIFACTS:
+          process.env['QUERYDOCK_E2E_ARTIFACTS'] ??
+          resolve('coverage/apps/querydock-app-deploy-e2e/results'),
+      },
     },
   );
   process.exitCode = await new Promise((done, reject) => {

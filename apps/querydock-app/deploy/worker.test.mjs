@@ -11,8 +11,15 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
       assert.equal(response.status, 200);
       assert.match(
         response.headers.get('content-security-policy'),
-        /connect-src 'self'; worker-src 'self'/,
+        /connect-src 'self' https:\/\/identitytoolkit.googleapis.com https:\/\/securetoken.googleapis.com; worker-src 'self'/,
       );
+      const policy = response.headers.get('content-security-policy');
+      assert.match(
+        policy,
+        /script-src 'self' 'wasm-unsafe-eval' https:\/\/apis.google.com/,
+      );
+      assert.match(policy, /frame-src 'self' https:\/\/auth.sneat.co/);
+      assert.doesNotMatch(policy, /\*|['"]unsafe-eval['"]/);
       assert.match(await response.text(), /<html/);
     }
     const asset =
@@ -22,6 +29,10 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
     assert.match(
       workerAsset.headers.get('content-security-policy'),
       /https:\/\/cdn.jsdelivr.net/,
+    );
+    assert.equal(
+      workerAsset.headers.get('content-security-policy'),
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'none'",
     );
     const head = await fetch(origin + asset, { method: 'HEAD' });
     assert.equal(head.status, 200);
@@ -39,4 +50,36 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
   } finally {
     await worker.dispose();
   }
+});
+
+test('document authentication additions preserve existing intersecting and report-only policies', async () => {
+  const { createHandler } = await import('./serve.mjs');
+  const before = "script-src 'self'; object-src 'none', frame-ancestors 'none'";
+  const handler = createHandler(['sha256-' + 'a'.repeat(43) + '=']);
+  const response = await handler.fetch(
+    new Request('https://querydock.run/sql/'),
+    {
+      ASSETS: {
+        fetch: async () =>
+          new Response('app', {
+            headers: {
+              'Content-Security-Policy': before,
+              'Content-Security-Policy-Report-Only': "default-src 'none'",
+            },
+          }),
+      },
+    },
+  );
+  assert.ok(
+    response.headers.get('Content-Security-Policy').startsWith(before + ', '),
+  );
+  assert.ok(
+    response.headers
+      .get('Content-Security-Policy')
+      .includes("'sha256-" + 'a'.repeat(43) + "='"),
+  );
+  assert.equal(
+    response.headers.get('Content-Security-Policy-Report-Only'),
+    "default-src 'none'",
+  );
 });

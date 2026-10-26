@@ -80,10 +80,13 @@ The deployment CSP separates document and dedicated-worker policies. Workers
 allow only first-party scripts and first-party/the pinned CDN origin for trusted
 bootstrap fetches, and prohibit nested workers; the runtime still pins the full
 URL and seals network after initialization. Document scripts use exact generated
-inline-script hashes. The document policy does not yet admit Firebase. Verifying and adding its exact
-auth script/frame/connect origins before enabling Save/login remains a join
-gate; the engine-worker policy must stay narrow. No authenticated browser
-acceptance is claimed here.
+inline-script hashes. Only the document admits the Firebase bootstrap origins:
+`apis.google.com` for scripts, `auth.sneat.co` for frames, and
+`identitytoolkit.googleapis.com` / `securetoken.googleapis.com` for connections.
+A local production-Worker browser check loads the actual GAPI and auth helper,
+stops handler navigation before account exchange, and checks CSP and private
+editor canaries. The engine-worker policy retains only self and the pinned CDN
+origin. No authenticated or hosted browser acceptance is claimed here.
 
 ## Authenticated publishing preparation
 
@@ -139,8 +142,17 @@ is auth.sneat.co. The owning DataTug auth-domain documentation records cross-sit
 storage/popup problems in some browsers. Adding querydock.run to authorized
 domains alone does not prove provider login. Task 6 must verify actual provider
 popups and the final same-origin API, live private rules and edge CSP. This batch
-adds no auth bridge, provider configuration or COOP header. Combined auth CSP/bootstrap verification and the PostgreSQL empty-seed browser
-regression remain join checks; the empty-setup adapter fix is included here.
+adds no auth bridge, provider configuration or COOP header. Local joined-Worker
+checks cover real Firebase bootstrap and PostgreSQL empty-schema/empty-seed
+SELECT plus nonempty-schema/empty-seed execution; blank queries still fail.
+These checks do not establish live provider/account, API or rules acceptance.
+
+Firebase popup navigation includes the current full URL. Sign-in therefore pauses
+before its lazy import when the URL has a query or fragment, and rechecks before
+a fresh provider selection. The original link (including a pending `#s` handoff)
+is retained, with explicit original-link and local-JSON recovery guidance. Do not
+remove a handoff before successful restoration and local persistence. This guard
+does not control browser URL changes after an SDK popup request has begun.
 
 ## Actual engine-loading feedback
 

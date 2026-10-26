@@ -1,3 +1,4 @@
+import { assertSafeAuthLocation } from './auth-location';
 /** This entire module is loaded only after an explicit online mutation intent. */
 import type { EnvironmentInjector } from '@angular/core';
 import { ModalController } from '@ionic/angular';
@@ -7,6 +8,7 @@ export async function openQueryDockLogin(
   injector: EnvironmentInjector,
   language: string,
 ): Promise<PublicationSession | null> {
+  assertSafeAuthLocation(language);
   const modals = injector.get(ModalController);
   const modal = await modals.create({
     component: QueryDockLoginComponent,

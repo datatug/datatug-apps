@@ -1,3 +1,4 @@
+import { assertSafeAuthLocation } from './publishing/auth-location';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -79,6 +80,7 @@ export const QUERYDOCK_LOGIN = new InjectionToken<
   factory: () => {
     const injector = inject(EnvironmentInjector);
     return async (language: string) => {
+      assertSafeAuthLocation(language);
       const { openQueryDockLogin } = await import('./publishing/login-modal');
       return openQueryDockLogin(injector, language);
     };

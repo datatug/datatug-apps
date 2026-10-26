@@ -1,3 +1,4 @@
+import { assertSafeAuthLocation } from './auth-location';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -148,6 +149,7 @@ export class QueryDockLoginComponent {
   }
   select(provider: OAuthProviderId): void {
     if (this.#closed || !this.ready() || this.busy()) return;
+    if (!this.safeLocation()) return;
     this.busy.set(provider);
     this.error.set('');
     // SDK and provider definitions are already loaded: call Firebase directly on the fresh click.
@@ -172,9 +174,19 @@ export class QueryDockLoginComponent {
       });
   }
   async useCurrent(): Promise<void> {
+    if (!this.safeLocation()) return;
     const user = queryDockAuth.currentUser;
     if (user && !user.isAnonymous && !this.#closed)
       await this.#modal.dismiss(publicationSession(user), 'signed-in');
+  }
+  private safeLocation(): boolean {
+    try {
+      assertSafeAuthLocation(this.ru() ? 'ru' : 'en');
+      return true;
+    } catch (error) {
+      this.error.set((error as Error).message);
+      return false;
+    }
   }
   async cancel(): Promise<void> {
     this.#closed = true;

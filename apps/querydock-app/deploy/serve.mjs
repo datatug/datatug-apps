@@ -13,7 +13,7 @@ export function createHandler(scriptHashes = []) {
     headers.append(
       'Content-Security-Policy',
       document
-        ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'`
+        ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' https://auth.sneat.co; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; worker-src 'self'; object-src 'none'; base-uri 'self'`
         : "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'none'",
     );
     headers.set('Referrer-Policy', 'no-referrer');

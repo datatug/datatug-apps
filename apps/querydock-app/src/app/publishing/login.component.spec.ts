@@ -41,6 +41,7 @@ async function mounted() {
   return { fixture, component: fixture.componentInstance, dismiss };
 }
 beforeEach(() => {
+  history.replaceState({}, '', '/');
   sdk.auth.currentUser = null;
   sdk.popup.mockReset();
   sdk.token.mockClear();
@@ -65,6 +66,17 @@ describe('lazy Firebase-only login presentation', () => {
     expect(component.busy()).toBe('google.com');
     component.select('github.com');
     expect(sdk.popup).toHaveBeenCalledOnce();
+  });
+  it('rechecks a changed URL on the fresh provider click and current-account action', async () => {
+    const { component, dismiss } = await mounted();
+    history.replaceState({}, '', '/?private=query#s=pending');
+    component.select('google.com');
+    sdk.auth.currentUser = { uid: 'owner', isAnonymous: false };
+    await component.useCurrent();
+    expect(sdk.popup).not.toHaveBeenCalled();
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(component.error()).toContain('Sign-in paused');
+    expect(location.search + location.hash).toBe('?private=query#s=pending');
   });
   it('popup cancellation produces feedback and no token/dismissal', async () => {
     sdk.popup.mockRejectedValue({ code: 'auth/popup-closed-by-user' });
