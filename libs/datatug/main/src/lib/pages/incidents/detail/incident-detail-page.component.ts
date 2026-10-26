@@ -5,6 +5,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -47,6 +48,8 @@ import { agentBaseUrl } from '../../../services/repo/agent-url';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { ProductActivityService } from '../../../services/product-activity.service';
 import { activityProjectFromRef } from '../../../services/product-activity-projection';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { resolveIncidentRouteScope } from '../../../incidents/incident-route-context';
 
 /**
  * The incident detail page. Its route (`incidents/:storeId/:incidentId`)
@@ -88,7 +91,20 @@ export class IncidentDetailPageComponent {
   private readonly incidentClient = inject(IncidentClientService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly productActivity = inject(ProductActivityService);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  /**
+   * A publication-only fence, not an auth owner: a same-UID credential
+   * replacement invalidates work started before it.
+   */
+  private readonly credentialGeneration = signal(0);
+  /** The exact read source + URL project whose result is the data now shown. */
+  private admittedReadKey: string | undefined;
+  /** The credential generation current when the shown read started. */
+  private readCredentialGeneration: number | undefined;
   private lastPublishedVisitKey: string | undefined;
+  private readonly publicationVisit = signal(0);
+  private readonly publicationVisible = signal(true);
+  private enteredOnce = false;
   protected readonly contextMutationError = signal<string | undefined>(
     undefined,
   );
@@ -101,6 +117,9 @@ export class IncidentDetailPageComponent {
   >();
   private readonly page = useIncidentPageReads({
     onTargetChange: () => {
+      this.admittedReadKey = undefined;
+      this.lastPublishedVisitKey = undefined;
+      this.readCredentialGeneration = this.credentialGeneration();
       this.contextMutationInFlight.set(undefined);
       this.contextMutationError.set(undefined);
       this.pendingContextMutations.clear();
@@ -122,34 +141,76 @@ export class IncidentDetailPageComponent {
   protected readonly projects = this.page.projects;
 
   constructor() {
+    if (this.auth)
+      this.auth.authState
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe(() => {
+          // A same-UID token replacement must also invalidate pending work.
+          this.credentialGeneration.update((n) => n + 1);
+        });
     // A real, currently displayed detail read is the visit; a timeline
     // refresh, an error, a history (`at`) repaint or a stale response is not.
     effect(() => {
       const context = this.requestContext();
       const incident = this.incident();
       const incidentId = this.incidentId();
-      if (!context || !incident || !incidentId) return;
-      if (this.page.queryParams().get('at')) return;
+      const visible = this.publicationVisible();
+      const visit = this.publicationVisit();
+      const query = this.page.queryParams();
+      if (!incident || !context || !incidentId || query.get('at')) {
+        // The read was reset (new target, error or history): nothing shown is
+        // admitted for the URL that is current now.
+        this.admittedReadKey = undefined;
+        return;
+      }
+      // The URL project address must still name the exact incident read source:
+      // compare the complete incident scope, not only the project id, so a
+      // changed store/Space/branch/projectApi cannot relabel an old read.
       const projectRef = incidentProjectRefFromUrl(this.router.url);
+      const urlScope = resolveIncidentRouteScope(
+        query,
+        {},
+        this.routeParams().get(routingParamStoreId) || undefined,
+      );
       if (
         !projectRef ||
         projectRef.projectId !== context.scope.project ||
+        !urlScope ||
+        urlScope.agentStoreId !== context.agentStoreId ||
+        urlScope.storeId !== context.scope.storeId ||
+        urlScope.project !== context.scope.project ||
+        urlScope.environment !== context.scope.environment ||
         incident.ref.storeId !== context.scope.storeId ||
         incident.ref.incidentId !== incidentId
-      )
+      ) {
+        this.admittedReadKey = undefined;
         return;
+      }
       const project = activityProjectFromRef(projectRef);
-      if (!project) return;
-      const visitKey = JSON.stringify([
-        project.storeId,
-        project.projectId,
-        project.spaceID,
-        project.projectApi,
-        project.branch,
+      if (!project) {
+        this.admittedReadKey = undefined;
+        return;
+      }
+      const readKey = JSON.stringify([
         context.agentStoreId,
         context.scope.storeId,
+        context.scope.project,
+        context.scope.environment,
+        context.scope.securityContextId,
         incidentId,
+        project,
+        untracked(() => this.credentialGeneration()),
       ]);
+      // The first observation after a read reset is this read's admission. A
+      // later projection/timeline repaint keeps the existing admission.
+      if (this.admittedReadKey === undefined) {
+        // A result whose read started under an older credential is never
+        // admitted, even though it arrives while the page is visible.
+        if (this.readCredentialGeneration !== this.credentialGeneration()) return;
+        this.admittedReadKey = readKey;
+      }
+      if (!visible || this.admittedReadKey !== readKey) return;
+      const visitKey = JSON.stringify([readKey, visit]);
       if (this.lastPublishedVisitKey === visitKey) return;
       this.lastPublishedVisitKey = visitKey;
       // Build both payloads before either publication: a reentrant listener
@@ -168,6 +229,19 @@ export class IncidentDetailPageComponent {
       this.productActivity.publish(opened);
       this.productActivity.publish(loaded);
     });
+  }
+
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
+    this.enteredOnce = true;
+    this.publicationVisible.set(true);
+  }
+
+  ionViewWillLeave(): void {
+    // A cached page can be hidden without being destroyed: no pending read may
+    // publish into that hidden visit.
+    this.publicationVisible.set(false);
+    this.publicationVisit.update((n) => n + 1);
   }
 
   protected readonly incidentListUrl = computed(() => {

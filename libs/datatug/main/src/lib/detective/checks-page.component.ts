@@ -29,6 +29,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -111,6 +112,7 @@ import { shieldCheckmarkOutline } from 'ionicons/icons';
 import { summarizeCheck } from './check-summary';
 import { ProductActivityService } from '../services/product-activity.service';
 import { activityProjectFromRef } from '../services/product-activity-projection';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
 
@@ -196,6 +198,17 @@ export class ChecksPageComponent {
   protected readonly scope = useDetectivePageContext();
   private readonly destroyRef = inject(DestroyRef);
   private readonly productActivity = inject(ProductActivityService);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  /**
+   * A publication-only fence, not an auth owner: a same-UID credential
+   * replacement invalidates work started before it.
+   */
+  private readonly credentialGeneration = signal(0);
+  /** The exact pageIdentity whose load settled the data now shown. */
+  private readonly admittedStateIdentity = signal<string | undefined>(undefined);
+  private readonly publicationVisit = signal(0);
+  private readonly publicationVisible = signal(true);
+  private enteredOnce = false;
   private runLifetime = new AbortController();
   private readonly nativeRunLifetime = useNativeRunLifetime();
   private readonly evidenceInjector = inject(Injector);
@@ -206,6 +219,11 @@ export class ChecksPageComponent {
   protected readonly retainedPending = signal(false);
   protected readonly retainedReviewed = signal(false);
   constructor() {
+    if (this.auth)
+      this.auth.authState.pipe(takeUntilDestroyed()).subscribe(() => {
+        // A same-UID token replacement must also invalidate pending work.
+        this.credentialGeneration.update((n) => n + 1);
+      });
     this.nativeRunLifetime.changes$
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.invalidateHeldRun());
@@ -339,6 +357,15 @@ export class ChecksPageComponent {
       ? JSON.stringify([scope, this.checkId(), this.queryId(), this.caseId()])
       : undefined;
   });
+  /** The exact page identity plus the credential generation that admitted it. */
+  private admittedPageKey(identity: string | undefined): string | undefined {
+    return identity === undefined
+      ? undefined
+      : JSON.stringify([
+          identity,
+          untracked(() => this.credentialGeneration()),
+        ]);
+  }
   private activeScopeIdentity = '';
   private draftScopeIdentity = '';
   private validatorDraftScopeIdentity = '';
@@ -348,6 +375,7 @@ export class ChecksPageComponent {
     const identity = this.pageIdentity() || '';
     if (identity === this.activeScopeIdentity) return;
     this.activeScopeIdentity = identity;
+    this.admittedStateIdentity.set(undefined);
     this.draftScopeIdentity = '';
     this.validatorDraftScopeIdentity = '';
     this.queryValidatorDraftScopeIdentity = '';
@@ -373,20 +401,18 @@ export class ChecksPageComponent {
     this.message.set('');
   });
   private lastRouteLoadedKey: string | undefined;
-  /** A matching Check route has settled for the current project scope. */
+  /** A matching Check route has settled for the current project scope and visible visit. */
   private readonly publishRouteLoaded = effect(() => {
     const check = this.current();
-    if (!check) return;
+    const identity = this.pageIdentity();
+    const visible = this.publicationVisible();
+    const visit = this.publicationVisit();
+    if (!check || !identity || !visible) return;
+    // The data shown must be the data this exact identity and credential admitted.
+    if (this.admittedPageKey(identity) !== this.admittedStateIdentity()) return;
     const project = activityProjectFromRef(this.scope.ref());
     if (!project) return;
-    const key = JSON.stringify([
-      project.storeId,
-      project.projectId,
-      project.spaceID,
-      project.projectApi,
-      project.branch,
-      check.id,
-    ]);
+    const key = JSON.stringify([identity, check.id, visit]);
     if (this.lastRouteLoadedKey === key) return;
     this.lastRouteLoadedKey = key;
     this.productActivity.publish({
@@ -396,6 +422,19 @@ export class ChecksPageComponent {
       assetIds: [check.id],
     });
   });
+
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
+    this.enteredOnce = true;
+    this.publicationVisible.set(true);
+  }
+
+  ionViewWillLeave(): void {
+    // A cached page can be hidden without being destroyed: no pending read or
+    // run may publish into that hidden visit.
+    this.publicationVisible.set(false);
+    this.publicationVisit.update((n) => n + 1);
+  }
   private isCurrentScope(identity: string | undefined): boolean {
     return !!identity && identity === this.pageIdentity();
   }
@@ -557,6 +596,7 @@ export class ChecksPageComponent {
       next: (state) => {
         if (!this.isCurrentScope(identity)) return;
         this.state.set(state);
+        this.admittedStateIdentity.set(this.admittedPageKey(identity));
         if (context.kind === 'cloud') {
           this.availableEnvironments.set(
             (state.environments || []).map((id) => ({ id, title: id })),
@@ -1420,6 +1460,7 @@ export class ChecksPageComponent {
   protected async run(): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
+    const credentialGeneration = this.credentialGeneration();
     const check = this.current();
     if (this.nativeSessionId()) {
       this.error.set(
@@ -1526,6 +1567,7 @@ export class ChecksPageComponent {
           : undefined;
       if (
         signal.aborted ||
+        this.credentialGeneration() !== credentialGeneration ||
         !this.isCurrentScope(identity) ||
         environment !== this.environment()
       )
@@ -1539,6 +1581,7 @@ export class ChecksPageComponent {
       );
       if (
         signal.aborted ||
+        this.credentialGeneration() !== credentialGeneration ||
         !this.isCurrentScope(identity) ||
         environment !== this.environment()
       )
@@ -1604,6 +1647,7 @@ export class ChecksPageComponent {
           );
         if (
           signal.aborted ||
+          this.credentialGeneration() !== credentialGeneration ||
           !this.isCurrentScope(identity) ||
           environment !== this.environment()
         )
@@ -1617,7 +1661,13 @@ export class ChecksPageComponent {
         this.retainedReviewed.set(false);
       }
       await this.refresh();
-      if (!this.isCurrentScope(identity)) return;
+      if (
+        signal.aborted ||
+        this.destroyRef.destroyed ||
+        this.credentialGeneration() !== credentialGeneration ||
+        !this.isCurrentScope(identity)
+      )
+        return;
       this.selectedRun.set(admittedRun);
       this.publishCheckCompleted(admittedRun);
       this.retainedRunLink.set(
@@ -1663,6 +1713,7 @@ export class ChecksPageComponent {
    * result or a requested-but-not-admitted version is never a completion.
    */
   private publishCheckCompleted(run: CheckRun): void {
+    if (!this.publicationVisible() || this.destroyRef.destroyed) return;
     if (run.executionStatus !== 'completed') return;
     if (run.outcome !== 'pass' && run.outcome !== 'fail') return;
     const project = activityProjectFromRef(this.scope.ref());

@@ -853,8 +853,12 @@ function nativeParameterScalar(
     return typeof value.value === 'boolean'
       ? { kind: 'boolean', value: value.value }
       : undefined;
-  if (['integer', 'decimal', 'number', 'float', 'money'].includes(value.type))
-    return activityNumberScalar(raw);
+  if (value.type === 'integer' || value.type === 'decimal')
+    // Already a canonical native decimal string: keep it losslessly, however long.
+    return activityNumberScalar(value.value);
+  if (value.type === 'number')
+    // The native owner already validated a JS number; keep its shortest exact form.
+    return activityNumberScalar(raw) ?? activityScalarFromTypedValue(value.value);
   return activityScalarFromTypedValue(value.value);
 }
 
@@ -9190,7 +9194,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public onNativeParameterPicked(parameter: IParameterDef, pick: ParameterLookupPick): void {
-    this.setNativeParameterInput(parameter, String(pick.value));
+    // Ordinary pick application only. Publishing a lookup pick as activity is
+    // withheld to B2: the lookup child captures only its parameter, awaits the
+    // modal/API, and its host reuse key omits store/branch/Space/transport, so
+    // an old pick cannot be proven to belong to the current query/project/auth
+    // visit here. Manual native commits still publish (see setNativeParameterInput).
+    this.setNativeParameterInput(parameter, String(pick.value), false);
     if (!this.nativeParameterErrors().has(parameter.id) && this.nativeParameterValue(parameter.id) === String(pick.value))
       this.lookupPickedParameters.set(new Set(this.lookupPickedParameters()).add(parameter.id));
   }

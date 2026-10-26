@@ -10,6 +10,7 @@ import {
   AgentContextService,
   InvestigationContextService,
 } from '@sneat/datatug-semantic';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { IncidentDetailPageComponent } from './incident-detail-page.component';
@@ -35,17 +36,29 @@ const loadedIncident: IncidentDetail = {
 
 const projectUrl = '/store/local/project/billing/incidents/ops/INC-1';
 
-describe('IncidentDetailPage product activity publications', () => {
-  let fixture: ComponentFixture<IncidentDetailPageComponent>;
-  let seen: WalkthroughActivity[];
+interface IncidentHarness {
+  readonly fixture: ComponentFixture<IncidentDetailPageComponent>;
+  readonly page: IncidentDetailPageComponent;
+  readonly seen: WalkthroughActivity[];
+  readonly result: Subject<IncidentApiResult<IncidentDetail>>;
+  readonly authState: BehaviorSubject<TestAuthState>;
+  setUrl(url: string): void;
+}
 
+interface TestAuthState {
+  readonly status: string;
+  readonly user?: { readonly uid?: string };
+  readonly token?: string;
+}
+
+describe('IncidentDetailPage product activity publications', () => {
   async function mount(options: {
     readonly currentUrl?: string;
     readonly query?: Record<string, string>;
-    readonly getReturn?: Subject<IncidentApiResult<IncidentDetail>>;
-  } = {}): Promise<Subject<IncidentApiResult<IncidentDetail>>> {
-    const getReturn =
-      options.getReturn ?? new Subject<IncidentApiResult<IncidentDetail>>();
+    readonly authState?: BehaviorSubject<TestAuthState>;
+  } = {}): Promise<IncidentHarness> {
+    const getReturn = new Subject<IncidentApiResult<IncidentDetail>>();
+    let currentUrl = options.currentUrl ?? projectUrl;
     const paramMap$ = new BehaviorSubject(
       convertToParamMap({ storeId: 'ops', incidentId: 'INC-1' }),
     );
@@ -58,6 +71,12 @@ describe('IncidentDetailPage product activity publications', () => {
         },
       ),
     );
+    const authState =
+      options.authState ??
+      new BehaviorSubject<TestAuthState>({
+        status: 'authenticated',
+        user: { uid: 'sarah' },
+      });
     await TestBed.configureTestingModule({
       imports: [IncidentDetailPageComponent],
       providers: [
@@ -109,82 +128,94 @@ describe('IncidentDetailPage product activity publications', () => {
             ),
           },
         },
+        { provide: SneatAuthStateService, useValue: { authState } },
       ],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
     }).compileComponents();
-    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue(
-      options.currentUrl ?? projectUrl,
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockImplementation(
+      () => currentUrl,
     );
-    fixture = TestBed.createComponent(IncidentDetailPageComponent);
-    seen = [];
+    const fixture = TestBed.createComponent(IncidentDetailPageComponent);
+    const seen: WalkthroughActivity[] = [];
     TestBed.inject(ProductActivityService).subscribe((activity) =>
       seen.push(activity),
     );
     fixture.detectChanges();
-    return getReturn;
+    return {
+      fixture,
+      page: fixture.componentInstance,
+      seen,
+      result: getReturn,
+      authState,
+      setUrl(url: string) {
+        currentUrl = url;
+      },
+    };
   }
 
+  const expectedPair = [
+    {
+      signal: 'incident.opened',
+      project: { storeId: 'local', projectId: 'billing' },
+      incident: { storeId: 'ops', incidentId: 'INC-1' },
+    },
+    {
+      signal: 'route.loaded',
+      project: { storeId: 'local', projectId: 'billing' },
+      routeKind: 'incident',
+      assetIds: ['INC-1'],
+    },
+  ] as const;
+
   it('publishes incident.opened and route.loaded only after the current detail read succeeds', async () => {
-    const result = await mount();
-    await fixture.whenStable();
-    expect(seen).toEqual([]);
+    const harness = await mount();
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
 
-    result.next({ kind: 'ok', data: loadedIncident });
-    await fixture.whenStable();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
 
-    expect(seen).toEqual([
-      {
-        signal: 'incident.opened',
-        project: { storeId: 'local', projectId: 'billing' },
-        incident: { storeId: 'ops', incidentId: 'INC-1' },
-      },
-      {
-        signal: 'route.loaded',
-        project: { storeId: 'local', projectId: 'billing' },
-        routeKind: 'incident',
-        assetIds: ['INC-1'],
-      },
-    ]);
+    expect(harness.seen).toEqual(expectedPair);
   });
 
   it('does not repeat the same visit for a timeline or projection refresh', async () => {
-    const result = await mount();
-    result.next({ kind: 'ok', data: loadedIncident });
-    await fixture.whenStable();
-    expect(seen).toHaveLength(2);
+    const harness = await mount();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toHaveLength(2);
 
     // A context mutation can republish the projection; a timeline refresh is
     // separate. Neither is a new visit.
-    const component = fixture.componentInstance as unknown as {
+    const component = harness.page as unknown as {
       incident: { set(value: IncidentDetail): void };
       events: { set(value: IncidentStreamItem[]): void };
     };
     component.incident.set({ ...loadedIncident, title: 'Updated title' });
     component.events.set([]);
-    await fixture.whenStable();
+    await harness.fixture.whenStable();
 
-    expect(seen).toHaveLength(2);
+    expect(harness.seen).toHaveLength(2);
   });
 
   it('publishes nothing for an unavailable response', async () => {
-    const result = await mount();
-    result.next({
+    const harness = await mount();
+    harness.result.next({
       kind: 'unavailable',
       message: 'The incident store is unavailable.',
     });
-    await fixture.whenStable();
-    expect(seen).toEqual([]);
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
   });
 
   it('publishes nothing for a global incident URL without a project address', async () => {
-    const result = await mount({ currentUrl: '/incidents/ops/INC-1' });
-    result.next({ kind: 'ok', data: loadedIncident });
-    await fixture.whenStable();
-    expect(seen).toEqual([]);
+    const harness = await mount({ currentUrl: '/incidents/ops/INC-1' });
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
   });
 
   it('publishes nothing for a history (at) read', async () => {
-    const history = await mount({
+    const harness = await mount({
       currentUrl: `${projectUrl}?at=2026-10-01T00:00:00Z`,
       query: {
         agent: 'url-agent:8989',
@@ -193,17 +224,83 @@ describe('IncidentDetailPage product activity publications', () => {
         at: '2026-10-01T00:00:00Z',
       },
     });
-    history.next({ kind: 'ok', data: loadedIncident });
-    await fixture.whenStable();
-    expect(seen).toEqual([]);
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
   });
 
   it('publishes nothing when the address names another project', async () => {
-    const mismatch = await mount({
+    const harness = await mount({
       currentUrl: '/store/local/project/other/incidents/ops/INC-1',
     });
-    mismatch.next({ kind: 'ok', data: loadedIncident });
-    await fixture.whenStable();
-    expect(seen).toEqual([]);
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
+  });
+
+  it('never publishes a pending read after the principal or credential changes', async () => {
+    const harness = await mount();
+    harness.authState.next({
+      status: 'authenticated',
+      user: { uid: 'someone-else' },
+    });
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
+  });
+
+  it('never publishes a pending read after a same-UID credential replacement', async () => {
+    const harness = await mount();
+    harness.authState.next({
+      status: 'authenticated',
+      user: { uid: 'sarah' },
+      token: 'replaced',
+    });
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
+  });
+
+  it('stays silent while hidden and publishes once after a genuine re-entry', async () => {
+    const harness = await mount();
+    harness.page.ionViewWillEnter();
+    harness.page.ionViewWillLeave();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual([]);
+
+    harness.page.ionViewWillEnter();
+    await harness.fixture.whenStable();
+    expect(harness.seen).toEqual(expectedPair);
+  });
+
+  it('publishes the pair again for a genuine cached revisit of the same asset', async () => {
+    const harness = await mount();
+    harness.page.ionViewWillEnter();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toHaveLength(2);
+
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toHaveLength(4);
+    expect(harness.seen.slice(2)).toEqual(expectedPair);
+  });
+
+  it('never relabels an admitted read under a silently changed URL qualifier', async () => {
+    const harness = await mount();
+    harness.result.next({ kind: 'ok', data: loadedIncident });
+    await harness.fixture.whenStable();
+    expect(harness.seen).toHaveLength(2);
+
+    harness.setUrl(`${projectUrl}?projectApi=local&branch=other-branch`);
+    (harness.page as unknown as {
+      incident: { set(value: IncidentDetail): void };
+    }).incident.set({ ...loadedIncident, title: 'Projected again' });
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toHaveLength(2);
   });
 });

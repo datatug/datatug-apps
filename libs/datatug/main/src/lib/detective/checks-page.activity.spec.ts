@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import type { ComponentFixture } from '@angular/core/testing';
 import {
   ActivatedRoute,
   convertToParamMap,
@@ -7,7 +8,7 @@ import {
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ChecksPageComponent } from './checks-page.component';
 import { DetectiveClientService } from './detective-client.service';
@@ -81,13 +82,41 @@ const state: DetectiveState = {
   },
 };
 
+interface CheckHarness {
+  readonly fixture: ComponentFixture<ChecksPageComponent>;
+  readonly page: ChecksPageComponent;
+  readonly seen: WalkthroughActivity[];
+  readonly authState: BehaviorSubject<TestAuthState>;
+  readonly client: {
+    state: ReturnType<typeof vi.fn>;
+    action: ReturnType<typeof vi.fn>;
+  };
+  clickRun(): Promise<void>;
+}
+
+interface TestAuthState {
+  readonly status: string;
+  readonly user?: { readonly uid?: string };
+  readonly token?: string;
+}
+
 describe('ChecksPage product activity publications', () => {
-  async function runCheck(
-    runOverride: Partial<CheckRun>,
-  ): Promise<WalkthroughActivity[]> {
+  async function mount(options: {
+    readonly state?: () => unknown;
+    readonly action?: () => unknown;
+    readonly authState?: BehaviorSubject<TestAuthState>;
+  } = {}): Promise<CheckHarness> {
+    const authState =
+      options.authState ??
+      new BehaviorSubject<TestAuthState>({
+        status: 'authenticated',
+        user: { uid: 'sarah' },
+      });
     const client = {
-      state: vi.fn(() => of(state)),
-      action: vi.fn(() => of({ receipt: 'op-1', run: run(runOverride) })),
+      state: vi.fn(options.state ?? (() => of(state))),
+      action: vi.fn(
+        options.action ?? (() => of({ receipt: 'op-1', run: run() })),
+      ),
       projectIncidents: vi.fn(() => of({ incidents: [] })),
     };
     await TestBed.configureTestingModule({
@@ -122,15 +151,7 @@ describe('ChecksPage product activity publications', () => {
             currentEnv: of({ id: 'demo' }),
           },
         },
-        {
-          provide: SneatAuthStateService,
-          useValue: {
-            authState: new BehaviorSubject({
-              status: 'authenticated' as const,
-              user: { uid: 'sarah' },
-            }),
-          },
-        },
+        { provide: SneatAuthStateService, useValue: { authState } },
         { provide: AgentContextService, useValue: {} },
       ],
     }).compileComponents();
@@ -141,27 +162,39 @@ describe('ChecksPage product activity publications', () => {
     );
     fixture.detectChanges();
     await fixture.whenStable();
-    const input = fixture.nativeElement.querySelector(
-      'ion-textarea[aria-label="Order ID"]',
-    );
-    input.dispatchEvent(
-      new CustomEvent('ionInput', { detail: { value: '11045' } }),
-    );
-    const action = Array.from(
-      fixture.nativeElement.querySelectorAll(
-        'ion-button',
-      ) as NodeListOf<HTMLElement>,
-    ).find((button) => button.textContent?.trim() === 'Run Check');
-    action?.click();
-    await vi.waitFor(() => expect(client.action).toHaveBeenCalledOnce());
-    await fixture.whenStable();
-    fixture.destroy();
-    return seen;
+    return {
+      fixture,
+      page: fixture.componentInstance,
+      seen,
+      authState,
+      client,
+      async clickRun() {
+        const input = fixture.nativeElement.querySelector(
+          'ion-textarea[aria-label="Order ID"]',
+        );
+        input.dispatchEvent(
+          new CustomEvent('ionInput', { detail: { value: '11045' } }),
+        );
+        const action = Array.from(
+          fixture.nativeElement.querySelectorAll(
+            'ion-button',
+          ) as NodeListOf<HTMLElement>,
+        ).find((button) => button.textContent?.trim() === 'Run Check');
+        action?.click();
+        await vi.waitFor(() => expect(client.action).toHaveBeenCalledOnce());
+        await fixture.whenStable();
+      },
+    };
   }
 
   it('publishes the admitted Check ID and outcome after a completed run', async () => {
-    const seen = await runCheck({ checkId: 'actual-admitted-check', outcome: 'pass' });
-    expect(seen).toEqual([
+    const harness = await mount({
+      action: () =>
+        of({ receipt: 'op-1', run: run({ checkId: 'actual-admitted-check' }) }),
+    });
+    await harness.clickRun();
+    harness.fixture.destroy();
+    expect(harness.seen).toEqual([
       {
         signal: 'route.loaded',
         project: ref,
@@ -178,22 +211,104 @@ describe('ChecksPage product activity publications', () => {
   });
 
   it('publishes a fail outcome too', async () => {
-    const seen = await runCheck({ checkId: 'actual-admitted-check', outcome: 'fail' });
-    expect(seen[seen.length - 1]).toEqual({
+    const harness = await mount({
+      action: () =>
+        of({
+          receipt: 'op-1',
+          run: run({ checkId: 'actual-admitted-check', outcome: 'fail' }),
+        }),
+    });
+    await harness.clickRun();
+    expect(harness.seen[harness.seen.length - 1]).toEqual({
       signal: 'check.completed',
       project: ref,
       checkId: 'actual-admitted-check',
       outcome: 'fail',
     });
+    harness.fixture.destroy();
   });
 
   it('never turns an unknown outcome or a non-completed run into pass/fail', async () => {
-    const unknown = await runCheck({ outcome: 'unknown' });
-    expect(unknown.filter((activity) => activity.signal === 'check.completed'))
-      .toEqual([]);
+    const unknown = await mount({
+      action: () => of({ receipt: 'op-1', run: run({ outcome: 'unknown' }) }),
+    });
+    await unknown.clickRun();
+    expect(
+      unknown.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    unknown.fixture.destroy();
     TestBed.resetTestingModule();
-    const failed = await runCheck({ executionStatus: 'error', outcome: 'fail' });
-    expect(failed.filter((activity) => activity.signal === 'check.completed'))
-      .toEqual([]);
+    const failed = await mount({
+      action: () =>
+        of({ receipt: 'op-1', run: run({ executionStatus: 'error', outcome: 'fail' }) }),
+    });
+    await failed.clickRun();
+    expect(
+      failed.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    failed.fixture.destroy();
+  });
+
+  it('emits one new route visit after a cached leave and re-enter', async () => {
+    const harness = await mount();
+    expect(harness.seen).toHaveLength(1);
+    harness.page.ionViewWillEnter();
+    expect(harness.seen).toHaveLength(1);
+
+    harness.page.ionViewWillLeave();
+    harness.page.ionViewWillEnter();
+    await harness.fixture.whenStable();
+
+    expect(harness.seen).toHaveLength(2);
+    expect(harness.seen[1]).toEqual(harness.seen[0]);
+    harness.fixture.destroy();
+  });
+
+  it('never publishes a pending run after the principal or credential changes', async () => {
+    const pendingAction = new Subject<{
+      receipt: string;
+      run: CheckRun;
+    }>();
+    const harness = await mount({ action: () => pendingAction.asObservable() });
+    await harness.clickRun();
+    harness.authState.next({
+      status: 'authenticated',
+      user: { uid: 'someone-else' },
+    });
+    harness.authState.next({
+      status: 'authenticated',
+      user: { uid: 'someone-else' },
+      token: 'replaced',
+    });
+    pendingAction.next({
+      receipt: 'op-1',
+      run: run({ checkId: 'actual-admitted-check' }),
+    });
+    await Promise.resolve();
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
+    harness.fixture.destroy();
+  });
+
+  it('never publishes a completed run after the page is destroyed while its refresh is pending', async () => {
+    const refresh = new Subject<DetectiveState>();
+    let stateCalls = 0;
+    const harness = await mount({
+      state: () => {
+        stateCalls += 1;
+        return stateCalls === 1 ? of(state) : refresh.asObservable();
+      },
+      action: () =>
+        of({ receipt: 'op-1', run: run({ checkId: 'actual-admitted-check' }) }),
+    });
+    await harness.clickRun();
+    expect(stateCalls).toBeGreaterThan(1);
+    harness.fixture.destroy();
+    refresh.next(state);
+    await Promise.resolve();
+    expect(
+      harness.seen.filter((activity) => activity.signal === 'check.completed'),
+    ).toEqual([]);
   });
 });

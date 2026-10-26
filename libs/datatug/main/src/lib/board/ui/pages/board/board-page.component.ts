@@ -102,7 +102,11 @@ import {
   activityProjectFromRef,
   activityScalarFromTypedValue,
 } from '../../../../services/product-activity-projection';
-import type { WalkthroughActivityScalar } from '@datatug/product-profiles/tab-runtime';
+import type {
+  WalkthroughActivityProject,
+  WalkthroughActivityScalar,
+} from '@datatug/product-profiles/tab-runtime';
+import { SneatAuthStateService } from '@sneat/auth-core';
 
 interface TutorialEditor {
   readonly key: string;
@@ -135,8 +139,9 @@ function boardParameterScalar(
       ? { kind: 'boolean', value: value.value }
       : undefined;
   if (['integer', 'number', 'float', 'money'].includes(value.type))
-    return activityNumberScalar(
-      typeof raw === 'string' ? raw : String(value.value),
+    return (
+      activityNumberScalar(typeof raw === 'string' ? raw : String(value.value)) ??
+      activityScalarFromTypedValue(value.value)
     );
   return activityScalarFromTypedValue(value.value);
 }
@@ -202,6 +207,25 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private readonly queryParamsService = inject(QueryParamsService);
   private readonly agentContext = inject(AgentContextService);
   private readonly productActivity = inject(ProductActivityService);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  /**
+   * A publication-only fence, not an auth owner: it observes the one accepted
+   * auth stream so a same-UID credential replacement invalidates work started
+   * before it. The value is never shown.
+   */
+  private readonly credentialGeneration = signal(0);
+  private readonly publicationVisit = signal(0);
+  private readonly publicationVisible = signal(true);
+  private enteredOnce = false;
+  private lastRouteLoadedKey: string | undefined;
+  private boardAdmission = signal<
+    | {
+        readonly identity: string;
+        readonly project: WalkthroughActivityProject;
+        readonly boardId: string;
+      }
+    | undefined
+  >(undefined);
 
   // Signals, not plain fields: this app is zoneless
   // (provideZonelessChangeDetection(), main.ts) — every one of these is
@@ -341,6 +365,55 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   retryLoad(): void {
     this.reloadBoard.next(this.reloadBoard.value + 1);
   }
+
+  /** A cached board page gets a fresh publication visit when it is shown again. */
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
+    this.enteredOnce = true;
+    this.publicationVisible.set(true);
+    this.publishRouteLoadedIfCurrent();
+  }
+
+  ionViewWillLeave(): void {
+    // Hidden without being destroyed: no pending load may publish into it.
+    this.publicationVisible.set(false);
+    this.publicationVisit.update((n) => n + 1);
+  }
+
+  /** The current full project plus the accepted owner credential identity. */
+  private publicationIdentity(): string | undefined {
+    const ref = this.projectRef();
+    const project = activityProjectFromRef(ref);
+    if (!ref || !project) return undefined;
+    const credential = isLocalProjectRef(ref)
+      ? this.agentContext.contextFor(agentBaseUrl(ref.storeId)).securityContextId() ?? ''
+      : '';
+    return JSON.stringify([project, credential, this.credentialGeneration()]);
+  }
+
+  /**
+   * One settled, visible route visit of this exact board, under the exact owner
+   * identity that admitted it. A same-visit reload/cache repaint is not a new
+   * visit; a genuine leave/re-enter is.
+   */
+  private publishRouteLoadedIfCurrent(): void {
+    const admission = this.boardAdmission();
+    if (!admission || !this.publicationVisible()) return;
+    if (this.publicationIdentity() !== admission.identity) return;
+    const key = JSON.stringify([
+      admission.identity,
+      admission.boardId,
+      this.publicationVisit(),
+    ]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project: admission.project,
+      routeKind: 'board',
+      assetIds: [admission.boardId],
+    });
+  }
   readonly readBoardForRun: BoardReadForRun = (ref, id) =>
     this.assets.board(ref, id);
 
@@ -420,6 +493,13 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private readonly destroyed$ = new Subject<void>();
 
   constructor() {
+    if (this.auth)
+      this.auth.authState
+        .pipe(takeUntil(this.destroyed$))
+        .subscribe(() => {
+          // A same-UID token replacement must also invalidate pending work.
+          this.credentialGeneration.update((n) => n + 1);
+        });
     effect(() => {
       const ref = this.projectRef();
       const local = isLocalProjectRef(ref);
@@ -521,7 +601,9 @@ export class BoardPageComponent implements OnInit, OnDestroy {
             this.loadError.set('Board ID is missing.');
             return EMPTY;
           }
+          const admissionIdentity = this.publicationIdentity();
           return this.assets.board(ref, id, undefined, { requireExisting: true }).pipe(
+            map((board) => ({ board, admissionIdentity })),
             catchError((err: unknown) => {
               if (isProjectItemNotFound(err)) {
                 this.notFound.set(true);
@@ -542,7 +624,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
         }),
         takeUntil(this.destroyed$),
       )
-      .subscribe((board) => {
+      .subscribe(({ board, admissionIdentity }) => {
         this.projBoard.set(board as IProjBoard);
         this.boardDef.set(board);
         this.parameters.set(this.resolveParameters());
@@ -556,13 +638,19 @@ export class BoardPageComponent implements OnInit, OnDestroy {
         }
         this.loading.set(false);
         const project = activityProjectFromRef(this.projectRef());
-        if (project && board?.id)
-          this.productActivity.publish({
-            signal: 'route.loaded',
+        if (
+          project &&
+          board?.id &&
+          admissionIdentity !== undefined &&
+          this.publicationIdentity() === admissionIdentity
+        ) {
+          this.boardAdmission.set({
+            identity: admissionIdentity,
             project,
-            routeKind: 'board',
-            assetIds: [board.id],
+            boardId: board.id,
           });
+          this.publishRouteLoadedIfCurrent();
+        }
         if (this.tutorialRequested()) void this.openTutorial();
       });
   }
@@ -694,7 +782,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
           : undefined,
       );
     const project = activityProjectFromRef(ref);
-    if (project)
+    if (project && this.publicationVisible())
       this.productActivity.publish({
         signal: 'board-tutorial.progress',
         project,
@@ -1082,7 +1170,10 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     this.usage.lookupUsed(this.projectRef());
     if (!this.parameterErrors()[parameter.def.id])
       this.lookupOrigins.update((origins) => ({ ...origins, [parameter.def.id]: true }));
-    this.publishParameterSet(parameter, pick.value);
+    // Publishing a board lookup pick is withheld to B2: the shared lookup child
+    // captures only its parameter, awaits the modal/API, and its host reuse key
+    // omits store/branch/Space/transport, so the pre-await origin cannot be
+    // proven here. The ordinary picked value still applies exactly as before.
   }
 
   /**
@@ -1094,6 +1185,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     parameter: IParamWithDefAndValue,
     raw: unknown,
   ): void {
+    if (!this.publicationVisible()) return;
     if (!this.parameters()?.some((current) => current.def === parameter.def))
       return;
     const project = activityProjectFromRef(this.projectRef());

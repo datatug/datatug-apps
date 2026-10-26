@@ -9,8 +9,10 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
 import {
   AlertController,
   IonBackButton,
@@ -93,9 +95,16 @@ import {
 } from './project-cards.service';
 import { ProductActivityService } from '../services/product-activity.service';
 import {
+  activityNumberScalar,
   activityProjectFromRef,
   activityScalarFromTypedValue,
 } from '../services/product-activity-projection';
+import { isLocalProjectRef } from '../core/project-context';
+import { agentBaseUrl } from '../services/repo/agent-url';
+import type {
+  WalkthroughActivityProject,
+  WalkthroughActivityScalar,
+} from '@datatug/product-profiles/tab-runtime';
 
 addIcons({
   addOutline,
@@ -172,6 +181,26 @@ export class CardPageComponent {
   private readonly alerts = inject(AlertController);
   private readonly destroyRef = inject(DestroyRef);
   private readonly productActivity = inject(ProductActivityService);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  private readonly agent = inject(AgentContextService, { optional: true });
+  /**
+   * A publication-only authority/visit fence. It is not an auth owner: it only
+   * observes the one accepted auth stream so a same-UID credential replacement
+   * invalidates work started before it. The value is never shown.
+   */
+  private readonly credentialGeneration = signal(0);
+  private readonly publicationVisit = signal(0);
+  private readonly publicationVisible = signal(true);
+  private enteredOnce = false;
+  private lastRouteLoadedKey: string | undefined;
+  private cardAdmission = signal<
+    | {
+        readonly identity: string;
+        readonly project: WalkthroughActivityProject;
+        readonly cardId: string;
+      }
+    | undefined
+  >(undefined);
   protected readonly ctx = injectCardsContext();
   protected readonly cache = inject(PROJECT_CARD_RESULTS);
   protected readonly kindLabels = WIDGET_KIND_LABELS;
@@ -293,6 +322,13 @@ export class CardPageComponent {
   protected readonly addable: EditableWidgetKind[] = ['text', 'fields', 'SQL'];
 
   constructor() {
+    if (this.auth)
+      this.auth.authState
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe(() => {
+          // A same-UID token replacement must also invalidate pending work.
+          this.credentialGeneration.update((n) => n + 1);
+        });
     // Load an existing card from the URL's id (cold deep links have no router state).
     effect((onCleanup) => {
       const ref = this.ctx.ref();
@@ -301,6 +337,7 @@ export class CardPageComponent {
       const id = this.cardId();
       this.reloads();
       if (this.isNew || !ref || blocked || !id) return;
+      const admissionIdentity = this.publicationIdentity();
       untracked(() => {
         this.loading.set(true);
         this.loadError.set(undefined);
@@ -311,13 +348,19 @@ export class CardPageComponent {
           this.adopt(card);
           this.loading.set(false);
           const project = activityProjectFromRef(this.ctx.ref());
-          if (project && card.id)
-            this.productActivity.publish({
-              signal: 'route.loaded',
+          if (
+            project &&
+            card.id &&
+            admissionIdentity !== undefined &&
+            this.publicationIdentity() === admissionIdentity
+          ) {
+            this.cardAdmission.set({
+              identity: admissionIdentity,
               project,
-              routeKind: 'card',
-              assetIds: [card.id],
+              cardId: card.id,
             });
+            this.publishRouteLoadedIfCurrent();
+          }
         },
         error: (error: unknown) => {
           this.loading.set(false);
@@ -400,11 +443,66 @@ export class CardPageComponent {
 
   /** Ionic keeps routed pages: coming back shows what is saved unless there are unsaved edits. */
   ionViewWillEnter(): void {
-    if (!this.isNew && !this.dirty() && this.ctx.ref()) {
+    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
+    this.enteredOnce = true;
+    this.publicationVisible.set(true);
+    const willReload = !this.isNew && !this.dirty() && !!this.ctx.ref();
+    // A reload is the fresh admission of this visit; without one the already
+    // admitted card is what the person sees again.
+    if (!willReload) this.publishRouteLoadedIfCurrent();
+    if (willReload) {
       const ref = this.ctx.ref();
       if (ref) this.cards.invalidate(ref);
       this.reloads.update((n) => n + 1);
     }
+  }
+
+  ionViewWillLeave(): void {
+    // A cached page can be hidden without being destroyed: no pending load may
+    // publish into that hidden visit.
+    this.publicationVisible.set(false);
+    this.publicationVisit.update((n) => n + 1);
+  }
+
+  /** The current full project plus the accepted owner credential identity. */
+  private publicationIdentity(): string | undefined {
+    const ref = this.ctx.ref();
+    const project = activityProjectFromRef(ref);
+    if (!ref || !project) return undefined;
+    const credential = isLocalProjectRef(ref)
+      ? (this.agent
+          ?.contextFor(agentBaseUrl(ref.storeId))
+          ?.securityContextId?.() ?? '')
+      : '';
+    return JSON.stringify([
+      project,
+      credential,
+      untracked(() => this.credentialGeneration()),
+    ]);
+  }
+
+  /**
+   * One settled, visible route visit of this exact card, under the exact owner
+   * identity that admitted it. Same-visit reloads and cache repaints are not a
+   * second visit; a genuine leave/re-enter is.
+   */
+  private publishRouteLoadedIfCurrent(): void {
+    const admission = this.cardAdmission();
+    if (!admission || !this.publicationVisible()) return;
+    if (this.publicationIdentity() !== admission.identity) return;
+    const key = JSON.stringify([
+      admission.identity,
+      admission.cardId,
+      this.publicationVisit(),
+    ]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project: admission.project,
+      routeKind: 'card',
+      assetIds: [admission.cardId],
+    });
   }
 
   private adopt(card: ProjectCard): void {
@@ -559,16 +657,19 @@ export class CardPageComponent {
   protected readonly previewPicked = signal<Readonly<Record<string, true>>>({});
 
   protected previewLookupPicked(id: string, pick: ParameterLookupPick): void {
-    this.setPreviewText(id, String(pick.value));
+    // Apply the pick exactly as before. Publishing a card lookup pick is
+    // withheld to B2: the shared lookup child captures only its parameter,
+    // awaits the modal/API, and its host reuse key omits store/branch/Space/
+    // transport, so the pre-await origin cannot be proven here.
+    this.setPreviewText(id, String(pick.value), false);
     this.previewPicked.update((all) => ({ ...all, [id]: true }));
-    this.publishPreviewParameter(id, pick.value);
   }
 
   protected asParameterDef(param: object): IParameterDef {
     return param as IParameterDef;
   }
 
-  protected setPreviewText(id: string, text: string): void {
+  protected setPreviewText(id: string, text: string, commit = true): void {
     if (this.previewPicked()[id])
       this.previewPicked.update((all) => {
         const next = { ...all };
@@ -585,43 +686,86 @@ export class CardPageComponent {
         message = 'Enter valid JSON.';
       }
     this.previewInputError.update((all) => ({ ...all, [id]: message }));
-  }
-  /** The card's own input form was filled in: the preview inputs show (and keep) the same values. */
-  protected previewValuesEntered(values: Record<string, unknown>): void {
-    const text: Record<string, string> = {};
-    for (const p of this.previewCard()?.parameters ?? []) {
-      const value = values[p.id];
-      if (value === undefined || value === null) continue;
-      text[p.id] = typeof value === 'object' ? JSON.stringify(value) : String(value);
-    }
-    this.previewText.set(text);
-    this.previewInputError.set({});
-    for (const p of this.previewCard()?.parameters ?? []) {
-      const value = values[p.id];
-      if (value === undefined || value === null) continue;
-      this.publishPreviewParameter(p.id, value);
-    }
+    if (commit) this.publishPreviewTextCommit(id, text);
   }
 
   /**
-   * Publishes a card-owned input only when the card being previewed and the
-   * project are both real. The card owner ID is the card's own ID, never a
-   * nested widget's query ID.
+   * The one native commit seam for a manual preview input: it runs only after
+   * the native coercion. Hydration/default/rebind writes `previewText` directly
+   * and never reaches it. A lookup pick passes `commit = false` because its
+   * asynchronous origin is withheld to B2.
    */
-  private publishPreviewParameter(name: string, value: unknown): void {
+  private publishPreviewTextCommit(id: string, text: string): void {
     const card = this.previewCard();
+    const parameter = card?.parameters?.find((p) => p.id === id);
     const project = activityProjectFromRef(this.ctx.ref());
-    if (!card?.id || !project) return;
-    const scalar = activityScalarFromTypedValue(value);
+    const identity = this.publicationIdentity();
+    if (!card?.id || !parameter || !project || !identity) return;
+    let native: unknown;
+    try {
+      native = coercePreviewValue(parameter.type, text);
+    } catch {
+      // Invalid record JSON is an input error, never a committed value.
+      return;
+    }
+    // Blank means "not supplied" in the card preview: the native clear state.
+    if (native === undefined) return;
+    const scalar = this.previewScalar(parameter.type, native, text);
     if (!scalar) return;
+    // Re-check after native coercion: context changed synchronously with the commit.
+    if (this.publicationIdentity() !== identity) return;
     this.productActivity.publish({
       signal: 'parameter.set',
       project,
       owner: 'card',
       ownerId: card.id,
-      name,
+      name: id,
       value: scalar,
     });
+  }
+
+  private previewScalar(
+    type: string,
+    native: unknown,
+    text: string,
+  ): WalkthroughActivityScalar | undefined {
+    if (typeof native === 'number')
+      return (
+        activityNumberScalar(text) ?? activityScalarFromTypedValue(native)
+      );
+    return activityScalarFromTypedValue(native);
+  }
+
+  /** The card's own input form was filled in: the preview inputs show (and keep) the same values. */
+  protected previewValuesEntered(values: Record<string, unknown>): void {
+    const card = this.previewCard();
+    const project = activityProjectFromRef(this.ctx.ref());
+    const identity = this.publicationIdentity();
+    // Snapshot the whole batch origin before the first synchronous publish: a
+    // listener that navigates cannot cause the remainder to be relabelled.
+    const text: Record<string, string> = {};
+    const commits: { readonly name: string; readonly scalar: WalkthroughActivityScalar }[] = [];
+    for (const p of card?.parameters ?? []) {
+      const value = values[p.id];
+      if (value === undefined || value === null) continue;
+      text[p.id] = typeof value === 'object' ? JSON.stringify(value) : String(value);
+      const scalar = activityScalarFromTypedValue(value);
+      if (scalar) commits.push({ name: p.id, scalar });
+    }
+    this.previewText.set(text);
+    this.previewInputError.set({});
+    if (!card?.id || !project || !identity) return;
+    for (const commit of commits) {
+      if (this.publicationIdentity() !== identity) return;
+      this.productActivity.publish({
+        signal: 'parameter.set',
+        project,
+        owner: 'card',
+        ownerId: card.id,
+        name: commit.name,
+        value: commit.scalar,
+      });
+    }
   }
   protected refreshPreview(): void {
     this.view()?.refresh();

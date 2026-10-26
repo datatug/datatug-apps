@@ -80,25 +80,55 @@ describe('activity scalar projection', () => {
     });
   });
 
+  it('keeps a canonical native decimal far beyond the JS Number range', () => {
+    const huge = `-${'9'.repeat(400)}.${'0'.repeat(50)}1`;
+    expect(activityNumberScalar(huge)).toEqual({
+      kind: 'number',
+      lexeme: huge,
+    });
+  });
+
   it('refuses values the accepted scalar cannot carry', () => {
     expect(activityScalarFromTypedValue(undefined)).toBeUndefined();
     expect(activityScalarFromTypedValue(Number.NaN)).toBeUndefined();
     expect(activityScalarFromTypedValue(Number.POSITIVE_INFINITY)).toBeUndefined();
+    expect(activityScalarFromTypedValue(Number.NEGATIVE_INFINITY)).toBeUndefined();
     expect(activityScalarFromTypedValue({ value: 1 })).toBeUndefined();
     expect(activityScalarFromTypedValue([1, 2])).toBeUndefined();
     expect(activityScalarFromTypedValue(new Date(0))).toBeUndefined();
     expect(activityNumberScalar('12px')).toBeUndefined();
     expect(activityNumberScalar('1,000')).toBeUndefined();
     expect(activityNumberScalar('Infinity')).toBeUndefined();
+    expect(activityNumberScalar('')).toBeUndefined();
+    expect(activityNumberScalar('01')).toBeUndefined();
+    expect(activityNumberScalar('1e')).toBeUndefined();
   });
 
-  it('refuses over-long text instead of truncating it', () => {
-    const atLimit = 'x'.repeat(MAX_ACTIVITY_SCALAR_TEXT);
+  it('counts the text limit in Unicode code points, never UTF-16 units', () => {
+    // Each supplementary character is two UTF-16 units but one code point.
+    const atLimit = '😀'.repeat(MAX_ACTIVITY_SCALAR_TEXT);
     expect(activityStringScalar(atLimit)).toEqual({
       kind: 'string',
       value: atLimit,
     });
-    expect(activityStringScalar(`${atLimit}x`)).toBeUndefined();
+    expect(activityStringScalar(`${atLimit}😀`)).toBeUndefined();
+    const asciiAtLimit = 'x'.repeat(MAX_ACTIVITY_SCALAR_TEXT);
+    expect(activityStringScalar(asciiAtLimit)).toEqual({
+      kind: 'string',
+      value: asciiAtLimit,
+    });
+    expect(activityStringScalar(`${asciiAtLimit}x`)).toBeUndefined();
+  });
+
+  it('refuses unpaired surrogates instead of carrying malformed text', () => {
+    expect(activityStringScalar('a\uD800b')).toBeUndefined();
+    expect(activityStringScalar('a\uDC00b')).toBeUndefined();
+    expect(activityStringScalar('\uD800')).toBeUndefined();
+    expect(activityStringScalar('\uDC00')).toBeUndefined();
+    expect(activityStringScalar('\uD83D\uDE00')).toEqual({
+      kind: 'string',
+      value: '😀',
+    });
   });
 });
 

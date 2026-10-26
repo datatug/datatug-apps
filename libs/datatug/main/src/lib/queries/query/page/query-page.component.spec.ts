@@ -11403,7 +11403,7 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
   });
 
-  it('publishes a native parameter only for a committed valid user value or lookup pick', async () => {
+  it('publishes a native parameter only for a committed valid user value, not a lookup pick', async () => {
     const albumId: IParameterDef = { id: 'AlbumId', type: 'integer' };
     component = await createComponent({ ...legacySqlDef, parameters: [albumId] });
     const seen: WalkthroughActivity[] = [];
@@ -11417,9 +11417,15 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     // Invalid drafts and a clear are not parameter values.
     component.setNativeParameterInput(albumId, 'abc');
     component.setNativeParameterInput(albumId, '');
-    // A lookup pick is a commit too.
-    component.onNativeParameterPicked(albumId, { value: 7, key: { type: 'integer', value: '7' } });
+    // A lookup pick still applies its ordinary value, but its asynchronous
+    // origin is withheld to B2: it must not publish as this query's activity.
+    component.onNativeParameterPicked(albumId, {
+      value: 7,
+      key: { type: 'integer', value: '7' },
+    });
 
+    expect(component.nativeParameterValue(albumId.id)).toBe('7');
+    expect(component.nativeParameterHint(albumId)).toContain('from lookup');
     expect(seen).toEqual([
       {
         signal: 'parameter.set',
@@ -11429,13 +11435,26 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
         name: 'AlbumId',
         value: { kind: 'number', lexeme: '12' },
       },
+    ]);
+  });
+
+  it('publishes a canonical native decimal commit beyond the JS Number range', async () => {
+    const amount: IParameterDef = { id: 'Amount', type: 'decimal' };
+    component = await createComponent({ ...legacySqlDef, parameters: [amount] });
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) => seen.push(activity));
+    const huge = `${'9'.repeat(400)}.${'0'.repeat(40)}1`;
+
+    component.setNativeParameterInput(amount, huge);
+
+    expect(seen).toEqual([
       {
         signal: 'parameter.set',
         project: project.ref,
         owner: 'query',
         ownerId: legacySqlDef.id,
-        name: 'AlbumId',
-        value: { kind: 'number', lexeme: '7' },
+        name: 'Amount',
+        value: { kind: 'number', lexeme: huge },
       },
     ]);
   });

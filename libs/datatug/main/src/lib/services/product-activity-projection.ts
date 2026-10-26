@@ -50,21 +50,30 @@ export function activityProjectFromRef(
  * A number scalar keeps the native lexeme. The caller that already validated a
  * native editor value passes that exact text; a caller whose owner only has a
  * JS number (where the native code itself already used `Number`) passes its
- * shortest round-tripping form. NaN, Infinity and non-JSON forms are refused.
+ * shortest round-tripping form. The lexeme is never converted to a JS number:
+ * a canonical native decimal of any length stays lossless. NaN, Infinity and
+ * non-number forms are refused.
  */
 export function activityNumberScalar(
   lexeme: string,
 ): WalkthroughActivityScalar | undefined {
+  if (lexeme.length > MAX_ACTIVITY_SCALAR_TEXT) return undefined;
   if (!NUMBER_LEXEME.test(lexeme)) return undefined;
-  if (!Number.isFinite(Number(lexeme))) return undefined;
   return { kind: 'number', lexeme };
 }
+
+/** A well-formed surrogate pair, or any non-surrogate character. */
+const WELL_FORMED_TEXT =
+  /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\uD800-\uDFFF])*$/u;
 
 export function activityStringScalar(
   value: string,
   maxLength: number = MAX_ACTIVITY_SCALAR_TEXT,
 ): WalkthroughActivityScalar | undefined {
-  if (value.length > maxLength) return undefined;
+  // The accepted capture limit is in Unicode code points, not UTF-16 units, and
+  // an unpaired surrogate is not text a person saw. Never truncate.
+  if (!WELL_FORMED_TEXT.test(value)) return undefined;
+  if (Array.from(value).length > maxLength) return undefined;
   return { kind: 'string', value };
 }
 
@@ -124,9 +133,8 @@ export function boundedActivityRecord(
   for (const [field, value] of entries) {
     if (cells >= maxCells) return undefined;
     const scalar =
-      typeof value === 'number' &&
-      (options.lexemeFor || !Number.isFinite(value))
-        ? activityNumberScalar(options.lexemeFor?.(field, value) ?? '')
+      typeof value === 'number' && options.lexemeFor
+        ? activityNumberScalar(options.lexemeFor(field, value) ?? '')
         : activityScalarFromTypedValue(value, maxTextLength);
     if (!scalar) return undefined;
     Object.defineProperty(out, field, {
