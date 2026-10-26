@@ -935,9 +935,24 @@ export class ChallengePageCoordinator {
           'Grading was cancelled. Your edits and the exploration copy remain available.',
         );
       } else if (result.complete) {
-        this.announcement.set(
-          'Grading complete. Every required part passed and the solve time is frozen.',
-        );
+        // The completion announcement must match the mode that actually ran:
+        // only a timed attempt has a solve time to freeze. An untimed attempt
+        // records no solve time at all, and a timed result without a retained
+        // duration must not claim one.
+        const mode = this.mode();
+        if (mode === 'timed') {
+          this.announcement.set(
+            this.frozenSolveMillis() === undefined
+              ? 'Grading complete. Every required part passed; the solve time is not available.'
+              : 'Grading complete. Every required part passed and the solve time is frozen.',
+          );
+        } else {
+          this.announcement.set(
+            mode === 'untimed'
+              ? 'Grading complete. Every required part passed; this untimed attempt recorded no solve time.'
+              : 'Grading complete. Every required part passed.',
+          );
+        }
         this.notice.set(
           'Every required part passed. This attempt is recorded as complete.',
         );

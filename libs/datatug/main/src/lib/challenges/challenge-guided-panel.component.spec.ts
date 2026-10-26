@@ -273,6 +273,65 @@ describe('ChallengeGuidedPanelComponent', () => {
     ).toContain('Attempt paused.');
   });
 
+  it('renders a completed timed attempt frozen at exactly zero as 0.0s', async () => {
+    const { fixture, coordinator } = create();
+    coordinator.manifest.set(manifest());
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.started.set(true);
+    coordinator.mode.set('timed');
+    coordinator.completed.set(true);
+    coordinator.frozenSolveMillis.set(0);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const completion = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('0.0s');
+    expect(completion?.textContent).toContain('solve time frozen');
+    expect(completion?.textContent).not.toMatch(
+      /not retained|reload|restored|untimed/iu,
+    );
+  });
+
+  it('renders an untimed completion without claiming a frozen or restored solve time', async () => {
+    const { fixture, coordinator } = create();
+    coordinator.manifest.set(manifest());
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.started.set(true);
+    coordinator.mode.set('untimed');
+    coordinator.completed.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const completion = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('untimed');
+    expect(completion?.textContent).toContain('no solve time recorded');
+    expect(completion?.textContent).not.toMatch(/frozen|reload|restored/iu);
+  });
+
+  it('renders a completed timed attempt with no retained duration truthfully', async () => {
+    const { fixture, coordinator } = create();
+    coordinator.manifest.set(manifest());
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.started.set(true);
+    coordinator.mode.set('timed');
+    coordinator.completed.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const completion = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('not retained');
+    expect(completion?.textContent).not.toMatch(/0\.0s|untimed|restarted/iu);
+  });
+
   it('masks the whole solving/evidence surface while timing blocks the attempt', async () => {
     const { fixture, coordinator } = create();
     coordinator.manifest.set(manifest());

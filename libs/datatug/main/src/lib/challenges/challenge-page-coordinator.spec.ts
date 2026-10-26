@@ -1,4 +1,7 @@
+import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { PopoverController } from '@ionic/angular';
+import { provideIonicAngular } from '@ionic/angular/provide';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -11,6 +14,7 @@ import {
   parseChallengeRoute,
   type ChallengeQueryHost,
 } from './challenge-page-coordinator';
+import { ChallengeGuidedPanelComponent } from './challenge-guided-panel.component';
 import { ChallengeRuntime } from './challenge-runtime';
 import {
   CHALLENGE_ATTEMPT_MEMORY_WARNING,
@@ -168,6 +172,8 @@ function configure(
   options: {
     readonly keepStorage?: boolean;
     readonly reader?: ReturnType<typeof binaryReader>;
+    /** Mounts the real guided panel in this TestBed so a test can render it. */
+    readonly panel?: boolean;
   } = {},
 ): {
   readonly coordinator: ChallengePageCoordinator;
@@ -187,7 +193,20 @@ function configure(
     },
   };
   TestBed.configureTestingModule({
+    ...(options.panel === true
+      ? { imports: [ChallengeGuidedPanelComponent] }
+      : {}),
     providers: [
+      ...(options.panel === true
+        ? [
+            provideZonelessChangeDetection(),
+            provideIonicAngular(),
+            {
+              provide: PopoverController,
+              useValue: { dismiss: vi.fn(async () => true) },
+            },
+          ]
+        : []),
       ChallengePageCoordinator,
       { provide: ActivatedRoute, useValue: route },
       { provide: GithubProjectBinaryReaderService, useValue: reader },
@@ -217,6 +236,17 @@ async function opened(
   await context.coordinator.ensureOpen();
   expect(context.coordinator.phase()).toBe('ready');
   return context;
+}
+
+/**
+ * Renders the real guided panel against the coordinator this TestBed injected.
+ * The test module must have been built with `{ panel: true }`.
+ */
+async function renderPanel(): Promise<HTMLElement> {
+  const fixture = TestBed.createComponent(ChallengeGuidedPanelComponent);
+  fixture.detectChanges();
+  await fixture.whenStable();
+  return fixture.nativeElement as HTMLElement;
 }
 
 /** Drives the real store past its tab-wide 20-attempt bound and returns its notice. */
@@ -701,6 +731,145 @@ describe('ChallengePageCoordinator', () => {
     expect(coordinator.completedAttempts()).toHaveLength(1);
   });
 
+  it('completes an optional untimed attempt without claiming a frozen or restored solve time', async () => {
+    const context = configure(
+      'optional',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.continueUntimed();
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.host.sql = reference ?? '';
+    context.coordinator.updateEditorSql(reference ?? '');
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.mode()).toBe('untimed');
+    expect(context.coordinator.frozenSolveMillis()).toBeUndefined();
+    const announcement = context.coordinator.announcement() ?? '';
+    expect(announcement).toContain('Every required part passed');
+    expect(announcement).toContain('untimed');
+    expect(announcement).toContain('no solve time');
+    expect(announcement).not.toMatch(/frozen|reload/iu);
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('untimed');
+    expect(completion?.textContent).toContain('no solve time recorded');
+    expect(completion?.textContent).not.toMatch(/frozen|reload|restored/iu);
+    expect(
+      element.querySelector('[data-testid="challenge-timer-digits"]'),
+    ).toBeNull();
+  });
+
+  it('completes a timing-off attempt without any frozen solve-time claim', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.mode()).toBe('untimed');
+    expect(context.coordinator.started()).toBe(true);
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.host.sql = reference ?? '';
+    context.coordinator.updateEditorSql(reference ?? '');
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.frozenSolveMillis()).toBeUndefined();
+    const announcement = context.coordinator.announcement() ?? '';
+    expect(announcement).toContain('Every required part passed');
+    expect(announcement).toContain('no solve time');
+    expect(announcement).not.toMatch(/frozen|reload/iu);
+
+    const element = await renderPanel();
+    expect(
+      element.querySelector('[data-testid="challenge-solve-frozen"]'),
+    ).toBeNull();
+    const timing = element.querySelector('[data-testid="challenge-timing"]');
+    expect(timing?.textContent).toContain('no solve time is recorded');
+    expect(timing?.textContent).not.toMatch(/frozen|reload/iu);
+  });
+
+  it('renders a fresh timed zero-duration completion as a frozen 0.0s', async () => {
+    const context = configure(
+      'required',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    try {
+      context.coordinator.startTimed();
+      const reference = context.coordinator.referenceFor(
+        context.coordinator.manifest()?.parts[0] as never,
+      );
+      context.host.sql = reference ?? '';
+      context.coordinator.updateEditorSql(reference ?? '');
+      await context.coordinator.submit();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.frozenSolveMillis()).toBe(0);
+    expect(context.coordinator.announcement()).toContain(
+      'solve time is frozen',
+    );
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('0.0s');
+    expect(completion?.textContent).toContain('solve time frozen');
+    expect(completion?.textContent).not.toMatch(
+      /not retained|reload|untimed/iu,
+    );
+  });
+
+  it('renders the frozen duration of a positive timed completion', async () => {
+    const context = configure(
+      'required',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.startTimed();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.host.sql = reference ?? '';
+    context.coordinator.updateEditorSql(reference ?? '');
+    await context.coordinator.submit();
+    const frozen = context.coordinator.frozenSolveMillis();
+    expect(frozen).toBeGreaterThan(0);
+    expect(context.coordinator.completed()).toBe(true);
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain(
+      `${((frozen ?? 0) / 1000).toFixed(1)}s`,
+    );
+    expect(completion?.textContent).toContain('solve time frozen');
+    expect(completion?.textContent).not.toMatch(
+      /not retained|reload|untimed/iu,
+    );
+  });
+
   it('keeps assistance flags for an untimed attempt and never completes from Hint/Reveal', async () => {
     const { coordinator } = await opened('optional');
     coordinator.continueUntimed();
@@ -800,7 +969,7 @@ describe('ChallengePageCoordinator', () => {
       'optional',
       CHALLENGE_PUBLIC_PROJECT_COMMIT,
       new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
-      { keepStorage: true },
+      { keepStorage: true, panel: true },
     );
     await second.coordinator.ensureOpen();
     expect(second.host.sql).toBe(reference);
@@ -810,6 +979,14 @@ describe('ChallengePageCoordinator', () => {
     expect(second.coordinator.frozenSolveMillis()).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 320));
     expect(second.coordinator.elapsedMillis()).toBe(0);
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('not retained');
+    expect(completion?.textContent).not.toMatch(/0\.0s|untimed/iu);
   });
 
   it('isolates persisted attempts by identity so a sign-out cannot restore private SQL', async () => {
