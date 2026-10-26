@@ -49,6 +49,27 @@ async function run(
   };
 }
 describe('real pinned PostgreSQL PGlite WASM', () => {
+  it('accepts empty setup SQL while still executing the active query and rejecting an empty query', async () =>
+    usingDatabase(async (db) => {
+      await db.applySchema('CREATE TABLE t(i INTEGER);');
+      for (const sql of [
+        '',
+        ' \t\r\n',
+        '-- only a comment\n',
+        '/* comment */ ;',
+      ]) {
+        await db.applySeed({ format: 'sql', sql });
+        await db.applySchema(sql);
+      }
+      expect((await run(db, 'SELECT 42::integer AS answer')).rows).toEqual([
+        [42],
+      ]);
+      expect((await run(db, 'SELECT COUNT(*) FROM t')).rows).toEqual([['0']]);
+      await expect(run(db, '')).rejects.toThrow(/empty/i);
+      await expect(run(db, '-- only a comment')).rejects.toThrow(/empty/i);
+      await expect(run(db, '  \t\n')).rejects.toThrow(/empty/i);
+    }));
+
   it(
     'plans a single native statement without executing it and refuses scripts before mutations',
     async () =>

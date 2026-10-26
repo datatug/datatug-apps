@@ -80,11 +80,13 @@ class PostgresDatabase implements QueryDockDatabase {
     });
   }
   async applySchema(sql: string): Promise<void> {
+    if (!sql.trim()) return;
     for (const statement of await postgresStatements(sql, this.parse, [], true))
       await this.execute(statement);
   }
   async applySeed(seed: QueryDockSeed): Promise<void> {
     if (seed.format === 'sql') {
+      if (!seed.sql.trim()) return;
       for (const statement of await postgresStatements(seed.sql, this.parse))
         await this.execute(statement);
       return;
@@ -139,6 +141,12 @@ class PostgresDatabase implements QueryDockDatabase {
       this.parse,
       query.values,
     );
+    if (!statements.length)
+      throw new QueryDockRuntimeError(
+        'query',
+        'Query cannot be empty.',
+        'query',
+      );
     if (query.mode === 'explain') {
       if (
         statements.length !== 1 ||
@@ -193,7 +201,6 @@ class PostgresDatabase implements QueryDockDatabase {
         )
           break;
     }
-    if (!statements.length) sink.columns([]);
     if (!Number.isSafeInteger(changes) || changes < 0)
       throw new QueryDockRuntimeError(
         'query',
