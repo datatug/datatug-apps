@@ -10,7 +10,6 @@ import {
   IonCardContent,
   IonIcon,
   IonItem,
-  IonItemDivider,
   IonLabel,
   IonList,
 } from '@ionic/angular';
@@ -55,7 +54,6 @@ addIcons({
     IonCard,
     IonCardContent,
     IonItem,
-    IonItemDivider,
     IonLabel,
     IonIcon,
     IonList,

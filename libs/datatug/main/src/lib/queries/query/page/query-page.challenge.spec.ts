@@ -432,6 +432,17 @@ describe('QueryPageComponent guided challenge adapter', () => {
     expect(fx.dispatchStart).not.toHaveBeenCalled();
   });
 
+  it('dispatches guided Run even while an ordinary public handoff reports loading', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    const run = vi.spyOn(coordinator, 'runExploration');
+    component.publicSqlHandoffLoading.set(true);
+    component.runQuery();
+    expect(run).toHaveBeenCalledWith('');
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    component.publicSqlHandoffLoading.set(false);
+  });
+
   it('proves direct Save, branch, runtime and environment handlers cannot write or select production targets', async () => {
     const component = await create();
     const editor = TestBed.inject(QueryEditorStateService);

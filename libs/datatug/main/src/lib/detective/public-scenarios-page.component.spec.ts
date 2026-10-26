@@ -68,7 +68,11 @@ describe('PublicScenariosPageComponent', () => {
 
     const text = fixture.nativeElement.textContent as string;
     expect(catalog.list).toHaveBeenCalledOnce();
-    expect(text).toContain('Public Scenarios');
+    expect(
+      fixture.nativeElement
+        .querySelector('sneat-datatug-list-card')
+        ?.getAttribute('cardTitle'),
+    ).toBe('Public Scenarios');
 
     expect(
       fixture.nativeElement.querySelector('ion-item h2')?.textContent,
@@ -76,6 +80,37 @@ describe('PublicScenariosPageComponent', () => {
     expect(text).not.toMatch(
       /New Case|New Scenario|Apply Scenario|Edit Scenario/,
     );
+  });
+
+  it('filters and sorts the scenario list card, newest first with undated last', async () => {
+    catalog.list.mockReturnValue(
+      of([
+        { ...scenario, id: 'b', title: 'Beta', createdAt: '2026-01-01T00:00:00Z' },
+        { ...scenario, id: 'a', title: 'Alpha' },
+        { ...scenario, id: 'c', title: 'Gamma', createdAt: '2026-02-01T00:00:00Z' },
+      ]),
+    );
+    const fixture = TestBed.createComponent(PublicScenariosPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const titles = () =>
+      [...fixture.nativeElement.querySelectorAll('ion-item h2')].map((e) =>
+        (e as HTMLElement).textContent?.trim(),
+      );
+    expect(titles()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    const page = fixture.componentInstance as unknown as {
+      filter: { set(v: string): void };
+      sort: { set(v: string): void };
+      direction: { set(v: string): void };
+    };
+    page.sort.set('newest');
+    page.direction.set('desc');
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Gamma', 'Beta', 'Alpha']);
+    page.filter.set('alp');
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Alpha']);
   });
 
   it('does not read GitHub content for a noncanonical project context', async () => {
@@ -93,9 +128,9 @@ describe('PublicScenariosPageComponent', () => {
     );
     expect(
       fixture.nativeElement
-        .querySelector('main')
-        ?.getAttribute('aria-labelledby'),
-    ).toBe(fixture.nativeElement.querySelector('main h1')?.id);
+        .querySelector('sneat-datatug-notice-card')
+        ?.getAttribute('cardTitle'),
+    ).toBe('Public Scenarios unavailable');
   });
 
   it('renders query and Check steps as links from a cold detail URL', async () => {
@@ -150,7 +185,7 @@ describe('PublicScenariosPageComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(catalog.list).toHaveBeenCalledTimes(2);
-    expect(fixture.nativeElement.textContent).toContain('No public Scenarios');
+    expect(fixture.nativeElement.innerHTML).toContain('No public Scenarios');
   });
 
   it('shows an explicit missing state for an absent cold detail link', async () => {
@@ -165,8 +200,10 @@ describe('PublicScenariosPageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain(
       'Scenario missing-scenario was not found',
     );
-    expect(fixture.nativeElement.querySelector('main h1')?.textContent).toBe(
-      'Scenario',
-    );
+    expect(
+      fixture.nativeElement
+        .querySelector('sneat-datatug-notice-card')
+        ?.getAttribute('cardTitle'),
+    ).toBe('Scenario not found');
   });
 });

@@ -4,12 +4,19 @@ import { ActivatedRoute, provideRouter, type Route, type Routes } from '@angular
 import { RouterTestingHarness } from '@angular/router/testing';
 import { GITHUB_PROJECT_PAGE_NAMES } from '@datatug/project-address';
 import { vi } from 'vitest';
-import { datatugProjectRoutes } from './datatug-routing-proj';
+import {
+  datatugProjectRoutes,
+  sessionWorkspacePages,
+} from './datatug-routing-proj';
 import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
 import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 
-@Component({ selector: 'sneat-challenge-route-probe', template: '', standalone: true })
+@Component({
+  selector: 'sneat-challenge-route-probe',
+  template: '',
+  standalone: true,
+})
 class ChallengeRouteProbe {
   public readonly coordinator = inject(ChallengePageCoordinator);
   public constructor() {
@@ -18,7 +25,11 @@ class ChallengeRouteProbe {
   }
 }
 
-@Component({ selector: 'sneat-unbound-challenge-route-probe', template: '', standalone: true })
+@Component({
+  selector: 'sneat-unbound-challenge-route-probe',
+  template: '',
+  standalone: true,
+})
 class UnboundChallengeRouteProbe {
   private readonly coordinator = inject(ChallengePageCoordinator);
   public readonly active = this.coordinator.establish();
@@ -446,5 +457,24 @@ describe('the project page names of the short GitHub address', () => {
     ).toEqual([]);
     // The hand-off page, routed ahead of the project routes, is a page name too.
     expect(GITHUB_PROJECT_PAGE_NAMES.has('start-chat')).toBe(true);
+  });
+});
+
+describe('session workspace Meanings routes', () => {
+  it('serves every Meanings page inside a session', () => {
+    const paths = sessionWorkspacePages.map((route) => route.path);
+    for (const path of [
+      'meanings',
+      'meanings/new-entity',
+      'meanings/entity',
+      'meanings/new-field',
+      'meanings/field',
+    ])
+      expect(paths).toContain(path);
+  });
+
+  it('redirects the old entities address to meanings inside a session', () => {
+    const route = sessionWorkspacePages.find((r) => r.path === 'entities');
+    expect(route).toMatchObject({ pathMatch: 'full', redirectTo: 'meanings' });
   });
 });

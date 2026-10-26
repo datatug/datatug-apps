@@ -95,26 +95,62 @@ describe('MyProjectsComponent', () => {
       'You have no personal or shared projects yet.',
     );
     expect(
-      fixture.nativeElement.querySelector('.empty-project-visual')?.getAttribute('src'),
+      fixture.nativeElement
+        .querySelector('.empty-project-visual')
+        ?.getAttribute('src'),
     ).toBe('assets/home/empty-harbour-pencil.webp');
+  });
+
+  it('offers "Create your first DataTug project" only to a signed-in user with no projects', async () => {
+    userState$.next({ status: 'notAuthenticated', record: null });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="create-first-project"]',
+      ),
+    ).toBeNull();
+
+    userState$.next({ status: 'authenticated', record: null });
+    await fixture.whenStable();
+    const cta = fixture.nativeElement.querySelector(
+      '[data-testid="create-first-project"]',
+    ) as HTMLElement | null;
+    expect(cta?.textContent).toContain('Create your first DataTug project');
+    expect(cta?.querySelector('ion-icon')?.getAttribute('name')).toBe(
+      'add-circle-outline',
+    );
+
+    const addProject = vi
+      .spyOn(component, 'addProject')
+      .mockImplementation(() => undefined);
+    cta?.click();
+    expect(addProject).toHaveBeenCalledTimes(1);
   });
 
   it('shows the empty-project illustration only for signed-out or loaded-empty states', async () => {
     userState$.next({ status: 'authenticating', record: null });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeNull();
 
     userState$.next({ status: 'notAuthenticated', record: null });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeTruthy();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeTruthy();
 
     userState$.next({ status: 'authenticated', record: undefined } as never);
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeNull();
 
     userState$.next({ status: 'authenticated', record: null });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeTruthy();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeTruthy();
 
     userState$.next({
       status: 'authenticated',
@@ -131,7 +167,9 @@ describe('MyProjectsComponent', () => {
       },
     } as never);
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeNull();
   });
 
   it('uses the existing new-project navigation for authenticated users', () => {

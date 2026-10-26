@@ -177,15 +177,15 @@ test.describe('Direct navigation — QueriesPageComponent/QueriesTabComponent (q
 
     await page.goto(queriesListUrl);
 
-    // The page's own chrome — the SQL/HTTP query-type filter buttons
+    // The page's own chrome — the SQL/HTTP query-type filter chips
     // (queries-tab.component.html) — is what used to never paint at all:
     // `QueriesTabComponent`'s own `inject(QueriesService)` crashed before
     // Angular rendered anything past `QueriesPageComponent`'s header.
     await expect(
-      activePage(page).locator('ion-button', { hasText: 'SQL' }),
+      activePage(page).locator('ion-chip', { hasText: 'SQL' }),
     ).toBeVisible({ timeout: 15_000 });
     await expect(
-      activePage(page).locator('ion-button', { hasText: 'HTTP' }),
+      activePage(page).locator('ion-chip', { hasText: 'HTTP' }),
     ).toBeVisible({ timeout: 10_000 });
 
     // "resolves the project from the URL" — the request this stream's fix

@@ -52,7 +52,7 @@ describe('public Checks page states', () => {
     const fixture = TestBed.createComponent(PublicDemoChecksComponent);
     fixture.componentRef.setInput('project', DEMO_PROJECT_REF);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain(
+    expect(fixture.nativeElement.querySelector('[role=status]')?.textContent).toContain(
       'Loading public Checks',
     );
     resolve([sample]);
@@ -62,6 +62,37 @@ describe('public Checks page states', () => {
     expect(fixture.nativeElement.textContent).not.toContain(
       'Loading public Checks',
     );
+  });
+  it('lists checks in a list card with what each one checks, a notice, and a name/date sort', async () => {
+    service.load.mockResolvedValue([
+      sample,
+      { ...sample, id: 'older', title: 'Alpha older', createdAt: '2026-01-01T00:00:00Z' },
+      { ...sample, id: 'newer', title: 'Zeta newer', createdAt: '2026-02-01T00:00:00Z' },
+    ]);
+    const fixture = TestBed.createComponent(PublicDemoChecksComponent);
+    fixture.componentRef.setInput('project', DEMO_PROJECT_REF);
+    fixture.componentRef.setInput('noticeParagraphs', ['Custom demo text.']);
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('sneat-datatug-demo-notice')?.textContent).toContain('Public demo');
+    expect(el.querySelector('sneat-datatug-demo-notice')?.textContent).toContain('Custom demo text.');
+    expect(el.querySelector('sneat-datatug-list-card')).not.toBeNull();
+    const titles = () => [...el.querySelectorAll('ion-item h2')].map((e) => e.textContent?.trim());
+    expect(titles()).toEqual(['Alpha older', 'Customer coverage', 'Zeta newer']);
+    expect(el.querySelector('[data-testid=check-targets]')?.textContent).toContain('demodb/customers');
+    expect(el.querySelector('[data-testid=check-expectations]')?.textContent).toContain('row count = 59');
+    const page = fixture.componentInstance as unknown as {
+      sort: { set(v: string): void };
+      direction: { set(v: string): void };
+      filter: { set(v: string): void };
+    };
+    page.sort.set('newest');
+    page.direction.set('desc');
+    await fixture.whenStable();
+    expect(titles()).toEqual(['Zeta newer', 'Alpha older', 'Customer coverage']);
+    page.filter.set('zeta');
+    await fixture.whenStable();
+    expect(titles()).toEqual(['Zeta newer']);
   });
   it('shows empty, not-found and unsupported states', async () => {
     service.load.mockResolvedValue([]);

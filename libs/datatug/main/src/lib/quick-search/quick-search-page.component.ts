@@ -23,8 +23,6 @@ import {
   IonButton,
   IonInput,
   IonCheckbox,
-  IonSelect,
-  IonSelectOption,
   IonIcon,
   IonSpinner,
   IonCard,
@@ -35,6 +33,7 @@ import {
   IonLabel,
   IonList,
   IonBadge,
+  IonChip,
   IonRouterLink,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -67,6 +66,10 @@ import {
   toSignal,
 } from '@angular/core/rxjs-interop';
 import { readGithubProjectId } from '@datatug/project-address';
+import {
+  SelectableChip,
+  SelectableChipsComponent,
+} from '../components/selectable-chips/selectable-chips.component';
 import { ErrorStateComponent } from '../components/error-state/error-state.component';
 import { QueryListItemComponent } from '../components/query-list-item/query-list-item.component';
 import { QueryTextPreviewService } from '../components/query-list-item/query-text-preview.service';
@@ -77,7 +80,6 @@ import {
 } from './project-quick-search-box.component';
 import {
   MetadataItem,
-  MetadataKind,
   MetadataMatch,
   fold,
   fromSearchDocument,
@@ -117,6 +119,21 @@ import {
   searchItemHref,
 } from './quick-search-model';
 
+/** The `types` query parameter: a comma-separated list of metadata kinds; unknown names are ignored. */
+export function kindsFromParam(value: string | null | undefined): Set<string> {
+  const known = new Set<string>(metadataKinds);
+  return new Set(
+    (value ?? '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => known.has(part)),
+  );
+}
+
+export function kindsToParam(kinds: ReadonlySet<string>): string {
+  return metadataKinds.filter((kind) => kinds.has(kind)).join(',');
+}
+
 @Component({
   selector: 'sneat-datatug-quick-search',
   host: {
@@ -138,8 +155,7 @@ import {
     IonButton,
     IonInput,
     IonCheckbox,
-    IonSelect,
-    IonSelectOption,
+    SelectableChipsComponent,
     IonIcon,
     IonSpinner,
     IonCard,
@@ -150,6 +166,7 @@ import {
     IonLabel,
     IonList,
     IonBadge,
+    IonChip,
     IonRouterLink,
     ErrorStateComponent,
     ProjectQuickSearchBoxComponent,
@@ -215,22 +232,15 @@ import {
                   (termChange)="onTerm($event)"
                   (submitted)="onTerm($event)"
                 />
+                <sneat-datatug-selectable-chips
+                  class="type-chips"
+                  groupLabel="Type"
+                  [items]="kindChips"
+                  [selected]="selectedKinds()"
+                  (selectedChange)="onKinds($event)"
+                />
                 <div class="filters">
-                  <ion-select
-                    label="Type"
-                    labelPlacement="stacked"
-                    fill="outline"
-                    interface="popover"
-                    [ngModel]="localKind()"
-                    (ngModelChange)="localKind.set($event)"
-                    name="kind"
-                    ><ion-select-option value="">All types</ion-select-option>
-                    @for (value of localKinds; track value) {
-                      <ion-select-option [value]="value">{{
-                        groupTitles[value]
-                      }}</ion-select-option>
-                    }</ion-select
-                  ><ion-input
+                  <ion-input
                     label="Tag filter"
                     labelPlacement="stacked"
                     fill="outline"
@@ -539,7 +549,7 @@ import {
                       : 'No matches for “' + query().trim() + '”.'
                   }}
                 </p>
-                @if (!discovery && (localKind() || tag())) {
+                @if (!discovery && (selectedKinds().size || tag())) {
                   <ion-button fill="clear" (click)="clearFilters()"
                     >Clear filters</ion-button
                   >
@@ -577,21 +587,20 @@ import {
                     <a class="name" [routerLink]="groupHref(group.name)">{{
                       group.name
                     }}</a>
-                    <div class="chips">
+                    <div>
                       @for (item of group.items; track $index) {
                         @if (itemHref(item); as href) {
-                          <a
-                            class="chip"
-                            [routerLink]="href"
-                            [attr.aria-label]="label(item, group)"
-                            ><ion-icon
-                              [name]="icons[item.kind]"
-                              aria-hidden="true"
-                            />{{ label(item, group) }}</a
+                          <a [routerLink]="href" [attr.aria-label]="label(item, group)"
+                            ><ion-chip outline color="primary"
+                              ><ion-icon
+                                [name]="icons[item.kind]"
+                                aria-hidden="true"
+                              />{{ label(item, group) }}</ion-chip
+                            ></a
                           >
                         } @else {
-                          <span class="chip"
-                            >{{ label(item, group) }} · unavailable</span
+                          <ion-chip outline color="medium"
+                            >{{ label(item, group) }} · unavailable</ion-chip
                           >
                         }
                       }
@@ -640,12 +649,10 @@ import {
   styles: [
     `
       main {
-        max-width: 960px;
-        margin: auto;
-        padding: 8px 0 24px;
+        padding: 8px 0 32px;
       }
       ion-card {
-        margin: 12px 16px;
+        margin: 8px 16px 16px;
       }
       ion-card > ion-item-divider h2 {
         margin: 0;
@@ -661,11 +668,14 @@ import {
         color: var(--ion-color-medium-shade);
         overflow-wrap: anywhere;
       }
+      .type-chips {
+        margin-top: 12px;
+      }
       .filters {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr);
         gap: 12px;
-        margin-top: 12px;
+        margin-top: 8px;
       }
       .state {
         display: flex;
@@ -755,23 +765,6 @@ import {
         font-weight: 600;
         font-size: 1.05rem;
       }
-      .chips {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        margin-top: 10px;
-      }
-      .chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        border: 1px solid var(--ion-color-primary);
-        border-radius: 20px;
-        padding: 6px 10px;
-        text-decoration: none;
-        overflow-wrap: anywhere;
-      }
-      .chip:focus-visible,
       .name:focus-visible {
         outline: 3px solid var(--ion-color-primary);
         outline-offset: 3px;
@@ -781,9 +774,6 @@ import {
         white-space: normal;
       }
       @media (max-width: 480px) {
-        ion-card {
-          margin: 8px;
-        }
         ion-card-content {
           padding: 12px;
         }
@@ -832,7 +822,14 @@ export class QuickSearchPageComponent {
   readonly schemaName = signal(
     this.route.snapshot.queryParamMap.get('schema') || '',
   );
-  readonly localKind = signal<MetadataKind | ''>('');
+  /** The types switched on as chips; none selected means every type. Mirrored in the `types` query parameter. */
+  readonly selectedKinds = signal<ReadonlySet<string>>(
+    kindsFromParam(this.route.snapshot.queryParamMap?.get('types')),
+  );
+  readonly kindChips: readonly SelectableChip[] = metadataKinds.map((kind) => ({
+    id: kind,
+    label: metadataGroupTitles[kind],
+  }));
   readonly tag = signal('');
   readonly status = signal<SearchStatus | undefined>(undefined);
   readonly snapshot = signal<SearchSnapshot | undefined>(undefined);
@@ -854,8 +851,6 @@ export class QuickSearchPageComponent {
   readonly error = signal('');
   readonly busy = signal(false);
   readonly searched = signal(false);
-  readonly localKinds = metadataKinds;
-  readonly groupTitles = metadataGroupTitles;
   readonly names = kindNames;
   readonly icons = kindIcons;
   readonly label = searchChipLabel;
@@ -929,11 +924,11 @@ export class QuickSearchPageComponent {
         )
         .map((item) => ({ item, field: 'tag', matched: q, rank: 0 }));
     }
-    const kind = this.localKind(),
+    const kinds = this.selectedKinds(),
       tag = fold(this.tag().trim());
     return matchMetadata(items, q).filter(
       (m) =>
-        (!kind || m.item.kind === kind) &&
+        (!kinds.size || kinds.has(m.item.kind)) &&
         (!tag || m.item.tags.some((t) => fold(t).includes(tag))),
     );
   });
@@ -1110,6 +1105,11 @@ export class QuickSearchPageComponent {
         this.loadStatus();
         return;
       }
+      if (!this.schemaDetail && !this.discovery && !this.checkDetail()) {
+        const kinds = kindsFromParam(params.get('types'));
+        if (kindsToParam(kinds) !== kindsToParam(this.selectedKinds()))
+          this.selectedKinds.set(kinds);
+      }
       const query = params.get(this.discovery ? 'name' : 'q') || '';
       if (!this.schemaDetail && !this.checkDetail() && this.query() !== query) {
         // The effect asks the hosted index; never fence status, preview or index changes for a new query.
@@ -1239,19 +1239,31 @@ export class QuickSearchPageComponent {
     if (q === this.query()) return;
     this.query.set(q);
     this.hostedItems.set(undefined);
+    this.writeSearchUrl();
+  }
+  private writeSearchUrl(): void {
     const ref = this.project();
     if (!ref) return;
-    const params = q.trim() ? String(new URLSearchParams({ q: q.trim() })) : '';
+    const search = new URLSearchParams();
+    if (this.query().trim()) search.set('q', this.query().trim());
+    const types = kindsToParam(this.selectedKinds());
+    if (types) search.set('types', types);
     // Keep the address shareable without stacking a history entry per pause in typing.
     void this.router
-      .navigateByUrl(withQuery(projectPageHref(ref, ['quick-search']), params), {
-        replaceUrl: true,
-      })
+      .navigateByUrl(
+        withQuery(projectPageHref(ref, ['quick-search']), String(search)),
+        { replaceUrl: true },
+      )
       .catch(() => undefined);
   }
   clearFilters(): void {
-    this.localKind.set('');
+    this.onKinds(new Set());
     this.tag.set('');
+  }
+  /** A type chip was switched on or off: keep the choice in the address, like the search text. */
+  onKinds(kinds: ReadonlySet<string>): void {
+    this.selectedKinds.set(kinds);
+    this.writeSearchUrl();
   }
   retryMetadata(): void {
     const ref = this.project();

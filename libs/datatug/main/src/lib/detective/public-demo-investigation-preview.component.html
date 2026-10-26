@@ -12,103 +12,160 @@
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
-  @if (!projectReady()) {
-    <section class="detective-page" role="status">
-      Loading project context…
-    </section>
-  } @else if (!isCanonicalDemo()) {
-    <section
-      class="detective-page"
-      aria-labelledby="sample-unavailable-heading"
-    >
-      <h1 id="sample-unavailable-heading">
-        Sample
-        {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }} unavailable
-      </h1>
-      <ion-card
-        ><ion-card-content role="status"
-          >Read-only investigation samples are available only from the canonical
-          public DataTug demo project.</ion-card-content
-        ></ion-card
-      >
-      <ion-button fill="outline" [routerLink]="projectHref('overview')"
-        >Back to project</ion-button
-      >
-    </section>
-  } @else if (listing()) {
-    <section
-      class="detective-page public-demo-investigations"
-      aria-labelledby="sample-list-heading"
-    >
-      <h1 id="sample-list-heading">
-        Sample {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }}
-      </h1>
-      <p>
-        Curated, read-only examples from the Chinook demo. These are sample
-        content, not saved workspace records.
-      </p>
-      <ion-note class="scope-note"
-        >Explore the example, then open its public query or a Check.</ion-note
-      >
-      <ion-list
-        [attr.aria-label]="
-          sectionKind() === 'sessions' ? 'Sample Sessions' : 'Sample Incidents'
+  <sneat-datatug-page-content>
+    @if (!projectReady()) {
+      <sneat-datatug-notice-card cardTitle="Loading">
+        <p role="status">Loading project context…</p>
+      </sneat-datatug-notice-card>
+    } @else if (!isCanonicalDemo()) {
+      <sneat-datatug-notice-card
+        [cardTitle]="
+          'Sample ' +
+          (sectionKind() === 'sessions' ? 'Sessions' : 'Incidents') +
+          ' unavailable'
         "
+        tone="warning"
       >
-        <ion-item [routerLink]="exampleHref()" detail>
+        <p role="status">
+          Read-only investigation samples are available only from the canonical
+          public DataTug demo project.
+        </p>
+        <ion-button
+          noticeActions
+          fill="outline"
+          [routerLink]="projectHref('overview')"
+          >Back to project</ion-button
+        >
+      </sneat-datatug-notice-card>
+    } @else if (listing()) {
+      @if (sectionKind() === 'sessions') {
+        <sneat-datatug-notice-card
+          cardTitle="What Sessions are for"
+          testId="sessions-intro"
+        >
+          <p>
+            A Session keeps your working context, such as an order id, so you
+            enter it once and reuse it across queries, dashboards and Checks.
+          </p>
+          <p>Sessions are moving into Chat.</p>
+        </sneat-datatug-notice-card>
+      }
+      <sneat-datatug-list-card
+        class="public-demo-investigations"
+        [cardTitle]="
+          'Sample ' + (sectionKind() === 'sessions' ? 'Sessions' : 'Incidents')
+        "
+        [filterNoun]="sectionKind() === 'sessions' ? 'sessions' : 'incidents'"
+        testId="sample-investigations-list"
+        [count]="samples().length"
+        [matchCount]="rows().length"
+        [hideSort]="samples().length < 2"
+        [sortOptions]="sortOptions"
+        [(filter)]="filter"
+        [(sort)]="sort"
+        [(direction)]="direction"
+      >
+        <ion-item lines="full">
           <ion-label class="ion-text-wrap"
-            ><h2>{{ sample().title }}</h2>
-            <p>{{ sample().description }}</p></ion-label
+            ><p>
+              Curated, read-only examples from the demo project. These are
+              sample content, not saved workspace records. Explore an example,
+              then open its public query or a Check.
+            </p></ion-label
           >
         </ion-item>
-      </ion-list>
+        <ion-list
+          listRows
+          [attr.aria-label]="
+            sectionKind() === 'sessions'
+              ? 'Sample Sessions'
+              : 'Sample Incidents'
+          "
+        >
+          @for (row of rows(); track row.sample.id) {
+            <ion-item
+              button
+              detail
+              [lines]="$last ? 'none' : undefined"
+              [routerLink]="exampleHref(row.sample.id)"
+            >
+              <ion-icon
+                slot="start"
+                [icon]="sampleIcon"
+                color="medium"
+                aria-hidden="true"
+              />
+              <ion-label class="ion-text-wrap"
+                ><h2>
+                  <strong>{{ row.sample.title }}</strong>
+                </h2>
+                <p>{{ row.sample.description }}</p></ion-label
+              >
+            </ion-item>
+          }
+        </ion-list>
+      </sneat-datatug-list-card>
       <ng-container [ngTemplateOutlet]="continuation" />
-    </section>
-  } @else if (!example()) {
-    <section class="detective-page" aria-labelledby="sample-missing-heading">
-      <h1 id="sample-missing-heading">
-        Sample
-        {{ sectionKind() === 'sessions' ? 'Session' : 'Incident' }} unavailable
-      </h1>
-      <ion-card
-        ><ion-card-content role="status"
-          >This sample ID is not in the public demo catalog. No saved changes
-          were made.</ion-card-content
-        ></ion-card
+    } @else if (!example()) {
+      <sneat-datatug-notice-card
+        [cardTitle]="
+          'Sample ' +
+          (sectionKind() === 'sessions' ? 'Session' : 'Incident') +
+          ' unavailable'
+        "
+        tone="warning"
       >
-      <ion-button fill="outline" [routerLink]="listHref()"
-        >Back to
-        {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }}</ion-button
-      >
-    </section>
-  } @else {
-    <article
-      class="detective-page public-demo-investigations"
-      aria-labelledby="sample-detail-heading"
-    >
-      <h1 id="sample-detail-heading">{{ sample().title }}</h1>
-      <ion-note class="scope-note"
-        >Read-only sample
-        {{ sectionKind() === 'sessions' ? 'Session' : 'Incident' }} · public demo ·
-        no saved changes</ion-note
-      >
-      <ion-card
-        ><ion-card-content>
-          <p>{{ sample().story }}</p>
-          <h2>Investigation context</h2>
-          <dl>
-            <dt>Dataset</dt>
-            <dd>Chinook</dd>
-            <dt>Baseline</dt>
-            <dd>Published pinned demo data</dd>
-            <dt>Expected customers</dt>
-            <dd>60</dd>
-            <dt>Observed customers</dt>
-            <dd>59</dd>
-          </dl>
-          <h2>Continue the investigation</h2>
+        <p role="status">
+          This sample ID is not in the public demo catalog. No saved changes
+          were made.
+        </p>
+        <ion-button noticeActions fill="outline" [routerLink]="listHref()"
+          >Back to
+          {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }}</ion-button
+        >
+      </sneat-datatug-notice-card>
+    } @else {
+      <article class="public-demo-investigations">
+        <ion-card>
+          <ion-item-divider color="light">
+            <ion-label class="ion-text-wrap">
+              <h1>{{ sample().title }}</h1>
+            </ion-label>
+            <ion-button
+              slot="end"
+              fill="clear"
+              size="small"
+              [routerLink]="listHref()"
+              >Back to
+              {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }}</ion-button
+            >
+          </ion-item-divider>
+          <ion-card-content>
+            <ion-note class="scope-note"
+              >Read-only sample
+              {{ sectionKind() === 'sessions' ? 'Session' : 'Incident' }} ·
+              public demo · no saved changes</ion-note
+            >
+            <p>{{ sample().story }}</p>
+            <h2>Investigation context</h2>
+            <dl>
+              <dt>Dataset</dt>
+              <dd>Chinook</dd>
+              <dt>Baseline</dt>
+              <dd>Published pinned demo data</dd>
+              <dt>Expected customers</dt>
+              <dd>60</dd>
+              <dt>Observed customers</dt>
+              <dd>59</dd>
+            </dl>
+          </ion-card-content>
+        </ion-card>
+        <ion-card>
+          <ion-item-divider color="light">
+            <ion-label><h2>Continue the investigation</h2></ion-label>
+          </ion-item-divider>
           <ion-list aria-label="Public investigation links">
-            <ion-item [routerLink]="queryHref()" detail
+            <ion-item button [routerLink]="queryHref()" detail lines="full"
               ><ion-label class="ion-text-wrap"
                 ><h3>Customer inventory</h3>
                 <p>
@@ -118,8 +175,10 @@
               ></ion-item
             >
             <ion-item
+              button
               [routerLink]="checkHref('chinook-customer-coverage')"
               detail
+              lines="full"
               ><ion-label class="ion-text-wrap"
                 ><h3>Verify customer coverage</h3>
                 <p>
@@ -128,8 +187,10 @@
               ></ion-item
             >
             <ion-item
+              button
               [routerLink]="checkHref('chinook-customer-coverage-failure')"
               detail
+              lines="none"
               ><ion-label class="ion-text-wrap"
                 ><h3>Inspect intentional failure</h3>
                 <p>
@@ -138,47 +199,44 @@
               ></ion-item
             >
           </ion-list>
-        </ion-card-content></ion-card
-      >
-      <ion-button fill="outline" [routerLink]="listHref()"
-        >Back to
-        {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }}</ion-button
-      >
-      <ng-container [ngTemplateOutlet]="continuation" />
-    </article>
-  }
+        </ion-card>
+        <ng-container [ngTemplateOutlet]="continuation" />
+      </article>
+    }
+  </sneat-datatug-page-content>
   <ng-template #continuation>
-    <ion-card>
-      <ion-card-content>
-        @if (sectionKind() === 'sessions') {
-          <p>
-            Continue in a private Detective demo with saved Sessions after
-            sign-in. This sample makes no saved changes.
-          </p>
-          <sneat-datatug-detective-demo-starter destination="sessions" />
-          <p>
-            Already using the CLI? Open the web UI link printed by
-            <code>datatug serve</code>, choose your project, and open Sessions.
-            Enable writes on the local server to save changes.
-          </p>
-        } @else {
-          <p>
-            Create an Incident first in a private project after sign-in. Start a
-            separate Detective Case when you are ready to investigate.
-            This public sample makes no saved changes.
-          </p>
-          <sneat-datatug-detective-demo-starter destination="incidents" />
-          <p>
-            Already using the CLI? Open the web UI link printed by
-            <code>datatug serve</code>, choose your project, and open Incidents.
-            Enable writes on the local server to save changes.
-          </p>
-        }
+    <sneat-datatug-notice-card
+      [cardTitle]="
+        sectionKind() === 'sessions'
+          ? 'Continue in a private demo'
+          : 'Create an Incident in a private project'
+      "
+      testId="investigation-continuation"
+    >
+      @if (sectionKind() === 'sessions') {
         <p>
-          <a href="https://datatug.io/apps/cli/">Set up the DataTug CLI</a>
-          for the full local workflow.
+          Continue in a private Detective demo with saved Sessions after
+          sign-in. This sample makes no saved changes.
         </p>
-      </ion-card-content>
-    </ion-card>
+      } @else {
+        <p>
+          Create an Incident first in a private project after sign-in. Start a
+          separate Detective Case when you are ready to investigate. This public
+          sample makes no saved changes.
+        </p>
+      }
+      <p>
+        Already using the CLI? Open the web UI link printed by
+        <code>datatug serve</code>, choose your project, and open
+        {{ sectionKind() === 'sessions' ? 'Sessions' : 'Incidents' }}. Enable
+        writes on the local server to save changes.
+        <a href="https://datatug.io/apps/cli/">Set up the DataTug CLI</a>
+        for the full local workflow.
+      </p>
+      <sneat-datatug-detective-demo-starter
+        noticeActions
+        [destination]="sectionKind() === 'sessions' ? 'sessions' : 'incidents'"
+      />
+    </sneat-datatug-notice-card>
   </ng-template>
 </ion-content>

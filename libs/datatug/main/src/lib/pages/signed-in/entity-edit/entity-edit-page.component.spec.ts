@@ -134,7 +134,7 @@ describe('EntityEditPage re-targets the back button once the project arrives (zo
     await fixture.whenStable();
 
     expect(findBackButton().defaultHref).toBe(
-      '/store/firestore/project/p1/entities',
+      '/store/firestore/project/p1/meanings',
     );
   });
 
@@ -143,17 +143,17 @@ describe('EntityEditPage re-targets the back button once the project arrives (zo
     [
       'an agent project',
       { projectId: 'datatug-demo-project', storeId: 'localhost:8989' },
-      '/store/localhost:8989/project/datatug-demo-project/entities',
+      '/store/localhost:8989/project/datatug-demo-project/meanings',
     ],
     [
       'a GitHub project',
       { projectId: 'chinook-demo@datatug@', storeId: 'github.com' },
-      '/project/github.com/datatug/chinook-demo/entities',
+      '/project/github.com/datatug/chinook-demo/meanings',
     ],
     [
       'a GitHub project in a folder',
       { projectId: 'r@o@d', storeId: 'github.com' },
-      '/project/github.com/o/r/d/-/entities',
+      '/project/github.com/o/r/d/-/meanings',
     ],
   ])(
     'points the back button at the entities list of %s',

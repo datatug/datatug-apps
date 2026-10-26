@@ -5,50 +5,60 @@ import {
   Input,
   OnDestroy,
   computed,
+  effect,
   inject,
+  input,
   signal,
 } from '@angular/core';
 import { Router, RouterLink, UrlTree } from '@angular/router';
 import {
+  IonBadge,
   IonButton,
-  IonIcon,
   IonItem,
   IonLabel,
   IonList,
-  IonSegment,
-  IonSegmentButton,
 } from '@ionic/angular';
-import { Observable, Subscription } from 'rxjs';
+import { Observable, Subscription, of } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import {
-  textOutline,
-  calendarOutline,
-  arrowDownOutline,
-  arrowUpOutline,
-} from 'ionicons/icons';
-import type { IProjectRef } from '../../../core/project-context';
+  equalProjectRef,
+  type IProjectRef,
+} from '../../../core/project-context';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { QueriesService } from '../../../queries/queries.service';
 import { QueryListItemComponent } from '../../../components/query-list-item/query-list-item.component';
 import { QueryTextPreviewService } from '../../../components/query-list-item/query-text-preview.service';
 import { queryTypeLabel } from '../../../components/query-type-icon/query-type-icon.component';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
 import {
-  ProjectTabPanelComponent,
-  matchesOverviewFilter,
-} from './project-tab-panel.component';
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import {
+  SelectableChip,
+  SelectableChipsComponent,
+} from '../../../components/selectable-chips/selectable-chips.component';
 
 interface QueryLink {
   readonly id: string;
   readonly title: string;
   readonly type: string;
   readonly href: UrlTree;
-  readonly createdAt: string;
+  /** Undefined when the definition has no valid creation timestamp: no date is shown and it sorts last. */
+  readonly createdAt: string | undefined;
   readonly createdTime: number;
+  /** Comes from the user's personal queries rather than the shared tree. */
+  readonly personal: boolean;
   /** Lazily reads the query text for the row's hover preview. */
   readonly loadText: () => Observable<string | undefined>;
 }
 
-const previewLimit = 100;
+const defaultLimit = 100;
 
 function queryHref(router: Router, ref: IProjectRef, id: string): UrlTree {
   const page = projectPageHref(ref, ['query', id]);
@@ -69,20 +79,20 @@ function previewQueries(
   ref: IProjectRef,
   root: IQueryFolder,
   textOf: (id: string, listed?: string) => () => Observable<string | undefined>,
+  personal = false,
 ): QueryLink[] {
   const queries: QueryLink[] = [];
   const visit = (folder: IQueryFolder, path: string): void => {
     for (const query of folder.items ?? []) {
       const id = [path, query.id].filter(Boolean).join('/');
-      if (!isQueryCreationTime(query.createdAt)) {
-        throw new Error('Saved queries require a valid creation timestamp.');
-      }
+      const dated = isQueryCreationTime(query.createdAt);
       queries.push({
         id,
         title: query.title || query.id,
         type: query.request.queryType,
-        createdAt: query.createdAt,
-        createdTime: Date.parse(query.createdAt),
+        createdAt: dated ? query.createdAt : undefined,
+        createdTime: dated ? Date.parse(query.createdAt) : NaN,
+        personal,
         href: queryHref(router, ref, id),
         loadText: textOf(
           id,
@@ -98,92 +108,43 @@ function previewQueries(
   return queries.sort((a, b) => a.title.localeCompare(b.title));
 }
 
-/** A read-only overview of the same shared query tree used by the Queries page. */
+/**
+ * A read-only flat list of the shared query tree, in a list card: filter, sort (newest first by default) and a row
+ * limit. Used by the project overview (limit 100, a link to the Queries page when more match) and by the Queries
+ * page (`showAllButton`: the first `limit` rows and a "Show all" button; `typeChips`: query types as selectable
+ * chips; `syncUrl`: filter and sort in the URL).
+ */
 @Component({
   selector: 'sneat-datatug-project-queries-preview',
   standalone: true,
   imports: [
     ErrorStateComponent,
     RouterLink,
-    ProjectTabPanelComponent,
+    ListCardComponent,
     QueryListItemComponent,
+    SelectableChipsComponent,
+    IonBadge,
     IonButton,
-    IonIcon,
     IonItem,
     IonLabel,
     IonList,
-    IonSegment,
-    IonSegmentButton,
   ],
   template: `
-    <sneat-datatug-project-tab-panel
-      panelTitle="Queries"
+    <sneat-datatug-list-card
+      cardTitle="Queries"
       filterNoun="queries"
       testId="overview-queries-panel"
-      [titleHref]="listHref()"
+      [titleHref]="linkToPage() ? listHref() : undefined"
       [filterable]="state() === 'ready'"
+      [count]="state() === 'ready' ? allQueries().length : undefined"
+      [matchCount]="matchCount()"
+      [sortOptions]="sortOptions"
+      [hideSort]="state() !== 'ready'"
+      [syncUrl]="syncUrl()"
       [(filter)]="filter"
+      [(sort)]="sortOrder"
+      [(direction)]="sortDirection"
     >
-      <ng-container tabPanelControls>
-        @if (state() === 'ready') {
-          <ion-segment
-            class="query-sort-segment"
-            aria-label="Sort project queries"
-            [value]="sortOrder()"
-            (ionChange)="setSortOrder($event.detail.value)"
-          >
-            <ion-segment-button
-              value="alphabetical"
-              layout="icon-start"
-              aria-label="Alphabetically"
-              title="Alphabetically"
-              ><ion-icon [icon]="textIcon" aria-hidden="true" /><ion-label
-                class="query-sort-label"
-                >Alphabetically</ion-label
-              ><ion-label class="query-sort-short-label" aria-hidden="true"
-                >Name</ion-label
-              ></ion-segment-button
-            >
-            <ion-segment-button
-              value="newest"
-              layout="icon-start"
-              aria-label="Last added"
-              title="Last added"
-              ><ion-icon [icon]="calendarIcon" aria-hidden="true" /><ion-label
-                class="query-sort-label"
-                >Last added</ion-label
-              ><ion-label class="query-sort-short-label" aria-hidden="true"
-                >Date</ion-label
-              ></ion-segment-button
-            >
-          </ion-segment>
-          <ion-button
-            class="query-sort-direction"
-            fill="clear"
-            size="small"
-            color="medium"
-            (click)="toggleSortDirection()"
-            [attr.aria-label]="directionLabel() + '. Reverse sort order'"
-            [attr.title]="directionLabel()"
-          >
-            <ion-icon
-              slot="start"
-              [icon]="
-                sortDirection() === 'descending'
-                  ? descendingIcon
-                  : ascendingIcon
-              "
-              aria-hidden="true"
-            />
-            <span class="query-sort-direction-label">{{
-              directionLabel()
-            }}</span>
-            <span class="query-sort-direction-short-label" aria-hidden="true">{{
-              shortDirectionLabel()
-            }}</span>
-          </ion-button>
-        }
-      </ng-container>
       @if (state() === 'loading') {
         <ion-list>
           <ion-item><ion-label>Loading project queries…</ion-label></ion-item>
@@ -203,14 +164,19 @@ function previewQueries(
             ></ion-item
           >
         </ion-list>
-      } @else {
-        @if (matchCount() > queries().length) {
-          <p class="query-limit" role="status">
-            Showing {{ queries().length }} of {{ matchCount() }} queries.
-            <a [routerLink]="listHref()">View all queries</a>
-          </p>
+      }
+      @if (state() === 'ready') {
+        @if (typeChips() && typeItems().length > 1) {
+          <sneat-datatug-selectable-chips
+            class="type-chips"
+            groupLabel="Query type"
+            [items]="typeItems()"
+            [(selected)]="selectedTypes"
+          />
         }
-        <ion-list>
+      }
+      @if (state() === 'ready') {
+        <ion-list listRows>
           @for (query of queries(); track query.id) {
             <sneat-datatug-query-list-item
               [queryTitle]="query.title"
@@ -219,73 +185,47 @@ function previewQueries(
               [href]="query.href"
               [titleTestId]="'saved-query-' + query.id"
               [loadText]="query.loadText"
-            />
-          } @empty {
-            <ion-item lines="none">
-              <ion-label color="medium"
-                >No queries match “{{ filter() }}”.</ion-label
-              >
-            </ion-item>
+            >
+              @if (query.personal) {
+                <p queryRowSubtitle>
+                  <ion-badge color="medium">Personal</ion-badge>
+                </p>
+              }
+            </sneat-datatug-query-list-item>
           }
         </ion-list>
       }
-    </sneat-datatug-project-tab-panel>
+      @if (state() === 'ready' && matchCount() > queries().length) {
+        <div class="query-limit" role="status" listFooter>
+          <span
+            >Showing {{ queries().length }} of {{ matchCount() }} queries.</span
+          >
+          @if (showAllButton()) {
+            <ion-button
+              fill="clear"
+              size="small"
+              data-testid="queries-show-all"
+              (click)="expanded.set(true)"
+              >Show all</ion-button
+            >
+          } @else {
+            <a [routerLink]="listHref()">View all queries</a>
+          }
+        </div>
+      }
+    </sneat-datatug-list-card>
   `,
   styles: [
     `
-      /* Compact, not full width: the segment shares one line with the panel
-         title and the direction toggle. */
-      /* Ionic lays a segment out as a grid of equal columns up to 360px
-         each; a compact segment sizes each button to its content instead. */
-      .query-sort-segment {
-        display: inline-flex;
-        width: auto;
-        flex: 0 0 auto;
-      }
-      .query-sort-segment ion-segment-button {
-        flex: 0 0 auto;
-        width: auto;
-        min-width: 0;
-        max-width: none;
-        min-height: 36px;
-        --padding-start: 10px;
-        --padding-end: 10px;
-        font-size: 0.75rem;
-        letter-spacing: 0.02em;
-        text-transform: none;
-      }
-      .query-sort-direction {
-        margin: 0;
-        text-transform: none;
-        letter-spacing: 0;
-      }
-      .query-sort-short-label,
-      .query-sort-direction-short-label {
-        display: none;
-      }
-      /* Phones: the sort orders keep their icon plus a one-word label
-         (Name, Date; Newest, A–Z) so the header keeps one line; the full
-         accessible names stay on the buttons. */
-      @media (max-width: 575px) {
-        .query-sort-segment ion-segment-button .query-sort-label,
-        .query-sort-direction-label {
-          display: none;
-        }
-        .query-sort-segment ion-segment-button .query-sort-short-label,
-        .query-sort-direction-short-label {
-          display: inline;
-        }
-        .query-sort-segment ion-segment-button {
-          --padding-start: 6px;
-          --padding-end: 6px;
-        }
-        .query-sort-direction {
-          --padding-start: 4px;
-          --padding-end: 4px;
-        }
+      .type-chips {
+        padding: 4px 12px 0;
       }
       .query-limit {
-        margin: 0 16px 12px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 12px;
+        padding: 4px 16px 8px;
         color: var(--dt-text-muted);
         font-size: 0.875rem;
       }
@@ -293,87 +233,123 @@ function previewQueries(
   ],
 })
 export class ProjectQueriesPreviewComponent implements OnDestroy {
+  constructor() {
+    // Personal queries load beside the shared ones; a tree that cannot be read here contributes nothing.
+    effect((onCleanup) => {
+      const ref = this.ref();
+      this.personalQueries.set([]);
+      if (!ref || !this.includePersonal()) return;
+      const personal = this.queriesService
+        .getQueriesFolder(ref, '~', 'personal')
+        .pipe(catchError(() => of(undefined)))
+        .subscribe((folder) => {
+          this.personalQueries.set(
+            folder
+              ? previewQueries(
+                  this.router,
+                  ref,
+                  folder,
+                  (id, listed) => this.textPreviews.loader(ref, id, listed),
+                  true,
+                )
+              : [],
+          );
+        });
+      onCleanup(() => personal.unsubscribe());
+    });
+  }
   private readonly queriesService = inject(QueriesService);
   private readonly router = inject(Router);
   private readonly textPreviews = inject(QueryTextPreviewService);
   private load?: Subscription;
-  protected readonly state = signal<'loading' | 'ready' | 'empty' | 'error'>(
-    'loading',
+  private readonly sharedState = signal<
+    'loading' | 'ready' | 'empty' | 'error'
+  >('loading');
+  private readonly sharedQueries = signal<readonly QueryLink[]>([]);
+  private readonly personalQueries = signal<readonly QueryLink[]>([]);
+  /** Shared queries, then the personal ones that no shared query already has. */
+  protected readonly allQueries = computed<readonly QueryLink[]>(() => {
+    const shared = this.sharedQueries();
+    const ids = new Set(shared.map((query) => query.id));
+    return [
+      ...shared,
+      ...this.personalQueries().filter((query) => !ids.has(query.id)),
+    ];
+  });
+  /** Personal queries alone are enough to leave the empty state. */
+  protected readonly state = computed(() =>
+    this.sharedState() === 'empty' && this.allQueries().length
+      ? 'ready'
+      : this.sharedState(),
   );
-  private readonly allQueries = signal<readonly QueryLink[]>([]);
   @Input() querySource?: Observable<IQueryFolder | null | undefined>;
-  protected readonly sortOrder = signal<'alphabetical' | 'newest'>('newest');
-  protected readonly sortDirection = signal<'ascending' | 'descending'>(
-    'descending',
+  /** Rows shown before the "Show all" button / "View all queries" link. */
+  readonly limit = input(defaultLimit);
+  /** Offer a "Show all" button instead of a link to the Queries page. */
+  readonly showAllButton = input(false);
+  /** Whether the title links to the Queries page (off on that page itself). */
+  readonly linkToPage = input(true);
+  /**
+   * Also list the user's personal queries (marked with a badge). A personal tree that cannot be read here (no agent
+   * for a GitHub project, an agent without personal support) just contributes nothing.
+   */
+  readonly includePersonal = input(false);
+  /** Show the query types present as selectable chips. */
+  readonly typeChips = input(false);
+  readonly syncUrl = input(false);
+  protected readonly expanded = signal(false);
+  protected readonly sortOptions = [SORT_BY_NEWEST, SORT_BY_NAME] as const;
+  protected readonly sortOrder = signal<string>(SORT_BY_NEWEST.id);
+  protected readonly sortDirection = signal<ListSortDirection>(
+    SORT_BY_NEWEST.defaultDirection,
   );
-  protected readonly textIcon = textOutline;
-  protected readonly calendarIcon = calendarOutline;
-  protected readonly descendingIcon = arrowDownOutline;
-  protected readonly ascendingIcon = arrowUpOutline;
-  protected readonly directionLabel = computed(() =>
-    this.sortOrder() === 'newest'
-      ? this.sortDirection() === 'descending'
-        ? 'Newest first'
-        : 'Oldest first'
-      : this.sortDirection() === 'ascending'
-        ? 'A–Z'
-        : 'Z–A',
-  );
-  /** The one-word form phones show next to the direction arrow. */
-  protected readonly shortDirectionLabel = computed(() =>
-    this.sortOrder() === 'newest'
-      ? this.sortDirection() === 'descending'
-        ? 'Newest'
-        : 'Oldest'
-      : this.sortDirection() === 'ascending'
-        ? 'A–Z'
-        : 'Z–A',
-  );
-  protected toggleSortDirection(): void {
-    this.sortDirection.update((value) =>
-      value === 'descending' ? 'ascending' : 'descending',
-    );
-  }
   /** The quick filter typed in the card; matches a query's title, type or id. */
   readonly filter = signal('');
+  /** Types switched on; none selected means every type. */
+  protected readonly selectedTypes = signal<ReadonlySet<string>>(new Set());
+  protected readonly typeItems = computed<readonly SelectableChip[]>(() =>
+    [...new Set(this.allQueries().map((query) => query.type))]
+      .sort(compareNames)
+      .map((type) => ({ id: type, label: queryTypeLabel(type) })),
+  );
   private readonly matching = computed(() => {
     const filter = this.filter();
-    return this.allQueries().filter((query) =>
-      matchesOverviewFilter(
-        filter,
-        query.title,
-        query.type,
-        queryTypeLabel(query.type),
-        query.id,
-      ),
+    const types = this.selectedTypes();
+    return this.allQueries().filter(
+      (query) =>
+        (!types.size || types.has(query.type)) &&
+        matchesListFilter(
+          filter,
+          query.title,
+          query.type,
+          queryTypeLabel(query.type),
+          query.id,
+        ),
     );
   });
   protected readonly matchCount = computed(() => this.matching().length);
+  /** Newest first by default, undated queries last, ties A-Z; or by name. */
+  protected readonly sorted = computed(() => {
+    const direction = this.sortDirection();
+    const byName = this.sortOrder() === SORT_BY_NAME.id;
+    return [...this.matching()].sort((a, b) => {
+      const name = compareNames(a.title, b.title) || compareNames(a.id, b.id);
+      if (byName) return applyListDirection(name, direction);
+      const aDated = Number.isFinite(a.createdTime);
+      const bDated = Number.isFinite(b.createdTime);
+      if (aDated !== bDated) return aDated ? -1 : 1;
+      if (aDated && a.createdTime !== b.createdTime) {
+        return applyListDirection(a.createdTime - b.createdTime, direction);
+      }
+      return name;
+    });
+  });
   protected readonly queries = computed(() =>
-    [...this.matching()]
-      .sort((a, b) => {
-        const direction = this.sortDirection() === 'ascending' ? 1 : -1;
-        const comparison =
-          this.sortOrder() === 'newest' && a.createdTime !== b.createdTime
-            ? a.createdTime > b.createdTime
-              ? 1
-              : -1
-            : a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
-        return direction * comparison;
-      })
-      .slice(0, previewLimit),
+    this.expanded() ? this.sorted() : this.sorted().slice(0, this.limit()),
   );
-
-  /** Choosing a sort field starts it in its natural direction: names A→Z, dates newest first. */
-  protected setSortOrder(value: unknown): void {
-    if (value !== 'alphabetical' && value !== 'newest') return;
-    if (value === this.sortOrder()) return;
-    this.sortOrder.set(value);
-    this.sortDirection.set(value === 'alphabetical' ? 'ascending' : 'descending');
-  }
-  protected readonly total = signal(0);
   protected readonly failure = signal<unknown>(undefined);
   private currentRef?: IProjectRef;
+  private readonly ref = signal<IProjectRef | undefined>(undefined);
 
   protected retry(): void {
     this.projectRef = this.currentRef;
@@ -382,15 +358,22 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
 
   @Input() set projectRef(ref: IProjectRef | undefined) {
     this.load?.unsubscribe();
+    // A retry (same project) keeps what the person typed, or what the URL restored, and the personal rows (the
+    // personal-queries effect does not rerun for the same ref object, so clearing them here would lose them).
+    if (!equalProjectRef(this.currentRef, ref)) {
+      this.personalQueries.set([]);
+      this.filter.set('');
+      this.selectedTypes.set(new Set());
+      this.expanded.set(false);
+    }
     this.currentRef = ref;
+    this.ref.set(ref);
     this.failure.set(undefined);
-    this.allQueries.set([]);
-    this.total.set(0);
-    this.filter.set('');
+    this.sharedQueries.set([]);
     this.listHref.set(
       ref ? this.router.parseUrl(projectPageHref(ref, 'queries')) : undefined,
     );
-    this.state.set('loading');
+    this.sharedState.set('loading');
     if (!ref) return;
     this.load = (
       this.querySource ??
@@ -404,18 +387,17 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
                 this.textPreviews.loader(ref, id, listed),
               )
             : [];
-          this.total.set(all.length);
-          this.allQueries.set(all);
-          this.state.set(all.length ? 'ready' : 'empty');
+          this.sharedQueries.set(all);
+          this.sharedState.set(all.length ? 'ready' : 'empty');
         } catch (error) {
           this.failure.set(error);
-          this.allQueries.set([]);
-          this.state.set('error');
+          this.sharedQueries.set([]);
+          this.sharedState.set('error');
         }
       },
       error: (error) => {
         this.failure.set(error);
-        this.state.set('error');
+        this.sharedState.set('error');
       },
     });
   }

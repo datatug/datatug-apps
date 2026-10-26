@@ -15,45 +15,24 @@
     <ion-label color="medium">{{ notice }}</ion-label>
   </ion-item>
 } @else {
-  <ion-item lines="full">
+  <ion-item lines="none">
     <ion-input
       [disabled]="!currentFolder"
       placeholder="Filter"
-      [(ngModel)]="filter"
-      (ionChange)="applyFilter()"
+      aria-label="Filter queries"
+      fill="outline"
+      [clearInput]="true"
+      [value]="filter"
+      (ionInput)="filter = $any($event).detail.value ?? ''; applyFilter()"
     />
-    <ion-buttons slot="end">
-      <!--					<ion-segment>-->
-      <!--						<ion-segment-button>SQL</ion-segment-button>-->
-      <!--						<ion-segment-button>HTTP</ion-segment-button>-->
-      <!--					</ion-segment>-->
-      @if (filter || type !== '*') {
-        <ion-button (click)="clearFilter()" color="medium" title="Clear filter">
-          <ion-icon name="close-outline" />
-        </ion-button>
-      }
-      <ion-button
-        (click)="setQueryType('SQL')"
-        [color]="type === 'SQL' ? 'success' : 'medium'"
-      >
-        <ion-icon
-          slot="start"
-          [name]="type === 'SQL' ? 'checkbox-outline' : 'terminal-outline'"
-        />
-        <ion-label>SQL</ion-label>
-      </ion-button>
-      <ion-button
-        (click)="setQueryType('HTTP')"
-        [color]="type === 'HTTP' ? 'success' : 'medium'"
-      >
-        <ion-icon
-          slot="start"
-          [name]="type === 'HTTP' ? 'checkbox-outline' : 'earth-outline'"
-        />
-        <ion-label>HTTP</ion-label>
-      </ion-button>
-    </ion-buttons>
   </ion-item>
+  <sneat-datatug-selectable-chips
+    class="query-type-chips"
+    groupLabel="Query type"
+    [items]="typeChips"
+    [selected]="selectedTypes"
+    (selectedChange)="setSelectedTypes($event)"
+  />
   @if (!isFiltering() && currentFolder.folders) {
     <ion-item-divider>
       @if (!parentFolders.length) {
@@ -126,7 +105,7 @@
       <ion-label>..</ion-label>
     </ion-item>
   }
-  @if (filter) {
+  @if (isFiltering()) {
     @for (item of filteredItems || []; track item.query.id) {
       <sneat-datatug-query-list-item
         [queryTitle]="item.query.title || item.query.id"
@@ -149,14 +128,14 @@
       </sneat-datatug-query-list-item>
     }
   }
-  @if (!filter && currentFolder) {
+  @if (!isFiltering() && currentFolder) {
     @for (folder of currentFolder.folders; track folder.id) {
       <ion-item tappable (click)="cd(folder.id)">
         <ion-icon name="folder-outline" slot="start" color="primary" />
         <ion-label>{{ folder.id }}</ion-label>
       </ion-item>
     }
-    @for (query of currentFolder.items; track query.id) {
+    @for (query of typedItems; track query.id) {
       <!-- The list shows title, type badge, date and actions only; the query text is a hover/focus preview. -->
       <sneat-datatug-query-list-item
         [queryTitle]="query.title || query.id"

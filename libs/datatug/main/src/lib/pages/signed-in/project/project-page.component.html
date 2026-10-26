@@ -18,6 +18,7 @@
 </ion-header>
 
 <ion-content color="light">
+<sneat-datatug-page-content>
   <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
   <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
   <sneat-datatug-project-quick-search-box
@@ -26,17 +27,21 @@
     [(query)]="quickSearchQuery"
   />
   @if (projectMetadata().length) {
-    <p class="project-context-meta" aria-label="Project connection details">
-      @for (item of projectMetadata(); track item) {
-        <span>{{ item }}</span>
-        @if (!$last) {
-          <span aria-hidden="true">·</span>
-        }
-      }
+    <sneat-datatug-meta-badges
+      class="project-context-meta"
+      groupLabel="Project connection details"
+      [items]="projectMetadata()"
+    >
       @if (publicDataHref(); as href) {
-        <a [routerLink]="href">Public data lookup</a>
+        <ion-button
+          fill="clear"
+          size="small"
+          class="public-data-link"
+          [routerLink]="href"
+          >Public data lookup</ion-button
+        >
       }
-    </p>
+    </sneat-datatug-meta-badges>
   }
   @if (metadataState() === 'unavailable' && !metadataReadError()) {
     <p class="project-metadata-unavailable" role="status">
@@ -61,20 +66,21 @@
     />
   }
 
-  @if (project()?.ref; as projectRef) {
-    <sneat-datatug-github-reauthorization-banner
-      [projectRef]="projectRef"
-      [publicRepository]="project()?.brief?.access === 'public'"
-    />
-  }
+  <!-- The GitHub banner and the sandbox offer share one row on wide screens and stack on narrow ones. -->
+  <div class="overview-notices">
+    @if (project()?.ref; as projectRef) {
+      <sneat-datatug-github-reauthorization-banner
+        [projectRef]="projectRef"
+        [publicRepository]="project()?.brief?.access === 'public'"
+      />
+    }
 
-  @if (sandboxHref(); as href) {
-    <sneat-datatug-project-overview-card
-      class="sandbox-summary"
-      cardTitle="Private DemoDB sandbox"
-      testId="overview-sandbox-summary"
-    >
-      <ion-card-content class="card-message-row">
+    @if (sandboxHref(); as href) {
+      <sneat-datatug-notice-card
+        class="sandbox-summary"
+        cardTitle="Private DemoDB sandbox"
+        testId="overview-sandbox-summary"
+      >
         @if (signedIn()) {
           <p>
             Create a private, writable clone of six sample databases for your
@@ -86,24 +92,26 @@
             for your registered account.
           </p>
         }
-        <ion-button fill="outline" [routerLink]="href">{{
+        <ion-button noticeActions fill="outline" [routerLink]="href">{{
           signedIn()
             ? 'Set up private sandbox'
             : 'Sign in to use a private sandbox'
         }}</ion-button>
-      </ion-card-content>
-    </sneat-datatug-project-overview-card>
-  }
+      </sneat-datatug-notice-card>
+    }
+  </div>
 
   @if (!project()?.ref?.spaceID && !everythingFailed()) {
     <section class="overview-environments" aria-label="Project environments">
-      <button
-        type="button"
+      <ion-button
         class="environment-label"
+        fill="clear"
+        size="small"
+        color="dark"
         (click)="goEnvironments()"
       >
-        Environments:
-      </button>
+        Environments
+      </ion-button>
       @if (projectItemsUnsupported()) {
         <p role="status">
           Environment shortcuts are unavailable for this project connection or
@@ -120,16 +128,17 @@
       } @else if (environments(); as items) {
         <div class="environment-strip">
           @for (environment of items; track environment.id) {
-            <button
-              type="button"
+            <ion-chip
               class="environment-shortcut"
-              [class.environment-danger]="
-                environmentPresentation(environment).tone === 'danger'
-              "
-              [class.environment-warning]="
-                environmentPresentation(environment).tone === 'warning'
-              "
+              tabindex="0"
+              role="button"
+              [outline]="true"
+              [color]="environmentPresentation(environment).tone"
               (click)="goEnvironment(environment)"
+              (keydown.enter)="goEnvironment(environment)"
+              (keydown.space)="
+                $event.preventDefault(); goEnvironment(environment)
+              "
               [attr.aria-label]="
                 'Open ' +
                 environmentPresentation(environment).label +
@@ -140,14 +149,14 @@
                 [icon]="environmentPresentation(environment).icon"
                 aria-hidden="true"
               />
-              <span>{{ environmentPresentation(environment).label }}</span>
+              <ion-label>{{ environmentPresentation(environment).label }}</ion-label>
               @if (
                 environmentPresentation(environment).safetyLabel;
                 as safety
               ) {
                 <small>{{ safety }}</small>
               }
-            </button>
+            </ion-chip>
           } @empty {
             <p>No environments have been configured yet.</p>
           }
@@ -160,35 +169,36 @@
         />
       }
     </section>
-    <nav
+    <ion-segment
       class="overview-tabs"
-      role="group"
       aria-label="Project overview sections"
+      [value]="activeTab()"
+      (ionChange)="selectTab($event.detail.value)"
     >
       @for (tab of overviewTabs; track tab.id) {
-        <button
-          type="button"
-          [class.active]="activeTab() === tab.id"
+        <ion-segment-button
+          layout="icon-start"
+          [value]="tab.id"
+          [attr.value]="tab.id"
           [attr.aria-label]="tab.label"
           [attr.aria-description]="
             tab.id === 'queries' && queryCount() !== undefined
               ? queryCount() + ' queries'
               : null
           "
-          [attr.aria-pressed]="activeTab() === tab.id"
-          (click)="selectTab(tab.id)"
         >
-          {{ tab.label }}
+          <ion-label>{{ tab.label }}</ion-label>
           @if (tab.id === 'queries' && queryCount() !== undefined) {
-            <ion-chip
+            <ion-badge
               class="overview-tab-count"
+              color="medium"
               [attr.aria-label]="queryCount() + ' queries'"
-              >{{ queryCount() }}</ion-chip
+              >{{ queryCount() }}</ion-badge
             >
           }
-        </button>
+        </ion-segment-button>
       }
-    </nav>
+    </ion-segment>
   }
 
   <!--	<sneat-datatug-card-list [projItemType]="DbModel"-->
@@ -239,8 +249,8 @@
     </ion-card>
   } @else if (activeTab() === 'boards') {
     @if (projectAssetsUnsupported()) {
-      <sneat-datatug-project-tab-panel
-        panelTitle="Boards"
+      <sneat-datatug-list-card
+        cardTitle="Boards"
         [titleHref]="sectionHref().boards"
         [filterable]="false"
       >
@@ -252,16 +262,21 @@
             ></ion-item
           ></ion-list
         >
-      </sneat-datatug-project-tab-panel>
+      </sneat-datatug-list-card>
     } @else {
-      <sneat-datatug-project-tab-panel
-        panelTitle="Boards"
+      <sneat-datatug-list-card
+        cardTitle="Boards"
         filterNoun="boards"
         testId="overview-boards-panel"
         [titleHref]="sectionHref().boards"
         [filterable]="!!boards()?.length"
+        [count]="boards()?.length"
+        [matchCount]="filteredBoards().length"
+        [sortOptions]="nameSortOptions"
         [(filter)]="boardFilter"
-        ><ion-list>
+        [(sort)]="boardSort"
+        [(direction)]="boardDirection"
+        ><ion-list listRows>
           @if (boardError()) {
             <sneat-datatug-error-state
               compact
@@ -270,9 +285,9 @@
               [hint]="boardErrorMessage()"
               (retry)="retryMetadata()"
             />
-          } @else if (boards(); as items) {
+          } @else if (boards()) {
             @for (board of filteredBoards(); track board.id) {
-              <!-- The list ends at the panel edge: no bottom rule under the last row. -->
+              <!-- The list ends at the card edge: no bottom rule under the last row. -->
               <ion-item
                 button
                 detail
@@ -287,15 +302,9 @@
                 <ion-label>{{ board.title || board.id }}</ion-label></ion-item
               >
             } @empty {
-              @if (items.length) {
-                <ion-item lines="none"
-                  ><ion-label color="medium"
-                    >No boards match “{{ boardFilter() }}”.</ion-label
-                  ></ion-item
-                >
-              } @else {
+              @if (!boards()?.length) {
                 <ion-item
-                  ><ion-label
+                  ><ion-label color="medium"
                     >No boards have been created yet.</ion-label
                   ></ion-item
                 >
@@ -304,7 +313,7 @@
           } @else {
             <ion-item><ion-label>Loading boards…</ion-label></ion-item>
           }
-        </ion-list></sneat-datatug-project-tab-panel
+        </ion-list></sneat-datatug-list-card
       >
     }
   } @else if (activeTab() === 'queries') {
@@ -315,8 +324,8 @@
   } @else if (activeTab() === 'databases') {
     <sneat-source-entries />
     @if (projectItemsUnsupported()) {
-      <sneat-datatug-project-tab-panel
-        panelTitle="Databases"
+      <sneat-datatug-list-card
+        cardTitle="Databases"
         [titleHref]="sectionHref().servers"
         [filterable]="false"
         ><ion-list
@@ -326,7 +335,7 @@
               branch.</ion-label
             ></ion-item
           ></ion-list
-        ></sneat-datatug-project-tab-panel
+        ></sneat-datatug-list-card
       >
     } @else if (sandboxHref()) {
       <sneat-datatug-demodb-connections [projectRef]="project()?.ref" />
@@ -337,29 +346,34 @@
     }
   } @else {
     @if (projectAssetsUnsupported()) {
-      <sneat-datatug-project-tab-panel
-        panelTitle="Entities"
+      <sneat-datatug-list-card
+        cardTitle="Meanings"
         [titleHref]="sectionHref().entities"
         [filterable]="false"
         ><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
-              >Entities are unavailable for this project connection or
+              >Meanings are unavailable for this project connection or
               branch.</ion-label
             ></ion-item
           ></ion-list
-        ></sneat-datatug-project-tab-panel
+        ></sneat-datatug-list-card
       >
     } @else {
-      <sneat-datatug-project-tab-panel
-        panelTitle="Entities"
+      <sneat-datatug-list-card
+        cardTitle="Meanings"
         filterNoun="entities"
         testId="overview-entities-panel"
         [titleHref]="sectionHref().entities"
         [filterable]="!!entities()?.length"
+        [count]="entities()?.length"
+        [matchCount]="filteredEntities().length"
+        [sortOptions]="nameSortOptions"
         [(filter)]="entityFilter"
+        [(sort)]="entitySort"
+        [(direction)]="entityDirection"
       >
-        <ion-list>
+        <ion-list listRows>
           @if (entityError()) {
             <sneat-datatug-error-state
               compact
@@ -368,11 +382,12 @@
               [hint]="entityErrorMessage()"
               (retry)="retryMetadata()"
             />
-          } @else if (entities(); as items) {
+          } @else if (entities()) {
             @for (entity of filteredEntities(); track entity.id) {
               <ion-item
                 button
                 detail
+                [lines]="$last ? 'none' : undefined"
                 (click)="goEntity(entity)"
                 data-testid="overview-entity-item"
               >
@@ -385,15 +400,9 @@
                 <ion-label>{{ entity.dbo?.title || entity.id }}</ion-label>
               </ion-item>
             } @empty {
-              @if (items.length) {
-                <ion-item lines="none"
-                  ><ion-label color="medium"
-                    >No entities match “{{ entityFilter() }}”.</ion-label
-                  ></ion-item
-                >
-              } @else {
+              @if (!entities()?.length) {
                 <ion-item
-                  ><ion-label
+                  ><ion-label color="medium"
                     >No entities have been created yet.</ion-label
                   ></ion-item
                 >
@@ -403,7 +412,7 @@
             <ion-item><ion-label>Loading entities…</ion-label></ion-item>
           }
         </ion-list>
-      </sneat-datatug-project-tab-panel>
+      </sneat-datatug-list-card>
     }
   }
   <!--	<sneat-datatug-card-list [projItemType]="Agent"-->
@@ -422,4 +431,5 @@
   <!--						(itemClick)="goEntity($event)"-->
   <!--						(cardTitleClick)="goFolder(Variable)"-->
   <!--	></sneat-datatug-card-list>-->
+</sneat-datatug-page-content>
 </ion-content>

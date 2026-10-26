@@ -203,6 +203,58 @@ test.describe('delete-duplicates journey', () => {
     expect(direct.status()).toBe(405);
   });
 
+  test('a q/queryType/connection/run link and a legacy sql/run fragment never inject or auto-run', async ({
+    page,
+    context,
+  }) => {
+    const audit = await installTransportAudit(context);
+    const injected = 'SELECT 1 AS injected_public_handoff;';
+    const attempts = [
+      `${publicChallengeHref()}&${new URLSearchParams({
+        q: injected,
+        queryType: 'sql',
+        connection: 'public-fixture',
+        run: '1',
+      }).toString()}`,
+      `${publicChallengeHref()}#${new URLSearchParams({
+        sql: injected,
+        connection: 'public-fixture',
+        run: '1',
+      }).toString()}`,
+    ];
+    for (const href of attempts) {
+      const { editor } = await openChallenge(page, href);
+      await expect(
+        page.getByTestId('public-sql-handoff-loading'),
+        'the challenge must not start ordinary public-source admission',
+      ).toHaveCount(0);
+      await expect(
+        page.getByTestId('public-sql-handoff-error'),
+        'an ignored handoff must not surface an ordinary admission error',
+      ).toHaveCount(0);
+      // A cold attempt has no editor until Start/Continue; a re-entered
+      // attempt may show its already-retained (blank) draft. Neither may show
+      // the handoff SQL or a result from its injected auto-run.
+      await expect(page.getByRole('grid')).toHaveCount(0);
+      if ((await editor.count()) === 0) await continueUntimed(page);
+      await expect(editor).toBeVisible();
+      const editorText = await readEditorText(page);
+      expect(editorText).not.toContain('injected_public_handoff');
+      expect(editorText).toBe('');
+      await expect(page.getByRole('grid')).toHaveCount(0);
+      const execs = await page.evaluate(() => {
+        const scope = window as unknown as {
+          __challengeWorkers?: { requests?: { op?: string }[] }[];
+        };
+        return (scope.__challengeWorkers ?? []).flatMap((worker) =>
+          (worker.requests ?? []).filter((request) => request.op === 'exec'),
+        ).length;
+      });
+      expect(execs, 'no challenge exploration may auto-run from the URL').toBe(0);
+      expect(audit.unexpected).toEqual([]);
+    }
+  });
+
   test('cold route → editor → run → wrong submit → two correct formulations → reload', async ({
     page,
     context,

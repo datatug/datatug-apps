@@ -131,7 +131,7 @@ test('a signed-in TEST Business buyer opens the Business project from datatug-cl
   );
   const [queriesResponse] = await Promise.all([
     allQueries,
-    page.goto(`${PROJECT_PATH}/-/queries?${PROJECT_QUERY}`),
+    page.goto(`${PROJECT_PATH}/-/queries?view=folders&${PROJECT_QUERY}`),
   ]);
   expect(queriesResponse.status(), 'all_queries status').toBeLessThan(300);
   // Read the body while it is still retained for this navigation.

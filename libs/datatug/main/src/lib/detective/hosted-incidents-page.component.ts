@@ -1,3 +1,4 @@
+import { PageContentComponent } from '../components/page-content/page-content.component';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { IncidentEmptyStateComponent } from '../incidents/incident-empty-state.component';
 import { incidentStarterDraft } from '../incidents/incident-starter-draft';
@@ -56,6 +57,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
   selector: 'sneat-datatug-hosted-incidents-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    PageContentComponent,
     BusinessClockChipComponent,
     RouterLink,
     IncidentEmptyStateComponent,
@@ -95,6 +97,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
     </ion-header>
     <ion-content color="light">
       <main class="detective-page">
+        <sneat-datatug-page-content>
         @if (scope.unsupported() || scope.context()?.kind === 'agent') {
           <p role="status">Hosted Incidents need a private Space project.</p>
         } @else if (!scope.context()) {
@@ -224,6 +227,7 @@ import { DetectiveCase, DetectiveState, DetectiveInputValue } from './models';
             }
           }
         }
+        </sneat-datatug-page-content>
       </main>
     </ion-content>
   `,

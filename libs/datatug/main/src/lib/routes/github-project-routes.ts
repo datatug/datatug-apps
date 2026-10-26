@@ -123,10 +123,10 @@ export function urlTreeOfPath(
 /** The parameters that carry a visitor's question: the project chat's `msg`, and the old name of it, `q`. */
 const QUESTION_PARAMS = ['msg', 'q'];
 
-/** The parameters that carry a question at this address: Quick Search owns `q`, so there only `msg` is one. */
+/** The parameters that carry a question at this address: Quick Search and the exact unsaved query editor own `q`; other pages retain the chat-privacy rule. */
 function questionParamsOf(segments: readonly UrlSegment[], allowSearchQuery: boolean): readonly string[] {
   const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
-  return allowSearchQuery && address.kind === 'project' && address.parts.rest === '/quick-search' ? ['msg'] : QUESTION_PARAMS;
+  return allowSearchQuery && address.kind === 'project' && ['/quick-search', '/query'].includes(address.parts.rest) ? ['msg'] : QUESTION_PARAMS;
 }
 
 /**

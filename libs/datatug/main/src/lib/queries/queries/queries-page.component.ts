@@ -1,11 +1,8 @@
 import { Component, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
   IonBackButton,
-  IonBadge,
-  IonButton,
   IonButtons,
   IonCard,
   IonCardContent,
@@ -18,8 +15,6 @@ import {
   IonList,
   IonSegment,
   IonSegmentButton,
-  IonSelect,
-  IonSelectOption,
   IonSpinner,
   IonToolbar,
 } from '@ionic/angular';
@@ -36,19 +31,18 @@ import { ProjectContextService } from '../../services/project/project-context.se
 import { DatatugServicesNavModule } from '../../services/nav/datatug-services-nav.module';
 import { DatatugQueriesServicesModule } from '../datatug-queries-services.module';
 import { QueriesTabComponent } from './queries-tab.component';
+import { PageContentComponent } from '../../components/page-content/page-content.component';
+import { ProjectQueriesPreviewComponent } from '../../pages/signed-in/project/project-queries-preview.component';
 import { SneatDatatugPageTitleComponent } from '../../components/page-title/sneat-datatug-page-title.component';
 import {
   ChallengeCatalogService,
   type ChallengeCatalogEntry,
 } from '../../challenges/challenge-catalog.service';
 
-// const paramTab = 'tab';
-const tabs = ['active', 'bookmarked', 'personal', 'shared'] as const;
-type Tab = (typeof tabs)[number];
-
-const paramOrderTagsBy = 'order-tags-by';
-const orderBys = ['count', 'title'];
-type OrderBy = (typeof orderBys)[number];
+const views = ['all', 'folders'] as const;
+type View = (typeof views)[number];
+const sources = ['shared', 'personal'] as const;
+type Source = (typeof sources)[number];
 
 @Component({
   selector: 'sneat-datatug-sql-queries',
@@ -85,21 +79,18 @@ type OrderBy = (typeof orderBys)[number];
     IonToolbar,
     IonBackButton,
     SneatDatatugPageTitleComponent,
-    IonButton,
     IonIcon,
     IonSegmentButton,
-    FormsModule,
     IonLabel,
     IonCard,
     IonCardContent,
+    IonItem,
     IonItemDivider,
     IonList,
     IonSpinner,
     QueriesTabComponent,
-    IonItem,
-    IonSelect,
-    IonSelectOption,
-    IonBadge,
+    ProjectQueriesPreviewComponent,
+    PageContentComponent,
     IonSegment,
     IonContent,
   ],
@@ -112,22 +103,28 @@ export class QueriesPageComponent
   private readonly router = inject(Router);
   private readonly projectContext = inject(ProjectContextService);
   private readonly challengeCatalog = inject(ChallengeCatalogService);
-  private readonly currentProjectRef = toSignal(this.projectContext.current$, { initialValue: undefined });
   public readonly challenges = signal<readonly ChallengeCatalogEntry[]>([]);
   public readonly challengesLoading = signal(false);
   public readonly challengesError = signal<string | undefined>(undefined);
+  /** Races a slow catalog read from a previous project; only the latest may write. */
+  private challengesRequest = 0;
 
   public isActiveView = false;
 
-  // noinspection SqlDialectInspection
-  public sql = 'select * from ';
-
-  public tab: Tab = 'shared';
-  public orderTagsBy: OrderBy = 'count';
-
-  public filter = '';
+  /**
+   * "All" is the flat list of every shared query; "By folder" is the folder tree of one source. A legacy
+   * `?tab=personal|shared` or `?folder=` link opens the folder view.
+   */
+  protected readonly view = signal<View>('all');
+  /** Which folder tree "By folder" browses. */
+  protected readonly source = signal<Source>('shared');
 
   public project?: IProjectContext;
+
+  protected readonly currentProjectRef = toSignal(
+    this.projectContext.current$,
+    { initialValue: undefined },
+  );
 
   public get defaultBackHref(): string {
     return projectPageHref(this.project?.ref ?? this.currentProjectRef());
@@ -140,22 +137,38 @@ export class QueriesPageComponent
     });
     this.route.queryParamMap.subscribe((q) => {
       const tab = q.get('tab');
-      this.tab = tab && tabs.includes(tab as Tab) ? (tab as Tab) : 'shared';
-
-      const orderBy = q.get(paramOrderTagsBy);
-      this.orderTagsBy =
-        orderBy && orderBys.includes(orderBy as OrderBy)
-          ? (orderBy as OrderBy)
-          : 'count';
+      const legacySource = sources.find((source) => source === tab);
+      const view = views.find((candidate) => candidate === q.get('view'));
+      // A legacy `?tab=` link or a `?folder=` deep link is a folder-tree address.
+      this.view.set(
+        view ?? (legacySource || q.get('folder') ? 'folders' : 'all'),
+      );
+      this.source.set(legacySource ?? 'shared');
     });
   }
 
-  public updateUrlWithOrderTagsBy(): void {
-    this.setUrlParam(paramOrderTagsBy, this.orderTagsBy);
+  public setView(value: unknown): void {
+    const view = views.find((candidate) => candidate === value);
+    if (!view || view === this.view()) return;
+    this.view.set(view);
+    this.setUrlParams({
+      view: view === 'all' ? null : view,
+      tab: null,
+      folder: null,
+    });
   }
 
-  private async loadChallenges(ref: IProjectContext['ref'] | undefined): Promise<void> {
+  /**
+   * Lists the project's published challenge revisions beside both query views.
+   * A delayed read is applied only for the exact project key it began with, and
+   * only if no later read has superseded it, so a previous project's loading or
+   * error state can never overwrite the current one.
+   */
+  private async loadChallenges(
+    ref: IProjectContext['ref'] | undefined,
+  ): Promise<void> {
     const key = ref ? JSON.stringify(ref) : '';
+    const request = ++this.challengesRequest;
     this.challengesLoading.set(true);
     this.challengesError.set(undefined);
     this.challenges.set([]);
@@ -176,32 +189,37 @@ export class QueriesPageComponent
             }),
         });
       });
-      if (
-        key !== (this.currentProjectRef() ? JSON.stringify(this.currentProjectRef()) : '')
-      )
-        return;
+      if (request !== this.challengesRequest) return;
+      if (key !== this.projectKey()) return;
       this.challenges.set(result.entries);
       this.challengesError.set(result.error);
     } finally {
-      this.challengesLoading.set(false);
+      if (request === this.challengesRequest) this.challengesLoading.set(false);
     }
   }
 
-  public updateUrlWithCurrentTab(): void {
-    this.setUrlParam('tab', this.tab);
+  private projectKey(): string {
+    const ref = this.currentProjectRef();
+    return ref ? JSON.stringify(ref) : '';
   }
 
-  public setUrlParam(name: string, value: string): void {
-    const queryParams: Params = { [name]: value };
+  public setSource(value: unknown): void {
+    const source = sources.find((candidate) => candidate === value);
+    if (!source || source === this.source()) return;
+    this.source.set(source);
+    this.setUrlParams({ view: 'folders', tab: source, folder: null });
+  }
+
+  private setUrlParams(queryParams: Params): void {
     this.router
       .navigate([], {
         relativeTo: this.route,
-        queryParams: queryParams,
-        queryParamsHandling: 'merge', // remove to replace all query params by provided
+        queryParams,
+        queryParamsHandling: 'merge',
       })
       .catch(
         this.errorLogger.logErrorHandler(
-          `failed to update url with query parameter "${name}"`,
+          'failed to update url with query parameters',
         ),
       );
   }

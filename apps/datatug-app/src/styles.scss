@@ -1111,14 +1111,10 @@ ion-app:not(.compact-header-mode) .shell-adopted-menu {
 }
 
 // Home "Other ways": the agent illustration tile is a light gradient with dark ink; in dark it becomes a dark tile
-// with light ink (the terminal preview is dark in both themes). Global, to stay inside the component style budget.
+// with light ink (the terminal preview keeps its light surround so the mock window stands out). Global, to stay inside the component style budget.
 .ion-palette-dark sneat-datatug-platform-block {
   .agent-preview {
     background: linear-gradient(110deg, #1e1e1e 15%, #25282d 100%);
-  }
-
-  .terminal-preview {
-    background: linear-gradient(145deg, #1b2230, #20283a 75%);
   }
 
   .agent-art {
@@ -1141,4 +1137,9 @@ ion-app:not(.compact-header-mode) .shell-adopted-menu {
       color: #b8bac2;
     }
   }
+}
+
+// Cards placed directly in a page's content (pages not wrapped in sneat-datatug-page-content) share its 16px side inset.
+ion-content > ion-card {
+  margin-inline: 16px;
 }

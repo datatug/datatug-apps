@@ -67,6 +67,11 @@ interface IProjectTopLevelPage {
 @Component({
   selector: 'sneat-datatug-project-menu-top',
   templateUrl: './project-menu-top.component.html',
+  // Each item sits in its own ion-menu-toggle, so the shared `.last-child-no-border`
+  // (ion-item:last-child) would match every item; drop the line under the last one only.
+  styles: [
+    'ion-menu-toggle:last-of-type > ion-item { --border-width: 0; --inner-border-width: 0; }',
+  ],
   imports: [
     IonBadge,
     IonItem,
@@ -188,7 +193,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
       { path: 'watch', title: 'Watch', icon: 'eye-outline' },
       { path: 'incidents', title: 'Incidents', icon: 'warning-outline' },
-      { path: 'work', title: 'Work', icon: 'briefcase-outline' },
+      { path: 'work', title: 'Work items', icon: 'briefcase-outline' },
       {
         path: 'sessions',
         title: 'Sessions',
@@ -219,12 +224,6 @@ export class ProjectMenuTopComponent implements OnDestroy {
         title: 'Boards',
         icon: 'easel-outline',
         count: (proj) => proj?.boards?.length,
-      },
-      {
-        path: 'entities',
-        title: 'Entities',
-        icon: 'book-outline',
-        count: (proj) => proj?.entities?.length,
       },
       {
         path: 'meanings',
