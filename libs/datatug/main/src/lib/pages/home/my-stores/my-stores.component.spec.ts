@@ -49,7 +49,7 @@ describe('MyStoresComponent', () => {
     userStates$.next({ status: 'authenticated', record: null });
     await fixture.whenStable();
 
-    expect(fixture.nativeElement.textContent).toContain('Connected stores');
+    expect(fixture.nativeElement.textContent).not.toContain('Connected stores');
     expect(fixture.nativeElement.textContent).not.toContain(
       'Compare storage options',
     );

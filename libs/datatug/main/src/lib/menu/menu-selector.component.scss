@@ -8,6 +8,12 @@
   --min-height: 56px;
 }
 
+// Store, Project and Environments share one card: no line under whichever selector is last.
+:host:last-child .menu-selector-item {
+  --border-width: 0;
+  --inner-border-width: 0;
+}
+
 .menu-selector-icon {
   display: flex;
   align-items: center;

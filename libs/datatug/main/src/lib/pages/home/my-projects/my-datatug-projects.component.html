@@ -56,7 +56,9 @@
 
   @if (
     authState?.status === 'notAuthenticated' ||
-    (authState?.status === 'authenticated' && userRecordLoaded && !projects?.length)
+    (authState?.status === 'authenticated' &&
+      userRecordLoaded &&
+      !projects?.length)
   ) {
     <img
       class="empty-project-visual"
@@ -69,47 +71,80 @@
     />
   }
 
+  @if (
+    authState?.status === 'authenticated' &&
+    userRecordLoaded &&
+    !projects?.length
+  ) {
+    <div class="first-project-cta">
+      <ion-button
+        color="primary"
+        fill="solid"
+        (click)="addProject()"
+        data-testid="create-first-project"
+      >
+        <ion-icon name="add-circle-outline" slot="start" />
+        Create your first DataTug project
+      </ion-button>
+    </div>
+  }
+
   @if (showDemoProjects) {
     <ion-list lines="full" class="demo-list">
       <ion-item-divider color="light">
         <ion-label><h3>Demo projects</h3></ion-label>
       </ion-item-divider>
       <div class="demo-options">
-      @for (demo of demoOptions; track demo.project.id) {
-        <section class="demo-details" [attr.data-demo-slot]="demo.provider">
-          <img class="demo-visual" src="assets/home/demo-public-pencil.webp" alt="" width="1536" height="1024" loading="lazy" />
+        @for (demo of demoOptions; track demo.project.id) {
+          <section class="demo-details" [attr.data-demo-slot]="demo.provider">
+            <img
+              class="demo-visual"
+              src="assets/home/demo-public-pencil.webp"
+              alt=""
+              width="1536"
+              height="1024"
+              loading="lazy"
+            />
+            <div class="demo-overview">
+              <div class="demo-copy">
+                <p class="demo-provider">Public · {{ demo.provider }}</p>
+                <h3>{{ demo.project.title }}</h3>
+                <p class="demo-summary">{{ demo.summary }}</p>
+                <ion-button
+                  color="primary"
+                  fill="solid"
+                  (click)="goDemoProject(demo.project)"
+                  [attr.data-testid]="
+                    'open-demo-' + demo.provider.toLowerCase()
+                  "
+                >
+                  Open public demo
+                </ion-button>
+              </div>
+            </div>
+          </section>
+        }
+        <section class="demo-details private-demo-entry">
+          <img
+            class="demo-visual"
+            src="assets/home/demo-detective-pencil.webp"
+            alt=""
+            width="1536"
+            height="1024"
+            loading="lazy"
+          />
           <div class="demo-overview">
             <div class="demo-copy">
-              <p class="demo-provider">Public · {{ demo.provider }}</p>
-              <h3>{{ demo.project.title }}</h3>
-              <p class="demo-summary">{{ demo.summary }}</p>
-              <ion-button
-                color="primary"
-                fill="solid"
-                (click)="goDemoProject(demo.project)"
-                [attr.data-testid]="'open-demo-' + demo.provider.toLowerCase()"
-              >
-                Open public demo
-              </ion-button>
+              <p class="demo-provider">Private workspace</p>
+              <h3>Detective demo</h3>
+              <p class="demo-summary">
+                Create a private Detective project and explore its case
+                workflow.
+              </p>
+              <sneat-datatug-detective-demo-starter destination="detective" />
             </div>
           </div>
-
         </section>
-      }
-      <section class="demo-details private-demo-entry">
-          <img class="demo-visual" src="assets/home/demo-detective-pencil.webp" alt="" width="1536" height="1024" loading="lazy" />
-        <div class="demo-overview">
-          <div class="demo-copy">
-            <p class="demo-provider">Private workspace</p>
-            <h3>Detective demo</h3>
-            <p class="demo-summary">
-              Create a private Detective project and explore its case workflow.
-            </p>
-            <sneat-datatug-detective-demo-starter destination="detective" />
-          </div>
-        </div>
-
-      </section>
       </div>
     </ion-list>
   }

@@ -98,7 +98,7 @@ describe('ProjectContextMenuComponent', () => {
       expect(component.projectPageUrl('work')).toBe(`${base}/work`);
       expect(
         component.projTopLevelPages.find((page) => page.path === 'work')?.title,
-      ).toBe('Work');
+      ).toBe('Work items');
       expect(
         component.projTopLevelPages.find((page) => page.path === 'watch')
           ?.title,
