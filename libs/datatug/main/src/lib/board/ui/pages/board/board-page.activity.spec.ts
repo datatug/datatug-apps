@@ -54,6 +54,50 @@ const typedBoard: Board = {
   ],
 };
 
+/** The same board ids with a loaded default that equals the counterexample draft. */
+const defaultedTypedBoard: Board = {
+  ...typedBoard,
+  parameters: [
+    { id: 'amount', type: 'number' },
+    { id: 'active', type: 'boolean' },
+    { id: 'name', type: 'string', defaultValue: 'C-1' },
+  ],
+};
+
+/** A genuinely different board whose `name` definition/default matches the old draft. */
+const replacementBoard: Board = {
+  id: 'other-board',
+  title: 'Other board',
+  parameters: [{ id: 'name', type: 'string', defaultValue: 'C-1' }],
+  rows: [{ cards: [{ id: 'other', title: 'Other card' }] }],
+};
+
+/**
+ * The same board id re-read with fresh definition objects (the SDK may hand a
+ * new object for the same id); the `name` default matches the old draft.
+ */
+function reloadedTypedBoard(): Board {
+  return {
+    ...defaultedTypedBoard,
+    parameters: [
+      { id: 'amount', type: 'number' },
+      { id: 'active', type: 'boolean' },
+      { id: 'name', type: 'string', defaultValue: 'C-1' },
+    ],
+    rows: [{ cards: [{ id: 'first', title: 'First card' }] }],
+  };
+}
+
+interface TestRouteParamMap {
+  get(key: string): string | null;
+}
+
+function routeParamMap(id: string): TestRouteParamMap {
+  return {
+    get: (key: string) => (key === routingParamBoard ? id : null),
+  };
+}
+
 interface TestAuthState {
   readonly status: string;
   readonly user?: { readonly uid?: string };
@@ -71,6 +115,11 @@ describe('BoardPage product activity publications', () => {
   let project: BehaviorSubject<{ ref: IProjectRef }>;
   let authState: BehaviorSubject<TestAuthState>;
   let boardFor: (value: IProjectRef) => Subject<Board>;
+  let routeParams: BehaviorSubject<TestRouteParamMap>;
+
+  function parameterFacts(): WalkthroughActivity[] {
+    return seen.filter((activity) => activity.signal === 'parameter.set');
+  }
 
   async function mount(
     initialMode: string | null = null,
@@ -99,11 +148,10 @@ describe('BoardPage product activity publications', () => {
       status: 'authenticated',
       user: { uid: 'sarah' },
     });
+    routeParams = new BehaviorSubject<TestRouteParamMap>(routeParamMap(board.id));
     const route = {
       queryParamMap,
-      paramMap: new BehaviorSubject({
-        get: (key: string) => (key === routingParamBoard ? board.id : null),
-      }),
+      paramMap: routeParams,
       snapshot: {
         paramMap: {
           get: (key: string) => (key === routingParamBoard ? board.id : null),
@@ -551,5 +599,322 @@ describe('BoardPage product activity publications', () => {
     boardFor(ref).error(new Error('The board could not be read.'));
     await fixture.whenStable();
     expect(seen).toEqual([]);
+  });
+
+  it('mounts the real template: a board1 draft cannot commit against a replacement board2 definition with the same value', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    // The same project/authority/visible visit genuinely moves to another board.
+    routeParams.next(routeParamMap('other-board'));
+    await fixture.whenStable();
+    // The actual native response adopts a DIFFERENT `name` definition whose
+    // loaded default is exactly the value the old draft typed.
+    await settle(ref, replacementBoard);
+    fixture.detectChanges();
+
+    // The template reuses the control (track p.def.id) and supplies board2's
+    // current parameter, so raw/native value equality alone would pass.
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    // A genuinely new draft/change on board2 is one board2 fact.
+    fire(control('name'), 'ionInput', 'D-2');
+    await fixture.whenStable();
+    fire(control('name'), 'ionChange', 'D-2');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([
+      {
+        signal: 'parameter.set',
+        project: ref,
+        owner: 'board',
+        ownerId: 'other-board',
+        name: 'name',
+        value: { kind: 'string', value: 'D-2' },
+      },
+    ]);
+  });
+
+  it('mounts the real template: a same-board reload with a fresh definition/default cannot inherit the old draft', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    page.retryLoad();
+    await fixture.whenStable();
+    await settle(ref, reloadedTypedBoard());
+    fixture.detectChanges();
+
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    fire(control('name'), 'ionInput', 'Z-9');
+    await fixture.whenStable();
+    fire(control('name'), 'ionChange', 'Z-9');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([
+      {
+        signal: 'parameter.set',
+        project: ref,
+        owner: 'board',
+        ownerId: 'showcase',
+        name: 'name',
+        value: { kind: 'string', value: 'Z-9' },
+      },
+    ]);
+  });
+
+  it('mounts the real template: another native read reusing the same canonical board object still ends the prior draft', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    // The SDK hands back the very same board object: pointer inequality is not
+    // the boundary, the fresh admission/read generation is.
+    page.retryLoad();
+    await fixture.whenStable();
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    fire(control('name'), 'ionInput', 'R-4');
+    await fixture.whenStable();
+    fire(control('name'), 'ionChange', 'R-4');
+    await fixture.whenStable();
+    expect(parameterFacts()).toHaveLength(1);
+    expect(parameterFacts()[0]).toMatchObject({
+      ownerId: 'showcase',
+      name: 'name',
+      value: { kind: 'string', value: 'R-4' },
+    });
+  });
+
+  it('mounts the real template: a replacement response from one native read ends the prior draft even with matching ids and value', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    // No route change and no retry: the same inner read emits a replacement
+    // board with the same id, a fresh definition and the matching default.
+    boardFor(ref).next(reloadedTypedBoard());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    fire(control('name'), 'ionInput', 'N-3');
+    await fixture.whenStable();
+    fire(control('name'), 'ionChange', 'N-3');
+    await fixture.whenStable();
+    expect(parameterFacts()).toHaveLength(1);
+    expect(parameterFacts()[0]).toMatchObject({
+      ownerId: 'showcase',
+      name: 'name',
+      value: { kind: 'string', value: 'N-3' },
+    });
+  });
+
+  it('mounts the real template: a pending reload gap and read error emit no stale draft fact', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    const drafted = page
+      .parameters()
+      ?.find((candidate) => candidate.def.id === 'name');
+    if (!drafted) throw new Error('The board fixture parameter is missing');
+
+    page.retryLoad();
+    await fixture.whenStable();
+    // During the gap the old wrapper cannot commit, even with the same raw.
+    page.onParameterCommit(drafted, 'C-1');
+    expect(parameterFacts()).toEqual([]);
+
+    // A replacement read that fails leaves no admission to publish under.
+    boardFor(ref).error(new Error('The board could not be read.'));
+    await fixture.whenStable();
+    page.onParameterCommit(drafted, 'C-1');
+    expect(parameterFacts()).toEqual([]);
+  });
+
+  it('mounts the real template: a pending reload then a same-id adoption still cannot revive the old draft', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    page.retryLoad();
+    await fixture.whenStable();
+    await settle(ref, reloadedTypedBoard());
+    fixture.detectChanges();
+
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+  });
+
+  it('mounts the real template: several live drafts on a stable admitted board commit one typed fact each without replaying setter work', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('amount'), 'ionInput', '1000.00');
+    await fixture.whenStable();
+    fire(control('amount'), 'ionInput', '1e3');
+    await fixture.whenStable();
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+
+    expect(parameterFacts()).toEqual([]);
+    expect(
+      page.parameters()?.find((candidate) => candidate.def.id === 'amount')
+        ?.val,
+    ).toBe('1e3');
+    expect(page.boardContext().parameters['amount']).toEqual({
+      type: 'number',
+      value: 1000,
+    });
+
+    const parametersBefore = page.parameters();
+    const contextBefore = page.boardContext();
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(page.parameters()).toBe(parametersBefore);
+    expect(page.boardContext()).toBe(contextBefore);
+    expect(parameterFacts()).toEqual([
+      {
+        signal: 'parameter.set',
+        project: ref,
+        owner: 'board',
+        ownerId: 'showcase',
+        name: 'name',
+        value: { kind: 'string', value: 'C-1' },
+      },
+    ]);
+
+    // A distinct real commit on the same stable admitted board is not globally
+    // suppressed.
+    fire(control('amount'), 'ionChange', '1e3');
+    await fixture.whenStable();
+    expect(parameterFacts()).toHaveLength(2);
+    expect(parameterFacts()[1]).toMatchObject({
+      ownerId: 'showcase',
+      name: 'amount',
+      value: { kind: 'number', lexeme: '1e3' },
+    });
+  });
+
+  it('mounts the real template: ordinary parameter and tutorial working-copy edits are not new board reads', async () => {
+    await mount('tutorial', { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    await vi.waitFor(() => expect(page.tutorialBoard()).toBeTruthy());
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    const amount = page
+      .parameters()
+      ?.find((candidate) => candidate.def.id === 'amount');
+    if (!amount) throw new Error('The board fixture parameter is missing');
+    page.setParameterValue(amount, '7');
+    page.addNextTutorialCard();
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+
+    fire(control('name'), 'ionChange', 'C-1');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([
+      {
+        signal: 'parameter.set',
+        project: ref,
+        owner: 'board',
+        ownerId: 'showcase',
+        name: 'name',
+        value: { kind: 'string', value: 'C-1' },
+      },
+    ]);
+    fixture.destroy();
+  });
+
+  it('mounts the real template: a lookup pick cannot borrow the prior typed draft', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    const parameter = page
+      .parameters()
+      ?.find((candidate) => candidate.def.id === 'name');
+    if (!parameter) throw new Error('The board fixture parameter is missing');
+
+    page.onLookupPicked(parameter, {
+      value: 'L-2',
+      key: { type: 'string', value: 'L-2' },
+    });
+    await fixture.whenStable();
+    fire(control('name'), 'ionChange', 'L-2');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
+    expect(page.lookupOrigins()['name']).toBe(true);
+  });
+
+  it('mounts the real template: a programmatic replacement cannot borrow the prior typed draft', async () => {
+    await mount(null, { realTemplate: true });
+    await settle(ref, defaultedTypedBoard);
+    fixture.detectChanges();
+    seen.length = 0;
+
+    fire(control('name'), 'ionInput', 'C-1');
+    await fixture.whenStable();
+    const parameter = page
+      .parameters()
+      ?.find((candidate) => candidate.def.id === 'name');
+    if (!parameter) throw new Error('The board fixture parameter is missing');
+
+    // A default/hydration replacement is not the typed draft.
+    page.setParameterValue(parameter, 'M-8');
+    await fixture.whenStable();
+    fire(control('name'), 'ionChange', 'M-8');
+    await fixture.whenStable();
+    expect(parameterFacts()).toEqual([]);
   });
 });

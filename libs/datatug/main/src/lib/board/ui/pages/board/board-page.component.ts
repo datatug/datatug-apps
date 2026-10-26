@@ -134,6 +134,37 @@ interface TutorialStatus {
   readonly isComplete: boolean;
 }
 
+/**
+ * One successful native board read admitted for publication. The object identity
+ * is the admission boundary: a new read (or a replacement emission) installs a
+ * fresh admission, and a draft may publish only under the exact admission it was
+ * typed in. `canonicalBoard` is the board object the native read delivered, never
+ * a tutorial working copy.
+ */
+interface BoardReadAdmission {
+  readonly identity: string;
+  readonly project: WalkthroughActivityProject;
+  readonly boardId: string;
+  readonly readGeneration: number;
+  readonly canonicalBoard: Board;
+}
+
+/**
+ * The exact origin of one typed parameter draft. It keeps the admission object
+ * itself (not matching IDs) plus the original parameter definition reference, so
+ * a replacement board/load that reuses the same parameter id — or the same value
+ * from a loaded default — cannot inherit the typed draft's action authority.
+ */
+interface ParameterDraftStamp {
+  readonly admission: BoardReadAdmission;
+  readonly identity: string;
+  readonly visit: number;
+  readonly readGeneration: number;
+  readonly boardId: string;
+  readonly canonicalBoard: Board;
+  readonly parameterDef: IParameterDef;
+}
+
 /** A validated board input as the accepted activity scalar, keeping a numeric lexeme the person typed. */
 function boardParameterScalar(
   value: IParameterValueWithoutID,
@@ -225,22 +256,23 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private enteredOnce = false;
   private lastRouteLoadedKey: string | undefined;
   /**
+   * Monotonic counter for actual native board reads. Only a new read dispatch
+   * (route/ref/board change or retry, including a same-ID reload) advances it;
+   * ordinary parameter drafts, context updates, lookups and tutorial working-copy
+   * edits are not reads and must not invalidate an otherwise valid draft.
+   */
+  private readGeneration = 0;
+  /**
    * The exact draft origin for each parameter, captured by the native
    * ionInput. A later ionChange may publish only the draft it belongs to, so a
-   * leave/re-enter or authority/scope change between draft and commit is stale.
+   * leave/re-enter, authority/scope change or replacement board/load between
+   * draft and commit is stale.
    */
   private readonly parameterDraftStamps = new Map<
     string,
-    { readonly identity: string | undefined; readonly visit: number }
+    ParameterDraftStamp
   >();
-  private boardAdmission = signal<
-    | {
-        readonly identity: string;
-        readonly project: WalkthroughActivityProject;
-        readonly boardId: string;
-      }
-    | undefined
-  >(undefined);
+  private boardAdmission = signal<BoardReadAdmission | undefined>(undefined);
 
   // Signals, not plain fields: this app is zoneless
   // (provideZonelessChangeDetection(), main.ts) — every one of these is
@@ -631,6 +663,12 @@ export class BoardPageComponent implements OnInit, OnDestroy {
           this.loadFailure.set(undefined);
           this.loadGuidance.set(undefined);
           this.favoriteError.set(undefined);
+          // A new native read dispatch is a publication boundary: no admission
+          // or typed draft from the previous board/load may publish under it.
+          // This is publication-only; the native cancellation/read/default
+          // behavior below is unchanged.
+          this.boardAdmission.set(undefined);
+          this.parameterDraftStamps.clear();
           this.loading.set(true);
           if (!ref || isSharedProjectRef(ref)) {
             this.loading.set(false);
@@ -641,9 +679,10 @@ export class BoardPageComponent implements OnInit, OnDestroy {
             this.loadError.set('Board ID is missing.');
             return EMPTY;
           }
+          const readGeneration = ++this.readGeneration;
           const admissionIdentity = this.publicationIdentity();
           return this.assets.board(ref, id, undefined, { requireExisting: true }).pipe(
-            map((board) => ({ board, admissionIdentity })),
+            map((board) => ({ board, admissionIdentity, readGeneration })),
             catchError((err: unknown) => {
               if (isProjectItemNotFound(err)) {
                 this.notFound.set(true);
@@ -664,7 +703,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
         }),
         takeUntil(this.destroyed$),
       )
-      .subscribe(({ board, admissionIdentity }) => {
+      .subscribe(({ board, admissionIdentity, readGeneration }) => {
         this.projBoard.set(board as IProjBoard);
         this.boardDef.set(board);
         this.parameters.set(this.resolveParameters());
@@ -678,19 +717,26 @@ export class BoardPageComponent implements OnInit, OnDestroy {
         }
         this.loading.set(false);
         const project = activityProjectFromRef(this.projectRef());
+        // Every successful adoption — including a replacement emission of the
+        // same observable that reuses the board object — is a fresh admission
+        // boundary: prior typed drafts end here.
+        this.parameterDraftStamps.clear();
         if (
           project &&
           board?.id &&
           admissionIdentity !== undefined &&
+          readGeneration === this.readGeneration &&
           this.publicationIdentity() === admissionIdentity
         ) {
           this.boardAdmission.set({
             identity: admissionIdentity,
             project,
             boardId: board.id,
+            readGeneration,
+            canonicalBoard: board,
           });
           this.publishRouteLoadedIfCurrent();
-        }
+        } else this.boardAdmission.set(undefined);
         if (this.tutorialRequested()) void this.openTutorial();
       });
   }
@@ -1150,6 +1196,10 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   setParameterValue(parameter: IParamWithDefAndValue, raw: unknown): void {
     if (!this.parameters()?.some((current) => current.def === parameter.def))
       return;
+    // A programmatic/default replacement is not the typed draft that preceded
+    // it: end that draft origin before applying the new value. The native input
+    // path re-stamps itself after this call.
+    this.parameterDraftStamps.delete(parameter.def.id);
     let value: IParameterValueWithoutID | undefined;
     let error: string | undefined;
     try {
@@ -1204,14 +1254,63 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * The exact admitted origin a typed draft may be stamped from, or undefined
+   * when this input is not under a settled native read of this exact board,
+   * definition, authority and visit. IDs alone never grant it.
+   */
+  private admittedDraftOrigin(parameter: IParamWithDefAndValue):
+    | {
+        readonly admission: BoardReadAdmission;
+        readonly identity: string;
+        readonly visit: number;
+      }
+    | undefined {
+    const admission = this.boardAdmission();
+    const identity = this.publicationIdentity();
+    const board = this.boardDef();
+    if (!admission || !identity || !board) return undefined;
+    if (
+      identity !== admission.identity ||
+      admission.readGeneration !== this.readGeneration ||
+      admission.canonicalBoard !== board ||
+      admission.boardId !== board.id ||
+      admission.boardId !== this.boardId()
+    )
+      return undefined;
+    if (!this.parameters()?.some((current) => current.def === parameter.def))
+      return undefined;
+    if (!(board.parameters ?? []).some((def) => def === parameter.def))
+      return undefined;
+    return { admission, identity, visit: this.publicationVisit() };
+  }
+
   /** A hand edit replaces the "from lookup" label. Draft input only, never a commit. */
   onParameterInput(parameter: IParamWithDefAndValue, raw: unknown): void {
+    // Snapshot the exact origin before the ordinary setter work; the native
+    // setter/preview/query path must run exactly as before, and only a draft
+    // that still belongs to that same admitted origin keeps publication intent.
+    const origin = this.admittedDraftOrigin(parameter);
     this.forgetLookupOrigin(parameter.def.id);
     this.setParameterValue(parameter, raw);
-    this.parameterDraftStamps.set(parameter.def.id, {
-      identity: this.publicationIdentity(),
-      visit: this.publicationVisit(),
-    });
+    const retained = origin && this.admittedDraftOrigin(parameter);
+    if (
+      origin &&
+      retained &&
+      retained.admission === origin.admission &&
+      retained.identity === origin.identity &&
+      retained.visit === origin.visit
+    ) {
+      this.parameterDraftStamps.set(parameter.def.id, {
+        admission: origin.admission,
+        identity: origin.identity,
+        visit: origin.visit,
+        readGeneration: origin.admission.readGeneration,
+        boardId: origin.admission.boardId,
+        canonicalBoard: origin.admission.canonicalBoard,
+        parameterDef: parameter.def,
+      });
+    } else this.parameterDraftStamps.delete(parameter.def.id);
   }
 
   /**
@@ -1220,7 +1319,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
    * must never set the value, clear the lookup origin or replay draft work.
    */
   onParameterCommit(parameter: IParamWithDefAndValue, raw: unknown): void {
-    if (this.destroyRef.destroyed) return;
+    if (this.destroyRef.destroyed || !this.publicationVisible()) return;
     const current = this.parameters()?.find(
       (candidate) => candidate.def === parameter.def,
     );
@@ -1228,18 +1327,39 @@ export class BoardPageComponent implements OnInit, OnDestroy {
     // holds; a stale or foreign event raw is never given this owner's authority.
     if (!current || !Object.is(current.val, raw)) return;
     const draft = this.parameterDraftStamps.get(parameter.def.id);
-    // The commit belongs to the draft that was actually typed in this owner
-    // visit. A leave/re-enter or authority/scope change since then is stale.
+    // The commit belongs to the exact admitted read and definition the draft
+    // was typed under. A leave/re-enter, authority/scope change, or replacement
+    // board/load (even with the same IDs and value) since then is stale.
+    if (!draft) return;
+    const admission = this.boardAdmission();
+    const board = this.boardDef();
+    const identity = this.publicationIdentity();
     if (
-      !draft ||
+      !admission ||
+      !board ||
+      draft.admission !== admission ||
+      draft.identity !== identity ||
       draft.visit !== this.publicationVisit() ||
-      draft.identity !== this.publicationIdentity()
+      draft.readGeneration !== this.readGeneration ||
+      draft.readGeneration !== admission.readGeneration ||
+      draft.canonicalBoard !== board ||
+      draft.canonicalBoard !== admission.canonicalBoard ||
+      draft.boardId !== admission.boardId ||
+      draft.boardId !== board.id ||
+      draft.boardId !== this.boardId() ||
+      draft.parameterDef !== parameter.def ||
+      draft.parameterDef !== current.def ||
+      !(board.parameters ?? []).some((def) => def === draft.parameterDef) ||
+      !this.parameters()?.some((candidate) => candidate.def === draft.parameterDef)
     )
       return;
     this.publishParameterSet(current, current.val);
   }
 
   onLookupPicked(parameter: IParamWithDefAndValue, pick: ParameterLookupPick): void {
+    // A withheld lookup origin replaces the typed value: the earlier typed
+    // draft cannot borrow publication authority for the picked value.
+    this.parameterDraftStamps.delete(parameter.def.id);
     // setParameterValue ignores a parameter of a board that is no longer shown.
     this.setParameterValue(parameter, pick.value);
     // public-demo REQ:demo-usage-analytics: only that a lookup was used, never the value.
@@ -1272,9 +1392,12 @@ export class BoardPageComponent implements OnInit, OnDestroy {
       !project ||
       !boardId ||
       !admission ||
+      admission.readGeneration !== this.readGeneration ||
+      admission.canonicalBoard !== this.boardDef() ||
       !identity ||
       admission.identity !== identity ||
       admission.boardId !== boardId ||
+      admission.boardId !== this.boardId() ||
       this.parameterErrors()[parameter.def.id]
     )
       return;
