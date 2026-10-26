@@ -21,7 +21,9 @@ import {
 } from './walkthrough-contract';
 import { sha256Hex } from './walkthrough-digest';
 import {
+  snapshotAssetReference,
   snapshotContentPin,
+  snapshotPackageReference,
   snapshotProjectIdentity,
   snapshotTrainingDeclaration,
 } from './walkthrough-snapshot';
@@ -268,7 +270,12 @@ export function resolveWalkthroughTraining(
 
   let inventory: WalkthroughPackageInventory;
   try {
-    inventory = owners.admitPackage(snapshot.trainingPackage);
+    // Owners receive independent copies as well: an owner may retain and later
+    // mutate its argument, which must never reach the protected snapshot or the
+    // returned bundle while the cached digests stay pinned to the declaration.
+    inventory = owners.admitPackage(
+      snapshotPackageReference(snapshot.trainingPackage),
+    );
   } catch (error) {
     return refusal(
       WalkthroughIssueCode.notAdmitted,
@@ -284,7 +291,7 @@ export function resolveWalkthroughTraining(
     );
   }
   try {
-    owners.admitAsset(snapshot.narrative);
+    owners.admitAsset(snapshotAssetReference(snapshot.narrative));
   } catch (error) {
     return refusal(
       WalkthroughIssueCode.notAdmitted,

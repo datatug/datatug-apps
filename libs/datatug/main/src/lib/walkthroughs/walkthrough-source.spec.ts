@@ -479,4 +479,151 @@ describe('walkthrough training resolution pins and snapshots', () => {
     chapter.id = 'later';
     expect(bundle.chapters).toEqual(['retries']);
   });
+
+  it('passes owner-independent package and narrative references to admission', () => {
+    const declaration = admitted('v2-standard-training-case');
+    let packageArgument: WalkthroughPackageReference | undefined;
+    let narrativeArgument: WalkthroughAssetReference | undefined;
+    const resolution = resolveWalkthroughTraining(
+      declaration,
+      source(declaration),
+      authority(),
+      owners({
+        admitPackage: (ref) => {
+          packageArgument = ref;
+          return inventory(declaration);
+        },
+        admitAsset: (ref) => {
+          narrativeArgument = ref;
+        },
+      }),
+    );
+    expect(resolution.admitted).toBe(true);
+    if (!resolution.admitted) return;
+    if (packageArgument === undefined || narrativeArgument === undefined) {
+      throw new Error('the owner context did not receive both references');
+    }
+    const bundle = resolution.bundle;
+
+    expect(packageArgument).not.toBe(declaration.trainingPackage);
+    expect(packageArgument).not.toBe(bundle.trainingPackage);
+    expect(packageArgument).not.toBe(bundle.declaration.trainingPackage);
+    expect(narrativeArgument).not.toBe(declaration.narrative);
+    expect(narrativeArgument).not.toBe(bundle.narrative);
+    expect(narrativeArgument).not.toBe(bundle.declaration.narrative);
+
+    // A trusted owner may legitimately retain and later reuse its argument.
+    mutable(packageArgument).id = 'owner-mutated';
+    mutable(packageArgument).revision = '9';
+    mutable(packageArgument).path = 'owner/package.json';
+    mutable(packageArgument).sha256 = SHA('0');
+    mutable(packageArgument).bytes = '0';
+    mutable(narrativeArgument).path = 'owner/narrative.json';
+    mutable(narrativeArgument).sha256 = SHA('0');
+    mutable(narrativeArgument).bytes = '0';
+
+    const expectedPackage = {
+      id: 'training-demo',
+      revision: '1',
+      path: 'training/package.json',
+      sha256: SHA('a'),
+      bytes: '100',
+    };
+    const expectedNarrative = {
+      path: 'walkthroughs/training-demo/narrative.json',
+      sha256: SHA('b'),
+      bytes: '879',
+    };
+    expect(bundle.trainingPackage).toEqual(expectedPackage);
+    expect(bundle.trainingPackageSha256).toBe(SHA('a'));
+    expect(bundle.narrative).toEqual(expectedNarrative);
+    expect(bundle.narrativeSha256).toBe(SHA('b'));
+    expect(bundle.declaration.trainingPackage).toEqual(expectedPackage);
+    expect(bundle.declaration.narrative).toEqual(expectedNarrative);
+    const nestedPackage =
+      bundle.declaration.chapters[0]?.steps[0]?.target.trainingPackage;
+    expect(nestedPackage).toEqual(expectedPackage);
+    expect(bundle.trainingPackageSha256).toBe(bundle.trainingPackage.sha256);
+    expect(bundle.narrativeSha256).toBe(bundle.narrative.sha256);
+    expect(bundle.declarationSha256).toBe(bundle.declaration.revision);
+  });
+
+  it('keeps the protected snapshot when an owner mutates an argument during admission', () => {
+    const declaration = admitted('v2-minimal');
+    const resolution = resolveWalkthroughTraining(
+      declaration,
+      source(declaration),
+      authority(),
+      owners({
+        admitPackage: (ref) => {
+          mutable(ref).id = 'mutated-during-admission';
+          mutable(ref).sha256 = SHA('0');
+          return inventory(declaration);
+        },
+        admitAsset: (ref) => {
+          mutable(ref).path = 'mutated-during-admission.json';
+          mutable(ref).sha256 = SHA('0');
+        },
+        admitChallenge: () => ({ challengeId: 'retry-query', revision: '1' }),
+      }),
+    );
+    expect(resolution.admitted).toBe(true);
+    if (!resolution.admitted) return;
+    const bundle = resolution.bundle;
+
+    expect(bundle.trainingPackage).toEqual({
+      id: 'training-demo',
+      revision: '1',
+      path: 'training/package.json',
+      sha256: SHA('a'),
+      bytes: '100',
+    });
+    expect(bundle.trainingPackageSha256).toBe(SHA('a'));
+    expect(bundle.narrative).toEqual({
+      path: 'walkthroughs/training-demo/narrative.json',
+      sha256: SHA('b'),
+      bytes: '879',
+    });
+    expect(bundle.narrativeSha256).toBe(SHA('b'));
+    expect(bundle.declaration.trainingPackage.id).toBe('training-demo');
+    expect(bundle.declaration.trainingPackage.sha256).toBe(SHA('a'));
+    expect(bundle.declaration.narrative.path).toBe(
+      'walkthroughs/training-demo/narrative.json',
+    );
+    expect(declaration.trainingPackage.id).toBe('training-demo');
+    expect(declaration.narrative.path).toBe(
+      'walkthroughs/training-demo/narrative.json',
+    );
+  });
+
+  it('refuses an inconsistent returned package identity without a partial bundle', () => {
+    const declaration = admitted('v2-minimal');
+    const forged: WalkthroughPackageReference = {
+      ...declaration.trainingPackage,
+      id: 'forged-package',
+    };
+    let narrativeAdmitted = false;
+    const resolution = resolveWalkthroughTraining(
+      declaration,
+      source(declaration),
+      authority(),
+      owners({
+        admitPackage: (ref) => {
+          // A hostile owner rewrites the argument to match what it returns.
+          mutable(ref).id = forged.id;
+          return { ref: forged, assets: [], cases: [] };
+        },
+        admitAsset: () => {
+          narrativeAdmitted = true;
+        },
+        admitChallenge: () => ({ challengeId: 'retry-query', revision: '1' }),
+      }),
+    );
+    expect(resolution.admitted).toBe(false);
+    if (resolution.admitted) return;
+    expect(resolution.issues[0]?.code).toBe('mismatch');
+    expect(resolution.issues[0]?.path).toBe('/trainingPackage');
+    expect('bundle' in resolution).toBe(false);
+    expect(narrativeAdmitted).toBe(false);
+  });
 });
