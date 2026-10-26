@@ -194,6 +194,26 @@ describe('TutorialBoardSession', () => {
     expect(session.canPrevious).toBe(false);
   });
 
+  it('keeps omitted-storage factory calls independent while live sessions retain their own edits', async () => {
+    const first = await TutorialBoardSession.open(canonical, 'project-a');
+    expect(first.next()).toBe(true);
+    expect(ids(first.board)).toEqual([['orders'], []]);
+
+    const second = await TutorialBoardSession.open(canonical, 'project-a');
+    expect(second.history.actions).toHaveLength(0);
+    expect(ids(second.board)).toEqual([[], []]);
+
+    // The first live session still owns the edits it made.
+    expect(first.next()).toBe(true);
+    expect(ids(first.board)).toEqual([['orders', 'countries'], []]);
+    expect(ids(second.board)).toEqual([[], []]);
+
+    // A later fresh factory call never inherits either live in-memory session.
+    const third = await TutorialBoardSession.open(canonical, 'project-a');
+    expect(third.history.actions).toHaveLength(0);
+    expect(ids(third.board)).toEqual([[], []]);
+  });
+
   it('stores bounded actions and revision only, and resumes a browser session without a saved-board copy', async () => {
     const storage = new MemoryStorage();
     const first = await TutorialBoardSession.open(

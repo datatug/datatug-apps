@@ -957,6 +957,28 @@ function parseSaved(
   }
 }
 
+/**
+ * A private in-memory port owned by one factory call. The accepted legacy
+ * contract is that omitting storage yields a fresh, independent memory-only
+ * session: sharing the store's process-wide no-port realm made later calls
+ * restore an earlier live session's history. A per-call port lets the same
+ * bounded store (limits, codec and failure policy included) back that session
+ * without a second implementation, and both the port and its realm are
+ * collectible once the session is.
+ */
+function ephemeralTabStorage(): TutorialStorage {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    },
+  };
+}
+
 /** The only mutable state is an action cursor and a bounded browser-session log. */
 export class TutorialBoardSession {
   private actions: BoardSessionAction[];
@@ -999,7 +1021,7 @@ export class TutorialBoardSession {
       scope,
       snapshot.id,
     ]);
-    const tabStore = new BoundedTabStore(storage, {
+    const tabStore = new BoundedTabStore(storage ?? ephemeralTabStorage(), {
       namespace: BOARD_STORAGE_NAMESPACE,
       limits: { maxValueBytes: MAX_SAVED_BYTES },
     });

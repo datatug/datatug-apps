@@ -90,7 +90,8 @@ export interface BoundedTabLimits {
   readonly maxKeyChars: number;
   /**
    * Largest serialized namespace index, in UTF-8 bytes. A safe integer in
-   * `0..Number.MAX_SAFE_INTEGER`; `0` keeps every write in memory.
+   * `0..Number.MAX_SAFE_INTEGER`; `0` admits no index metadata, so writes are
+   * refused with `metadata-budget` rather than kept in memory.
    */
   readonly maxMetadataBytes: number;
   /**
