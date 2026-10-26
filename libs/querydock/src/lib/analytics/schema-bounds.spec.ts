@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { validateSchemaMetadata } from '../schema-metadata';
 import {
   ANALYTICS_SCHEMA_BYTES,
   BoundedAnalyticsSchema,
@@ -25,6 +26,9 @@ describe('analytics metadata producer bounds', () => {
         { schema: 'main', name: 'kept', kind: 'table', columns: [column] },
       ],
     });
+    expect(validateSchemaMetadata(builder.result().schema)).toEqual(
+      builder.result().schema,
+    );
   });
   it('accounts for full serialized JSON overhead and escaping, not just raw text', () => {
     const builder = new BoundedAnalyticsSchema();
@@ -43,6 +47,7 @@ describe('analytics metadata producer bounds', () => {
     const result = builder.result();
     expect(result.truncated).toBe(true);
     expect(bytes(result.schema)).toBeLessThanOrEqual(ANALYTICS_SCHEMA_BYTES);
+    expect(validateSchemaMetadata(result.schema)).toEqual(result.schema);
     expect(result.schema.flatMap((table) => table.columns).length).toBeLessThan(
       600,
     );
