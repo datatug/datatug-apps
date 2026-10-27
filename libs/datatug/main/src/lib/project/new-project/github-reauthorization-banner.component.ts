@@ -1,4 +1,4 @@
-import { Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
+import { Component, computed, DestroyRef, Input, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { IonButton, IonButtons, IonCard, IonCardContent, IonIcon, IonItemDivider, IonLabel } from '@ionic/angular';
@@ -8,6 +8,7 @@ import { IProjectRef, equalProjectRef } from '../../core/project-context';
 import { readGithubProjectId } from '@datatug/project-address';
 import {
   GithubReauthorizationReason,
+  GithubReauthorizationRequest,
   ProjectQueryApiService,
 } from '../../services/project/project-query-api.service';
 import { GithubConnectionService } from '../../services/repo/github/github-connection.service';
@@ -122,7 +123,19 @@ export const GITHUB_RECONNECT_SESSION_KEY = 'datatug:github:reconnect';
   `,
 })
 export class GitHubReauthorizationBannerComponent {
-  readonly projectRef = input.required<IProjectRef>();
+  readonly currentProjectRef = signal<IProjectRef>({ storeId: '', projectId: '' });
+  // Input assignment is synchronous: a new project's denial cannot be erased
+  // later by an effect scheduled for the previous project.
+  @Input({ required: true })
+  set projectRef(ref: IProjectRef) {
+    if (this.previousProject && !equalProjectRef(this.previousProject, ref)) {
+      this.clearPending();
+    }
+    this.previousProject = ref;
+    this.currentProjectRef.set(ref);
+  }
+  readonly requestFloor = input(0);
+  readonly setupOperationID = input<string>();
   /** The repository reads anonymously (public): a missing connection is then a soft, dismissible hint. */
   readonly publicRepository = input(false);
   protected readonly warningIcon = warningOutline;
@@ -160,11 +173,11 @@ export class GitHubReauthorizationBannerComponent {
   /** A dismissed public-repository hint stays hidden for this project for the rest of the browser session. */
   readonly hintDismissed = computed(() => {
     if (!this.softHint()) return false;
-    const key = connectHintKey(this.projectRef());
+    const key = connectHintKey(this.currentProjectRef());
     return this.dismissals().includes(key) || readConnectHintDismissed(key);
   });
   dismissHint(): void {
-    const key = connectHintKey(this.projectRef());
+    const key = connectHintKey(this.currentProjectRef());
     this.dismissals.update((keys) => [...keys, key]);
     try {
       sessionStorage.setItem(key, '1');
@@ -174,9 +187,27 @@ export class GitHubReauthorizationBannerComponent {
   }
   readonly returnUrl = input<string | undefined>();
   private readonly requiredRef = signal<IProjectRef | undefined>(undefined);
+  private readonly pending = signal<readonly GithubReauthorizationRequest[]>([]);
+  private completed = new Map<string, number>();
+  private previousProject?: IProjectRef;
+  private renderPending(requests = this.pending()): void {
+    const priority = { scope_required: 4, expired: 3, access_denied: 2, not_connected: 1 };
+    const request = [...requests].sort((a, b) => (priority[a.reason] ?? 0) - (priority[b.reason] ?? 0)).at(-1);
+    this.requiredRef.set(request?.ref);
+    if (request) {
+      this.reason.set(request.reason);
+      this.requiredScopes.set(requests.some((item) => item.requiredScopes.includes('workflow')) ? ['repo', 'workflow'] : ['repo']);
+    }
+    else this.error.set('');
+  }
+  private clearPending(): void {
+    this.pending.set([]);
+    this.completed.clear();
+    this.renderPending();
+  }
   readonly required = computed(() => {
     const ref = this.requiredRef();
-    return !!ref && equalProjectRef(ref, this.projectRef());
+    return !!ref && equalProjectRef(ref, this.currentProjectRef());
   });
   readonly reconnecting = signal(false);
   readonly error = signal('');
@@ -192,16 +223,38 @@ export class GitHubReauthorizationBannerComponent {
   private readonly requestGeneration = signal(0);
 
   constructor() {
+    if (this.api.githubAuthorizationState) effect(() => {
+      const ref = this.currentProjectRef();
+      const floor = this.requestFloor();
+      const setup = this.setupOperationID();
+      const requests = this.api.githubAuthorizationState().filter(item => !item.resolved && item.requestID > floor && (setup ? item.operation === `setup:status:${setup}` || item.operation === `setup:create:${setup}` : !item.operation.startsWith('setup:')) && equalProjectRef(item.ref, ref));
+      this.pending.set(requests);
+      this.renderPending(requests);
+    });
     this.api.githubReauthorizationRequired
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((request) => {
-        if (equalProjectRef(request.ref, this.projectRef())) {
-          this.requiredRef.set(request.ref);
-          this.requiredScopes.set(request.requiredScopes);
-          // Without a typed reason there is no evidence of expiry.
-          this.reason.set(request.reason ?? 'access_denied');
+        if ('githubAuthorizationState' in this.api) return;
+        if (!equalProjectRef(request.ref, this.currentProjectRef())) return;
+        if (request.requestID !== undefined && request.requestID <= this.requestFloor()) return;
+        const key = request.operation;
+        if (key && request.requestID !== undefined) {
+          if (request.requestID <= (this.completed.get(key) ?? 0)) return;
+          const existing = this.pending().find((item) => item.operation === key);
+          if (existing?.requestID !== undefined && existing.requestID > request.requestID) return;
+          this.pending.update(items => items.filter((item) => item.operation !== key));
         }
+        this.pending.update(items => [...items, request]);
+        this.renderPending();
       });
+    this.api.githubReauthorizationResolved?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((resolved) => {
+      if ('githubAuthorizationState' in this.api) return;
+      if (!equalProjectRef(resolved.ref, this.currentProjectRef())) return;
+      if (resolved.requestID <= this.requestFloor()) return;
+      this.completed.set(resolved.operation, Math.max(this.completed.get(resolved.operation) ?? 0, resolved.requestID));
+      this.pending.update(items => items.filter((request) => request.operation !== resolved.operation || request.requestID === undefined || request.requestID > resolved.requestID));
+      this.renderPending();
+    });
     this.auth.authState
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((state) => {
@@ -210,14 +263,16 @@ export class GitHubReauthorizationBannerComponent {
           this.authGeneration.update((value) => value + 1);
           this.requestGeneration.update((value) => value + 1);
           this.reconnecting.set(false);
-          this.error.set('Your sign-in changed. Sign in again before reconnecting GitHub.');
+          // A denial belongs to the previous actor; a new actor must receive
+          // its own authorization result before this banner is shown again.
+          this.clearPending();
         }
         this.currentFirebaseUID.set(nextUID);
       });
   }
 
   reconnect(): void {
-    const ref = this.projectRef();
+    const ref = this.currentProjectRef();
     const address = readGithubProjectId(ref.projectId);
     if (!address.ok || (ref.storeId !== 'github' && ref.storeId !== 'github.com')) {
       this.error.set('This project connection cannot be reauthorized here.');
@@ -253,7 +308,7 @@ export class GitHubReauthorizationBannerComponent {
             generation === this.requestGeneration() &&
             authGeneration === this.authGeneration() &&
             firebaseUID === this.currentFirebaseUID() &&
-            equalProjectRef(ref, this.projectRef());
+            equalProjectRef(ref, this.currentProjectRef());
           const startFailed = () => {
             this.reconnecting.set(false);
             this.error.set('GitHub authorization could not be started. Try again.');

@@ -1,6 +1,10 @@
 .database-name {
   text-transform: capitalize;
 }
+.database-source-icon {
+  align-self: flex-start;
+  margin-block-start: 12px;
+}
 
 .database-instance {
   margin-block: 4px;

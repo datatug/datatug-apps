@@ -31,11 +31,11 @@ The following constraints determine the newest usable versions:
   outside these supported ranges.
 - Apache Arrow stays at 17.0.0, matching the selected DuckDB WASM package's
   `^17.0.0` dependency and its exported Arrow types.
-- The shared Angular workspace uses pnpm 11.28.8, the latest pnpm 11 release.
-  A pnpm 12.15.0 resolution attempt rejects the existing
-  `@sneat/extension-contactus-contract@0.12.11` workspace peer reference.
-  pnpm 11 resolves and installs the current shared packages. The standalone
-  landing uses pnpm 12.15.0 successfully.
+- Both the shared Angular workspace and standalone landing use pnpm 12.15.0.
+  The workspace retains the current main branch's pnpm 12 lockfile bootstrap
+  metadata; frozen installation verifies the combined pinned dependency graph.
+  A fresh dependency resolution still encounters published `workspace:` peer
+  references in existing Sneat packages; it is separate from a frozen install.
 - Existing Git dependency revisions remain pinned integration inputs; an
   unreleased repository tip is not automatically a replacement for them.
 

@@ -184,8 +184,12 @@ async function goToCatalogTables(
   envId: string,
   catalogId: string,
 ): Promise<void> {
-  // The project overview lists each environment as a shortcut in its
-  // "Project environments" strip (no Environments tab to open first).
+  // The overview shortcut is available in the compact layout, independent of
+  // whether the sidebar has a current environment selected.
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width >= 992) {
+    await page.setViewportSize({ ...viewport, width: 900 });
+  }
   const environment = activePage(page)
     .getByRole('region', { name: 'Project environments' })
     .getByRole('button', {
@@ -193,6 +197,7 @@ async function goToCatalogTables(
     });
   await expect(environment).toBeVisible({ timeout: 15_000 });
   await environment.click();
+  if (viewport && viewport.width >= 992) await page.setViewportSize(viewport);
 
   const catalog = activePage(page)
     .getByTestId('environment-catalog')

@@ -1,4 +1,4 @@
-import type { Result } from '@sneat/datatug-semantic';
+import type { Result, TypedValue } from '@sneat/datatug-semantic';
 import type { ChartSeries } from '@datatug/board-models';
 
 export interface CategoryBarFields {
@@ -19,6 +19,26 @@ export type CategoryBarsResult =
   | { readonly ok: true; readonly bars: readonly CategoryBar[] }
   | { readonly ok: false; readonly message: string };
 
+function exactChartNumber(cell: TypedValue | undefined): number | undefined {
+  if (cell?.type === 'integer') {
+    if (
+      typeof cell.value !== 'number' &&
+      (typeof cell.value !== 'string' || !/^-?(0|[1-9]\d*)$/.test(cell.value))
+    )
+      return undefined;
+    const value = Number(cell.value);
+    return Number.isSafeInteger(value) ? value : undefined;
+  }
+  if (
+    cell?.type === 'number' &&
+    typeof cell.value === 'number' &&
+    Number.isFinite(cell.value) &&
+    Math.abs(cell.value) <= Number.MAX_SAFE_INTEGER
+  )
+    return cell.value;
+  return undefined;
+}
+
 /** Only displays a previously admitted, held result; never executes or alters a query. */
 export function prepareCategoryBars(
   result: Pick<Result, 'recordset'>,
@@ -37,12 +57,13 @@ export function prepareCategoryBars(
     };
   }
   if (
-    columns[categoryIndex].type !== 'string' ||
+    !['string', 'integer', 'number'].includes(columns[categoryIndex].type) ||
     !['integer', 'number'].includes(columns[measureIndex].type)
   ) {
     return {
       ok: false,
-      message: 'This chart needs a string category and an integer count.',
+      message:
+        'This chart needs a text or numeric category and a numeric measure.',
     };
   }
 
@@ -56,30 +77,37 @@ export function prepareCategoryBars(
       };
     const category = row[categoryIndex];
     const measure = row[measureIndex];
+    const numericCategory = exactChartNumber(category);
+    const categoryLabel =
+      category?.type === 'string'
+        ? category.value
+        : numericCategory === undefined
+          ? undefined
+          : String(numericCategory);
     if (
-      category.type !== 'string' ||
-      !category.value.trim() ||
-      (measure.type !== 'number' && measure.type !== 'integer')
+      category?.type !== columns[categoryIndex].type ||
+      !categoryLabel?.trim() ||
+      measure?.type !== columns[measureIndex].type
     ) {
       return {
         ok: false,
-        message: `Row ${sourceRow + 1} cannot be displayed as a category count.`,
+        message: `Row ${sourceRow + 1} cannot be displayed as a category measure.`,
       };
     }
-    const value = Number(measure.value);
-    if (!Number.isSafeInteger(value) || value < 0) {
+    const value = exactChartNumber(measure);
+    if (value === undefined || value < 0) {
       return {
         ok: false,
-        message: `Row ${sourceRow + 1} has an unsupported count.`,
+        message: `Row ${sourceRow + 1} has an unsupported measure.`,
       };
     }
-    if (seen.has(category.value))
+    if (seen.has(categoryLabel))
       return {
         ok: false,
-        message: `Category ${category.value} occurs more than once.`,
+        message: `Category ${categoryLabel} occurs more than once.`,
       };
-    seen.add(category.value);
-    bars.push({ category: category.value, value, sourceRow });
+    seen.add(categoryLabel);
+    bars.push({ category: categoryLabel, value, sourceRow });
   }
   bars.sort(
     (left, right) =>

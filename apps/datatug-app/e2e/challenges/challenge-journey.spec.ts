@@ -439,12 +439,12 @@ async function workerRecordsForAssertion(page: Parameters<typeof editorOf>[0]): 
   );
 }
 
-test('the catalog link is the entry and Back returns to the project queries page', async ({
+test('the catalog link is the entry and Back returns to the project overview', async ({
   page,
   context,
 }) => {
   const audit = await installTransportAudit(context);
-  await page.goto(projectQueriesHref('demo-project-1'));
+  await page.goto(projectQueriesHref('demo-project-1').replace('/-/queries', ''));
   const card = page.getByTestId('project-challenges');
   await expect(card).toBeVisible({ timeout: 30_000 });
   const link = card.getByRole('link', { name: /delete-duplicates · revision 1/ });
@@ -456,8 +456,8 @@ test('the catalog link is the entry and Back returns to the project queries page
   await waitChallengeReady(page);
   await expect(page.getByTestId('challenge-guided-panel')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Back to queries' }).click();
-  await expect.poll(() => page.url()).toContain('/demo-project-1/-/queries');
+  await page.getByRole('button', { name: 'Back to project' }).click();
+  await expect.poll(() => page.url()).toContain('/demo-project-1');
   await expect(page.getByTestId('project-challenges')).toBeVisible({ timeout: 30_000 });
   expect(audit.unexpected).toEqual([]);
 });

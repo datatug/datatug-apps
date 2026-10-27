@@ -1,3 +1,6 @@
+import { IProjectRef, equalProjectRef, isSharedProjectRef } from '../../../core/project-context';
+import { ProjectContextService } from '../../../services/project/project-context.service';
+import { readGithubProjectId } from '@datatug/project-address';
 import { Component, OnDestroy, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
@@ -38,6 +41,19 @@ import { DbServerService } from '../../../services/unsorted/db-server.service';
   ],
 })
 export class AddDbServerComponent implements OnDestroy {
+  projectRef?: IProjectRef;
+  private readonly context = inject(ProjectContextService);
+  readonly formError = signal('');
+  private get ref(): IProjectRef | undefined { return this.projectRef ?? this.context.current; }
+  readonlyConnection(): boolean { const ref = this.ref; return !ref || isSharedProjectRef(ref) || !!ref.projectApi || !!ref.branch || ['github','github.com'].includes(ref.storeId); }
+  repositoryHref(): string | undefined {
+    const ref = this.ref;
+    if (!ref || !['github','github.com'].includes(ref.storeId)) return undefined;
+    const parsed = readGithubProjectId(ref.projectId);
+    if (!parsed.ok) return undefined;
+    const address = parsed.id;
+    return `https://github.com/${encodeURIComponent(address.org)}/${encodeURIComponent(address.repo)}/edit/${encodeURIComponent(ref.branch || address.ref || 'main')}/${address.folder ? address.folder.split('/').map(encodeURIComponent).join('/') + '/' : ''}datatug-project.json`;
+  }
   private readonly modalCtrl = inject(ModalController);
   private readonly dbServerService = inject(DbServerService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
@@ -65,6 +81,8 @@ export class AddDbServerComponent implements OnDestroy {
   }
 
   submit(): void {
+    if (this.readonlyConnection()) { this.formError.set('Database definitions for this connection are managed in its project configuration.'); return; }
+    if (!equalProjectRef(this.ref, this.context.current)) { this.formError.set('The selected project changed. Close this dialog and reopen it.'); return; }
     this.submitting.set(true);
     this.dbServerService.addDbServer(this.dbServer).subscribe({
       next: (dbServerSummary) => {

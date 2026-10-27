@@ -143,6 +143,7 @@ export class HeldResultPresentationComponent implements OnChanges {
   readonly selectedRow = signal<number | null>(null);
   readonly pageSize = 25;
   readonly numberFormat = new Intl.NumberFormat();
+  displayMeasure(value: number): string { return Number.isInteger(value) ? this.numberFormat.format(value) : String(value); }
   prepared: CategoryBarsResult | null = null;
   private focusSelectedDetails = false;
 
@@ -177,7 +178,7 @@ export class HeldResultPresentationComponent implements OnChanges {
   }
 
   get maxValue(): number {
-    return Math.max(1, ...this.bars.map((bar) => bar.value));
+    return Math.max(0, ...this.bars.map((bar) => bar.value)) || 1;
   }
 
   get rows(): readonly (readonly TypedValue[])[] {

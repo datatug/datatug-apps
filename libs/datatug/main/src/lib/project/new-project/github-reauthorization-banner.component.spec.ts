@@ -212,11 +212,11 @@ describe('GitHub access banner states', () => {
     expect(card?.querySelector('[aria-label="Dismiss"]')).toBeNull();
   });
 
-  it('treats a request without a reason as access needed, never as expired', () => {
+  it('keeps an unclassified request as a connection hint without claiming an access failure', () => {
     const { el, raise } = create(false);
     raise(undefined as never);
     expect(el.querySelector('[data-testid="github-reauthorization"]')).toBeNull();
-    expect(el.querySelector('[data-testid="github-connect"]')?.innerHTML).toContain('GitHub access needed');
+    expect(el.querySelector('[data-testid="github-connect"]')?.innerHTML).toContain('Connect GitHub');
   });
 
   it('words a bare refusal as access needed, not expired', () => {
@@ -228,5 +228,142 @@ describe('GitHub access banner states', () => {
     expect(card?.innerHTML).not.toContain('expired');
     // Only a missing connection on a public repository is a dismissible hint.
     expect(card?.querySelector('[aria-label="Dismiss"]')).toBeNull();
+  });
+});
+
+
+it('clears an earlier access warning when the signed-in actor changes', () => {
+  TestBed.resetTestingModule();
+  const ref: IProjectRef = { storeId: 'github.com', projectId: 'repo@owner@folder' };
+  const required = new Subject<{ ref: IProjectRef; requiredScopes: readonly ('repo' | 'workflow')[]; reason: 'access_denied' }>();
+  const auth = new BehaviorSubject<{ status: 'authenticated' | 'notAuthenticated'; user?: { uid: string } }>({ status: 'authenticated', user: { uid: 'first' } });
+  TestBed.configureTestingModule({ imports: [GitHubReauthorizationBannerComponent], providers: [
+    { provide: ProjectQueryApiService, useValue: { githubReauthorizationRequired: required } },
+    { provide: GithubConnectionService, useValue: { startOAuth: vi.fn() } },
+    { provide: SneatAuthStateService, useValue: { authState: auth } },
+    { provide: Router, useValue: { url: '/' } },
+  ] });
+  const fixture = TestBed.createComponent(GitHubReauthorizationBannerComponent);
+  fixture.componentRef.setInput('projectRef', ref);
+  fixture.detectChanges();
+  required.next({ ref, requiredScopes: ['repo'], reason: 'access_denied' });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="github-connect"]')).not.toBeNull();
+  auth.next({ status: 'authenticated', user: { uid: 'second' } });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="github-connect"]')).toBeNull();
+  required.next({ ref, requiredScopes: ['repo'], reason: 'access_denied' });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="github-connect"]')).not.toBeNull();
+  fixture.destroy();
+});
+
+
+it('clears only when the same project operation succeeds', () => {
+  TestBed.resetTestingModule();
+  const ref: IProjectRef = { storeId: 'github.com', projectId: 'repo@owner@folder' };
+  const required = new Subject<{ ref: IProjectRef; requiredScopes: readonly ('repo' | 'workflow')[]; reason: 'not_connected'; operation: string; requestID: number }>();
+  const resolved = new Subject<{ ref: IProjectRef; operation: string; requestID: number }>();
+  TestBed.configureTestingModule({ imports: [GitHubReauthorizationBannerComponent], providers: [
+    { provide: ProjectQueryApiService, useValue: { githubReauthorizationRequired: required, githubReauthorizationResolved: resolved } },
+    { provide: GithubConnectionService, useValue: { startOAuth: vi.fn() } },
+    { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'one' } }) } },
+    { provide: Router, useValue: { url: '/' } },
+  ] });
+  const fixture = TestBed.createComponent(GitHubReauthorizationBannerComponent);
+  fixture.componentRef.setInput('projectRef', ref);
+  fixture.detectChanges();
+  required.next({ ref, requiredScopes: ['repo'], reason: 'not_connected', operation: 'boards?project=one', requestID: 2 });
+  resolved.next({ ref, operation: 'summary?project=one', requestID: 3 });
+  resolved.next({ ref, operation: 'boards?project=one', requestID: 1 });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="github-connect"]')).not.toBeNull();
+  resolved.next({ ref, operation: 'boards?project=one', requestID: 4 });
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('[data-testid="github-connect"]')).toBeNull();
+  fixture.destroy();
+});
+
+it('unions scopes, resolves concurrent failures independently and fences an earlier project visit', () => {
+  TestBed.resetTestingModule();
+  const ref: IProjectRef = { storeId: 'github.com', projectId: 'repo@owner@folder' };
+  const required = new Subject<import('../../services/project/project-query-api.service').GithubReauthorizationRequest>();
+  const resolved = new Subject<{ ref: IProjectRef; operation: string; requestID: number }>();
+  const api = { githubReauthorizationRequired: required, githubReauthorizationResolved: resolved, githubRequestSequence: 0 };
+  TestBed.configureTestingModule({ imports: [GitHubReauthorizationBannerComponent], providers: [
+    { provide: ProjectQueryApiService, useValue: api },
+    { provide: GithubConnectionService, useValue: { startOAuth: vi.fn() } },
+    { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'one' } }) } },
+    { provide: Router, useValue: { url: '/' } },
+  ] });
+  const f = TestBed.createComponent(GitHubReauthorizationBannerComponent);
+  f.componentRef.setInput('projectRef', ref); f.componentRef.setInput('publicRepository', true); f.detectChanges();
+  f.componentInstance.dismissHint();
+  const fail = (operation: string, scopes: readonly ('repo'|'workflow')[], reason: 'scope_required' | 'not_connected' = 'scope_required') => {
+    required.next({ ref, operation, requiredScopes: scopes, reason, requestID: ++api.githubRequestSequence });
+  };
+  fail('setup:create:one', ['repo', 'workflow']); fail('summary', ['repo'], 'not_connected');
+  expect(f.componentInstance.requiredScopes()).toEqual(['repo', 'workflow']);
+  expect(f.componentInstance.hintDismissed()).toBe(false);
+  resolved.next({ ref, operation: 'summary', requestID: ++api.githubRequestSequence });
+  expect(f.componentInstance.required()).toBe(true);
+  resolved.next({ ref, operation: 'setup:create:one', requestID: ++api.githubRequestSequence });
+  expect(f.componentInstance.required()).toBe(false);
+  required.next({ ref, operation: 'setup:create:one', requiredScopes: ['repo', 'workflow'], reason: 'scope_required', requestID: 1 });
+  expect(f.componentInstance.required()).toBe(false);
+  fail('summary', ['repo'], 'not_connected'); fail('setup:create:one', ['repo', 'workflow']);
+  expect(f.componentInstance.requiredScopes()).toEqual(['repo', 'workflow']);
+  expect(f.componentInstance.hintDismissed()).toBe(false);
+  const old = api.githubRequestSequence;
+  f.componentRef.setInput('requestFloor', old);
+  f.componentRef.setInput('projectRef', { ...ref, projectId: 'other@owner@folder' });
+  f.componentRef.setInput('projectRef', ref);
+  required.next({ ref, operation: 'summary', requiredScopes: ['repo'], reason: 'not_connected', requestID: old });
+  expect(f.componentInstance.required()).toBe(false);
+  fail('summary', ['repo']); f.detectChanges();
+  expect(f.componentInstance.required()).toBe(true);
+  resolved.next({ ref, operation: 'summary', requestID: old });
+  expect(f.componentInstance.required()).toBe(true);
+  f.destroy();
+});
+
+describe('retained authorization outcomes across child rendering', () => {
+  it('shows a same-visit early denial, rejects a late older failure after success, and scopes setup operations', async () => {
+    const { GithubAuthorizationStateService } = await import('../../services/project/github-authorization-state.service');
+    TestBed.resetTestingModule();
+    const state = new GithubAuthorizationStateService();
+    const ref = { storeId: 'github.com', projectId: 'repo@owner@folder' };
+    const floor = state.captureFloor();
+    const first = state.beginRequest(), second = state.beginRequest();
+    state.record({ ref, operation: 'query', requestID: first, resolved: false, reason: 'expired', requiredScopes: ['repo'] });
+    TestBed.configureTestingModule({ providers: [
+      { provide: ProjectQueryApiService, useValue: { githubAuthorizationState: state.outcomes, githubReauthorizationRequired: new Subject(), githubReauthorizationResolved: new Subject() } },
+      { provide: GithubConnectionService, useValue: {} },
+      { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'actor' } }) } },
+      { provide: Router, useValue: { url: '/' } },
+    ] });
+    const fixture = TestBed.createComponent(GitHubReauthorizationBannerComponent);
+    fixture.componentRef.setInput('projectRef', ref);
+    fixture.componentRef.setInput('requestFloor', floor);
+    await fixture.whenStable();
+    expect(fixture.componentInstance.required()).toBe(true);
+    state.record({ ref, operation: 'query', requestID: second, resolved: true, reason: 'access_denied', requiredScopes: [] });
+    await fixture.whenStable();
+    state.record({ ref, operation: 'query', requestID: first, resolved: false, reason: 'expired', requiredScopes: ['repo'] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.required()).toBe(false);
+    state.record({ ref, operation: 'setup:create:old', requestID: state.beginRequest(), resolved: false, reason: 'scope_required', requiredScopes: ['repo','workflow'] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.required()).toBe(false);
+    fixture.componentRef.setInput('setupOperationID', 'new');
+    await fixture.whenStable();
+    expect(fixture.componentInstance.required()).toBe(false);
+    const setupID = state.beginRequest();
+    state.record({ ref, operation: 'setup:status:new', requestID: setupID, resolved: false, reason: 'scope_required', requiredScopes: ['repo','workflow'] });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.required()).toBe(true);
+    fixture.componentRef.setInput('requestFloor', state.captureFloor());
+    await fixture.whenStable();
+    expect(fixture.componentInstance.required()).toBe(false);
   });
 });

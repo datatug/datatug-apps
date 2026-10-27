@@ -107,6 +107,10 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.QuickSearchPageComponent,
       ),
   },
+  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(path => ({
+    path,
+    loadComponent: () => import('../pages/project-database/project-database.component').then(m => m.ProjectDatabaseComponent),
+  })),
   {
     path: 'browser-db/:connectionId/table/:table',
     loadComponent: () =>

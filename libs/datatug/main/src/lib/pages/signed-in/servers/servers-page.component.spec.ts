@@ -33,7 +33,7 @@ const noopEnvironmentServiceProvider = {
 };
 const noopProjectServiceProvider = {
   provide: ProjectService,
-  useValue: { getFull: vi.fn(() => of({})) },
+  useValue: { getFull: vi.fn(() => of({})), watchProjectSummary: vi.fn(() => of({ databases: [] })) },
 };
 const noopProjectQueryApiProvider = {
   provide: ProjectQueryApiService,
@@ -366,6 +366,7 @@ describe('ServersPage source discovery lifecycle', () => {
         {
           provide: ProjectService,
           useValue: {
+            watchProjectSummary: vi.fn(() => of({ databases: [] })),
             getFull: vi.fn(() => {
               const result = new Subject<IEnvironmentFull[]>();
               environmentsByRequest.push(result);
@@ -390,6 +391,28 @@ describe('ServersPage source discovery lifecycle', () => {
       .compileComponents();
     fixture = TestBed.createComponent(ServersPageComponent);
     fixture.detectChanges();
+  });
+
+  it('renders connection declarations when optional project metadata is unavailable', async () => {
+    vi.mocked(TestBed.inject(ProjectService).watchProjectSummary).mockReturnValue(of(undefined));
+    current$.next({ storeId: 'http://agent', projectId: 'p' });
+    serversByRequest[0].next([]); environmentsByRequest[0].next([]);
+    catalogsByRequest[0].next({ connections: [{ id: 'music', dataset: 'music', storage: 'postgresql' }] });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('music');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading database sources');
+  });
+
+  it.each([true, false])('links an actual OVDB database entry to its project browser with matching catalog: %s', async (hasCatalog) => {
+    const service = TestBed.inject(ProjectService);
+    vi.mocked(service.watchProjectSummary).mockReturnValue(of({ id: 'p', title: 'Project', access: 'public', databases: [{ id: 'music', connectionId: 'music-postgresql', ovdb: { baseUrl: 'https://public.example', databaseId: 'music-postgresql' } }] }));
+    current$.next({ storeId: 'http://agent', projectId: 'p' });
+    serversByRequest[0].next([]);
+    environmentsByRequest[0].next([]);
+    catalogsByRequest[0].next({ connections: hasCatalog ? [{ id: 'music-postgresql', dataset: 'music', storage: 'postgresql', environments: [] }] : [] });
+    await fixture.whenStable();
+    fixture.nativeElement.querySelector('[data-testid="database-database:music"] .instance-action').click();
+    expect(navigateForward).toHaveBeenCalledWith('/store/http-agent/project/p/database/music');
   });
 
   it('shows six datasets while keeping their 18 declared formats and access requirements distinct', async () => {
@@ -525,7 +548,7 @@ describe('ServersPage source discovery lifecycle', () => {
       ),
     ).toEqual(['2']);
     expect(
-      fixture.nativeElement.querySelectorAll('.instance-action'),
+      fixture.nativeElement.querySelectorAll('.instance-action:not([target])'),
     ).toHaveLength(2);
 
     fixture.nativeElement
