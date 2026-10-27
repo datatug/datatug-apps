@@ -28,6 +28,10 @@ describe('production browser provider registration', () => {
     expect(productionBrowserProviderFactories.map((factory) => factory.id)).not.toContain(
       'test-db',
     );
+    // The provider page budget is 1000; the caller's semantic total limit stays
+    // a separate bound in the query service.
+    for (const factory of productionBrowserProviderFactories)
+      expect(factory.capabilities?.maxLimit).toBe(1000);
   });
 
   it('is wired into the production application bootstrap, not left at the empty default', () => {
