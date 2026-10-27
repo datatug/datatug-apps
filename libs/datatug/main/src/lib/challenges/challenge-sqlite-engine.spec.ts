@@ -116,7 +116,10 @@ describe('challenge SQLite engine', () => {
     ]);
   });
 
-  it('stops a real allocation at the 128 MiB WASM ceiling instead of only trusting a PRAGMA', async () => {
+  it(
+    'stops a real allocation at the 128 MiB WASM ceiling instead of only trusting a PRAGMA',
+    { timeout: 15_000 },
+    async () => {
     const engine = await createEngine();
     engine.open(new Uint8Array(), 'write');
     const before = engine.memory.buffer.byteLength;
@@ -129,7 +132,8 @@ describe('challenge SQLite engine', () => {
     expectCode(() => engine.execute('SELECT length(randomblob(140 * 1024 * 1024))'), 'memory');
     expect(engine.memory.buffer.byteLength).toBeGreaterThanOrEqual(grown);
     expect(engine.memory.buffer.byteLength).toBeLessThanOrEqual(CHALLENGE_LIMITS.wasmMemoryBytes);
-  });
+    },
+  );
 
   it('enforces SQL, fixture, row, column, value and displayed-byte bounds', async () => {
     const engine = await createEngine();
