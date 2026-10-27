@@ -28,9 +28,6 @@ const loadDatatugHomePage = () =>
   );
 
 export const datatugRoutes: Routes = [
-  // The public story direct-entry address. An exact immutable alias replaces
-  // itself with its native canonical chapter address; it never floats a pin.
-  ...walkthroughStoryEntryRoutes,
   {
     path: 'postmortems/shared',
     canMatch: [
@@ -58,6 +55,10 @@ export const datatugRoutes: Routes = [
         (m) => m.SessionDetectiveRecoveryComponent,
       ),
   },
+
+  // The public story direct-entry address. An exact immutable alias replaces
+  // itself with its native canonical chapter address; it never floats a pin.
+  ...walkthroughStoryEntryRoutes,
 
   {
     path: 'my/work',
