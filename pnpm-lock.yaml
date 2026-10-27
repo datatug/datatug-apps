@@ -62,6 +62,15 @@ importers:
       '@codemirror/view':
         specifier: 6.43.13
         version: 6.43.13
+      '@dal-go/dalgo2couchdb':
+        specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/couchdb
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+      '@dal-go/dalgo2postgrest':
+        specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/postgrest
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+      '@dalgo/adapter-runtime':
+        specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/adapter-runtime
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
       '@dalgo/core':
         specifier: github:dal-go/dalgo-js#99165e9e1a39c32abee2b39d6395677843bc3559
         version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
@@ -2052,6 +2061,29 @@ packages:
 
   '@dabh/diagnostics@2.0.8':
     resolution: {integrity: sha512-R4MSXTVnuMzGD7bzHdW2ZhhdPC/igELENcq5IjEverBvq5hn1SXCWcsi6eSsdWP0/Ur+SItRRjAktmdoX/8R/Q==}
+
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb':
+    resolution: {gitHosted: true, integrity: sha512-zV7sQ7QSyb8MhryWC6KjSavtfqC2HpNFy+646QM0pngsOunt0d33Qeosjgyhyi/SIndUgBcq0qoLhbzDWPtLgQ==, path: /packages/couchdb, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad}
+    version: 0.1.0
+    engines: {node: '>=22.13'}
+    peerDependencies:
+      '@dalgo/adapter-runtime': '>=0.1.0 <1.0.0'
+      '@dalgo/core': '>=0.7.4 <0.9.0'
+
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest':
+    resolution: {gitHosted: true, integrity: sha512-zV7sQ7QSyb8MhryWC6KjSavtfqC2HpNFy+646QM0pngsOunt0d33Qeosjgyhyi/SIndUgBcq0qoLhbzDWPtLgQ==, path: /packages/postgrest, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad}
+    version: 0.1.0
+    engines: {node: '>=24'}
+    peerDependencies:
+      '@dalgo/adapter-runtime': '>=0.1.0 <1.0.0'
+      '@dalgo/core': '>=0.7.4 <0.9.0'
+
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime':
+    resolution: {gitHosted: true, integrity: sha512-zV7sQ7QSyb8MhryWC6KjSavtfqC2HpNFy+646QM0pngsOunt0d33Qeosjgyhyi/SIndUgBcq0qoLhbzDWPtLgQ==, path: /packages/adapter-runtime, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad}
+    version: 0.1.0
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@dalgo/core': '>=0.7.4 <0.9.0'
 
   '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
     resolution: {gitHosted: true, integrity: sha512-4/mXXq+vUFYviUaGmxzlmUoxxCC02xnegJhnK+fI0EJ4aNv1b3y2XA+qCCNNOEW3yGwirs8ccf4/bamubjTOgg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559}
@@ -13211,6 +13243,20 @@ snapshots:
       '@so-ric/colorspace': 1.1.6
       enabled: 2.0.0
       kuler: 2.0.0
+
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+    dependencies:
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+    dependencies:
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+    dependencies:
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
 
   '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
     dependencies:

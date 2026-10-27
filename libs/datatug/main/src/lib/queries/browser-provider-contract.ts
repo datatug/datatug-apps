@@ -1,45 +1,18 @@
-import type { QueryPage, StructuredQuery } from '@dalgo/core';
+import type {
+  BrowserProviderCapabilities,
+  BrowserProviderQueryExecutor,
+} from '@datatug/browser-provider';
 import type {
   BrowserProviderProfile,
   BrowserProviderScope,
 } from './browser-provider-profile';
 
-export type BrowserProviderStructuredQuery = StructuredQuery<Record<string, unknown>>;
-export type BrowserProviderQueryPage = QueryPage<Record<string, unknown>>;
-
-/**
- * The structural subset of a modern TS adapter's execution contract this
- * consumer relies on. `queryWithSignal` is optional because older adapters only
- * expose the non-cancellable `query`; this runtime refuses those instead of
- * silently dropping caller cancellation.
- */
-export interface BrowserProviderQueryExecutor {
-  /**
-   * Must be called through the executor object: real adapters keep transport
-   * state in private fields and rely on their receiver.
-   */
-  readonly queryWithSignal?: (
-    query: BrowserProviderStructuredQuery,
-    signal: AbortSignal,
-  ) => Promise<BrowserProviderQueryPage>;
-  /**
-   * Best-effort release of memory-only credentials and transport state. The
-   * runtime handle that owns this shared adapter calls it once on removal; an
-   * individual query session never disposes it.
-   */
-  readonly dispose?: () => void | Promise<void>;
-  readonly capabilities?: BrowserProviderCapabilities;
-}
-
-/** Adapter-declared limits may tighten these browser budgets, never widen them. */
-export interface BrowserProviderCapabilities {
-  readonly structuredTugQL?: boolean;
-  readonly pagination?: 'cursor' | 'none';
-  readonly maxLimit?: number;
-  readonly maxRows?: number;
-  readonly maxBytes?: number;
-  readonly maxPages?: number;
-}
+export type {
+  BrowserProviderCapabilities,
+  BrowserProviderQueryExecutor,
+  BrowserProviderQueryPage,
+  BrowserProviderStructuredQuery,
+} from '@datatug/browser-provider';
 
 /** Live, provider-owned browser runtime; credentials stay inside `executor`. */
 export interface BrowserProviderRuntimeBinding {

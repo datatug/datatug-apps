@@ -1,15 +1,13 @@
-import { InjectionToken, Injectable, inject } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import type { BrowserProviderCapabilities } from './browser-provider-contract';
+import { BROWSER_PROVIDER_FACTORIES } from '@datatug/browser-provider';
 import {
   type BrowserProviderCredentialField,
   type BrowserProviderFactory,
   type BrowserProviderResourceMetadata,
 } from './browser-provider-factory';
 
-/** Immutable production registrations; the app supplies real vendor factories. */
-export const BROWSER_PROVIDER_FACTORIES = new InjectionToken<
-  readonly BrowserProviderFactory[]
->('browser provider factories', { providedIn: 'root', factory: () => [] });
+export { BROWSER_PROVIDER_FACTORIES } from '@datatug/browser-provider';
 
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,39}$/u;
 const CREDENTIAL_ID = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/u;
