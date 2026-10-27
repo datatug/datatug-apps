@@ -284,6 +284,15 @@ interface QueryRunTiming {
 interface QueryCompletionActivitySnapshot {
   readonly project: WalkthroughActivityProject;
   readonly queryId: string;
+  /**
+   * Full project identity (every optional field) at dispatch time. A branch,
+   * Space or API change mid-flight suppresses the fact instead of relabeling it.
+   */
+  readonly projectRefKey: string;
+  /** Signed-in identity at dispatch time: a different actor cannot inherit this fact. */
+  readonly identity: string;
+  /** OVDB credential generation at dispatch time: a rotated/cleared token suppresses it. */
+  readonly credentialGeneration: number;
   /** Activity-only visit identity: leaving or destroying the page suppresses it. */
   readonly visit: number;
 }
@@ -9615,6 +9624,22 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   /**
+   * A lossless, order-independent identity for the full project ref the page is
+   * executing under. Missing optional fields are distinct from every present
+   * value, so a branch/Space/API change is never treated as the same project.
+   */
+  private projectRefKey(ref: IProjectRef | undefined): string | undefined {
+    if (!ref) return undefined;
+    return JSON.stringify([
+      ref.storeId,
+      ref.projectId,
+      ref.spaceID ?? null,
+      ref.projectApi ?? null,
+      ref.branch ?? null,
+    ]);
+  }
+
+  /**
    * Captures the exact saved-query run identity before any asynchronous
    * dispatch. A later accepted result is published with this frozen snapshot,
    * never with the ambient project/query at completion time.
@@ -9626,10 +9651,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (!queryId || this.queryState.isNew || isDevicePersonalQuery(queryId))
       return undefined;
     const project = activityProjectFromRef(projectRef);
-    if (!project) return undefined;
+    const projectRefKey = this.projectRefKey(projectRef);
+    if (!project || !projectRefKey) return undefined;
     return Object.freeze({
       project: Object.freeze(project),
       queryId,
+      projectRefKey,
+      identity: this.authUserId(),
+      credentialGeneration: this.ovdbCredentialGeneration(),
       visit: this.activityVisit,
     });
   }
@@ -9638,6 +9667,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
    * Publishes one ordinary saved-query completion fact after the path's own
    * admission fence accepted a complete result. A listener receives a fixed
    * snapshot: it may navigate, but the payload never picks up that change.
+   * The native path must already have finished its ordinary bookkeeping (set
+   * the hosted execution and start validation, associate federated local
+   * history, settle the local running state); a synchronous listener therefore
+   * cannot mutate the scope of that postwork.
    */
   private publishQueryCompleted(
     activity: QueryCompletionActivitySnapshot | undefined,
@@ -9646,6 +9679,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (
       !activity ||
       activity.visit !== this.activityVisit ||
+      activity.identity !== this.authUserId() ||
+      activity.credentialGeneration !== this.ovdbCredentialGeneration() ||
+      activity.projectRefKey !== this.projectRefKey(this.project?.ref) ||
       !this.hasCompleteResult(result)
     )
       return;
@@ -9895,7 +9931,6 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         };
         this.queryRunTiming.set(timing);
         this.commitSuccessfulResult(result, definition, timing);
-        this.publishQueryCompleted(activity, result);
         const evidenceIdentity = heldEvidenceIdentity(response, {
           projectRef: ref,
           environment,
@@ -9915,6 +9950,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.hostedExecution.set(executed);
         if (selection) {
           this.running.set(false);
+          this.publishQueryCompleted(activity, result);
           return;
         }
         const validateReceipt = (attempt: number): void => {
@@ -10008,6 +10044,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             });
         };
         validateReceipt(0);
+        // Publish only after the hosted execution and the validator kickoff
+        // (which reads the scenario target) have observed the dispatched scope.
+        this.publishQueryCompleted(activity, result);
       })
       .catch((error: unknown) => {
         this.retainedQueryIntent.rejectConflict(error);
@@ -10966,18 +11005,23 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
                 executedDefinition,
                 timing,
               );
-              this.publishQueryCompleted(activity, completedResult);
             }
-            if (completedResult.localResult && this.project?.ref) {
+            if (completedResult.localResult && projectRef) {
               void Promise.resolve(
                 session.associateLocalResult?.(
-                  this.project.ref,
+                  // The dispatched ref, never the ambient one a synchronous
+                  // listener could change during the completion publication.
+                  projectRef,
                   queryId,
                   completedResult.localResult,
                 ),
               )
                 .then(() =>
-                  current() ? this.refreshLocalHistory() : undefined,
+                  current() &&
+                  this.projectRefKey(this.project?.ref) ===
+                    this.projectRefKey(projectRef)
+                    ? this.refreshLocalHistory()
+                    : undefined,
                 )
                 .catch((error: unknown) => {
                   if (current())
@@ -10987,6 +11031,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
                         : 'Cannot associate the local result.',
                     );
                 });
+            }
+            // Publish last: the local-history association above already used
+            // the dispatched ref/query id, so a synchronous listener cannot
+            // relabel or re-scope that ordinary postwork.
+            if (runMode === 'full' && allResultsComplete) {
+              this.publishQueryCompleted(activity, completedResult);
             }
           }
         })
@@ -11550,8 +11600,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.showAttemptResult(response);
         this.queryRunTiming.set(timing);
         this.commitSuccessfulResult(response, executedDefinition, timing);
-        this.publishQueryCompleted(activity, response);
         this.running.set(false);
+        // Publish after the local running state settles so a listener observes
+        // the same ordinary settled page state a no-listener run would.
+        this.publishQueryCompleted(activity, response);
       })
       .catch((err: unknown) => {
         if (current()) this.handleRunError(err, request, requestScope);

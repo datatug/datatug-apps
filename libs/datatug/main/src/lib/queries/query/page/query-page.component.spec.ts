@@ -6431,6 +6431,10 @@ select (
       paramMap?: Observable<ReturnType<typeof convertToParamMap>>;
       editor?: Observable<IQueryEditorState>;
       project: Observable<IProjectContext | undefined>;
+      authState?: Observable<{
+        status: string;
+        user?: { uid?: string };
+      }>;
       sessionId?: string;
       sessionWorkspace?: unknown;
       realEditor?: boolean;
@@ -6462,7 +6466,7 @@ select (
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
-        {provide:SneatAuthStateService,useValue:{authState:of({status:'authenticated',user:{uid:'sarah'}})}},
+        {provide:SneatAuthStateService,useValue:{authState:navigation?.authState ?? of({status:'authenticated',user:{uid:'sarah'}})}},
         {
           provide: GitHubProjectActivityService,
           useValue: githubProjectActivityStub(),
@@ -7904,6 +7908,25 @@ select (
     }
     return `${'  @if (runResult(); as result) {'}${resultTemplate.split(resultSectionBoundary)[0]}`;
   };
+  /**
+   * The production previous-run inspector only. This keeps the real executed
+   * text/pin markup while avoiding a compile of the whole 2k-line page for a
+   * single result block (the reason this case sat at the suite's 5s budget).
+   */
+  const previousCommittedResultTemplate = (): string => {
+    const queryTemplate = readFileSync(
+      resolve(
+        'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
+      ),
+      'utf8',
+    );
+    const start = '  @if (previousCommittedRun(); as previous) {';
+    const next = '\n  @if (runResult(); as result) {';
+    const section = queryTemplate.split(start)[1]?.split(next)[0];
+    if (!section)
+      throw new Error('Could not locate the previous committed result template.');
+    return `${start}${section}`;
+  };
 
   it('retains a frozen successful receipt across a failed and partial rerun, then clears it on scope change', async () => {
     const definition = historyDefinition();
@@ -8191,12 +8214,7 @@ select (
     component = await createComponent(
       {},
       definition,
-      readFileSync(
-        resolve(
-          'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
-        ),
-        'utf8',
-      ),
+      previousCommittedResultTemplate(),
       { editor, project: new BehaviorSubject(project) },
     );
     fx.federationResultFixture.mockResolvedValue(historyResultFor(definition));
@@ -10667,8 +10685,14 @@ select (
         projectApi: 'local',
         branch: 'feature',
       },
+      authState?: Observable<{ status: string; user?: { uid?: string } }>,
     ): Promise<void> {
-      component = await createComponent({}, definition);
+      component = authState
+        ? await createComponent({}, definition, undefined, {
+            project: of({ ref: projectRef }),
+            authState,
+          })
+        : await createComponent({}, definition);
       component.project = { ref: projectRef };
       component.queryState = {
         ...component.queryState,
@@ -10877,6 +10901,414 @@ select (
         queryId: definition.id,
         ok: true,
         rowCount: 2,
+      });
+    });
+
+    const fullProjectRef: IProjectRef = {
+      storeId: 'localhost:8989',
+      projectId: 'demo-project',
+      spaceID: 'space-7',
+      projectApi: 'local',
+      branch: 'feature',
+    };
+
+    it.each<[string, IProjectRef]>([
+      ['every optional field', fullProjectRef],
+      [
+        'only the required address fields',
+        { storeId: 'localhost:8989', projectId: 'demo-project' },
+      ],
+      [
+        'a Space without a branch or API',
+        {
+          storeId: 'localhost:8989',
+          projectId: 'demo-project',
+          spaceID: 'space-7',
+        },
+      ],
+      [
+        'a branch without a Space or API',
+        {
+          storeId: 'localhost:8989',
+          projectId: 'demo-project',
+          branch: 'feature',
+        },
+      ],
+    ])(
+      'publishes exactly the project ref captured at dispatch: %s',
+      async (_name, projectRef) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition, projectRef);
+        const seen = seenActivities();
+        fx.localResultFixture.mockReturnValue(of(localResult(1)));
+
+        component.runQuery();
+        await runFixture.whenStable();
+        await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+        expect(seen).toEqual([
+          {
+            signal: 'query.completed',
+            project: projectRef,
+            queryId: definition.id,
+            ok: true,
+            rowCount: 1,
+          },
+        ]);
+        const fact = seen[0] as Extract<
+          WalkthroughActivity,
+          { signal: 'query.completed' }
+        >;
+        expect(Object.keys(fact.project).sort()).toEqual(
+          Object.keys(projectRef).sort(),
+        );
+      },
+    );
+
+    it.each<[string, (ref: IProjectRef) => IProjectRef]>([
+      ['storeId', (ref) => ({ ...ref, storeId: 'other-store' })],
+      ['projectId', (ref) => ({ ...ref, projectId: 'other-project' })],
+      ['branch', (ref) => ({ ...ref, branch: 'other-branch' })],
+      ['Space', (ref) => ({ ...ref, spaceID: 'other-space' })],
+      ['project API', (ref) => ({ ...ref, projectApi: 'cloud' })],
+      [
+        'branch presence',
+        (ref) => {
+          const next = { ...ref } as Record<string, unknown>;
+          delete next['branch'];
+          return next as unknown as IProjectRef;
+        },
+      ],
+    ])(
+      'suppresses the completion when the ambient %s changes mid-flight',
+      async (_name, mutate) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition, { ...fullProjectRef });
+        const seen = seenActivities();
+        const pending = new Subject<FederatedQueryResult>();
+        fx.localResultFixture.mockReturnValue(pending);
+
+        component.runQuery();
+        component.project = { ref: mutate(fullProjectRef) };
+        pending.next(localResult(2));
+        pending.complete();
+        await runFixture.whenStable();
+
+        expect(seen).toEqual([]);
+      },
+    );
+
+    it('suppresses the completion when the signed-in identity changes mid-flight', async () => {
+      const definition = localDefinition();
+      const authState = new BehaviorSubject<{
+        status: string;
+        user?: { uid?: string };
+      }>({ status: 'authenticated', user: { uid: 'sarah' } });
+      await prepareLocalRun(definition, { ...fullProjectRef }, authState);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      authState.next({ status: 'authenticated', user: { uid: 'another-actor' } });
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('publishes only when the local run has already left running for a listener', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = { ...fullProjectRef };
+      await prepareLocalRun(definition, projectRef);
+      const observed: { running: boolean; committedStore?: string }[] = [];
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        observed.push({
+          running: component.running(),
+          committedStore: component.committedRun()?.scope.storeId,
+        });
+        component.project = { ref: { ...projectRef, branch: 'navigated' } };
+      });
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(observed).toHaveLength(1));
+
+      expect(observed[0]).toEqual({
+        running: false,
+        committedStore: projectRef.storeId,
+      });
+    });
+
+    it('keeps the federated local-history association on the dispatched ref when a listener changes the project', async () => {
+      const definition = historyDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        spaceID: 'space-1',
+        projectApi: 'local',
+        branch: 'main',
+      };
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of({ ref: projectRef }),
+      });
+      component.project = { ref: projectRef };
+      const federated = TestBed.inject(FederatedQueryService) as unknown as {
+        listLocalResults: ReturnType<typeof vi.fn>;
+      };
+      federated.listLocalResults.mockResolvedValue([]);
+      const seen = seenActivities();
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        component.project = { ref: { ...projectRef, branch: 'other' } };
+      });
+      const result: FederatedQueryResult = {
+        ...historyResultFor(definition),
+        totalRows: 2,
+        recordset: {
+          columns: [{ name: 'Affiliation', type: 'string' }],
+          rows: [
+            [{ type: 'string', value: 'first' }],
+            [{ type: 'string', value: 'second' }],
+          ],
+        },
+      };
+      fx.federationResultFixture.mockResolvedValue(result);
+
+      component.runQuery();
+      const session = component['activeDispatchSession'] as unknown as {
+        associateLocalResult: ReturnType<typeof vi.fn>;
+      };
+      const associate = vi.fn(async () => undefined);
+      session.associateLocalResult = associate;
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(associate).toHaveBeenCalledWith(
+        projectRef,
+        definition.id,
+        expect.anything(),
+      );
+      expect(seen[0]).toEqual({
+        signal: 'query.completed',
+        project: projectRef,
+        queryId: definition.id,
+        ok: true,
+        rowCount: 2,
+      });
+      for (const [request] of federated.listLocalResults.mock.calls)
+        expect(request).toEqual({ projectRef, queryId: definition.id });
+    });
+
+    it('starts hosted validator work against the dispatched scenario before a listener can change it', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'hosted-invoices',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: Invoice\n',
+        } as ITextQueryRequest,
+      };
+      const projectRef: IProjectRef = {
+        storeId: 'firestore',
+        spaceID: 'space_1',
+        projectId: 'project_1',
+      };
+      component = await createComponent({}, definition, undefined, {
+        project: of({ ref: projectRef }),
+        queries: { capabilities: vi.fn(() => of({ querySave: true })) },
+      });
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const caseItem = {
+        id: 'case-old',
+        title: 'Old case',
+        status: 'active',
+        version: 1,
+        context: {},
+        incidentRefs: [],
+        scenarioRefs: [],
+        runRefs: [],
+        evidence: [],
+        findings: [],
+        timeline: [],
+        scenarioApplications: [
+          {
+            id: 'application-old',
+            scenarioId: 'scenario-old',
+            scenarioVersion: 1,
+            appliedAt: '2026-10-13T00:00:00Z',
+            appliedBy: 'user',
+            snapshot: {
+              id: 'scenario-old',
+              title: 'Old scenario',
+              version: 1,
+              inputs: [],
+              steps: [{ id: 'step-old', kind: 'query', ref: definition.id }],
+            },
+            steps: [{ stepId: 'step-old', status: 'pending' }],
+          },
+        ],
+      };
+      component.hostedDetectiveState.set({
+        checks: [],
+        validators: [],
+        queryValidators: [],
+        cases: [caseItem],
+        runs: [],
+        scenarios: [],
+        runsHasMore: false,
+        environments: ['demo'],
+        capabilities: {
+          localOnly: false,
+          canRead: true,
+          canWrite: true,
+          canRun: true,
+          maxRows: 1000,
+          maxFanout: 100,
+        },
+      } as never);
+      component.hostedEnvironment.set('demo');
+      Object.defineProperty(
+        TestBed.inject(ActivatedRoute).snapshot,
+        'queryParamMap',
+        {
+          value: convertToParamMap({
+            caseId: 'case-old',
+            applicationId: 'application-old',
+            scenarioStepId: 'step-old',
+          }),
+          configurable: true,
+        },
+      );
+      const execution = {
+        storeId: 'firestore',
+        projectId: 'project_1',
+        executionId: 'hosted-execution-old',
+      };
+      const result = localResult(2, {
+        provenance: {
+          source: 'hosted',
+          queryId: definition.id,
+          mode: 'live',
+          observedAt: '2026-10-27T00:00:00Z',
+          executionProfile: 'protected',
+        },
+        execution,
+      });
+      fx.dispatchHostedResponse.mockReturnValue({
+        result,
+        queryRevision: 'rev-1',
+        resultFingerprint: 'sha256-1',
+      });
+      const action = vi
+        .spyOn(TestBed.inject(DetectiveClientService), 'action')
+        .mockReturnValue(of({ run: undefined }) as never);
+      const seen = seenActivities();
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        component.hostedDetectiveState.set(undefined);
+      });
+
+      component.runQuery();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(action).toHaveBeenCalledWith(
+        expect.objectContaining({ spaceID: 'space_1', project: 'project_1' }),
+        expect.objectContaining({
+          type: 'run-query-validators',
+          queryId: definition.id,
+          caseId: 'case-old',
+        }),
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(component['hostedExecution']()?.result).toBe(result);
+    });
+
+    it('suppresses a federated completion after the credential generation changes', async () => {
+      const definition = historyDefinition();
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of(project),
+      });
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.federationResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component['setOvdbToken']('rotated-token');
+      pending.next(historyResultFor(definition));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes an old run that completes after a replacement run', async () => {
+      const definition = historyDefinition();
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of(project),
+      });
+      const seen = seenActivities();
+      let finishOld!: (result: FederatedQueryResult) => void;
+      let finishNew!: (result: FederatedQueryResult) => void;
+      fx.federationResultFixture
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishOld = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishNew = resolve;
+            }),
+        );
+
+      component.runQuery();
+      const original = structuredClone(definition);
+      Object.assign(definition.federation?.nativeGraph ?? {}, {
+        aliases: false,
+      });
+      editor.next(historyStateFor(definition));
+      component.runQuery();
+      expect(component.running()).toBe(true);
+      finishOld(historyResultFor(original));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+
+      const replacement = historyResultFor(
+        definition,
+        'datatug-output-100000-new',
+      );
+      finishNew({ ...replacement, totalRows: 3 });
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen[0]).toMatchObject({
+        signal: 'query.completed',
+        queryId: definition.id,
+        ok: true,
+        rowCount: 3,
       });
     });
 
