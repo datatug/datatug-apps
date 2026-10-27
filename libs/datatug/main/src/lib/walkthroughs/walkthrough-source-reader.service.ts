@@ -31,6 +31,7 @@ import {
   GithubBinaryAssetError,
   GithubProjectBinaryReaderService,
 } from '../services/repo/github/github-project-binary-reader.service';
+import { GITHUB_USER_TOKEN } from '../services/repo/github/github-user-token';
 import { WALKTHROUGH_ID_PATTERN } from './walkthrough-declaration';
 import {
   WALKTHROUGH_LIMITS,
@@ -40,6 +41,10 @@ import {
   firstValueFromOwned,
   WalkthroughConsumerAbortedError,
 } from './walkthrough-abort';
+import type {
+  WalkthroughTrainingSourceRead,
+  WalkthroughTrainingSourceRequest,
+} from './walkthrough-training-source-loader';
 
 const GITHUB_STORE_IDS = new Set(['github', 'github.com']);
 const GITHUB_STORE_ID = 'github.com';
@@ -114,6 +119,39 @@ function refusal(
 export class WalkthroughSourceReaderService {
   private readonly github = inject(GithubProjectReaderService);
   private readonly binary = inject(GithubProjectBinaryReaderService);
+  private readonly token = inject(GITHUB_USER_TOKEN);
+
+  /**
+   * Loads one `/2` training walkthrough from the declaring project's exact
+   * bytes at one resolved commit. The package/native/narrative validators are
+   * imported only for this call, so the ordinary `/1` read above keeps its
+   * eager module graph.
+   *
+   * This is a source read and closure admission only: no challenge runtime,
+   * Check/SQL execution, grading, progress storage or UI is constructed.
+   */
+  public async readTraining(
+    request: WalkthroughTrainingSourceRequest,
+  ): Promise<WalkthroughTrainingSourceRead> {
+    try {
+      const loader = await import('./walkthrough-training-source-loader');
+      return await loader.loadWalkthroughTrainingSource(
+        {
+          readDeclaration: (declarationRequest) =>
+            this.read(declarationRequest),
+          binary: this.binary,
+          token: this.token,
+        },
+        request,
+      );
+    } catch {
+      return {
+        kind: 'unavailable',
+        reason: 'source-unavailable',
+        message: 'The training walkthrough source could not be loaded.',
+      };
+    }
+  }
 
   public async read(
     request: WalkthroughDeclarationSourceRequest,
