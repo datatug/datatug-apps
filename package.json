@@ -31,6 +31,7 @@
     "@angular/router": "22.2.3",
     "@capacitor-firebase/authentication": "8.5.2",
     "@capacitor/core": "8.5.3",
+    "@chatwright/player-core": "file:vendor/chatwright/chatwright-player-core-0.1.0.tgz",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-sql": "6.10.0",
