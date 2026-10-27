@@ -771,10 +771,13 @@ describe('walkthrough activity bridge', () => {
 
     coordinator.acknowledgeCurrentStep();
     expect(statusOf(coordinator, 'confirm')).toBe('complete');
-    // The explicit intent is bound to the admitted cursor: with no current
-    // step left, a second acknowledgement completes nothing else.
-    expect(coordinator.cursorStepId()).toBe('');
+    // The explicit intent is bound to the admitted cursor. The displayed step
+    // stays current after it completes, so a second acknowledgement is a
+    // no-change for that same step and completes nothing else.
+    expect(coordinator.cursorStepId()).toBe('confirm');
+    const writes = storage.progressWrites;
     coordinator.acknowledgeCurrentStep();
+    expect(storage.progressWrites).toBe(writes);
     expect(progressNow().completed).toEqual(['confirm']);
   });
 
@@ -802,6 +805,54 @@ describe('walkthrough activity bridge', () => {
     expect(coordinator.mode()).toBe('explore');
     // The stored cursor is untouched: only an explicit owner navigation writes it.
     expect(progressNow().cursor).toBe(cursor);
+  });
+
+  it('keeps the displayed cursor when a fact completes a directly entered chapter', async () => {
+    // The stored cursor belongs to another chapter and cannot be displayed
+    // here, so this chapter opens on its first unconsumed step. Completing that
+    // step must refresh its status without advancing the page to the next one.
+    store
+      .openProgress({
+        declaringProject: PROJECT,
+        walkthroughId: 'tour',
+        revision,
+        stepIds: [...stepIds],
+      })
+      .moveTo('other');
+    const coordinator = await openChapter('all');
+    expect(coordinator.cursorStepId()).toBe('pick');
+    expect(progressNow().cursor).toBe('other');
+    const writes = storage.progressWrites;
+
+    publish(parameterSet());
+
+    expect(statusOf(coordinator, 'pick')).toBe('complete');
+    expect(statusOf(coordinator, 'zero')).toBe('pending');
+    expect(coordinator.cursorStepId()).toBe('pick');
+    expect(progressNow().cursor).toBe('other');
+    expect(storage.progressWrites).toBe(writes + 1);
+  });
+
+  it('keeps the displayed cursor when acknowledged intent completes it', async () => {
+    store
+      .openProgress({
+        declaringProject: PROJECT,
+        walkthroughId: 'tour',
+        revision,
+        stepIds: [...stepIds],
+      })
+      .moveTo('pick');
+    const coordinator = await openChapter('intent');
+    expect(coordinator.cursorStepId()).toBe('confirm');
+    const writes = storage.progressWrites;
+
+    coordinator.acknowledgeCurrentStep();
+
+    expect(statusOf(coordinator, 'confirm')).toBe('complete');
+    expect(coordinator.cursorStepId()).toBe('confirm');
+    expect(progressNow().cursor).toBe('pick');
+    expect(progressNow().completed).toEqual(['confirm']);
+    expect(storage.progressWrites).toBe(writes + 1);
   });
 
   it('commits one event completions and captures in a single write', async () => {
@@ -912,6 +963,43 @@ describe('walkthrough activity bridge', () => {
     expect(storage.progressWrites).toBe(writes + 1);
   });
 
+  it('keeps the displayed cursor when a stale handle is reopened', async () => {
+    store
+      .openProgress({
+        declaringProject: PROJECT,
+        walkthroughId: 'tour',
+        revision,
+        stepIds: [...stepIds],
+      })
+      .moveTo('other');
+    const coordinator = await openChapter('all');
+    expect(coordinator.cursorStepId()).toBe('pick');
+    const sibling = store.openProgress({
+      declaringProject: PROJECT,
+      walkthroughId: 'tour',
+      revision,
+      stepIds: [...stepIds],
+    });
+    expect(sibling.complete('pick').applied).toBe(true);
+    const writes = storage.progressWrites;
+
+    publish(parameterSet());
+
+    // The refused proposal wrote nothing and the reopen refreshed the sibling's
+    // progress without moving the page to the next unfinished step.
+    expect(storage.progressWrites).toBe(writes);
+    expect(statusOf(coordinator, 'pick')).toBe('complete');
+    expect(statusOf(coordinator, 'zero')).toBe('pending');
+    expect(coordinator.cursorStepId()).toBe('pick');
+    expect(progressNow().cursor).toBe('other');
+    expect(progressNow().completed).toEqual(['pick']);
+
+    // The reopened handle still accepts later facts.
+    publish(queryCompleted());
+    expect(statusOf(coordinator, 'run')).toBe('complete');
+    expect(storage.progressWrites).toBe(writes + 1);
+  });
+
   it('keeps an applied-but-not-persisted batch coherent with a storage warning', async () => {
     storage.refuseProgressWrites = true;
     const coordinator = await openChapter('all');
@@ -974,6 +1062,26 @@ describe('walkthrough activity bridge', () => {
       delivered: 0,
       failed: 0,
     });
+    expect(progressNow().completed).toEqual(['pick']);
+  });
+
+  it('stops delivering when the owner injector destroys the coordinator', async () => {
+    const coordinator = await openChapter('all');
+    const rootBus = bus();
+    publish(parameterSet());
+    expect(progressNow().completed).toEqual(['pick']);
+
+    // The coordinator is wired to DestroyRef, so destroying the owner injector
+    // through the framework must remove the subscription even without an
+    // explicit destroy() call.
+    TestBed.resetTestingModule();
+
+    expect(rootBus.publish(queryCompleted())).toEqual({
+      delivered: 0,
+      failed: 0,
+    });
+    expect(coordinator.steps()).toEqual([]);
+    expect(coordinator.cursorStepId()).toBe('');
     expect(progressNow().completed).toEqual(['pick']);
   });
 });

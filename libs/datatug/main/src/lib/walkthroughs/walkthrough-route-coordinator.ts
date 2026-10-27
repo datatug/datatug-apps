@@ -152,13 +152,12 @@ export interface WalkthroughResumePointer {
 
 /**
  * The admitted page context one activity fact is evaluated and applied against.
- * It is captured and rechecked inside one synchronous handler, so it is module
- * private and never a handle a caller may hold across other work.
+ * It is captured inside the one synchronous handler, so it is module private
+ * and never a handle a caller may hold across other work. The store baseline it
+ * carries is the authority a write presents, and its token is what refuses a
+ * proposal a sibling handle has already superseded.
  */
 interface ActivityContext {
-  readonly generation: number;
-  readonly identity: string;
-  readonly credentialGeneration: number;
   readonly declaration: WalkthroughDeclaration;
   readonly chapter: WalkthroughChapter;
   readonly mode: WalkthroughMode;
@@ -1546,18 +1545,33 @@ export class WalkthroughRouteCoordinator {
     }
   }
 
+  /**
+   * Renders one chapter's rows from a progress copy. A caller that is reflecting
+   * a fact passes the cursor this page already displays, so a refresh never
+   * advances the visitor's position; an absent display keeps the existing
+   * stored-cursor-or-first-unconsumed rule.
+   */
   #refreshSteps(
     chapter: WalkthroughChapter,
     progress: WalkthroughProgress,
     mode: WalkthroughMode,
     readiness: WalkthroughAssetExistence | undefined,
+    displayedCursor?: string,
   ): void {
     const blocked = new Set(
       readiness !== undefined && readiness.kind !== 'exists'
         ? walkthroughReadinessBlockedStepIds(chapter)
         : [],
     );
-    const cursor = chapterCursorStepId(chapter, progress, mode);
+    const cursor =
+      displayedCursor !== undefined &&
+      (displayedCursor === '' ||
+        chapter.steps.some(
+          (step) =>
+            step.id === displayedCursor && step.modes.includes(mode),
+        ))
+        ? displayedCursor
+        : chapterCursorStepId(chapter, progress, mode);
     this.cursorStepId.set(cursor);
     this.steps.set(
       chapter.steps.map((step) => ({
@@ -1597,9 +1611,6 @@ export class WalkthroughRouteCoordinator {
       return undefined;
     }
     return {
-      generation: this.#generation,
-      identity: this.identity(),
-      credentialGeneration: this.#credentialGeneration,
       declaration,
       chapter,
       mode: this.mode(),
@@ -1610,30 +1621,6 @@ export class WalkthroughRouteCoordinator {
       progress,
       baseline: progress.batchBaseline,
     };
-  }
-
-  /**
-   * Whether every field the context was taken from is still the live owner
-   * context. Recaptured immediately before the one write, because a generation
-   * alone cannot witness the chapter, mode, cursor, project, admission,
-   * readiness, identity, credential or the exact progress handle.
-   */
-  #contextCurrent(context: ActivityContext): boolean {
-    const live = this.#admittedContext();
-    return (
-      live !== undefined &&
-      live.generation === context.generation &&
-      live.identity === context.identity &&
-      live.credentialGeneration === context.credentialGeneration &&
-      live.declaration === context.declaration &&
-      live.chapter === context.chapter &&
-      live.mode === context.mode &&
-      live.cursorStepId === context.cursorStepId &&
-      live.readiness === context.readiness &&
-      live.progress === context.progress &&
-      equalProjectRef(live.declaringProject, context.declaringProject) &&
-      equalProjectRef(live.resolvedProject, context.resolvedProject)
-    );
   }
 
   /** The evaluator context of the admitted context, never a second live read. */
@@ -1657,11 +1644,13 @@ export class WalkthroughRouteCoordinator {
   /**
    * Applies one evidence fact to exactly the context this page owns now.
    *
-   * The pure evaluator runs synchronously, every captured field is rechecked
-   * immediately before the ONE `applyBatch`, and this one fact's completions and
-   * captures commit together. Nothing here moves the cursor, switches chapter
-   * or mode, navigates, runs a target or enqueues a replay; a refusal leaves
-   * both fields untouched.
+   * The pure evaluator runs synchronously over the admitted context. The one
+   * write presents that context's store baseline token, so `applyBatch` itself
+   * refuses a proposal a sibling write has already superseded; there is no
+   * second context capture to compare. This one fact's completions and captures
+   * commit together. Nothing here moves the cursor, switches chapter or mode,
+   * navigates, runs a target or enqueues a replay; a refusal leaves both fields
+   * untouched.
    */
   #applyEvidence(evidence: WalkthroughConditionEvidence): void {
     const context = this.#admittedContext();
@@ -1679,7 +1668,6 @@ export class WalkthroughRouteCoordinator {
       if (!completed.includes(match.stepId)) completed.push(match.stepId);
       if (match.capture !== undefined) captures.push(match.capture);
     }
-    if (!this.#contextCurrent(context)) return;
     const write = context.progress.applyBatch(context.baseline.token, {
       completed,
       captures,
@@ -1701,9 +1689,9 @@ export class WalkthroughRouteCoordinator {
   }
 
   /**
-   * Renders the rows this page actually shows from the applied progress. The
-   * cursor is not written: `chapterCursorStepId` keeps a stored cursor and only
-   * falls back to the first unconsumed step exactly as every other refresh does.
+   * Renders the step rows this page actually shows from the applied progress.
+   * The displayed cursor is preserved: a fact refreshes statuses but never
+   * advances the visitor's position. The stored cursor is not written.
    */
   #refreshActivityRows(context: ActivityContext): void {
     this.#refreshSteps(
@@ -1711,15 +1699,8 @@ export class WalkthroughRouteCoordinator {
       context.progress.progress,
       context.mode,
       context.readiness,
+      this.cursorStepId(),
     );
-    if (this.chapters().length > 0) {
-      const progress = context.progress.progress;
-      this.chapters.set(
-        context.declaration.chapters.map((candidate) =>
-          chapterRow(candidate, progress),
-        ),
-      );
-    }
   }
 
   /** Reopens this page's handle after a sibling write superseded it. */
@@ -1740,6 +1721,7 @@ export class WalkthroughRouteCoordinator {
       reopened.progress,
       context.mode,
       context.readiness,
+      this.cursorStepId(),
     );
   }
 
