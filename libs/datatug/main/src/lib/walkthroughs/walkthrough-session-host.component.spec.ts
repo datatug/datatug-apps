@@ -246,17 +246,6 @@ class MemoryTabStorage {
 
 const NOT_AUTHENTICATED: ISneatAuthState = { status: 'notAuthenticated' };
 
-function authenticated(uid: string): ISneatAuthState {
-  return {
-    status: 'authenticated',
-    user: {
-      uid,
-      isAnonymous: false,
-      emailVerified: true,
-    } as unknown as NonNullable<ISneatAuthState['user']>,
-  };
-}
-
 interface Receipt {
   readonly read: ReturnType<typeof vi.fn>;
   readonly readiness: ReturnType<typeof vi.fn>;
