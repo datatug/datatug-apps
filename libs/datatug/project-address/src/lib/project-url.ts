@@ -246,6 +246,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'checks',
   'composer',
   'data-models',
+  'database',
   'dbmodel',
   'dbmodels',
   'demo-db-sandbox',

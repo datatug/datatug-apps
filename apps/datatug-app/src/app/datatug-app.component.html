@@ -26,13 +26,9 @@
             <span class="compact-motto">{{ profile.motto }}</span>
           }
         </ion-title>
-        @if (authStatus() === 'notAuthenticated') {
-          <ion-buttons slot="end">
-            <ion-button color="primary" routerLink="/login">
-              Sign in
-            </ion-button>
-          </ion-buttons>
-        }
+        <ion-buttons slot="end"
+          ><ng-container *ngComponentOutlet="headerAuth() ?? null"
+        /></ion-buttons>
       </ion-toolbar>
     </ion-header>
   }

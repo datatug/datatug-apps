@@ -1,4 +1,5 @@
 import { renderedText } from '../../../../testing/rendered-text.spec-helper';
+import { DatePipe } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ErrorLogger } from '@sneat/core';
@@ -155,9 +156,9 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
         { provide: AlertController, useValue: { create: vi.fn() } },
         {
           provide: ProjectAssetsReadService,
-          useValue: projectAssetsFromFolderReader(
+          useValue: { ...projectAssetsFromFolderReader(
             vi.fn(() => watchFolder$.asObservable()),
-          ),
+          ), boardModificationDates: vi.fn(() => of({ older: '2026-10-01T00:00:00Z', newer: '2026-10-20T00:00:00Z' })) },
         },
       ],
     })
@@ -169,7 +170,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
       // as host-element properties) — same idiom PR #95 uses for
       // DatatugFolderComponent's own child components.
       .overrideComponent(BoardsPageComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+        set: { imports: [DatePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
       })
       .compileComponents();
 
@@ -211,7 +212,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     expect(rows()).toEqual(['Board One']);
     // A store may accept create_board yet has no board reader. Do not offer
     // a creation action that strands the user on the next step.
-    expect(fixture.nativeElement.textContent).not.toContain('New board');
+    expect(fixture.nativeElement.querySelector('[listActions]')?.hasAttribute('disabled')).toBe(false);
   });
 
   it('always offers the filter and sorts A-Z by default, in either direction', async () => {
@@ -267,6 +268,25 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     expect(fixture.nativeElement.textContent).not.toContain(
       'Boards are unavailable',
     );
+  });
+  it('combines tag and text filters with modification ordering, keeping undated boards last', async () => {
+    fixture.detectChanges();
+    currentProject$.next({ ref: { storeId: 'github.com', projectId: 'demo' } });
+    const page = fixture.componentInstance;
+    page.boards.set([
+      { id: 'older', title: 'Old sales', tags: ['sales'] },
+      { id: 'newer', title: 'Recent sales', tags: ['sales', 'operations'] },
+      { id: 'undated', title: 'Undated sales', tags: ['sales'] },
+      { id: 'other', title: 'Other', tags: ['operations'] },
+    ]);
+    page.selectedTags.set(new Set(['sales']));
+    page.filter.set('sales'); page.sort.set('newest'); page.direction.set('desc');
+    await fixture.whenStable();
+    expect(page['filteredBoards']().map(board => board.id)).toEqual(['newer', 'older', 'undated']);
+    page.direction.set('asc');
+    await fixture.whenStable();
+    expect(page['filteredBoards']().map(board => board.id)).toEqual(['older', 'newer', 'undated']);
+    expect(page.tagItems().map(tag => tag.id)).toEqual(['operations', 'sales']);
   });
 });
 

@@ -24,7 +24,15 @@ export interface ProjectCoordination {
   readonly namespace: string;
 }
 
+export interface ProjectDatabase {
+  readonly id: string;
+  readonly title?: string;
+  readonly connectionId: string;
+  readonly ovdb: { readonly baseUrl: string; readonly databaseId: string };
+}
+
 export interface IProjectBase {
+  readonly databases?: readonly ProjectDatabase[];
   readonly coordination?: ProjectCoordination;
   readonly environmentOrder?: readonly string[];
   id: string;
@@ -74,6 +82,9 @@ export interface IProjItemsFolder {
 // Mirrors `ProjBoardBrief` (datatug-core's boards.go) field for field:
 // `ProjItemBrief` + `parameters` + `requiredParams`.
 export interface IProjBoard extends IProjItemBrief {
+  tags?: string[];
+  /** Authoritative provider metadata, when available; never inferred from list order. */
+  updatedAt?: string;
   parameters?: IParameterDef[];
   requiredParams?: string[][];
 }

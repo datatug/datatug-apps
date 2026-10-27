@@ -12,10 +12,12 @@ import { IonButton, IonButtons, IonItem, IonLabel } from '@ionic/angular';
   templateUrl: './query-workspace-layout.component.html',
   styleUrl: './query-workspace-layout.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.workspace-right]': 'resultsRight()' },
   imports: [IonButton, IonButtons, IonItem, IonLabel],
 })
 export class QueryWorkspaceLayoutComponent {
   public readonly showResultsJump = input(true);
+  public readonly resultsRight = input(false);
   @ViewChild('editorRegion') private editorRegion?: ElementRef<HTMLElement>;
   @ViewChild('resultsRegion') private resultsRegion?: ElementRef<HTMLElement>;
 

@@ -10,7 +10,8 @@ import {
 import { IDbServer } from '../../../models/definition/apis/database';
 
 export interface ProjectDatabaseTarget {
-  readonly kind: 'catalog' | 'server';
+  readonly kind: 'catalog' | 'server' | 'database';
+  readonly databaseId?: string;
   readonly environment?: string;
   readonly catalog?: string;
   readonly server?: IDbServer;
@@ -42,6 +43,13 @@ export interface ProjectDatabaseGroup {
   imports: [IonButton, IonButtons, IonIcon, IonItem, IonLabel, IonList],
 })
 export class ProjectDatabaseSourcesComponent {
+  sourceHref(source: string | undefined): string | undefined {
+    if (!source || source.length > 4096) return undefined;
+    try {
+      const url = new URL(source);
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
+    } catch { return undefined; }
+  }
   readonly groups = input.required<readonly ProjectDatabaseGroup[]>();
   readonly loading = input(false);
   readonly emptyMessage = input('No databases are configured in this project.');

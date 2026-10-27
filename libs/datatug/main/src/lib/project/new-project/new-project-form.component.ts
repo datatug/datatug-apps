@@ -1,3 +1,4 @@
+import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
 import { TitleCasePipe } from '@angular/common';
 import { DemoProjectContinuationService, validContinuationToken } from './demo-project-continuation.service';
 import { findDemoSqliteDataset } from '../../queries/demo-sqlite-catalog';
@@ -132,6 +133,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly projectService = inject(ProjectService);
   private readonly connection = inject(GithubConnectionService);
   private readonly queryApi = inject(ProjectQueryApiService);
+  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  readonly githubRequestFloor = signal(this.githubAuthorization.captureFloor());
   private readonly auth = inject(SneatAuthStateService);
   private readonly userService = inject(SneatUserService);
   private readonly injector = inject(Injector);
@@ -408,6 +411,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       oauthResult !== 'denied'
     )
       queueMicrotask(() => this.refreshSetupStatus());
+  }
+  ionViewWillLeave(): void { this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER); }
+  ionViewWillEnter(): void {
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
   }
   ionViewDidEnter(): void {
     setTimeout(
@@ -954,6 +961,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const actor = this.userID();
     if (!actor || this.isRefreshingPendingSetup(setup)) return;
     const generation = this.userGeneration();
+    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(this.pendingSetupProjectRef(setup), setup.operationID, 'status');
     const current = () => this.userID() === actor && this.userGeneration() === generation &&
       this.pendingGithubSetups().some((item) => samePendingSetupBinding(item, setup));
     this.pendingGithubSetupRefreshes.update((set) => new Set([...set, setup.operationID]));
@@ -970,6 +978,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     }).subscribe({
       next: (status) => {
         if (!current()) return;
+        this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
         this.finishPendingSetupRefresh(setup.operationID);
         if (status.status === 'initializing' || status.status === 'pending_merge' || status.status === 'needs_review' || status.status === 'closed_unmerged' || status.status === 'failed')
           this.pendingGithubSetups.update((items) => items.map((item) => item.operationID === setup.operationID
@@ -985,6 +994,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             this.pendingSetupProjectRef(setup),
             githubProjectErrorCode(error) === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
             githubReauthorizationReason(githubProjectErrorCode(error)),
+            authorizationAttempt,
           );
           return;
         }
@@ -1009,6 +1019,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       return;
     }
     const generation = this.userGeneration();
+    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(this.pendingSetupProjectRef(setup), setup.operationID, 'create');
     const current = () => this.userID() === actor && this.userGeneration() === generation &&
       this.pendingGithubSetups().some((item) => samePendingSetupBinding(item, setup));
     const request: CreateGithubProject = {
@@ -1036,6 +1047,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.queryApi.create(request).subscribe({
       next: (result) => {
         if (!current()) return;
+        this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
         this.finishPendingSetupRefresh(setup.operationID);
         this.pendingGithubSetups.update((items) => items.map((item) => item.operationID === setup.operationID
           ? { ...item, status: result.status, setupPR: result.setupPR }
@@ -1049,6 +1061,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             this.pendingSetupProjectRef(setup),
             githubProjectErrorCode(error) === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
             githubReauthorizationReason(githubProjectErrorCode(error)),
+            authorizationAttempt,
           );
           return;
         }

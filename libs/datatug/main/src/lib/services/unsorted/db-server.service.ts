@@ -39,7 +39,7 @@ const isGithubStoreId = (storeId: string): boolean =>
 export const GITHUB_DBSERVER_DETAIL_MESSAGE =
   'This project is browsed read-only from GitHub — live database details need a DataTug agent. Clone the repo and run `datatug serve --project <path>` to see them.';
 
-@Injectable()
+@Injectable({ providedIn: 'root' })
 export class DbServerService {
   private readonly http = inject(HttpClient);
   private readonly projectContextService = inject(ProjectContextService);

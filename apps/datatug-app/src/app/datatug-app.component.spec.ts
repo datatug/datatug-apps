@@ -18,7 +18,7 @@ const authMock = (
   status: 'authenticated' | 'notAuthenticated' | undefined = 'authenticated',
 ) => ({
   provide: SneatAuthStateService,
-  useValue: { authStatus: of(status) },
+  useValue: { authStatus: of(status), authState: of({ status }) },
 });
 
 interface ShellInternals {

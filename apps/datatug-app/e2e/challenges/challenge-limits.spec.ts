@@ -14,6 +14,7 @@ import {
   installWorkerProbe,
   openChallenge,
   readEditorText,
+  runError,
   runErrorText,
   runExploration,
   screenshot,
@@ -47,7 +48,7 @@ const LARGE_SQL = `--${' x'.repeat(60_000)}\nSELECT 'kept  spaces' AS value;`;
 const SMALL_SQL = "SELECT 'first  value' AS value;";
 
 async function expectRunError(page: Parameters<typeof editorOf>[0], pattern: RegExp): Promise<void> {
-  const error = page.locator('.author-results ion-card[color="danger"]');
+  const error = runError(page);
   await expect(error).toBeVisible({ timeout: 30_000 });
   await expect(error).toContainText(pattern);
 }

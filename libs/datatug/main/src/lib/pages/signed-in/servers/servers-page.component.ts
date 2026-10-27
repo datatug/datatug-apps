@@ -1,3 +1,4 @@
+import { ProjectDatabase } from '../../../models/definition/project';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
@@ -19,8 +20,8 @@ import {
   ModalController,
   NavController,
 } from '@ionic/angular';
-import { Observable, Subject, forkJoin, of, throwError } from 'rxjs';
-import { catchError, map, switchMap, takeUntil } from 'rxjs/operators';
+import { Observable, Subject, Subscription, forkJoin, of, throwError } from 'rxjs';
+import { catchError, map, switchMap, take, takeUntil } from 'rxjs/operators';
 import {
   ErrorLogger,
   IErrorLogger,
@@ -177,6 +178,7 @@ export class ServersPageComponent implements OnDestroy {
   protected readonly catalogSources = signal<
     readonly ProjectConnectionSource[] | undefined
   >(undefined);
+  protected readonly projectDatabases = signal<readonly ProjectDatabase[]>([]);
   protected readonly catalogError = signal<string | undefined>(undefined);
 
   // Every source group the checked environments contribute, before the text filter (the list card's count).
@@ -231,7 +233,7 @@ export class ServersPageComponent implements OnDestroy {
     }
     for (const source of this.catalogSources() ?? []) {
       const dataset = source.dataset;
-      if (!dataset) continue;
+      if (!dataset || this.projectDatabases().some(database => database.connectionId === source.id)) continue;
       if (
         environmentFilterAvailable &&
         source.environments?.length &&
@@ -256,6 +258,20 @@ export class ServersPageComponent implements OnDestroy {
         environments,
         availability: this.sourceAccess(source),
         source: source.source,
+      });
+    }
+    for (const database of this.projectDatabases()) {
+      const source = this.catalogSources()?.find(item => item.id === database.connectionId);
+      const environments = source?.environments ?? [];
+      if (environmentFilterAvailable && environments.length && !environments.some(id => selected.has(id))) continue;
+      add(`database:${source?.dataset || database.id}`, source?.dataset || database.title || database.id, 'database', {
+        key: `project-database:${database.id}`,
+        title: database.id,
+        driver: source ? this.sourceFormat(source) : 'OpenVaultDB',
+        detail: '', environments,
+        availability: 'OpenVaultDB · browse tables and run queries',
+        source: source?.source,
+        target: { kind: 'database', databaseId: database.id },
       });
     }
     for (const summary of this.filteredDbServers() ?? []) {
@@ -417,6 +433,7 @@ export class ServersPageComponent implements OnDestroy {
   private dbServersRequest = 0;
   private environmentsRequest = 0;
   private catalogRequest = 0;
+  private catalogSummary?: Subscription;
   // Written from the same `.subscribe()` callback as `dbServers` above.
   // Never read by the template, but kept as a signal too for consistency
   // and so tools/check-zoneless-fields.mjs doesn't need a carve-out for it.
@@ -451,6 +468,7 @@ export class ServersPageComponent implements OnDestroy {
   }
 
   ngOnDestroy() {
+    this.catalogSummary?.unsubscribe();
     this.loadEpoch++;
     this.destroyed.next();
     this.destroyed.complete();
@@ -527,6 +545,11 @@ export class ServersPageComponent implements OnDestroy {
       return;
     }
     const project = this.target();
+    if (project && target.kind === 'database' && target.databaseId) {
+      const url = tryProjectUrl(project, ['database', target.databaseId]);
+      if (typeof url === 'string') void this.navCtrl.navigateForward(url);
+      return;
+    }
     if (!project || !target.environment || !target.catalog) return;
     const url = tryProjectUrl(project, [
       'env',
@@ -648,10 +671,12 @@ export class ServersPageComponent implements OnDestroy {
   }
 
   addDbServer() {
+    const epoch = this.loadEpoch;
     this.modalCtrl
-      .create({ component: AddDbServerComponent })
+      .create({ component: AddDbServerComponent, componentProps: { projectRef: this.target() } })
       .then((modal) => {
         modal.onDidDismiss().then((result) => {
+          if (!result.data || epoch !== this.loadEpoch) return;
           const projDbServerSummary = result.data as IProjDbServerSummary;
           const dbServers = this.dbServers();
           // Matches the pre-signal behaviour: if the list hasn't loaded yet,
@@ -751,6 +776,7 @@ export class ServersPageComponent implements OnDestroy {
     const request = ++this.catalogRequest;
     this.catalogSources.set(undefined);
     this.catalogError.set(undefined);
+    this.catalogSummary?.unsubscribe();
     if (isSharedProjectRef(target)) {
       this.catalogSources.set([]);
       this.catalogError.set(
@@ -758,7 +784,13 @@ export class ServersPageComponent implements OnDestroy {
       );
       return;
     }
-    this.connectionCatalog(target)
+    this.projectDatabases.set([]);
+    this.catalogSummary = this.projectService.watchProjectSummary(target)
+      .pipe(takeUntil(this.destroyed), catchError(() => of(undefined)))
+      .subscribe(summary => {
+        if (epoch === this.loadEpoch && request === this.catalogRequest) this.projectDatabases.set(Array.isArray(summary?.databases) ? summary.databases : []);
+      });
+    this.connectionCatalog(target).pipe(take(1))
       .pipe(takeUntil(this.destroyed))
       .subscribe({
         next: (catalog) => {
@@ -909,6 +941,7 @@ export class ServersPageComponent implements OnDestroy {
     this.environmentsError.set(undefined);
     this.selectedEnvironmentIds.set(new Set());
     this.catalogSources.set(undefined);
+    this.projectDatabases.set([]);
     this.catalogError.set(undefined);
   }
 }

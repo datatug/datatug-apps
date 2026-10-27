@@ -4,6 +4,11 @@
       <ion-back-button [defaultHref]="defaultBackHref" />
     </ion-buttons>
     <sneat-datatug-page-title pageTitle="Queries" />
+    <ion-buttons slot="end">
+      <ion-button (click)="newQuery()" [disabled]="!currentProjectRef()" title="New query">
+        <ion-icon slot="start" name="add-outline" aria-hidden="true" />New query
+      </ion-button>
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
@@ -24,54 +29,6 @@
         <ion-label>By folder</ion-label>
       </ion-segment-button>
     </ion-segment>
-
-    <!-- A project-content sibling of both query views: published challenge
-         revisions stay visible whether the query list is flat or by folder. -->
-    <ion-card data-testid="project-challenges">
-      <ion-item-divider color="light">
-        <ion-label>Challenges</ion-label>
-      </ion-item-divider>
-      <ion-card-content>
-        @if (challengesLoading()) {
-          <ion-item lines="none">
-            <ion-spinner name="dots" slot="start" />
-            <ion-label role="status"
-              >Finding published challenge revisions…</ion-label
-            >
-          </ion-item>
-        } @else if (challengesError(); as error) {
-          <ion-item lines="none" color="warning">
-            <ion-label class="ion-text-wrap"
-              ><p role="alert">{{ error }}</p></ion-label
-            >
-          </ion-item>
-        } @else if (!challenges().length) {
-          <ion-item lines="none">
-            <ion-label class="ion-text-wrap"
-              >No published challenge revision was found in this project's
-              <code>challenges/</code> folder at its pinned commit.</ion-label
-            >
-          </ion-item>
-        } @else {
-          <ion-list lines="none">
-            @for (
-              challenge of challenges();
-              track challenge.challengeId + "@" + challenge.revision
-            ) {
-              <ion-item>
-                <ion-label class="ion-text-wrap">
-                  <a [href]="challenge.href"
-                    >{{ challenge.challengeId }} · revision
-                    {{ challenge.revision }}</a
-                  >
-                  <p>Pinned to commit {{ challenge.commit.slice(0, 10) }}</p>
-                </ion-label>
-              </ion-item>
-            }
-          </ion-list>
-        }
-      </ion-card-content>
-    </ion-card>
 
     @if (view() === 'all') {
       <!-- Every shared query in one flat list, newest first, the first 50 shown. -->

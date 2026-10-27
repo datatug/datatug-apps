@@ -50,7 +50,7 @@ describe('shared project database connections', () => {
     expect(fixture.nativeElement.querySelectorAll('ion-list ion-item').length).toBe(8);
     expect(fixture.nativeElement.querySelectorAll('[data-testid^="dataset-"]').length).toBe(6);
     expect(fixture.componentInstance['readiness'](catalog.connections[1])).toBe('PostgreSQL query endpoint pending');
-    expect(fixture.nativeElement.querySelectorAll('ion-button').length).toBe(0);
+    expect(fixture.nativeElement.querySelectorAll('ion-button[listActions]').length).toBe(1);
     expect(fixture.nativeElement.querySelector('a[href*="chinook-postgresql-artist-tracks"]')).toBeNull();
     expect(fixture.nativeElement.innerHTML).toContain('Demo databases');
     for (const dataset of datasets) {

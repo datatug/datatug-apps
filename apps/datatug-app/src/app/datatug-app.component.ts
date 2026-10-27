@@ -1,3 +1,4 @@
+import { NgComponentOutlet } from '@angular/common';
 import {
   ApplicationRef,
   ChangeDetectionStrategy,
@@ -8,6 +9,8 @@ import {
   computed,
   inject,
   signal,
+  effect,
+  Type,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map } from 'rxjs';
@@ -46,6 +49,7 @@ import { PageToolbarAdoption } from './page-toolbar-adoption';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     IonApp,
+    NgComponentOutlet,
     IonSplitPane,
     IonMenu,
     ResizableMenuDirective,
@@ -62,6 +66,18 @@ import { PageToolbarAdoption } from './page-toolbar-adoption';
   ],
 })
 export class DatatugAppComponent {
+  protected readonly headerAuth = signal<Type<unknown> | undefined>(undefined);
+  private readonly loadHeaderAuth = effect(() => {
+    if (this.compactHeader() && !this.headerAuth()) {
+      void import('@sneat/datatug-main')
+        .then(({ DatatugHeaderAuthComponent }) =>
+          this.headerAuth.set(DatatugHeaderAuthComponent),
+        )
+        .catch((error) =>
+          this.errorLogger.logError(error, 'Failed to load account header'),
+        );
+    }
+  });
   private readonly router = inject(Router);
   protected readonly checkout = toSignal(
     this.router.events.pipe(

@@ -537,6 +537,7 @@ export class GithubProjectReaderService {
   );
 
   private readonly sessions = new Map<string, IGithubSession>();
+  private readonly modificationCalls = new WeakMap<IGithubSession, Map<string, Promise<string | undefined>>>();
   /**
    * The answer of asking again about each remembered commit that was doubted: whether the visit moved to another
    * commit or the commit stands. Asked once per commit, whoever doubts it and however often, once GitHub has answered:
@@ -1509,6 +1510,40 @@ export class GithubProjectReaderService {
       if (options?.requireExisting && (!file || typeof file !== 'object' || Array.isArray(file))) throw new Error('Board metadata unavailable');
       return { id: boardId, title: boardId, ...file };
     }));
+  }
+
+  /** Last commit touching this exact file at the same immutable revision as its contents. */
+  public getFileModifiedAt(projectId: string, relativePath: string): Observable<string | undefined> {
+    return defer(() => {
+      const id = readableId(projectId);
+      const path = decodeURIComponent(projectFilePath(id.folder, relativePath));
+      const session = this.session(id);
+      let calls = this.modificationCalls.get(session);
+      if (!calls) { calls = new Map(); this.modificationCalls.set(session, calls); }
+      let pending = calls.get(path);
+      if (!pending) {
+        pending = (async () => {
+          const commit = await session.commit;
+          if (!('sha' in commit) || !commit.sha) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          const params = new URLSearchParams({ path, sha: commit.sha, per_page: '1' });
+          const response = await githubGet(this.fetchFn, `https://${GITHUB_API_HOST}/repos/${id.org}/${id.repo}/commits?${params}`, {
+            maxBytes: 64 * 1024, detectMoved: true, token: session.auth.token,
+            memory: this.apiMemory, now: this.now,
+          });
+          if (this.auth().identity !== session.auth.identity || this.session(id) !== session) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (response.kind === 'refused') throw new Error(GITHUB_RATE_LIMIT_MESSAGE);
+          if (response.kind !== 'ok') throw new GithubReadError(path, [GITHUB_API_HOST]);
+          const entries: unknown = JSON.parse(response.text);
+          if (!Array.isArray(entries)) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (!entries.length) return undefined;
+          const date = entries[0]?.commit?.committer?.date;
+          if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(date) || !Number.isFinite(Date.parse(date))) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          return date;
+        })().catch(error => { calls?.delete(path); throw error; });
+        calls.set(path, pending);
+      }
+      return from(pending);
+    });
   }
 
   // ---------------------------------------------------------------------
