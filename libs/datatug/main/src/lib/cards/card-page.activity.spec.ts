@@ -116,6 +116,15 @@ describe('CardPage product activity publications', () => {
     if (options.getCard === undefined) {
       // The preview follows the debounced form; the card is already valid.
       await vi.waitFor(() => expect(probe.previewCard()).toBeTruthy());
+      // The debounce timer sets the preview signal before the zoneless
+      // scheduler repaints the template: wait for Angular's own stability, then
+      // prove the real preview controls this spec drives are actually mounted.
+      await fixture.whenStable();
+      for (const id of ['customerId', 'limit', 'active', 'payload'])
+        expect(
+          fixture.nativeElement.querySelector(`[data-preview="${id}"]`),
+          `the mounted preview control ${id} is missing`,
+        ).not.toBeNull();
     }
     return {
       probe,
