@@ -470,6 +470,10 @@ export class BrowserProviderConnectionDialogComponent
     const scope = this.scopeValue;
     if (!scope) return;
     await this.coordinator.removeProfile(scope, stored);
+    if (this.profileId() === stored.profile.id) {
+      this.clearCredentials();
+      this.tested.set(false);
+    }
     this.deleteCandidate.set(undefined);
   }
 
