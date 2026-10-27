@@ -6,6 +6,10 @@ export default defineConfig({
     name: 'querydock',
     watch: false,
     environment: 'node',
+    // Native WASM engines compile and allocate private databases in these files.
+    // Run files serially so separate engine suites do not compete for the same
+    // small CI runner's CPU and memory while their test deadlines are running.
+    fileParallelism: false,
     include: ['src/**/*.spec.ts'],
     coverage: {
       provider: 'v8',
