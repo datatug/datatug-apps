@@ -19,6 +19,7 @@ export * from './lib/pages/home/datatug-home-page.component';
 export * from './lib/pages/home/my-projects/my-datatug-projects.component';
 export { DatatugHomePageComponent } from './lib/pages/home/datatug-home-page.component';
 export { DatatugMenuModule } from './lib/menu/datatug-menu.module';
+export { DatatugHeaderAuthComponent } from './lib/menu/datatug-header-auth.component';
 export { DatatugMenuComponent } from './lib/menu/datatug-menu.component';
 export { ChatPageComponent } from './lib/pages/signed-in/chat/chat-page.component';
 export * from './lib/incidents/models';

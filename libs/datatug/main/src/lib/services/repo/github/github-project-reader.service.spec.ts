@@ -127,6 +127,29 @@ function setup(bodies: Record<string, string> = {}) {
 
 const first = <T>(o: Parameters<typeof firstValueFrom<T>>[0]) => firstValueFrom(o);
 
+it('reads board modification time from file history at the same pinned revision and caches it', async () => {
+  const gh = new FakeGithub(); gh.addRepo(REPO, SHA, demoFiles());
+  const history: URL[] = [];
+  TestBed.configureTestingModule({ providers: [
+    { provide: GITHUB_FETCH, useValue: async (url: string, init: RequestInit) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith('/commits')) {
+        history.push(parsed);
+        return new Response(JSON.stringify([{ commit: { committer: { date: '2026-10-20T10:00:00Z' } } }]));
+      }
+      return gh.fetch(url, init);
+    } },
+    { provide: GITHUB_FILE_STORE, useValue: NO_GITHUB_FILE_STORE },
+  ] });
+  const service = TestBed.inject(GithubProjectReaderService);
+  expect(await first(service.getFileModifiedAt(PROJECT_ID, 'boards/board1/board.json'))).toBe('2026-10-20T10:00:00Z');
+  expect(await first(service.getFileModifiedAt(PROJECT_ID, 'boards/board1/board.json'))).toBe('2026-10-20T10:00:00Z');
+  expect(history).toHaveLength(1);
+  expect(history[0].searchParams.get('sha')).toBe(SHA);
+  expect(history[0].searchParams.get('path')).toBe('demo-project-1/boards/board1/board.json');
+  expect(history[0].searchParams.get('per_page')).toBe('1');
+});
+
 describe('GithubProjectReaderService', () => {
   it.each(['missing', 'null'])('uses a neutral fallback for an existing environment folder with %s metadata', async (mode) => {
     const { service, gh } = setup();

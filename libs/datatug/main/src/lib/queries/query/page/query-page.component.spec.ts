@@ -7896,7 +7896,7 @@ select (
     const resultTemplate = queryTemplate.split(
       '  @if (runResult(); as result) {',
     )[1];
-    const resultSectionBoundary = '\n  </section>\n  </ng-template>';
+    const resultSectionBoundary = '\n  </ion-card>\n  </ng-template>';
     if (!resultTemplate?.includes(resultSectionBoundary)) {
       throw new Error('Could not locate the full query results template.');
     }

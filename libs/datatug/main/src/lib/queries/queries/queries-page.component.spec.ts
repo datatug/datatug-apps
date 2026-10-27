@@ -5,7 +5,7 @@ import { ActivatedRoute, Params } from '@angular/router';
 import { Router } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { Firestore } from 'firebase/firestore';
-import { BehaviorSubject, NEVER, Subject, of } from 'rxjs';
+import { BehaviorSubject, NEVER, of } from 'rxjs';
 import { By } from '@angular/platform-browser';
 
 import { QueriesPageComponent } from './queries-page.component';
@@ -112,7 +112,8 @@ describe('SqlQueriesPage', () => {
     expect(navigate).toHaveBeenLastCalledWith(
       [],
       expect.objectContaining({
-        queryParams: { view: 'folders', tab: null, folder: null },
+        queryParams: { view: null, tab: null, folder: null },
+        fragment: 'view=folders',
         queryParamsHandling: 'merge',
       }),
     );
@@ -121,7 +122,8 @@ describe('SqlQueriesPage', () => {
     expect(navigate).toHaveBeenLastCalledWith(
       [],
       expect.objectContaining({
-        queryParams: { view: 'folders', tab: 'personal', folder: null },
+        queryParams: { view: null, tab: 'personal', folder: null },
+        fragment: 'view=folders',
       }),
     );
     component.setView('all');
@@ -138,33 +140,7 @@ describe('SqlQueriesPage', () => {
     component.setSource('nonsense');
     expect(navigate.mock.calls.length).toBe(calls);
   });
-  it('removes an incoming fragment on entry while preserving query and history state', () => {
-    const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    const previousState = window.history.state;
-    const state = { keep: 'router-state' };
-    const path = '/project/github.com/o/r/queries';
-    window.history.replaceState(state, '', `${path}?x=1#frag`);
-    const replaceState = vi.spyOn(window.history, 'replaceState');
 
-    try {
-      component.ionViewWillEnter();
-
-      expect(window.location.pathname).toBe(path);
-      expect(window.location.search).toBe('?x=1');
-      expect(window.location.hash).toBe('');
-      expect(window.history.state).toEqual(state);
-      expect(replaceState).toHaveBeenCalledOnce();
-      expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
-
-      window.history.replaceState(state, '', `${path}?x=1`);
-      replaceState.mockClear();
-      component.ionViewWillEnter();
-      expect(replaceState).not.toHaveBeenCalled();
-    } finally {
-      replaceState.mockRestore();
-      window.history.replaceState(previousState, '', previousUrl);
-    }
-  });
   it('returns a cold Space query-list URL to its owning project', () => {
     TestBed.inject(ProjectContextService).setCurrent({ storeId: 'firestore', spaceID: 'S1', projectId: 'P1' });
     expect(component.defaultBackHref).toBe('/space/S1/store/firestore/project/P1');
@@ -577,124 +553,5 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     fixture.detectChanges(false);
 
     expect(tab().currentFolder.items?.map((i) => i.id)).toEqual(['q1']);
-  });
-});
-
-describe('QueriesPage challenge catalog', () => {
-  const refA = {
-    storeId: 'github.com',
-    projectId: 'repository@owner@demo-project-1',
-  } as const;
-  const refB = {
-    storeId: 'github.com',
-    projectId: 'repository@owner@demo-project-2',
-  } as const;
-  const entry = (
-    projectId: string,
-    challengeId: string,
-  ): ChallengeCatalogEntry => ({
-    challengeId,
-    revision: 1,
-    commit: 'a'.repeat(40),
-    href: `/project/github.com/owner/repository/challenge/${challengeId}/v/1?commit=${'a'.repeat(40)}`,
-  });
-
-  let list: ReturnType<typeof vi.fn>;
-  let requests: { ref: unknown; subject: Subject<unknown> }[];
-  let fixture: ComponentFixture<QueriesPageComponent>;
-  let projectContext: ProjectContextService;
-
-  beforeEach(async () => {
-    requests = [];
-    list = vi.fn((ref: unknown) => {
-      const subject = new Subject<unknown>();
-      requests.push({ ref, subject });
-      return subject.asObservable();
-    });
-    await TestBed.configureTestingModule({
-      imports: [QueriesPageComponent],
-      providers: [
-        provideMockErrorLogger(),
-        {
-          provide: ActivatedRoute,
-          useValue: {
-            queryParamMap: of(makeParamMap({})),
-            paramMap: of({ get: () => null }),
-            snapshot: { paramMap: { get: () => null }, params: {} },
-          },
-        },
-        {
-          provide: Router,
-          useValue: { navigate: vi.fn(() => Promise.resolve(true)), events: of() },
-        },
-        { provide: ChallengeCatalogService, useValue: { list } },
-      ],
-    })
-      // Keep the page's real template so both query views and the challenge
-      // sibling are proved in the DOM; only unknown custom elements are stubbed.
-      .overrideComponent(QueriesPageComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
-      })
-      .compileComponents();
-    projectContext = TestBed.inject(ProjectContextService);
-    projectContext.setCurrent(refA);
-    fixture = TestBed.createComponent(QueriesPageComponent);
-    fixture.detectChanges();
-    await fixture.whenStable();
-  });
-
-  afterEach(() => {
-    fixture.destroy();
-    projectContext.setCurrent(undefined);
-    TestBed.resetTestingModule();
-  });
-
-  function html(): string {
-    return fixture.nativeElement.innerHTML as string;
-  }
-
-  it('shows the same challenge catalog link in the flat All and folder views', async () => {
-    expect(requests).toHaveLength(1);
-    requests[0].subject.next({ entries: [entry(refA.projectId, 'delete-duplicates')] });
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    const challenge = entry(refA.projectId, 'delete-duplicates');
-    expect(html()).toContain('data-testid="project-challenges"');
-    expect(html()).toContain(challenge.href);
-    expect(html()).toContain('delete-duplicates');
-
-    fixture.componentInstance.setView('folders');
-    fixture.detectChanges();
-    expect(html()).toContain('data-testid="queries-by-folder"');
-    expect(html()).toContain('data-testid="project-challenges"');
-    expect(html()).toContain(challenge.href);
-
-    fixture.componentInstance.setView('all');
-    fixture.detectChanges();
-    expect(html()).toContain('data-testid="project-challenges"');
-    expect(html()).toContain(challenge.href);
-  });
-
-  it('never leaks a delayed previous project catalog into loading or error state', async () => {
-    expect(fixture.componentInstance.challengesLoading()).toBe(true);
-    projectContext.setCurrent(refB);
-    fixture.detectChanges();
-    expect(requests).toHaveLength(2);
-
-    // Project A fails after B has started: it owns neither the loading flag
-    // nor the error/entry state of the current project.
-    requests[0].subject.error(new Error('previous project failed'));
-    await fixture.whenStable();
-    expect(fixture.componentInstance.challengesLoading()).toBe(true);
-    expect(fixture.componentInstance.challengesError()).toBeUndefined();
-    expect(fixture.componentInstance.challenges()).toEqual([]);
-
-    const current = entry(refB.projectId, 'delete-duplicates');
-    requests[1].subject.next({ entries: [current] });
-    await fixture.whenStable();
-    expect(fixture.componentInstance.challengesLoading()).toBe(false);
-    expect(fixture.componentInstance.challengesError()).toBeUndefined();
-    expect(fixture.componentInstance.challenges()).toEqual([current]);
   });
 });

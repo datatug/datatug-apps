@@ -1,3 +1,5 @@
+import { ProjectItemCreationService } from '../../../services/project/project-item-creation.service';
+import { IonButton } from '@ionic/angular';
 import { isDemoDbOvdbDatabaseUrl } from '../../../queries/demodb-ovdb';
 import { Component, Input, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -110,11 +112,12 @@ function validCatalog(raw: ConnectionCatalog): boolean {
 @Component({
   selector: 'sneat-datatug-demodb-connections',
   standalone: true,
-  imports: [RouterLink, ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
+  imports: [IonButton,RouterLink, ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
   template: `
     @if (catalog()) {
       <sneat-datatug-list-card cardTitle="Demo databases" filterNoun="demo databases"
         testId="overview-databases-panel" [titleHref]="serversHref()" [(filter)]="filter">
+        <ion-button listActions size="small" fill="outline" (click)="addDatabase()">+ Add</ion-button>
         <ion-list>
           @for (group of filteredGroups(); track group.id) {
             <ion-item [attr.data-testid]="'dataset-' + group.id">
@@ -172,12 +175,16 @@ function validCatalog(raw: ConnectionCatalog): boolean {
     } @else if (error()) {
       <sneat-datatug-list-card cardTitle="Demo databases" testId="overview-databases-panel"
         [titleHref]="serversHref()" [filterable]="false">
+        <ion-button listActions size="small" fill="outline" (click)="addDatabase()">+ Add</ion-button>
         <ion-list><ion-item lines="none"><ion-label role="alert">{{ error() }}</ion-label></ion-item></ion-list>
       </sneat-datatug-list-card>
     }
   `,
 })
 export class DemoDbConnectionsComponent {
+  private readonly creation = inject(ProjectItemCreationService);
+  private itemProjectRef?: IProjectRef;
+  addDatabase(): void { void this.creation.open(this.itemProjectRef, 'database'); }
   private readonly reader = inject(GithubProjectReaderService);
   private loadEpoch = 0;
   protected readonly catalog = signal<ConnectionCatalog | undefined>(undefined);
@@ -202,6 +209,7 @@ export class DemoDbConnectionsComponent {
   protected readonly chinookQueryHref = signal<string | undefined>(undefined);
 
   @Input() set projectRef(ref: IProjectRef | undefined) {
+    this.itemProjectRef = ref;
     const epoch = ++this.loadEpoch;
     this.catalog.set(undefined);
     this.error.set(undefined);

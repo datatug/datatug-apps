@@ -21,6 +21,8 @@ import {
   IonList,
   IonSegment,
   IonSegmentButton,
+  IonSelect,
+  IonSelectOption,
 } from '@ionic/angular';
 import {
   ListSortDirection,
@@ -65,6 +67,8 @@ const PARAM_DIRECTION = 'dir';
     IonList,
     IonSegment,
     IonSegmentButton,
+    IonSelect,
+    IonSelectOption,
   ],
   template: `
     <ion-card [attr.data-testid]="testId()" class="list-card">
@@ -101,13 +105,20 @@ const PARAM_DIRECTION = 'dir';
               (ionInput)="filter.set($any($event).detail.value ?? '')"
             />
           }
+          <ng-content select="[listHeader]" />
           @if (sortOptions().length && !hideSort()) {
             <div
               class="sort"
               role="group"
               [attr.aria-label]="'Sort ' + filterNoun()"
             >
-              @if (sortOptions().length > 1) {
+              @if (sortOptions().length > 1 && sortAsSelect()) {
+                <ion-select label="Sort by" interface="popover" [value]="activeSort()?.id" (ionChange)="chooseSort($event.detail.value)">
+                  @for (option of sortOptions(); track option.id) {
+                    <ion-select-option [value]="option.id">{{ option.label }}</ion-select-option>
+                  }
+                </ion-select>
+              } @else if (sortOptions().length > 1) {
                 <ion-segment
                   class="sort-segment"
                   [value]="activeSort()?.id"
@@ -148,6 +159,7 @@ const PARAM_DIRECTION = 'dir';
               </ion-button>
             </div>
           }
+          <ng-content select="[listActions]" />
         </div>
       </ion-item-divider>
       <!-- Controls, create rows and loading/error rows stay; only the rows go when the filter excludes them all. -->
@@ -278,6 +290,7 @@ export class ListCardComponent {
   readonly testId = input<string | undefined>(undefined);
   /** Mirror filter, sort and direction in the `filter`, `sort` and `dir` query parameters. */
   readonly syncUrl = input(false);
+  readonly sortAsSelect = input(false);
 
   readonly filter = model('');
   /** The id of the active {@link ListSortOption}; an unknown id means the first option. */
@@ -366,6 +379,7 @@ export class ListCardComponent {
         relativeTo: this.route,
         queryParams: params,
         queryParamsHandling: 'merge',
+        preserveFragment: true,
         replaceUrl: true,
       })
       .catch(() => undefined);

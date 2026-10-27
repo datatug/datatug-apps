@@ -11,6 +11,14 @@
   </ion-item>
 </ion-header>
 <ion-content>
+  @if (readonlyConnection()) {
+    <div class="ion-padding"><p>Database definitions for this project are managed in its configuration.</p>
+      @if (repositoryHref(); as href) {
+        <p>Add an entry to the project's databases collection with its connection ID and public OVDB address. GitHub checks your permission before saving.</p>
+        <ion-button [href]="href" target="_blank" rel="noopener noreferrer">Edit project databases on GitHub</ion-button>
+      } @else { <p>Choose a local project connected to a running DataTug agent to add a database server.</p> }
+    </div>
+  } @else {
   <ion-list>
     <ion-item>
       <ion-label>Driver</ion-label>
@@ -44,8 +52,10 @@
     <!--			<ion-label>Local</ion-label>-->
     <!--		</ion-item>-->
   </ion-list>
+  }
   <div class="ion-margin">
-    <ion-button (click)="submit()">Add to project</ion-button>
+    @if (!readonlyConnection()) { <ion-button (click)="submit()" [disabled]="submitting() || !dbServer.host.trim()">Add to project</ion-button> }
+    @if (formError()) { <p role="alert">{{ formError() }}</p> }
     <ion-button color="light" (click)="close()">Cancel</ion-button>
   </div>
 </ion-content>

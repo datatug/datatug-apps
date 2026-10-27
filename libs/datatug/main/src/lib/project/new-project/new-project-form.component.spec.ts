@@ -1,3 +1,4 @@
+import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
 import type { GithubReauthorizationReason } from '../../services/project/project-query-api.service';
 import { DemoProjectContinuationService } from './demo-project-continuation.service';
 import { demoSqliteCatalog } from '../../queries/demo-sqlite-catalog';
@@ -144,6 +145,8 @@ async function harness(
           createStatus,
           pendingGithubProjectSetups,
           reportGithubReauthorizationRequired,
+          beginGithubSetupCheck: (ref: IProjectRef, operationID: string, kind: string) => ({ ref, operation: `setup:${kind}:${operationID}`, requestID: 1, authGeneration: 1 }),
+          resolveGithubSetupCheck: vi.fn(),
           githubReauthorizationRequired,
         },
       },
@@ -203,6 +206,20 @@ async function harness(
     select,
   };
 }
+
+describe('setup visit authorization scope', () => {
+  it('invalidates old attempts on leave and captures a fresh floor on reentry', async () => {
+    const h = await harness();
+    const state = TestBed.inject(GithubAuthorizationStateService);
+    const oldAttempt = state.beginRequest();
+    expect(h.component.githubRequestFloor()).toBeLessThan(oldAttempt);
+    h.component.ionViewWillLeave();
+    expect(h.component.githubRequestFloor()).toBe(Number.MAX_SAFE_INTEGER);
+    h.component.ionViewWillEnter();
+    expect(h.component.githubRequestFloor()).toBe(oldAttempt);
+    expect(state.beginRequest()).toBeGreaterThan(h.component.githubRequestFloor());
+  });
+});
 
 describe('New project through authenticated common API', () => {
   it('offers an explicit plan choice without changing the personal default', async () => {
@@ -446,7 +463,7 @@ describe('New project through authenticated common API', () => {
     h.create.mockReturnValue(throwError(() => ({ status: 409, error: { error: { code } } })) as never);
     h.component['reloadPendingGithubSetups']();
     h.component['resumePendingSetup'](pendingSetup);
-    expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(expect.anything(), ['repo'], reason);
+    expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(expect.anything(), ['repo'], reason, expect.objectContaining({ operation: `setup:create:${pendingSetup.operationID}` }));
   });
 
   it('requests combined scopes when replaying a CI setup requires workflow authorization', async () => {
@@ -463,6 +480,7 @@ describe('New project through authenticated common API', () => {
       expect.objectContaining({ storeId: 'github.com', projectId: 'repo@owner@datatug' }),
       ['repo', 'workflow'],
       'scope_required',
+      expect.objectContaining({ operation: `setup:create:${pendingSetup.operationID}` }),
     );
     expect(h.component['isRefreshingPendingSetup'](pendingSetup)).toBe(false);
     const reauthRef = h.reportGithubReauthorizationRequired.mock.calls[0][0];

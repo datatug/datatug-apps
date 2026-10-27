@@ -29,7 +29,7 @@ export const gridDataCells = (page: Page, rowIndex: number): Locator =>
   gridRows(page).nth(rowIndex).locator('[role="gridcell"][col-id^="result_"]');
 
 export const runError = (page: Page): Locator =>
-  page.locator('.author-results ion-card[color="danger"]');
+  page.getByTestId('author-run-error');
 
 export async function runErrorText(page: Page): Promise<string> {
   // allTextContents() never waits for a detached element: the coordinator clears the run error at
