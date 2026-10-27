@@ -1279,6 +1279,7 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
       button.height >= 44 && segment.getBoundingClientRect().height <= 56 &&
       document.documentElement.scrollWidth <= innerWidth + 1;
   })).toBe(true);
+  await expect.poll(() => tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: testInfo.outputPath('unified-sql-390.png') });
   testInfo.annotations.push({ type: 'screenshot', description: 'unified-sql-390.png: expected the initially selected SQL source tab fully visible within one 48px scrollable Ionic row; observed it in view with the editable saved SQL below and no page overflow.' });
   // A short desktop viewport so the page scrolls; resizing must keep the reader's place.
@@ -1312,7 +1313,7 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   else expect(verticalAfterResize.top).toBeCloseTo(verticalAfterResize.max, 0);
   // Two tabs fit at 390px: the selected Source tab needs no horizontal reveal,
   // and a view opened from More is added after Parameters.
-  expect(await tabs.evaluate((segment) => segment.scrollWidth <= segment.clientWidth + 1)).toBe(true);
+  await expect.poll(() => tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth)).toBeLessThanOrEqual(1);
   await expectEditorSource(page, editor, saved);
 
   await openView('tugql');
