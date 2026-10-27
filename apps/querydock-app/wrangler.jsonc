@@ -13,5 +13,5 @@
     "html_handling": "none",
     "not_found_handling": "none",
   },
-  "observability": { "enabled": true },
+  "observability": { "enabled": false },
 }

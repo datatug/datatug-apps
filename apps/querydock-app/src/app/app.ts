@@ -2,6 +2,7 @@ import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { assertSafeAuthLocation } from './publishing/auth-location';
 import {
+  HostListener,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -13,7 +14,14 @@ import {
   effect,
   untracked,
 } from '@angular/core';
-import { AlertController, IonButton } from '@ionic/angular';
+import {
+  AlertController,
+  IonButton,
+  IonCard,
+  IonCardContent,
+  IonItemDivider,
+  IonLabel,
+} from '@ionic/angular';
 import {
   IndexedDbQueryDockDraftRepository,
   QueryDockWorkspaceController,
@@ -21,7 +29,11 @@ import {
   snapshotDigest,
 } from '@datatug/querydock';
 import { iframeMarkup } from './embed/route';
-import { SAMPLE_SNAPSHOT } from './sample';
+import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
+import { EXAMPLES } from './examples';
+import { encodeSnapshotFragment } from '@datatug/querydock/snapshot-transfer';
+import { receipt } from '@datatug/querydock/public-reader';
+import type { QueryDockEngine } from '@datatug/querydock';
 import { QueryDockPublicationCoordinator } from './publishing/coordinator';
 import { IndexedDbPublicationMetadata } from './publishing/metadata';
 import {
@@ -65,12 +77,30 @@ export const QUERYDOCK_WORKSPACE =
   });
 @Component({
   selector: 'querydock-root',
-  imports: [LocalWorkspaceComponent, IonButton],
+  imports: [
+    LocalWorkspaceComponent,
+    IonButton,
+    IonCard,
+    IonCardContent,
+    IonItemDivider,
+    IonLabel,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly examples = EXAMPLES;
+  readonly examplesView = signal(/\/examples\/$/.test(location.pathname));
+  readonly homepage = signal(
+    /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+      location.pathname,
+    ),
+  );
+  readonly handoffRecovery = signal('');
+  readonly handoffBusy = signal(false);
+  #handoffGeneration = 0;
+  #handoffController: AbortController | undefined;
   readonly #login = inject(QUERYDOCK_LOGIN);
   readonly #publicationRepository = inject(QUERYDOCK_PUBLICATION_REPOSITORY);
   #session: PublicationSession | null = null;
@@ -120,6 +150,16 @@ export class App extends LocalWorkspaceController {
     void this.workspace.initialize().then(() => this.openRoute());
     void this.publication.initialize();
     effect(() => {
+      this.handoffKey();
+      untracked(() => {
+        this.#handoffGeneration++;
+        this.#handoffController?.abort();
+        this.handoffBusy.set(false);
+        if (!this.hasParameterError() && !this.workspace.validationError())
+          this.actionError.set('');
+      });
+    });
+    effect(() => {
       this.workspace.ready();
       this.snapshot();
       this.workspace.drafts.workspace();
@@ -137,14 +177,246 @@ export class App extends LocalWorkspaceController {
       });
     });
     inject(DestroyRef).onDestroy(() => {
+      this.#handoffGeneration++;
+      this.#handoffController?.abort();
       this.#publicRead++;
       this.#publicReadController?.abort();
       this.workspace.dispose();
       this.publication.dispose();
     });
   }
+  @HostListener('window:beforeunload', ['$event']) protectUnsaved(
+    event: BeforeUnloadEvent,
+  ): void {
+    if (
+      this.hasParameterError() ||
+      !!this.workspace.validationError() ||
+      ['saving', 'error'].includes(this.workspace.drafts.status().phase)
+    ) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
+  @HostListener('document:click', ['$event']) protectNavigation(
+    event: MouseEvent,
+  ): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const anchor = (event.target as Element | null)?.closest('a');
+    if (
+      !anchor ||
+      anchor.target === '_blank' ||
+      !anchor.href ||
+      anchor.download
+    )
+      return;
+    const url = new URL(anchor.href, location.href);
+    if (
+      url.href === location.href ||
+      (url.origin === location.origin &&
+        url.pathname === location.pathname &&
+        url.hash)
+    )
+      return;
+    event.preventDefault();
+    if (this.hasParameterError() || !!this.workspace.validationError()) {
+      this.actionError.set(this.t('editInvalid'));
+      return;
+    }
+    const key = this.handoffKey(),
+      original = location.href;
+    void this.workspace.drafts.flush().then(() => {
+      if (key !== this.handoffKey() || original !== location.href) return;
+      const saved = this.workspace.drafts.lastSavedWorkspace();
+      if (
+        !saved ||
+        JSON.stringify(saved) !==
+          JSON.stringify(this.workspace.drafts.workspace())
+      ) {
+        this.actionError.set(
+          this.locale() === 'ru'
+            ? 'Сохранение не подтверждено. Скачайте JSON перед переходом.'
+            : 'Saving is not confirmed. Download JSON before leaving.',
+        );
+        return;
+      }
+      location.assign(url.href);
+    });
+  }
+  @HostListener('window:popstate') onRouteChange(): void {
+    this.#publicRead++;
+    this.#publicReadController?.abort();
+    this.#handoffGeneration++;
+    this.#handoffController?.abort();
+    this.applyLocalRoute();
+  }
+  private applyLocalRoute(): void {
+    const match = /^\/(en|ru)\//.exec(location.pathname);
+    if (match) {
+      this.locale.set(match[1] as 'en' | 'ru');
+      document.documentElement.lang = match[1];
+    }
+    if (match) {
+      document
+        .querySelector('link[rel="canonical"]')
+        ?.setAttribute('href', `https://querydock.run${location.pathname}`);
+      for (const alternate of document.querySelectorAll(
+        'link[rel="alternate"][hreflang]',
+      )) {
+        const language = alternate.getAttribute('hreflang');
+        if (language === 'en' || language === 'ru')
+          alternate.setAttribute(
+            'href',
+            `https://querydock.run${location.pathname.replace(/^\/(en|ru)\//, `/${language}/`)}`,
+          );
+      }
+      document
+        .querySelector('meta[property="og:url"]')
+        ?.setAttribute('content', `https://querydock.run${location.pathname}`);
+    }
+    this.examplesView.set(/\/examples\/$/.test(location.pathname));
+    this.homepage.set(
+      /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        location.pathname,
+      ),
+    );
+    document.title = this.examplesView()
+      ? this.locale() === 'ru'
+        ? 'Примеры SQL — QueryDock'
+        : 'SQL examples — QueryDock'
+      : this.locale() === 'ru'
+        ? 'QueryDock — ваша гавань для SQL'
+        : 'QueryDock — your harbour for SQL';
+  }
+  navigateLocal(examples: boolean, locale = this.locale()): void {
+    // Retain all raw buffers in this mounted controller; no document reload.
+    this.#publicRead++;
+    this.#publicReadController?.abort();
+    this.#handoffGeneration++;
+    this.#handoffController?.abort();
+    history.pushState(null, '', `/${locale}/${examples ? 'examples/' : ''}`);
+    this.applyLocalRoute();
+  }
+  openExample(id: string): void {
+    const example = this.examples.find((value) => value.id === id);
+    if (!example || !this.workspace.ready()) return;
+    const before = this.workspace.drafts.workspace().activeFiddleId;
+    this.mutate((drafts) => drafts.createFiddle(example.snapshot));
+    if (before !== this.workspace.drafts.workspace().activeFiddleId)
+      this.navigateLocal(false);
+  }
+  cloneWorkspace(): void {
+    if (this.publication.shareReceipt() || this.latestReceipt())
+      this.forkLocally();
+    else this.duplicateFiddle();
+  }
+  private handoffKey(): string {
+    return JSON.stringify([
+      this.workspace.drafts.workspace().activeFiddleId,
+      this.snapshot(),
+      this.parameterBuffers(),
+      this.parameterErrors(),
+      this.mappingBuffer(),
+      this.mappingError(),
+    ]);
+  }
+  async openInDataTug(): Promise<void> {
+    if (
+      !this.workspace.ready() ||
+      this.workspace.validationError() ||
+      this.hasParameterError()
+    )
+      return;
+    const generation = ++this.#handoffGeneration;
+    this.#handoffController?.abort();
+    const controller = (this.#handoffController = new AbortController());
+    const key = this.handoffKey(),
+      url = location.href,
+      frame = this.snapshot();
+    // Reserve a user-activated window before asynchronous digest/compression.
+    const popup = window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
+    const current = () =>
+      generation === this.#handoffGeneration &&
+      !controller.signal.aborted &&
+      key === this.handoffKey() &&
+      url === location.href &&
+      !this.hasParameterError() &&
+      !this.workspace.validationError();
+    this.handoffBusy.set(true);
+    this.handoffRecovery.set('');
+    try {
+      const saved = this.publication.shareReceipt();
+      let target: string;
+      if (saved && (await snapshotDigest(frame)) === receipt(saved).digest) {
+        const admitted = receipt(saved);
+        target = `https://datatug.app/fiddle/querydock/${admitted.id}/${admitted.revision}?sha256=${admitted.digest}`;
+      } else {
+        const transfer = await encodeSnapshotFragment(frame, controller.signal);
+        if (!current())
+          throw new Error(
+            this.locale() === 'ru'
+              ? 'Черновик изменился. Повторите открытие.'
+              : 'The draft changed. Open it again.',
+          );
+        if (transfer.kind === 'download') {
+          popup?.close();
+          this.handoffRecovery.set(transfer.json);
+          this.publicNotice.set(
+            this.locale() === 'ru'
+              ? 'Полный запрос слишком велик для ссылки. Скачайте JSON и импортируйте его в DataTug.'
+              : 'This complete query is too large for a link. Download JSON and import it into DataTug.',
+          );
+          return;
+        }
+        target = `https://datatug.app/fiddle/import${transfer.fragment}`;
+      }
+      if (!current())
+        throw new Error(
+          this.locale() === 'ru'
+            ? 'Черновик изменился. Повторите открытие.'
+            : 'The draft changed. Open it again.',
+        );
+      if (!popup)
+        throw new Error(
+          this.locale() === 'ru'
+            ? 'Разрешите новое окно и повторите действие.'
+            : 'Allow a new window and try again.',
+        );
+      popup.location.replace(target);
+    } catch (error) {
+      popup?.close();
+      this.publicNotice.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+    } finally {
+      if (generation === this.#handoffGeneration) this.handoffBusy.set(false);
+    }
+  }
+  downloadHandoff(): void {
+    const json = this.handoffRecovery();
+    if (json) this.download(json, 'querydock-fiddle.json');
+  }
   p(key: PublicationLabel): string {
     return PUBLICATION_LABELS[this.locale()][key];
+  }
+  async signInOnline(): Promise<void> {
+    try {
+      this.#session = await this.#login(this.locale());
+      this.signedIn.set(!!this.#session);
+      this.publication.accountChanged();
+    } catch (error) {
+      this.publicNotice.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+    }
   }
   async signOutOnline(): Promise<void> {
     this.publication.accountChanged();
@@ -233,6 +505,22 @@ export class App extends LocalWorkspaceController {
       );
   }
   async openRoute(): Promise<void> {
+    this.applyLocalRoute();
+    const engineRoute =
+      /^(?:\/(?:en|ru))?\/sql\/(postgres|sqlite|duckdb)(?:\/run)?\/?$/.exec(
+        location.pathname,
+      );
+    if (engineRoute) {
+      this.mutate((drafts) =>
+        drafts.createFiddle(
+          blankSnapshot(
+            engineRoute[1] as QueryDockEngine,
+            this.t('defaultTitle'),
+          ),
+        ),
+      );
+      return;
+    }
     const route =
       /^\/sql\/([A-Za-z0-9_-]{16,128})(?:\/([1-9][0-9]*))?\/?$/.exec(
         location.pathname,

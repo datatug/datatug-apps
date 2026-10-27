@@ -94,7 +94,7 @@ ion-item-divider ion-label {
 ion-item-divider small {
   display: inline-block;
   margin-left: 0.4rem;
-  color: #bdcadc;
+  color: var(--local-workspace-muted-color, #bdcadc);
 }
 .editor-content {
   padding: 0.5rem;
@@ -121,11 +121,11 @@ sneat-datatug-sql {
   margin: 0.4rem 0;
 }
 .schema-rail small {
-  color: #b6c4d7;
+  color: var(--local-workspace-muted-color, #b6c4d7);
 }
 .privacy {
   margin-top: 1.5rem;
-  color: #b6c4d7;
+  color: var(--local-workspace-muted-color, #b6c4d7);
   line-height: 1.5;
 }
 .privacy strong {
@@ -167,21 +167,21 @@ sneat-datatug-sql {
   flex-basis: 100%;
 }
 .state {
-  color: #bdcadc;
+  color: var(--local-workspace-muted-color, #bdcadc);
   display: flex;
   align-items: center;
   gap: 0.5rem;
   line-height: 1.5;
 }
 .error {
-  color: #ffabb2;
+  color: var(--local-workspace-error-color, #ffabb2);
   overflow-wrap: anywhere;
 }
 .warning {
-  color: #ffd27f;
+  color: var(--local-workspace-warning-color, #ffd27f);
 }
 .hint {
-  color: #bdcadc;
+  color: var(--local-workspace-muted-color, #bdcadc);
   font-size: 0.8rem;
   line-height: 1.5;
   padding: 0 0.4rem;
@@ -193,7 +193,7 @@ sneat-datatug-sql {
   display: flex;
   gap: 0.75rem;
   flex-wrap: wrap;
-  color: #bdcadc;
+  color: var(--local-workspace-muted-color, #bdcadc);
   font-family: ui-monospace, monospace;
   font-size: 0.75rem;
 }
@@ -253,7 +253,7 @@ sneat-datatug-sql {
 }
 .save-footer > span:nth-child(2) {
   flex: 1 1 24rem;
-  color: #bdcadc;
+  color: var(--local-workspace-muted-color, #bdcadc);
 }
 .save-footer details {
   max-width: 100%;
@@ -308,7 +308,7 @@ sneat-datatug-sql {
 }
 
 ion-segment-button {
-  --color: #bdcadc;
+  --color: var(--local-workspace-muted-color, #bdcadc);
   --color-checked: #ff9a4d;
 }
 

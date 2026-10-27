@@ -1,3 +1,4 @@
+import { localizedDocument } from './documents.mjs';
 import { createHash } from 'node:crypto';
 import {
   mkdir,
@@ -61,6 +62,26 @@ export async function packageApp(input, output) {
   // Angular's production critical-CSS loader is an inline script. Authorize
   // exact build bytes rather than allowing arbitrary inline scripts.
   const html = await readFile(join(input, 'index.html'), 'utf8');
+  for (const locale of ['en', 'ru']) {
+    for (const [kind, engine] of [
+      ['home', ''],
+      ['examples', ''],
+      ...['postgres', 'sqlite', 'duckdb'].map((engine) => ['engine', engine]),
+    ]) {
+      const route =
+        kind === 'home'
+          ? locale
+          : kind === 'examples'
+            ? `${locale}/examples`
+            : `${locale}/sql/${engine}/run`;
+      const directory = join(output, 'assets', route);
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, 'index.html'),
+        localizedDocument(html, locale, kind, engine),
+      );
+    }
+  }
   const scriptHashes = [
     ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi),
   ]

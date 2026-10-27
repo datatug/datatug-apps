@@ -7,8 +7,11 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: '*.spec.ts',
   testIgnore: [
+    ...(!process.env['DATATUG_HANDOFF_WORKER_ORIGIN']
+      ? ['**/handoff.spec.ts']
+      : []),
     ...(!process.env['QUERYDOCK_WORKER_PREVIEW']
-      ? ['**/worker-csp.spec.ts']
+      ? ['**/worker-csp.spec.ts', '**/homepage.spec.ts']
       : []),
     ...(!process.env['QUERYDOCK_EMBED_PARENT'] ? ['**/embed.spec.ts'] : []),
   ],

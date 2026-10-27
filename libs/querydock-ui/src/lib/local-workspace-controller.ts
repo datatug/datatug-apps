@@ -58,6 +58,7 @@ export class LocalWorkspaceController {
         valueFormatter: (params: { value: unknown }) =>
           params.value == null ? 'NULL' : String(params.value),
         filter: false,
+        floatingFilter: false,
         sortable: !['number', 'date', 'datetime'].includes(
           columnKind(column.type),
         ),

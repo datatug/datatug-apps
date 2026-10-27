@@ -26,7 +26,7 @@ try {
       '-c',
       'apps/querydock-app/playwright.config.ts',
       '--grep',
-      'real bindings|DuckDB CDN|engine loading|publishing:|Worker CSP|Worker PostgreSQL empty setup',
+      'real bindings|DuckDB CDN|engine loading|publishing:|Worker CSP|Worker PostgreSQL empty setup|homepage:',
       ...process.argv.slice(2),
       '--workers=1',
     ],

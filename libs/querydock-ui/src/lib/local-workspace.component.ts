@@ -3,6 +3,8 @@ import {
   ChangeDetectionStrategy,
   HostListener,
   input,
+  output,
+  signal,
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
@@ -58,6 +60,35 @@ import { LocalWorkspaceController } from './local-workspace-controller';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LocalWorkspaceComponent {
+  readonly querydockActions = input(false);
+  readonly accountLabel = input('Sign in');
+  readonly accountRequested = output<void>();
+  readonly homepage = input(false);
+  readonly collapsed = signal(false);
+  readonly mobileOpen = signal(false);
+  readonly mobile = signal(
+    typeof matchMedia !== 'undefined' &&
+      matchMedia('(max-width: 720px)').matches,
+  );
+  @HostListener('window:resize') updateViewport(): void {
+    this.mobile.set(matchMedia('(max-width: 720px)').matches);
+    if (!this.mobile()) this.mobileOpen.set(false);
+  }
+  toggleSidebar(): void {
+    if (this.mobile()) this.mobileOpen.set(!this.mobileOpen());
+    else this.collapsed.set(!this.collapsed());
+  }
+  toggleFocus(): void {
+    this.focused.set(!this.focused());
+    this.collapsed.set(this.focused());
+    this.mobileOpen.set(false);
+  }
+  readonly focused = signal(false);
+  readonly homeRequested = output<void>();
+  readonly examplesRequested = output<void>();
+  readonly cloneRequested = output<void>();
+  readonly handoffRequested = output<void>();
+  readonly localeRequested = output<'en' | 'ru'>();
   readonly controller = input.required<LocalWorkspaceController>();
   readonly brand = input('QueryDock');
   readonly suffix = input('.run');

@@ -606,6 +606,8 @@ jobs:
           pnpm nx affected --target=e2e --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream -- --project=chromium --workers=2
 
       - name: Verify affected QueryDock CDN through production Worker
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: |
           projects="$(pnpm exec nx show projects --affected --json)"
@@ -613,6 +615,7 @@ jobs:
             # Nx reuses the build already prepared by the affected e2e target.
             pnpm nx run querydock-app:e2e-deploy
             pnpm nx run querydock-app:e2e-embed
+            pnpm nx run querydock-app:e2e-handoff
           fi
 
       # Independent chart sources need the per-database customer queries the

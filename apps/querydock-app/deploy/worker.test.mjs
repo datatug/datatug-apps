@@ -94,3 +94,50 @@ test('document authentication additions preserve existing intersecting and repor
     "default-src 'none'",
   );
 });
+
+test('localized homepage, examples and deliberate engine entries have exact server documents and reject unknown routes', async () => {
+  const worker = localWorker('dist/apps/querydock-deploy');
+  try {
+    const origin = (await worker.ready).origin;
+    for (const locale of ['en', 'ru']) {
+      for (const suffix of [
+        '',
+        'examples/',
+        ...['postgres', 'sqlite', 'duckdb'].map(
+          (engine) => `sql/${engine}/run/`,
+        ),
+      ]) {
+        const path = `/${locale}/${suffix}`,
+          response = await fetch(origin + path),
+          html = await response.text();
+        assert.equal(response.status, 200, path);
+        assert.match(html, new RegExp(`<html lang="${locale}">`));
+        assert.ok(
+          html.includes(
+            `<link rel="canonical" href="https://querydock.run${path}">`,
+          ),
+        );
+        assert.ok(html.includes('hreflang="en"'));
+        assert.ok(html.includes('hreflang="ru"'));
+        assert.match(html, /<noscript>/);
+        assert.match(html, /<querydock-root><main><h1>/);
+        assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      }
+    }
+    for (const path of [
+      '/en',
+      '/ru/examples',
+      '/fr/',
+      '/en/unknown/',
+      '/en/sql/mysql/run/',
+      '/en/sql/sqlite/run/extra',
+      '/sql/bogus',
+      '/sql/abcdefghijklmnop/9007199254740992',
+      '/sql/abcdefghijklmnop/embed',
+      '/sql/abcdefghijklmnop/2/extra',
+    ])
+      assert.equal((await fetch(origin + path)).status, 404, path);
+  } finally {
+    await worker.dispose();
+  }
+});

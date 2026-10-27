@@ -147,6 +147,21 @@
       "options": {
         "command": "node apps/querydock-app/deploy/embed-browser.mjs"
       }
+    },
+    "e2e-handoff": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        "package-deploy",
+        "typecheck-e2e",
+        {
+          "projects": ["datatug-app"],
+          "target": "build"
+        }
+      ],
+      "options": {
+        "command": "node apps/querydock-app/deploy/handoff-browser.mjs"
+      }
     }
   }
 }

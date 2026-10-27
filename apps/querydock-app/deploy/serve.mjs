@@ -34,18 +34,26 @@ export function createHandler(scriptHashes = []) {
           headers: { Allow: 'GET, HEAD' },
         });
       const url = new URL(request.url);
-      // App-only SPA routes; missing engine assets must never become HTML.
-      if (
-        url.pathname === '/sql' ||
-        url.pathname === '/sql/' ||
-        (url.pathname.startsWith('/sql/') &&
-          !(url.pathname.split('/').at(-1) ?? '').includes('.'))
-      ) {
-        url.pathname = '/sql/index.html';
+      const localized =
+        /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+          url.pathname,
+        );
+      const publicRoute =
+        /^\/sql\/[A-Za-z0-9_-]{16,128}(?:\/([1-9][0-9]*)(?:\/embed)?)?\/?$/.exec(
+          url.pathname,
+        );
+      const sql =
+        /^\/sql(?:\/(?:postgres|sqlite|duckdb))?\/?$/.test(url.pathname) ||
+        (!!publicRoute &&
+          (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));
+      if (localized || sql) {
+        url.pathname = localized
+          ? `${url.pathname}index.html`
+          : '/sql/index.html';
         return secure(
           await env.ASSETS.fetch(new Request(url, request)),
           true,
-          /\/embed(?:\/|$)/.test(new URL(request.url).pathname),
+          /\/embed\/?$/.test(new URL(request.url).pathname),
         );
       }
       if (!url.pathname.startsWith('/_querydock/'))

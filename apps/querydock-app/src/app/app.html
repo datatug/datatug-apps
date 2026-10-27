@@ -1,4 +1,93 @@
-<datatug-local-workspace [controller]="this" brand="QueryDock" suffix=".run">
+@if (examplesView()) {
+<main class="examples-page">
+  <header>
+    <a
+      [href]="'/' + locale() + '/'"
+      (click)="$event.preventDefault(); navigateLocal(false)"
+      >← QueryDock</a
+    >
+    <div>
+      <ion-button fill="clear" (click)="navigateLocal(true, 'en')"
+        >EN</ion-button
+      ><ion-button fill="clear" (click)="navigateLocal(true, 'ru')"
+        >RU</ion-button
+      >
+    </div>
+  </header>
+  <h1>{{ locale() === 'ru' ? 'Примеры SQL' : 'SQL examples' }}</h1>
+  <p>
+    {{ locale() === 'ru' ? 'Откройте полный пример в новом локальном черновике.
+    Изучайте, клонируйте и запускайте — без регистрации.' : 'Open a complete
+    example in a new local draft. Explore, clone and run — no sign-up needed.'
+    }}
+  </p>
+  @if (actionError()) {
+  <p role="alert">{{ actionError() }}</p>
+  }
+  <div class="examples-grid">
+    @for (example of examples; track example.id) {
+    <ion-card [attr.data-example]="example.id"
+      ><ion-item-divider color="light"
+        ><ion-label
+          >{{ locale() === 'ru' ? example.ru : example.name }}</ion-label
+        ></ion-item-divider
+      ><ion-card-content>
+        <p>
+          {{ locale() === 'ru' ? example.ruDescription : example.description }}
+        </p>
+        <p>
+          {{ example.snapshot.engine === 'postgres' ? 'PostgreSQL · PGlite' :
+          example.snapshot.engine === 'sqlite' ? 'SQLite' : 'DuckDB' }}
+        </p>
+        <p>
+          {{ locale() === 'ru' ? 'Ожидаемый результат:' : 'Expected result:' }}
+          {{ example.expected }}
+        </p>
+        <small
+          >{{ locale() === 'ru' ? 'Оригинальный пример QueryDock. Вымышленные
+          данные.' : 'Original QueryDock example. Fictional data.' }}</small
+        >
+        <ion-button
+          [disabled]="!workspace.ready()"
+          (click)="openExample(example.id)"
+          >{{ locale() === 'ru' ? 'Открыть пример' : 'Open example'
+          }}</ion-button
+        >
+      </ion-card-content></ion-card
+    >
+    }
+  </div>
+</main>
+} @else {
+<datatug-local-workspace
+  [controller]="this"
+  brand="QueryDock"
+  suffix=".run"
+  [homepage]="homepage()"
+  [querydockActions]="true"
+  [accountLabel]="signedIn() ? p('signOut') : (locale() === 'ru' ? 'Войти' : 'Sign in')"
+  (accountRequested)="signedIn() ? signOutOnline() : signInOnline()"
+  (homeRequested)="navigateLocal(false)"
+  (examplesRequested)="navigateLocal(true)"
+  (localeRequested)="navigateLocal(false, $event)"
+  (cloneRequested)="cloneWorkspace()"
+  (handoffRequested)="openInDataTug()"
+>
+  @if (handoffRecovery()) {
+  <section class="handoff-recovery">
+    <p>{{ publicNotice() }}</p>
+    <ion-button (click)="downloadHandoff()"
+      >{{ locale() === 'ru' ? 'Скачать полный JSON' : 'Download complete JSON'
+      }}</ion-button
+    ><a
+      href="https://datatug.app/fiddle/import"
+      target="_blank"
+      rel="noopener noreferrer"
+      >{{ locale() === 'ru' ? 'Импортировать в DataTug' : 'Import into DataTug'
+      }}</a
+    >
+  </section>
+  }
   <section class="publication-panel" [attr.aria-label]="p('title')">
     <div class="button-row">
       @if(signedIn()){<ion-button
@@ -96,3 +185,5 @@
     }
   </section>
 </datatug-local-workspace>
+
+}
