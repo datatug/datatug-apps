@@ -1,0 +1,778 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import type { TugQLSchema } from '@dalgo/core';
+import {
+  BROWSER_PROVIDER_FACTORIES,
+  BrowserProviderCatalog,
+  type BrowserProviderCatalogEntry,
+} from './browser-provider-catalog';
+import {
+  BrowserProviderFailure,
+  type BrowserProviderCandidate,
+  type BrowserProviderConnectRequest,
+  type BrowserProviderConnectionRequest,
+  type BrowserProviderCredentials,
+  type BrowserProviderDiscoveredResource,
+  type BrowserProviderFactory,
+} from './browser-provider-factory';
+import {
+  browserProviderScopeKey,
+  isBrowserProviderProfileId,
+  normalizeBrowserProviderEndpoint,
+  normalizeBrowserProviderProfile,
+  normalizeBrowserProviderResource,
+  normalizeBrowserProviderSchema,
+  validateBrowserProviderScope,
+  type BrowserProviderProfile,
+  type BrowserProviderScope,
+} from './browser-provider-profile';
+import {
+  BrowserProviderRuntimeRegistry,
+  type BrowserProviderRuntimeHandle,
+} from './browser-provider-runtime.service';
+import type {
+  BrowserProviderQueryExecutor,
+  BrowserProviderRuntimeOption,
+  BrowserProviderStructuredQuery,
+} from './browser-provider-contract';
+import { QueryDispatchError } from './query-dispatch';
+import type { StoredBrowserProviderProfile } from './browser-provider-profiles';
+import { DeviceBrowserProviderProfiles } from './browser-provider-profiles';
+
+export type BrowserProviderWorkStage = 'test' | 'discover' | 'connect';
+
+export type BrowserProviderDiscoveryState =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'failed'
+  | 'unsupported';
+
+/** A live connection this page may select as its query source. */
+export interface BrowserProviderConnection {
+  readonly selectionId: string;
+  readonly title: string;
+  readonly scope: BrowserProviderScope;
+  readonly profile: BrowserProviderProfile;
+  readonly revision: number;
+}
+
+export interface BrowserProviderConnectDraft {
+  readonly providerId: string;
+  readonly endpoint: string;
+  readonly credentials: BrowserProviderCredentials;
+  readonly resource: string;
+  readonly schema: TugQLSchema;
+  /** Reopening a device profile keeps its identity and optimistic revision. */
+  readonly profileId?: string;
+  readonly expectedRevision?: number;
+  readonly createdAt?: string;
+  /** The stored configuration an edit started from, for stale-save rollback. */
+  readonly previous?: BrowserProviderProfile;
+}
+
+interface OwnedRuntime {
+  readonly scopeKey: string;
+  readonly profileId: string;
+  readonly revision: number;
+  readonly handle: BrowserProviderRuntimeHandle;
+}
+
+interface ActiveOperation {
+  readonly controller: AbortController;
+  readonly generation: number;
+}
+
+const abortError = (): Error => {
+  const error = new Error('The browser provider operation was cancelled.');
+  error.name = 'AbortError';
+  return error;
+};
+
+const isAbort = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'AbortError';
+
+/** A provider's own safe failure message, or the caller's redacted fallback. */
+const providerFailureText = (error: unknown, fallback: string): string =>
+  error instanceof BrowserProviderFailure && !!error.message.trim()
+    ? error.message
+    : fallback;
+
+const storageFailureText = (error: unknown, fallback: string): string =>
+  error instanceof QueryDispatchError ||
+  (error instanceof Error && !!error.message.trim())
+    ? error.message
+    : fallback;
+
+/**
+ * Binds one in-flight operation to the coordinator's cancellation lifetime.
+ * A vendor call may ignore an abort signal, so waiting also stops here.
+ */
+function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const aborted = () => reject(abortError());
+    signal.addEventListener('abort', aborted, { once: true });
+    void operation.then(resolve, reject).finally(() =>
+      signal.removeEventListener('abort', aborted),
+    );
+  });
+}
+
+/**
+ * The single coordinator behind the connection dialog and the query page. It
+ * owns scope changes, cancellation generations, profile persistence with
+ * optimistic revisions, and the live runtime registry. Credentials are only
+ * passed through to a provider call; this service never stores them.
+ */
+@Injectable({ providedIn: 'root' })
+export class BrowserProviderConnectionCoordinator {
+  private readonly catalog = inject(BrowserProviderCatalog);
+  private readonly store = inject(DeviceBrowserProviderProfiles);
+  private readonly registry = inject(BrowserProviderRuntimeRegistry);
+  private readonly scopeState = signal<BrowserProviderScope | undefined>(undefined);
+
+  private scopeKey = '';
+  private generation = 0;
+  private readonly operations = new Map<BrowserProviderWorkStage, ActiveOperation>();
+  private readonly handles = new Map<string, OwnedRuntime>();
+
+  readonly scope = this.scopeState.asReadonly();
+  readonly entries: readonly BrowserProviderCatalogEntry[] = this.catalog.list();
+  readonly profiles = signal<readonly StoredBrowserProviderProfile[]>([]);
+  readonly profilesLoading = signal(false);
+  readonly profilesError = signal<string | undefined>(undefined);
+  readonly stage = signal<BrowserProviderWorkStage | undefined>(undefined);
+  readonly message = signal<string | undefined>(undefined);
+  readonly error = signal<string | undefined>(undefined);
+  readonly discovery = signal<readonly BrowserProviderDiscoveredResource[] | undefined>(undefined);
+  readonly discoveryState = signal<BrowserProviderDiscoveryState>('idle');
+  readonly connectedProfileIds = signal<ReadonlySet<string>>(new Set());
+  readonly activeConnections = computed<readonly BrowserProviderRuntimeOption[]>(() => {
+    this.registry.revision();
+    const scope = this.scopeState();
+    return scope ? this.registry.candidates(scope) : [];
+  });
+
+  /**
+   * Establishes the scope the dialog is working in. A different principal,
+   * project or environment discards every pending operation and live runtime
+   * before the new scope is used. The same scope is a no-op, so reopening the
+   * dialog never closes an existing connection.
+   */
+  async beginScope(scope: BrowserProviderScope): Promise<void> {
+    validateBrowserProviderScope(scope);
+    const key = browserProviderScopeKey(scope);
+    if (key === this.scopeKey) {
+      this.scopeState.set(scope);
+      return;
+    }
+    await this.resetScope(key, scope);
+  }
+
+  /** Drops pending work and live runtimes when the page context changes. */
+  async invalidateScope(scope: BrowserProviderScope): Promise<void> {
+    validateBrowserProviderScope(scope);
+    const key = browserProviderScopeKey(scope);
+    if (key === this.scopeKey) {
+      this.scopeState.set(scope);
+      return;
+    }
+    await this.resetScope(key, scope);
+  }
+
+  /** Cancels in-flight test/discovery/connect work without closing a runtime. */
+  cancel(): void {
+    this.abortOperations();
+    this.generation++;
+    this.stage.set(undefined);
+    this.message.set(undefined);
+    this.error.set(undefined);
+    this.discovery.set(undefined);
+    this.discoveryState.set('idle');
+  }
+
+  /** Drops every pending operation and live runtime, leaving no active scope. */
+  async reset(): Promise<void> {
+    await this.resetScope('', undefined);
+  }
+
+  async loadProfiles(scope: BrowserProviderScope): Promise<void> {
+    await this.beginScope(scope);
+    const generation = this.generation;
+    this.profilesLoading.set(true);
+    this.profilesError.set(undefined);
+    try {
+      const items = await this.store.list(scope);
+      if (generation !== this.generation) return;
+      this.profiles.set(items);
+    } catch (error) {
+      if (generation !== this.generation) return;
+      this.profilesError.set(
+        storageFailureText(error, 'Saved database connections could not be read on this device.'),
+      );
+    } finally {
+      if (generation === this.generation) this.profilesLoading.set(false);
+    }
+  }
+
+  async testConnection(
+    scope: BrowserProviderScope,
+    providerId: string,
+    endpoint: string,
+    credentials: BrowserProviderCredentials,
+  ): Promise<boolean> {
+    await this.beginScope(scope);
+    const factory = this.factory(providerId);
+    if (!factory) return false;
+    let normalizedEndpoint: string;
+    let normalizedCredentials: BrowserProviderCredentials;
+    try {
+      normalizedEndpoint = normalizeBrowserProviderEndpoint(endpoint);
+      normalizedCredentials = this.acceptedCredentials(factory, credentials);
+    } catch (error) {
+      this.fail(storageFailureText(error, 'Check the database address and credentials.'));
+      return false;
+    }
+    const operation = this.startOperation('test');
+    try {
+      await abortable(
+        factory.testConnection({
+          endpoint: normalizedEndpoint,
+          credentials: normalizedCredentials,
+          signal: operation.controller.signal,
+        }),
+        operation.controller.signal,
+      );
+      if (!this.isCurrent(operation)) return false;
+      this.message.set('Connection test succeeded.');
+      return true;
+    } catch (error) {
+      if (!this.isCurrent(operation) || isAbort(error)) return false;
+      this.fail(
+        providerFailureText(
+          error,
+          'The connection test failed. Check the database address and credentials, then try again.',
+        ),
+      );
+      return false;
+    } finally {
+      this.finishOperation('test', operation);
+    }
+  }
+
+  async discover(
+    scope: BrowserProviderScope,
+    providerId: string,
+    endpoint: string,
+    credentials: BrowserProviderCredentials,
+  ): Promise<readonly BrowserProviderDiscoveredResource[] | undefined> {
+    await this.beginScope(scope);
+    const factory = this.factory(providerId);
+    if (!factory) return undefined;
+    const entry = this.catalog.entry(providerId);
+    if (entry?.discovery !== 'resources' || !factory.discover) {
+      this.discovery.set(undefined);
+      this.discoveryState.set('unsupported');
+      this.message.set(
+        `${entry?.title ?? 'This provider'} cannot list databases from the browser. Enter the ${entry?.resource.resourceLabel.toLowerCase() ?? 'database'} and its ${entry?.resource.tableLabel.toLowerCase() ?? 'tables'} yourself.`,
+      );
+      return undefined;
+    }
+    let normalizedEndpoint: string;
+    let normalizedCredentials: BrowserProviderCredentials;
+    try {
+      normalizedEndpoint = normalizeBrowserProviderEndpoint(endpoint);
+      normalizedCredentials = this.acceptedCredentials(factory, credentials);
+    } catch (error) {
+      this.fail(storageFailureText(error, 'Check the database address and credentials.'));
+      return undefined;
+    }
+    const operation = this.startOperation('discover');
+    this.discovery.set(undefined);
+    this.discoveryState.set('loading');
+    let raw: readonly BrowserProviderDiscoveredResource[];
+    try {
+      raw = await abortable(
+        factory.discover({
+          endpoint: normalizedEndpoint,
+          credentials: normalizedCredentials,
+          signal: operation.controller.signal,
+        }),
+        operation.controller.signal,
+      );
+    } catch (error) {
+      if (!this.isCurrent(operation) || isAbort(error)) return undefined;
+      this.discoveryState.set('failed');
+      this.fail(
+        providerFailureText(
+          error,
+          'The database list could not be loaded. Check the connection and try again.',
+        ),
+      );
+      return undefined;
+    } finally {
+      this.finishOperation('discover', operation);
+    }
+    if (!this.isCurrent(operation)) return undefined;
+    let resources: readonly BrowserProviderDiscoveredResource[];
+    try {
+      resources = this.acceptedDiscovery(raw);
+    } catch {
+      this.discoveryState.set('failed');
+      this.fail('The provider returned a database list this page cannot use. Check the connection and try again.');
+      return undefined;
+    }
+    this.discovery.set(resources);
+    this.discoveryState.set('ready');
+    if (!resources.length)
+      this.message.set('No databases were found for these credentials.');
+    return resources;
+  }
+
+  async connect(
+    scope: BrowserProviderScope,
+    draft: BrowserProviderConnectDraft,
+  ): Promise<BrowserProviderConnection | undefined> {
+    await this.beginScope(scope);
+    const factory = this.factory(draft.providerId);
+    if (!factory) return undefined;
+    const entry = this.catalog.entry(draft.providerId);
+    if (!entry) return undefined;
+    const profileId =
+      draft.profileId ?? `browser-provider-${crypto.randomUUID()}`;
+    if (!isBrowserProviderProfileId(profileId)) {
+      this.fail('This saved database connection has an invalid identity.');
+      return undefined;
+    }
+    const expectedRevision = draft.expectedRevision ?? 0;
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      this.fail('This saved database connection has an invalid revision.');
+      return undefined;
+    }
+    let endpoint: string;
+    let credentials: BrowserProviderCredentials;
+    let resource: string;
+    let schema: TugQLSchema;
+    let profile: BrowserProviderProfile;
+    try {
+      endpoint = normalizeBrowserProviderEndpoint(draft.endpoint);
+      credentials = this.acceptedCredentials(factory, draft.credentials);
+      resource = normalizeBrowserProviderResource(draft.resource);
+      schema = normalizeBrowserProviderSchema(draft.schema);
+      profile = normalizeBrowserProviderProfile(
+        {
+          id: profileId,
+          providerId: factory.id,
+          endpoint,
+          resource,
+          schema,
+        },
+        draft.createdAt,
+      );
+    } catch (error) {
+      this.fail(storageFailureText(error, 'Check the database settings before connecting.'));
+      return undefined;
+    }
+
+    const operation = this.startOperation('connect');
+    let candidate: BrowserProviderCandidate | undefined;
+    try {
+      await abortable(
+        factory.testConnection({
+          endpoint,
+          credentials,
+          signal: operation.controller.signal,
+        }),
+        operation.controller.signal,
+      );
+      if (!this.isCurrent(operation)) return undefined;
+      const creation = factory.connect({
+        endpoint,
+        credentials,
+        resource,
+        schema,
+        signal: operation.controller.signal,
+      });
+      // If the caller cancels while the vendor is still creating its adapter,
+      // the late candidate is disposed rather than leaked.
+      void creation
+        .then((late) => {
+          if (operation.controller.signal.aborted)
+            void this.disposeCandidate(late);
+        })
+        .catch(() => undefined);
+      candidate = await abortable(creation, operation.controller.signal);
+      if (!this.isCurrent(operation)) {
+        await this.disposeCandidate(candidate);
+        return undefined;
+      }
+      const executor = this.runtimeExecutor(candidate, entry);
+      if (!executor) {
+        await this.disposeCandidate(candidate);
+        this.fail(
+          'The selected provider cannot run a query with cancellation. Choose another provider.',
+        );
+        return undefined;
+      }
+      let saved: StoredBrowserProviderProfile;
+      try {
+        saved = await this.store.save(scope, profile, expectedRevision);
+      } catch (error) {
+        await this.disposeCandidate(candidate);
+        this.fail(
+          storageFailureText(
+            error,
+            'The database connection could not be saved on this device. Try again.',
+          ),
+        );
+        return undefined;
+      }
+      if (!this.isCurrent(operation)) {
+        await this.rollbackProfile(scope, saved, expectedRevision, draft.previous);
+        await this.disposeCandidate(candidate);
+        return undefined;
+      }
+      let handle: BrowserProviderRuntimeHandle;
+      try {
+        handle = this.registry.register({
+          scope,
+          profile: saved.profile,
+          executor,
+          capabilities: candidate.executor.capabilities ?? entry.capabilities,
+          title: `${entry.title} · ${saved.profile.resource}`,
+        });
+      } catch (error) {
+        await this.rollbackProfile(scope, saved, expectedRevision, draft.previous);
+        await this.disposeCandidate(candidate);
+        this.fail(
+          storageFailureText(error, 'The database connection could not be opened. Try again.'),
+        );
+        return undefined;
+      }
+      await this.closeProfileRuntimes(scope, saved.profile.id);
+      this.handles.set(handle.selectionId, {
+        scopeKey: browserProviderScopeKey(scope),
+        profileId: saved.profile.id,
+        revision: saved.revision,
+        handle,
+      });
+      this.connectedProfileIds.update((current) => {
+        const next = new Set(current);
+        next.add(saved.profile.id);
+        return next;
+      });
+      this.profiles.update((current) => {
+        const others = current.filter((item) => item.profile.id !== saved.profile.id);
+        return Object.freeze([...others, saved]);
+      });
+      this.message.set('Connected.');
+      return Object.freeze({
+        selectionId: handle.selectionId,
+        title: `${entry.title} · ${saved.profile.resource}`,
+        scope: Object.freeze({
+          principal: scope.principal,
+          environment: scope.environment,
+          projectRef: Object.freeze(structuredClone(scope.projectRef)),
+        }),
+        profile: saved.profile,
+        revision: saved.revision,
+      });
+    } catch (error) {
+      if (candidate && !this.isCurrent(operation))
+        await this.disposeCandidate(candidate);
+      if (this.isCurrent(operation) && !isAbort(error))
+        this.fail(
+          providerFailureText(
+            error,
+            'The database connection could not be opened. Check the settings and try again.',
+          ),
+        );
+      return undefined;
+    } finally {
+      this.finishOperation('connect', operation);
+    }
+  }
+
+  async reopen(
+    scope: BrowserProviderScope,
+    stored: StoredBrowserProviderProfile,
+    credentials: BrowserProviderCredentials,
+  ): Promise<BrowserProviderConnection | undefined> {
+    return this.connect(scope, {
+      providerId: stored.profile.providerId,
+      endpoint: stored.profile.endpoint,
+      credentials,
+      resource: stored.profile.resource,
+      schema: stored.profile.schema,
+      profileId: stored.profile.id,
+      expectedRevision: stored.revision,
+      createdAt: stored.profile.createdAt,
+      previous: stored.profile,
+    });
+  }
+
+  async disconnect(scope: BrowserProviderScope, selectionId: string): Promise<void> {
+    const key = browserProviderScopeKey(scope);
+    const owned = this.handles.get(selectionId);
+    if (!owned || owned.scopeKey !== key) return;
+    this.handles.delete(selectionId);
+    if (![...this.handles.values()].some((entry) => entry.profileId === owned.profileId))
+      this.connectedProfileIds.update((current) => {
+        const next = new Set(current);
+        next.delete(owned.profileId);
+        return next;
+      });
+    await owned.handle.dispose();
+  }
+
+  /** Closes every runtime opened for one saved profile in this scope. */
+  async disconnectProfile(
+    scope: BrowserProviderScope,
+    profileId: string,
+  ): Promise<void> {
+    await this.closeProfileRuntimes(scope, profileId);
+  }
+
+  async removeProfile(
+    scope: BrowserProviderScope,
+    stored: StoredBrowserProviderProfile,
+  ): Promise<void> {
+    await this.beginScope(scope);
+    await this.closeProfileRuntimes(scope, stored.profile.id);
+    try {
+      await this.store.remove(scope, stored.profile.id, stored.revision);
+    } catch (error) {
+      this.profilesError.set(
+        storageFailureText(
+          error,
+          'The saved database connection could not be removed. Try again.',
+        ),
+      );
+      await this.loadProfiles(scope);
+      return;
+    }
+    this.profiles.update((current) =>
+      Object.freeze(current.filter((item) => item.profile.id !== stored.profile.id)),
+    );
+    this.connectedProfileIds.update((current) => {
+      const next = new Set(current);
+      next.delete(stored.profile.id);
+      return next;
+    });
+  }
+
+  resolveConnection(selectionId: string): BrowserProviderConnection | undefined {
+    const scope = this.scopeState();
+    if (!scope) return undefined;
+    const binding = this.registry.resolve(selectionId, scope);
+    if (!binding) return undefined;
+    const owned = this.handles.get(selectionId);
+    return Object.freeze({
+      selectionId: binding.selectionId,
+      title: binding.title,
+      scope: binding.scope,
+      profile: binding.profile,
+      revision: owned?.revision ?? 0,
+    });
+  }
+
+  private async resetScope(
+    key: string,
+    scope: BrowserProviderScope | undefined,
+  ): Promise<void> {
+    this.abortOperations();
+    this.generation++;
+    const disposals = [...this.handles.values()].map(({ handle }) => handle.dispose());
+    this.handles.clear();
+    this.connectedProfileIds.set(new Set());
+    this.profiles.set([]);
+    this.profilesLoading.set(false);
+    this.profilesError.set(undefined);
+    this.stage.set(undefined);
+    this.message.set(undefined);
+    this.error.set(undefined);
+    this.discovery.set(undefined);
+    this.discoveryState.set('idle');
+    this.scopeKey = key;
+    this.scopeState.set(scope);
+    await Promise.all(disposals).catch(() => undefined);
+  }
+
+  private abortOperations(): void {
+    for (const operation of this.operations.values())
+      operation.controller.abort();
+    this.operations.clear();
+  }
+
+  private startOperation(stage: BrowserProviderWorkStage): ActiveOperation {
+    // Only one connection operation owns the dialog at a time; starting a new
+    // stage stops an older one so it can never save or activate afterwards.
+    this.abortOperations();
+    const operation: ActiveOperation = {
+      controller: new AbortController(),
+      generation: this.generation,
+    };
+    this.operations.set(stage, operation);
+    this.stage.set(stage);
+    this.error.set(undefined);
+    this.message.set(undefined);
+    return operation;
+  }
+
+  private finishOperation(
+    stage: BrowserProviderWorkStage,
+    operation: ActiveOperation,
+  ): void {
+    if (this.operations.get(stage) === operation) this.operations.delete(stage);
+    if (!this.operations.size) this.stage.set(undefined);
+  }
+
+  private isCurrent(operation: ActiveOperation): boolean {
+    return (
+      !operation.controller.signal.aborted &&
+      operation.generation === this.generation
+    );
+  }
+
+  private factory(providerId: string): BrowserProviderFactory | undefined {
+    const factory = this.catalog.factory(providerId);
+    if (!factory) {
+      this.fail('This database provider is not available in this DataTug version.');
+      return undefined;
+    }
+    return factory;
+  }
+
+  private acceptedCredentials(
+    factory: BrowserProviderFactory,
+    credentials: BrowserProviderCredentials,
+  ): BrowserProviderCredentials {
+    const fields = new Map(factory.credentials.map((field) => [field.id, field]));
+    for (const [id, value] of Object.entries(credentials)) {
+      if (!fields.has(id))
+        throw new QueryDispatchError('The database credentials include an unsupported field.');
+      if (typeof value !== 'string' || value.length > 8192)
+        throw new QueryDispatchError('A database credential value is invalid.');
+    }
+    for (const field of factory.credentials) {
+      if (field.required && !(credentials[field.id] ?? '').trim())
+        throw new QueryDispatchError(
+          `Enter a value for ${field.label.toLowerCase()}.`,
+        );
+    }
+    return Object.freeze(
+      Object.fromEntries(
+        [...fields.keys()].flatMap((id) =>
+          credentials[id] === undefined ? [] : [[id, credentials[id]]],
+        ),
+      ),
+    );
+  }
+
+  private acceptedDiscovery(
+    resources: readonly BrowserProviderDiscoveredResource[],
+  ): readonly BrowserProviderDiscoveredResource[] {
+    if (!Array.isArray(resources) || resources.length > 64)
+      throw new QueryDispatchError('The provider returned an unusable resource list.');
+    const seen = new Set<string>();
+    return Object.freeze(
+      resources.map((resource) => {
+        if (!resource || typeof resource !== 'object')
+          throw new QueryDispatchError('The provider returned an unusable resource list.');
+        const id = normalizeBrowserProviderResource(resource.resource);
+        if (seen.has(id))
+          throw new QueryDispatchError('The provider returned the same resource twice.');
+        seen.add(id);
+        const label = resource.label;
+        if (label !== undefined && (typeof label !== 'string' || !label.trim() || label.length > 200))
+          throw new QueryDispatchError('The provider returned an unusable resource name.');
+        return Object.freeze({
+          resource: id,
+          ...(label ? { label } : {}),
+          schema: normalizeBrowserProviderSchema(resource.schema),
+        });
+      }),
+    );
+  }
+
+  private runtimeExecutor(
+    candidate: BrowserProviderCandidate,
+    entry: BrowserProviderCatalogEntry,
+  ): BrowserProviderQueryExecutor | undefined {
+    const executor = candidate?.executor;
+    const run = executor?.queryWithSignal;
+    if (!executor || typeof run !== 'function') return undefined;
+    let disposed = false;
+    return Object.freeze({
+      queryWithSignal: (query: BrowserProviderStructuredQuery, signal: AbortSignal) =>
+        run.call(executor, query, signal),
+      capabilities: executor.capabilities ?? entry.capabilities,
+      dispose: async () => {
+        if (disposed) return;
+        disposed = true;
+        try {
+          await candidate.dispose?.();
+        } finally {
+          await executor.dispose?.();
+        }
+      },
+    });
+  }
+
+  private async disposeCandidate(candidate: BrowserProviderCandidate): Promise<void> {
+    try {
+      await candidate.dispose?.();
+    } catch {
+      // Candidate cleanup is best effort; credentials stay in memory only.
+    }
+    try {
+      await candidate.executor?.dispose?.();
+    } catch {
+      // Candidate cleanup is best effort; credentials stay in memory only.
+    }
+  }
+
+  private async rollbackProfile(
+    scope: BrowserProviderScope,
+    saved: StoredBrowserProviderProfile,
+    expectedRevision: number,
+    previous: BrowserProviderProfile | undefined,
+  ): Promise<void> {
+    try {
+      if (expectedRevision === 0 && saved.revision === 1)
+        await this.store.remove(scope, saved.profile.id, saved.revision);
+      else if (previous)
+        await this.store.save(scope, previous, saved.revision);
+    } catch {
+      // A stale completion must not activate, but storage repair stays best effort.
+    }
+  }
+
+  private async closeProfileRuntimes(
+    scope: BrowserProviderScope,
+    profileId: string,
+  ): Promise<void> {
+    const key = browserProviderScopeKey(scope);
+    const matching = [...this.handles.entries()].filter(
+      ([, owned]) => owned.scopeKey === key && owned.profileId === profileId,
+    );
+    for (const [selectionId, owned] of matching) {
+      this.handles.delete(selectionId);
+      await owned.handle.dispose();
+    }
+    if (matching.length)
+      this.connectedProfileIds.update((current) => {
+        const next = new Set(current);
+        next.delete(profileId);
+        return next;
+      });
+  }
+
+  private fail(message: string): void {
+    this.message.set(undefined);
+    this.error.set(message);
+  }
+}
+
+/** Re-exported so the app can register this catalog token from one import. */
+export { BROWSER_PROVIDER_FACTORIES };

@@ -241,16 +241,23 @@ function inferType(
   records: readonly { readonly data: Readonly<Record<string, unknown>> }[],
   name: string,
 ): string {
+  let sawInteger = false;
   for (const record of records) {
     const value = record.data[name];
     if (value === null || value === undefined) continue;
     if (typeof value === 'boolean') return 'boolean';
     if (typeof value === 'bigint') return 'integer';
-    if (typeof value === 'number') return Number.isSafeInteger(value) ? 'integer' : 'number';
+    if (typeof value === 'number') {
+      // A column is only an integer column when every number seen so far is a
+      // safe integer; one fractional later row makes the honest type `number`.
+      if (!Number.isSafeInteger(value)) return 'number';
+      sawInteger = true;
+      continue;
+    }
     if (typeof value === 'string') return 'string';
     return 'unknown';
   }
-  return 'unknown';
+  return sawInteger ? 'integer' : 'unknown';
 }
 
 function resultColumns(

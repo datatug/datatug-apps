@@ -450,6 +450,24 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
+  it('infers a number column when an integer first row is followed by a fractional row', async () => {
+    const inferredDefinition = definition({ recordsets: undefined });
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () => page([{ amount: 1 }, { amount: 1.5 }]),
+    };
+    const session = service.start(
+      request({ definition: inferredDefinition }),
+      { ...plan(binding(executor)), definition: inferredDefinition },
+    );
+    const result = await session.result;
+    expect(result.recordset.columns).toEqual([{ name: 'amount', type: 'number' }]);
+    expect(result.recordset.rows).toEqual([
+      [{ type: 'number', value: 1 }],
+      [{ type: 'number', value: 1.5 }],
+    ]);
+    await session.dispose();
+  });
+
   it('refuses a new field on a later page when the first page inferred the schema', async () => {
     const inferredDefinition = definition({ recordsets: undefined });
     const executor: BrowserProviderQueryExecutor = {

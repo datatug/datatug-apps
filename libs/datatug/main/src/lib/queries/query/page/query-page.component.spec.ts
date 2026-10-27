@@ -55,6 +55,7 @@ import { ProjectQueryApiService } from '../../../services/project/project-query-
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
 import type { QueryDispatchRequest } from '../../query-dispatch';
+import { normalizeBrowserProviderProfile } from '../../browser-provider-profile';
 import type { DetectiveState } from '../../../detective/models';
 import { graphFixturePlan } from '../../public-data/native-graph.spec-helper';
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
@@ -4018,6 +4019,114 @@ select (
     await runFixture.whenStable();
     expect(component.runResult()).toBeUndefined();
     expect(component.workingCopyOptions()).toEqual([]);
+  });
+
+  it('dispatches the explicitly selected browser provider runtime and refuses SQL before any agent call', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'folder/products',
+      connectionId: undefined,
+      parameters: [],
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: products}\nlimit: 10',
+      } as ITextQueryRequest,
+    };
+    component = await createComponent({}, definition);
+    const scope = component.browserProviderScope();
+    expect(scope).toBeDefined();
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-44444444-4444-4444-4444-444444444444',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    const connection = {
+      selectionId: 'provider-runtime-1',
+      title: 'Test Database · products',
+      scope: scope!,
+      profile,
+      revision: 1,
+    };
+    expect(component.selectBrowserProviderConnection(connection)).toBe(true);
+    const result: FederatedQueryResult = {
+      recordset: {
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+        rows: [[{ type: 'integer', value: '1' }, { type: 'string', value: 'One' }]],
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      browserExecution: {
+        runtime: 'browser-provider',
+        providerId: 'test-db',
+        profileId: profile.id,
+      },
+      provenance: {
+        source: 'Browser provider test-db',
+        queryId: definition.id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+      },
+    };
+    fx.dispatchOvdbResponse.mockResolvedValue(result);
+    component.runQuery();
+    expect(fx.dispatchStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectRef: scope!.projectRef,
+        principal: scope!.principal,
+        environment: scope!.environment,
+        target: { kind: 'browser-provider' },
+        runtimeSelectionId: 'provider-runtime-1',
+        definition,
+      }),
+    );
+    await runFixture.whenStable();
+    expect(component.runResult()?.recordset.rows[0][0]).toEqual({
+      type: 'integer',
+      value: '1',
+    });
+    expect(component.committedRun()?.scope.target).toBe(
+      'Browser database Test Database · products',
+    );
+  });
+
+  it('refuses SQL on a selected browser provider before any agent or HTTP dispatch', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'folder/raw-sql',
+      connectionId: undefined,
+      parameters: [],
+      request: { queryType: QueryType.SQL, text: 'select 1' } as ISqlQueryRequest,
+    };
+    component = await createComponent({}, definition);
+    const scope = component.browserProviderScope();
+    expect(scope).toBeDefined();
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-55555555-5555-5555-5555-555555555555',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    expect(
+      component.selectBrowserProviderConnection({
+        selectionId: 'provider-runtime-sql',
+        title: 'Test Database · products',
+        scope: scope!,
+        profile,
+        revision: 1,
+      }),
+    ).toBe(true);
+    fx.dispatchStart.mockClear();
+    component.runQuery();
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    expect(component.runError()).toContain('structured TugQL queries only');
   });
 
   it('applies a Board runtime hint after live options load and keeps an unavailable hint fenced', async () => {

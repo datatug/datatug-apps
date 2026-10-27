@@ -1,0 +1,246 @@
+<ion-header>
+  <ion-toolbar color="light">
+    <ion-title>
+      {{ view() === 'sources' ? 'Connect database' : selectedProvider()?.title || 'Connect database' }}
+    </ion-title>
+    <ion-buttons slot="end">
+      <ion-button (click)="cancel()" aria-label="Close connection dialog">
+        <ion-icon name="close-outline" aria-hidden="true" />
+      </ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content class="ion-padding">
+  @if (localError(); as error) {
+    <ion-note color="danger" role="alert" data-testid="browser-provider-local-error">{{ error }}</ion-note>
+  }
+
+  @if (view() === 'sources') {
+    <section data-testid="browser-provider-sources">
+      <h2>Installed providers</h2>
+      @if (entries.length) {
+        <ion-list lines="full">
+          @for (entry of entries; track entry.id) {
+            <ion-item [attr.data-testid]="'browser-provider-entry-' + entry.id">
+              <ion-icon name="server-outline" slot="start" color="medium" aria-hidden="true" />
+              <ion-label class="ion-text-wrap">
+                <strong>{{ entry.title }}</strong>
+                <p>{{ entry.summary }}</p>
+              </ion-label>
+              <ion-button slot="end" fill="outline" size="small" (click)="chooseProvider(entry)">
+                Choose
+              </ion-button>
+            </ion-item>
+          }
+        </ion-list>
+      } @else {
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap" data-testid="browser-provider-none">
+            No browser database providers are available in this DataTug version.
+          </ion-label>
+        </ion-item>
+      }
+
+      <h2>Saved on this device</h2>
+      @if (profilesLoading()) {
+        <ion-item lines="none">
+          <ion-spinner name="dots" slot="start" aria-hidden="true" />
+          <ion-label color="medium">Loading saved connections…</ion-label>
+        </ion-item>
+      } @else if (profilesError(); as error) {
+        <ion-note color="danger" role="alert" data-testid="browser-provider-profiles-error">{{ error }}</ion-note>
+      } @else {
+        <ion-list lines="full">
+          @for (stored of profiles(); track stored.profile.id) {
+            <ion-item [attr.data-testid]="'browser-provider-profile-' + stored.profile.id">
+              <ion-label class="ion-text-wrap">
+                <strong>{{ providerTitle(stored.profile.providerId) }} · {{ stored.profile.resource }}</strong>
+                <p>{{ stored.profile.endpoint }}</p>
+                <p>
+                  {{ isConnected(stored.profile.id) ? 'Connected in this page' : 'Saved on this device' }}
+                </p>
+              </ion-label>
+              <ion-buttons slot="end">
+                <ion-button fill="clear" size="small" [disabled]="!providerInstalled(stored.profile.providerId)"
+                  (click)="openSaved(stored)">
+                  Open
+                </ion-button>
+                @if (isConnected(stored.profile.id)) {
+                  <ion-button fill="clear" size="small" (click)="disconnectSaved(stored)">
+                    Disconnect
+                  </ion-button>
+                }
+                @if (deleteCandidate() === stored.profile.id) {
+                  <ion-button color="danger" fill="solid" size="small" (click)="confirmDelete(stored)">
+                    Confirm delete
+                  </ion-button>
+                } @else {
+                  <ion-button color="danger" fill="clear" size="small" (click)="armDelete(stored.profile.id)">
+                    Delete
+                  </ion-button>
+                }
+              </ion-buttons>
+            </ion-item>
+          } @empty {
+            <ion-item lines="none">
+              <ion-label color="medium" data-testid="browser-provider-no-profiles">
+                No saved database connections on this device yet.
+              </ion-label>
+            </ion-item>
+          }
+        </ion-list>
+      }
+    </section>
+  } @else {
+    <section data-testid="browser-provider-form">
+      @if (selectedProvider()?.summary; as summary) {
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap"><p>{{ summary }}</p></ion-label>
+        </ion-item>
+      }
+      @if (reopening()) {
+        <ion-item lines="none" color="light">
+          <ion-label class="ion-text-wrap">
+            <p>Saved settings restored. Credentials are not saved; enter them again to reconnect.</p>
+          </ion-label>
+        </ion-item>
+      }
+
+      <ion-item>
+        <ion-input label="Database address" labelPlacement="stacked" type="url" inputmode="url"
+          autocomplete="url" placeholder="https://example.com"
+          [value]="endpoint()" (ionInput)="endpointChanged($event.detail.value)"
+          data-testid="browser-provider-endpoint" />
+      </ion-item>
+
+      @for (field of selectedProvider()?.credentials ?? []; track formGeneration() + ':' + field.id) {
+        <ion-item>
+          <ion-input [label]="field.label" labelPlacement="stacked"
+            [type]="field.secret ? 'password' : 'text'"
+            [autocomplete]="field.secret ? 'current-password' : 'username'"
+            [placeholder]="field.placeholder ?? ''"
+            (ionInput)="credentialChanged(field.id, $event.detail.value)"
+            [attr.data-testid]="'browser-provider-credential-' + field.id" />
+        </ion-item>
+      }
+
+      <div class="connection-actions">
+        <ion-button fill="outline" [disabled]="!canTest()" (click)="test()" data-testid="browser-provider-test">
+          {{ stage() === 'test' ? 'Testing…' : 'Test connection' }}
+        </ion-button>
+      </div>
+
+      @if (tested()) {
+        <ion-note color="success" role="status" data-testid="browser-provider-test-success">
+          Connection test succeeded.
+        </ion-note>
+      }
+      @if (stageMessage(); as message) {
+        <p role="status" class="connection-progress" data-testid="browser-provider-progress">
+          <ion-spinner name="dots" aria-hidden="true" /> {{ message }}
+        </p>
+      }
+      @if (serviceError(); as error) {
+        <ion-note color="danger" role="alert" data-testid="browser-provider-error">{{ error }}</ion-note>
+      }
+      @if (message(); as note) {
+        <ion-note color="medium" role="status" data-testid="browser-provider-message">{{ note }}</ion-note>
+      }
+
+      @if (selectedProvider()?.discovery === 'resources') {
+        <ion-item-divider color="light">
+          <ion-label>{{ selectedProvider()?.resource?.resourceLabel }}</ion-label>
+        </ion-item-divider>
+        <div class="connection-actions">
+          <ion-button fill="outline" [disabled]="!canDiscover()" (click)="discover()"
+            data-testid="browser-provider-discover">
+            {{ discoveryState() === 'loading' ? 'Looking…' : 'Find databases' }}
+          </ion-button>
+        </div>
+        @if (discovery(); as resources) {
+          @if (resources.length) {
+            <ion-item>
+              <ion-select [label]="selectedProvider()?.resource?.resourceLabel ?? 'Database'"
+                interface="popover" [value]="resource()"
+                (ionChange)="selectDiscoveredResource($event.detail.value)"
+                data-testid="browser-provider-resource-select">
+                @for (found of resources; track found.resource) {
+                  <ion-select-option [value]="found.resource">{{ found.label || found.resource }}</ion-select-option>
+                }
+              </ion-select>
+            </ion-item>
+            @for (table of discoveredTables(); track table.name; let tableIndex = $index) {
+              <ion-item>
+                <ion-checkbox [checked]="table.enabled"
+                  (ionChange)="toggleTable(tableIndex, $event.detail.checked)">
+                  {{ table.name }}
+                </ion-checkbox>
+              </ion-item>
+              @if (table.enabled) {
+                <ion-item>
+                  <ion-select [label]="(selectedProvider()?.resource?.fieldLabel ?? 'Field') + 's'"
+                    interface="popover" [multiple]="true" [value]="table.fields"
+                    (ionChange)="selectFields(tableIndex, $event.detail.value)"
+                    [attr.data-testid]="'browser-provider-fields-' + table.name">
+                    @for (field of table.available; track field) {
+                      <ion-select-option [value]="field">{{ field }}</ion-select-option>
+                    }
+                  </ion-select>
+                </ion-item>
+              }
+            }
+          }
+        }
+      }
+
+      @if (canEnterManually()) {
+        <ion-item-divider color="light">
+          <ion-label data-testid="browser-provider-manual">Or enter the details yourself</ion-label>
+        </ion-item-divider>
+        <ion-item>
+          <ion-input [label]="selectedProvider()?.resource?.resourceLabel ?? 'Database'"
+            labelPlacement="stacked"
+            [placeholder]="selectedProvider()?.resource?.resourcePlaceholder ?? ''"
+            [value]="resource()" (ionInput)="resourceChanged($event.detail.value)"
+            data-testid="browser-provider-resource" />
+        </ion-item>
+        @for (table of manualTables(); track $index; let tableIndex = $index) {
+          <ion-item>
+            <ion-input [label]="(selectedProvider()?.resource?.tableLabel ?? 'Table') + ' ' + (tableIndex + 1)"
+              labelPlacement="stacked" [value]="table.name"
+              (ionInput)="manualTableName(tableIndex, $event.detail.value)" />
+          </ion-item>
+          <ion-item>
+            <ion-input [label]="(selectedProvider()?.resource?.fieldLabel ?? 'Field') + 's'"
+              labelPlacement="stacked" placeholder="Comma-separated names"
+              [value]="table.fields"
+              (ionInput)="manualTableFields(tableIndex, $event.detail.value)" />
+          </ion-item>
+          @if (manualTables().length > 1) {
+            <ion-button fill="clear" color="danger" size="small" (click)="removeManualTable(tableIndex)">
+              Remove {{ selectedProvider()?.resource?.tableLabel ?? 'table' }}
+            </ion-button>
+          }
+        }
+        <ion-button fill="clear" size="small" (click)="addManualTable()">
+          Add another {{ (selectedProvider()?.resource?.tableLabel ?? 'table').toLowerCase() }}
+        </ion-button>
+      }
+    </section>
+  }
+</ion-content>
+
+<ion-footer>
+  <ion-toolbar>
+    <ion-buttons slot="end">
+      <ion-button fill="clear" (click)="cancel()">Cancel</ion-button>
+      @if (view() === 'form') {
+        <ion-button color="primary" [disabled]="!canConnect()" (click)="connect()"
+          data-testid="browser-provider-connect">
+          Connect
+        </ion-button>
+      }
+    </ion-buttons>
+  </ion-toolbar>
+</ion-footer>

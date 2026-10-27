@@ -118,7 +118,13 @@ export function normalizeBrowserProviderEndpoint(raw: unknown): string {
   return url.href;
 }
 
-function normalizeSchema(schema: TugQLSchema): TugQLSchema {
+export function normalizeBrowserProviderResource(raw: unknown): string {
+  if (typeof raw !== 'string' || !RESOURCE.test(raw) || raw.includes('..'))
+    throw new QueryDispatchError('Invalid browser provider resource identifier.');
+  return raw;
+}
+
+export function normalizeBrowserProviderSchema(schema: TugQLSchema): TugQLSchema {
   if (!isPlainObject(schema) || !Array.isArray(schema.tables) || schema.tables.length < 1 || schema.tables.length > 64)
     throw new QueryDispatchError('A browser provider profile requires 1 to 64 allowlisted tables.');
   const tables = schema.tables.map((table) => {
@@ -173,9 +179,8 @@ export function normalizeBrowserProviderProfile(
   if (typeof definition.providerId !== 'string' || !PROVIDER_ID.test(definition.providerId))
     throw new QueryDispatchError('Invalid browser provider identity.');
   const endpoint = normalizeBrowserProviderEndpoint(definition.endpoint);
-  if (typeof definition.resource !== 'string' || !RESOURCE.test(definition.resource) || definition.resource.includes('..'))
-    throw new QueryDispatchError('Invalid browser provider resource identifier.');
-  const schema = normalizeSchema(definition.schema);
+  const resource = normalizeBrowserProviderResource(definition.resource);
+  const schema = normalizeBrowserProviderSchema(definition.schema);
   const declaredCreatedAt = definition['createdAt'];
   const chosenCreatedAt = createdAt ?? declaredCreatedAt ?? new Date().toISOString();
   if (typeof chosenCreatedAt !== 'string' || !Number.isFinite(Date.parse(chosenCreatedAt)))
