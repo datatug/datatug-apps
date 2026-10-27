@@ -87,28 +87,41 @@ const TEST_DECLARATION = {
   ],
 };
 
+interface Box {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+}
+
 interface MeasuredShell {
   readonly innerWidth: number;
   readonly innerHeight: number;
   readonly scrollWidth: number;
   readonly docked: boolean;
   readonly dockHeight: string;
-  readonly dockPosition: string;
-  readonly dockTop: number;
-  readonly shellPosition: string;
+  /** The guide's owning dock element (`WalkthroughSessionHostSlotComponent`'s div). */
+  readonly dock: (Box & { readonly position: string }) | null;
+  readonly shellInDock: boolean;
   readonly splitPaneBottom: number;
   readonly shellTop: number;
   readonly shellBottom: number;
   readonly shellHeight: number;
+  readonly contentTop: number;
   readonly contentBottom: number;
-  readonly run: {
-    readonly top: number;
-    readonly bottom: number;
-    readonly left: number;
-    readonly right: number;
-  } | null;
+  readonly run: Box | null;
+  /** `Run` lies inside the native `ion-content` scrollport, not under the guide. */
+  readonly runWithinContent: boolean | null;
   readonly runHitsSelf: boolean | null;
-  readonly editorTop: number | null;
+  readonly editor: Box | null;
+  /**
+   * The part of the editor actually inside the native scrollport and above the
+   * guide — what a user can see, focus and type into after scrolling to it.
+   */
+  readonly editorVisible: Box | null;
+  readonly editorHitsSelf: boolean | null;
+  readonly editorFocused: boolean | null;
+  readonly editorEditable: string | null;
   readonly positionHitsSelf: boolean | null;
   readonly headingHitsSelf: boolean | null;
   readonly exitHitsSelf: boolean | null;
@@ -161,13 +174,21 @@ async function screenshot(
   await testInfo.attach(name, { path, contentType: 'image/png' });
 }
 
-/** The measured app-edge dock, the split pane it insets and the query controls. */
+/**
+ * The guide's owning dock element, the split pane it insets, the native
+ * scrollport and the query controls a user must be able to reach.
+ *
+ * The dock is `.walkthrough-dock` — the div `WalkthroughSessionHostSlotComponent`
+ * declares and styles. `shell.parentElement` would be that component's HOST
+ * element, which is correctly `static` and is not the positioned element; an
+ * earlier acceptance run measured the host and reported a false failure.
+ */
 function measureShell(page: Page): Promise<MeasuredShell> {
   return page.evaluate((): MeasuredShell => {
     const app = document.querySelector('ion-app');
     const pane = document.querySelector('ion-app > ion-split-pane');
     const shell = document.querySelector('[data-testid="walkthrough-shell"]');
-    const dock = shell?.parentElement;
+    const dock = shell?.closest('.walkthrough-dock') ?? null;
     const active = document.querySelector(
       'ion-router-outlet > .ion-page:not(.ion-page-hidden)',
     );
@@ -181,19 +202,57 @@ function measureShell(page: Page): Promise<MeasuredShell> {
       '[data-testid="walkthrough-shell-heading"]',
     );
     const exit = shell?.querySelector('[data-testid="walkthrough-shell-exit"]');
-    const rect = (element: Element | null | undefined): DOMRect | undefined =>
-      element?.getBoundingClientRect();
-    const hitsSelf = (element: Element | null | undefined): boolean | null => {
-      const box = rect(element);
-      if (!element || !box) return null;
-      const hit = document.elementFromPoint(
-        box.left + box.width / 2,
-        box.top + box.height / 2,
-      );
-      return hit === element || element.contains(hit);
+    const box = (element: Element | null | undefined): Box | null => {
+      const rect = element?.getBoundingClientRect();
+      return rect
+        ? {
+            top: rect.top,
+            bottom: rect.bottom,
+            left: rect.left,
+            right: rect.right,
+          }
+        : null;
     };
-    const shellRect = rect(shell);
-    const runRect = rect(run);
+    const hitsAt = (
+      element: Element | null | undefined,
+      x: number,
+      y: number,
+    ): boolean | null => {
+      if (!element) return null;
+      const hit = document.elementFromPoint(x, y);
+      return hit !== null && (hit === element || element.contains(hit));
+    };
+    const hitsSelf = (element: Element | null | undefined): boolean | null => {
+      const bounds = box(element);
+      if (!element || !bounds) return null;
+      return hitsAt(
+        element,
+        (bounds.left + bounds.right) / 2,
+        (bounds.top + bounds.bottom) / 2,
+      );
+    };
+    const shellRect = box(shell);
+    const dockBox = box(dock);
+    const contentRect = content?.getBoundingClientRect();
+    const runBox = box(run);
+    const editorBox = box(editor);
+    let editorVisible: Box | null = null;
+    if (editorBox && contentRect && dockBox) {
+      const top = Math.max(editorBox.top, contentRect.top);
+      const bottom = Math.min(
+        editorBox.bottom,
+        contentRect.bottom,
+        dockBox.top,
+      );
+      if (bottom > top) {
+        editorVisible = {
+          top,
+          bottom,
+          left: editorBox.left,
+          right: editorBox.right,
+        };
+      }
+    }
     return {
       innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
@@ -205,29 +264,148 @@ function measureShell(page: Page): Promise<MeasuredShell> {
               .getPropertyValue('--datatug-walkthrough-dock-height')
               .trim()
           : '',
-      dockPosition: dock ? getComputedStyle(dock).position : '',
-      dockTop: rect(dock)?.top ?? -1,
-      shellPosition: shell ? getComputedStyle(shell).position : '',
-      splitPaneBottom: rect(pane)?.bottom ?? 0,
+      dock:
+        dockBox && dock
+          ? {
+              ...dockBox,
+              position: getComputedStyle(dock).position,
+            }
+          : null,
+      shellInDock: dock !== null && !!shell && dock.contains(shell),
+      splitPaneBottom: pane?.getBoundingClientRect().bottom ?? 0,
       shellTop: shellRect?.top ?? 0,
       shellBottom: shellRect?.bottom ?? 0,
-      shellHeight: shellRect?.height ?? 0,
-      contentBottom: rect(content)?.bottom ?? 0,
-      run: runRect
-        ? {
-            top: runRect.top,
-            bottom: runRect.bottom,
-            left: runRect.left,
-            right: runRect.right,
-          }
-        : null,
+      shellHeight: shellRect ? shellRect.bottom - shellRect.top : 0,
+      contentTop: contentRect?.top ?? 0,
+      contentBottom: contentRect?.bottom ?? 0,
+      run: runBox,
+      runWithinContent:
+        runBox && contentRect
+          ? runBox.top >= contentRect.top - 1 &&
+            runBox.bottom <= contentRect.bottom + 1
+          : null,
       runHitsSelf: hitsSelf(run),
-      editorTop: rect(editor)?.top ?? null,
+      editor: editorBox,
+      editorVisible,
+      editorHitsSelf: editorVisible
+        ? hitsAt(
+            editor,
+            (editorVisible.left + editorVisible.right) / 2,
+            (editorVisible.top + editorVisible.bottom) / 2,
+          )
+        : null,
+      editorFocused:
+        editor !== null &&
+        editor !== undefined &&
+        document.activeElement !== null &&
+        editor.contains(document.activeElement),
+      editorEditable: editor
+        ? (editor
+            .querySelector('.cm-content')
+            ?.getAttribute('contenteditable') ?? null)
+        : null,
       positionHitsSelf: hitsSelf(position),
       headingHitsSelf: hitsSelf(heading),
       exitHitsSelf: hitsSelf(exit),
     };
   });
+}
+
+/**
+ * The guide's owning dock element sits at the app edge, the shell fills it and
+ * the split pane (hence the page content) is inset by exactly its height.
+ */
+function expectGuideDockedAtAppEdge(measured: MeasuredShell): void {
+  expect(measured.docked).toBe(true);
+  expect(
+    measured.dock,
+    `the guide must render inside its owning .walkthrough-dock element; measured ${JSON.stringify(measured)}`,
+  ).not.toBeNull();
+  expect(
+    measured.shellInDock,
+    `the shell must be inside the dock element; measured ${JSON.stringify(measured)}`,
+  ).toBe(true);
+  // The defect this journey found (R1): the dock rule was scoped to the app
+  // root's stylesheet while the element is declared by the slot component's
+  // template, so emulated encapsulation left the REAL dock `static`. Measuring
+  // the slot host (`shell.parentElement`) would stay `static` even when fixed,
+  // so this asserts the dock element itself.
+  expect(
+    measured.dock?.position,
+    `the guide dock (not the slot host) must be positioned at the app edge; measured ${JSON.stringify(measured)}`,
+  ).toBe('absolute');
+  const dock = measured.dock;
+  if (!dock) throw new Error('unreachable: dock asserted non-null above');
+  expect(dock.top).toBeGreaterThan(0);
+  expect(Math.abs(dock.left)).toBeLessThan(1);
+  expect(Math.abs(dock.right - measured.innerWidth)).toBeLessThan(1);
+  expect(Math.abs(dock.bottom - measured.innerHeight)).toBeLessThan(2);
+  expect(Math.abs(dock.top - measured.shellTop)).toBeLessThan(2);
+  expect(Math.abs(dock.bottom - measured.shellBottom)).toBeLessThan(2);
+  expect(measured.splitPaneBottom).toBeLessThanOrEqual(measured.shellTop + 1);
+  expect(measured.contentBottom).toBeLessThanOrEqual(measured.shellTop + 1);
+  expect(
+    Math.abs(
+      measured.splitPaneBottom -
+        (measured.innerHeight - Number.parseFloat(measured.dockHeight)),
+    ),
+  ).toBeLessThan(3);
+  expect(
+    Math.abs(measured.shellHeight - Number.parseFloat(measured.dockHeight)),
+  ).toBeLessThanOrEqual(2);
+  expect(
+    measured.positionHitsSelf,
+    'the current chapter/step must not be covered by the page',
+  ).toBe(true);
+  expect(
+    measured.headingHitsSelf,
+    'the current step heading must not be covered by the page',
+  ).toBe(true);
+  expect(
+    measured.exitHitsSelf,
+    'Exit must be fully reachable at the app edge',
+  ).toBe(true);
+  expect(measured.scrollWidth).toBeLessThanOrEqual(measured.innerWidth + 1);
+}
+
+/**
+ * `Run` is reachable through the page's own native `ion-content` scrolling: it
+ * sits inside that scrollport, above the guide, and is what a click hits.
+ */
+function expectRunReachable(measured: MeasuredShell): void {
+  expect(measured.run).not.toBeNull();
+  expect(
+    measured.runWithinContent,
+    `Run must sit inside the native content scrollport; measured ${JSON.stringify(measured)}`,
+  ).toBe(true);
+  expect(measured.run?.bottom).toBeLessThanOrEqual(measured.shellTop + 1);
+  expect(measured.runHitsSelf).toBe(true);
+}
+
+/**
+ * After scrolling the editor into view on its own, a real hit-testable part of
+ * it must lie inside the native scrollport and above the guide. The editor is
+ * taller than the narrow scrollport, so requiring `Run` and the whole editor in
+ * one snapshot would describe the viewport, not reachability.
+ */
+function expectEditorReachable(measured: MeasuredShell): void {
+  expect(measured.editor).not.toBeNull();
+  expect(
+    measured.editorVisible,
+    `the editor must have a visible part inside the native scrollport; measured ${JSON.stringify(measured)}`,
+  ).not.toBeNull();
+  const visible = measured.editorVisible;
+  if (!visible) throw new Error('unreachable: editorVisible asserted above');
+  expect(visible.top).toBeGreaterThanOrEqual(measured.contentTop - 1);
+  expect(visible.bottom).toBeLessThanOrEqual(measured.shellTop + 1);
+  expect(
+    visible.bottom - visible.top,
+    `the editor must have a usable visible height; measured ${JSON.stringify(measured)}`,
+  ).toBeGreaterThanOrEqual(120);
+  expect(
+    measured.editorHitsSelf,
+    `the visible editor must be the element a click hits; measured ${JSON.stringify(measured)}`,
+  ).toBe(true);
 }
 
 test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', () => {
@@ -401,54 +579,28 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
 
     const run = activePage(page).getByTestId('author-run');
     await run.scrollIntoViewIfNeeded();
-    const measured = await measureShell(page);
+    const atRun = await measureShell(page);
     testInfo.annotations.push({
       type: 'measured-shell',
-      description: JSON.stringify(measured),
+      description: JSON.stringify(atRun),
     });
     await screenshot(page, testInfo, '10-desktop-dock-geometry');
 
-    expect(measured.docked).toBe(true);
-    // The defect this journey found (R1): the dock element is styled only by
-    // the app root's scoped stylesheet, but it lives in the slot component's
-    // template, so Angular's emulated encapsulation leaves it `static`.
-    expect(
-      measured.dockPosition,
-      `the guide dock must be positioned at the app edge; measured ${JSON.stringify(measured)}`,
-    ).toBe('absolute');
-    expect(measured.dockTop).toBeGreaterThan(0);
-    expect(
-      measured.positionHitsSelf,
-      'the current chapter/step must not be covered by the page',
-    ).toBe(true);
-    expect(
-      measured.headingHitsSelf,
-      'the current step heading must not be covered by the page',
-    ).toBe(true);
-    expect(
-      measured.exitHitsSelf,
-      'Exit must be fully reachable at the app edge',
-    ).toBe(true);
-    expect(measured.scrollWidth).toBeLessThanOrEqual(measured.innerWidth + 1);
-    expect(measured.splitPaneBottom).toBeLessThanOrEqual(measured.shellTop + 1);
-    expect(measured.contentBottom).toBeLessThanOrEqual(measured.shellTop + 1);
-    expect(Math.abs(measured.shellBottom - measured.innerHeight)).toBeLessThan(
-      2,
-    );
-    expect(
-      Math.abs(
-        measured.splitPaneBottom -
-          (measured.innerHeight - Number.parseFloat(measured.dockHeight)),
-      ),
-    ).toBeLessThan(3);
-    expect(
-      Math.abs(measured.shellHeight - Number.parseFloat(measured.dockHeight)),
-    ).toBeLessThanOrEqual(2);
-    expect(measured.run).not.toBeNull();
-    expect(measured.run?.bottom).toBeLessThanOrEqual(measured.shellTop + 1);
-    expect(measured.runHitsSelf).toBe(true);
-    expect(measured.editorTop).not.toBeNull();
-    expect(measured.editorTop).toBeLessThan(measured.shellTop);
+    expectGuideDockedAtAppEdge(atRun);
+    expectRunReachable(atRun);
+
+    // The editor is its own native-scroll position: scroll to it, then prove a
+    // real part of it is visible and hittable above the still-docked guide.
+    const editor = activePage(page).getByTestId('query-body-text');
+    await editor.scrollIntoViewIfNeeded();
+    const atEditor = await measureShell(page);
+    testInfo.annotations.push({
+      type: 'measured-shell-at-editor',
+      description: JSON.stringify(atEditor),
+    });
+    await screenshot(page, testInfo, '13-desktop-editor-scroll');
+    expectGuideDockedAtAppEdge(atEditor);
+    expectEditorReachable(atEditor);
   });
 
   test('375 px keeps the controls reachable, reserves measured height and honours reduced motion', async ({
@@ -499,33 +651,51 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
     const run = activePage(page).getByTestId('author-run');
     await expect(run).toBeVisible();
     await run.scrollIntoViewIfNeeded();
-    const measured = await measureShell(page);
+    const atRun = await measureShell(page);
     testInfo.annotations.push({
       type: 'measured-shell',
-      description: JSON.stringify(measured),
+      description: JSON.stringify(atRun),
     });
     await screenshot(page, testInfo, '12-375-query-shell');
-    expect(measured.docked).toBe(true);
+    expectGuideDockedAtAppEdge(atRun);
+    expect(atRun.innerWidth).toBe(375);
+    expectRunReachable(atRun);
+
+    // The editor needs its own native-scroll position: 375 px gives a 293 px
+    // content scrollport and a 374 px guide, so an editor below `Run` cannot be
+    // in the same snapshot. Scroll it into view and prove it is usable there.
+    const editor = activePage(page).getByTestId('query-body-text');
+    await expect(editor).toBeVisible();
+    await editor.scrollIntoViewIfNeeded();
+    const atEditor = await measureShell(page);
+    testInfo.annotations.push({
+      type: 'measured-shell-at-editor',
+      description: JSON.stringify(atEditor),
+    });
+    await screenshot(page, testInfo, '14-375-editor-scroll');
+    expectGuideDockedAtAppEdge(atEditor);
+    expectEditorReachable(atEditor);
+
+    // Click the visible part (the host's own centre may be under the guide)
+    // and prove real CodeMirror focus, then real typing, without running it.
+    const visible = atEditor.editorVisible;
+    if (!visible) throw new Error('unreachable: editorVisible asserted above');
+    await page.mouse.click(
+      (visible.left + visible.right) / 2,
+      (visible.top + visible.bottom) / 2,
+    );
+    const code = editor.locator('.cm-content');
+    await expect(code).toBeFocused();
+    await expect
+      .poll(async () => (await measureShell(page)).editorFocused)
+      .toBe(true);
+    const marker = 'e2e-editor-reachable';
     expect(
-      measured.dockPosition,
-      `the guide dock must be positioned at the app edge; measured ${JSON.stringify(measured)}`,
-    ).toBe('absolute');
-    expect(measured.innerWidth).toBe(375);
-    expect(
-      measured.headingHitsSelf,
-      'the current step heading must not be covered by the page',
-    ).toBe(true);
-    expect(
-      measured.exitHitsSelf,
-      'Exit must be fully reachable at 375 px',
-    ).toBe(true);
-    expect(measured.scrollWidth).toBeLessThanOrEqual(376);
-    expect(measured.splitPaneBottom).toBeLessThanOrEqual(measured.shellTop + 1);
-    expect(measured.run).not.toBeNull();
-    expect(measured.run?.bottom).toBeLessThanOrEqual(measured.shellTop + 1);
-    expect(measured.runHitsSelf).toBe(true);
-    expect(measured.editorTop).not.toBeNull();
-    expect(measured.editorTop).toBeLessThan(measured.shellTop);
+      atEditor.editorEditable,
+      `the visitor draft editor accepts typing on this read-only-to-save page; measured ${JSON.stringify(atEditor)}`,
+    ).toBe('true');
+    await page.keyboard.insertText(marker);
+    await expect(code).toContainText(marker);
   });
 
   test('no guide or reservation on home and auth', async ({
