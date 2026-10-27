@@ -46,3 +46,17 @@ nonroot image.
 
 These are source dependency selections. A successful build or dependency audit
 does not establish that a version has been deployed.
+
+Sentry 11 replaces `sendDefaultPii` with category-specific `dataCollection`
+controls. The DataTug privacy wrapper explicitly disables automatic user,
+cookie, HTTP, query, AI/MCP, database, queue and stack-context content collection;
+its existing event, breadcrumb and span scrubbers still run before caller hooks.
+
+Happy DOM 21.0.4 is patched only in the Node test environment to queue and
+coalesce automatic `selectionchange` notifications as required by the
+[Selection API](https://www.w3.org/TR/selection-api/#selectionchange-event).
+The tracked native task supports cancellation on reset, abort and close;
+explicit DOM event dispatch stays synchronous. This avoids reentering
+CodeMirror 6.43.15 while it updates a selection. Production browser code is
+unchanged. `selection-events.spec.ts` covers task timing, reentrancy, independent
+documents, cancellation, fake timers and closed/replaced selections.
