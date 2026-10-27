@@ -1,3 +1,4 @@
+import { FIRESTORE_PROJECTS_COLLECTION } from './datatug-store.service.firestore';
 import { Observable } from 'rxjs';
 import { map, startWith, take, tap } from 'rxjs/operators';
 import { Injectable } from '@angular/core';
@@ -134,7 +135,7 @@ export class ProjectItemService<ProjItem extends IProjItemBrief> {
   }
 
   private watchFirestoreFolder<T>(projectId: string): Observable<T | null | undefined> {
-    const datatugProjects = collection(this.db, 'datatug_projects');
+    const datatugProjects = collection(this.db, FIRESTORE_PROJECTS_COLLECTION);
     const project = doc(datatugProjects, projectId);
     const queries = collection(project, 'queries');
     const d = doc(queries, '~');
