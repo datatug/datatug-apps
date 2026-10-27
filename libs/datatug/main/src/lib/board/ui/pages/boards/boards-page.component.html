@@ -57,7 +57,7 @@
                   color="medium"
                   aria-hidden="true"
                 />
-                <ion-label>{{ board.title || board.id }}
+                <ion-label><h2>{{ board.title || board.id }}</h2>
                   @if (board.tags?.length) {
                     <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
                   }
@@ -105,7 +105,7 @@
                   color="medium"
                   aria-hidden="true"
                 />
-                <ion-label>{{ board.title || board.id }}
+                <ion-label><h2>{{ board.title || board.id }}</h2>
                   @if (sort() === 'newest' && modificationDates()[board.id]; as date) { <p>Modified {{ date | date:'mediumDate' }}</p> }
                   @if (board.tags?.length) {
                     <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>

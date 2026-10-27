@@ -80,6 +80,8 @@
   font-size: 1.1rem;
 }
 :host ::ng-deep .author-results-heading {
+  // Ionic dividers otherwise sit above the receipt controls sharing this row.
+  z-index: 0;
   grid-column: 1 / -1;
   grid-row: 1;
   align-self: start;

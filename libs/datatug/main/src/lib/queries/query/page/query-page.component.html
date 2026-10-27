@@ -1566,7 +1566,7 @@
     </section>
   } @else if (!demoDraftRecovery() && runError(); as error) {
     <section class="result-detail result-detail-error">
-      <div role="alert">
+      <div role="alert" data-testid="author-run-error">
         {{ error }}
         @if (sourceUnavailable() && availableSnapshot(); as snapshot) {
           <!-- api-contract.md "Bounded lookups and HTTP" — the user must explicitly
