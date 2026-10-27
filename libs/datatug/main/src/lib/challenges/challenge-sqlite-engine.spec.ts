@@ -121,12 +121,19 @@ describe('challenge SQLite engine', () => {
     engine.open(new Uint8Array(), 'write');
     const before = engine.memory.buffer.byteLength;
 
-    const allocated = engine.execute('SELECT length(randomblob(100 * 1024 * 1024))');
+    // Store the BLOB so SQLite must allocate its pages; length(zeroblob(...)) alone is virtual.
+    // Random byte generation would add CPU work unrelated to the memory ceiling.
+    engine.execute('CREATE TABLE allocation_probe (payload BLOB)');
+    engine.execute('INSERT INTO allocation_probe VALUES (zeroblob(100 * 1024 * 1024))');
+    const allocated = engine.execute('SELECT length(payload) FROM allocation_probe');
     expect(allocated.rows).toEqual([[BigInt(100 * 1024 * 1024)]]);
     const grown = engine.memory.buffer.byteLength;
     expect(grown).toBeGreaterThan(before);
 
-    expectCode(() => engine.execute('SELECT length(randomblob(140 * 1024 * 1024))'), 'memory');
+    expectCode(
+      () => engine.execute('INSERT INTO allocation_probe VALUES (zeroblob(140 * 1024 * 1024))'),
+      'memory',
+    );
     expect(engine.memory.buffer.byteLength).toBeGreaterThanOrEqual(grown);
     expect(engine.memory.buffer.byteLength).toBeLessThanOrEqual(CHALLENGE_LIMITS.wasmMemoryBytes);
   });
