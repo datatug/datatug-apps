@@ -316,6 +316,129 @@ describe('BrowserProviderConnectionCoordinator', () => {
     expect(coordinator.activeConnections()).toEqual([]);
   });
 
+  it('never starts a stale operation after an overlapping reset wins during delayed disposal', async () => {
+    const { coordinator, provider } = await setup();
+    const disposalGate = deferred<void>();
+    const executorDispose = vi.fn(async () => {
+      await disposalGate.promise;
+    });
+    provider.state.connectGate = Promise.resolve({
+      executor: { ...provider.executor, dispose: executorDispose },
+      dispose: vi.fn(async () => undefined),
+    });
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    expect(first.profile.resource).toBe('products');
+    provider.state.connectGate = undefined;
+
+    // This beginScope must dispose the first runtime before it can start a
+    // test, and that disposal is held open across a second scope change.
+    const testing = coordinator.testConnection(
+      scope({ environment: 'prod' }),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+    );
+    await vi.waitFor(() => expect(executorDispose).toHaveBeenCalledOnce());
+    await coordinator.beginScope(scope({ environment: 'qa' }));
+    disposalGate.resolve();
+
+    await expect(testing).resolves.toBe(false);
+    expect(provider.state.testCalls).toHaveLength(1);
+    expect(coordinator.scope()?.environment).toBe('qa');
+    expect(coordinator.activeConnections()).toEqual([]);
+    expect(coordinator.resolveConnection(first.selectionId)).toBeUndefined();
+  });
+
+  it('disposes a replacement candidate once when cancellation wins during delayed runtime replacement', async () => {
+    const { coordinator, registry, store, provider } = await setup();
+    const oldDisposalGate = deferred<void>();
+    const oldExecutorDispose = vi.fn(async () => {
+      await oldDisposalGate.promise;
+    });
+    provider.state.connectGate = Promise.resolve({
+      executor: { ...provider.executor, dispose: oldExecutorDispose },
+      dispose: vi.fn(async () => undefined),
+    });
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    provider.state.connectGate = undefined;
+
+    const newCandidateDispose = vi.fn(async () => undefined);
+    const newExecutorDispose = vi.fn(async () => undefined);
+    provider.state.connectGate = Promise.resolve({
+      executor: { ...provider.executor, dispose: newExecutorDispose },
+      dispose: newCandidateDispose,
+    });
+    const reconnecting = coordinator.reopen(
+      scope(),
+      storedOf(first),
+      credentials(),
+    );
+    await vi.waitFor(() => expect(oldExecutorDispose).toHaveBeenCalledOnce());
+    coordinator.cancel();
+    oldDisposalGate.resolve();
+
+    await expect(reconnecting).resolves.toBeUndefined();
+    expect(newCandidateDispose).toHaveBeenCalledOnce();
+    expect(newExecutorDispose).toHaveBeenCalledOnce();
+    expect(oldExecutorDispose).toHaveBeenCalledOnce();
+    expect(registry.candidates(scope())).toEqual([]);
+    expect(coordinator.activeConnections()).toEqual([]);
+    const saved = await store.list(scope());
+    expect(saved).toHaveLength(1);
+    expect(saved[0].profile.resource).toBe('products');
+  });
+
+  it('never publishes profiles read for a superseded principal', async () => {
+    const { coordinator, store } = await setup();
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    const listGate = deferred<readonly StoredBrowserProviderProfile[]>();
+    const list = vi
+      .spyOn(store, 'list')
+      .mockImplementationOnce(() => listGate.promise);
+    const loading = coordinator.loadProfiles(scope());
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    await coordinator.beginScope(scope({ principal: 'bob' }));
+    listGate.resolve([storedOf(first)]);
+    await loading;
+
+    expect(coordinator.scope()?.principal).toBe('bob');
+    expect(coordinator.profiles()).toEqual([]);
+    expect(coordinator.profilesError()).toBeUndefined();
+    expect(coordinator.profilesLoading()).toBe(false);
+    list.mockRestore();
+  });
+
+  it('does not reset a newer principal after a stale profile-removal failure', async () => {
+    const { coordinator, store } = await setup();
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    const removalGate = deferred<never>();
+    const remove = vi
+      .spyOn(store, 'remove')
+      .mockImplementationOnce(() => removalGate.promise);
+    const removing = coordinator.removeProfile(scope(), storedOf(first));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    await coordinator.beginScope(scope({ principal: 'bob' }));
+    removalGate.reject(new Error('storage unavailable'));
+    await removing;
+
+    expect(coordinator.scope()?.principal).toBe('bob');
+    expect(coordinator.profiles()).toEqual([]);
+    expect(coordinator.profilesError()).toBeUndefined();
+    remove.mockRestore();
+  });
+
   it('reopens a saved profile with fresh credentials, re-tests and keeps its identity', async () => {
     const { coordinator, registry, store, provider } = await setup();
     const first = expectDefined(

@@ -1356,6 +1356,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.browserProviderCoordinator.activeConnections;
   private browserProviderModal?: HTMLIonModalElement;
   private browserProviderContextKey = '';
+  /** Bumped by every context change and by destroy; fences pending opens. */
+  private browserProviderLifetime = 0;
+  private browserProviderOpening?: {
+    readonly key: string;
+    readonly lifetime: number;
+    readonly promise: Promise<void>;
+  };
 
   /** The live device-local browser database selected as this query's source. */
   public browserProviderScope(): BrowserProviderScope | undefined {
@@ -1384,38 +1391,92 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return this.queryState.activeEnv?.id ?? this.envId ?? 'device';
   }
 
-  public async openBrowserProviderConnection(): Promise<void> {
-    if (this.challengeActive() || !this.browserProviderSelectable()) return;
+  public openBrowserProviderConnection(): Promise<void> {
+    if (this.challengeActive() || !this.browserProviderSelectable())
+      return Promise.resolve();
     const principal = this.authUserId();
     if (!principal) {
       this.browserProviderError.set(
         'Sign in to connect a database from this browser.',
       );
-      return;
+      return Promise.resolve();
     }
     const scope = this.browserProviderScope();
     if (!scope) {
       this.browserProviderError.set(
         'Open a project before connecting a browser database.',
       );
-      return;
+      return Promise.resolve();
     }
-    await this.browserProviderCoordinator.beginScope(scope);
-    if (!this.modalController) {
+    const modalController = this.modalController;
+    if (!modalController) {
       this.browserProviderError.set(
         'The database connection dialog is unavailable on this page.',
       );
+      return Promise.resolve();
+    }
+    const key = this.browserProviderContextKeyOf(scope);
+    const pending = this.browserProviderOpening;
+    // One dialog per context: a second click joins the pending open instead of
+    // creating and presenting a competing modal.
+    if (
+      pending &&
+      pending.key === key &&
+      pending.lifetime === this.browserProviderLifetime
+    )
+      return pending.promise;
+    const lifetime = this.browserProviderLifetime;
+    const opening = this.openBrowserProviderConnectionFor(
+      scope,
+      key,
+      lifetime,
+    ).finally(() => {
+      if (this.browserProviderOpening?.promise === opening)
+        this.browserProviderOpening = undefined;
+    });
+    this.browserProviderOpening = { key, lifetime, promise: opening };
+    return opening;
+  }
+
+  private async openBrowserProviderConnectionFor(
+    scope: BrowserProviderScope,
+    key: string,
+    lifetime: number,
+  ): Promise<void> {
+    const modalController = this.modalController;
+    if (!modalController) return;
+    const lease = await this.browserProviderCoordinator.beginScope(scope);
+    if (!lease || !this.browserProviderLifetimeIs(lifetime, key)) {
+      this.restoreBrowserProviderContext();
       return;
     }
-    const modal = await this.modalController.create({
-      component: BrowserProviderConnectionDialogComponent,
-      componentProps: { scope },
-    });
+    let modal: HTMLIonModalElement;
+    try {
+      modal = await modalController.create({
+        component: BrowserProviderConnectionDialogComponent,
+        componentProps: { scope },
+      });
+    } catch {
+      if (this.browserProviderLifetimeIs(lifetime, key))
+        this.browserProviderError.set(
+          'The database connection dialog could not be opened.',
+        );
+      return;
+    }
+    // The context changed while the modal was being created: never present a
+    // dialog bound to the old principal/project/environment.
+    if (!this.browserProviderLifetimeIs(lifetime, key)) {
+      this.discardUnpresentedBrowserProviderModal(modal);
+      this.restoreBrowserProviderContext();
+      return;
+    }
     this.browserProviderModal = modal;
     void modal
       .onWillDismiss()
       .then(({ data, role }) => {
-        this.browserProviderModal = undefined;
+        if (this.browserProviderModal === modal)
+          this.browserProviderModal = undefined;
+        if (!this.browserProviderLifetimeIs(lifetime, key)) return;
         if (role === 'confirm' && data)
           this.selectBrowserProviderConnection(
             data as BrowserProviderConnection,
@@ -1426,11 +1487,56 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     try {
       await modal.present();
     } catch {
-      this.browserProviderModal = undefined;
-      this.browserProviderError.set(
-        'The database connection dialog could not be opened.',
-      );
+      if (this.browserProviderModal === modal)
+        this.browserProviderModal = undefined;
+      if (this.browserProviderLifetimeIs(lifetime, key))
+        this.browserProviderError.set(
+          'The database connection dialog could not be opened.',
+        );
+      return;
     }
+    if (!this.browserProviderLifetimeIs(lifetime, key)) {
+      if (this.browserProviderModal === modal)
+        this.browserProviderModal = undefined;
+      await modal.dismiss().catch(() => undefined);
+      this.restoreBrowserProviderContext();
+    }
+  }
+
+  private browserProviderContextKeyOf(scope: BrowserProviderScope): string {
+    return JSON.stringify({
+      project: scope.projectRef,
+      principal: scope.principal,
+      environment: scope.environment,
+    });
+  }
+
+  private browserProviderLifetimeIs(
+    lifetime: number,
+    key: string,
+  ): boolean {
+    if (lifetime !== this.browserProviderLifetime) return false;
+    const scope = this.browserProviderScope();
+    return !!scope && this.browserProviderContextKeyOf(scope) === key;
+  }
+
+  private discardUnpresentedBrowserProviderModal(
+    modal: HTMLIonModalElement,
+  ): void {
+    if (this.browserProviderModal === modal)
+      this.browserProviderModal = undefined;
+    try {
+      modal.remove();
+    } catch {
+      // An overlay that never entered the DOM is already gone.
+    }
+  }
+
+  /** Re-asserts the current page context after a stale open was fenced. */
+  private restoreBrowserProviderContext(): void {
+    const scope = this.browserProviderScope();
+    if (scope) void this.browserProviderCoordinator.invalidateScope(scope);
+    else void this.browserProviderCoordinator.reset();
   }
 
   public selectBrowserProviderConnection(
@@ -1517,6 +1623,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     if (key === this.browserProviderContextKey) return;
     this.browserProviderContextKey = key;
+    // Every pending open, created modal and dismissal callback from the old
+    // context is now stale, including one whose create() is still in flight.
+    ++this.browserProviderLifetime;
     void this.browserProviderModal?.dismiss().catch(() => undefined);
     this.browserProviderModal = undefined;
     const hadConnection = !!this.browserProviderConnection();
@@ -7856,6 +7965,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   };
 
   ngOnDestroy(): void {
+    // Leaving the page invalidates any modal that is still being created and
+    // prevents its dismissal or confirm callback from touching the page.
+    ++this.browserProviderLifetime;
+    this.browserProviderOpening = undefined;
+    const browserProviderModal = this.browserProviderModal;
+    this.browserProviderModal = undefined;
+    if (browserProviderModal)
+      void browserProviderModal.dismiss().catch(() => undefined);
     this.challengeCoordinator?.destroy();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;

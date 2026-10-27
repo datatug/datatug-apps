@@ -19,10 +19,13 @@ import { provideMockErrorLogger } from '../testing/error-logger.spec-helper';
 
 const PROFILE_DATABASE = 'datatug-browser-provider-profiles';
 
-const scope = (): BrowserProviderScope => ({
+const scope = (
+  overrides: Partial<BrowserProviderScope> = {},
+): BrowserProviderScope => ({
   principal: 'alice',
   projectRef: { storeId: 'github.com', projectId: 'acme/datatug' },
   environment: 'dev',
+  ...overrides,
 });
 
 const deleteProfilesDatabase = (): Promise<void> =>
@@ -39,7 +42,13 @@ describe('BrowserProviderConnectionDialogComponent', () => {
   let provider: ControlledBrowserProvider;
   let dismiss: ReturnType<typeof vi.fn>;
 
-  const create = async (factories = [provider.factory]) => {
+  const create = async (
+    factories = [provider.factory],
+    scopes: {
+      entered?: BrowserProviderScope;
+      input?: BrowserProviderScope;
+    } = {},
+  ) => {
     await TestBed.configureTestingModule({
       imports: [BrowserProviderConnectionDialogComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -53,9 +62,14 @@ describe('BrowserProviderConnectionDialogComponent', () => {
         set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
+    // The page enters the scope before presenting the dialog; a dialog opened
+    // for a stale scope deliberately does not load profiles.
+    await TestBed.inject(BrowserProviderConnectionCoordinator).beginScope(
+      scopes.entered ?? scope(),
+    );
     fixture = TestBed.createComponent(BrowserProviderConnectionDialogComponent);
     component = fixture.componentInstance;
-    fixture.componentRef.setInput('scope', scope());
+    fixture.componentRef.setInput('scope', scopes.input ?? scope());
     fixture.detectChanges();
     await vi.waitFor(() => expect(component.profilesLoading()).toBe(false));
     fixture.detectChanges();
@@ -97,6 +111,18 @@ describe('BrowserProviderConnectionDialogComponent', () => {
       ),
     ).not.toBeNull();
     expect(component.entries).toEqual([]);
+  });
+
+  it('does not reload or reset the coordinator for a scope the page already superseded', async () => {
+    await create([provider.factory], {
+      entered: scope({ principal: 'bob' }),
+      input: scope(),
+    });
+
+    expect(coordinator().scope()?.principal).toBe('bob');
+    expect(component.profilesLoading()).toBe(false);
+    expect(coordinator().profiles()).toEqual([]);
+    expect(coordinator().profilesError()).toBeUndefined();
   });
 
   it('tests, discovers, selects fields and connects with only non-secret profile data saved', async () => {

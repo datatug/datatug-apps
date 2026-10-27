@@ -468,6 +468,80 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
+  it('keeps a native number column usable when the first cursor page holds only integers', async () => {
+    const inferredDefinition = definition({ recordsets: undefined });
+    let providerPages = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        providerPages++;
+        if (!('startAfter' in query))
+          return page(
+            Array.from({ length: 100 }, (_, index) => ({ amount: index })),
+            [100],
+          );
+        return page([{ amount: 100.5 }]);
+      },
+    };
+    const session = service.start(
+      request({ definition: inferredDefinition }),
+      { ...plan(binding(executor)), definition: inferredDefinition },
+    );
+    const result = await session.result;
+    expect(result.recordset.columns).toEqual([{ name: 'amount', type: 'number' }]);
+    expect(result.recordset.rows[0]).toEqual([{ type: 'number', value: 0 }]);
+    expect(result.recordset.rows).toHaveLength(100);
+    expect(result.hasMore).toBe(true);
+    const second = await session.getPage(1);
+    expect(second).toEqual([[{ type: 'number', value: 100.5 }]]);
+    expect(providerPages).toBe(2);
+    await session.dispose();
+  });
+
+  it('keeps an inferred bigint column exact instead of widening it to a double', async () => {
+    const inferredDefinition = definition({ recordsets: undefined });
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () =>
+        page([{ amount: 9007199254740993n }, { amount: 9007199254740994n }]),
+    };
+    const session = service.start(
+      request({ definition: inferredDefinition }),
+      { ...plan(binding(executor)), definition: inferredDefinition },
+    );
+    const result = await session.result;
+    expect(result.recordset.columns).toEqual([{ name: 'amount', type: 'integer' }]);
+    expect(result.recordset.rows).toEqual([
+      [{ type: 'integer', value: '9007199254740993' }],
+      [{ type: 'integer', value: '9007199254740994' }],
+    ]);
+    await session.dispose();
+  });
+
+  it('still refuses a fractional later row under an explicitly typed integer column', async () => {
+    const typedDefinition = definition({
+      recordsets: [{
+        name: 'customers',
+        columns: [{ name: 'amount', type: 'integer' }],
+      }],
+    });
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        if (!('startAfter' in query))
+          return page(
+            Array.from({ length: 100 }, (_, index) => ({ amount: index })),
+            [100],
+          );
+        return page([{ amount: 100.5 }]);
+      },
+    };
+    const session = service.start(
+      request({ definition: typedDefinition }),
+      { ...plan(binding(executor)), definition: typedDefinition },
+    );
+    await session.result;
+    await expect(session.getPage(1)).rejects.toThrow(/unsafe integer/u);
+    await session.dispose();
+  });
+
   it('refuses a new field on a later page when the first page inferred the schema', async () => {
     const inferredDefinition = definition({ recordsets: undefined });
     const executor: BrowserProviderQueryExecutor = {
@@ -482,7 +556,7 @@ describe('browser provider query execution', () => {
     );
     const result = await session.result;
     expect(result.recordset.columns).toEqual([
-      { name: 'id', type: 'integer' },
+      { name: 'id', type: 'number' },
       { name: 'name', type: 'string' },
     ]);
     await expect(session.getPage(1)).rejects.toThrow(/field that was not present/u);

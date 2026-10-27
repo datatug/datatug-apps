@@ -237,7 +237,10 @@ export class BrowserProviderConnectionDialogComponent
 
   ngOnInit(): void {
     const scope = this.scopeValue;
-    if (scope) void this.coordinator.loadProfiles(scope);
+    // A dialog that a page context change made stale must not re-enter its old
+    // scope and reset the shared coordinator away from the newer principal.
+    if (scope && this.coordinator.isScopeCurrent(scope))
+      void this.coordinator.loadProfiles(scope);
   }
 
   override ngOnDestroy(): void {

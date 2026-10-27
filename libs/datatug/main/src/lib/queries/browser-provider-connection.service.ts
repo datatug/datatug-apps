@@ -80,6 +80,17 @@ interface ActiveOperation {
   readonly generation: number;
 }
 
+/**
+ * The scope a caller entered and the coordinator generation that authorized it.
+ * A lease is valid only while both still match; every completed reset or cancel
+ * advances the generation, so a caller that waited through another reset can
+ * never start work under the newer generation with its older scope.
+ */
+export interface ScopeLease {
+  readonly key: string;
+  readonly generation: number;
+}
+
 const abortError = (): Error => {
   const error = new Error('The browser provider operation was cancelled.');
   error.name = 'AbortError';
@@ -156,26 +167,32 @@ export class BrowserProviderConnectionCoordinator {
    * project or environment discards every pending operation and live runtime
    * before the new scope is used. The same scope is a no-op, so reopening the
    * dialog never closes an existing connection.
+   *
+   * Returns the lease the caller must re-check after every later await. A
+   * concurrent reset that wins while old runtimes are still being disposed
+   * invalidates this call, so it never starts work for an older scope under the
+   * newer generation.
    */
-  async beginScope(scope: BrowserProviderScope): Promise<void> {
+  async beginScope(scope: BrowserProviderScope): Promise<ScopeLease | undefined> {
     validateBrowserProviderScope(scope);
     const key = browserProviderScopeKey(scope);
     if (key === this.scopeKey) {
       this.scopeState.set(scope);
-      return;
+      return { key, generation: this.generation };
     }
-    await this.resetScope(key, scope);
+    const generation = await this.resetScope(key, scope);
+    if (this.scopeKey !== key || this.generation !== generation) return undefined;
+    return { key, generation };
   }
 
   /** Drops pending work and live runtimes when the page context changes. */
   async invalidateScope(scope: BrowserProviderScope): Promise<void> {
-    validateBrowserProviderScope(scope);
-    const key = browserProviderScopeKey(scope);
-    if (key === this.scopeKey) {
-      this.scopeState.set(scope);
-      return;
-    }
-    await this.resetScope(key, scope);
+    await this.beginScope(scope);
+  }
+
+  /** True only while this exact scope owns the coordinator. */
+  isScopeCurrent(scope: BrowserProviderScope): boolean {
+    return this.scopeKey === browserProviderScopeKey(scope);
   }
 
   /** Cancels in-flight test/discovery/connect work without closing a runtime. */
@@ -195,22 +212,9 @@ export class BrowserProviderConnectionCoordinator {
   }
 
   async loadProfiles(scope: BrowserProviderScope): Promise<void> {
-    await this.beginScope(scope);
-    const generation = this.generation;
-    this.profilesLoading.set(true);
-    this.profilesError.set(undefined);
-    try {
-      const items = await this.store.list(scope);
-      if (generation !== this.generation) return;
-      this.profiles.set(items);
-    } catch (error) {
-      if (generation !== this.generation) return;
-      this.profilesError.set(
-        storageFailureText(error, 'Saved database connections could not be read on this device.'),
-      );
-    } finally {
-      if (generation === this.generation) this.profilesLoading.set(false);
-    }
+    const lease = await this.beginScope(scope);
+    if (!lease) return;
+    await this.loadProfilesFor(scope, lease);
   }
 
   async testConnection(
@@ -219,7 +223,8 @@ export class BrowserProviderConnectionCoordinator {
     endpoint: string,
     credentials: BrowserProviderCredentials,
   ): Promise<boolean> {
-    await this.beginScope(scope);
+    const lease = await this.beginScope(scope);
+    if (!lease) return false;
     const factory = this.factory(providerId);
     if (!factory) return false;
     let normalizedEndpoint: string;
@@ -231,7 +236,8 @@ export class BrowserProviderConnectionCoordinator {
       this.fail(storageFailureText(error, 'Check the database address and credentials.'));
       return false;
     }
-    const operation = this.startOperation('test');
+    const operation = this.startOperation('test', lease);
+    if (!operation) return false;
     try {
       await abortable(
         factory.testConnection({
@@ -264,7 +270,8 @@ export class BrowserProviderConnectionCoordinator {
     endpoint: string,
     credentials: BrowserProviderCredentials,
   ): Promise<readonly BrowserProviderDiscoveredResource[] | undefined> {
-    await this.beginScope(scope);
+    const lease = await this.beginScope(scope);
+    if (!lease) return undefined;
     const factory = this.factory(providerId);
     if (!factory) return undefined;
     const entry = this.catalog.entry(providerId);
@@ -285,7 +292,8 @@ export class BrowserProviderConnectionCoordinator {
       this.fail(storageFailureText(error, 'Check the database address and credentials.'));
       return undefined;
     }
-    const operation = this.startOperation('discover');
+    const operation = this.startOperation('discover', lease);
+    if (!operation) return undefined;
     this.discovery.set(undefined);
     this.discoveryState.set('loading');
     let raw: readonly BrowserProviderDiscoveredResource[];
@@ -331,7 +339,8 @@ export class BrowserProviderConnectionCoordinator {
     scope: BrowserProviderScope,
     draft: BrowserProviderConnectDraft,
   ): Promise<BrowserProviderConnection | undefined> {
-    await this.beginScope(scope);
+    const lease = await this.beginScope(scope);
+    if (!lease) return undefined;
     const factory = this.factory(draft.providerId);
     if (!factory) return undefined;
     const entry = this.catalog.entry(draft.providerId);
@@ -372,8 +381,22 @@ export class BrowserProviderConnectionCoordinator {
       return undefined;
     }
 
-    const operation = this.startOperation('connect');
+    const operation = this.startOperation('connect', lease);
+    if (!operation) return undefined;
     let candidate: BrowserProviderCandidate | undefined;
+    let saved: StoredBrowserProviderProfile | undefined;
+    let handle: BrowserProviderRuntimeHandle | undefined;
+    let activated = false;
+    // One candidate may be observed by both the abort race and the late-adapter
+    // cleanup; dispose it exactly once either way.
+    const disposals = new Map<BrowserProviderCandidate, Promise<void>>();
+    const disposeOnce = (target: BrowserProviderCandidate): Promise<void> => {
+      const existing = disposals.get(target);
+      if (existing) return existing;
+      const disposal = this.disposeCandidate(target);
+      disposals.set(target, disposal);
+      return disposal;
+    };
     try {
       await abortable(
         factory.testConnection({
@@ -395,28 +418,26 @@ export class BrowserProviderConnectionCoordinator {
       // the late candidate is disposed rather than leaked.
       void creation
         .then((late) => {
-          if (operation.controller.signal.aborted)
-            void this.disposeCandidate(late);
+          if (!this.isCurrent(operation)) void disposeOnce(late);
         })
         .catch(() => undefined);
       candidate = await abortable(creation, operation.controller.signal);
       if (!this.isCurrent(operation)) {
-        await this.disposeCandidate(candidate);
+        await disposeOnce(candidate);
         return undefined;
       }
       const executor = this.runtimeExecutor(candidate, entry);
       if (!executor) {
-        await this.disposeCandidate(candidate);
+        await disposeOnce(candidate);
         this.fail(
           'The selected provider cannot run a query with cancellation. Choose another provider.',
         );
         return undefined;
       }
-      let saved: StoredBrowserProviderProfile;
       try {
         saved = await this.store.save(scope, profile, expectedRevision);
       } catch (error) {
-        await this.disposeCandidate(candidate);
+        await disposeOnce(candidate);
         this.fail(
           storageFailureText(
             error,
@@ -427,57 +448,75 @@ export class BrowserProviderConnectionCoordinator {
       }
       if (!this.isCurrent(operation)) {
         await this.rollbackProfile(scope, saved, expectedRevision, draft.previous);
-        await this.disposeCandidate(candidate);
+        await disposeOnce(candidate);
         return undefined;
       }
-      let handle: BrowserProviderRuntimeHandle;
+      const stored = saved;
+      if (!stored) {
+        await disposeOnce(candidate);
+        return undefined;
+      }
       try {
         handle = this.registry.register({
           scope,
-          profile: saved.profile,
+          profile: stored.profile,
           executor,
           capabilities: candidate.executor.capabilities ?? entry.capabilities,
-          title: `${entry.title} · ${saved.profile.resource}`,
+          title: `${entry.title} · ${stored.profile.resource}`,
         });
       } catch (error) {
-        await this.rollbackProfile(scope, saved, expectedRevision, draft.previous);
-        await this.disposeCandidate(candidate);
+        await this.rollbackProfile(scope, stored, expectedRevision, draft.previous);
+        await disposeOnce(candidate);
         this.fail(
           storageFailureText(error, 'The database connection could not be opened. Try again.'),
         );
         return undefined;
       }
-      await this.closeProfileRuntimes(scope, saved.profile.id);
+      // Take ownership before yielding. A cancel or reset during the old
+      // runtime's disposal must find and dispose this credential-bearing
+      // handle instead of leaking it into the newer scope.
       this.handles.set(handle.selectionId, {
         scopeKey: browserProviderScopeKey(scope),
-        profileId: saved.profile.id,
-        revision: saved.revision,
+        profileId: stored.profile.id,
+        revision: stored.revision,
         handle,
       });
+      await this.closeProfileRuntimes(scope, stored.profile.id, handle.selectionId);
+      if (!this.isCurrent(operation)) {
+        await this.releaseHandle(handle.selectionId);
+        await this.rollbackProfile(scope, stored, expectedRevision, draft.previous);
+        return undefined;
+      }
       this.connectedProfileIds.update((current) => {
         const next = new Set(current);
-        next.add(saved.profile.id);
+        next.add(stored.profile.id);
         return next;
       });
       this.profiles.update((current) => {
-        const others = current.filter((item) => item.profile.id !== saved.profile.id);
-        return Object.freeze([...others, saved]);
+        const others = current.filter((item) => item.profile.id !== stored.profile.id);
+        return Object.freeze([...others, stored]);
       });
       this.message.set('Connected.');
+      activated = true;
       return Object.freeze({
         selectionId: handle.selectionId,
-        title: `${entry.title} · ${saved.profile.resource}`,
+        title: `${entry.title} · ${stored.profile.resource}`,
         scope: Object.freeze({
           principal: scope.principal,
           environment: scope.environment,
           projectRef: Object.freeze(structuredClone(scope.projectRef)),
         }),
-        profile: saved.profile,
-        revision: saved.revision,
+        profile: stored.profile,
+        revision: stored.revision,
       });
     } catch (error) {
-      if (candidate && !this.isCurrent(operation))
-        await this.disposeCandidate(candidate);
+      if (handle && !activated) {
+        await this.releaseHandle(handle.selectionId);
+        if (saved)
+          await this.rollbackProfile(scope, saved, expectedRevision, draft.previous);
+      } else if (candidate && !this.isCurrent(operation)) {
+        await disposeOnce(candidate);
+      }
       if (this.isCurrent(operation) && !isAbort(error))
         this.fail(
           providerFailureText(
@@ -535,20 +574,26 @@ export class BrowserProviderConnectionCoordinator {
     scope: BrowserProviderScope,
     stored: StoredBrowserProviderProfile,
   ): Promise<void> {
-    await this.beginScope(scope);
+    const lease = await this.beginScope(scope);
+    if (!lease) return;
     await this.closeProfileRuntimes(scope, stored.profile.id);
+    if (!this.isLeaseCurrent(lease)) return;
     try {
       await this.store.remove(scope, stored.profile.id, stored.revision);
     } catch (error) {
+      // A stale failure must not re-authorize its old scope or overwrite the
+      // newer principal's profile list and error.
+      if (!this.isLeaseCurrent(lease)) return;
       this.profilesError.set(
         storageFailureText(
           error,
           'The saved database connection could not be removed. Try again.',
         ),
       );
-      await this.loadProfiles(scope);
+      await this.loadProfilesFor(scope, lease);
       return;
     }
+    if (!this.isLeaseCurrent(lease)) return;
     this.profiles.update((current) =>
       Object.freeze(current.filter((item) => item.profile.id !== stored.profile.id)),
     );
@@ -577,9 +622,11 @@ export class BrowserProviderConnectionCoordinator {
   private async resetScope(
     key: string,
     scope: BrowserProviderScope | undefined,
-  ): Promise<void> {
+  ): Promise<number> {
     this.abortOperations();
-    this.generation++;
+    const generation = ++this.generation;
+    // Delete ownership before awaiting disposal: a concurrent reset collects
+    // its own handles and this call must not dispose them a second time.
     const disposals = [...this.handles.values()].map(({ handle }) => handle.dispose());
     this.handles.clear();
     this.connectedProfileIds.set(new Set());
@@ -594,6 +641,29 @@ export class BrowserProviderConnectionCoordinator {
     this.scopeKey = key;
     this.scopeState.set(scope);
     await Promise.all(disposals).catch(() => undefined);
+    return generation;
+  }
+
+  /** Reads profiles only for the lease that entered this scope. */
+  private async loadProfilesFor(
+    scope: BrowserProviderScope,
+    lease: ScopeLease,
+  ): Promise<void> {
+    if (!this.isLeaseCurrent(lease)) return;
+    this.profilesLoading.set(true);
+    this.profilesError.set(undefined);
+    try {
+      const items = await this.store.list(scope);
+      if (!this.isLeaseCurrent(lease)) return;
+      this.profiles.set(items);
+    } catch (error) {
+      if (!this.isLeaseCurrent(lease)) return;
+      this.profilesError.set(
+        storageFailureText(error, 'Saved database connections could not be read on this device.'),
+      );
+    } finally {
+      if (this.isLeaseCurrent(lease)) this.profilesLoading.set(false);
+    }
   }
 
   private abortOperations(): void {
@@ -602,13 +672,17 @@ export class BrowserProviderConnectionCoordinator {
     this.operations.clear();
   }
 
-  private startOperation(stage: BrowserProviderWorkStage): ActiveOperation {
+  private startOperation(
+    stage: BrowserProviderWorkStage,
+    lease: ScopeLease,
+  ): ActiveOperation | undefined {
+    if (!this.isLeaseCurrent(lease)) return undefined;
     // Only one connection operation owns the dialog at a time; starting a new
     // stage stops an older one so it can never save or activate afterwards.
     this.abortOperations();
     const operation: ActiveOperation = {
       controller: new AbortController(),
-      generation: this.generation,
+      generation: lease.generation,
     };
     this.operations.set(stage, operation);
     this.stage.set(stage);
@@ -630,6 +704,10 @@ export class BrowserProviderConnectionCoordinator {
       !operation.controller.signal.aborted &&
       operation.generation === this.generation
     );
+  }
+
+  private isLeaseCurrent(lease: ScopeLease): boolean {
+    return lease.generation === this.generation && lease.key === this.scopeKey;
   }
 
   private factory(providerId: string): BrowserProviderFactory | undefined {
@@ -746,13 +824,35 @@ export class BrowserProviderConnectionCoordinator {
     }
   }
 
+  /**
+   * Removes one owned runtime and disposes it exactly once. A reset that ran
+   * while this handle was being created or replaced may already have taken it
+   * from the map; the registry handle itself is idempotent.
+   */
+  private async releaseHandle(selectionId: string): Promise<void> {
+    const owned = this.handles.get(selectionId);
+    if (!owned) return;
+    this.handles.delete(selectionId);
+    if (![...this.handles.values()].some((entry) => entry.profileId === owned.profileId))
+      this.connectedProfileIds.update((current) => {
+        const next = new Set(current);
+        next.delete(owned.profileId);
+        return next;
+      });
+    await owned.handle.dispose();
+  }
+
   private async closeProfileRuntimes(
     scope: BrowserProviderScope,
     profileId: string,
+    exceptSelectionId?: string,
   ): Promise<void> {
     const key = browserProviderScopeKey(scope);
     const matching = [...this.handles.entries()].filter(
-      ([, owned]) => owned.scopeKey === key && owned.profileId === profileId,
+      ([selectionId, owned]) =>
+        selectionId !== exceptSelectionId &&
+        owned.scopeKey === key &&
+        owned.profileId === profileId,
     );
     for (const [selectionId, owned] of matching) {
       this.handles.delete(selectionId);
