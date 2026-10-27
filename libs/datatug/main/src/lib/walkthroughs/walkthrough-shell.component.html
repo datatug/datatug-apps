@@ -55,19 +55,21 @@
         } @else {
           <ion-button
             color="primary"
+            class="advance"
             data-testid="walkthrough-shell-next"
             [disabled]="view().busy || !view().canNext"
             (click)="next()"
-            >Next</ion-button
+            ><span class="advance-label">{{ advanceLabel() }}</span></ion-button
           >
         }
       } @else {
         <ion-button
           color="primary"
+          class="advance"
           data-testid="walkthrough-shell-next"
           [disabled]="view().busy || !view().canNext"
           (click)="next()"
-          >Next</ion-button
+          ><span class="advance-label">{{ advanceLabel() }}</span></ion-button
         >
       }
     }

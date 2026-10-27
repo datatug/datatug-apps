@@ -113,6 +113,59 @@ function chapterDeclaration(): Uint8Array {
   );
 }
 
+/**
+ * Two chapters: the first has two acknowledged steps (so Guided has an
+ * intermediate Next and then its real chapter exit), the second has its own
+ * authored title — the title REQ:chapter-next-exit requires the exit to name.
+ */
+function twoChapterDeclaration(): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      schema: 'datatug-walkthrough/1',
+      id: 'tour',
+      version: 1,
+      title: 'Tour',
+      chapters: [
+        {
+          id: 'find',
+          title: 'Find the customer',
+          why: 'Find them.',
+          steps: [
+            {
+              id: 'pick',
+              title: 'Pick a customer',
+              why: 'Pick one.',
+              target: { kind: 'query', queryId: 'q1' },
+              done: { kind: 'acknowledged' },
+            },
+            {
+              id: 'inspect',
+              title: 'Inspect the customer',
+              why: 'Inspect one.',
+              target: { kind: 'query', queryId: 'q1b' },
+              done: { kind: 'acknowledged' },
+            },
+          ],
+        },
+        {
+          id: 'follow',
+          title: 'Follow the carrier',
+          why: 'Follow it.',
+          steps: [
+            {
+              id: 'read',
+              title: 'Read the invoices',
+              why: 'Read them.',
+              target: { kind: 'query', queryId: 'q2' },
+              done: { kind: 'query-run', minRows: 1 },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+}
+
 /** Two ordinary steps: an explicit Got it, then an observable query run. */
 function twoStepDeclaration(): Uint8Array {
   return new TextEncoder().encode(
@@ -439,6 +492,21 @@ const guidedAt = withQuery(chapterAt(), 'mode=guided');
 function twoStepReceipt(): Receipt {
   const state = receipt();
   const bytes = twoStepDeclaration();
+  state.read.mockImplementation(async (request: { project: IProjectRef }) => ({
+    kind: 'read',
+    declaringProject: request.project,
+    path: 'walkthroughs/tour/walkthrough.json',
+    bytes,
+    commit: 'a'.repeat(40),
+    host: 'raw.githubusercontent.com',
+    byteLength: bytes.byteLength,
+  }));
+  return state;
+}
+
+function twoChapterReceipt(): Receipt {
+  const state = receipt();
+  const bytes = twoChapterDeclaration();
   state.read.mockImplementation(async (request: { project: IProjectRef }) => ({
     kind: 'read',
     declaringProject: request.project,
@@ -1494,7 +1562,10 @@ describe('WalkthroughSessionHostComponent', () => {
     expect(
       coordinator.steps().every((row) => row.status === 'pending'),
     ).toBe(true);
-    shellControl(fixture, 'walkthrough-shell-next').click();
+    // The last chapter's exit is the declaration's finish exit, and says so.
+    const exit = shellControl(fixture, 'walkthrough-shell-next');
+    expect(exit.textContent?.replace(/\s+/g, ' ').trim()).toBe('Finish');
+    exit.click();
     await vi.waitFor(() => {
       expect(router.url).toBe(
         projectPageHref(PROJECT, ['walkthrough', 'tour']),
@@ -1506,6 +1577,82 @@ describe('WalkthroughSessionHostComponent', () => {
         '[data-testid="walkthrough-shell"]',
       ),
     ).toBeNull();
+  });
+
+  it('names the next chapter in Explore and opens that real chapter', async () => {
+    const state = twoChapterReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, chapterAt());
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(router.url).toBe(queryAt('q1'));
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    // Explore always shows the chapter exit, never gated on the checklist.
+    const exit = shellControl(fixture, 'walkthrough-shell-next');
+    expect(exit.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Next: Follow the carrier',
+    );
+
+    exit.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.chapterId()).toBe('follow');
+      // The labelled exit performs the declared navigation: the following
+      // chapter opens and its own entry target is the address it resolves to.
+      expect(router.url).toBe(queryAt('q2'));
+    });
+  });
+
+  it('labels only the Guided chapter exit, keeping a step Next plain', async () => {
+    const state = twoChapterReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, guidedAt);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    // Step 1 of 2 completes explicitly; its Next still advances a step only.
+    shellControl(fixture, 'walkthrough-shell-acknowledge').click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.steps()[0]?.status).toBe('complete');
+    });
+    const intermediate = shellControl(fixture, 'walkthrough-shell-next');
+    expect(intermediate.textContent?.replace(/\s+/g, ' ').trim()).toBe('Next');
+
+    intermediate.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(coordinator.cursorStepId()).toBe('inspect');
+    expect(router.url).toBe(guidedAt);
+
+    // The last step completes; its Next is the chapter exit and names it.
+    shellControl(fixture, 'walkthrough-shell-acknowledge').click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.steps()[1]?.status).toBe('complete');
+    });
+    const exit = shellControl(fixture, 'walkthrough-shell-next');
+    expect(exit.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Next: Follow the carrier',
+    );
+    // A completed chapter still never auto-advances: the visitor presses Next.
+    expect(router.url).toBe(guidedAt);
+
+    exit.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.chapterId()).toBe('follow');
+      expect(router.url).toBe(
+        withQuery(
+          projectPageHref(PROJECT, ['walkthrough', 'tour', 'follow']),
+          'mode=guided',
+        ),
+      );
+    });
   });
 
   it('a completion from activity announces without advancing the cursor', async () => {
@@ -1542,9 +1689,9 @@ describe('WalkthroughSessionHostComponent', () => {
     expect(
       shellControl(fixture, 'walkthrough-shell-announcement').textContent,
     ).toContain('Read the invoices');
-    expect(
-      shellControl(fixture, 'walkthrough-shell-next').textContent,
-    ).toContain('Next');
+    // The completed last step's Next is this chapter's finish exit.
+    const exit = shellControl(fixture, 'walkthrough-shell-next');
+    expect(exit.textContent?.replace(/\s+/g, ' ').trim()).toBe('Finish');
   });
 
   it('Copy link uses the declaring chapter address and Exit keeps a native target', async () => {
@@ -1568,14 +1715,51 @@ describe('WalkthroughSessionHostComponent', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     shellControl(fixture, 'walkthrough-shell-copy-link').click();
     await vi.waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(chapterAt());
+      expect(writeText).toHaveBeenCalledTimes(1);
     });
+
+    // A complete URL on this app's actual origin, so a paste outside the app
+    // still opens the chapter.
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    const origin = globalThis.location.origin;
+    expect(copied).toBe(new URL(chapterAt(), origin).href);
+    expect(new URL(copied).origin).toBe(origin);
+    // The DECLARING chapter address only: no mode, no resolved clone, no
+    // captured step or other query content.
+    expect(new URL(copied).pathname).toBe(chapterAt());
+    expect(new URL(copied).search).toBe('');
+    expect(copied).not.toContain('mode=');
+    expect(copied).not.toContain('step=');
+    expect(copied).not.toContain(CLONE.projectId);
 
     shellControl(fixture, 'walkthrough-shell-exit').click();
     fixture.detectChanges();
     expect(pointerOf(state)).toBeUndefined();
     expect(coordinator.chapter()).toBeUndefined();
     expect(router.url).toBe(projectPageHref(CLONE, ['query', 'q1']));
+  });
+
+  it('keeps the copy warning when the clipboard rejects the full link', async () => {
+    const state = receipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, chapterAt());
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    shellControl(fixture, 'walkthrough-shell-copy-link').click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(
+        shellControl(fixture, 'walkthrough-shell-notice').textContent,
+      ).toContain('This browser did not allow copying the chapter link.');
+    });
+    expect(writeText).toHaveBeenCalledWith(
+      new URL(chapterAt(), globalThis.location.origin).href,
+    );
   });
 
   it('removes its router subscription with the host', async () => {

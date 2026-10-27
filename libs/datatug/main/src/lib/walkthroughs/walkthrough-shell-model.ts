@@ -66,6 +66,14 @@ export interface WalkthroughShellView {
   readonly notice?: WalkthroughShellNotice | null;
   readonly canPrevious: boolean;
   readonly canNext: boolean;
+  /**
+   * The complete visible label of the advance control when that control leaves
+   * this chapter: `Next: <following chapter title>`, or the declaration's
+   * `Finish` exit. `undefined` when the chapter declares no exit label; the
+   * shell then keeps the ordinary `Next`, and it shows a label only where Next
+   * really is the chapter exit (Explore always, Guided past its last step).
+   */
+  readonly nextExitLabel?: string;
   /** Parent marks a read-and-acknowledge step eligible for the explicit Got it. */
   readonly acknowledgeEligible: boolean;
   /**

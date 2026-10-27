@@ -87,6 +87,20 @@ ion-button {
   flex: 0 0 auto;
 }
 
+/* The advance control names the chapter it exits to (REQ:chapter-next-exit).
+   A long authored title wraps inside the button, so the bar keeps the Exit
+   control reachable at 375 px; Exit itself never shrinks. */
+.advance {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.advance-label {
+  display: block;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 .disclosure {
   display: inline-flex;
   align-items: center;

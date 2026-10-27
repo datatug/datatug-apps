@@ -79,6 +79,25 @@ export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
       }
     </div>
   `,
+  /*
+   * The dock element is declared by THIS template, so its rule must carry this
+   * component's emulated scope: the same selector written in the app shell's
+   * stylesheet is scoped to the shell's own nodes and can never match this div.
+   *
+   * The one persistent walkthrough guide sits at the app edge. It is ordinary
+   * content at the edge of the app, not a fixed overlay: the shell insets the
+   * split pane's bottom by the measured dock height, so a page's own toolbar,
+   * editor and Run controls stay reachable, and no space is reserved while the
+   * guide is absent. `inset: auto 0 0` keeps the compact header's own top
+   * offset (including its safe area) untouched.
+   */
+  styles: `
+    .walkthrough-dock {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 50;
+    }
+  `,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [NgComponentOutlet],
 })
