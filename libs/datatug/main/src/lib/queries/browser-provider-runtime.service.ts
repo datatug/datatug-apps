@@ -46,10 +46,11 @@ export class BrowserProviderRuntimeRegistry {
     // A profile URL can outlive this page; never let a new registry reuse an old ID.
     const selectionId = `provider-runtime-${crypto.randomUUID()}`;
     const owned = new Set<BrowserProviderQueryExecutor>();
+    const lifetime = new AbortController();
     let removal: Promise<void> | undefined;
     const publish = (current: BrowserProviderRuntimeRegistration): void => {
       const scopeKey = browserProviderScopeKey(current.scope);
-      const binding = this.buildBinding(selectionId, current);
+      const binding = this.buildBinding(selectionId, current, lifetime.signal);
       const existing = this.entries.get(selectionId);
       if (existing && existing.scopeKey !== scopeKey)
         throw new Error('A browser provider runtime cannot move to another principal, project or environment.');
@@ -67,6 +68,9 @@ export class BrowserProviderRuntimeRegistry {
       },
       dispose: () => {
         if (removal) return removal;
+        // Abort before adapter disposal: removal must stop pending provider
+        // calls even for adapters that expose no dispose at all.
+        lifetime.abort();
         if (this.entries.delete(selectionId)) this.revision.update((value) => value + 1);
         removal = Promise.all([...owned].map(async (executor) => {
           try {
@@ -99,6 +103,7 @@ export class BrowserProviderRuntimeRegistry {
   private buildBinding(
     selectionId: string,
     registration: BrowserProviderRuntimeRegistration,
+    lifetime: AbortSignal,
   ): BrowserProviderRuntimeBinding {
     validateBrowserProviderScope(registration.scope);
     const profile = normalizeBrowserProviderProfile(registration.profile);
@@ -115,6 +120,7 @@ export class BrowserProviderRuntimeRegistry {
       profile,
       capabilities,
       executor: registration.executor as BrowserProviderQueryExecutor,
+      lifetime,
     });
   }
 }

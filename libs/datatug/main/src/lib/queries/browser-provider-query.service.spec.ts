@@ -46,7 +46,7 @@ const definition = (overrides: Partial<IQueryDef> = {}): IQueryDef => ({
   request: {
     queryType: QueryType.TugQL,
     representation: 'yaml',
-    text: 'from: {name: customers}\nlimit: 2',
+    text: 'from: {name: customers}\nlimit: 1000',
   } as ITextQueryRequest,
   recordsets: [{
     name: 'customers',
@@ -57,6 +57,16 @@ const definition = (overrides: Partial<IQueryDef> = {}): IQueryDef => ({
   }],
   ...overrides,
 });
+
+const limitedDefinition = (limit: number, overrides: Partial<IQueryDef> = {}): IQueryDef =>
+  definition({
+    ...overrides,
+    request: {
+      queryType: QueryType.TugQL,
+      representation: 'yaml',
+      text: `from: {name: customers}\nlimit: ${limit}`,
+    } as ITextQueryRequest,
+  });
 
 const page = (
   records: readonly Record<string, unknown>[],
@@ -133,7 +143,11 @@ describe('browser provider query execution', () => {
         return page([{ id: 1, name: 'Ada' }]);
       },
     };
-    const session = service.start(request(), plan(binding(executor)));
+    const limited = limitedDefinition(2);
+    const session = service.start(
+      request({ definition: limited }),
+      plan(binding(executor)),
+    );
     const result = await session.result;
     expect(queries).toHaveLength(1);
     expect(queries[0]).toEqual({
@@ -671,6 +685,254 @@ describe('browser provider query execution', () => {
     expect(valueMessage).toMatch(/declared column type/u);
     expect(valueMessage).not.toContain('not-an-integer');
     await invalidValue.dispose();
+  });
+
+  it('delivers exactly the caller total across short provider pages and never fetches again', async () => {
+    const pages: unknown[] = [];
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        pages.push(after);
+        return page(namedRows(from, 3), [from + 3]);
+      },
+    };
+    const limited = limitedDefinition(10);
+    const session = service.start(
+      request({ definition: limited }),
+      plan(binding(executor)),
+    );
+    const result = await session.result;
+    expect(numberedPage(result.recordset.rows)).toEqual(
+      Array.from({ length: 10 }, (_, index) => index),
+    );
+    expect(result.hasMore).toBe(false);
+    expect(result.truncated).toBe(false);
+    expect(result.limitations).toEqual([]);
+    expect(pages).toHaveLength(4);
+    expect(await session.getPage(1)).toEqual([]);
+    expect(pages).toHaveLength(4);
+    await session.dispose();
+  });
+
+  it.each([100, 101])(
+    'stops exactly at a caller total of %i across a logical page boundary without fetching after completion',
+    async (limit) => {
+      let calls = 0;
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async (query) => {
+          calls++;
+          const after = query.startAfter?.values[0];
+          const from = typeof after === 'number' ? after : 0;
+          return page(namedRows(from, 30), [from + 30]);
+        },
+      };
+      const limited = limitedDefinition(limit);
+      const session = service.start(
+        request({ definition: limited }),
+        plan(binding(executor)),
+      );
+      const result = await session.result;
+      expect(numberedPage(result.recordset.rows)).toEqual(
+        Array.from({ length: 100 }, (_, index) => index),
+      );
+      expect(result.truncated).toBe(false);
+      expect(calls).toBe(4);
+      if (limit === 100) {
+        expect(result.hasMore).toBe(false);
+        expect(await session.getPage(1)).toEqual([]);
+      } else {
+        expect(result.hasMore).toBe(true);
+        expect(numberedPage(await session.getPage(1))).toEqual([100]);
+        expect(await session.getPage(2)).toEqual([]);
+      }
+      expect(calls).toBe(4);
+      await session.dispose();
+    },
+  );
+
+  it('ignores provider over-delivery past the caller total without claiming truncation', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () => {
+        calls++;
+        return page(namedRows(0, 25), [25]);
+      },
+    };
+    const limited = limitedDefinition(10);
+    const session = service.start(
+      request({ definition: limited }),
+      plan(binding(executor)),
+    );
+    const result = await session.result;
+    expect(numberedPage(result.recordset.rows)).toEqual(
+      Array.from({ length: 10 }, (_, index) => index),
+    );
+    expect(result.hasMore).toBe(false);
+    expect(result.truncated).toBe(false);
+    expect(result.limitations).toEqual([]);
+    expect(await session.getPage(1)).toEqual([]);
+    expect(calls).toBe(1);
+    await session.dispose();
+  });
+
+  it.each([250, 300])(
+    'marks a safety row stop truthfully and serves every admitted cached row (first page %i)',
+    async (physicalRows) => {
+      let calls = 0;
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async () => {
+          calls++;
+          return page(namedRows(0, physicalRows), [physicalRows]);
+        },
+      };
+      const session = service.start(
+        request(),
+        plan(binding(executor)),
+        { maxRows: 250 },
+      );
+      const result = await session.result;
+      expect(numberedPage(result.recordset.rows)).toEqual(
+        Array.from({ length: 100 }, (_, index) => index),
+      );
+      expect(result.hasMore).toBe(true);
+      expect(result.truncated).toBe(true);
+      expect(result.limitations[0]?.policy).toMatch(/budget/u);
+      expect(numberedPage(await session.getPage(1))).toEqual(
+        Array.from({ length: 100 }, (_, index) => 100 + index),
+      );
+      expect(numberedPage(await session.getPage(2))).toEqual(
+        Array.from({ length: 50 }, (_, index) => 200 + index),
+      );
+      await expect(session.getPage(3)).rejects.toThrow(/budget|truncated page/u);
+      expect(calls).toBe(1);
+      await session.dispose();
+    },
+  );
+
+  it('marks the page-budget stop truthfully while serving a cached physical-page tail', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () => {
+        calls++;
+        return page(namedRows(0, 250), [250]);
+      },
+    };
+    const session = service.start(
+      request(),
+      plan(binding(executor)),
+      { maxPages: 1 },
+    );
+    const result = await session.result;
+    expect(result.hasMore).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.limitations[0]?.policy).toMatch(/budget/u);
+    expect(numberedPage(await session.getPage(1))).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(numberedPage(await session.getPage(2))).toEqual(
+      Array.from({ length: 50 }, (_, index) => 200 + index),
+    );
+    await expect(session.getPage(3)).rejects.toThrow(/page budget/u);
+    expect(calls).toBe(1);
+    await session.dispose();
+  });
+
+  it('marks a no-pagination adapter stop truthfully while serving a cached physical-page tail', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () => {
+        calls++;
+        return page(namedRows(0, 250), [250]);
+      },
+    };
+    const session = service.start(
+      request(),
+      plan(binding(executor, { pagination: 'none' })),
+    );
+    const result = await session.result;
+    expect(result.hasMore).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.limitations[0]?.policy).toMatch(/does not offer result continuation/u);
+    expect(numberedPage(await session.getPage(1))).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(numberedPage(await session.getPage(2))).toEqual(
+      Array.from({ length: 50 }, (_, index) => 200 + index),
+    );
+    await expect(session.getPage(3)).rejects.toThrow(/does not offer result continuation/u);
+    expect(calls).toBe(1);
+    await session.dispose();
+  });
+
+  it('marks the byte-budget stop truthfully while serving every admitted cached row', async () => {
+    const encoder = new TextEncoder();
+    const rows = namedRows(0, 300);
+    const budget = rows.slice(0, 150).reduce(
+      (total, row) => total + encoder.encode(JSON.stringify(row)).byteLength,
+      0,
+    );
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () => {
+        calls++;
+        return page(rows, [300]);
+      },
+    };
+    const session = service.start(
+      request(),
+      plan(binding(executor)),
+      { maxBytes: budget },
+    );
+    const result = await session.result;
+    expect(result.recordset.rows).toHaveLength(100);
+    expect(result.hasMore).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.limitations[0]?.policy).toMatch(/budget/u);
+    expect(numberedPage(await session.getPage(1))).toEqual(
+      Array.from({ length: 50 }, (_, index) => 100 + index),
+    );
+    await expect(session.getPage(2)).rejects.toThrow(/budget|truncated page/u);
+    expect(calls).toBe(1);
+    await session.dispose();
+  });
+
+  it('reports honest completion when the provider is exhausted below the caller total', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        const next = from + 3;
+        return page(namedRows(from, 3), next < 9 ? [next] : undefined);
+      },
+    };
+    const limited = limitedDefinition(10);
+    const session = service.start(
+      request({ definition: limited }),
+      plan(binding(executor)),
+    );
+    const result = await session.result;
+    expect(numberedPage(result.recordset.rows)).toEqual(
+      Array.from({ length: 9 }, (_, index) => index),
+    );
+    expect(result.hasMore).toBe(false);
+    expect(result.truncated).toBe(false);
+    expect(result.limitations).toEqual([]);
+    expect(await session.getPage(1)).toEqual([]);
+    expect(calls).toBe(3);
+    await session.dispose();
+  });
+
+  it('follows the parser total-limit contract and refuses zero before any adapter I/O', () => {
+    const queryWithSignal = vi.fn(async () => page([]));
+    const limited = limitedDefinition(0);
+    expect(() => service.start(
+      request({ definition: limited }),
+      plan(binding({ queryWithSignal })),
+    )).toThrow(/positive safe integer/u);
+    expect(queryWithSignal).not.toHaveBeenCalled();
   });
 
   const refusedStart = (

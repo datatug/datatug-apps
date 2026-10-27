@@ -49,6 +49,12 @@ export interface BrowserProviderRuntimeBinding {
   readonly profile: BrowserProviderProfile;
   readonly capabilities: BrowserProviderCapabilities;
   readonly executor: BrowserProviderQueryExecutor;
+  /**
+   * Registry-owned abort lifetime. Removing the runtime aborts it, which stops
+   * every pending provider call and refuses new continuations even when the
+   * adapter has no `dispose`. Updating a runtime preserves the same lifetime.
+   */
+  readonly lifetime?: AbortSignal;
 }
 
 export interface BrowserProviderRuntimeRegistration {
@@ -121,5 +127,6 @@ export function cloneBrowserProviderRuntimeBinding(
     profile: Object.freeze(structuredClone(binding.profile)),
     capabilities: normalizeBrowserProviderCapabilities(binding.capabilities),
     executor: binding.executor,
+    ...(binding.lifetime ? { lifetime: binding.lifetime } : {}),
   });
 }

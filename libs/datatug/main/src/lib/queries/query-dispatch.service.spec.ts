@@ -619,7 +619,7 @@ describe('QueryDispatchService transport boundary', () => {
     request: {
       queryType: QueryType.TugQL,
       representation: 'yaml',
-      text: 'from: {name: customers}\nlimit: 2',
+      text: 'from: {name: customers}\nlimit: 1000',
     } as ITextQueryRequest,
     recordsets: [{
       name: 'customers',

@@ -58,6 +58,8 @@ interface PreparedQuery {
   readonly profile: BrowserProviderProfile;
   readonly query: BrowserProviderStructuredQuery;
   readonly limits: BrowserProviderQueryLimits;
+  /** Caller's semantic TOTAL row count; independent from safety budgets and provider pages. */
+  readonly semanticLimit: number | undefined;
 }
 
 interface ResultColumn {
@@ -65,7 +67,7 @@ interface ResultColumn {
   readonly type: string;
 }
 
-type PagingStop = 'rows' | 'bytes' | 'pages' | 'pagination';
+type PagingStop = 'rows' | 'bytes' | 'pages' | 'pagination' | 'limit';
 
 const TYPED_VALUE_KINDS = new Set([
   'string',
@@ -335,6 +337,7 @@ function prepareQuery(
     profile,
     query: parsed as BrowserProviderStructuredQuery,
     limits,
+    semanticLimit: parsed.limit,
   });
 }
 
@@ -359,9 +362,15 @@ export class BrowserProviderQueryService {
     const deadline = typeof AbortSignal.timeout === 'function'
       ? AbortSignal.timeout(prepared.limits.deadlineMs)
       : undefined;
-    const signal = deadline
-      ? AbortSignal.any([controller.signal, deadline])
-      : controller.signal;
+    // Runtime removal aborts its registry-owned lifetime independently of the
+    // optional adapter dispose, so a captured session cannot issue a later page
+    // after its runtime was removed.
+    const lifetime = prepared.binding.lifetime;
+    const signal = AbortSignal.any([
+      controller.signal,
+      ...(deadline ? [deadline] : []),
+      ...(lifetime ? [lifetime] : []),
+    ]);
 
     let terminal = false;
     let cancelled = false;
@@ -388,6 +397,9 @@ export class BrowserProviderQueryService {
 
     /** Provider rows admitted so far; logical UI pages are slices of this list. */
     const accumulated: TypedValue[][] = [];
+    const semanticLimit = prepared.semanticLimit;
+    const semanticComplete = (): boolean =>
+      semanticLimit !== undefined && accumulated.length >= semanticLimit;
     const logicalPages = new Map<number, TypedValue[][]>();
     const logicalRequests = new Map<number, Promise<TypedValue[][]>>();
     let firstPage: TypedValue[][] | undefined;
@@ -445,7 +457,8 @@ export class BrowserProviderQueryService {
     };
 
     const failure = (): Error => {
-      if (request.signal?.aborted || controller.signal.aborted) return abortError();
+      if (request.signal?.aborted || controller.signal.aborted || lifetime?.aborted)
+        return abortError();
       if (deadline?.aborted) return deadlineError(prepared.limits);
       return abortError();
     };
@@ -473,7 +486,8 @@ export class BrowserProviderQueryService {
       try {
         return readPage(await callWithAbort(pending, signal, failure));
       } catch (error) {
-        if (request.signal?.aborted || controller.signal.aborted) throw abortError();
+        if (request.signal?.aborted || controller.signal.aborted || lifetime?.aborted)
+          throw abortError();
         if (deadline?.aborted) throw deadlineError(prepared.limits);
         if (error instanceof QueryDispatchError) throw error;
         // Adapter errors may embed request details; never surface or log them raw.
@@ -502,7 +516,15 @@ export class BrowserProviderQueryService {
       const pageRows: TypedValue[][] = [];
       let pageBytes = 0;
       let budget: 'rows' | 'bytes' | undefined;
+      let limitReached = false;
       for (const record of page.records) {
+        // The caller's TOTAL limit is semantic completion, not a budget stop:
+        // ignore provider over-delivery without claiming truncation.
+        if (semanticLimit !== undefined &&
+          totalRows + pageRows.length >= semanticLimit) {
+          limitReached = true;
+          break;
+        }
         if (totalRows + pageRows.length >= prepared.limits.maxRows) {
           budget = 'rows';
           break;
@@ -524,38 +546,50 @@ export class BrowserProviderQueryService {
       if (budget) {
         gap = true;
         stop = budget;
+      } else if (limitReached) {
+        stop = 'limit';
       }
       nextCursor = page.nextCursor;
       if (!nextCursor) exhausted = true;
     };
 
+    /**
+     * Records why no further provider fetch is possible without issuing one.
+     * This keeps truncation truthful even when the provider page is already
+     * larger than the remaining logical pages (a cached tail is still readable).
+     */
+    const settleStop = (): void => {
+      if (gap) return;
+      if (semanticComplete()) {
+        stop = 'limit';
+        return;
+      }
+      if (stop !== undefined || !nextCursor || exhausted) return;
+      if (pageRequests >= prepared.limits.maxPages) stop = 'pages';
+      else if (totalRows >= prepared.limits.maxRows) stop = 'rows';
+      else if (totalBytes >= prepared.limits.maxBytes) stop = 'bytes';
+      else if (prepared.binding.capabilities.pagination === 'none') stop = 'pagination';
+    };
+
     /** Fetches provider pages until `target` accumulated rows or an honest stop. */
     const fillThrough = async (target: number): Promise<void> => {
-      while (accumulated.length < target && !exhausted && !gap) {
+      // Never fetch past the caller's semantic TOTAL limit to fill a logical page.
+      const goal = semanticLimit === undefined
+        ? target
+        : Math.min(target, semanticLimit);
+      while (accumulated.length < goal && !exhausted && !gap) {
+        settleStop();
         if (stop) break;
-        if (pageRequests >= prepared.limits.maxPages) {
-          stop = 'pages';
-          break;
-        }
-        if (totalRows >= prepared.limits.maxRows) {
-          stop = 'rows';
-          break;
-        }
-        if (totalBytes >= prepared.limits.maxBytes) {
-          stop = 'bytes';
-          break;
-        }
-        if (prepared.binding.capabilities.pagination === 'none' && nextCursor) {
-          stop = 'pagination';
-          break;
-        }
         await fetchPage(nextCursor);
       }
+      settleStop();
     };
 
     const canContinue = (): boolean =>
       !!nextCursor &&
       !gap &&
+      stop === undefined &&
+      !semanticComplete() &&
       prepared.binding.capabilities.pagination !== 'none' &&
       pageRequests < prepared.limits.maxPages &&
       totalRows < prepared.limits.maxRows &&
@@ -563,12 +597,18 @@ export class BrowserProviderQueryService {
 
     const result = (async (): Promise<FederatedQueryResult> => {
       await fillThrough(QUERY_RESULT_PAGE_SIZE);
+      const complete = semanticComplete();
       const resultColumnsIdentity = columns ?? Object.freeze([] as ResultColumn[]);
       const first = accumulated.slice(0, QUERY_RESULT_PAGE_SIZE);
       firstPage = first;
       logicalPages.set(0, first);
       const hasMore = accumulated.length > QUERY_RESULT_PAGE_SIZE || canContinue();
-      const truncated = gap || (!!nextCursor && (stop !== undefined || !hasMore));
+      // A semantic total is completion, never truncation: provider over-delivery
+      // past it was intentionally ignored. Safety and pagination stops are
+      // truthful even when their admitted rows already cover several pages.
+      const truncated = gap || (
+        nextCursor !== undefined && !complete && stop !== undefined && stop !== 'limit'
+      );
       const limitations: { policy: string; rowsFiltered: boolean; hiddenColumns: string[] }[] = [];
       if (gap)
         limitations.push({
@@ -578,7 +618,7 @@ export class BrowserProviderQueryService {
           rowsFiltered: false,
           hiddenColumns: [],
         });
-      else if (nextCursor && (stop !== undefined || !hasMore))
+      else if (nextCursor && !complete && stop !== undefined)
         limitations.push({
           policy: stop === 'pagination'
             ? 'This browser provider does not offer result continuation; only the rows it returned are shown.'
@@ -609,7 +649,7 @@ export class BrowserProviderQueryService {
     void result.catch(() => undefined);
 
     const rethrowIfAborted = (): void => {
-      if (controller.signal.aborted) throw abortError();
+      if (controller.signal.aborted || lifetime?.aborted) throw abortError();
       if (deadline?.aborted) throw deadlineError(prepared.limits);
     };
 
@@ -634,6 +674,8 @@ export class BrowserProviderQueryService {
           return new QueryDispatchError('The browser provider result exceeded the browser byte budget. Narrow the query.');
         case 'pagination':
           return new QueryDispatchError('This browser provider does not offer result continuation.');
+        case 'limit':
+          return new QueryDispatchError('The browser provider result reached the requested row limit.');
         default:
           return new QueryDispatchError('There is no further page for this browser provider result.');
       }
@@ -658,14 +700,13 @@ export class BrowserProviderQueryService {
         if (accumulated.length < target) await fillThrough(target);
         if (terminal) throw closedFailure();
         rethrowIfAborted();
-        if (accumulated.length >= target)
+        // Every admitted provider row stays readable, including a short cached
+        // tail after a safety stop or a partial last physical page. The stop
+        // only prevents new fetches, never hides rows already admitted.
+        if (accumulated.length > start)
           return accumulated.slice(start, target);
-        // A short page is honest only when the provider has no further rows.
-        if (exhausted) return accumulated.slice(start);
-        // Cached provider rows remain readable when the adapter declares that
-        // provider pagination does not exist.
-        if (stop === 'pagination' && start < accumulated.length)
-          return accumulated.slice(start);
+        // An empty page at the end of a complete result is honest.
+        if (exhausted || semanticComplete()) return [];
         throw nextPageFailure();
       }).then((page) => {
         logicalPages.set(index, page);
