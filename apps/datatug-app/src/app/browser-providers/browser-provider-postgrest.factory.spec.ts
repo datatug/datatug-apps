@@ -38,6 +38,7 @@ function openApi(): Record<string, unknown> {
           title: { type: 'string' },
           amount: { type: 'number', format: 'double precision' },
           nullable: { type: 'string' },
+          payload: { type: 'object' },
         },
       },
       composite: {
@@ -206,7 +207,7 @@ describe('PostgREST production factory', () => {
       expect(resources.map((resource) => resource.resource)).toEqual(['orders']);
       expect(resources[0]?.label).toContain('declared primary key');
       expect(resources[0]?.schema.tables).toEqual([
-        { name: 'orders', fields: ['id', 'title', 'amount', 'nullable'] },
+        { name: 'orders', fields: ['id', 'title', 'amount', 'nullable', 'payload'] },
       ]);
       const discovery = server.requests.find(
         (entry) =>
@@ -303,6 +304,48 @@ describe('PostgREST production factory', () => {
           },
         }),
       ).rejects.toMatchObject({ kind: 'invalid' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('renders PostgREST JSON object columns as JSON text, not a typed scalar', async () => {
+    const server = await startFixtureServer(
+      postgrestHandler({
+        rows: [
+          {
+            id: 7,
+            title: 'Seven',
+            amount: 1.5,
+            nullable: null,
+            payload: { type: 'number', value: 7, nested: { ok: true } },
+          },
+        ],
+      }),
+    );
+    try {
+      const candidate = await postgrestBrowserProviderFactory.connect({
+        ...request(`${server.origin}/rest/v1`),
+        resource: 'orders',
+        schema: {
+          tables: [{ name: 'orders', fields: ['id', 'payload'] }],
+        },
+      });
+      const page = await queryWithSignalOf(candidate.executor)(
+        {
+          source: { kind: 'collection', name: 'orders' },
+          filters: [],
+          orders: [],
+          limit: 25,
+        },
+        new AbortController().signal,
+      );
+      expect(page.records[0]?.data).toEqual({
+        id: 7,
+        payload: '{"type":"number","value":7,"nested":{"ok":true}}',
+      });
+      expect((page.records[0]?.data as Record<string, unknown>)['payload']).not.toBe(7);
+      await candidate.dispose?.();
     } finally {
       await server.close();
     }

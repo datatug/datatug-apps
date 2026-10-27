@@ -261,6 +261,47 @@ describe('CouchDB production factory', () => {
     }
   });
 
+  it('renders CouchDB JSON object and array values as JSON text, not a typed scalar', async () => {
+    const server = await startFixtureServer(
+      couchHandler({
+        documents: [
+          {
+            _id: 'a',
+            title: 'Alpha',
+            payload: { type: 'number', value: 7, nested: { ok: true } },
+            tags: ['x', 'y'],
+          },
+        ],
+      }),
+    );
+    try {
+      const candidate = await couchDbBrowserProviderFactory.connect({
+        ...request(`${server.origin}/app`),
+        resource: 'app',
+        schema: {
+          tables: [{ name: 'app', fields: ['_id', 'payload', 'tags'] }],
+        },
+      });
+      const page = await queryWithSignalOf(candidate.executor)(
+        {
+          source: { kind: 'collection', name: 'app' },
+          filters: [],
+          orders: [],
+          limit: 25,
+        },
+        new AbortController().signal,
+      );
+      expect(page.records[0]?.data).toEqual({
+        _id: 'a',
+        payload: '{"type":"number","value":7,"nested":{"ok":true}}',
+        tags: '["x","y"]',
+      });
+      await candidate.dispose?.();
+    } finally {
+      await server.close();
+    }
+  });
+
   it('refuses a collection without _id instead of producing rows with no identity', async () => {
     const server = await startFixtureServer(couchHandler());
     try {
