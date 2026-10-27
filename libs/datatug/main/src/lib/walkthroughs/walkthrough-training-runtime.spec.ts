@@ -284,6 +284,14 @@ describe('training runtime closure (real loader + adapter + native pins)', () =>
     expect(result.commit).toBe(COMMIT);
     expect(result.declarationSha256).toBe(sha256Hex(source.declaration));
     expect(BigInt(result.packageBinaryBytes) > 0n).toBe(true);
+    expect(result.admittedPackage.cases.map((item) => item.id)).toEqual([
+      'retry-case',
+    ]);
+    expect(
+      result.admittedPackage.assets.find(
+        (asset) => asset.id === 'orders-records',
+      )?.records?.rows[0]?.[0],
+    ).toMatchObject({ type: 'integer', str: '11045' });
     expect(result.training.challengeSteps).toEqual([
       {
         chapterId: 'retries',

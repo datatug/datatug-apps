@@ -186,7 +186,7 @@
               data-testid="walkthrough-shell-show-target"
               [disabled]="view().busy"
               (click)="showTarget()"
-              >Show me</ion-button
+              >{{ view().showTargetLabel ?? 'Show me' }}</ion-button
             >
             <ion-button
               fill="outline"
@@ -247,7 +247,7 @@
               data-testid="walkthrough-shell-show-target"
               [disabled]="view().busy"
               (click)="showTarget()"
-              >Show me</ion-button
+              >{{ view().showTargetLabel ?? 'Show me' }}</ion-button
             >
             <ion-button
               fill="clear"

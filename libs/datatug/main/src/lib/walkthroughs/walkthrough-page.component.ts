@@ -2,11 +2,16 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
+  effect,
   inject,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   IonBackButton,
   IonBadge,
@@ -36,6 +41,11 @@ import {
   type WalkthroughPageFailure,
   type WalkthroughStepRow,
 } from './walkthrough-route-coordinator';
+import {
+  walkthroughCaseRefusalMessage,
+  type WalkthroughCaseSelectionRefusal,
+} from './walkthrough-training-case';
+import { WalkthroughTrainingCasePanelComponent } from './walkthrough-training-case-panel.component';
 
 /**
  * The ordinary `/1` walkthrough route page: the walkthrough index
@@ -56,6 +66,7 @@ import {
     RouterLink,
     NoticeCardComponent,
     PageContentComponent,
+    WalkthroughTrainingCasePanelComponent,
     IonHeader,
     IonToolbar,
     IonButtons,
@@ -78,8 +89,14 @@ import {
 export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
   public readonly state = inject(WalkthroughRouteCoordinator);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
+  private readonly chapterHeading =
+    viewChild<ElementRef<HTMLElement>>('chapterHeading');
   /** Ionic keeps this page alive while it is hidden; only a visible page drives. */
   #visible = true;
+  /** True while the Case panel (or its refusal) owns the visible workspace. */
+  #caseWasVisible = false;
 
   protected readonly title = computed(
     () =>
@@ -102,6 +119,25 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
         if (!this.#visible) return;
         this.state.applyRouteQuery(query);
       });
+
+    // Opening or switching a Case is handled by the panel itself. Closing it
+    // returns focus to the guide heading that the visitor is looking at again.
+    effect(() => {
+      const visible =
+        this.state.caseView() !== undefined ||
+        this.state.caseRefusal() !== undefined;
+      if (visible) {
+        this.#caseWasVisible = true;
+        return;
+      }
+      if (!this.#caseWasVisible) return;
+      this.#caseWasVisible = false;
+      afterNextRender(
+        () =>
+          this.chapterHeading()?.nativeElement.focus({ preventScroll: true }),
+        { injector: this.injector },
+      );
+    });
   }
 
   protected changeMode(value: string | number | undefined): void {
@@ -199,6 +235,36 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
 
   protected chapterHref(chapterId: string): string {
     return this.state.chapterHref(chapterId);
+  }
+
+  /** The real Show Case link of a declared step in this chapter, or ''. */
+  protected caseHref(row: WalkthroughStepRow): string {
+    return this.state.caseHrefForStep(row.step);
+  }
+
+  /**
+   * The link keeps its canonical full href; a plain left click stays in-app.
+   * A modified click is left to the browser.
+   */
+  protected openInApp(event: MouseEvent, href: string): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void this.router.navigateByUrl(href);
+  }
+
+  protected caseRefusalMessage(
+    refusal: WalkthroughCaseSelectionRefusal,
+  ): string {
+    return walkthroughCaseRefusalMessage(refusal);
   }
 
   protected stepCount(): number {

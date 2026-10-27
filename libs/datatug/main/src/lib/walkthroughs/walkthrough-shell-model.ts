@@ -62,6 +62,12 @@ export interface WalkthroughShellView {
   readonly mode: WalkthroughMode;
   /** True only while the current step is an admitted board-action step. */
   readonly boardAction: boolean;
+  /**
+   * The complete visible label of the target action when the current step's
+   * admitted target has a more specific real name (for example `Show Case`).
+   * Absent keeps the ordinary `Show me`.
+   */
+  readonly showTargetLabel?: string;
   readonly checklist: readonly WalkthroughShellChecklistRow[];
   readonly busy: boolean;
   readonly notice?: WalkthroughShellNotice | null;

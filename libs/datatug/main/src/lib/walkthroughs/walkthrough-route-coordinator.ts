@@ -90,6 +90,12 @@ import {
   walkthroughTargetRoute,
   type WalkthroughTargetRoute,
 } from './walkthrough-target-route';
+import {
+  buildWalkthroughCaseView,
+  resolveWalkthroughCaseSelection,
+  type WalkthroughCaseSelectionRefusal,
+  type WalkthroughCaseView,
+} from './walkthrough-training-case';
 import type { WalkthroughIssue } from './walkthrough-error';
 import {
   evaluateWalkthroughChapterAccess,
@@ -684,6 +690,17 @@ export class WalkthroughRouteCoordinator {
   readonly training = signal<WalkthroughTrainingSourceReady | undefined>(
     undefined,
   );
+  /**
+   * The supplied fictional Case selected by the `?case=` chapter query, or
+   * `undefined` when the chapter guide is showing. The selection is untrusted
+   * navigation input: it is validated against the admitted package and the
+   * current chapter before any content is exposed.
+   */
+  readonly caseView = signal<WalkthroughCaseView | undefined>(undefined);
+  /** The honest refusal of an untrusted Case selection; never a Work fallback. */
+  readonly caseRefusal = signal<WalkthroughCaseSelectionRefusal | undefined>(
+    undefined,
+  );
   /** The current scripted-dialogue segment, or `undefined` on an ordinary step. */
   readonly dialogue = signal<WalkthroughDialogueView | undefined>(undefined);
   /** Play/Watch are presentation modes; Guided/Explore stay `mode()`. */
@@ -740,6 +757,16 @@ export class WalkthroughRouteCoordinator {
   });
   readonly previousChapter = computed(() => this.#neighbourChapter(-1));
   readonly nextChapter = computed(() => this.#neighbourChapter(1));
+  /**
+   * The current chapter's canonical guide address without the `?case=` selector.
+   * It is the real link back from the Case view to the same chapter and mode.
+   */
+  readonly caseGuideHref = computed(() => {
+    const chapter = this.chapter();
+    return chapter === undefined
+      ? this.indexHref()
+      : this.chapterHref(chapter.id, this.mode());
+  });
 
   /**
    * The narrow view of the one persistent Guided/Explore shell. It exists only
@@ -786,6 +813,9 @@ export class WalkthroughRouteCoordinator {
             },
       mode,
       boardAction,
+      ...(target?.kind === 'training-case'
+        ? { showTargetLabel: 'Show Case' }
+        : {}),
       checklist: rows
         .filter((row) => row.step.modes.includes(mode))
         .map((row) => ({
@@ -1018,6 +1048,9 @@ export class WalkthroughRouteCoordinator {
       // read/training-copy/readiness calls from running twice.
       if (this.#isPresentationOnly(bound.bound)) {
         this.applyRouteMode(bound.bound.rawMode);
+        this.#applyCaseSelection(
+          route.snapshot.queryParamMap.get('case'),
+        );
         return Promise.resolve();
       }
       return this.#beginLoad(bound.bound, { force });
@@ -1124,6 +1157,7 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.applyRouteMode(query.get('mode'));
+    this.#applyCaseSelection(query.get('case'));
   }
 
   /**
@@ -1573,12 +1607,42 @@ export class WalkthroughRouteCoordinator {
       });
     }
     if (target.kind === 'training-case') {
-      return {
-        kind: 'unavailable',
-        reason:
-          'The training Case presentation adapter is not wired in this build, so this Case cannot be opened without inventing Work.',
-        target: walkthroughTargetName(target),
-      };
+      const chapter = this.chapter();
+      const training = this.training();
+      const caseId = target.manifestCaseId ?? '';
+      if (chapter === undefined || training === undefined) {
+        return {
+          kind: 'unavailable',
+          reason:
+            'This chapter has no admitted training package, so its Case cannot be opened.',
+          target: walkthroughTargetName(target),
+        };
+      }
+      const selection = resolveWalkthroughCaseSelection(
+        training.admittedPackage,
+        this.declaration()?.chapters ?? [],
+        chapter.id,
+        caseId,
+      );
+      if (selection.kind !== 'admitted') {
+        return {
+          kind: 'unavailable',
+          reason:
+            'This supplied training Case is not bound to this chapter, so it cannot be opened.',
+          target: walkthroughTargetName(target),
+        };
+      }
+      const href = withQuery(
+        this.chapterHref(chapter.id, this.mode()),
+        `case=${encodeURIComponent(caseId)}`,
+      );
+      return href.split(/[?#]/u)[0] === '/'
+        ? {
+            kind: 'unavailable',
+            reason: 'This Case cannot be opened from this project.',
+            target: walkthroughTargetName(target),
+          }
+        : { kind: 'href', href };
     }
     const resolution = resolveWalkthroughTarget(
       target,
@@ -1678,6 +1742,11 @@ export class WalkthroughRouteCoordinator {
   #openTarget(target: WalkthroughTarget, replaceUrl: boolean): boolean {
     const route = this.#targetRoute(target);
     if (route.kind === 'href') {
+      // The Show Case action is presentation only: validate and apply the
+      // untrusted selection before navigating, and never touch step progress.
+      if (target.kind === 'training-case') {
+        this.#applyCaseSelection(target.manifestCaseId ?? '');
+      }
       this.#shellNotice.set(undefined);
       this.#navigateToHref(route.href, replaceUrl);
       return true;
@@ -1710,6 +1779,59 @@ export class WalkthroughRouteCoordinator {
     if (this.#moveCursor(previous.id)) {
       this.#openStepTarget(previous.id, false);
     }
+  }
+
+  /**
+   * Applies the untrusted `?case=` selection against the newest admitted
+   * chapter and package. It only sets presentation signals: no progress fact,
+   * capture, challenge attempt, SQL or Check is touched.
+   */
+  #applyCaseSelection(rawCaseId: string | null): void {
+    const chapter = this.chapter();
+    const training = this.training();
+    if (rawCaseId === null || rawCaseId === '') {
+      this.#clearCaseSelection();
+      return;
+    }
+    if (
+      this.phase() !== 'ready' ||
+      this.access()?.kind !== 'allowed' ||
+      chapter === undefined ||
+      training === undefined
+    ) {
+      // A load still in progress applies its newest route query when it
+      // settles; a denied or absent chapter keeps no Case content.
+      this.#clearCaseSelection();
+      return;
+    }
+    const selection = resolveWalkthroughCaseSelection(
+      training.admittedPackage,
+      this.declaration()?.chapters ?? [],
+      chapter.id,
+      rawCaseId,
+    );
+    if (selection.kind === 'admitted') {
+      const view = buildWalkthroughCaseView(
+        training.admittedPackage,
+        selection.caseId,
+      );
+      if (view !== undefined) {
+        this.caseRefusal.set(undefined);
+        this.caseView.set(view);
+        return;
+      }
+    }
+    this.caseView.set(undefined);
+    this.caseRefusal.set(
+      selection.kind === 'refused'
+        ? selection.refusal
+        : { kind: 'missing', caseId: rawCaseId },
+    );
+  }
+
+  #clearCaseSelection(): void {
+    this.caseView.set(undefined);
+    this.caseRefusal.set(undefined);
   }
 
   /** Guided Next moves the cursor only: it never completes, executes or runs. */
@@ -2365,6 +2487,14 @@ export class WalkthroughRouteCoordinator {
     this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
     this.#pendingPresentation = undefined;
     this.phase.set('ready');
+    // A cold deep link or refresh restores its Case only after this exact
+    // chapter and package were admitted. A pointer-derived admission on a
+    // native target never reads that target's unrelated `case` query.
+    this.#applyCaseSelection(
+      this.#onWalkthroughRoute()
+        ? (this.#route?.snapshot.queryParamMap.get('case') ?? null)
+        : null,
+    );
     this.#maybeOpenExploreEntry(bound, chapter);
   }
 
@@ -2401,6 +2531,17 @@ export class WalkthroughRouteCoordinator {
       projectPageHref(project, ['walkthrough', id, chapterId]),
       `mode=${mode}`,
     );
+  }
+
+  /**
+   * The real Show Case link of one declared step, or '' when this chapter/
+   * package does not bind that Case. It is a plain href; opening it is ordinary
+   * chapter navigation and never a step completion or execution.
+   */
+  public caseHrefForStep(step: WalkthroughStep): string {
+    if (step.target.kind !== 'training-case') return '';
+    const route = this.#targetRoute(step.target);
+    return route.kind === 'href' ? route.href : '';
   }
 
   public openIndex(): void {
@@ -4370,6 +4511,7 @@ export class WalkthroughRouteCoordinator {
     this.#dialogueAnnouncement.set('');
     this.dialogue.set(undefined);
     this.training.set(undefined);
+    this.#clearCaseSelection();
   }
 
   #switchMode(mode: WalkthroughMode): void {
@@ -4538,6 +4680,7 @@ export class WalkthroughRouteCoordinator {
 
   #fail(failure: WalkthroughPageFailure): void {
     this.#pendingPresentation = undefined;
+    this.#clearCaseSelection();
     this.failure.set(failure);
     this.phase.set('error');
     this.chapters.set([]);

@@ -2,15 +2,13 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { By } from '@angular/platform-browser';
-import { provideRouter, type Routes } from '@angular/router';
+import { provideRouter, Router, type Routes } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 
 import type { IProjectRef } from '../core/project-context';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { githubProjectMatcher } from '../routes/github-project-routes';
-import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
-import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
 import {
   WalkthroughPageComponent,
@@ -35,10 +33,15 @@ import {
 } from './walkthrough-source';
 import {
   FakeNarrativeOwner,
-  packageReferenceFixture,
 } from './walkthrough-narrative.spec-helper';
 import { WalkthroughSourceReaderService } from './walkthrough-source-reader.service';
 import type { WalkthroughTrainingSourceReady } from './walkthrough-training-source-loader';
+import type { AdmittedTrainingPackage } from './walkthrough-package-contract';
+import {
+  admitCorpusPackage,
+  corpusPackageFiles,
+  corpusPackageReference,
+} from './walkthrough-training-case.spec-helper';
 
 @Component({ template: '', standalone: true })
 class LoginHarnessComponent {}
@@ -71,7 +74,11 @@ interface FlowFixture {
  * context; the earlier chapter's await/marker stays out of its slice.
  */
 function buildFixture(): FlowFixture {
-  const packageRef = packageReferenceFixture();
+  // The committed Core corpus Case `full` is the actual populated package:
+  // Case `retry-case`, Incident `retry-incident`, three typed evidence assets
+  // and a real challenge. Nothing about those records is re-authored here.
+  const corpusFiles = corpusPackageFiles('full');
+  const packageRef = corpusPackageReference(corpusFiles);
   const catalogue = encode({
     schemaVersion: 1,
     locale: 'en',
@@ -232,6 +239,24 @@ function buildFixture(): FlowFixture {
             target: { kind: 'none' },
             done: { kind: 'dialogue-finished' },
           },
+          {
+            id: 'follow-case',
+            kind: 'standard',
+            title: 'Open the supplied Case',
+            why: 'Inspect the supplied Incident, findings and evidence.',
+            target: {
+              kind: 'training-case',
+              manifestCaseId: 'retry-case',
+              trainingPackage: {
+                id: packageRef.id,
+                revision: Number(packageRef.revision),
+                path: packageRef.path,
+                sha256: packageRef.sha256,
+                bytes: Number(packageRef.bytes),
+              },
+            },
+            done: { kind: 'acknowledged' },
+          },
         ],
       },
     ],
@@ -260,12 +285,19 @@ function buildFixture(): FlowFixture {
   ): {
     readonly bundle: WalkthroughAdmittedTraining;
     readonly narrative: WalkthroughAdmittedNarrative;
+    readonly admittedPackage: AdmittedTrainingPackage;
   } => {
     const source: WalkthroughSourceContext = {
       project: { ownerOpaque: 'project-one' },
       contentPin: { kind: 'git', commit },
       declarationSha256: sha256Hex(declaration),
     };
+    const corpus = admitCorpusPackage('full', {
+      project: source.project,
+      contentPin: source.contentPin,
+      declarationSha256: source.declarationSha256,
+      narrativeSha256: sha256Hex(sidecar),
+    });
     const binding: WalkthroughOwnerBindingKey = {
       project: source.project,
       contentPin: source.contentPin,
@@ -273,16 +305,32 @@ function buildFixture(): FlowFixture {
       package: packageRef,
     };
     const owner = new FakeNarrativeOwner(binding);
-    owner.admittedAssets = admittedAssets;
+    owner.ref = corpus.reference;
+    owner.packageAssets = corpus.pkg.assets.map((asset) => ({
+      ...asset.reference,
+    }));
+    owner.packageCases = corpus.pkg.cases.map((item) => item.id);
+    owner.admittedAssets = new Set([
+      ...admittedAssets,
+      ...corpus.pkg.assets.map(
+        (asset) =>
+          `${asset.reference.path}\u0000${asset.reference.sha256}\u0000${asset.reference.bytes}`,
+      ),
+    ]);
     owner.narrative = {
       binding,
-      assets: [],
-      cases: [],
-      incidents: [],
-      checks: [],
-      queries: [],
-      proposals: [],
-      presentationTargets: [],
+      assets: corpus.pkg.assets.map((asset) => ({
+        assetId: asset.id,
+        kind: asset.kind,
+        reference: { ...asset.reference },
+        bytes: asset.reference.bytes,
+      })),
+      cases: corpus.pkg.cases.map((item) => item.id),
+      incidents: corpus.pkg.incidents.map((item) => item.id),
+      checks: corpus.pkg.checks.map((item) => item.id),
+      queries: corpus.pkg.queries.map((item) => item.id),
+      proposals: corpus.pkg.proposals.map((item) => item.id),
+      presentationTargets: corpus.pkg.presentationTargets.map((item) => item.id),
     };
     const authority = {
       bindProject: () => ({
@@ -326,6 +374,7 @@ function buildFixture(): FlowFixture {
     return {
       bundle: resolution.bundle,
       narrative: admittedNarrative.narrative,
+      admittedPackage: corpus.pkg,
     };
   };
   const byCommit = new Map([
@@ -353,6 +402,7 @@ function buildFixture(): FlowFixture {
         narrativeTextBytes: '0',
         training: admitted.bundle,
         narrative: admitted.narrative,
+        admittedPackage: admitted.admittedPackage,
         packageProjection: {},
       };
     },
@@ -479,12 +529,17 @@ describe('guided /2 training runtime', () => {
 
   async function open(
     chapterId: string,
+    caseId?: string,
   ): Promise<{
     harness: RouterTestingHarness;
     state: WalkthroughPageComponent['state'];
   }> {
     const harness = await RouterTestingHarness.create();
-    await harness.navigateByUrl(url(chapterId), WalkthroughPageComponent);
+    const target =
+      caseId === undefined
+        ? url(chapterId)
+        : `${url(chapterId)}&case=${encodeURIComponent(caseId)}`;
+    await harness.navigateByUrl(target, WalkthroughPageComponent);
     await harness.fixture.whenStable();
     const debug = harness.fixture.debugElement.query(
       By.directive(WalkthroughPageComponent),
@@ -1050,5 +1105,235 @@ describe('guided /2 training runtime', () => {
       expect(state.phase()).toBe('ready');
     });
     expect(solveStep(state)?.status).toBe('pending');
+  });
+
+  async function openCaseFromGuide(): Promise<{
+    harness: RouterTestingHarness;
+    state: WalkthroughPageComponent['state'];
+  }> {
+    const opened = await open('follow');
+    opened.state.runShellCommand({ kind: 'next' });
+    await settle(opened.harness);
+    expect(opened.state.cursorStepId()).toBe('follow-discussion');
+    opened.state.runShellCommand({ kind: 'next' });
+    await settle(opened.harness);
+    expect(opened.state.cursorStepId()).toBe('follow-case');
+    opened.state.runShellCommand({ kind: 'show-target' });
+    await vi.waitFor(() => {
+      opened.harness.detectChanges();
+      expect(opened.state.caseView()?.id).toBe('retry-case');
+      expect(TestBed.inject(Router).url).toContain('case=retry-case');
+    });
+    return opened;
+  }
+
+  function caseViewElement(harness: RouterTestingHarness): HTMLElement | null {
+    return (harness.fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="training-case-view"]',
+    );
+  }
+
+  it('opens the admitted Case from the chapter guide without completing or reading again', async () => {
+    const { harness, state } = await open('follow');
+    const readsBefore = readTraining.mock.calls.length;
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    expect(state.cursorStepId()).toBe('follow-case');
+    expect(state.caseView()).toBeUndefined();
+
+    state.runShellCommand({ kind: 'show-target' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.caseView()?.id).toBe('retry-case');
+      expect(TestBed.inject(Router).url).toContain('case=retry-case');
+    });
+
+    expect(TestBed.inject(Router).url).toContain('case=retry-case');
+    expect(readTraining).toHaveBeenCalledTimes(readsBefore);
+    const element = harness.fixture.nativeElement as HTMLElement;
+    const panel = caseViewElement(harness);
+    expect(panel).not.toBeNull();
+    expect(
+      panel?.querySelector('[data-testid="training-case-title"]')?.textContent,
+    ).toContain('Retry case');
+    expect(element.textContent).toContain('Retry storm');
+    expect(element.textContent).toContain('Retries cluster by status.');
+    expect(element.textContent).toContain(
+      'Retry storm notes: requests repeat per status.',
+    );
+    expect(element.textContent).toContain('11045');
+    expect(element.textContent).toContain('NULL');
+    expect(element.textContent).toContain('First retry.');
+    expect(element.textContent).toContain('Fictional analyst 😀');
+    expect(element.textContent).not.toContain('retry-body');
+    expect(element.textContent).not.toContain('retry-manifest');
+    expect(element.textContent).not.toContain('retry-fixture');
+    expect(element.textContent).not.toContain('SELECT');
+    // Viewing is presentation only: every step stays pending and the cursor
+    // does not move, while the guide/chapter links remain real.
+    expect(state.steps().every((row) => row.status === 'pending')).toBe(true);
+    expect(state.steps().find((row) => row.step.id === 'follow-case')?.status).toBe(
+      'pending',
+    );
+    expect(state.terminal()).toBeUndefined();
+    expect(
+      element.querySelector('[data-testid="walkthrough-chapter"]'),
+    ).not.toBeNull();
+  });
+
+  it('restores the same pinned Case on a cold deep link without awarding anything', async () => {
+    const { harness, state } = await open('follow', 'retry-case');
+    expect(readTraining).toHaveBeenCalledTimes(1);
+    expect(state.caseView()?.id).toBe('retry-case');
+    expect(TestBed.inject(Router).url).toContain('case=retry-case');
+    expect(caseViewElement(harness)).not.toBeNull();
+    expect(state.steps().every((row) => row.status === 'pending')).toBe(true);
+    expect(state.cursorStepId()).toBe('follow-look');
+    expect(state.terminal()).toBeUndefined();
+  });
+
+  it('refuses a missing Case visibly without a Work fallback', async () => {
+    const missing = await open('follow', 'missing-case');
+    expect(missing.state.caseRefusal()).toMatchObject({
+      kind: 'missing',
+      caseId: 'missing-case',
+    });
+    expect(caseViewElement(missing.harness)).toBeNull();
+    const refusal = (
+      missing.harness.fixture.nativeElement as HTMLElement
+    ).querySelector('[data-testid="training-case-refusal"]');
+    expect(refusal).not.toBeNull();
+    expect(refusal?.textContent).toContain(
+      'not declared by the training package',
+    );
+    expect(
+      (missing.harness.fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="walkthrough-chapter"]',
+      ),
+    ).not.toBeNull();
+    const back = refusal?.querySelector('a');
+    expect(back?.textContent).toContain('Back to guide');
+    expect(back?.getAttribute('href') ?? '').not.toContain('case=');
+  });
+
+  it('refuses a Case bound to a different chapter visibly', async () => {
+    const foreign = await open('intro', 'retry-case');
+    await vi.waitFor(() => {
+      foreign.harness.detectChanges();
+      expect(foreign.state.caseRefusal()?.kind).toBe('foreign');
+    });
+    expect(caseViewElement(foreign.harness)).toBeNull();
+    expect(
+      (foreign.harness.fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="training-case-refusal"]',
+      )?.textContent,
+    ).toContain('different chapter');
+  });
+
+  it('closes the Case back to the same guide and keeps the existing challenge flow real', async () => {
+    const { harness, state } = await openCaseFromGuide();
+    const element = harness.fixture.nativeElement as HTMLElement;
+    const back = element.querySelector(
+      '[data-testid="training-case-back"]',
+    ) as HTMLAnchorElement | null;
+    expect(back).not.toBeNull();
+    expect(back?.tagName).toBe('A');
+    const guideHref = back?.getAttribute('href') ?? '';
+    expect(guideHref).toContain('/walkthrough/replay/follow');
+    expect(guideHref).not.toContain('case=');
+    expect(guideHref).toBe(state.caseGuideHref());
+    back?.click();
+    await settle(harness);
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.caseView()).toBeUndefined();
+    });
+    expect(caseViewElement(harness)).toBeNull();
+    expect(TestBed.inject(Router).url).not.toContain('case=');
+    expect(state.chapterId()).toBe('follow');
+    expect(state.cursorStepId()).toBe('follow-case');
+    expect(state.steps().find((row) => row.step.id === 'follow-case')?.status).toBe(
+      'pending',
+    );
+    const chapterHeading = element.querySelector(
+      '[data-testid="walkthrough-chapter-heading"]',
+    ) as HTMLElement | null;
+    expect(chapterHeading).not.toBeNull();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(document.activeElement).toBe(chapterHeading);
+    });
+    // The real challenge step of the earlier chapter is untouched.
+    expect(
+      state.declaration()?.chapters
+        .find((chapter) => chapter.id === 'intro')
+        ?.steps.find((step) => step.id === 'solve')?.target.kind,
+    ).toBe('challenge');
+  });
+
+  it('clears the displayed Case on an identity change and re-admits only the pinned declaration', async () => {
+    const { harness, state } = await openCaseFromGuide();
+    state.setIdentity('user:case-authority-change');
+    expect(state.caseView()).toBeUndefined();
+    harness.detectChanges();
+    expect(caseViewElement(harness)).toBeNull();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    // The same address is re-read under the new authority: the Case must be the
+    // newly validated admitted projection, never the old displayed object.
+    expect(state.caseView()?.id).toBe('retry-case');
+    expect(state.steps().every((row) => row.status === 'pending')).toBe(true);
+  });
+
+  it('clears the displayed Case on a source pin change before re-validating it', async () => {
+    const { harness, state } = await openCaseFromGuide();
+    read.mockImplementation(async () => ({
+      kind: 'read',
+      declaringProject: PROJECT,
+      path: DECLARATION_PATH,
+      bytes: fixture.declaration,
+      commit: COMMIT_B,
+      host: 'raw.githubusercontent.com',
+      byteLength: fixture.declaration.byteLength,
+    }));
+    readTraining.mockImplementation(async () => fixture.result(COMMIT_B));
+    const pending = state.load();
+    expect(state.caseView()).toBeUndefined();
+    harness.detectChanges();
+    expect(caseViewElement(harness)).toBeNull();
+    await pending;
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    expect(state.caseView()?.id).toBe('retry-case');
+    expect(state.steps().every((row) => row.status === 'pending')).toBe(true);
+  });
+
+  it('clears the displayed Case on a chapter change', async () => {
+    const { harness, state } = await openCaseFromGuide();
+    state.openChapter('intro');
+    await settle(harness);
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.chapterId()).toBe('intro');
+      expect(state.phase()).toBe('ready');
+    });
+    expect(state.caseView()).toBeUndefined();
+    expect(state.caseRefusal()).toBeUndefined();
+    expect(caseViewElement(harness)).toBeNull();
+  });
+
+  it('clears the displayed Case on destroy', async () => {
+    const { harness, state } = await openCaseFromGuide();
+    expect(state.caseView()).toBeDefined();
+    state.destroy();
+    expect(state.caseView()).toBeUndefined();
+    harness.detectChanges();
+    expect(caseViewElement(harness)).toBeNull();
   });
 });

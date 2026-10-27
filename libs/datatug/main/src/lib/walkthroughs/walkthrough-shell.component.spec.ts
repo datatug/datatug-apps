@@ -219,6 +219,16 @@ describe('WalkthroughShellComponent', () => {
     ]);
   });
 
+  it('names a training Case target action Show Case without changing its command', () => {
+    render(view({ showTargetLabel: 'Show Case' }));
+    expect(text('walkthrough-shell-show-target')).toBe('Show Case');
+    click('walkthrough-shell-show-target');
+    expect(commands).toEqual([{ kind: 'show-target' }]);
+
+    render(view());
+    expect(text('walkthrough-shell-show-target')).toBe('Show me');
+  });
+
   it('swaps Skip for Next on completion without emitting anything itself', () => {
     render(view());
     expect(maybe('walkthrough-shell-skip')).not.toBeNull();

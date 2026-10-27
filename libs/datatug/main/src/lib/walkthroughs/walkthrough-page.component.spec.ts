@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { addIcons } from 'ionicons';
 import {
@@ -131,6 +131,9 @@ function coordinatorDouble(overrides: Record<string, unknown> = {}) {
     projectHref: signal('/project/github.com/datatug/demo/datatug/'),
     previousChapter: signal(undefined),
     nextChapter: signal(undefined),
+    caseView: signal(undefined),
+    caseRefusal: signal(undefined),
+    caseGuideHref: signal('/chapter'),
     bindRoute: vi.fn(),
     enterRoute: vi.fn(() => Promise.resolve()),
     load: vi.fn(() => Promise.resolve()),
@@ -147,6 +150,7 @@ function coordinatorDouble(overrides: Record<string, unknown> = {}) {
     clearActivePointer: vi.fn(),
     destroy: vi.fn(),
     chapterHref: vi.fn(() => '/chapter'),
+    caseHrefForStep: vi.fn(() => ''),
     ...overrides,
   };
 }
@@ -161,6 +165,7 @@ async function render(
   });
   TestBed.configureTestingModule({
     providers: [
+      provideRouter([]),
       {
         provide: ActivatedRoute,
         useValue: {
