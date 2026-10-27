@@ -287,8 +287,9 @@ ion-button.ion-focused {
   }
 
   /* The bar keeps exactly one line: Details, one advance control and Exit.
-     The numeric position survives in the expanded body. */
-  .position-step {
+     The numeric position survives in the expanded body. Board tutorials have
+     no expanded body, so their position must stay visible in the bar. */
+  .shell:not([data-board-action='true']) .position-step {
     display: none;
   }
 }
