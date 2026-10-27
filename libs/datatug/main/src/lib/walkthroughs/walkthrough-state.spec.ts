@@ -11,12 +11,15 @@ import {
   WALKTHROUGH_ACTIVE_POINTER_KEY,
   WALKTHROUGH_STATE_MAX_CAPTURES,
   WALKTHROUGH_STATE_MAX_MAP_CELLS,
+  WALKTHROUGH_STATE_MAX_RETAINED_RECORDS,
   WALKTHROUGH_STATE_MAX_TEXT_CHARS,
   WALKTHROUGH_STATE_REJECTED_WARNING,
   WalkthroughStateStore,
   walkthroughProgressKey,
   type WalkthroughActivePointer,
   type WalkthroughCapture,
+  type WalkthroughProgressBatch,
+  type WalkthroughStateWriteResult,
 } from './walkthrough-state';
 
 const REVISION_A = 'a'.repeat(64);
@@ -36,6 +39,7 @@ const resolved: IProjectRef = {
 
 class MemoryStorage implements TabStoragePort {
   readonly values = new Map<string, string>();
+  readonly writes: string[] = [];
   denyRead = false;
   denyWrite = false;
   denyRemove = false;
@@ -46,6 +50,7 @@ class MemoryStorage implements TabStoragePort {
   }
   setItem(key: string, value: string): void {
     if (this.denyWrite) throw new Error('write denied');
+    this.writes.push(key);
     this.values.set(key, value);
   }
   removeItem(key: string): void {
@@ -1267,5 +1272,583 @@ describe('WalkthroughStateStore arbitrary record columns', () => {
       }),
     ).toMatchObject({ applied: false, persisted: false, reason: 'invalid' });
     expect(opened.progress.captures).toEqual([]);
+  });
+});
+
+describe('WalkthroughProgressStore atomic batch', () => {
+  function progressWrites(storage: MemoryStorage): number {
+    return storage.writes.filter((key) => key === progressKey()).length;
+  }
+
+  it('applies several completions and typed captures as one underlying write', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const handle = open(state, REVISION_A, ['a', 'b', 'c', 'd', 'e', 'f']);
+    handle.skip('f');
+    handle.moveTo('c');
+    handle.markEventEmitted('chapter:find');
+    handle.setCapture(scalar('keep', { kind: 'string', value: 'kept' }));
+    const writesBefore = progressWrites(storage);
+
+    const recordCapture: WalkthroughCapture = {
+      kind: 'record',
+      name: 'record',
+      value: {
+        identity: { kind: 'table', source: 'demodb', table: 'orders' },
+        key: { OrderID: { kind: 'number', lexeme: '11045.50' } },
+        row: {
+          disabled: { kind: 'boolean', value: false },
+          zero: { kind: 'number', lexeme: '0' },
+          nothing: { kind: 'null' },
+        },
+      },
+    };
+    const baseline = handle.batchBaseline;
+    expect(baseline.progress).toMatchObject({
+      completed: [],
+      skipped: ['f'],
+      cursor: 'c',
+      emittedEventKeys: ['chapter:find'],
+    });
+    expect(handle.applyBatch(baseline.token, {
+      completed: ['b', 'a', 'a'],
+      captures: [
+        scalar('nothing', { kind: 'null' }),
+        scalar('flag', { kind: 'boolean', value: false }),
+        scalar('amount', { kind: 'number', lexeme: '1.50e+2' }),
+        scalar('empty', { kind: 'string', value: '' }),
+        recordCapture,
+        {
+          kind: 'incident',
+          name: 'incident',
+          value: { storeId: 'incidents', incidentId: 'incident-1' },
+        },
+      ],
+    })).toMatchObject({ applied: true, persisted: true });
+
+    // Exactly one progress write for the whole event.
+    expect(progressWrites(storage)).toBe(writesBefore + 1);
+    expect(handle.progress).toMatchObject({
+      completed: ['a', 'b'],
+      skipped: ['f'],
+      cursor: 'c',
+      emittedEventKeys: ['chapter:find'],
+    });
+    expect(handle.progress.captures.map((capture) => capture.name)).toEqual([
+      'amount',
+      'empty',
+      'flag',
+      'incident',
+      'keep',
+      'nothing',
+      'record',
+    ]);
+    expect(handle.progress.captures.find((capture) => capture.name === 'keep'))
+      .toEqual(scalar('keep', { kind: 'string', value: 'kept' }));
+    expect(handle.progress.captures.find((capture) => capture.name === 'amount'))
+      .toEqual(scalar('amount', { kind: 'number', lexeme: '1.50e+2' }));
+    expect(handle.progress.captures.find((capture) => capture.name === 'flag'))
+      .toEqual(scalar('flag', { kind: 'boolean', value: false }));
+    expect(handle.progress.captures.find((capture) => capture.name === 'empty'))
+      .toEqual(scalar('empty', { kind: 'string', value: '' }));
+    expect(handle.progress.captures.find((capture) => capture.name === 'nothing'))
+      .toEqual(scalar('nothing', { kind: 'null' }));
+
+    // The caller's proposal is copied, including nested record maps.
+    if (recordCapture.kind === 'record') {
+      (recordCapture.value.key as Record<string, WalkthroughScalar>)['OrderID'] = {
+        kind: 'string',
+        value: 'changed',
+      };
+      (recordCapture.value.row as Record<string, WalkthroughScalar>)['zero'] = {
+        kind: 'null',
+      };
+    }
+    const reopened = open(state, REVISION_A, ['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(reopened.openResult.status).toBe('restored');
+    expect(reopened.progress.captures).toEqual(handle.progress.captures);
+    expect(reopened.progress.captures.find((capture) => capture.name === 'record'))
+      .toEqual({
+        kind: 'record',
+        name: 'record',
+        value: {
+          identity: { kind: 'table', source: 'demodb', table: 'orders' },
+          key: { OrderID: { kind: 'number', lexeme: '11045.50' } },
+          row: {
+            disabled: { kind: 'boolean', value: false },
+            zero: { kind: 'number', lexeme: '0' },
+            nothing: { kind: 'null' },
+          },
+        },
+      });
+  });
+
+  it('completes previously skipped IDs without completing a skip by itself', () => {
+    const state = store();
+    const handle = open(state);
+    handle.skip('b');
+    handle.skip('c');
+    expect(handle.applyBatch(handle.batchBaseline.token, {
+      completed: [],
+      captures: [],
+    })).toMatchObject({ applied: false, reason: 'no-change' });
+    expect(handle.progress).toMatchObject({
+      completed: [],
+      skipped: ['b', 'c'],
+    });
+    expect(handle.applyBatch(handle.batchBaseline.token, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: true });
+    expect(handle.progress).toMatchObject({
+      completed: ['c'],
+      skipped: ['b'],
+      cursor: 'a',
+    });
+  });
+
+  it('refuses unknown, invalid and conflicting proposals without changing either field', () => {
+    const state = store();
+    const handle = open(state);
+    handle.complete('a');
+    handle.setCapture(scalar('keep', { kind: 'null' }));
+    const before = handle.progress;
+    const token = handle.batchBaseline.token;
+    const oversizedRow: Record<string, WalkthroughScalar> = {};
+    for (
+      let index = 0;
+      index <= WALKTHROUGH_STATE_MAX_MAP_CELLS;
+      index += 1
+    ) {
+      oversizedRow[`column-${String(index)}`] = { kind: 'null' };
+    }
+    const cases: readonly {
+      readonly batch: WalkthroughProgressBatch;
+      readonly reason: string;
+    }[] = [
+      {
+        batch: {
+          completed: ['b', 'missing'],
+          captures: [scalar('fresh', { kind: 'null' })],
+        },
+        reason: 'unknown-step',
+      },
+      {
+        batch: {
+          completed: ['b'],
+          captures: [
+            scalar('fresh', { kind: 'null' }),
+            {
+              kind: 'checkpoint',
+              name: 'later',
+              value: { kind: 'null' },
+            } as unknown as WalkthroughCapture,
+          ],
+        },
+        reason: 'invalid',
+      },
+      {
+        batch: {
+          completed: ['b'],
+          captures: [
+            scalar('fresh', { kind: 'boolean', value: true }),
+            scalar('fresh', { kind: 'boolean', value: false }),
+          ],
+        },
+        reason: 'invalid',
+      },
+      {
+        batch: {
+          completed: ['b'],
+          captures: [{
+            kind: 'scalar',
+            name: 'number',
+            value: { kind: 'float', value: 1.5 },
+          } as unknown as WalkthroughCapture],
+        },
+        reason: 'invalid',
+      },
+      {
+        batch: {
+          completed: ['b'],
+          captures: [scalar('long', {
+            kind: 'string',
+            value: 'x'.repeat(WALKTHROUGH_STATE_MAX_TEXT_CHARS + 1),
+          })],
+        },
+        reason: 'invalid',
+      },
+      {
+        batch: {
+          completed: ['b'],
+          captures: [{
+            kind: 'record',
+            name: 'wide',
+            value: {
+              identity: { kind: 'query', queryId: 'orders' },
+              key: oversizedRow,
+              row: {},
+            },
+          }],
+        },
+        reason: 'invalid',
+      },
+      {
+        batch: {
+          completed: [42 as unknown as string],
+          captures: [],
+        },
+        reason: 'invalid',
+      },
+    ];
+    for (const { batch, reason } of cases) {
+      expect(handle.applyBatch(token, batch)).toMatchObject({
+        applied: false,
+        persisted: false,
+        reason,
+      });
+      expect(handle.progress).toEqual(before);
+      expect(handle.batchBaseline.token).toBe(token);
+    }
+    expect(
+      handle.applyBatch(
+        token,
+        null as unknown as WalkthroughProgressBatch,
+      ),
+    ).toMatchObject({ applied: false, reason: 'invalid' });
+
+    // Identical duplicate names and duplicate IDs normalise instead of failing.
+    expect(handle.applyBatch(token, {
+      completed: ['b', 'b'],
+      captures: [scalar('dup', { kind: 'null' }), scalar('dup', { kind: 'null' })],
+    })).toMatchObject({ applied: true });
+    expect(handle.progress.completed).toEqual(['a', 'b']);
+    expect(handle.progress.captures.filter((capture) => capture.name === 'dup'))
+      .toHaveLength(1);
+  });
+
+  it('keeps the capture-count and combined byte bounds before any write', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const handle = open(state);
+    for (let index = 0; index < WALKTHROUGH_STATE_MAX_CAPTURES; index += 1) {
+      expect(
+        handle.setCapture(scalar(`c${String(index)}`, { kind: 'null' })).applied,
+      ).toBe(true);
+    }
+    const token = handle.batchBaseline.token;
+    const writesBefore = progressWrites(storage);
+    expect(handle.applyBatch(token, {
+      completed: ['a'],
+      captures: [scalar('extra', { kind: 'null' })],
+    })).toMatchObject({ applied: false, persisted: false, reason: 'bound' });
+    expect(handle.progress.completed).toEqual([]);
+    expect(handle.progress.captures).toHaveLength(WALKTHROUGH_STATE_MAX_CAPTURES);
+    expect(progressWrites(storage)).toBe(writesBefore);
+    expect(handle.batchBaseline.token).toBe(token);
+
+    // Replacing a capture that already fills one of the 32 slots still applies.
+    expect(handle.applyBatch(token, {
+      completed: ['a'],
+      captures: [scalar('c0', { kind: 'string', value: 'replaced' })],
+    })).toMatchObject({ applied: true, persisted: true });
+    expect(handle.progress.completed).toEqual(['a']);
+    expect(handle.progress.captures).toHaveLength(WALKTHROUGH_STATE_MAX_CAPTURES);
+    expect(handle.progress.captures.find((capture) => capture.name === 'c0'))
+      .toEqual(scalar('c0', { kind: 'string', value: 'replaced' }));
+
+    const wide = open(store());
+    const row: Record<string, WalkthroughScalar> = {};
+    for (let index = 0; index < 8; index += 1) {
+      row[`field-${String(index)}`] = {
+        kind: 'string',
+        value: 'x'.repeat(WALKTHROUGH_STATE_MAX_TEXT_CHARS),
+      };
+    }
+    expect(wide.applyBatch(wide.batchBaseline.token, {
+      completed: ['a'],
+      captures: [{
+        kind: 'record',
+        name: 'huge',
+        value: {
+          identity: { kind: 'table', source: 'demodb', table: 'orders' },
+          key: {},
+          row,
+        },
+      }],
+    })).toMatchObject({ applied: false, persisted: false, reason: 'too-large' });
+    expect(wide.progress).toMatchObject({ completed: [], captures: [] });
+    expect(wide.applyBatch(wide.batchBaseline.token, {
+      completed: ['a'],
+      captures: [],
+    })).toMatchObject({ applied: true });
+  });
+
+  it('rotates the token on every applied mutation, including same-content rewrites', () => {
+    const state = store();
+    const handle = open(state);
+    let token = handle.batchBaseline.token;
+    const mutations: readonly (() => WalkthroughStateWriteResult)[] = [
+      () => handle.complete('a'),
+      () => handle.skip('b'),
+      () => handle.moveTo('c'),
+      () => handle.setCapture(scalar('one', { kind: 'null' })),
+      () => handle.removeCapture('one'),
+      () => handle.markEventEmitted('chapter:find'),
+      () => handle.restart(),
+    ];
+    for (const mutate of mutations) {
+      expect(mutate()).toMatchObject({ applied: true });
+      const rotated = handle.batchBaseline.token;
+      expect(rotated).not.toBe(token);
+      expect(handle.applyBatch(token, {
+        completed: ['a'],
+        captures: [],
+      })).toMatchObject({ applied: false, persisted: false, reason: 'stale' });
+      token = rotated;
+    }
+
+    // Same-content ABA: an identical rewrite is still an applied commit.
+    handle.setCapture(scalar('same', { kind: 'null' }));
+    const first = handle.batchBaseline.token;
+    expect(handle.setCapture(scalar('same', { kind: 'null' }))).toMatchObject({
+      applied: true,
+    });
+    expect(handle.batchBaseline.token).not.toBe(first);
+    expect(handle.applyBatch(first, {
+      completed: ['a'],
+      captures: [],
+    })).toMatchObject({ applied: false, reason: 'stale' });
+    expect(handle.applyBatch(handle.batchBaseline.token, {
+      completed: ['a'],
+      captures: [],
+    })).toMatchObject({ applied: true });
+  });
+
+  it('refuses a foreign handle token and a token from another declaration revision', () => {
+    const state = store();
+    const first = open(state);
+    const second = open(state);
+    const firstToken = first.batchBaseline.token;
+    const secondToken = second.batchBaseline.token;
+    expect(firstToken).not.toBe(secondToken);
+    expect(second.applyBatch(firstToken, {
+      completed: ['b'],
+      captures: [],
+    })).toMatchObject({ applied: false, persisted: false, reason: 'stale' });
+    // The foreign attempt changed nothing on either handle.
+    expect(first.progress.completed).toEqual([]);
+    expect(second.progress.completed).toEqual([]);
+    expect(first.applyBatch(firstToken, {
+      completed: ['b'],
+      captures: [],
+    })).toMatchObject({ applied: true });
+
+    const beforeMigration = first.batchBaseline.token;
+    const migrated = open(state, REVISION_B, ['a', 'c']);
+    expect(migrated.openResult.status).toBe('migrated');
+    expect(migrated.batchBaseline.token).not.toBe(beforeMigration);
+    expect(migrated.applyBatch(beforeMigration, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: false, reason: 'stale' });
+    expect(first.applyBatch(beforeMigration, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: false, reason: 'stale' });
+  });
+
+  it('refuses a token whose shared store generation advanced under a sibling write', () => {
+    const state = store();
+    const first = open(state);
+    const second = open(state);
+    const token = first.batchBaseline.token;
+    expect(second.complete('b')).toMatchObject({ applied: true });
+    expect(first.applyBatch(token, {
+      completed: ['c'],
+      captures: [scalar('lost', { kind: 'null' })],
+    })).toMatchObject({ applied: false, persisted: false, reason: 'stale' });
+    expect(first.progress).toMatchObject({ completed: [], captures: [] });
+    expect(open(state).progress).toMatchObject({
+      completed: ['b'],
+      captures: [],
+    });
+    // A superseded handle keeps refusing even after re-reading its baseline;
+    // recovery is reopening it, exactly like every other mutation.
+    expect(first.applyBatch(first.batchBaseline.token, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: false, reason: 'stale' });
+    const reopened = open(state);
+    expect(reopened.applyBatch(reopened.batchBaseline.token, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: true, persisted: true });
+    expect(open(state).progress).toMatchObject({ completed: ['b', 'c'] });
+  });
+
+  it('treats an identical proposal as a no-op without writing or rotating', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const handle = open(state);
+    handle.complete('a');
+    handle.setCapture(scalar('saved', { kind: 'null' }));
+    const token = handle.batchBaseline.token;
+    const writesBefore = progressWrites(storage);
+    expect(handle.applyBatch(token, {
+      completed: ['a'],
+      captures: [scalar('saved', { kind: 'null' })],
+    })).toMatchObject({
+      applied: false,
+      persisted: true,
+      reason: 'no-change',
+    });
+    expect(handle.batchBaseline.token).toBe(token);
+    expect(progressWrites(storage)).toBe(writesBefore);
+    // The unchanged token still authorises a real change.
+    expect(handle.applyBatch(token, {
+      completed: ['b'],
+      captures: [scalar('saved', { kind: 'null' })],
+    })).toMatchObject({ applied: true, persisted: true });
+  });
+
+  it('leaves both fields coherent when the shared store refuses the write', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    for (let index = 0; index < WALKTHROUGH_STATE_MAX_RETAINED_RECORDS; index += 1) {
+      const filler = state.openProgress({
+        declaringProject: declaring,
+        walkthroughId: `filler-${String(index)}`,
+        revision: REVISION_A,
+        stepIds: ['a'],
+      });
+      expect(filler.complete('a')).toMatchObject({ applied: true, persisted: true });
+    }
+    const handle = open(state);
+    const token = handle.batchBaseline.token;
+    expect(handle.applyBatch(token, {
+      completed: ['a'],
+      captures: [scalar('blocked', { kind: 'null' })],
+    })).toMatchObject({ applied: false, persisted: false, reason: 'capacity' });
+    expect(handle.progress).toMatchObject({
+      completed: [],
+      captures: [],
+      cursor: 'a',
+    });
+    expect(handle.batchBaseline.token).toBe(token);
+
+    // Freeing one retained record makes the same token usable again.
+    expect(state.restart({
+      declaringProject: declaring,
+      walkthroughId: 'filler-0',
+    })).toMatchObject({ progressRemoved: true });
+    expect(handle.applyBatch(token, {
+      completed: ['a'],
+      captures: [scalar('blocked', { kind: 'null' })],
+    })).toMatchObject({ applied: true, persisted: true });
+    expect(open(state).progress).toMatchObject({ completed: ['a'] });
+  });
+
+  it('applies one coherent in-memory batch with a warning and rotates the token', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const handle = open(state);
+    handle.complete('a');
+    storage.denyWrite = true;
+    const token = handle.batchBaseline.token;
+    const ephemeral = scalar('ephemeral', { kind: 'string', value: 'kept' });
+    expect(handle.applyBatch(token, {
+      completed: ['b'],
+      captures: [ephemeral],
+    })).toMatchObject({
+      applied: true,
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(handle.progress).toMatchObject({ completed: ['a', 'b'] });
+    expect(handle.progress.captures).toEqual([ephemeral]);
+    expect(handle.batchBaseline.token).not.toBe(token);
+    expect(handle.applyBatch(token, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: false, reason: 'stale' });
+    // The same live realm reads the newer ephemeral record.
+    expect(open(state).progress).toMatchObject({ completed: ['a', 'b'] });
+    storage.denyWrite = false;
+    expect(handle.applyBatch(handle.batchBaseline.token, {
+      completed: ['c'],
+      captures: [],
+    })).toMatchObject({ applied: true, persisted: true });
+    expect(open(state).progress).toMatchObject({ completed: ['a', 'b', 'c'] });
+  });
+
+  it('cannot overwrite a mutation injected during validation', () => {
+    const state = store();
+    const handle = open(state);
+    const token = handle.batchBaseline.token;
+    const reentrant = {
+      kind: 'scalar',
+      name: 'reentrant',
+      get value() {
+        expect(handle.complete('b')).toMatchObject({ applied: true });
+        return { kind: 'null' };
+      },
+    } as unknown as WalkthroughCapture;
+    expect(handle.applyBatch(token, {
+      completed: ['a'],
+      captures: [reentrant],
+    })).toMatchObject({ applied: false, persisted: false, reason: 'stale' });
+    expect(handle.progress).toMatchObject({ completed: ['b'], captures: [] });
+    expect(open(state).progress).toMatchObject({ completed: ['b'] });
+  });
+
+  it('keeps the baseline snapshot defensive and its token usable', () => {
+    const state = store();
+    const handle = open(state);
+    handle.setCapture({
+      kind: 'record',
+      name: 'record',
+      value: {
+        identity: { kind: 'table', source: 'demodb', table: 'orders' },
+        key: { OrderID: { kind: 'number', lexeme: '11045' } },
+        row: { CustomerID: { kind: 'string', value: 'BOTTM' } },
+      },
+    });
+    const baseline = handle.batchBaseline;
+    expect(Object.keys(baseline.progress).sort()).toEqual([
+      'captures',
+      'completed',
+      'cursor',
+      'declaringProject',
+      'emittedEventKeys',
+      'namespace',
+      'revision',
+      'skipped',
+      'version',
+      'walkthroughId',
+    ]);
+    const capture = baseline.progress.captures[0];
+    if (capture?.kind !== 'record') throw new Error('record capture missing');
+    (capture.value.key as Record<string, WalkthroughScalar>)['OrderID'] = {
+      kind: 'string',
+      value: 'changed',
+    };
+    (capture.value.row as Record<string, WalkthroughScalar>)['CustomerID'] = {
+      kind: 'null',
+    };
+    (baseline.progress as unknown as { completed: string[] }).completed.push('a');
+    expect(handle.progress.completed).toEqual([]);
+    expect(handle.progress.captures[0]).toMatchObject({
+      value: {
+        key: { OrderID: { kind: 'number', lexeme: '11045' } },
+        row: { CustomerID: { kind: 'string', value: 'BOTTM' } },
+      },
+    });
+    // Mutating the defensive copy did not rotate the token or the state.
+    expect(handle.applyBatch(baseline.token, {
+      completed: ['a'],
+      captures: [scalar('fresh', { kind: 'null' })],
+    })).toMatchObject({ applied: true });
+    expect(handle.progress.completed).toEqual(['a']);
   });
 });

@@ -185,6 +185,38 @@ export interface WalkthroughStateWriteResult {
   readonly warning?: string;
 }
 
+declare const WALKTHROUGH_PROGRESS_TOKEN_BRAND: unique symbol;
+
+/**
+ * Opaque per-handle authority for one batch proposal. It is an object identity
+ * owned by exactly one `WalkthroughProgressStore` instance: callers may hold
+ * and pass it back, never construct, inspect, serialize or put it in a URL.
+ * Every applied mutation rotates it, so a proposal derived from superseded
+ * progress is refused even by the handle that produced it.
+ */
+export interface WalkthroughProgressToken {
+  readonly [WALKTHROUGH_PROGRESS_TOKEN_BRAND]: true;
+}
+
+/** Defensive progress copy plus the token that authorises a batch against it. */
+export interface WalkthroughProgressBaseline {
+  /** Deep defensive copy; mutating it cannot change the retained state. */
+  readonly progress: WalkthroughProgress;
+  readonly token: WalkthroughProgressToken;
+}
+
+/**
+ * One evaluated walkthrough event's complete effect on progress: the step IDs
+ * it completes plus the captures it sets. The caller decides eligibility; this
+ * store only validates the whole proposal and applies it as one mutation.
+ */
+export interface WalkthroughProgressBatch {
+  /** Step IDs to complete together in one commit. */
+  readonly completed: readonly string[];
+  /** Captures to set or replace by name; unmentioned captures are retained. */
+  readonly captures: readonly WalkthroughCapture[];
+}
+
 export type WalkthroughPointerRead =
   | {
       readonly status: 'found';
@@ -592,6 +624,47 @@ function cloneProgress(progress: WalkthroughProgress): WalkthroughProgress {
     captures: progress.captures.map(cloneCapture),
     emittedEventKeys: [...progress.emittedEventKeys],
   };
+}
+
+function newProgressToken(): WalkthroughProgressToken {
+  // The brand is a type-level claim only; authority comes from object identity.
+  return Object.freeze({}) as unknown as WalkthroughProgressToken;
+}
+
+function sameStepIds(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((stepId, index) => stepId === right[index])
+  );
+}
+
+/**
+ * Parsed captures share a canonical scalar encoding; map cell order follows the
+ * caller's insertion order, so equal encodings imply equal semantics. Any other
+ * difference is refused rather than guessed.
+ */
+function sameCapture(
+  left: WalkthroughCapture,
+  right: WalkthroughCapture,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function captureByName(
+  left: WalkthroughCapture,
+  right: WalkthroughCapture,
+): number {
+  return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+}
+
+function sameCaptures(
+  left: readonly WalkthroughCapture[],
+  right: readonly WalkthroughCapture[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((capture, index) => sameCapture(capture, right[index]))
+  );
 }
 
 function parseIdArray(
@@ -1087,6 +1160,11 @@ export class WalkthroughProgressStore {
   #progress: WalkthroughProgress;
   #generation: number;
   #durable: boolean;
+  /**
+   * Per-handle object identity, rotated on every applied commit. It is not a
+   * stored state version: it never leaves this realm and is never serialized.
+   */
+  #token: WalkthroughProgressToken = newProgressToken();
   readonly #openStatus: WalkthroughProgressOpenStatus;
   readonly #openDiscardedCaptures: number;
   readonly #openDiscardedStepIds: readonly string[];
@@ -1288,6 +1366,115 @@ export class WalkthroughProgressStore {
     return this.#commit(freshProgress(this.#input));
   }
 
+  /**
+   * Defensive progress plus the opaque token a batch proposal must present.
+   * Reading it does not mutate or rotate anything.
+   */
+  get batchBaseline(): WalkthroughProgressBaseline {
+    return { progress: this.progress, token: this.#token };
+  }
+
+  /**
+   * Applies one event's completions and captures as a single bounded commit.
+   *
+   * The whole proposal is validated first: the token must still match this
+   * handle's applied state, every completed ID must be declared, every capture
+   * must parse inside the existing value bounds, duplicate names may not
+   * conflict, and the encoded result must stay inside the progress budget.
+   * Only then is `#commit` called once — never a loop of `complete` and
+   * `setCapture`, and never a second rollback write. A refusal leaves both
+   * completions and captures exactly as they were, with the token still valid
+   * for a corrected proposal. A refusal caused by the shared store generation
+   * is different: a sibling handle has already superseded this one, so it must
+   * be reopened through `openProgress` before it may write again, exactly like
+   * the other mutations on this handle.
+   */
+  applyBatch(
+    token: WalkthroughProgressToken,
+    batch: WalkthroughProgressBatch,
+  ): WalkthroughStateWriteResult {
+    const baselineToken = this.#token;
+    if (token !== baselineToken)
+      return { applied: false, persisted: false, reason: 'stale' };
+    if (
+      !isRecord(batch) ||
+      !Array.isArray(batch.completed) ||
+      !Array.isArray(batch.captures)
+    )
+      return { applied: false, persisted: false, reason: 'invalid' };
+    // Copy caller-owned arrays before validating so a reentrant getter cannot
+    // change what is applied halfway through. A mutation it performs on this
+    // handle rotates the token, and the checks below then refuse the proposal.
+    const proposedCompleted = [...batch.completed];
+    const proposedCaptures = [...batch.captures];
+    const baseline = this.#progress;
+    const stillCurrent = (): boolean =>
+      this.#token === baselineToken && this.#progress === baseline;
+    if (!stillCurrent()) return { applied: false, persisted: false, reason: 'stale' };
+
+    const completedIds = new Set<string>();
+    for (const stepId of proposedCompleted) {
+      if (typeof stepId !== 'string')
+        return { applied: false, persisted: false, reason: 'invalid' };
+      if (!this.#hasStep(stepId))
+        return { applied: false, persisted: false, reason: 'unknown-step' };
+      completedIds.add(stepId);
+    }
+    const parsedByName = new Map<string, WalkthroughCapture>();
+    for (const candidate of proposedCaptures) {
+      const parsed = parseCapture(candidate);
+      if (!parsed) return { applied: false, persisted: false, reason: 'invalid' };
+      const existing = parsedByName.get(parsed.name);
+      if (existing !== undefined) {
+        // Identical duplicates normalise; conflicting ones never last-win.
+        if (!sameCapture(existing, parsed))
+          return { applied: false, persisted: false, reason: 'invalid' };
+        continue;
+      }
+      parsedByName.set(parsed.name, parsed);
+    }
+    if (!stillCurrent()) return { applied: false, persisted: false, reason: 'stale' };
+
+    const mergedCaptures = new Map<string, WalkthroughCapture>();
+    for (const capture of baseline.captures)
+      mergedCaptures.set(capture.name, capture);
+    for (const [name, capture] of parsedByName)
+      mergedCaptures.set(name, capture);
+    if (mergedCaptures.size > WALKTHROUGH_STATE_MAX_CAPTURES)
+      return { applied: false, persisted: false, reason: 'bound' };
+
+    // Name order matches `setCapture`, so a record written outside this store
+    // normalises on its next applied batch instead of being refused.
+    const completed = orderedByDeclaration(
+      [...baseline.completed, ...completedIds],
+      this.#stepIds,
+    );
+    const skipped = baseline.skipped.filter(
+      (stepId) => !completedIds.has(stepId),
+    );
+    const captures = [...mergedCaptures.values()].sort(captureByName);
+    if (
+      sameStepIds(completed, baseline.completed) &&
+      sameStepIds(skipped, baseline.skipped) &&
+      sameCaptures(captures, baseline.captures)
+    )
+      return this.#noChange();
+
+    const next: WalkthroughProgress = {
+      ...baseline,
+      completed,
+      skipped,
+      captures,
+    };
+    if (
+      utf8ByteLength(JSON.stringify(next)) >
+      WALKTHROUGH_STATE_MAX_PROGRESS_BYTES
+    )
+      return { applied: false, persisted: false, reason: 'too-large' };
+    if (!stillCurrent()) return { applied: false, persisted: false, reason: 'stale' };
+    return this.#commit(next);
+  }
+
   #hasStep(stepId: string): boolean {
     return typeof stepId === 'string' && this.#stepIds.includes(stepId);
   }
@@ -1305,6 +1492,9 @@ export class WalkthroughProgressStore {
       this.#progress = cloneProgress(next);
       this.#generation = write.generation ?? this.#generation;
       this.#durable = write.persisted;
+      // Every applied mutation, durable or in-memory, supersedes proposals
+      // derived from the previous progress.
+      this.#token = newProgressToken();
     }
     return {
       applied: write.applied,
