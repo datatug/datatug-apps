@@ -42,7 +42,7 @@
         [routerLink]="tree"
         [attr.aria-label]="'Open saved query · ' + displayTitle()"
         title="Open saved query"
-        (click)="widgetDef()?.name === 'SQL' && rememberChoice()"
+        (click)="rememberChoice()"
       >
         <ion-icon [icon]="openIcon" aria-hidden="true" />
         <span class="header-action-text">Open saved query</span>
@@ -96,6 +96,9 @@
   <p role="status">The previous retained run has no confirmed outcome and may already be attached. Retry the unchanged card, or review current board access before abandoning it.</p>
   <ion-button fill="outline" (click)="reviewRetainedRun()" [disabled]="running()">Review current board access</ion-button>
   @if(retainedReviewed()){<ion-button color="warning" (click)="abandonRetainedRun()" [disabled]="running()">Abandon original retry</ion-button>}
+}
+@if (!cardMode() && queryId() && remembered()) {
+  <p role="status" class="ion-padding-horizontal">Last selected from this board in this browser</p>
 }
 @let widget = widgetDef();
 @switch (widgetCase()) {
@@ -371,9 +374,6 @@
           >
         }
       } @else {
-        @if (remembered()) {
-          <p role="status">Last selected from this board in this browser</p>
-        }
         @if (sessionOnly()) {
           <p>Choices stay in this tutorial session.</p>
         } @else if (!canRemember()) {
