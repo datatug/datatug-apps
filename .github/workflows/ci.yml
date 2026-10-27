@@ -69,7 +69,7 @@ jobs:
           fi
           echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
           echo "e2e lanes: $e2e"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Test metadata classifier and verified baselines
@@ -142,7 +142,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -278,7 +278,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -307,7 +307,7 @@ jobs:
 
       - name: Cache Vite dependency pre-bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: node_modules/.vite
           key: vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -367,7 +367,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -386,7 +386,7 @@ jobs:
       # GitHub pins (apps/datatug-app/e2e/github-pins.json): globalSetup checks them out; cached on the manifest (see e2e-app).
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -406,7 +406,7 @@ jobs:
 
       - name: Set up Java for checkout Firestore emulator
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -461,7 +461,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -480,7 +480,7 @@ jobs:
       # GitHub pins (apps/datatug-app/e2e/github-pins.json): globalSetup checks them out; cached on the manifest (see e2e-app).
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -496,7 +496,7 @@ jobs:
 
       - name: Set up Java for Firebase Auth and Firestore emulators
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -543,7 +543,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -568,7 +568,7 @@ jobs:
       # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -590,7 +590,7 @@ jobs:
       - name: Restore DemoDB fixtures
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         id: demodb-fixtures
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: tmp/demodb-fixtures
           key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
@@ -632,7 +632,7 @@ jobs:
 
       - name: Save DemoDB fixtures
         if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: tmp/demodb-fixtures
           key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
@@ -674,7 +674,7 @@ jobs:
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/pnpm
       - uses: ./.github/actions/playwright-install
         with:
@@ -699,7 +699,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -724,7 +724,7 @@ jobs:
       # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -746,7 +746,7 @@ jobs:
       - name: Restore DemoDB fixtures
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         id: demodb-fixtures
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: tmp/demodb-fixtures
           key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
@@ -760,7 +760,7 @@ jobs:
 
       - name: Save DemoDB fixtures
         if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: tmp/demodb-fixtures
           key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
@@ -800,7 +800,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -825,7 +825,7 @@ jobs:
       # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -841,7 +841,7 @@ jobs:
       - name: Restore DemoDB fixtures
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         id: demodb-fixtures
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: tmp/demodb-fixtures
           key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
@@ -884,7 +884,7 @@ jobs:
 
       - name: Save DemoDB fixtures
         if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: tmp/demodb-fixtures
           key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
@@ -936,7 +936,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -955,7 +955,7 @@ jobs:
       # GitHub pins (apps/datatug-app/e2e/github-pins.json): globalSetup checks them out; cached on the manifest (see e2e-app).
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -1081,7 +1081,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout datatug-apps
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
       - name: Block DemoDB hosts
@@ -1109,7 +1109,7 @@ jobs:
       # passive (no route), so a GitHub request there escapes and fails the test.
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
@@ -1271,7 +1271,7 @@ jobs:
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout datatug-apps
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
       - name: Block DemoDB hosts
@@ -1298,7 +1298,7 @@ jobs:
       # passive (no route), so a GitHub request there escapes and fails the test.
       - name: Cache GitHub pin checkouts
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tmp/github-checkouts
           key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}

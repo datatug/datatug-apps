@@ -55,7 +55,7 @@ jobs:
       DEMODB_E2E_MAX_OVDB_REQUESTS: '40'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Authenticate private Core artifact verification
         id: core-artifact-token
