@@ -130,9 +130,16 @@ export interface WalkthroughEvaluationContext {
  * The trusted encoding of one generic route, supplied by the caller for a
  * `route.loaded` fact. `routeKind` and `assetIds` must come from the real
  * target-binding owner, never from guessed concatenation.
+ *
+ * `target` is the descriptor's own claim about the exact logical target the
+ * native route encodes. It is not caller-trust evidence: on every examined
+ * step it must equal that step's own resolved target (declared identity plus
+ * declared parameters/tutorial/key/stream/meaning and the caller's captures),
+ * so the descriptor can only witness the target it actually names. A bare
+ * target kind, a step ID or a shared `assetIds` list is never a substitute.
  */
 export interface WalkthroughRouteBinding {
-  readonly targetKind: string;
+  readonly target: WalkthroughResolvedTarget;
   readonly routeKind: string;
   readonly assetIds: readonly string[];
 }
@@ -461,6 +468,357 @@ export function resolveWalkthroughTarget(
 }
 
 /**
+ * Exact association between one trusted native descriptor's claimed logical
+ * target and the target resolved for the step under evaluation.
+ *
+ * Every field a target kind actually carries participates: identity, declared
+ * and captured parameter values, tutorial flag, record key, stream, meaning
+ * and incident reference. Named values compare as a multiset of name plus
+ * exact typed scalar, so declaration order alone never decides a match while a
+ * different name, value or multiplicity always does. Absent optional fields
+ * (`stream`, `meaning`) are distinct from present ones, and the incident list
+ * fallback (`null`) is distinct from a structured reference.
+ *
+ * Both arguments are caller data and are read through own data properties
+ * only, then normalized into fresh values; a malformed or inherited shape
+ * never matches.
+ */
+export function equalWalkthroughResolvedTarget(
+  left: unknown,
+  right: unknown,
+): boolean {
+  const leftTarget = normalizeResolvedTarget(left);
+  const rightTarget = normalizeResolvedTarget(right);
+  if (leftTarget === undefined || rightTarget === undefined) return false;
+  return equalNormalizedTargets(leftTarget, rightTarget);
+}
+
+/**
+ * Reports whether a caller-supplied value is a well-formed resolved target.
+ * Used to separate a malformed descriptor (caller error) from a well-formed
+ * descriptor that names a different target (no evidence for this step).
+ */
+export function isWalkthroughResolvedTarget(
+  value: unknown,
+): value is WalkthroughResolvedTarget {
+  return normalizeResolvedTarget(value) !== undefined;
+}
+
+interface NormalizedRouteBinding {
+  readonly target: WalkthroughResolvedTarget;
+  readonly routeKind: string;
+  readonly assetIds: readonly string[];
+}
+
+/**
+ * Reads the trusted descriptor envelope through own data properties. The
+ * claimed association is normalized too, so an inherited, empty or wrongly
+ * typed value refuses instead of behaving like evidence.
+ */
+function normalizeRouteBinding(
+  value: unknown,
+): NormalizedRouteBinding | undefined {
+  if (!isRecord(value)) return undefined;
+  const target = normalizeResolvedTarget(ownValue(value, 'target'));
+  const routeKind = ownValue(value, 'routeKind');
+  const assetIds = ownValue(value, 'assetIds');
+  if (target === undefined) return undefined;
+  if (typeof routeKind !== 'string' || routeKind.length === 0) return undefined;
+  if (!Array.isArray(assetIds)) return undefined;
+  const ids: string[] = [];
+  for (const id of assetIds) {
+    if (typeof id !== 'string') return undefined;
+    ids.push(id);
+  }
+  return { target, routeKind, assetIds: ids };
+}
+
+function equalNormalizedTargets(
+  left: WalkthroughResolvedTarget,
+  right: WalkthroughResolvedTarget,
+): boolean {
+  if (left.kind !== right.kind) return false;
+  switch (left.kind) {
+    case 'query':
+      return (
+        right.kind === 'query' &&
+        left.queryId === right.queryId &&
+        equalNamedValueMultisets(left.parameters, right.parameters)
+      );
+    case 'board':
+      return (
+        right.kind === 'board' &&
+        left.boardId === right.boardId &&
+        left.tutorial === right.tutorial &&
+        equalNamedValueMultisets(left.parameters, right.parameters)
+      );
+    case 'card':
+      return (
+        right.kind === 'card' &&
+        left.cardId === right.cardId &&
+        equalNamedValueMultisets(left.parameters, right.parameters)
+      );
+    case 'table-record':
+      return (
+        right.kind === 'table-record' &&
+        left.source === right.source &&
+        left.table === right.table &&
+        equalNamedValueMultisets(left.key, right.key)
+      );
+    case 'related':
+      return (
+        right.kind === 'related' &&
+        left.source === right.source &&
+        left.table === right.table &&
+        left.meaning === right.meaning &&
+        equalNamedValueMultisets(left.key, right.key)
+      );
+    case 'log-source':
+      return (
+        right.kind === 'log-source' &&
+        left.source === right.source &&
+        left.stream === right.stream &&
+        equalNamedValueMultisets(left.filter, right.filter)
+      );
+    case 'public-data-provider':
+      return (
+        right.kind === 'public-data-provider' &&
+        left.provider === right.provider
+      );
+    case 'incident': {
+      if (right.kind !== 'incident') return false;
+      if (left.incident === null || right.incident === null) {
+        return left.incident === null && right.incident === null;
+      }
+      return (
+        left.incident.storeId === right.incident.storeId &&
+        left.incident.incidentId === right.incident.incidentId
+      );
+    }
+    case 'check':
+      return right.kind === 'check' && left.checkId === right.checkId;
+    case 'none':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function equalNamedValueMultisets(
+  left: readonly WalkthroughResolvedNamedValue[],
+  right: readonly WalkthroughResolvedNamedValue[],
+): boolean {
+  if (left.length !== right.length) return false;
+  const consumed: boolean[] = right.map(() => false);
+  for (const entry of left) {
+    const index = right.findIndex(
+      (candidate, position) =>
+        !consumed[position] &&
+        candidate.name === entry.name &&
+        equalWalkthroughScalar(entry.value, candidate.value),
+    );
+    if (index < 0) return false;
+    consumed[index] = true;
+  }
+  return true;
+}
+
+const INVALID_OWN_VALUE = Symbol('invalid-own-value');
+
+/**
+ * Reads one caller target through own data properties into a fresh resolved
+ * target, or `undefined` when the claimed association is malformed. Every
+ * optional field is normalized, so an absent field and an own `undefined` are
+ * equivalent while an inherited or wrongly typed value is rejected.
+ */
+function normalizeResolvedTarget(
+  value: unknown,
+): WalkthroughResolvedTarget | undefined {
+  if (!isRecord(value)) return undefined;
+  switch (ownValue(value, 'kind')) {
+    case 'query': {
+      const queryId = ownText(value, 'queryId');
+      const parameters = ownNamedValues(value, 'parameters');
+      if (queryId === undefined || parameters === undefined) return undefined;
+      return { kind: 'query', queryId, parameters };
+    }
+    case 'board': {
+      const boardId = ownText(value, 'boardId');
+      const parameters = ownNamedValues(value, 'parameters');
+      const tutorial = ownValue(value, 'tutorial');
+      if (
+        boardId === undefined ||
+        parameters === undefined ||
+        typeof tutorial !== 'boolean'
+      ) {
+        return undefined;
+      }
+      return { kind: 'board', boardId, parameters, tutorial };
+    }
+    case 'card': {
+      const cardId = ownText(value, 'cardId');
+      const parameters = ownNamedValues(value, 'parameters');
+      if (cardId === undefined || parameters === undefined) return undefined;
+      return { kind: 'card', cardId, parameters };
+    }
+    case 'table-record': {
+      const source = ownText(value, 'source');
+      const table = ownText(value, 'table');
+      const key = ownNamedValues(value, 'key');
+      if (source === undefined || table === undefined || key === undefined) {
+        return undefined;
+      }
+      return { kind: 'table-record', source, table, key };
+    }
+    case 'related': {
+      const source = ownText(value, 'source');
+      const table = ownText(value, 'table');
+      const key = ownNamedValues(value, 'key');
+      const meaning = ownOptionalText(value, 'meaning');
+      if (
+        source === undefined ||
+        table === undefined ||
+        key === undefined ||
+        meaning === INVALID_OWN_VALUE
+      ) {
+        return undefined;
+      }
+      return {
+        kind: 'related',
+        source,
+        table,
+        key,
+        ...(meaning === undefined ? {} : { meaning }),
+      };
+    }
+    case 'log-source': {
+      const source = ownText(value, 'source');
+      const filter = ownNamedValues(value, 'filter');
+      const stream = ownOptionalText(value, 'stream');
+      if (
+        source === undefined ||
+        filter === undefined ||
+        stream === INVALID_OWN_VALUE
+      ) {
+        return undefined;
+      }
+      return {
+        kind: 'log-source',
+        source,
+        ...(stream === undefined ? {} : { stream }),
+        filter,
+      };
+    }
+    case 'public-data-provider': {
+      const provider = ownText(value, 'provider');
+      if (provider === undefined) return undefined;
+      return { kind: 'public-data-provider', provider };
+    }
+    case 'incident': {
+      if (!Object.hasOwn(value, 'incident')) return undefined;
+      const claimed = value['incident'];
+      if (claimed === null) return { kind: 'incident', incident: null };
+      if (!isRecord(claimed)) return undefined;
+      const storeId = ownValue(claimed, 'storeId');
+      const incidentId = ownValue(claimed, 'incidentId');
+      if (!isIdentityText(storeId) || !isIdentityText(incidentId)) {
+        return undefined;
+      }
+      return { kind: 'incident', incident: { storeId, incidentId } };
+    }
+    case 'check': {
+      const checkId = ownText(value, 'checkId');
+      if (checkId === undefined) return undefined;
+      return { kind: 'check', checkId };
+    }
+    case 'none':
+      return { kind: 'none' };
+    default:
+      return undefined;
+  }
+}
+
+function ownValue(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function ownText(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = ownValue(record, key);
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function ownOptionalText(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined | typeof INVALID_OWN_VALUE {
+  if (!Object.hasOwn(record, key)) return undefined;
+  const value = record[key];
+  if (value === undefined) return undefined;
+  return typeof value === 'string' && value.length > 0
+    ? value
+    : INVALID_OWN_VALUE;
+}
+
+function ownNamedValues(
+  record: Record<string, unknown>,
+  key: string,
+): readonly WalkthroughResolvedNamedValue[] | undefined {
+  if (!Object.hasOwn(record, key)) return undefined;
+  const list = record[key];
+  if (!Array.isArray(list)) return undefined;
+  const resolved: WalkthroughResolvedNamedValue[] = [];
+  for (const entry of list) {
+    if (!isRecord(entry)) return undefined;
+    const name = ownValue(entry, 'name');
+    if (typeof name !== 'string' || name.length === 0) return undefined;
+    const scalar = normalizeScalar(ownValue(entry, 'value'));
+    if (scalar === undefined) return undefined;
+    resolved.push({ name, value: scalar });
+  }
+  return resolved;
+}
+
+function normalizeScalar(value: unknown): WalkthroughScalar | undefined {
+  if (!isRecord(value)) return undefined;
+  let scalar: WalkthroughScalar;
+  switch (ownValue(value, 'kind')) {
+    case 'null':
+      scalar = { kind: 'null' };
+      break;
+    case 'boolean': {
+      const flag = ownValue(value, 'value');
+      if (typeof flag !== 'boolean') return undefined;
+      scalar = { kind: 'boolean', value: flag };
+      break;
+    }
+    case 'number': {
+      const lexeme = ownValue(value, 'lexeme');
+      if (typeof lexeme !== 'string' || !JSON_NUMBER_PATTERN.test(lexeme)) {
+        return undefined;
+      }
+      scalar = { kind: 'number', lexeme };
+      break;
+    }
+    case 'string': {
+      const text = ownValue(value, 'value');
+      if (typeof text !== 'string') return undefined;
+      scalar = { kind: 'string', value: text };
+      break;
+    }
+    default:
+      return undefined;
+  }
+  return isRepresentableScalar(scalar) ? scalar : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
  * Evaluates one admitted fact or explicit owner answer against the eligible
  * steps of the supplied active chapter.
  *
@@ -611,15 +969,34 @@ function evaluateRouteReached(
   if (binding === undefined) {
     return stepRefused(step, 'missing-route-binding');
   }
-  if (
-    binding.targetKind !== step.target.kind ||
-    binding.routeKind !== step.target.kind
-  ) {
+  const descriptor = normalizeRouteBinding(binding);
+  if (descriptor === undefined) {
     return stepRefused(step, 'invalid-route-binding');
   }
+  const resolution = resolveWalkthroughTarget(step.target, context.captures);
+  if (resolution.kind !== 'resolved') {
+    return stepRefused(
+      step,
+      resolution.reason === 'unsupported-target'
+        ? 'unsupported-target'
+        : 'invalid-declaration',
+    );
+  }
+  // A descriptor is only usable when its own route kind and claimed target
+  // kind agree; a contradictory envelope refuses for every examined step.
+  if (descriptor.routeKind !== descriptor.target.kind) {
+    return stepRefused(step, 'invalid-route-binding');
+  }
+  // The descriptor witnesses only the exact logical target it names: same
+  // kind, identity, declared/captured parameters, tutorial flag, key, stream,
+  // meaning or incident reference. A same-kind neighbour - or any other
+  // route - is a different target and therefore no evidence at all.
+  if (!equalWalkthroughResolvedTarget(descriptor.target, resolution.target)) {
+    return NO_MATCH;
+  }
   if (
-    activity.routeKind !== binding.routeKind ||
-    !sameStringArray(activity.assetIds, binding.assetIds)
+    activity.routeKind !== descriptor.routeKind ||
+    !sameStringArray(activity.assetIds, descriptor.assetIds)
   ) {
     return NO_MATCH;
   }
@@ -1194,9 +1571,12 @@ function matchesRecordAsset(
 ): AssetOutcome {
   if (target.kind === 'query') {
     if (!isNonEmptyText(target.queryId)) return 'refused';
-    return asset.kind === 'query' && asset.queryId === target.queryId
-      ? 'match'
-      : 'mismatch';
+    if (asset.kind !== 'query' || asset.queryId !== target.queryId) {
+      return 'mismatch';
+    }
+    // A saved-query target may still declare a key; two records of the same
+    // query are different targets and must not cross-credit each other.
+    return matchesDeclaredKey(target.key, key, captures);
   }
   if (target.kind !== 'table-record' && target.kind !== 'related') {
     return 'refused';

@@ -16,14 +16,17 @@ import type {
 import type { IProjectRef } from '../core/project-context';
 import type { WalkthroughAssetExistence } from './walkthrough-access';
 import {
+  equalWalkthroughResolvedTarget,
   equalWalkthroughScalar,
   evaluateWalkthroughCondition,
+  isWalkthroughResolvedTarget,
   resolveWalkthroughTarget,
   WALKTHROUGH_EVALUATOR_LIMITS,
   type WalkthroughConditionEvaluation,
   type WalkthroughConditionEvidence,
   type WalkthroughEvaluationContext,
   type WalkthroughResolvedTarget,
+  type WalkthroughRouteBinding,
   type WalkthroughTargetResolution,
 } from './walkthrough-condition-evaluator';
 import type {
@@ -1151,27 +1154,85 @@ describe('Guided and Explore eligibility', () => {
 });
 
 describe('route-reached', () => {
-  const steps = [
-    step({
-      id: 's1',
-      target: target('board', { boardId: 'board-1', tutorial: true }),
-      done: condition('route-reached'),
-    }),
-  ];
-  const binding = {
-    targetKind: 'board',
-    routeKind: 'board',
-    assetIds: ['board-1'],
-  };
+  function boardTargetOf(
+    boardId: string,
+    overrides: Partial<WalkthroughTarget> = {},
+  ): WalkthroughTarget {
+    return target('board', { boardId, ...overrides });
+  }
+
+  function routeStep(id: string, declared: WalkthroughTarget): WalkthroughStep {
+    return step({ id, target: declared, done: condition('route-reached') });
+  }
+
+  function boardBinding(
+    boardId: string,
+    overrides: Partial<WalkthroughRouteBinding> = {},
+  ): WalkthroughRouteBinding {
+    return {
+      target: { kind: 'board', boardId, parameters: [], tutorial: false },
+      routeKind: 'board',
+      assetIds: [boardId],
+      ...overrides,
+    };
+  }
+
+  function boardFact(boardId: string): RouteLoadedActivity {
+    return routeLoaded({ routeKind: 'board', assetIds: [boardId] });
+  }
+
+  const steps = [routeStep('s1', boardTargetOf('board-1'))];
+  const binding = boardBinding('board-1');
+
+  /**
+   * Credits every examined step from one fact whose descriptor is associated
+   * with the resolved target of `declared[0]`. Each caller authors the whole
+   * disposition it expects; nothing here is derived from the evaluator.
+   */
+  function creditedStepIds(
+    declared: readonly WalkthroughTarget[],
+    options: {
+      readonly captures?: readonly WalkthroughCapture[];
+      readonly bound?: WalkthroughResolvedTarget;
+      readonly assetIds?: readonly string[];
+    } = {},
+  ): string[] {
+    const captures = options.captures ?? [];
+    const resolvedBinding =
+      options.bound ??
+      resolvedTarget(
+        resolveWalkthroughTarget(declared[0] as WalkthroughTarget, captures),
+      );
+    const assetIds = options.assetIds ?? ['native-asset-1'];
+    const described = declared.map((declaredTarget, index) =>
+      routeStep(`step-${index + 1}`, declaredTarget),
+    );
+    return evaluated(
+      evaluate(
+        described,
+        activityEvidence(
+          routeLoaded({
+            routeKind: resolvedBinding.kind,
+            assetIds: [...assetIds],
+          }),
+          {
+            routeBinding: {
+              target: resolvedBinding,
+              routeKind: resolvedBinding.kind,
+              assetIds: [...assetIds],
+            },
+          },
+        ),
+        { captures },
+      ),
+    ).matches.map((match) => match.stepId);
+  }
 
   it('requires the exact trusted binding and route payload', () => {
     const matchedResult = evaluated(
       evaluate(
         steps,
-        activityEvidence(
-          routeLoaded({ routeKind: 'board', assetIds: ['board-1'] }),
-          { routeBinding: binding },
-        ),
+        activityEvidence(boardFact('board-1'), { routeBinding: binding }),
       ),
     );
     expect(matchedResult.matches.map((match) => match.stepId)).toEqual(['s1']);
@@ -1193,25 +1254,63 @@ describe('route-reached', () => {
     }
   });
 
-  it('refuses a missing or cross-target binding', () => {
+  it('refuses a missing binding or a malformed association', () => {
     expect(
       evaluated(evaluate(steps, activityEvidence(routeLoaded()))).refusals,
     ).toEqual([{ stepId: 's1', reason: 'missing-route-binding' }]);
-    for (const routeBinding of [
+
+    const inheritedBinding: WalkthroughRouteBinding = Object.assign(
+      Object.create({
+        target: {
+          kind: 'board',
+          boardId: 'board-1',
+          parameters: [],
+          tutorial: false,
+        },
+      }),
+      { routeKind: 'board', assetIds: ['board-1'] },
+    );
+    const malformed: readonly unknown[] = [
+      { routeKind: 'board', assetIds: ['board-1'] },
       {
-        targetKind: 'query',
+        target: { kind: 'board', boardId: 'board-1', parameters: [] },
         routeKind: 'board',
         assetIds: ['board-1'],
       },
       {
-        targetKind: 'board',
-        routeKind: 'query',
+        target: {
+          kind: 'board',
+          boardId: 'board-1',
+          parameters: [],
+          tutorial: 'yes',
+        },
+        routeKind: 'board',
         assetIds: ['board-1'],
       },
-    ]) {
+      {
+        target: {
+          kind: 'board',
+          boardId: 'board-1',
+          parameters: [{ name: 'p', value: { kind: 'number', lexeme: '1.' } }],
+          tutorial: false,
+        },
+        routeKind: 'board',
+        assetIds: ['board-1'],
+      },
+      { target: binding.target, routeKind: '', assetIds: ['board-1'] },
+      { target: binding.target, routeKind: 'board', assetIds: 'board-1' },
+      { ...binding, routeKind: 'query' },
+      inheritedBinding,
+    ];
+    for (const candidate of malformed) {
       expect(
         evaluated(
-          evaluate(steps, activityEvidence(routeLoaded(), { routeBinding })),
+          evaluate(
+            steps,
+            activityEvidence(routeLoaded(), {
+              routeBinding: candidate as WalkthroughRouteBinding,
+            }),
+          ),
         ).refusals,
       ).toEqual([{ stepId: 's1', reason: 'invalid-route-binding' }]);
     }
@@ -1236,6 +1335,270 @@ describe('route-reached', () => {
     expect(
       evaluated(evaluate(noneStep, activityEvidence(routeLoaded()))).refusals,
     ).toEqual([{ stepId: 's1', reason: 'incompatible-target' }]);
+  });
+
+  it('credits only the step whose own target the descriptor names', () => {
+    const adjacent = [
+      routeStep('board-one', boardTargetOf('board-1')),
+      routeStep('board-two', boardTargetOf('board-2')),
+    ];
+    const factForBoardOne = activityEvidence(boardFact('board-1'), {
+      routeBinding: boardBinding('board-1'),
+    });
+    expect(
+      evaluated(evaluate(adjacent, factForBoardOne)).matches.map(
+        (match) => match.stepId,
+      ),
+    ).toEqual(['board-one']);
+    // Declaration order is irrelevant: the descriptor still names one target.
+    expect(
+      evaluated(evaluate([...adjacent].reverse(), factForBoardOne)).matches.map(
+        (match) => match.stepId,
+      ),
+    ).toEqual(['board-one']);
+    // A descriptor naming board-2 is no witness for either board-1 step, and
+    // the route payload must agree with the descriptor as well.
+    expect(
+      evaluated(
+        evaluate(
+          adjacent,
+          activityEvidence(boardFact('board-1'), {
+            routeBinding: boardBinding('board-2'),
+          }),
+        ),
+      ).matches,
+    ).toEqual([]);
+    expect(
+      evaluated(
+        evaluate(
+          adjacent,
+          activityEvidence(boardFact('board-2'), {
+            routeBinding: boardBinding('board-2'),
+          }),
+        ),
+      ).matches.map((match) => match.stepId),
+    ).toEqual(['board-two']);
+    // A self-consistent descriptor for another kind is evidence for nothing
+    // here, but it is a well-formed binding rather than a malformed one.
+    const otherKind = evaluated(
+      evaluate(
+        steps,
+        activityEvidence(boardFact('board-1'), {
+          routeBinding: {
+            target: { kind: 'query', queryId: 'q1', parameters: [] },
+            routeKind: 'query',
+            assetIds: ['q1'],
+          },
+        }),
+      ),
+    );
+    expect(otherKind.matches).toEqual([]);
+    expect(otherKind.refusals).toEqual([]);
+  });
+
+  it('cannot cross-credit current or earlier Guided steps', () => {
+    const guided = [
+      routeStep('board-one', boardTargetOf('board-1')),
+      routeStep('board-two', boardTargetOf('board-2')),
+    ];
+    const atBoardTwo = evaluated(
+      evaluate(
+        guided,
+        activityEvidence(boardFact('board-1'), {
+          routeBinding: boardBinding('board-1'),
+        }),
+        { mode: 'guided', cursorStepId: 'board-two' },
+      ),
+    );
+    expect(atBoardTwo.consideredStepIds).toEqual(['board-one', 'board-two']);
+    expect(atBoardTwo.matches.map((match) => match.stepId)).toEqual([
+      'board-one',
+    ]);
+    const atBoardOne = evaluated(
+      evaluate(
+        guided,
+        activityEvidence(boardFact('board-2'), {
+          routeBinding: boardBinding('board-2'),
+        }),
+        { mode: 'guided', cursorStepId: 'board-one' },
+      ),
+    );
+    expect(atBoardOne.consideredStepIds).toEqual(['board-one']);
+    expect(atBoardOne.matches).toEqual([]);
+  });
+
+  it('separates the same asset reached with different declared values', () => {
+    const botm = boardTargetOf('board-1', {
+      parameters: [named('CustomerID', literal(scalar('BOTTM')))],
+    });
+    const alfki = boardTargetOf('board-1', {
+      parameters: [named('CustomerID', literal(scalar('ALFKI')))],
+    });
+    expect(creditedStepIds([botm, alfki])).toEqual(['step-1']);
+    expect(creditedStepIds([alfki, botm])).toEqual(['step-1']);
+
+    const tutorial = boardTargetOf('board-1', { tutorial: true });
+    const plain = boardTargetOf('board-1');
+    expect(creditedStepIds([plain, tutorial])).toEqual(['step-1']);
+    expect(creditedStepIds([tutorial, plain])).toEqual(['step-1']);
+  });
+
+  it('resolves declared values from current captures, not from the default', () => {
+    const capturedBoard = boardTargetOf('board-1', {
+      parameters: [named('CustomerID', captured('customer', scalar('BOTTM')))],
+    });
+    const withAlfki = {
+      captures: [scalarCapture('customer', scalar('ALFKI'))],
+    };
+    const boundToAlfki: WalkthroughResolvedTarget = {
+      kind: 'board',
+      boardId: 'board-1',
+      parameters: [{ name: 'CustomerID', value: scalar('ALFKI') }],
+      tutorial: false,
+    };
+    expect(
+      creditedStepIds([capturedBoard], {
+        ...withAlfki,
+        bound: boundToAlfki,
+      }),
+    ).toEqual(['step-1']);
+    // The declared default is not the resolved target while a capture exists.
+    expect(
+      creditedStepIds([capturedBoard], {
+        ...withAlfki,
+        bound: {
+          kind: 'board',
+          boardId: 'board-1',
+          parameters: [{ name: 'CustomerID', value: scalar('BOTTM') }],
+          tutorial: false,
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it('may credit every eligible step that resolves to the same exact target', () => {
+    expect(
+      creditedStepIds([boardTargetOf('board-1'), boardTargetOf('board-1')]),
+    ).toEqual(['step-1', 'step-2']);
+  });
+
+  it('compares own association fields only', () => {
+    expect(isWalkthroughResolvedTarget(binding.target)).toBe(true);
+    expect(
+      isWalkthroughResolvedTarget({
+        kind: 'board',
+        boardId: 'board-1',
+        parameters: [],
+      }),
+    ).toBe(false);
+    const inheritedTarget = Object.assign(Object.create({ tutorial: false }), {
+      kind: 'board',
+      boardId: 'board-1',
+      parameters: [],
+    });
+    expect(isWalkthroughResolvedTarget(inheritedTarget)).toBe(false);
+    const left: WalkthroughResolvedTarget = {
+      kind: 'board',
+      boardId: 'board-1',
+      parameters: [
+        { name: 'a', value: scalar(1) },
+        { name: 'b', value: scalar(2) },
+      ],
+      tutorial: false,
+    };
+    const samePairsOtherOrder: WalkthroughResolvedTarget = {
+      kind: 'board',
+      boardId: 'board-1',
+      parameters: [
+        { name: 'b', value: scalar(2) },
+        { name: 'a', value: scalar(1) },
+      ],
+      tutorial: false,
+    };
+    expect(equalWalkthroughResolvedTarget(left, samePairsOtherOrder)).toBe(
+      true,
+    );
+    expect(
+      equalWalkthroughResolvedTarget(left, {
+        ...samePairsOtherOrder,
+        parameters: [{ name: 'a', value: scalar('1') }],
+      }),
+    ).toBe(false);
+    expect(
+      equalWalkthroughResolvedTarget(left, { ...left, tutorial: true }),
+    ).toBe(false);
+  });
+
+  it('never cross-credits another target of the same kind', () => {
+    const orderKey = (id: number) => [named('OrderID', literal(scalar(id)))];
+    const table = (source: string, name: string, id: number) =>
+      target('table-record', { source, table: name, key: orderKey(id) });
+    const related = (meaning: string) =>
+      target('related', {
+        source: 'northwind',
+        table: 'Orders',
+        meaning,
+        key: orderKey(1),
+      });
+    const log = (stream: string, level: string) =>
+      target('log-source', {
+        source: 'northwind',
+        stream,
+        filter: [named('level', literal(scalar(level)))],
+      });
+    const incident = (name: string) =>
+      target('incident', { incident: captured(name, scalar(null)) });
+    const incidentCaptures: readonly WalkthroughCapture[] = [
+      incidentCapture('incident-a', {
+        storeId: 'store-1',
+        incidentId: 'INC-1',
+      }),
+      incidentCapture('incident-b', {
+        storeId: 'store-2',
+        incidentId: 'INC-2',
+      }),
+    ];
+
+    const cases: readonly (readonly [
+      WalkthroughTarget,
+      WalkthroughTarget,
+      (readonly WalkthroughCapture[])?,
+    ])[] = [
+      [target('query', { queryId: 'q1' }), target('query', { queryId: 'q2' })],
+      [
+        target('card', { cardId: 'card-1' }),
+        target('card', { cardId: 'card-2' }),
+      ],
+      [
+        target('check', { checkId: 'check-1' }),
+        target('check', { checkId: 'check-2' }),
+      ],
+      [
+        target('public-data-provider', { provider: 'provider-1' }),
+        target('public-data-provider', { provider: 'provider-2' }),
+      ],
+      [table('northwind', 'Orders', 1), table('northwind', 'Customers', 1)],
+      [table('northwind', 'Orders', 1), table('other', 'Orders', 1)],
+      [table('northwind', 'Orders', 1), table('northwind', 'Orders', 2)],
+      [related('customer'), related('employee')],
+      [log('stdout', 'error'), log('stderr', 'error')],
+      [log('stdout', 'error'), log('stdout', 'warn')],
+      [incident('incident-a'), incident('incident-b'), incidentCaptures],
+      [incident('incident-b'), incident('list-only'), incidentCaptures],
+    ];
+
+    for (const [boundTarget, sibling, captures] of cases) {
+      expect(
+        creditedStepIds([boundTarget, sibling], {
+          captures: captures ?? [],
+        }),
+      ).toEqual(['step-1']);
+      expect(
+        creditedStepIds([sibling, boundTarget], {
+          captures: captures ?? [],
+        }),
+      ).toEqual(['step-1']);
+    }
   });
 });
 
