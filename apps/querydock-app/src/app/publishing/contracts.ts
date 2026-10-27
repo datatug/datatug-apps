@@ -1,10 +1,6 @@
 import type { QueryDockSnapshot } from '@datatug/querydock';
-export interface PublicationReceipt {
-  readonly id: string;
-  readonly revision: number;
-  readonly digest: string;
-  readonly canonicalUrl: string;
-}
+import type { PublicationReceipt } from '@datatug/querydock/public-reader';
+export type { PublicationReceipt } from '@datatug/querydock/public-reader';
 export interface PublicationSession {
   readonly uid: string;
   /** Changes on every Firebase identity transition, including A -> B -> A. */

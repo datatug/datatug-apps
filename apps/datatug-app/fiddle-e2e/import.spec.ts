@@ -1,43 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-// Pin to the production contract, not a duplicate test engine/version list.
-import { QUERYDOCK_ENGINE_VERSIONS } from '@datatug/querydock/engine-versions';
-import type { QueryDockEngine } from '@datatug/querydock';
-function snapshot(engine: QueryDockEngine) {
-  return {
-    format: 'querydock-fiddle/1',
-    language: 'sql',
-    engine,
-    engineVersion: QUERYDOCK_ENGINE_VERSIONS[engine],
-    title: 'Пример private_marker_6859',
-    schemaSql:
-      'CREATE TABLE ports (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE visits (port_id INTEGER, calls INTEGER);',
-    seed: {
-      format: 'sql',
-      sql: "INSERT INTO ports VALUES (1, 'Dublin'), (2, '東京'); INSERT INTO visits VALUES (1, 3), (2, 7);",
-    },
-    queries: [
-      {
-        id: 'unused',
-        name: 'Other query',
-        sql: 'SELECT 99 AS ignored;',
-        parameters: {},
-      },
-      {
-        id: 'selected',
-        name: 'Selected query',
-        sql: "SELECT p.name, v.calls FROM ports p JOIN visits v ON p.id = v.port_id WHERE v.calls >= :minimum AND :note = 'private_value_6859' AND CAST(:enabled AS BOOLEAN) = true AND CAST(:optional AS TEXT) IS NULL ORDER BY v.calls;",
-        parameters: {
-          minimum: { type: 'number', value: 4 },
-          note: { type: 'string', value: 'private_value_6859' },
-          enabled: { type: 'boolean', value: true },
-          optional: { type: 'null', value: null },
-        },
-      },
-    ],
-    activeQueryId: 'selected',
-  };
-}
+import { snapshot } from './fiddle-fixtures';
 async function importJson(page: Page, value: unknown) {
   await page.getByLabel('Fiddle JSON file').setInputFiles({
     name: 'fiddle.json',
@@ -174,15 +137,15 @@ test('blocked storage retains imported content for download and explicit native 
   await page.getByRole('button', { name: /^Run/ }).click();
   await expect(page.locator('.grid-pane')).toContainText('東京');
 });
-test('pinned route reserves explicit revision without reading an arbitrary URL; engine misses stay 404', async ({
+test('invalid pinned reference never reads an arbitrary URL; engine misses stay 404', async ({
   page,
   request,
 }) => {
   await page.goto(
     '/fiddle/querydock/abcdefghijklmnop/2?sha256=abc&url=https://evil.test',
   );
-  await expect(page.getByRole('status')).toContainText(
-    'pinned QueryDock reference',
+  await expect(page.getByRole('alert')).toContainText(
+    'Invalid pinned reference',
   );
   expect(
     (

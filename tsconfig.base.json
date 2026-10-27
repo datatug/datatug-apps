@@ -48,6 +48,12 @@
       ],
       "@sneat/core/testing": ["./libs/testing/src/test-setup.ts"],
       "@datatug/querydock": ["./libs/querydock/src/index.ts"],
+      "@datatug/querydock/snapshot-codec": [
+        "./libs/querydock/src/lib/snapshot-codec.ts"
+      ],
+      "@datatug/querydock/public-reader": [
+        "./libs/querydock/src/lib/public-reader.ts"
+      ],
       "@datatug/querydock/engine-versions": [
         "./libs/querydock/src/lib/engine-versions.ts"
       ],

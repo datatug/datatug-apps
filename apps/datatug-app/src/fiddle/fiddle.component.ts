@@ -17,7 +17,16 @@ import {
   QueryDockWorkspaceController,
   importSnapshot,
   QUERYDOCK_ENGINE_VERSIONS,
+  exportSnapshot,
+  type QueryDockSnapshot,
 } from '@datatug/querydock';
+import { pinnedReference } from './pinned-reference';
+import {
+  readPinnedPublication,
+  pinnedPublicationSource,
+  PinnedPublicationError,
+  type PinnedPublicationReference,
+} from '@datatug/querydock/public-reader';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 
@@ -50,6 +59,16 @@ import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
           }}
           Run executes only in this browser.
         </p>
+        @if (referenceSource()) {
+          <p>
+            <a
+              [href]="referenceSource()"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Open pinned QueryDock source</a
+            >
+          </p>
+        }
         <p>
           <a href="/fiddle/import">Import another fiddle</a> ·
           <a href="/">Open DataTug</a>
@@ -70,12 +89,28 @@ import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
               and typed parameters stay in this browser. Nothing runs until you
               press Run.
             </p>
-            @if (reservedReference) {
+            @if (reference()) {
               <p role="status">
-                This pinned QueryDock reference needs the saved-reference
-                resolver. Download the fiddle from QueryDock and import its JSON
-                file here.
+                Pinned QueryDock revision {{ reference()!.revision }}.
+                {{
+                  busy()
+                    ? 'Loading and verifying complete fiddle…'
+                    : 'Use Retry or import a downloaded JSON file for recovery.'
+                }}
               </p>
+              <p>
+                <a
+                  [href]="referenceSource()"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Open pinned QueryDock source</a
+                >
+              </p>
+            }
+            @if (reference() && error()) {
+              <ion-button [disabled]="busy()" (click)="resolveReference()"
+                >Retry pinned revision</ion-button
+              >
             }
             <input
               #file
@@ -113,23 +148,159 @@ export class FiddleComponent {
   readonly busy = signal(false);
   readonly error = signal('');
   readonly imported = signal(false);
-  readonly reservedReference = /^\/fiddle\/querydock\/[^/]+\/[^/]+\/?$/.test(
-    location.pathname,
-  );
+  readonly reference = signal<PinnedPublicationReference | null>(null);
+  readonly referenceSource = signal('');
   readonly #alerts = inject(AlertController);
   #generation = 0;
+  #disposed = false;
+  #entryUrl = location.href;
+  #request: AbortController | undefined;
   #runtime: QueryDockWorkspaceController | undefined;
   constructor() {
+    const navigation = (window as Window & { navigation?: EventTarget })
+      .navigation;
+    const changed = () => {
+      if (location.href === this.#entryUrl || this.#disposed) return;
+      this.#entryUrl = location.href;
+      this.#cancelPending();
+      this.controller.set(null);
+      this.busy.set(false);
+      this.error.set('');
+      this.reference.set(null);
+      this.referenceSource.set('');
+      void this.resolveReference();
+    };
+    const leave = () => {
+      this.#disposed = true;
+      this.#cancelPending();
+    };
+    const resume = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      this.#disposed = false;
+      this.#entryUrl = '';
+      changed();
+    };
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('popstate', changed);
+    window.addEventListener('hashchange', changed);
+    window.addEventListener('pagehide', leave);
+    navigation?.addEventListener('currententrychange', changed);
     inject(DestroyRef).onDestroy(() => {
-      this.#generation++;
-      this.#runtime?.dispose();
+      leave();
+      window.removeEventListener('pageshow', resume);
+      window.removeEventListener('popstate', changed);
+      window.removeEventListener('hashchange', changed);
+      window.removeEventListener('pagehide', leave);
+      navigation?.removeEventListener('currententrychange', changed);
     });
+    void this.resolveReference();
+  }
+  #cancelPending(): void {
+    this.#generation++;
+    this.#request?.abort();
+    this.#request = undefined;
+    this.#runtime?.dispose();
+    this.#runtime = undefined;
+  }
+  #current(generation: number, url: string): boolean {
+    return (
+      !this.#disposed &&
+      generation === this.#generation &&
+      location.href === url
+    );
+  }
+  /** Every repository write is fenced; disposing a stale runtime aborts open IDB transactions. */
+  async #openSnapshot(
+    snapshot: QueryDockSnapshot,
+    generation: number,
+    url: string,
+  ): Promise<void> {
+    if (!this.#current(generation, url)) return;
+    let restored = false;
+    const repository = new IndexedDbQueryDockDraftRepository(
+      () => globalThis.indexedDB,
+      'datatug-local-fiddles',
+    );
+    const current = () => {
+      if (!this.#current(generation, url))
+        throw new DOMException('Entry changed.', 'AbortError');
+    };
+    const runtime = new QueryDockWorkspaceController(
+      {
+        load: async () => {
+          const value = await repository.load();
+          current();
+          restored = !!value;
+          return value;
+        },
+        save: async (value) => {
+          current();
+          await repository.save(value);
+        },
+        close: () => repository.close(),
+      },
+      snapshot,
+    );
+    this.#runtime = runtime;
+    await runtime.initialize();
+    if (!this.#current(generation, url)) {
+      runtime.dispose();
+      return;
+    }
+    if (restored) runtime.importSnapshot(exportSnapshot(snapshot));
+    this.imported.set(true);
+    this.controller.set(new LocalWorkspaceController(runtime, this.#alerts));
+  }
+  async resolveReference(): Promise<void> {
+    const generation = ++this.#generation,
+      url = location.href;
+    this.#request?.abort();
+    this.error.set('');
+    let reference: PinnedPublicationReference | null;
+    try {
+      reference = pinnedReference(location);
+    } catch {
+      this.reference.set(null);
+      this.referenceSource.set('');
+      this.error.set(new PinnedPublicationError('invalid').message);
+      return;
+    }
+    this.reference.set(reference);
+    if (!reference) return;
+    this.referenceSource.set(pinnedPublicationSource(reference));
+    const request = (this.#request = new AbortController());
+    this.busy.set(true);
+    try {
+      const saved = await readPinnedPublication(
+        reference,
+        fetch,
+        request.signal,
+      );
+      if (!this.#current(generation, url)) return;
+      await this.#openSnapshot(saved.snapshot, generation, url);
+    } catch (error) {
+      if (this.#current(generation, url)) {
+        this.#runtime?.dispose();
+        this.#runtime = undefined;
+        this.error.set(
+          error instanceof PinnedPublicationError
+            ? error.message
+            : 'The local workspace could not be opened. Existing drafts are unchanged.',
+        );
+      }
+    } finally {
+      if (this.#current(generation, url)) {
+        this.busy.set(false);
+        this.#request = undefined;
+      }
+    }
   }
   async importFile(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement,
       file = input.files?.[0];
     if (!file || this.busy()) return;
-    const generation = ++this.#generation;
+    const generation = ++this.#generation,
+      url = location.href;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -141,43 +312,24 @@ export class FiddleComponent {
         throw new Error(
           `Unsupported ${snapshot.engine} engine version. Import a snapshot using the bundled pinned version.`,
         );
-      if (generation !== this.#generation) return;
-      // Stable, dedicated namespace; every import adds a new draft without replacing one.
-      let restored = false;
-      const repository = new IndexedDbQueryDockDraftRepository(
-        () => globalThis.indexedDB,
-        'datatug-local-fiddles',
-      );
-      const originalLoad = repository.load.bind(repository);
-      repository.load = async () => {
-        const value = await originalLoad();
-        restored = !!value;
-        return value;
-      };
-      const runtime = new QueryDockWorkspaceController(repository, snapshot);
-      this.#runtime = runtime;
-      await runtime.initialize();
-      if (generation !== this.#generation) {
-        runtime.dispose();
-        return;
-      }
-      if (restored) runtime.importSnapshot(bytes);
-      this.imported.set(true);
-      this.controller.set(new LocalWorkspaceController(runtime, this.#alerts));
+      await this.#openSnapshot(snapshot, generation, url);
     } catch (error) {
-      this.#runtime?.dispose();
-      if (generation === this.#generation)
+      if (this.#current(generation, url)) {
+        this.#runtime?.dispose();
+        this.#runtime = undefined;
         this.error.set(
           error instanceof Error ? error.message : 'Unable to import fiddle.',
         );
+      }
     } finally {
-      if (generation === this.#generation) this.busy.set(false);
+      if (this.#current(generation, url)) this.busy.set(false);
       input.value = '';
     }
   }
   async openSaved(): Promise<void> {
     if (this.busy()) return;
-    const generation = ++this.#generation;
+    const generation = ++this.#generation,
+      url = location.href;
     this.busy.set(true);
     this.error.set('');
     const repository = new IndexedDbQueryDockDraftRepository(
@@ -195,30 +347,32 @@ export class FiddleComponent {
         throw new Error(
           'Saved fiddle engine version is unsupported. Download it from its original source and import a compatible snapshot.',
         );
-      if (generation !== this.#generation) {
+      if (!this.#current(generation, url)) {
         repository.close();
         return;
       }
       const runtime = new QueryDockWorkspaceController(repository, snapshot);
       this.#runtime = runtime;
       await runtime.initialize();
-      if (generation !== this.#generation) {
+      if (!this.#current(generation, url)) {
         runtime.dispose();
         return;
       }
       this.imported.set(false);
       this.controller.set(new LocalWorkspaceController(runtime, this.#alerts));
     } catch (error) {
-      this.#runtime?.dispose();
       repository.close();
-      if (generation === this.#generation)
+      if (this.#current(generation, url)) {
+        this.#runtime?.dispose();
+        this.#runtime = undefined;
         this.error.set(
           error instanceof Error
             ? error.message
             : 'Unable to restore local fiddles.',
         );
+      }
     } finally {
-      if (generation === this.#generation) this.busy.set(false);
+      if (this.#current(generation, url)) this.busy.set(false);
     }
   }
 }
