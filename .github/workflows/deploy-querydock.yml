@@ -1,0 +1,86 @@
+name: Deploy QueryDock (Cloudflare)
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-querydock-app
+  cancel-in-progress: false
+jobs:
+  gate:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+           github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+           github.event.workflow_run.head_repository.full_name == github.repository &&
+           github.event.workflow_run.head_sha == github.sha) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+      # Check out only the trusted default-branch github.sha. Never execute or
+      # cache workflow_run head content in this privileged workflow. The job
+      # condition binds the triggering successful main CI to this same SHA.
+      # Use the existing strict manual-equivalent gate for both triggers. It
+      # verifies current main + a completed exact-SHA whole-CI deploy-gate and
+      # avoids the automatic branch's DataTug-specific deployed-sha receipt.
+      # No override input exists; the DataTug workflow and gate stay unchanged.
+      - id: gate
+        run: bash .github/scripts/deploy-gate.sh
+        env:
+          EVENT_NAME: workflow_dispatch
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          OVERRIDE: 'false'
+          ACTOR: ${{ github.actor }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+  deploy:
+    needs: gate
+    if: needs.gate.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Authenticate private Core artifact verification
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+      - run: pnpm nx run querydock-app:package-deploy --output-style=static
+        env:
+          NX_DAEMON: 'false'
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+      - name: Publish QueryDock app Worker
+        run: pnpm exec wrangler deploy --config apps/querydock-app/wrangler.jsonc
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Record successful QueryDock deployment
+        env:
+          SHA: ${{ github.sha }}
+        run: printf '%s\n' "$SHA" > querydock-deployed-sha.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querydock-deployed-sha
+          path: querydock-deployed-sha.txt

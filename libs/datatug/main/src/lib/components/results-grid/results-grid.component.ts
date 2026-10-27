@@ -378,6 +378,7 @@ const NO_ROWS = '<span class="ag-overlay-no-rows-center">No rows.</span>';
         [columnDefs]="defs()"
         [columnTypes]="columnTypes"
         [rowData]="rowData()"
+        [localeText]="localeText()"
         [defaultColDef]="defaultColDef()"
         [headerHeight]="headerHeight()"
         [floatingFiltersHeight]="floatingFiltersHeight"
@@ -622,6 +623,7 @@ export class ResultsGridComponent {
   /** Columns, already built (usually from `resultColumnDef`); the row-number column is added here. */
   readonly columnDefs = input.required<readonly ColDef<GridRow>[]>();
   readonly rowData = input<GridRow[]>([]);
+  readonly localeText = input<Record<string, string> | undefined>(undefined);
   /** Query/result/page identity, never focus or presentation state. */
   readonly snapshotKey = input<unknown>(undefined);
   readonly analyticsScope = input('Analytics use the loaded rows');

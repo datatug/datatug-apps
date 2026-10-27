@@ -1,0 +1,621 @@
+import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
+import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
+import { assertSafeAuthLocation } from './publishing/auth-location';
+import {
+  HostListener,
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  EnvironmentInjector,
+  InjectionToken,
+  computed,
+  inject,
+  signal,
+  effect,
+  untracked,
+} from '@angular/core';
+import {
+  AlertController,
+  IonButton,
+  IonCard,
+  IonCardContent,
+  IonItemDivider,
+  IonLabel,
+} from '@ionic/angular';
+import {
+  IndexedDbQueryDockDraftRepository,
+  QueryDockWorkspaceController,
+  exportSnapshot,
+  snapshotDigest,
+} from '@datatug/querydock';
+import { iframeMarkup } from './embed/route';
+import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
+import { EXAMPLES } from './examples';
+import { encodeSnapshotFragment } from '@datatug/querydock/snapshot-transfer';
+import { receipt } from '@datatug/querydock/public-reader';
+import type { QueryDockEngine } from '@datatug/querydock';
+import { QueryDockPublicationCoordinator } from './publishing/coordinator';
+import { IndexedDbPublicationMetadata } from './publishing/metadata';
+import {
+  PUBLIC_ID,
+  readPublication,
+  PublicationApiError,
+} from './publishing/api';
+import type {
+  PublicationMetadataRepository,
+  PublicationSession,
+  PublicationReceipt,
+  PendingDeletion,
+} from './publishing/contracts';
+import { PUBLICATION_LABELS, type PublicationLabel } from './publishing/labels';
+export const QUERYDOCK_PUBLICATION_REPOSITORY =
+  new InjectionToken<PublicationMetadataRepository>(
+    'QUERYDOCK_PUBLICATION_REPOSITORY',
+    { providedIn: 'root', factory: () => new IndexedDbPublicationMetadata() },
+  );
+export const QUERYDOCK_LOGIN = new InjectionToken<
+  (language: string) => Promise<PublicationSession | null>
+>('QUERYDOCK_LOGIN', {
+  providedIn: 'root',
+  factory: () => {
+    const injector = inject(EnvironmentInjector);
+    return async (language: string) => {
+      assertSafeAuthLocation(language);
+      const { openQueryDockLogin } = await import('./publishing/login-modal');
+      return openQueryDockLogin(injector, language);
+    };
+  },
+});
+export const QUERYDOCK_WORKSPACE =
+  new InjectionToken<QueryDockWorkspaceController>('QUERYDOCK_WORKSPACE', {
+    providedIn: 'root',
+    factory: () =>
+      new QueryDockWorkspaceController(
+        new IndexedDbQueryDockDraftRepository(),
+        SAMPLE_SNAPSHOT,
+      ),
+  });
+@Component({
+  selector: 'querydock-root',
+  imports: [
+    LocalWorkspaceComponent,
+    IonButton,
+    IonCard,
+    IonCardContent,
+    IonItemDivider,
+    IonLabel,
+  ],
+  templateUrl: './app.html',
+  styleUrl: './app.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class App extends LocalWorkspaceController {
+  readonly examples = EXAMPLES;
+  readonly examplesView = signal(/\/examples\/$/.test(location.pathname));
+  readonly homepage = signal(
+    /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+      location.pathname,
+    ),
+  );
+  readonly handoffRecovery = signal('');
+  readonly handoffBusy = signal(false);
+  #handoffGeneration = 0;
+  #handoffController: AbortController | undefined;
+  readonly #login = inject(QUERYDOCK_LOGIN);
+  readonly #publicationRepository = inject(QUERYDOCK_PUBLICATION_REPOSITORY);
+  #session: PublicationSession | null = null;
+  #publicRead = 0;
+  #publicReadController: AbortController | undefined;
+  readonly signedIn = signal(false);
+  readonly publication = new QueryDockPublicationCoordinator(
+    this.#publicationRepository,
+    {
+      context: () => ({
+        localId: this.workspace.drafts.workspace().activeFiddleId,
+        snapshot: this.snapshot(),
+        bufferKey: JSON.stringify([
+          this.parameterBuffers(),
+          this.parameterErrors(),
+          this.mappingBuffer(),
+          this.mappingError(),
+        ]),
+        valid:
+          this.workspace.ready() &&
+          !this.workspace.validationError() &&
+          !this.hasParameterError(),
+      }),
+      session: () => this.#session,
+      login: async () => {
+        this.#session = await this.#login(this.locale());
+        this.signedIn.set(!!this.#session);
+        return this.#session;
+      },
+    },
+  );
+  readonly recoveredPublications = computed(() => {
+    const data = this.publication.currentMetadata();
+    return (data.publications ?? []).filter(
+      (p) => !Object.values(data.receipts).some((r) => r.id === p.receipt.id),
+    );
+  });
+  readonly publicNotice = signal('');
+  readonly copiedLink = signal('');
+  readonly pendingDeletions = computed(() =>
+    Object.entries(this.publication.metadata()).flatMap(([localId, data]) =>
+      data.deletions.map((value) => ({ ...value, localId })),
+    ),
+  );
+  constructor() {
+    super(inject(QUERYDOCK_WORKSPACE), inject(AlertController));
+    void this.workspace.initialize().then(() => this.openRoute());
+    void this.publication.initialize();
+    effect(() => {
+      this.handoffKey();
+      untracked(() => {
+        this.#handoffGeneration++;
+        this.#handoffController?.abort();
+        this.handoffBusy.set(false);
+        if (!this.hasParameterError() && !this.workspace.validationError())
+          this.actionError.set('');
+      });
+    });
+    effect(() => {
+      this.workspace.ready();
+      this.snapshot();
+      this.workspace.drafts.workspace();
+      this.workspace.validationError();
+      this.hasParameterError();
+      untracked(() => {
+        this.publication.contextChanged();
+        this.copiedLink.set('');
+      });
+    });
+    effect(() => {
+      const url = this.publication.shareReceipt()?.canonicalUrl;
+      untracked(() => {
+        if (this.copiedLink() !== url) this.copiedLink.set('');
+      });
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.#handoffGeneration++;
+      this.#handoffController?.abort();
+      this.#publicRead++;
+      this.#publicReadController?.abort();
+      this.workspace.dispose();
+      this.publication.dispose();
+    });
+  }
+  @HostListener('window:beforeunload', ['$event']) protectUnsaved(
+    event: BeforeUnloadEvent,
+  ): void {
+    if (
+      this.hasParameterError() ||
+      !!this.workspace.validationError() ||
+      ['saving', 'error'].includes(this.workspace.drafts.status().phase)
+    ) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
+  @HostListener('document:click', ['$event']) protectNavigation(
+    event: MouseEvent,
+  ): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const anchor = (event.target as Element | null)?.closest('a');
+    if (
+      !anchor ||
+      anchor.target === '_blank' ||
+      !anchor.href ||
+      anchor.download
+    )
+      return;
+    const url = new URL(anchor.href, location.href);
+    if (
+      url.href === location.href ||
+      (url.origin === location.origin &&
+        url.pathname === location.pathname &&
+        url.hash)
+    )
+      return;
+    event.preventDefault();
+    if (this.hasParameterError() || !!this.workspace.validationError()) {
+      this.actionError.set(this.t('editInvalid'));
+      return;
+    }
+    const key = this.handoffKey(),
+      original = location.href;
+    void this.workspace.drafts.flush().then(() => {
+      if (key !== this.handoffKey() || original !== location.href) return;
+      const saved = this.workspace.drafts.lastSavedWorkspace();
+      if (
+        !saved ||
+        JSON.stringify(saved) !==
+          JSON.stringify(this.workspace.drafts.workspace())
+      ) {
+        this.actionError.set(
+          this.locale() === 'ru'
+            ? 'Сохранение не подтверждено. Скачайте JSON перед переходом.'
+            : 'Saving is not confirmed. Download JSON before leaving.',
+        );
+        return;
+      }
+      location.assign(url.href);
+    });
+  }
+  @HostListener('window:popstate') onRouteChange(): void {
+    this.#publicRead++;
+    this.#publicReadController?.abort();
+    this.#handoffGeneration++;
+    this.#handoffController?.abort();
+    this.applyLocalRoute();
+  }
+  private applyLocalRoute(): void {
+    const match = /^\/(en|ru)\//.exec(location.pathname);
+    if (match) {
+      this.locale.set(match[1] as 'en' | 'ru');
+      document.documentElement.lang = match[1];
+    }
+    if (match) {
+      document
+        .querySelector('link[rel="canonical"]')
+        ?.setAttribute('href', `https://querydock.run${location.pathname}`);
+      for (const alternate of document.querySelectorAll(
+        'link[rel="alternate"][hreflang]',
+      )) {
+        const language = alternate.getAttribute('hreflang');
+        if (language === 'en' || language === 'ru')
+          alternate.setAttribute(
+            'href',
+            `https://querydock.run${location.pathname.replace(/^\/(en|ru)\//, `/${language}/`)}`,
+          );
+      }
+      document
+        .querySelector('meta[property="og:url"]')
+        ?.setAttribute('content', `https://querydock.run${location.pathname}`);
+    }
+    this.examplesView.set(/\/examples\/$/.test(location.pathname));
+    this.homepage.set(
+      /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        location.pathname,
+      ),
+    );
+    document.title = this.examplesView()
+      ? this.locale() === 'ru'
+        ? 'Примеры SQL — QueryDock'
+        : 'SQL examples — QueryDock'
+      : this.locale() === 'ru'
+        ? 'QueryDock — ваша гавань для SQL'
+        : 'QueryDock — your harbour for SQL';
+  }
+  navigateLocal(examples: boolean, locale = this.locale()): void {
+    // Retain all raw buffers in this mounted controller; no document reload.
+    this.#publicRead++;
+    this.#publicReadController?.abort();
+    this.#handoffGeneration++;
+    this.#handoffController?.abort();
+    history.pushState(null, '', `/${locale}/${examples ? 'examples/' : ''}`);
+    this.applyLocalRoute();
+  }
+  openExample(id: string): void {
+    const example = this.examples.find((value) => value.id === id);
+    if (!example || !this.workspace.ready()) return;
+    const before = this.workspace.drafts.workspace().activeFiddleId;
+    this.mutate((drafts) => drafts.createFiddle(example.snapshot));
+    if (before !== this.workspace.drafts.workspace().activeFiddleId)
+      this.navigateLocal(false);
+  }
+  cloneWorkspace(): void {
+    if (this.publication.shareReceipt() || this.latestReceipt())
+      this.forkLocally();
+    else this.duplicateFiddle();
+  }
+  private handoffKey(): string {
+    return JSON.stringify([
+      this.workspace.drafts.workspace().activeFiddleId,
+      this.snapshot(),
+      this.parameterBuffers(),
+      this.parameterErrors(),
+      this.mappingBuffer(),
+      this.mappingError(),
+    ]);
+  }
+  async openInDataTug(): Promise<void> {
+    if (
+      !this.workspace.ready() ||
+      this.workspace.validationError() ||
+      this.hasParameterError()
+    )
+      return;
+    const generation = ++this.#handoffGeneration;
+    this.#handoffController?.abort();
+    const controller = (this.#handoffController = new AbortController());
+    const key = this.handoffKey(),
+      url = location.href,
+      frame = this.snapshot();
+    // Reserve a user-activated window before asynchronous digest/compression.
+    const popup = window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
+    const current = () =>
+      generation === this.#handoffGeneration &&
+      !controller.signal.aborted &&
+      key === this.handoffKey() &&
+      url === location.href &&
+      !this.hasParameterError() &&
+      !this.workspace.validationError();
+    this.handoffBusy.set(true);
+    this.handoffRecovery.set('');
+    try {
+      const saved = this.publication.shareReceipt();
+      let target: string;
+      if (saved && (await snapshotDigest(frame)) === receipt(saved).digest) {
+        const admitted = receipt(saved);
+        target = `https://datatug.app/fiddle/querydock/${admitted.id}/${admitted.revision}?sha256=${admitted.digest}`;
+      } else {
+        const transfer = await encodeSnapshotFragment(frame, controller.signal);
+        if (!current())
+          throw new Error(
+            this.locale() === 'ru'
+              ? 'Черновик изменился. Повторите открытие.'
+              : 'The draft changed. Open it again.',
+          );
+        if (transfer.kind === 'download') {
+          popup?.close();
+          this.handoffRecovery.set(transfer.json);
+          this.publicNotice.set(
+            this.locale() === 'ru'
+              ? 'Полный запрос слишком велик для ссылки. Скачайте JSON и импортируйте его в DataTug.'
+              : 'This complete query is too large for a link. Download JSON and import it into DataTug.',
+          );
+          return;
+        }
+        target = `https://datatug.app/fiddle/import${transfer.fragment}`;
+      }
+      if (!current())
+        throw new Error(
+          this.locale() === 'ru'
+            ? 'Черновик изменился. Повторите открытие.'
+            : 'The draft changed. Open it again.',
+        );
+      if (!popup)
+        throw new Error(
+          this.locale() === 'ru'
+            ? 'Разрешите новое окно и повторите действие.'
+            : 'Allow a new window and try again.',
+        );
+      popup.location.replace(target);
+    } catch (error) {
+      popup?.close();
+      this.publicNotice.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+    } finally {
+      if (generation === this.#handoffGeneration) this.handoffBusy.set(false);
+    }
+  }
+  downloadHandoff(): void {
+    const json = this.handoffRecovery();
+    if (json) this.download(json, 'querydock-fiddle.json');
+  }
+  p(key: PublicationLabel): string {
+    return PUBLICATION_LABELS[this.locale()][key];
+  }
+  async signInOnline(): Promise<void> {
+    try {
+      this.#session = await this.#login(this.locale());
+      this.signedIn.set(!!this.#session);
+      this.publication.accountChanged();
+    } catch (error) {
+      this.publicNotice.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+    }
+  }
+  async signOutOnline(): Promise<void> {
+    this.publication.accountChanged();
+    this.#session = null;
+    this.signedIn.set(false);
+    try {
+      const { signOutPublication } =
+        await import('./publishing/firebase-session');
+      await signOutPublication();
+    } catch {
+      this.publicNotice.set('Sign-out failed. Browser edits are unchanged.');
+    }
+  }
+  saveOnline(): void {
+    void this.publication.save(() => this.confirm(this.p('unlisted')));
+  }
+  async shareOnline(embed = false): Promise<void> {
+    this.publicNotice.set('');
+    try {
+      const frame = this.snapshot(),
+        localId = this.workspace.drafts.workspace().activeFiddleId;
+      if (this.workspace.validationError() || this.hasParameterError())
+        throw new Error(this.p('needsSave'));
+      const saved = this.publication.shareReceipt();
+      if (!saved) throw new Error(this.p('needsSave'));
+      if (
+        (await snapshotDigest(frame)) !== saved.digest ||
+        exportSnapshot(frame) !== exportSnapshot(this.snapshot()) ||
+        localId !== this.workspace.drafts.workspace().activeFiddleId ||
+        this.hasParameterError() ||
+        this.workspace.validationError()
+      )
+        throw new Error(this.p('needsSave'));
+      await navigator.clipboard.writeText(
+        embed
+          ? iframeMarkup(saved.canonicalUrl, frame.title)
+          : saved.canonicalUrl,
+      );
+      this.copiedLink.set(saved.canonicalUrl);
+      this.publicNotice.set(this.p(embed ? 'embedCopied' : 'copied'));
+    } catch (error) {
+      this.publicNotice.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+    }
+  }
+  forkLocally(): void {
+    const source = this.publication.shareReceipt() ?? this.latestReceipt();
+    if (!source) return;
+    let id: string | undefined;
+    this.mutate((drafts) => {
+      id = drafts.createFiddle(this.snapshot());
+    });
+    if (id) {
+      void this.publication.setSource(id, source).then(
+        () => this.publicNotice.set(this.p('forked')),
+        (error) => this.publicNotice.set(String(error)),
+      );
+    }
+  }
+  readonly deleteConfirmation = () => this.confirm(this.p('deleteConfirm'));
+  deleteOnline(): void {
+    const saved = this.latestReceipt();
+    if (saved)
+      void this.publication.delete(
+        this.workspace.drafts.workspace().activeFiddleId,
+        saved.id,
+        () => this.confirm(this.p('deleteConfirm')),
+      );
+    else this.publicNotice.set(this.p('signIn'));
+  }
+  retryDeletion(pending: PendingDeletion & { localId: string }): void {
+    void this.publication.delete(pending.localId, pending.id, () =>
+      this.confirm(this.p('deleteConfirm')),
+    );
+  }
+  resolveRevision(): void {
+    const saved = this.latestReceipt();
+    if (saved)
+      void this.publication.refreshBase(saved.id, (revision) =>
+        this.confirm(
+          this.locale() === 'ru'
+            ? `Использовать ревизию ${revision} как основу следующего сохранения? Локальные правки останутся.`
+            : `Use revision ${revision} as the next append base? Your local edits remain unchanged.`,
+        ),
+      );
+  }
+  async openRoute(): Promise<void> {
+    this.applyLocalRoute();
+    const engineRoute =
+      /^(?:\/(?:en|ru))?\/sql\/(postgres|sqlite|duckdb)(?:\/run)?\/?$/.exec(
+        location.pathname,
+      );
+    if (engineRoute) {
+      this.mutate((drafts) =>
+        drafts.createFiddle(
+          blankSnapshot(
+            engineRoute[1] as QueryDockEngine,
+            this.t('defaultTitle'),
+          ),
+        ),
+      );
+      return;
+    }
+    const route =
+      /^\/sql\/([A-Za-z0-9_-]{16,128})(?:\/([1-9][0-9]*))?\/?$/.exec(
+        location.pathname,
+      );
+    if (route)
+      await this.openPublic(route[1], route[2] ? Number(route[2]) : undefined);
+  }
+  async openPublic(id: string, revision?: number): Promise<void> {
+    if (!PUBLIC_ID.test(id)) return;
+    if (
+      !this.workspace.ready() ||
+      this.workspace.validationError() ||
+      this.hasParameterError()
+    ) {
+      this.publicNotice.set(this.t('editInvalid'));
+      return;
+    }
+    const generation = ++this.#publicRead;
+    this.#publicReadController?.abort();
+    const controller = (this.#publicReadController = new AbortController());
+    const localId = this.workspace.drafts.workspace().activeFiddleId,
+      before = exportSnapshot(this.snapshot());
+    try {
+      await this.publication.initialize();
+      const saved = await readPublication(
+        id,
+        revision,
+        fetch,
+        controller.signal,
+      );
+      if (
+        generation !== this.#publicRead ||
+        !this.workspace.ready() ||
+        this.workspace.validationError() ||
+        this.hasParameterError() ||
+        localId !== this.workspace.drafts.workspace().activeFiddleId ||
+        before !== exportSnapshot(this.snapshot())
+      )
+        throw new Error(
+          'Draft changed while loading. Your edits are preserved.',
+        );
+      this.publication.markAvailable(saved.receipt.id);
+      const savedJson = exportSnapshot(saved.snapshot);
+      const existing = this.workspace.drafts
+        .workspace()
+        .drafts.find((draft) => {
+          const data = this.publication.metadata()[draft.id];
+          const known = [
+            ...(data?.source ? [data.source] : []),
+            ...Object.values(data?.receipts ?? {}),
+          ];
+          return (
+            known.some(
+              (r) =>
+                r.id === saved.receipt.id &&
+                r.revision === saved.receipt.revision &&
+                r.digest === saved.receipt.digest,
+            ) && exportSnapshot(draft.snapshot) === savedJson
+          );
+        });
+      let created = '';
+      this.workspace.mutate((drafts) => {
+        if (existing) {
+          created = existing.id;
+          drafts.selectFiddle(existing.id);
+        } else created = drafts.createFiddle(saved.snapshot);
+      });
+      this.resetTransitionBuffers();
+      if (!existing) await this.publication.setSource(created, saved.receipt);
+      this.publicNotice.set(
+        `${this.p('source')}: ${saved.receipt.id}/${saved.receipt.revision}`,
+      );
+    } catch (error) {
+      if (generation !== this.#publicRead) return;
+      if (error instanceof PublicationApiError && error.status === 404)
+        this.publication.markUnavailable(id);
+      let unchanged = false;
+      try {
+        unchanged =
+          localId === this.workspace.drafts.workspace().activeFiddleId &&
+          before === exportSnapshot(this.snapshot());
+      } catch {
+        /* Invalid late edits are retained without an unrelated read error. */
+      }
+      if (unchanged) this.publicNotice.set(this.p('unavailable'));
+    }
+  }
+  latestReceipt(): PublicationReceipt | undefined {
+    const data = this.publication.currentMetadata(),
+      uid = this.#session?.uid;
+    if (uid)
+      return (
+        (Object.hasOwn(data.receipts, uid) ? data.receipts[uid] : undefined) ??
+        data.source
+      );
+    return data.source ?? Object.values(data.receipts)[0];
+  }
+}

@@ -1,0 +1,105 @@
+<ion-app
+  ><ion-content>
+    @if(loading()){
+    <p role="status"><ion-spinner name="crescent" /> {{labels.loading}}</p>
+    } @if(unavailable()){
+    <p role="alert">{{labels.unavailable}}</p>
+    <ion-button (click)="load()">{{labels.retry}}</ion-button>} @if(snapshot();
+    as saved){
+    <header>
+      <h1>{{saved.title}}</h1>
+      <p>
+        {{saved.engine}} {{saved.engineVersion}} · {{labels.readOnly}}
+        {{route?.revision}}
+      </p>
+      <a [href]="canonical" target="_blank" rel="noopener noreferrer"
+        >{{labels.open}}</a
+      >
+      <ion-button (click)="run()" [disabled]="!!phase()"
+        >{{labels.run}}</ion-button
+      >
+      @if(phase(); as current){<ion-button (click)="cancel()"
+        >{{labels.cancel}}</ion-button
+      >
+      <p role="status"><ion-spinner name="crescent" /> {{labels[current]}}</p>
+      } @if(error()){
+      <p role="alert">{{error()}}</p>
+      }
+    </header>
+    <ion-card
+      ><ion-item-divider color="light"
+        ><ion-label>{{labels.schema}}</ion-label></ion-item-divider
+      ><ion-card-content>
+        <pre tabindex="0">{{saved.schemaSql}}</pre>
+      </ion-card-content></ion-card
+    >
+    <ion-card
+      ><ion-item-divider color="light"
+        ><ion-label
+          >{{labels.seed}}: {{saved.seed.format}}</ion-label
+        ></ion-item-divider
+      ><ion-card-content>
+        @if(saved.seed.format === 'sql'){
+        <pre tabindex="0">{{saved.seed.sql}}</pre>
+        }@else{@for(table of saved.seed.tables;track $index){
+        <h2>{{table.table}}</h2>
+        <p>{{table.fileName}}</p>
+        <pre tabindex="0">{{json(table.columns)}}</pre>
+        <pre tabindex="0">{{table.content}}</pre>
+        }}
+      </ion-card-content></ion-card
+    >
+    <ion-card
+      ><ion-item-divider color="light"
+        ><ion-label>{{labels.queries}}</ion-label></ion-item-divider
+      ><ion-card-content>
+        @for(query of saved.queries;track query.id){
+        <h2>
+          {{query.name}} <small>{{query.id}}</small>
+          @if(query.id===saved.activeQueryId){<small>({{labels.active}})</small>}
+        </h2>
+        <pre tabindex="0">{{query.sql}}</pre>
+        <pre tabindex="0">{{json(query.parameters)}}</pre>
+        }
+      </ion-card-content></ion-card
+    >
+    @if(result();as output){<ion-card
+      ><ion-item-divider color="light"
+        ><ion-label>{{labels.results}}</ion-label></ion-item-divider
+      ><ion-card-content>
+        <p>
+          {{output.engine}} {{output.engineVersion}} · {{output.rows.length}}
+          rows · {{output.durationMs}} ms
+        </p>
+        @if(output.truncated){
+        <p role="status">{{labels.truncated}}</p>
+        }
+        <div class="results" tabindex="0" [attr.aria-label]="labels.results">
+          <table>
+            <thead>
+              <tr>
+                @for(column of output.columns;track $index){
+                <th scope="col">
+                  {{column.name}} <small>{{column.type}}</small>
+                </th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for(row of output.rows;track $index){
+              <tr>
+                @for(cell of row;track $index){
+                <td>{{cellText(cell)}}</td>
+                }
+              </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if(!output.rows.length){
+        <p>{{labels.empty}}</p>
+        }
+      </ion-card-content></ion-card
+    >} }
+  </ion-content></ion-app
+>

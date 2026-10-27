@@ -75,7 +75,8 @@
       "dependsOn": [
         "stamp-build-info",
         "stamp-ag-grid-license",
-        "prepare-recordsetcompare"
+        "prepare-recordsetcompare",
+        "querydock-app:prepare-engines"
       ],
       "inputs": ["production", "{workspaceRoot}/tools/recordsetcompare/**/*"],
       "cache": false,
@@ -104,6 +105,11 @@
             "output": "."
           },
           {
+            "glob": "sqlite3.wasm",
+            "input": "node_modules/@sqlite.org/sqlite-wasm/dist",
+            "output": "./_querydock"
+          },
+          {
             "glob": "**/*.svg",
             "input": "node_modules/ionicons/dist/ionicons/svg",
             "output": "./svg"
@@ -112,6 +118,12 @@
             "glob": "build-info.json",
             "input": "apps/datatug-app/src",
             "output": "."
+          },
+          {
+            "glob": "**/*",
+            "input": "dist/querydock-engine-assets",
+            "output": "./_querydock",
+            "ignore": ["engines/duckdb/1.33.1-dev57.0/duckdb-eh.wasm"]
           }
         ],
         "styles": ["apps/datatug-app/src/styles.scss"],
@@ -477,7 +489,9 @@
     "e2e-watch-cloud-native": {
       "executor": "nx:run-commands",
       "cache": false,
-      "options": { "command": "node tools/watch-cloud-native-browser.mjs" }
+      "options": {
+        "command": "node tools/watch-cloud-native-browser.mjs"
+      }
     },
     "e2e-watch-cloud": {
       "executor": "nx:run-commands",
@@ -493,6 +507,28 @@
       "outputs": ["{workspaceRoot}/coverage/apps/datatug-watch"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.watch.config.ts --forbid-only"
+      }
+    },
+    "e2e-fiddle": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "typecheck-fiddle-e2e"],
+      "options": {
+        "command": "node apps/datatug-app/fiddle-e2e/run.mjs"
+      }
+    },
+    "typecheck-fiddle-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "tsc --project apps/datatug-app/tsconfig.fiddle-e2e.json --noEmit"
+      }
+    },
+    "typecheck-fiddle-worker": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node apps/querydock-app/deploy/typecheck.mjs wrangler.jsonc workers/datatug-fiddle.mjs"
       }
     }
   }
