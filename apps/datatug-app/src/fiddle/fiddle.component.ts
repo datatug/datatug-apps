@@ -2,6 +2,8 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  effect,
+  untracked,
   inject,
   signal,
 } from '@angular/core';
@@ -15,11 +17,14 @@ import { IonButton } from '@ionic/angular/ion-button';
 import {
   IndexedDbQueryDockDraftRepository,
   QueryDockWorkspaceController,
-  importSnapshot,
   QUERYDOCK_ENGINE_VERSIONS,
   exportSnapshot,
   type QueryDockSnapshot,
 } from '@datatug/querydock';
+import {
+  decodeSnapshotFragment,
+  importTransferSnapshot,
+} from '@datatug/querydock/snapshot-transfer';
 import { pinnedReference } from './pinned-reference';
 import {
   readPinnedPublication,
@@ -30,6 +35,12 @@ import {
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 
+interface OpenedSnapshot {
+  readonly runtime: QueryDockWorkspaceController;
+  readonly draftId: string;
+  readonly canonical: string;
+  readonly entry: { url: string };
+}
 /** Auth-free file entry; SQL is validated before any runtime or engine exists. */
 @Component({
   selector: 'datatug-fiddle-root',
@@ -59,6 +70,18 @@ import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
           }}
           Run executes only in this browser.
         </p>
+        @if (fragmentRetained() && recoverySnapshot()) {
+          <p role="status">
+            The import link is retained until the exact unchanged fiddle is
+            confirmed saved locally. Download imported fiddle JSON to keep a
+            backup.
+          </p>
+        }
+        @if (recoverySnapshot()) {
+          <ion-button fill="outline" (click)="downloadImported()"
+            >Download imported fiddle JSON</ion-button
+          >
+        }
         @if (referenceSource()) {
           <p>
             <a
@@ -112,6 +135,11 @@ import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
                 >Retry pinned revision</ion-button
               >
             }
+            @if (recoverySnapshot()) {
+              <ion-button fill="outline" (click)="downloadImported()"
+                >Download imported fiddle JSON</ion-button
+              >
+            }
             <input
               #file
               type="file"
@@ -150,12 +178,18 @@ export class FiddleComponent {
   readonly imported = signal(false);
   readonly reference = signal<PinnedPublicationReference | null>(null);
   readonly referenceSource = signal('');
+  readonly recoverySnapshot = signal<QueryDockSnapshot | null>(null);
+  readonly fragmentRetained = signal(false);
   readonly #alerts = inject(AlertController);
   #generation = 0;
   #disposed = false;
   #entryUrl = location.href;
   #request: AbortController | undefined;
   #runtime: QueryDockWorkspaceController | undefined;
+  readonly #pendingFragment = signal<{
+    opened: OpenedSnapshot;
+    generation: number;
+  } | null>(null);
   constructor() {
     const navigation = (window as Window & { navigation?: EventTarget })
       .navigation;
@@ -168,6 +202,8 @@ export class FiddleComponent {
       this.error.set('');
       this.reference.set(null);
       this.referenceSource.set('');
+      this.recoverySnapshot.set(null);
+      this.fragmentRetained.set(false);
       void this.resolveReference();
     };
     const leave = () => {
@@ -193,10 +229,23 @@ export class FiddleComponent {
       window.removeEventListener('pagehide', leave);
       navigation?.removeEventListener('currententrychange', changed);
     });
+    effect(() => {
+      const pending = this.#pendingFragment();
+      if (!pending) return;
+      pending.opened.runtime.drafts.lastSavedWorkspace();
+      pending.opened.runtime.drafts.workspace();
+      pending.opened.runtime.snapshot();
+      pending.opened.runtime.validationError();
+      this.controller()?.hasParameterError();
+      untracked(() =>
+        this.#clearConfirmedFragment(pending.opened, pending.generation),
+      );
+    });
     void this.resolveReference();
   }
   #cancelPending(): void {
     this.#generation++;
+    this.#pendingFragment.set(null);
     this.#request?.abort();
     this.#request = undefined;
     this.#runtime?.dispose();
@@ -214,15 +263,17 @@ export class FiddleComponent {
     snapshot: QueryDockSnapshot,
     generation: number,
     url: string,
-  ): Promise<void> {
+  ): Promise<OpenedSnapshot | undefined> {
     if (!this.#current(generation, url)) return;
+    const entry = { url },
+      canonical = exportSnapshot(snapshot);
     let restored = false;
     const repository = new IndexedDbQueryDockDraftRepository(
       () => globalThis.indexedDB,
       'datatug-local-fiddles',
     );
     const current = () => {
-      if (!this.#current(generation, url))
+      if (!this.#current(generation, entry.url))
         throw new DOMException('Entry changed.', 'AbortError');
     };
     const runtime = new QueryDockWorkspaceController(
@@ -247,15 +298,123 @@ export class FiddleComponent {
       runtime.dispose();
       return;
     }
-    if (restored) runtime.importSnapshot(exportSnapshot(snapshot));
+    if (restored) runtime.importSnapshot(canonical);
+    const draftId = runtime.drafts.activeDraft().id;
     this.imported.set(true);
     this.controller.set(new LocalWorkspaceController(runtime, this.#alerts));
+    return { runtime, draftId, canonical, entry };
+  }
+  async #confirmFragment(
+    opened: OpenedSnapshot,
+    generation: number,
+  ): Promise<void> {
+    this.#pendingFragment.set({ opened, generation });
+    // flush resolves after failed writes too. The effect also observes later Retry save receipts.
+    await opened.runtime.drafts.flush();
+    this.#clearConfirmedFragment(opened, generation);
+  }
+  #clearConfirmedFragment(opened: OpenedSnapshot, generation: number): void {
+    const { runtime, draftId, canonical, entry } = opened;
+    if (
+      this.#pendingFragment()?.opened !== opened ||
+      !this.fragmentRetained() ||
+      !this.#current(generation, entry.url) ||
+      runtime !== this.#runtime
+    )
+      return;
+    const saved = runtime.drafts.lastSavedWorkspace();
+    const draft = saved?.drafts.find((value) => value.id === draftId);
+    if (
+      !draft ||
+      saved?.activeFiddleId !== draftId ||
+      exportSnapshot(draft.snapshot) !== canonical ||
+      runtime.drafts.workspace().activeFiddleId !== draftId ||
+      runtime.validationError() ||
+      this.controller()?.hasParameterError()
+    )
+      return;
+    try {
+      if (exportSnapshot(runtime.snapshot()) !== canonical) return;
+    } catch {
+      return;
+    }
+    const previous = entry.url,
+      clean = new URL(previous);
+    clean.hash = '';
+    // This intentional URL change keeps the runtime's future autosaves authorized.
+    entry.url = clean.href;
+    this.#entryUrl = clean.href;
+    try {
+      history.replaceState(history.state, '', clean.pathname + clean.search);
+    } catch {
+      entry.url = previous;
+      this.#entryUrl = previous;
+      return;
+    }
+    this.fragmentRetained.set(false);
+    this.#pendingFragment.set(null);
+  }
+  async #resolveFragment(generation: number, url: string): Promise<void> {
+    const request = (this.#request = new AbortController());
+    let opened: OpenedSnapshot | undefined;
+    this.busy.set(true);
+    this.fragmentRetained.set(true);
+    try {
+      if (location.search)
+        throw new Error(
+          'Invalid snapshot transfer URL. Use /fiddle/import#s= with no query fields.',
+        );
+      const snapshot = await decodeSnapshotFragment(
+        location.hash,
+        request.signal,
+      );
+      if (!this.#current(generation, url)) return;
+      this.recoverySnapshot.set(snapshot);
+      opened = await this.#openSnapshot(snapshot, generation, url);
+      if (opened) await this.#confirmFragment(opened, generation);
+    } catch (error) {
+      if (this.#current(generation, opened?.entry.url ?? url)) {
+        if (!this.controller()) {
+          this.#runtime?.dispose();
+          this.#runtime = undefined;
+        }
+        this.error.set(
+          error instanceof Error
+            ? error.message
+            : 'Unable to import this snapshot link.',
+        );
+      }
+    } finally {
+      if (this.#current(generation, opened?.entry.url ?? url)) {
+        this.busy.set(false);
+        this.#request = undefined;
+      }
+    }
+  }
+  downloadImported(): void {
+    const snapshot = this.recoverySnapshot();
+    if (!snapshot) return;
+    const href = URL.createObjectURL(
+      new Blob([exportSnapshot(snapshot)], { type: 'application/json' }),
+    );
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = 'datatug-fiddle.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 0);
   }
   async resolveReference(): Promise<void> {
     const generation = ++this.#generation,
       url = location.href;
     this.#request?.abort();
     this.error.set('');
+    if (
+      location.pathname.replace(/\/$/, '') === '/fiddle/import' &&
+      location.hash
+    ) {
+      await this.#resolveFragment(generation, url);
+      return;
+    }
     let reference: PinnedPublicationReference | null;
     try {
       reference = pinnedReference(location);
@@ -307,11 +466,9 @@ export class FiddleComponent {
       if (file.size > 512 * 1024)
         throw new Error('Fiddle exceeds the 512 KiB UTF-8 limit.');
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const snapshot = importSnapshot(bytes);
-      if (snapshot.engineVersion !== QUERYDOCK_ENGINE_VERSIONS[snapshot.engine])
-        throw new Error(
-          `Unsupported ${snapshot.engine} engine version. Import a snapshot using the bundled pinned version.`,
-        );
+      const snapshot = importTransferSnapshot(bytes);
+      if (!this.#current(generation, url)) return;
+      this.recoverySnapshot.set(snapshot);
       await this.#openSnapshot(snapshot, generation, url);
     } catch (error) {
       if (this.#current(generation, url)) {

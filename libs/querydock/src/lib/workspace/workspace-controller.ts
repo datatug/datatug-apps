@@ -1,3 +1,4 @@
+import { importTransferSnapshot } from '../snapshot-transfer';
 import { computed, signal } from '@angular/core';
 import { QueryDockDraftCoordinator } from '../drafts/draft-coordinator';
 import type { DraftDownload } from '../drafts/draft-coordinator';
@@ -15,11 +16,7 @@ import type {
   QueryDockParameter,
   QueryDockSnapshot,
 } from '../snapshot';
-import {
-  exportSnapshot,
-  importSnapshot,
-  validateSnapshot,
-} from '../snapshot-codec';
+import { exportSnapshot, validateSnapshot } from '../snapshot-codec';
 export class QueryDockWorkspaceController {
   readonly drafts: QueryDockDraftCoordinator;
   readonly snapshot;
@@ -128,11 +125,7 @@ export class QueryDockWorkspaceController {
     this.snapshot.set(this.drafts.activeDraft().snapshot);
   }
   importSnapshot(source: string | Uint8Array): void {
-    const snapshot = importSnapshot(source);
-    if (snapshot.engineVersion !== QUERYDOCK_ENGINE_VERSIONS[snapshot.engine])
-      throw new Error(
-        `Unsupported ${snapshot.engine} engine version. Import a snapshot using the bundled pinned version.`,
-      );
+    const snapshot = importTransferSnapshot(source);
     this.mutate((drafts) => drafts.createFiddle(snapshot));
   }
   /** True only when this request actually restored a stored workspace and remains current. */

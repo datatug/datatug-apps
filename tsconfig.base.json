@@ -48,6 +48,9 @@
       ],
       "@sneat/core/testing": ["./libs/testing/src/test-setup.ts"],
       "@datatug/querydock": ["./libs/querydock/src/index.ts"],
+      "@datatug/querydock/snapshot-transfer": [
+        "./libs/querydock/src/lib/snapshot-transfer.ts"
+      ],
       "@datatug/querydock/snapshot-codec": [
         "./libs/querydock/src/lib/snapshot-codec.ts"
       ],
