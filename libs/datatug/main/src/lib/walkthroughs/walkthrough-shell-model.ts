@@ -1,0 +1,95 @@
+import type { WalkthroughStepStatus } from './walkthrough-route-coordinator';
+import type { WalkthroughMode } from './walkthrough-state';
+
+/**
+ * The authored chapter content the Guided/Explore shell renders. It carries no
+ * project identity, resolved route, capture value or target parameters: the
+ * parent runtime owns admission, validation, navigation and progress.
+ */
+export interface WalkthroughShellChapter {
+  readonly title: string;
+  readonly why: string;
+}
+
+/**
+ * The current step as the parent has admitted it.
+ *
+ * `ordinal` is 1-based; `ordinal` and `total` count the chapter's steps in the
+ * current mode, not every declared step.
+ */
+export interface WalkthroughShellStep {
+  readonly id: string;
+  readonly title: string;
+  readonly why: string;
+  /** Authored plaintext; the shell shows it only behind the hint disclosure. */
+  readonly hint: string;
+  readonly status: WalkthroughStepStatus;
+  readonly ordinal: number;
+  readonly total: number;
+}
+
+/**
+ * One checklist row the parent has already filtered to the available steps of
+ * this chapter and mode. Clicking a row emits only its own step ID; the shell
+ * never marks it complete, skipped or current.
+ */
+export interface WalkthroughShellChecklistRow {
+  readonly id: string;
+  readonly title: string;
+  readonly status: WalkthroughStepStatus;
+  readonly current: boolean;
+}
+
+/** A parent-composed busy/refusal notice, rendered as plain text. */
+export interface WalkthroughShellNotice {
+  readonly text: string;
+  readonly tone: 'info' | 'warning' | 'danger';
+}
+
+/**
+ * The narrow render model for one admitted chapter state.
+ *
+ * A body-action step (`boardAction`) renders only its position and **Exit**:
+ * the board tutorial owns every other control for that step, so the shell must
+ * not duplicate Next/Previous/Show me/Restart/Explore/checklist, and it does not
+ * render `notice`/`busy` either — the board tutorial reports those itself.
+ */
+export interface WalkthroughShellView {
+  readonly chapter: WalkthroughShellChapter;
+  /** `null` when no declared step is current (for example a terminal state). */
+  readonly step: WalkthroughShellStep | null;
+  readonly mode: WalkthroughMode;
+  /** True only while the current step is an admitted board-action step. */
+  readonly boardAction: boolean;
+  readonly checklist: readonly WalkthroughShellChecklistRow[];
+  readonly busy: boolean;
+  readonly notice?: WalkthroughShellNotice | null;
+  readonly canPrevious: boolean;
+  readonly canNext: boolean;
+  /** Parent marks a read-and-acknowledge step eligible for the explicit Got it. */
+  readonly acknowledgeEligible: boolean;
+  /**
+   * An explicit focus request. The parent increments it after a manual step
+   * change; the shell then focuses its heading. An unchanged value never moves
+   * focus, so a refreshed or network-delivered status cannot steal it.
+   */
+  readonly focusRequest?: number;
+  /** Parent-composed polite announcement, for example a completion from a signal. */
+  readonly announcement?: string;
+}
+
+/**
+ * Every explicit user intent the shell can emit. It never navigates, executes,
+ * records progress or acknowledges on its own: the parent runtime decides what
+ * each command means.
+ */
+export type WalkthroughShellCommand =
+  | { readonly kind: 'show-target' }
+  | { readonly kind: 'previous' }
+  | { readonly kind: 'next' }
+  | { readonly kind: 'skip' }
+  | { readonly kind: 'acknowledge' }
+  | { readonly kind: 'restart' }
+  | { readonly kind: 'explore' }
+  | { readonly kind: 'exit' }
+  | { readonly kind: 'select-step'; readonly stepId: string };
