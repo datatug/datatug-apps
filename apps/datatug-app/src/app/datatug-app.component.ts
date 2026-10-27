@@ -4,11 +4,14 @@ import {
   Component,
   DestroyRef,
   EnvironmentInjector,
+  InjectionToken,
   afterNextRender,
   computed,
   inject,
   signal,
+  type Type,
 } from '@angular/core';
+import { NgComponentOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map } from 'rxjs';
 import { isCheckoutShellAddress } from './checkout/checkout-privacy-state';
@@ -39,6 +42,67 @@ import { ResizableMenuDirective } from '@sneat/ui';
 import { PRODUCT_PROFILE } from '@datatug/product-profiles';
 import { PageToolbarAdoption } from './page-toolbar-adoption';
 
+/**
+ * Loads the lazily rendered session host. The dynamic import stays inside this
+ * factory (never the eager module closure); the token exists so a spec can
+ * exercise the rejected-import diagnostic without touching the real chunk.
+ */
+export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
+  () => Promise<Type<unknown>>
+>('WALKTHROUGH_SESSION_HOST_LOADER', {
+  providedIn: 'root',
+  factory: () => () =>
+    import('@sneat/datatug-main').then(
+      (module) => module.WalkthroughSessionHostComponent,
+    ),
+});
+
+/**
+ * The app root's only reference to the lazy walkthrough session host.
+ *
+ * `@sneat/datatug-main` is a lazily loaded library (its route table is imported
+ * on demand), so the eager app shell must not statically import it. This tiny
+ * slot is rendered inside the root's `@defer (on idle)` block; only then does
+ * it ask for the host component; the host binds the root session coordinator
+ * on the first real primary activation. It renders no UI and owns no
+ * walkthrough state.
+ */
+@Component({
+  selector: 'sneat-datatug-walkthrough-session-host-slot',
+  template: `
+    @if (component(); as component) {
+      <ng-container *ngComponentOutlet="component" />
+    }
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [NgComponentOutlet],
+})
+export class WalkthroughSessionHostSlotComponent {
+  protected readonly component = signal<Type<unknown> | undefined>(undefined);
+  private readonly loadHost = inject(WALKTHROUGH_SESSION_HOST_LOADER);
+  private readonly errorLogger = inject(ErrorLogger);
+
+  public constructor() {
+    void this.loadHost()
+      .then((component) => this.component.set(component))
+      .catch((reason: unknown) => {
+        // A rejected chunk/barrel load silently degrades the whole persistent
+        // lifetime, so it is observable through the app's existing error
+        // logger. The diagnostic is bounded: no address, query, principal or
+        // user content, only the failure kind.
+        this.errorLogger.logError(
+          new Error(
+            `The walkthrough session runtime did not load (${
+              reason instanceof Error ? reason.name : 'unknown error'
+            }).`,
+          ),
+          'Walkthrough session runtime unavailable',
+          { report: false, feedback: false, show: false },
+        );
+      });
+  }
+}
+
 @Component({
   selector: 'sneat-datatug-root',
   templateUrl: 'datatug-app.component.html',
@@ -59,6 +123,7 @@ import { PageToolbarAdoption } from './page-toolbar-adoption';
     IonButton,
     RouterOutlet,
     RouterLink,
+    WalkthroughSessionHostSlotComponent,
   ],
 })
 export class DatatugAppComponent {

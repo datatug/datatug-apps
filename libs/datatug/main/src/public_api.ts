@@ -190,3 +190,8 @@ export {
   WalkthroughIssueCode,
   type WalkthroughIssue,
 } from './lib/walkthroughs/walkthrough-error';
+
+// The app root's lazily rendered binding of the one root walkthrough session
+// owner. Exported so it can be referenced only inside `@defer (on idle)`; it
+// renders no UI and exposes no runtime DTO.
+export { WalkthroughSessionHostComponent } from './lib/walkthroughs/walkthrough-session-host.component';

@@ -1,5 +1,5 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, DeferBlockState, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { MenuController } from '@ionic/angular/menu-controller';
@@ -28,7 +28,7 @@ interface ShellInternals {
 const peek = (c: DatatugAppComponent): ShellInternals =>
   c as unknown as ShellInternals;
 
-import { DatatugAppComponent } from './datatug-app.component';
+import { DatatugAppComponent, WALKTHROUGH_SESSION_HOST_LOADER } from './datatug-app.component';
 
 describe('AppComponent', () => {
   let fixture: ComponentFixture<DatatugAppComponent>;
@@ -212,5 +212,131 @@ describe('DatatugAppComponent shell — rendered under each profile token', () =
     expect(link.getAttribute('aria-label')).toBe('Incidentius home');
     expect(link.textContent?.trim()).toBe('Incidentius');
     expect(link.querySelector('.brand-planned-badge')).toBeNull();
+  });
+});
+
+describe('DatatugAppComponent — lazy walkthrough session host', () => {
+  let logError: ReturnType<typeof vi.fn>;
+
+  const render = async (): Promise<ComponentFixture<DatatugAppComponent>> => {
+    logError = vi.fn();
+    await TestBed.configureTestingModule({
+      imports: [DatatugAppComponent],
+      providers: [
+        provideRouter([]),
+        { provide: MenuController, useValue: { close: vi.fn() } },
+        authMock(),
+        {
+          provide: ErrorLogger,
+          useValue: {
+            logError,
+            logErrorHandler: vi.fn(() => vi.fn()),
+          },
+        },
+      ],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DatatugAppComponent);
+    fixture.detectChanges();
+    return fixture;
+  };
+
+  it('keeps the session host inside one idle defer block, out of the eager render', async () => {
+    const fixture = await render();
+
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-walkthrough-session-host',
+      ),
+    ).toBeNull();
+
+    // Exactly one defer block owns the root watcher; it is not part of the
+    // eager app shell render. The host's own spec proves it renders once when
+    // that block completes.
+    const blocks = await fixture.getDeferBlocks();
+    expect(blocks).toHaveLength(1);
+  });
+
+  it(
+    'instantiates the real lazily imported host once when the idle defer block completes',
+    async () => {
+      const fixture = await render();
+      const blocks = await fixture.getDeferBlocks();
+      expect(blocks).toHaveLength(1);
+
+      await blocks[0]?.render(DeferBlockState.Complete);
+      fixture.detectChanges();
+      await vi.waitFor(
+        () => {
+          fixture.detectChanges();
+          expect(
+            fixture.nativeElement.querySelector(
+              'sneat-datatug-walkthrough-session-host',
+            ),
+          ).toBeTruthy();
+        },
+        { timeout: 15000, interval: 100 },
+      );
+
+      // The slot resolved the real dynamic import and rendered the actual host
+      // through NgComponentOutlet; the host's own spec proves that component
+      // resolves the one root coordinator the real page injects.
+      expect(
+        fixture.nativeElement.querySelectorAll(
+          'sneat-datatug-walkthrough-session-host',
+        ),
+      ).toHaveLength(1);
+      expect(logError).not.toHaveBeenCalled();
+    },
+    30000,
+  );
+
+  it('reports a bounded diagnostic when the lazy runtime import rejects', async () => {
+    const logError = vi.fn();
+    await TestBed.configureTestingModule({
+      imports: [DatatugAppComponent],
+      providers: [
+        provideRouter([]),
+        { provide: MenuController, useValue: { close: vi.fn() } },
+        authMock(),
+        {
+          provide: ErrorLogger,
+          useValue: {
+            logError,
+            logErrorHandler: vi.fn(() => vi.fn()),
+          },
+        },
+        {
+          provide: WALKTHROUGH_SESSION_HOST_LOADER,
+          useValue: () =>
+            Promise.reject(
+              new Error('chunk https://example.com/private?uid=abc failed'),
+            ),
+        },
+      ],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DatatugAppComponent);
+    fixture.detectChanges();
+    const blocks = await fixture.getDeferBlocks();
+    await blocks[0]?.render(DeferBlockState.Complete);
+    fixture.detectChanges();
+
+    await vi.waitFor(() => expect(logError).toHaveBeenCalled());
+    const [error, message, options] = logError.mock.calls[0] ?? [];
+    expect(String(error)).not.toContain('https://example.com');
+    expect(String(error)).not.toContain('uid=abc');
+    expect(String(message)).not.toContain('https://example.com');
+    expect(String(message)).not.toContain('uid=abc');
+    expect(options).toMatchObject({
+      report: false,
+      feedback: false,
+      show: false,
+    });
+    expect(
+      fixture.nativeElement.querySelector(
+        'sneat-datatug-walkthrough-session-host',
+      ),
+    ).toBeNull();
   });
 });

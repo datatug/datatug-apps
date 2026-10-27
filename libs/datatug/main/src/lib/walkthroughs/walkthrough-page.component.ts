@@ -28,12 +28,9 @@ import {
   type ViewDidLeave,
   type ViewWillEnter,
 } from '@ionic/angular';
-import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
-import { map, of } from 'rxjs';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
 import {
-  WALKTHROUGH_ANONYMOUS_IDENTITY,
   WalkthroughRouteCoordinator,
   type WalkthroughChapterRow,
   type WalkthroughPageFailure,
@@ -41,35 +38,20 @@ import {
 } from './walkthrough-route-coordinator';
 
 /**
- * The page's private-context identity: a real Firebase uid only for an
- * authenticated, non-anonymous principal. The raw token/email never enters it.
- */
-function walkthroughIdentity(
-  authState: ISneatAuthState | null | undefined,
-): string {
-  const user = authState?.user;
-  return authState?.status === 'authenticated' &&
-    !!user?.uid &&
-    user.isAnonymous !== true
-    ? `user:${user.uid}`
-    : WALKTHROUGH_ANONYMOUS_IDENTITY;
-}
-
-/**
  * The ordinary `/1` walkthrough route page: the walkthrough index
  * (`…/walkthrough/<id>`) and one chapter (`…/walkthrough/<id>/<chapterId>`).
  *
  * It renders only declaration content, the access prompt, the readiness notice
  * and this tab's retained step status. It never opens a target, runs SQL or a
- * Check, applies a capture or mutates progress. The later activity driver
- * expands the chapter body through this page's coordinator.
+ * Check, applies a capture or mutates progress. It is a binding client of the
+ * one root session owner: a target route of the same project takes over the
+ * admitted chapter lifetime without this page's Ionic leave destroying it.
  */
 @Component({
   selector: 'sneat-datatug-walkthrough-page',
   templateUrl: './walkthrough-page.component.html',
   styleUrls: ['./walkthrough-page.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  providers: [WalkthroughRouteCoordinator],
   imports: [
     RouterLink,
     NoticeCardComponent,
@@ -96,7 +78,8 @@ function walkthroughIdentity(
 export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
   public readonly state = inject(WalkthroughRouteCoordinator);
   private readonly route = inject(ActivatedRoute);
-  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  /** Ionic keeps this page alive while it is hidden; only a visible page drives. */
+  #visible = true;
 
   protected readonly title = computed(
     () =>
@@ -108,20 +91,17 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
   public constructor() {
     this.state.bindRoute(this.route);
     const destroyRef = inject(DestroyRef);
-    // Identity first: the first declaration load must use the current
-    // principal, and a later user A → user B switch is not just a boolean.
-    const identity$ =
-      this.auth?.authState.pipe(map(walkthroughIdentity)) ??
-      of(WALKTHROUGH_ANONYMOUS_IDENTITY);
-    identity$
-      .pipe(takeUntilDestroyed(destroyRef))
-      .subscribe((identity) => this.state.setIdentity(identity));
-    this.route.paramMap
-      .pipe(takeUntilDestroyed(destroyRef))
-      .subscribe(() => void this.state.load());
+    this.route.paramMap.pipe(takeUntilDestroyed(destroyRef)).subscribe(() => {
+      if (!this.#visible) return;
+      this.state.bindRoute(this.route);
+      void this.state.enterRoute(this.route);
+    });
     this.route.queryParamMap
       .pipe(takeUntilDestroyed(destroyRef))
-      .subscribe((query) => this.state.applyRouteQuery(query));
+      .subscribe((query) => {
+        if (!this.#visible) return;
+        this.state.applyRouteQuery(query);
+      });
   }
 
   protected changeMode(value: string | number | undefined): void {
@@ -130,20 +110,25 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
     }
   }
 
-  /** Ionic can cache and re-enter this page: re-read the declaration and gate. */
+  /** Ionic can cache and re-enter this page. */
   public ionViewWillEnter(): void {
-    // The route subscriptions already load the first entry; reenter() only
-    // reloads after a real Ionic-cached leave.
-    this.state.reenter();
+    const wasHidden = !this.#visible;
+    this.#visible = true;
+    if (!wasHidden) return;
+    // Bind the route this entry actually shows; the root session owner decides
+    // whether that is a new admission or the already-admitted same address.
+    this.state.bindRoute(this.route);
+    void this.state.enterRoute(this.route);
   }
 
   /**
-   * A cached page is only suspended, not destroyed: it clears its private
-   * view and fences in-flight answers, then reloads on the next real entry.
-   * Final owner-event disposal happens once, with the component itself.
+   * A cached page is only hidden, never destroyed: the root session owner keeps
+   * the admitted chapter when a same-project target route takes over. A hidden
+   * page's stale route subscriptions are ignored, so they cannot ghost-reload
+   * or control the active session after leave.
    */
   public ionViewDidLeave(): void {
-    this.state.suspend();
+    this.#visible = false;
   }
 
   protected chapterStatusLabel(row: WalkthroughChapterRow): string {

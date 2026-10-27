@@ -1,16 +1,9 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import {
-  Router,
-  provideRouter,
-  type Routes,
-} from '@angular/router';
+import { Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import {
-  SneatAuthStateService,
-  type ISneatAuthState,
-} from '@sneat/auth-core';
+import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import { addIcons } from 'ionicons';
 import {
   alertCircleOutline,
@@ -38,9 +31,7 @@ import { GithubProjectReaderService } from '../services/repo/github/github-proje
 import { parseWalkthroughDeclaration } from './walkthrough-declaration';
 import { WalkthroughPageComponent } from './walkthrough-page.component';
 import { WalkthroughReadinessService } from './walkthrough-readiness.service';
-import {
-  WALKTHROUGH_TAB_STORE,
-} from './walkthrough-route-coordinator';
+import { WALKTHROUGH_TAB_STORE } from './walkthrough-route-coordinator';
 import { WalkthroughSourceReaderService } from './walkthrough-source-reader.service';
 import { WalkthroughStateStore } from './walkthrough-state';
 import {
@@ -188,10 +179,7 @@ function readResult(
   };
 }
 
-function step(
-  id: string,
-  modes?: readonly string[],
-): Record<string, unknown> {
+function step(id: string, modes?: readonly string[]): Record<string, unknown> {
   return {
     id,
     title: id,
@@ -462,7 +450,10 @@ describe('WalkthroughRouteCoordinator', () => {
 
   async function open(
     url: string,
-  ): Promise<{ harness: RouterTestingHarness; page: WalkthroughPageComponent }> {
+  ): Promise<{
+    harness: RouterTestingHarness;
+    page: WalkthroughPageComponent;
+  }> {
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl(url, WalkthroughPageComponent);
     await vi.waitFor(() => {
@@ -488,7 +479,9 @@ describe('WalkthroughRouteCoordinator', () => {
     }> = [];
     read.mockImplementation(
       (request: { signal?: AbortSignal }) =>
-        new Promise((resolve) => pending.push({ resolve, signal: request.signal })),
+        new Promise((resolve) =>
+          pending.push({ resolve, signal: request.signal }),
+        ),
     );
     return pending;
   }
@@ -500,7 +493,10 @@ describe('WalkthroughRouteCoordinator', () => {
   /** Enters a URL without waiting for the deferred owner answer to settle. */
   async function enter(
     url: string,
-  ): Promise<{ harness: RouterTestingHarness; page: WalkthroughPageComponent }> {
+  ): Promise<{
+    harness: RouterTestingHarness;
+    page: WalkthroughPageComponent;
+  }> {
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl(url, WalkthroughPageComponent);
     return { harness, page: pageOf(harness) };
@@ -641,7 +637,11 @@ describe('WalkthroughRouteCoordinator', () => {
       mode: 'explore',
       resolvedProject: DECLARING,
     });
-    expect(harness.fixture.nativeElement.querySelector('[data-testid="walkthrough-chapter"]')).toBeTruthy();
+    expect(
+      harness.fixture.nativeElement.querySelector(
+        '[data-testid="walkthrough-chapter"]',
+      ),
+    ).toBeTruthy();
   });
 
   it('lists chapters and their progress at the walkthrough index without gating the index', async () => {
@@ -656,7 +656,9 @@ describe('WalkthroughRouteCoordinator', () => {
 
     const { harness, page } = await open(indexUrl(DECLARING));
 
-    expect(page.state.chapters().map((row) => [row.chapter.id, row.status])).toEqual([
+    expect(
+      page.state.chapters().map((row) => [row.chapter.id, row.status]),
+    ).toEqual([
       ['find', 'complete'],
       ['follow', 'not-started'],
       ['gated', 'not-started'],
@@ -664,7 +666,11 @@ describe('WalkthroughRouteCoordinator', () => {
     ]);
     expect(page.state.access()).toBeUndefined();
     expect(readinessCheck).not.toHaveBeenCalled();
-    expect(harness.fixture.nativeElement.querySelector('[data-testid="walkthrough-index"]')).toBeTruthy();
+    expect(
+      harness.fixture.nativeElement.querySelector(
+        '[data-testid="walkthrough-index"]',
+      ),
+    ).toBeTruthy();
   });
 
   it('enforces the chapter access gate before any readiness read', async () => {
@@ -693,7 +699,12 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(readinessCheck).toHaveBeenCalledWith(
       expect.objectContaining({
         resolvedProject: DECLARING,
-        readiness: { kind: 'asset-exists', support: 'supported', asset: 'board', id: 'b1' },
+        readiness: {
+          kind: 'asset-exists',
+          support: 'supported',
+          asset: 'board',
+          id: 'b1',
+        },
       }),
     );
     expect(page.state.readiness()).toEqual({ kind: 'missing' });
@@ -731,7 +742,9 @@ describe('WalkthroughRouteCoordinator', () => {
   });
 
   it('restores the pointer mode on a refresh without a mode query parameter', async () => {
-    const { harness, page } = await open(chapterUrl(DECLARING, 'find', 'guided'));
+    const { harness, page } = await open(
+      chapterUrl(DECLARING, 'find', 'guided'),
+    );
     expect(page.state.mode()).toBe('guided');
 
     // Leave the page, then open the chapter again without `?mode=`: a refresh
@@ -747,6 +760,29 @@ describe('WalkthroughRouteCoordinator', () => {
       expect(refreshed.state.phase()).toBe('ready');
     });
     expect(refreshed.state.mode()).toBe('guided');
+  });
+
+  it('settles Explore when a settled address drops the mode it had named', async () => {
+    const { harness } = await open(chapterUrl(DECLARING, 'find', 'guided'));
+    expect(pageOf(harness).state.mode()).toBe('guided');
+    const calls = read.mock.calls.length;
+
+    // Same chapter with no `?mode=` at all: the address had named Guided, so
+    // its absence is a deliberate removal, not a bookmarked no-mode address.
+    await harness.navigateByUrl(
+      projectPageHref(DECLARING, ['walkthrough', 'tour', 'find']),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.mode()).toBe('explore');
+    });
+    expect(read).toHaveBeenCalledTimes(calls);
+    const pointer = store.readActivePointer();
+    expect(pointer.status).toBe('found');
+    if (pointer.status === 'found') {
+      expect(pointer.pointer.mode).toBe('explore');
+    }
   });
 
   it('ignores a pointer that names another resolved project', async () => {
@@ -859,8 +895,9 @@ describe('WalkthroughRouteCoordinator', () => {
 
   it('shows the explicit training-copy prompt and continues to the ready copy the owner names', async () => {
     let ready = false;
-    resolveCopy.mockImplementation(async (): Promise<WalkthroughTrainingCopyAvailability> =>
-      ready ? { kind: 'ready', resolvedProject: COPY } : { kind: 'none' },
+    resolveCopy.mockImplementation(
+      async (): Promise<WalkthroughTrainingCopyAvailability> =>
+        ready ? { kind: 'ready', resolvedProject: COPY } : { kind: 'none' },
     );
     requestCopy.mockImplementation(async () => {
       ready = true;
@@ -898,7 +935,10 @@ describe('WalkthroughRouteCoordinator', () => {
 
     // A same-tab refresh of the copy route recovers the declaring project from
     // the pointer and rechecks the owner before anything opens.
-    await harness.navigateByUrl(chapterUrl(COPY, 'gated'), WalkthroughPageComponent);
+    await harness.navigateByUrl(
+      chapterUrl(COPY, 'gated'),
+      WalkthroughPageComponent,
+    );
     const refreshed = pageOf(harness);
     await vi.waitFor(() => {
       harness.detectChanges();
@@ -913,10 +953,12 @@ describe('WalkthroughRouteCoordinator', () => {
     // A sign-in continuation from the copy names the declaring project, never
     // the resolved copy and never the current (possibly hostile) URL.
     refreshed.state.signIn();
-    await vi.waitFor(() => expect(routerOf().url.startsWith('/login?')).toBe(true));
-    const returnTo = new URLSearchParams(
-      routerOf().url.split('?')[1],
-    ).get('returnTo');
+    await vi.waitFor(() =>
+      expect(routerOf().url.startsWith('/login?')).toBe(true),
+    );
+    const returnTo = new URLSearchParams(routerOf().url.split('?')[1]).get(
+      'returnTo',
+    );
     expect(returnTo).toContain(
       projectPageHref(DECLARING, ['walkthrough', 'tour', 'gated']),
     );
@@ -932,7 +974,9 @@ describe('WalkthroughRouteCoordinator', () => {
     }> = [];
     read.mockImplementation(
       (request: { signal?: AbortSignal }) =>
-        new Promise((resolve) => pending.push({ resolve, signal: request.signal })),
+        new Promise((resolve) =>
+          pending.push({ resolve, signal: request.signal }),
+        ),
     );
 
     const first = page.state.load();
@@ -1045,8 +1089,14 @@ describe('WalkthroughRouteCoordinator', () => {
       providers: [
         provideRouter(ROUTES),
         { provide: WalkthroughSourceReaderService, useValue: { read } },
-        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
-        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        {
+          provide: WalkthroughReadinessService,
+          useValue: { check: readinessCheck },
+        },
+        {
+          provide: WALKTHROUGH_TRAINING_COPY,
+          useValue: { resolve: resolveCopy, requestCopy },
+        },
         { provide: WALKTHROUGH_TAB_STORE, useValue: store },
       ],
     });
@@ -1079,6 +1129,77 @@ describe('WalkthroughRouteCoordinator', () => {
     });
     expect(page.state.failure()).toMatchObject({ kind: 'invalid-address' });
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('loads an explicit validated address through the same admission pipeline', async () => {
+    const { page } = await open(indexUrl(DECLARING));
+    await vi.waitFor(() => {
+      expect(page.state.phase()).toBe('ready');
+    });
+
+    await page.state.load({
+      project: DECLARING,
+      walkthroughId: 'tour',
+      chapterId: 'find',
+      mode: 'guided',
+    });
+    await vi.waitFor(() => {
+      expect(page.state.phase()).toBe('ready');
+      expect(page.state.chapter()?.id).toBe('find');
+    });
+    expect(page.state.mode()).toBe('guided');
+    expect(page.state.declaringProject()).toEqual(DECLARING);
+    expect(page.state.resolvedProject()).toEqual(DECLARING);
+    expect(pointerMode()).toBe('guided');
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        project: DECLARING,
+        walkthroughId: 'tour',
+      }),
+    );
+  });
+
+  it('refuses every invalid full project address before any read and clears the surface', async () => {
+    const { page } = await open(chapterUrl(DECLARING, 'find'));
+    await vi.waitFor(() => {
+      expect(page.state.phase()).toBe('ready');
+    });
+    const calls = read.mock.calls.length;
+
+    const invalid: IProjectRef[] = [
+      // A Space id only belongs to a firestore-owned shared project.
+      { storeId: 'github.com', projectId: 'demo@datatug', spaceID: 'space' },
+      // A transport qualifier is only complete with its branch.
+      { storeId: 'github.com', projectId: 'demo@datatug', projectApi: 'cloud' },
+      // A cloud transport is only valid for a GitHub store.
+      {
+        storeId: 'local-agent',
+        projectId: 'demo',
+        projectApi: 'cloud',
+        branch: 'main',
+      },
+      // A local transport never belongs to firestore.
+      {
+        storeId: 'firestore',
+        projectId: 'demo',
+        projectApi: 'local',
+        branch: 'main',
+      },
+    ];
+    for (const project of invalid) {
+      await page.state.load({
+        project,
+        walkthroughId: 'tour',
+        chapterId: 'find',
+      });
+      expect(page.state.failure()).toMatchObject({ kind: 'invalid-address' });
+      expect(page.state.chapter()).toBeUndefined();
+      expect(page.state.declaration()).toBeUndefined();
+      expect(page.state.access()).toBeUndefined();
+      expect(page.state.resolvedProject()).toBeUndefined();
+      expect(page.state.declaringProject()).toBeUndefined();
+    }
+    expect(read).toHaveBeenCalledTimes(calls);
   });
 
   it('reloads on a query-only source/transport change and refuses an invalid qualifier', async () => {
@@ -1221,9 +1342,7 @@ describe('WalkthroughRouteCoordinator', () => {
     });
 
     const settled = pageOf(harness);
-    expect(routerOf().url).toBe(
-      withQuery(indexUrl(DECLARING), 'mode=explore'),
-    );
+    expect(routerOf().url).toBe(withQuery(indexUrl(DECLARING), 'mode=explore'));
     expect(settled.state.mode()).toBe('explore');
     expect(settled.state.chapter()).toBeUndefined();
     expect(settled.state.chapters().map((row) => row.chapter.id)).toEqual([
@@ -1337,8 +1456,9 @@ describe('WalkthroughRouteCoordinator', () => {
   it('continues to a ready copy in the Guided presentation chosen while the training-copy check was pending', async () => {
     signInAs('user-a');
     const copy: { answer?: WalkthroughTrainingCopyAvailability } = {};
-    let resolveCheck: (value: WalkthroughTrainingCopyAvailability) => void =
-      () => undefined;
+    let resolveCheck: (
+      value: WalkthroughTrainingCopyAvailability,
+    ) => void = () => undefined;
     resolveCopy.mockImplementation(() =>
       copy.answer === undefined
         ? new Promise<WalkthroughTrainingCopyAvailability>((resolve) => {
@@ -1347,9 +1467,7 @@ describe('WalkthroughRouteCoordinator', () => {
         : Promise.resolve(copy.answer),
     );
 
-    const { harness } = await enter(
-      chapterUrl(DECLARING, 'gated', 'explore'),
-    );
+    const { harness } = await enter(chapterUrl(DECLARING, 'gated', 'explore'));
     await vi.waitFor(() => expect(resolveCopy).toHaveBeenCalledTimes(1));
     const reads = read.mock.calls.length;
 
@@ -1383,8 +1501,9 @@ describe('WalkthroughRouteCoordinator', () => {
   it('continues to a ready copy in the Explore presentation chosen while the training-copy check was pending', async () => {
     signInAs('user-a');
     const copy: { answer?: WalkthroughTrainingCopyAvailability } = {};
-    let resolveCheck: (value: WalkthroughTrainingCopyAvailability) => void =
-      () => undefined;
+    let resolveCheck: (
+      value: WalkthroughTrainingCopyAvailability,
+    ) => void = () => undefined;
     resolveCopy.mockImplementation(() =>
       copy.answer === undefined
         ? new Promise<WalkthroughTrainingCopyAvailability>((resolve) => {
@@ -1393,9 +1512,7 @@ describe('WalkthroughRouteCoordinator', () => {
         : Promise.resolve(copy.answer),
     );
 
-    const { harness } = await enter(
-      chapterUrl(DECLARING, 'gated', 'guided'),
-    );
+    const { harness } = await enter(chapterUrl(DECLARING, 'gated', 'guided'));
     await vi.waitFor(() => expect(resolveCopy).toHaveBeenCalledTimes(1));
     const reads = read.mock.calls.length;
 
@@ -1453,12 +1570,12 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'ready', 'guided'));
     expect(page.state.mode()).toBe('guided');
     expect(page.state.cursorStepId()).toBe('g1');
-    expect(
-      page.state.steps().find((row) => row.step.id === 'g1')?.next,
-    ).toBe(true);
-    expect(
-      page.state.steps().find((row) => row.step.id === 'e1')?.next,
-    ).toBe(false);
+    expect(page.state.steps().find((row) => row.step.id === 'g1')?.next).toBe(
+      true,
+    );
+    expect(page.state.steps().find((row) => row.step.id === 'e1')?.next).toBe(
+      false,
+    );
     expect(pointerMode()).toBe('guided');
     expect(readinessCheck).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(reads);
@@ -1493,12 +1610,12 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'ready', 'explore'));
     expect(page.state.mode()).toBe('explore');
     expect(page.state.cursorStepId()).toBe('e1');
-    expect(
-      page.state.steps().find((row) => row.step.id === 'e1')?.next,
-    ).toBe(true);
-    expect(
-      page.state.steps().find((row) => row.step.id === 'g1')?.next,
-    ).toBe(false);
+    expect(page.state.steps().find((row) => row.step.id === 'e1')?.next).toBe(
+      true,
+    );
+    expect(page.state.steps().find((row) => row.step.id === 'g1')?.next).toBe(
+      false,
+    );
     expect(pointerMode()).toBe('explore');
     expect(readinessCheck).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(reads);
@@ -1673,9 +1790,8 @@ describe('WalkthroughRouteCoordinator', () => {
       storeId: 'github.com',
       projectId: 'other@datatug',
     };
-    const { harness, reads } = await heldCanonicalizationWithRetainedChoice(
-      splitModeChapters(),
-    );
+    const { harness, reads } =
+      await heldCanonicalizationWithRetainedChoice(splitModeChapters());
 
     await harness.navigateByUrl(
       chapterUrl(destination, 'split', 'explore'),
@@ -1750,9 +1866,8 @@ describe('WalkthroughRouteCoordinator', () => {
       projectApi: 'cloud',
       branch: 'main',
     };
-    const { harness, reads } = await heldCanonicalizationWithRetainedChoice(
-      splitModeChapters(),
-    );
+    const { harness, reads } =
+      await heldCanonicalizationWithRetainedChoice(splitModeChapters());
 
     await harness.navigateByUrl(
       chapterUrl(destination, 'split', 'explore'),
@@ -1875,7 +1990,8 @@ describe('WalkthroughRouteCoordinator', () => {
       // The credential reload re-reads, and its former-id address then
       // canonicalizes once; the credential event adds no other read.
       expect(read).toHaveBeenCalledTimes(reads + 2);
-    });    expect(pageOf(harness).state.mode()).toBe('explore');
+    });
+    expect(pageOf(harness).state.mode()).toBe('explore');
 
     await deferral.release();
     await vi.waitFor(() => {
@@ -1909,7 +2025,7 @@ describe('WalkthroughRouteCoordinator', () => {
       chapterUrl(DECLARING, 'split-old', 'explore'),
       WalkthroughPageComponent,
     );
-    page.ionViewDidLeave();
+    page.state.suspend();
     harness.detectChanges();
     expect(page.state.phase()).toBe('loading');
     expect(page.state.declaration()).toBeUndefined();
@@ -2011,7 +2127,8 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(routerOf().url).toContain('mode=guided');
   });
 
-  it('reloads private context for an authenticated user A → user B switch', async () => {    signInAs('user-a');
+  it('reloads private context for an authenticated user A → user B switch', async () => {
+    signInAs('user-a');
     const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
     expect(page.state.identity()).toBe('user:user-a');
     expect(page.state.access()?.kind).toBe('allowed');
@@ -2142,12 +2259,50 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.identity()).toBe('user:user-a');
   });
 
-  it('suspends a cached page with no fetch or DOM resurrection, then reenters fresh', async () => {
+  it('keeps the admitted chapter across an Ionic cached leave and does not ghost-reload the same reentry', async () => {
+    signInAs('user-a');
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    const calls = read.mock.calls.length;
+
+    // Ionic hides (but does not destroy) the page when a same-project target
+    // route takes over: the root session stays admitted.
+    page.ionViewDidLeave();
+    harness.detectChanges();
+    expect(page.state.chapter()?.id).toBe('follow');
+    expect(page.state.access()?.kind).toBe('allowed');
+    expect(page.state.identity()).toBe('user:user-a');
+
+    // Re-entering the very same address is the same admission, not a ghost read.
+    page.ionViewWillEnter();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    harness.detectChanges();
+    expect(read).toHaveBeenCalledTimes(calls);
+    expect(page.state.chapter()?.id).toBe('follow');
+    expect(page.state.access()?.kind).toBe('allowed');
+  });
+
+  it('observes an identity change in the root owner while the page is hidden', async () => {
     signInAs('user-a');
     const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
     const calls = read.mock.calls.length;
 
     page.ionViewDidLeave();
+    signInAs('user-b');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.identity()).toBe('user:user-b');
+      expect(page.state.access()?.kind).toBe('allowed');
+    });
+    expect(read.mock.calls.length).toBeGreaterThan(calls);
+    expect(page.state.chapter()?.id).toBe('follow');
+  });
+
+  it('suspends an explicitly suspended session with no fetch, then reenters fresh', async () => {
+    signInAs('user-a');
+    const { harness, page } = await open(chapterUrl(DECLARING, 'follow'));
+    const calls = read.mock.calls.length;
+
+    page.state.suspend();
     harness.detectChanges();
     const html = (): string =>
       (harness.fixture.nativeElement as HTMLElement).innerHTML ?? '';
@@ -2166,7 +2321,7 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.declaration()).toBeUndefined();
     expect(page.state.access()).toBeUndefined();
 
-    page.ionViewWillEnter();
+    page.state.reenter();
     await vi.waitFor(() => {
       harness.detectChanges();
       expect(page.state.access()?.kind).toBe('allowed');
@@ -2176,16 +2331,25 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(html()).toContain('Follow the customer');
   });
 
-  it('releases owner events once with the component and never reloads after destruction', async () => {
+  it('keeps the root owner listening after the page dies, and destroy removes its listeners', async () => {
     const { harness } = await open(chapterUrl(DECLARING, 'find'));
+    const page = pageOf(harness);
     const calls = read.mock.calls.length;
 
     harness.fixture.destroy();
     globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The root owner observes the credential authority even though the page
+    // that once bound it is gone.
+    expect(read.mock.calls.length).toBeGreaterThan(calls);
+
+    const afterPageDeath = read.mock.calls.length;
+    page.state.destroy();
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
     globalThis.dispatchEvent(new Event(GITHUB_SIGNED_OUT_EVENT));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(read).toHaveBeenCalledTimes(calls);
+    expect(read).toHaveBeenCalledTimes(afterPageDeath);
   });
 
   it('asks an anonymous visitor to sign in before any training-copy owner call', async () => {
@@ -2226,7 +2390,9 @@ describe('WalkthroughRouteCoordinator', () => {
   });
 
   it('resolves a fresh Guided base URL to the first unfinished chapter', async () => {
-    read.mockResolvedValue(readResult(declarationBytes({ chapters: twoStepChapters() })));
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: twoStepChapters() })),
+    );
 
     const root = await open(withQuery(indexUrl(DECLARING), 'mode=guided'));
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
@@ -2353,9 +2519,9 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.cursorStepId()).toBe('');
     expect(page.state.terminal()).toBe('complete');
     harness.detectChanges();
-    expect(
-      (harness.fixture.nativeElement as HTMLElement).innerHTML,
-    ).toContain('All steps in this mode are completed.');
+    expect((harness.fixture.nativeElement as HTMLElement).innerHTML).toContain(
+      'All steps in this mode are completed.',
+    );
 
     const reopened = store.openProgress({
       declaringProject: DECLARING,
@@ -2391,9 +2557,9 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.cursorStepId()).toBe('');
     expect(page.state.terminal()).toBe('consumed');
     harness.detectChanges();
-    expect(
-      (harness.fixture.nativeElement as HTMLElement).innerHTML,
-    ).toContain('skipped steps are not completed');
+    expect((harness.fixture.nativeElement as HTMLElement).innerHTML).toContain(
+      'skipped steps are not completed',
+    );
   });
 
   it('skips a chapter without guided steps at a Guided base URL', async () => {
@@ -2440,7 +2606,9 @@ describe('WalkthroughRouteCoordinator', () => {
     // consumed, not complete, and the explicit skipped cursor is preserved.
     expect(first.page.state.cursorStepId()).toBe('a2');
     expect(first.page.state.terminal()).toBe('consumed');
-    const row = first.page.state.chapters().find((item) => item.chapter.id === 'alpha');
+    const row = first.page.state
+      .chapters()
+      .find((item) => item.chapter.id === 'alpha');
     expect(row?.status).not.toBe('complete');
     expect(
       first.page.state.steps().find((item) => item.step.id === 'a2')?.status,
@@ -2476,9 +2644,9 @@ describe('WalkthroughRouteCoordinator', () => {
     page.state.setMode('explore');
     await vi.waitFor(() => expect(page.state.mode()).toBe('explore'));
     expect(page.state.terminal()).toBeUndefined();
-    expect(
-      page.state.steps().find((row) => row.step.id === 'e1')?.status,
-    ).toBe('pending');
+    expect(page.state.steps().find((row) => row.step.id === 'e1')?.status).toBe(
+      'pending',
+    );
   });
 
   it('falls back to Explore when a named chapter excludes Guided mode', async () => {
@@ -2491,14 +2659,20 @@ describe('WalkthroughRouteCoordinator', () => {
       stepIds: ['a1', 'a2', 'b1', 'b2', 'e1'],
     });
 
-    const { page } = await open(chapterUrl(DECLARING, 'explore-only', 'guided'));
+    const { page } = await open(
+      chapterUrl(DECLARING, 'explore-only', 'guided'),
+    );
     expect(page.state.mode()).toBe('explore');
     expect(page.state.cursorStepId()).toBe('e1');
-    expect(routerOf().url).toBe(chapterUrl(DECLARING, 'explore-only', 'explore'));
+    expect(routerOf().url).toBe(
+      chapterUrl(DECLARING, 'explore-only', 'explore'),
+    );
   });
 
   it('resolves a former chapter id and refuses a missing chapter at a Guided base URL', async () => {
-    read.mockResolvedValue(readResult(declarationBytes({ chapters: twoStepChapters() })));
+    read.mockResolvedValue(
+      readResult(declarationBytes({ chapters: twoStepChapters() })),
+    );
     const former = await open(chapterUrl(DECLARING, 'alpha-old', 'guided'));
     expect(former.page.state.chapter()?.id).toBe('alpha');
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
@@ -2566,7 +2740,9 @@ describe('WalkthroughRouteCoordinator', () => {
     progress.complete('a1');
     progress.complete('a2');
 
-    const { harness, page } = await open(chapterUrl(DECLARING, 'alpha', 'guided'));
+    const { harness, page } = await open(
+      chapterUrl(DECLARING, 'alpha', 'guided'),
+    );
     expect(routerOf().url).toBe(chapterUrl(DECLARING, 'alpha', 'guided'));
     expect(page.state.cursorStepId()).toBe('');
     expect(page.state.terminal()).toBe('complete');
@@ -2609,9 +2785,9 @@ describe('WalkthroughRouteCoordinator', () => {
     });
     for (const id of stepIds) allSkipped.skip(id);
     const skippedIndex = await open(indexUrl(DECLARING));
-    expect(
-      skippedIndex.page.state.chapters().map((row) => row.status),
-    ).toEqual(['in-progress', 'in-progress', 'in-progress', 'in-progress']);
+    expect(skippedIndex.page.state.chapters().map((row) => row.status)).toEqual(
+      ['in-progress', 'in-progress', 'in-progress', 'in-progress'],
+    );
     skippedIndex.harness.detectChanges();
     const skippedText =
       (skippedIndex.harness.fixture.nativeElement as HTMLElement).innerHTML ??
@@ -2624,8 +2800,14 @@ describe('WalkthroughRouteCoordinator', () => {
       providers: [
         provideRouter(ROUTES),
         { provide: WalkthroughSourceReaderService, useValue: { read } },
-        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
-        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        {
+          provide: WalkthroughReadinessService,
+          useValue: { check: readinessCheck },
+        },
+        {
+          provide: WALKTHROUGH_TRAINING_COPY,
+          useValue: { resolve: resolveCopy, requestCopy },
+        },
         { provide: WALKTHROUGH_TAB_STORE, useValue: store },
         { provide: SneatAuthStateService, useValue: { authState: authState$ } },
       ],
@@ -2639,9 +2821,9 @@ describe('WalkthroughRouteCoordinator', () => {
     mixed.complete('pick');
     mixed.skip('next-step');
     const mixedIndex = await open(indexUrl(DECLARING));
-    const follow = mixedIndex.page.state.chapters().find(
-      (row) => row.chapter.id === 'follow',
-    );
+    const follow = mixedIndex.page.state
+      .chapters()
+      .find((row) => row.chapter.id === 'follow');
     expect(follow).toMatchObject({
       status: 'in-progress',
       completedStepCount: 0,
@@ -2657,8 +2839,14 @@ describe('WalkthroughRouteCoordinator', () => {
       providers: [
         provideRouter(ROUTES),
         { provide: WalkthroughSourceReaderService, useValue: { read } },
-        { provide: WalkthroughReadinessService, useValue: { check: readinessCheck } },
-        { provide: WALKTHROUGH_TRAINING_COPY, useValue: { resolve: resolveCopy, requestCopy } },
+        {
+          provide: WalkthroughReadinessService,
+          useValue: { check: readinessCheck },
+        },
+        {
+          provide: WALKTHROUGH_TRAINING_COPY,
+          useValue: { resolve: resolveCopy, requestCopy },
+        },
         { provide: WALKTHROUGH_TAB_STORE, useValue: store },
         { provide: SneatAuthStateService, useValue: { authState: authState$ } },
       ],
@@ -2707,9 +2895,9 @@ describe('WalkthroughRouteCoordinator', () => {
     await vi.waitFor(() => {
       expect(routerOf().url.startsWith('/login?')).toBe(true);
     });
-    const returnTo = new URLSearchParams(
-      routerOf().url.split('?')[1],
-    ).get('returnTo');
+    const returnTo = new URLSearchParams(routerOf().url.split('?')[1]).get(
+      'returnTo',
+    );
     expect(returnTo).toBe(
       withQuery(
         projectPageHref(DECLARING, ['walkthrough', 'tour', 'secured']),
@@ -2774,9 +2962,9 @@ describe('WalkthroughRouteCoordinator', () => {
     await vi.waitFor(() => {
       expect(routerOf().url.startsWith('/login?')).toBe(true);
     });
-    const returnTo = new URLSearchParams(
-      routerOf().url.split('?')[1],
-    ).get('returnTo');
+    const returnTo = new URLSearchParams(routerOf().url.split('?')[1]).get(
+      'returnTo',
+    );
     expect(returnTo).toBe(
       withQuery(
         projectPageHref(DECLARING, ['walkthrough', 'tour', 'secured']),
@@ -2812,10 +3000,12 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.access()?.kind).toBe('sign-in');
 
     page.state.signIn();
-    await vi.waitFor(() => expect(routerOf().url.startsWith('/login?')).toBe(true));
-    const returnTo = new URLSearchParams(
-      routerOf().url.split('?')[1],
-    ).get('returnTo');
+    await vi.waitFor(() =>
+      expect(routerOf().url.startsWith('/login?')).toBe(true),
+    );
+    const returnTo = new URLSearchParams(routerOf().url.split('?')[1]).get(
+      'returnTo',
+    );
     expect(returnTo).toBe(
       withQuery(
         projectPageHref(transport, ['walkthrough', 'tour', 'follow']),
@@ -2844,10 +3034,12 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(page.state.access()?.kind).toBe('sign-in');
 
     page.state.signIn();
-    await vi.waitFor(() => expect(routerOf().url.startsWith('/login?')).toBe(true));
-    const returnTo = new URLSearchParams(
-      routerOf().url.split('?')[1],
-    ).get('returnTo');
+    await vi.waitFor(() =>
+      expect(routerOf().url.startsWith('/login?')).toBe(true),
+    );
+    const returnTo = new URLSearchParams(routerOf().url.split('?')[1]).get(
+      'returnTo',
+    );
     expect(returnTo).toContain('/space/space-1/store/firestore/project/p1/');
     expect(returnTo).toBe(
       withQuery(
@@ -2915,14 +3107,23 @@ describe('WalkthroughRouteCoordinator on a Space-owned (shared) project address'
       providers: [
         provideRouter(ROUTES),
         WalkthroughSourceReaderService,
-        { provide: WalkthroughReadinessService, useValue: { check: readiness } },
+        {
+          provide: WalkthroughReadinessService,
+          useValue: { check: readiness },
+        },
         {
           provide: WALKTHROUGH_TRAINING_COPY,
           useValue: { resolve: vi.fn(), requestCopy: vi.fn() },
         },
-        { provide: WALKTHROUGH_TAB_STORE, useValue: new WalkthroughStateStore(undefined) },
+        {
+          provide: WALKTHROUGH_TAB_STORE,
+          useValue: new WalkthroughStateStore(undefined),
+        },
         { provide: GithubProjectReaderService, useValue: { readInfo } },
-        { provide: GithubProjectBinaryReaderService, useValue: { read: binaryRead } },
+        {
+          provide: GithubProjectBinaryReaderService,
+          useValue: { read: binaryRead },
+        },
       ],
     });
     const harness = await RouterTestingHarness.create();
