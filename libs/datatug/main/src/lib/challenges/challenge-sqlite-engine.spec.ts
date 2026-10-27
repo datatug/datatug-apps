@@ -116,6 +116,8 @@ describe('challenge SQLite engine', () => {
     ]);
   });
 
+  // Real 100 MiB allocation competes with other CI workers. Keep the memory
+  // ceiling strict while allowing a bounded allocation/setup budget.
   it('stops a real allocation at the 128 MiB WASM ceiling instead of only trusting a PRAGMA', async () => {
     const engine = await createEngine();
     engine.open(new Uint8Array(), 'write');
@@ -129,7 +131,7 @@ describe('challenge SQLite engine', () => {
     expectCode(() => engine.execute('SELECT length(randomblob(140 * 1024 * 1024))'), 'memory');
     expect(engine.memory.buffer.byteLength).toBeGreaterThanOrEqual(grown);
     expect(engine.memory.buffer.byteLength).toBeLessThanOrEqual(CHALLENGE_LIMITS.wasmMemoryBytes);
-  });
+  }, 20_000);
 
   it('enforces SQL, fixture, row, column, value and displayed-byte bounds', async () => {
     const engine = await createEngine();
