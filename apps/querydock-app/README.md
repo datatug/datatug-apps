@@ -191,3 +191,17 @@ revalidation is tested by dispatching that event; native bfcache selection is no
 claimed. Normal workspace routes retain DENY/frame-ancestors protection; only
 strict pinned embed routes are frameable. The embed document omits auth origins,
 while dedicated-engine Worker policy remains independent and narrow.
+
+### Portable lesson links
+
+A cold `/sql/#s=…` link imports the bounded `querydock-fiddle/1` gzip snapshot
+into a new local draft. Schema, seed data, query tabs and typed parameters travel
+together; the supported engine version is validated before import. Opening the
+link never runs SQL. The existing drafts remain available in the local-fiddle
+selector. Once the complete imported draft is saved locally, the fragment is
+removed from the address. A failed local save keeps the recovery link and offers
+JSON download. Changes made during decoding cancel the import.
+
+The browser acceptance fixture is a derived Chinook Employee/Customer/Invoice
+subset, retaining every row in those tables and its MIT notice. It is separate
+from DataTug's complete downloadable database.

@@ -33,7 +33,10 @@ import {
 import { iframeMarkup } from './embed/route';
 import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
 import { EXAMPLES } from './examples';
-import { encodeSnapshotFragment } from '@datatug/querydock/snapshot-transfer';
+import {
+  decodeSnapshotFragment,
+  encodeSnapshotFragment,
+} from '@datatug/querydock/snapshot-transfer';
 import { receipt } from '@datatug/querydock/public-reader';
 import type { QueryDockEngine } from '@datatug/querydock';
 import { QueryDockPublicationCoordinator } from './publishing/coordinator';
@@ -255,7 +258,8 @@ export class App extends LocalWorkspaceController {
       location.assign(url.href);
     });
   }
-  @HostListener('window:popstate') onRouteChange(): void {
+  @HostListener('window:popstate')
+  onRouteChange(): void {
     this.#publicRead++;
     this.#publicReadController?.abort();
     this.#handoffGeneration++;
@@ -512,6 +516,10 @@ export class App extends LocalWorkspaceController {
   }
   async openRoute(): Promise<void> {
     this.applyLocalRoute();
+    if (/^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname) && location.hash) {
+      await this.openFragment();
+      return;
+    }
     const engineRoute =
       /^(?:\/(?:en|ru))?\/sql\/(postgres|sqlite|duckdb)(?:\/run)?\/?$/.exec(
         location.pathname,
@@ -533,6 +541,78 @@ export class App extends LocalWorkspaceController {
       );
     if (route)
       await this.openPublic(route[1], route[2] ? Number(route[2]) : undefined);
+  }
+  /** Import a bounded portable link into a new local draft; execution requires Run. */
+  private async openFragment(): Promise<void> {
+    if (
+      !this.workspace.ready() ||
+      this.workspace.validationError() ||
+      this.hasParameterError()
+    ) {
+      this.publicNotice.set(this.t('editInvalid'));
+      return;
+    }
+    const generation = ++this.#publicRead;
+    this.#publicReadController?.abort();
+    const controller = (this.#publicReadController = new AbortController());
+    const address = location.href;
+    const before = this.snapshot();
+    const localId = this.workspace.drafts.workspace().activeFiddleId;
+    this.publicNotice.set(
+      this.locale() === 'ru'
+        ? 'Открываем локальную копию…'
+        : 'Opening a local copy…',
+    );
+    try {
+      const snapshot = await decodeSnapshotFragment(
+        location.hash,
+        controller.signal,
+      );
+      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        before !== this.snapshot() ||
+        localId !== this.workspace.drafts.workspace().activeFiddleId ||
+        this.workspace.validationError() ||
+        this.hasParameterError()
+      ) {
+        this.publicNotice.set(
+          this.locale() === 'ru'
+            ? 'Импорт отменён: черновик изменился. Ссылка и правки сохранены.'
+            : 'Import cancelled because the draft changed. Your link and edits are preserved.',
+        );
+        return;
+      }
+      this.workspace.mutate((drafts) => drafts.createFiddle(snapshot));
+      this.resetTransitionBuffers();
+      const importedId = this.workspace.drafts.workspace().activeFiddleId;
+      await this.workspace.drafts.flush();
+      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        this.workspace.drafts.status().phase === 'saved' &&
+        importedId === this.workspace.drafts.workspace().activeFiddleId
+      ) {
+        // Strip private input only after its complete local draft is durably saved.
+        history.replaceState(null, '', location.pathname + location.search);
+        this.publicNotice.set(
+          this.locale() === 'ru'
+            ? 'Запрос открыт локально. Ничего не выполнено; остальные черновики сохранены.'
+            : 'Query opened locally. Nothing has run; your other drafts are preserved.',
+        );
+      } else {
+        this.publicNotice.set(
+          this.locale() === 'ru'
+            ? 'Локальное сохранение не подтверждено. Сохраните исходную ссылку и скачайте JSON.'
+            : 'Local saving is not confirmed. Keep the original link and download JSON.',
+        );
+      }
+    } catch {
+      if (generation !== this.#publicRead || address !== location.href) return;
+      this.publicNotice.set(
+        this.locale() === 'ru'
+          ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
+          : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.',
+      );
+    }
   }
   async openPublic(id: string, revision?: number): Promise<void> {
     if (!PUBLIC_ID.test(id)) return;

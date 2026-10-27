@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { TestBed, DeferBlockBehavior } from '@angular/core/testing';
@@ -120,6 +121,72 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it('opens a portable link as a new locally saved draft, preserving existing work without executing', async () => {
+    const { fixture, component, controller, run } = await mounted();
+    const original = controller.drafts.workspace().drafts[0];
+    const snapshot = { ...SAMPLE_SNAPSHOT, title: 'Article café 🐘' };
+    const fragment =
+      '#s=' + gzipSync(exportSnapshot(snapshot)).toString('base64url');
+    history.replaceState(null, '', '/sql/' + fragment);
+    await component.openRoute();
+    expect(controller.snapshot()).toEqual(snapshot);
+    expect(controller.drafts.workspace().drafts).toHaveLength(2);
+    expect(
+      controller.drafts
+        .workspace()
+        .drafts.find((draft) => draft.id === original.id),
+    ).toEqual(original);
+    expect(controller.drafts.status().phase).toBe('saved');
+    expect(location.hash).toBe('');
+    expect(component.publicNotice()).toContain('Nothing has run');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('rejects malformed portable links without changing drafts or the recovery link', async () => {
+    const { fixture, component, controller, run } = await mounted();
+    const before = controller.drafts.workspace();
+    history.replaceState(null, '', '/sql/#s=broken');
+    await component.openRoute();
+    expect(controller.drafts.workspace()).toEqual(before);
+    expect(location.hash).toBe('#s=broken');
+    expect(component.publicNotice()).toContain('Unable to open');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('preserves edits made while a portable link is decoding', async () => {
+    const { fixture, component, controller, run } = await mounted();
+    const fragment =
+      '#s=' +
+      gzipSync(
+        exportSnapshot({ ...SAMPLE_SNAPSHOT, title: 'Incoming' }),
+      ).toString('base64url');
+    history.replaceState(null, '', '/sql/' + fragment);
+    const pending = component.openRoute();
+    component.setQuery('SELECT 17 AS local_edit');
+    await pending;
+    expect(controller.query().sql).toBe('SELECT 17 AS local_edit');
+    expect(controller.drafts.workspace().drafts).toHaveLength(1);
+    expect(location.hash).toBe(fragment);
+    expect(component.publicNotice()).toContain('Import cancelled');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('keeps a portable recovery link when local persistence fails', async () => {
+    const { fixture, component, controller, repository, run } = await mounted();
+    vi.spyOn(repository, 'save').mockRejectedValue(new Error('quota'));
+    const snapshot = { ...SAMPLE_SNAPSHOT, title: 'Unsaved article copy' };
+    const fragment =
+      '#s=' + gzipSync(exportSnapshot(snapshot)).toString('base64url');
+    history.replaceState(null, '', '/sql/' + fragment);
+    await component.openRoute();
+    expect(controller.snapshot()).toEqual(snapshot);
+    expect(controller.drafts.status().phase).toBe('error');
+    expect(location.hash).toBe(fragment);
+    expect(component.publicNotice()).toContain('Keep the original link');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
   it('opens the complete workspace with PostgreSQL default, labelled editors and reachable result tabs in both locales', async () => {
     const { fixture, component, controller } = await mounted();
     expect(controller.snapshot().engine).toBe('postgres');
