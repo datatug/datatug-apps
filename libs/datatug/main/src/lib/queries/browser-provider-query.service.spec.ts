@@ -897,6 +897,175 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
+  it('reports a late safety row stop atomically on the page where it happens', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        if (!('startAfter' in query)) return page(namedRows(0, 120), [120]);
+        return page(namedRows(120, 120), [240]);
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(1000) }),
+      plan(binding(executor)),
+      { maxRows: 150 },
+    );
+    const first = await session.result;
+    expect(numberedPage(first.recordset.rows)).toEqual(
+      Array.from({ length: 100 }, (_, index) => index),
+    );
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    expect(first.limitations).toEqual([]);
+    const second = await session.getPageWithMetadata(1);
+    expect(numberedPage(second.rows)).toEqual(
+      Array.from({ length: 50 }, (_, index) => 100 + index),
+    );
+    expect(second.hasMore).toBe(false);
+    expect(second.truncated).toBe(true);
+    expect(second.totalRows).toBe(150);
+    expect(second.limitations[0]?.policy).toMatch(/row budget/u);
+    await expect(session.getPageWithMetadata(2)).rejects.toThrow(/budget|truncated page/u);
+    expect(calls).toBe(2);
+    await session.dispose();
+  });
+
+  it('reports a late byte stop on the page where it happens', async () => {
+    const encoder = new TextEncoder();
+    const rows = namedRows(0, 300);
+    const budget = rows.slice(0, 150).reduce(
+      (total, row) => total + encoder.encode(JSON.stringify(row)).byteLength,
+      0,
+    );
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        if (!('startAfter' in query)) return page(namedRows(0, 120), [120]);
+        return page(namedRows(120, 120), [240]);
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(1000) }),
+      plan(binding(executor)),
+      { maxBytes: budget },
+    );
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const second = await session.getPageWithMetadata(1);
+    expect(numberedPage(second.rows)).toEqual(
+      Array.from({ length: 50 }, (_, index) => 100 + index),
+    );
+    expect(second.hasMore).toBe(false);
+    expect(second.truncated).toBe(true);
+    expect(second.totalRows).toBe(150);
+    expect(second.limitations[0]?.policy).toMatch(/byte budget/u);
+    await expect(session.getPageWithMetadata(2)).rejects.toThrow(/budget|truncated page/u);
+    expect(calls).toBe(2);
+    await session.dispose();
+  });
+
+  it('reports a late page-budget stop while serving every admitted cached row', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        return page(namedRows(from, 120), [from + 120]);
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(1000) }),
+      plan(binding(executor)),
+      { maxPages: 2 },
+    );
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const second = await session.getPageWithMetadata(1);
+    expect(numberedPage(second.rows)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(second.hasMore).toBe(true);
+    expect(second.truncated).toBe(true);
+    expect(second.totalRows).toBeUndefined();
+    expect(second.limitations[0]?.policy).toMatch(/budget/u);
+    const third = await session.getPageWithMetadata(2);
+    expect(numberedPage(third.rows)).toEqual(
+      Array.from({ length: 40 }, (_, index) => 200 + index),
+    );
+    expect(third.hasMore).toBe(false);
+    expect(third.truncated).toBe(true);
+    expect(third.totalRows).toBe(240);
+    expect(third.limitations[0]?.policy).toMatch(/budget/u);
+    await expect(session.getPageWithMetadata(3)).rejects.toThrow(/page budget/u);
+    expect(calls).toBe(2);
+    await session.dispose();
+  });
+
+  it('reports true semantic completion on the final short metadata page', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        return page(namedRows(from, 30), [from + 30]);
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(101) }),
+      plan(binding(executor)),
+    );
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const second = await session.getPageWithMetadata(1);
+    expect(numberedPage(second.rows)).toEqual([100]);
+    expect(second.hasMore).toBe(false);
+    expect(second.truncated).toBe(false);
+    expect(second.totalRows).toBe(101);
+    expect(second.limitations).toEqual([]);
+    const third = await session.getPageWithMetadata(2);
+    expect(third.rows).toEqual([]);
+    expect(third.hasMore).toBe(false);
+    expect(third.truncated).toBe(false);
+    expect(third.totalRows).toBe(101);
+    expect(calls).toBe(4);
+    await session.dispose();
+  });
+
+  it('reports real provider exhaustion as a complete metadata page', async () => {
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        if (!('startAfter' in query)) return page(namedRows(0, 100), [100]);
+        return page(namedRows(100, 30));
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(1000) }),
+      plan(binding(executor)),
+    );
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const second = await session.getPageWithMetadata(1);
+    expect(numberedPage(second.rows)).toEqual(
+      Array.from({ length: 30 }, (_, index) => 100 + index),
+    );
+    expect(second.hasMore).toBe(false);
+    expect(second.truncated).toBe(false);
+    expect(second.totalRows).toBe(130);
+    expect(second.limitations).toEqual([]);
+    expect(calls).toBe(2);
+    await session.dispose();
+  });
+
   it('reports honest completion when the provider is exhausted below the caller total', async () => {
     let calls = 0;
     const executor: BrowserProviderQueryExecutor = {

@@ -279,6 +279,13 @@ export class QueryDispatchService {
         const service = await this.federationForResult(result, () => federation);
         return service.getPage(index, resultSet, localResult);
       },
+      ...(providerReady ? {
+        getPageWithMetadata: async (index, resultSet) => {
+          await providerReady;
+          if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+          return provider.getPageWithMetadata(index, resultSet);
+        },
+      } : {}),
       ...(providerReady ? {} : {
         continueSource: async (sourceId, limit, offset) => {
           const service = await this.federationForResult(result, () => federation);

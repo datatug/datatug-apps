@@ -5,7 +5,7 @@ import {
   parseTugQLYaml,
   type QueryCursor,
 } from '@dalgo/core';
-import { decodeTypedValue, type TypedValue } from '@sneat/datatug-semantic';
+import { decodeTypedValue, type Limitation, type TypedValue } from '@sneat/datatug-semantic';
 import type { FederatedQueryResult } from './federated-query-executor';
 import type { ITextQueryRequest } from '../models/definition/query-def';
 import { QueryType } from '../models/definition/query-def';
@@ -13,6 +13,7 @@ import {
   QueryDispatchError,
   type QueryDispatchPlan,
   type QueryDispatchRequest,
+  type QueryResultPage,
 } from './query-dispatch';
 import { isTugqlYamlRequest } from './tugql-representation';
 import { QUERY_RESULT_PAGE_SIZE } from './query-result-paging';
@@ -49,6 +50,7 @@ const DEFAULT_LIMITS: BrowserProviderQueryLimits = Object.freeze({
 export interface BrowserProviderExecutionSession {
   readonly result: Promise<FederatedQueryResult>;
   getPage(index: number, resultSet?: string): Promise<TypedValue[][]>;
+  getPageWithMetadata(index: number, resultSet?: string): Promise<QueryResultPage>;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -595,21 +597,21 @@ export class BrowserProviderQueryService {
       totalRows < prepared.limits.maxRows &&
       totalBytes < prepared.limits.maxBytes;
 
-    const result = (async (): Promise<FederatedQueryResult> => {
-      await fillThrough(QUERY_RESULT_PAGE_SIZE);
+    /**
+     * Current completion state of the whole session. A semantic total is
+     * completion, never truncation: provider over-delivery past it was
+     * intentionally ignored. Safety and pagination stops are truthful even when
+     * their admitted rows already cover several logical pages.
+     */
+    const completionState = (): {
+      readonly truncated: boolean;
+      readonly limitations: readonly Limitation[];
+    } => {
       const complete = semanticComplete();
-      const resultColumnsIdentity = columns ?? Object.freeze([] as ResultColumn[]);
-      const first = accumulated.slice(0, QUERY_RESULT_PAGE_SIZE);
-      firstPage = first;
-      logicalPages.set(0, first);
-      const hasMore = accumulated.length > QUERY_RESULT_PAGE_SIZE || canContinue();
-      // A semantic total is completion, never truncation: provider over-delivery
-      // past it was intentionally ignored. Safety and pagination stops are
-      // truthful even when their admitted rows already cover several pages.
       const truncated = gap || (
         nextCursor !== undefined && !complete && stop !== undefined && stop !== 'limit'
       );
-      const limitations: { policy: string; rowsFiltered: boolean; hiddenColumns: string[] }[] = [];
+      const limitations: Limitation[] = [];
       if (gap)
         limitations.push({
           policy: stop === 'bytes'
@@ -626,6 +628,17 @@ export class BrowserProviderQueryService {
           rowsFiltered: false,
           hiddenColumns: [],
         });
+      return { truncated, limitations: Object.freeze(limitations) };
+    };
+
+    const result = (async (): Promise<FederatedQueryResult> => {
+      await fillThrough(QUERY_RESULT_PAGE_SIZE);
+      const resultColumnsIdentity = columns ?? Object.freeze([] as ResultColumn[]);
+      const first = accumulated.slice(0, QUERY_RESULT_PAGE_SIZE);
+      firstPage = first;
+      logicalPages.set(0, first);
+      const hasMore = accumulated.length > QUERY_RESULT_PAGE_SIZE || canContinue();
+      const { truncated, limitations } = completionState();
       return {
         recordset: { columns: resultColumnsIdentity, rows: first },
         limitations,
@@ -717,6 +730,35 @@ export class BrowserProviderQueryService {
       return run;
     };
 
+    const validatePage = (index: number, resultSet: string | undefined): void => {
+      const declaredName = request.definition.recordsets?.[0]?.name;
+      if (resultSet !== undefined && resultSet !== declaredName)
+        throw new QueryDispatchError('This browser provider result has only its declared recordset.');
+      if (!Number.isSafeInteger(index) || index < 0)
+        throw new QueryDispatchError('The requested browser provider page is invalid.');
+      if (terminal) throw closedFailure();
+      rethrowIfAborted();
+    };
+
+    /**
+     * Rows plus the session's continuation state at the moment this page is read.
+     * A safety stop discovered while fetching the page therefore reports its own
+     * truncation; callers must never infer completion from a short tail alone.
+     */
+    const pageResult = (index: number, rows: TypedValue[][]): QueryResultPage => {
+      settleStop();
+      const target = (index + 1) * QUERY_RESULT_PAGE_SIZE;
+      const hasMore = accumulated.length > target || canContinue();
+      const { truncated, limitations } = completionState();
+      return Object.freeze({
+        rows: Object.freeze(rows),
+        hasMore,
+        truncated,
+        ...(hasMore ? {} : { totalRows: accumulated.length }),
+        limitations,
+      });
+    };
+
     const close = (isCancelled: boolean): void => {
       if (!terminal) {
         terminal = true;
@@ -730,18 +772,19 @@ export class BrowserProviderQueryService {
     const session: BrowserProviderExecutionSession = {
       result,
       getPage: async (index, resultSet) => {
-        const declaredName = request.definition.recordsets?.[0]?.name;
-        if (resultSet !== undefined && resultSet !== declaredName)
-          throw new QueryDispatchError('This browser provider result has only its declared recordset.');
-        if (!Number.isSafeInteger(index) || index < 0)
-          throw new QueryDispatchError('The requested browser provider page is invalid.');
-        if (terminal) throw closedFailure();
-        rethrowIfAborted();
+        validatePage(index, resultSet);
         await result;
         if (terminal) throw closedFailure();
         rethrowIfAborted();
         if (index === 0) return firstPage ?? [];
         return loadPage(index);
+      },
+      getPageWithMetadata: async (index, resultSet) => {
+        validatePage(index, resultSet);
+        await result;
+        if (terminal) throw closedFailure();
+        rethrowIfAborted();
+        return pageResult(index, index === 0 ? (firstPage ?? []) : await loadPage(index));
       },
       cancel: async () => {
         close(true);

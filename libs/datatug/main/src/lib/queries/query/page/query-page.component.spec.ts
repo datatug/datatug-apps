@@ -18,7 +18,7 @@ import { Firestore } from 'firebase/firestore';
 import { parseTugQL, parseTugQLYaml, resolveTugQL } from '@dalgo/core';
 import { ErrorLogger } from '@sneat/core';
 import { RANDOM_ID_OPTIONS, RandomIdService } from '@sneat/random';
-import { AgentContextService, InvestigationContextService, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
+import { AgentContextService, InvestigationContextService, LimitationHeaderComponent, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
 import { BehaviorSubject, Observable, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { QueryPageComponent, extractLinkedEntityNames } from './query-page.component';
 import { IQueryEditorState, IQueryState } from '../../../editor/models';
@@ -6482,6 +6482,7 @@ select (
     fx.localResultFixture = vi.fn();
     fx.federationResultFixture = vi.fn();
     fx.dispatchPageResponse = vi.fn();
+    fx.dispatchPageMetadataResponse = vi.fn();
     fx.dispatchBrowserResponse.mockReset();
     fx.dispatchOvdbResponse.mockReset();
     fx.dispatchHostedResponse.mockReset();
@@ -6634,6 +6635,9 @@ select (
               : []),
             ...(template.includes('<ion-select')
               ? [IonSelect, IonSelectOption]
+              : []),
+            ...(template.includes('<sneat-datatug-limitation-header')
+              ? [LimitationHeaderComponent]
               : []),
           ],
           template,
@@ -9573,6 +9577,106 @@ select (
     expect(component.committedRun()).toBeUndefined();
     expect(component.selectedHistoricalResult()).toBeUndefined();
     expect(component.historicalDefinition()).toBeUndefined();
+  });
+
+  it('shows a late safety tail as truncated instead of treating its short page as complete', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'provider-customers',
+      title: 'Provider customers',
+      parameters: undefined,
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: customers}\nlimit: 1000',
+      } as ITextQueryRequest,
+      recordsets: [{
+        name: 'customers',
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+      }],
+    };
+    component = await createComponent({}, definition, historyResultTemplate());
+    const pageRows = (from: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer' as const, value: String(from + offset) },
+        { type: 'string' as const, value: `row-${from + offset}` },
+      ]);
+    const selectionId = 'provider-runtime-test';
+    component.selectedWorkingCopy.set(selectionId);
+    const internals = component as unknown as {
+      workingCopyScope: string;
+      currentWorkingCopyScope(): string;
+    };
+    internals.workingCopyScope = internals.currentWorkingCopyScope();
+    component.workingCopyOptions.set([{ selectionId, title: 'PostgREST test' }]);
+    fx.dispatchOvdbResponse.mockResolvedValue({
+      recordset: {
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+        rows: pageRows(0, QUERY_RESULT_PAGE_SIZE),
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      hasMore: true,
+      browserExecution: {
+        runtime: 'browser-provider',
+        providerId: 'postgrest',
+        profileId: 'browser-provider-test',
+      },
+      provenance: {
+        source: 'Browser provider postgrest',
+        collection: 'public.customers',
+        queryId: definition.id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+        executionProfile: 'protected',
+      },
+    } as FederatedQueryResult);
+    fx.dispatchPageMetadataResponse.mockResolvedValue({
+      rows: pageRows(100, 50),
+      hasMore: false,
+      truncated: true,
+      totalRows: 150,
+      limitations: [{
+        policy:
+          'More provider rows are available, but this browser result reached its page, row or byte budget. Narrow the query.',
+        rowsFiltered: false,
+        hiddenColumns: [],
+      }],
+    });
+
+    component.runQuery();
+    await runFixture.whenStable();
+    expect(component.runResult()?.recordset.rows).toHaveLength(
+      QUERY_RESULT_PAGE_SIZE,
+    );
+    expect(component.runResult()?.hasMore).toBe(true);
+    expect(component.runResult()?.truncated).toBe(false);
+    expect(component.resultHasMore()).toBe(true);
+    expect(fx.dispatchPageMetadataResponse).not.toHaveBeenCalled();
+
+    await component.changeResultPage(1);
+
+    expect(fx.dispatchPageMetadataResponse).toHaveBeenCalledWith(1, 'affiliations');
+    expect(fx.dispatchPageResponse).not.toHaveBeenCalled();
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component.visibleResultRows()).toHaveLength(50);
+    expect(component.resultTotalRows()).toBe(150);
+    expect(component.resultHasMore()).toBe(false);
+    expect(component.runResult()?.truncated).toBe(true);
+    expect(component.runResult()?.limitations[0]?.policy).toMatch(
+      /row or byte budget/u,
+    );
+    await runFixture.whenStable();
+    expect(runFixture.nativeElement.textContent).toContain(
+      'More provider rows are available',
+    );
   });
 
   it('binds a parameter from context when no selection binding is present', async () => {

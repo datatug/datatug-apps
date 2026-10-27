@@ -1,6 +1,6 @@
 import type { AppliedEvidenceRequest } from '../evidence/applied-evidence';
 import type { IQueryDef } from '../models/definition/query-def';
-import type { ExecutionBindingOrigin, TypedValue } from '@sneat/datatug-semantic';
+import type { ExecutionBindingOrigin, Limitation, TypedValue } from '@sneat/datatug-semantic';
 import { isLocalProjectRef, type IProjectRef } from '../core/project-context';
 import type { OvdbConnection } from '../ovdb/ovdb-connection';
 import { QueryType } from '../models/definition/query-def';
@@ -95,12 +95,31 @@ export interface QueryDispatchPlan {
   readonly runtimeSelectionId?: string;
 }
 
+/**
+ * One atomic page read. Rows and the session's current continuation state travel
+ * together, so a caller can never infer completion from a short page alone: a
+ * safety budget discovered while fetching this page reports its own truncation.
+ */
+export interface QueryResultPage {
+  readonly rows: readonly (readonly TypedValue[])[];
+  /** `true` when another logical page exists or the provider can still continue. */
+  readonly hasMore: boolean;
+  /** `true` when a safety budget or a non-continuable provider withheld rows. */
+  readonly truncated: boolean;
+  /** The admitted total when this is the last readable page. */
+  readonly totalRows?: number;
+  readonly limitations: readonly Limitation[];
+}
+
 export interface QueryExecutionSession {
   readonly result: Promise<FederatedQueryResult>;
   readonly hostedResponse?: Promise<HostedQueryResponse>;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
+  /** Row-only compatibility path for providers and history callers without page metadata. */
   getPage?(index: number, resultSet?: string, localResult?: LocalResultRef): Promise<TypedValue[][]>;
+  /** Additive atomic page read; runtime sessions that can describe continuation truthfully implement it. */
+  getPageWithMetadata?(index: number, resultSet?: string, localResult?: LocalResultRef): Promise<QueryResultPage>;
   continueSource?(sourceId: string, limit: number, offset: number): Promise<FederatedQueryResult>;
   associateLocalResult?(projectRef: IProjectRef, queryId: string, result: LocalResultRef): Promise<void>;
 }

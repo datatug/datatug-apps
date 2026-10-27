@@ -763,6 +763,88 @@ describe('QueryDispatchService transport boundary', () => {
     await handle.dispose();
   });
 
+  it('returns atomic page metadata for a late safety row stop through the real dispatcher session', async () => {
+    let calls = 0;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }) => {
+      calls++;
+      if (!query.startAfter) return { records: providerRows(0, 120), nextCursor: { values: [120] } };
+      return { records: providerRows(120, 120), nextCursor: { values: [240] } };
+    });
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+      capabilities: { pagination: 'cursor', maxRows: 150 },
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const page = await session.getPageWithMetadata?.(1);
+    expect(page?.rows).toHaveLength(50);
+    expect(page?.hasMore).toBe(false);
+    expect(page?.truncated).toBe(true);
+    expect(page?.totalRows).toBe(150);
+    expect(page?.limitations[0]?.policy).toMatch(/row budget/u);
+    await expect(session.getPageWithMetadata?.(2)).rejects.toThrow(/budget|truncated page/u);
+    expect(calls).toBe(2);
+    await session.dispose();
+    await handle.dispose();
+  });
+
+  it('returns true semantic completion metadata through the real dispatcher session', async () => {
+    let calls = 0;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }) => {
+      calls++;
+      const after = query.startAfter?.values[0];
+      const from = typeof after === 'number' ? after : 0;
+      return { records: providerRows(from, 30), nextCursor: { values: [from + 30] } };
+    });
+    const limited = {
+      ...providerDefinition(),
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: customers}\nlimit: 101',
+      } as ITextQueryRequest,
+    };
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+      capabilities: { pagination: 'cursor' },
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: limited,
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    await session.result;
+    const page = await session.getPageWithMetadata?.(1);
+    expect(page?.rows).toHaveLength(1);
+    expect(page?.hasMore).toBe(false);
+    expect(page?.truncated).toBe(false);
+    expect(page?.totalRows).toBe(101);
+    expect(page?.limitations).toEqual([]);
+    expect(calls).toBe(4);
+    await session.dispose();
+    await handle.dispose();
+  });
+
   it('keeps a second query running on a shared adapter and disposes it only on runtime removal', async () => {
     let calls = 0;
     const dispose = vi.fn(async () => undefined);

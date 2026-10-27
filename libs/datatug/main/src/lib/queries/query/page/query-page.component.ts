@@ -540,7 +540,7 @@ import type {
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
-import type { QueryExecutionSession } from '../../query-dispatch';
+import type { QueryExecutionSession, QueryResultPage } from '../../query-dispatch';
 import type { QueryRuntimeOption } from '../../query-runtime-registry.service';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import {
@@ -10553,6 +10553,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
       this.running.set(true);
       this.runError.set(undefined);
+      /** The delivered result still has readable pages beyond the first. */
+      let retainsPages = false;
       const session = this.queryDispatch.start({
         projectRef,
         definition: executedDefinition,
@@ -10566,6 +10568,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       void session.result
         .then((result) => {
           if (!current()) return;
+          retainsPages = result.hasMore === true;
           this.showAttemptResult(result);
           const timing: QueryRunTiming = {
             allResultsLoadedMs: Math.max(0, monotonicTime() - runRequestedAt),
@@ -10584,9 +10587,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             );
         })
         .finally(() => {
-          if (this.activeDispatchSession === session)
-            this.activeDispatchSession = undefined;
-          void session.dispose();
+          // A result with continuation keeps its session owner so every admitted
+          // page stays readable; the next run or a scope change cancels it.
+          if (!(this.activeDispatchSession === session && retainsPages)) {
+            if (this.activeDispatchSession === session)
+              this.activeDispatchSession = undefined;
+            void session.dispose();
+          }
           if (lifetime === this.federatedRunLifetime) this.running.set(false);
         });
       return;
@@ -11001,8 +11008,20 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.resultPageLoading.set(true);
     try {
       const historicalRef = this.selectedHistoricalResult();
-      const rows =
-        historicalRef || result?.localResult
+      // A metadata-capable runtime carries continuation truth with the rows, so a
+      // short tail is never mistaken for semantic completion.
+      const metadataSession =
+        !historicalRef &&
+        !result?.localResult &&
+        typeof this.activeDispatchSession?.getPageWithMetadata === 'function'
+          ? this.activeDispatchSession
+          : undefined;
+      const page = metadataSession
+        ? await metadataSession.getPageWithMetadata?.(next, set)
+        : undefined;
+      const rows = page
+        ? page.rows
+        : historicalRef || result?.localResult
           ? await this.federatedQuery.getPage(
               next,
               set,
@@ -11018,15 +11037,21 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       ) {
         if (rows.length === 0 && next > 0) {
           this.resultPageRows.set(previousRows);
-          this.runResult.set({
-            ...current,
-            totalRows: next * this.resultPageSize,
-            hasMore: false,
-          });
+          this.runResult.set(
+            page
+              ? this.resultWithPageMetadata(current, page)
+              : {
+                  ...current,
+                  totalRows: next * this.resultPageSize,
+                  hasMore: false,
+                },
+          );
         } else {
           this.resultPageIndex.set(next);
           this.resultPageRows.set(rows);
-          if (current.hasMore && rows.length < this.resultPageSize)
+          if (page)
+            this.runResult.set(this.resultWithPageMetadata(current, page));
+          else if (current.hasMore && rows.length < this.resultPageSize)
             this.runResult.set({
               ...current,
               totalRows: next * this.resultPageSize + rows.length,
@@ -11050,6 +11075,24 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       if (requestGeneration === this.resultPageRequestGeneration)
         this.resultPageLoading.set(false);
     }
+  }
+
+  /**
+   * Applies the runtime's atomic page metadata without mutating the previous
+   * immutable result. `totalRows` is the admitted total on a final page; while
+   * more pages remain the known total is left untouched.
+   */
+  private resultWithPageMetadata(
+    current: FederatedQueryResult,
+    page: QueryResultPage,
+  ): FederatedQueryResult {
+    return {
+      ...current,
+      hasMore: page.hasMore,
+      truncated: page.truncated,
+      limitations: page.limitations,
+      ...(page.totalRows !== undefined ? { totalRows: page.totalRows } : {}),
+    };
   }
 
   public async refreshLocalHistory(): Promise<void> {
