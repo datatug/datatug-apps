@@ -1,6 +1,6 @@
 {
   "source": "datatug/querydock-run/worker.mjs",
-  "base": "4c9a813c967b4ec2c7eb13b1c7accea3b7f1f9ac",
-  "change": "Task5 strict embed route; byte-identical staged owning source",
-  "sha256": "18db4d51037ab0d3581f6e123fe63d63c7984141d99dc568758f621005216eaa"
+  "base": "6e3d0b3949d1153131cfd8f1e5d6201db9efd642",
+  "change": "Reviewed tool homepage, clean localized engine entries and canonical aliases; byte-identical owning source",
+  "sha256": "5464317713a854947c08a83907a3fdcd512503553b86a628bd5c0feec460986b"
 }
