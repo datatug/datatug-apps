@@ -39,6 +39,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+:host ::ng-deep .workspace-tab-row > ion-label {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+}
 .workspace-results-pane {
   margin-top: 0.25rem;
   padding-top: 0.25rem;
@@ -75,7 +81,7 @@
 }
 :host ::ng-deep .author-results-heading {
   grid-column: 1 / -1;
-  grid-row: auto;
+  grid-row: 1;
   align-self: start;
   --min-height: 2.75rem;
   --padding-start: var(--ion-padding, 16px);
@@ -94,14 +100,16 @@
   line-height: 1.45;
 }
 :host ::ng-deep .author-results > .author-receipt {
-  grid-column: 1 / -1;
-  grid-row: auto;
+  grid-column: 2;
+  grid-row: 1;
+  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   min-width: 0;
   gap: 0 0.5rem;
-  margin: 0;
+  // Share the shaded header row, leaving the placement action at its right edge.
+  margin: 0 8rem 0 0;
   padding: 0;
 }
 :host ::ng-deep .author-receipt-summary {
@@ -189,6 +197,7 @@
   :host ::ng-deep .author-results > .author-receipt {
     grid-column: 1 / -1;
     grid-row: auto;
+    margin: 0;
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
@@ -203,6 +212,11 @@
   :host.workspace-right { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
   :host.workspace-right .workspace-navigation { grid-column: 1 / -1; }
   :host.workspace-right .workspace-results-pane { margin: 0; padding: 0; border: 0; }
+  :host.workspace-right ::ng-deep .author-results > .author-receipt {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin: 0;
+  }
 }
 
 :host ::ng-deep .author-results { margin: 0; }

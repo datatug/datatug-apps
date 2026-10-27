@@ -1304,9 +1304,12 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   })).toBe(true);
   const verticalAfterResize = await content.evaluate(async (host) => {
     const scroll = await (host as HTMLIonContentElement).getScrollElement();
-    return scroll.scrollTop;
+    return { top: scroll.scrollTop, max: scroll.scrollHeight - scroll.clientHeight };
   });
-  expect(verticalAfterResize).toBeGreaterThan(20);
+  // Compact cards can fit the taller phone viewport: retain the reading position
+  // where scrolling remains possible, otherwise expect the browser's end clamp.
+  if (verticalAfterResize.max > 20) expect(verticalAfterResize.top).toBeGreaterThan(20);
+  else expect(verticalAfterResize.top).toBeCloseTo(verticalAfterResize.max, 0);
   // Two tabs fit at 390px: the selected Source tab needs no horizontal reveal,
   // and a view opened from More is added after Parameters.
   expect(await tabs.evaluate((segment) => segment.scrollWidth <= segment.clientWidth + 1)).toBe(true);
@@ -4587,7 +4590,8 @@ test('query workspace clarity keeps inspected row visible through horizontal pan
   const current = page.getByTestId('author-current-row');
   await expect(current).toContainText('Position 1 of 1');
   const raw = await current.innerText();
-  const horizontal = page.locator('.author-result-grid-viewport .ag-body-horizontal-scroll-viewport');
+  // Pan the actual data viewport, rather than AG Grid's mirrored scrollbar.
+  const horizontal = page.locator('.author-result-grid-viewport .ag-grid-viewport');
   await horizontal.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await expect.poll(() => horizontal.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
   await expect.poll(() => grid.evaluate(element => {
