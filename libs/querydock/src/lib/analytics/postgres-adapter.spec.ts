@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { parse } from '@pgsql/parser/v18';
 import {
   createPostgresAdapter,
   POSTGRES_ENGINE_VERSION,
+  type PostgresAdapterOptions,
 } from './postgres-adapter';
 import { postgresStatements } from './postgres-script';
 import { bindNamedParameters } from '../parameters';
@@ -11,6 +15,33 @@ import type {
   QueryDockDatabase,
   QueryDockEngineAdapter,
 } from '../worker-server';
+
+let trustedAssets:
+  Promise<NonNullable<PostgresAdapterOptions['assets']>> | undefined;
+function nativeAssets() {
+  // Match browser bootstrap: reuse immutable binaries, never mutable database
+  // state. The first load and compilation still happen inside usingDatabase.
+  return (trustedAssets ??= (async () => {
+    const dist = dirname(
+      createRequire(import.meta.url).resolve('@electric-sql/pglite'),
+    );
+    const [pg, init, data] = await Promise.all(
+      ['pglite.wasm', 'initdb.wasm', 'pglite.data'].map((file) =>
+        readFile(join(dist, file)),
+      ),
+    );
+    const [pgliteWasmModule, initdbWasmModule] = await Promise.all([
+      WebAssembly.compile(new Uint8Array(pg)),
+      WebAssembly.compile(new Uint8Array(init)),
+    ]);
+    return {
+      pgliteWasmModule,
+      initdbWasmModule,
+      fsBundle: new Blob([new Uint8Array(data)]),
+    };
+  })());
+}
+
 async function usingDatabase(
   test: (
     db: QueryDockDatabase,
@@ -19,6 +50,7 @@ async function usingDatabase(
 ) {
   const adapter = await createPostgresAdapter(POSTGRES_ENGINE_VERSION, {
     parse,
+    assets: await nativeAssets(),
   });
   const db = await adapter.createDatabase();
   try {
@@ -306,7 +338,7 @@ describe('real pinned PostgreSQL PGlite WASM', () => {
       await expect(run(db, 'SELECT unknown_column')).rejects.toThrow(
         'does not exist',
       );
-      await expect(createPostgresAdapter('0.5.11', { parse })).rejects.toThrow(
+      await expect(createPostgresAdapter('0.5.12', { parse })).rejects.toThrow(
         'Unsupported',
       );
     }));

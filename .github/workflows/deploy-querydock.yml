@@ -25,7 +25,7 @@ jobs:
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
       # Check out only the trusted default-branch github.sha. Never execute or
@@ -51,18 +51,18 @@ jobs:
     if: needs.gate.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Authenticate private Core artifact verification
         id: core-artifact-token
         uses: ./.github/actions/private-core-artifact
         with:
           private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.28.8
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '24.22.1'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         env:
@@ -80,7 +80,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: printf '%s\n' "$SHA" > querydock-deployed-sha.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: querydock-deployed-sha
           path: querydock-deployed-sha.txt

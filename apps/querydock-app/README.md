@@ -16,7 +16,7 @@ Node WASM, DOM component and production build checks complement the local Chromi
 
 ## Permanent browser journey
 
-Run `pnpm nx run querydock-app:e2e` with Node 24.20.0 and the installed
+Run `pnpm nx run querydock-app:e2e` with Node 24.22.1 and the installed
 Playwright Chromium (`pnpm exec playwright install chromium` on a fresh CI host).
 The target builds the production app and pinned first-party engine assets first.
 It runs one headless worker in fresh browser contexts, with the actual shared

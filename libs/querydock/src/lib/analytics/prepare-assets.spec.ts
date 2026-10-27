@@ -16,7 +16,7 @@ it('prepares deterministic self-hosted assets from exact pins with verified hash
     const manifests: string[] = [];
     for (const [name, pin, module] of [
       ['duckdb', '1.33.1-dev57.0', 'duckdb-blocking.mjs'],
-      ['pglite', '0.5.11', 'postgres-parser.mjs'],
+      ['pglite', '0.5.12', 'postgres-parser.mjs'],
     ]) {
       const folder = join(target, 'engines', name, pin);
       const text = await readFile(join(folder, 'manifest.json'), 'utf8');
@@ -45,7 +45,7 @@ it('prepares deterministic self-hosted assets from exact pins with verified hash
     ).toBe(manifests[0]);
     expect(
       await readFile(
-        join(target, 'engines/pglite/0.5.11/manifest.json'),
+        join(target, 'engines/pglite/0.5.12/manifest.json'),
         'utf8',
       ),
     ).toBe(manifests[1]);
