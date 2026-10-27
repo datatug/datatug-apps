@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
 import { TestBed } from '@angular/core/testing';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { BehaviorSubject } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/definition/query-def';
 import type { QueryDispatchPlan, QueryDispatchRequest } from './query-dispatch';
@@ -17,9 +19,10 @@ import {
   DeviceBrowserProviderProfiles,
   type StoredBrowserProviderProfile,
 } from './browser-provider-profiles';
-import type {
-  BrowserProviderProfile,
-  BrowserProviderScope,
+import {
+  type BrowserProviderProfile,
+  type BrowserProviderScope,
+  normalizeBrowserProviderProfile,
 } from './browser-provider-profile';
 import { BrowserProviderQueryService } from './browser-provider-query.service';
 import { BrowserProviderRuntimeRegistry } from './browser-provider-runtime.service';
@@ -91,20 +94,32 @@ interface Setup {
   readonly registry: BrowserProviderRuntimeRegistry;
   readonly store: DeviceBrowserProviderProfiles;
   readonly provider: ControlledBrowserProvider;
+  readonly auth: BehaviorSubject<{
+    readonly status: string;
+    readonly user?: { readonly uid?: string };
+  }>;
 }
 
 async function setup(
   provider = controlledBrowserProvider(),
   factories = [provider.factory],
 ): Promise<Setup> {
+  const auth = new BehaviorSubject<{
+    readonly status: string;
+    readonly user?: { readonly uid?: string };
+  }>({ status: 'authenticated', user: { uid: 'alice' } });
   await TestBed.configureTestingModule({
-    providers: [{ provide: BROWSER_PROVIDER_FACTORIES, useValue: factories }],
+    providers: [
+      { provide: BROWSER_PROVIDER_FACTORIES, useValue: factories },
+      { provide: SneatAuthStateService, useValue: { authState: auth.asObservable() } },
+    ],
   }).compileComponents();
   return {
     coordinator: TestBed.inject(BrowserProviderConnectionCoordinator),
     registry: TestBed.inject(BrowserProviderRuntimeRegistry),
     store: TestBed.inject(DeviceBrowserProviderProfiles),
     provider,
+    auth,
   };
 }
 
@@ -593,5 +608,220 @@ describe('BrowserProviderConnectionCoordinator', () => {
     await withoutScope.coordinator.reset();
     expect(withoutScope.registry.candidates(scope())).toEqual([]);
     expect(withoutScope.coordinator.activeConnections()).toEqual([]);
+  });
+
+  it('never lets a superseded dialog failure overwrite the current owner status', async () => {
+    const { coordinator, provider } = await setup();
+    const ownerA = coordinator.claimOwner();
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testingA = coordinator.testConnection(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      ownerA,
+    );
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+
+    const ownerB = coordinator.claimOwner();
+    provider.state.testGate = undefined;
+    expect(
+      await coordinator.testConnection(
+        scope(),
+        'test-db',
+        'https://db.example.test',
+        credentials(),
+        ownerB,
+      ),
+    ).toBe(true);
+    expect(coordinator.message()).toBe('Connection test succeeded.');
+
+    provider.state.testFailure = new BrowserProviderFailure(
+      'auth',
+      'The stale dialog was rejected.',
+    );
+    testGate.resolve();
+    await expect(testingA).resolves.toBe(false);
+    expect(coordinator.error()).toBeUndefined();
+    expect(coordinator.message()).toBe('Connection test succeeded.');
+    expect(coordinator.isOwnerCurrent(ownerA)).toBe(false);
+  });
+
+  it('never lets a delayed save failure overwrite the current owner status', async () => {
+    const { coordinator, store, provider } = await setup();
+    const saveGate = deferred<StoredBrowserProviderProfile>();
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(() => saveGate.promise);
+    const connecting = coordinator.connect(scope(), draft());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+    const ownerB = coordinator.claimOwner();
+    expect(
+      await coordinator.testConnection(
+        scope(),
+        'test-db',
+        'https://db.example.test',
+        credentials(),
+        ownerB,
+      ),
+    ).toBe(true);
+    saveGate.reject(new Error('storage unavailable'));
+    await expect(connecting).resolves.toBeUndefined();
+    expect(coordinator.message()).toBe('Connection test succeeded.');
+    expect(coordinator.error()).toBeUndefined();
+    expect(provider.state.candidateDisposals).toBeGreaterThan(0);
+    save.mockRestore();
+  });
+
+  it('never lets a delayed registration failure overwrite the current owner status', async () => {
+    const { coordinator, registry, store, provider } = await setup();
+    const saveGate = deferred<StoredBrowserProviderProfile>();
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(() => saveGate.promise);
+    const register = vi
+      .spyOn(registry, 'register')
+      .mockImplementationOnce(() => {
+        throw new Error('registry unavailable');
+      });
+    const connecting = coordinator.connect(scope(), draft());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+    const ownerB = coordinator.claimOwner();
+    expect(
+      await coordinator.testConnection(
+        scope(),
+        'test-db',
+        'https://db.example.test',
+        credentials(),
+        ownerB,
+      ),
+    ).toBe(true);
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-88888888-8888-8888-8888-888888888888',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    saveGate.resolve({ profile, revision: 1 });
+    await expect(connecting).resolves.toBeUndefined();
+    expect(coordinator.message()).toBe('Connection test succeeded.');
+    expect(coordinator.error()).toBeUndefined();
+    expect(provider.state.candidateDisposals).toBeGreaterThan(0);
+    expect(await store.list(scope())).toEqual([]);
+    save.mockRestore();
+    register.mockRestore();
+  });
+
+  it('derives the connected marker from surviving handles during delayed profile disposal', async () => {
+    const { coordinator, registry, provider } = await setup();
+    const oldDisposalGate = deferred<void>();
+    provider.state.connectGate = Promise.resolve({
+      executor: {
+        ...provider.executor,
+        dispose: vi.fn(async () => {
+          await oldDisposalGate.promise;
+        }),
+      },
+      dispose: vi.fn(async () => undefined),
+    });
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    provider.state.connectGate = undefined;
+
+    const replacing = coordinator.reopen(scope(), storedOf(first), credentials());
+    await vi.waitFor(() => expect(provider.state.connectCalls).toHaveLength(2));
+    const newest = expectDefined(
+      await coordinator.reopen(scope(), storedOf(first), credentials()),
+      'newest connection',
+    );
+    expect(newest.profile.id).toBe(first.profile.id);
+    expect(coordinator.connectedProfileIds().has(first.profile.id)).toBe(true);
+
+    oldDisposalGate.resolve();
+    await replacing;
+    expect(coordinator.connectedProfileIds().has(first.profile.id)).toBe(true);
+    expect(registry.candidates(scope())).toHaveLength(1);
+  });
+
+  it('settles a cancelled initial load without clearing a newer load spinner', async () => {
+    const { coordinator, store } = await setup();
+    const ownerA = coordinator.claimOwner();
+    const listA = deferred<readonly StoredBrowserProviderProfile[]>();
+    const list = vi.spyOn(store, 'list').mockImplementationOnce(() => listA.promise);
+    const loadingA = coordinator.loadProfiles(scope(), ownerA);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    expect(coordinator.profilesLoading()).toBe(true);
+
+    coordinator.cancel(ownerA);
+    listA.resolve([]);
+    await loadingA;
+    expect(coordinator.profilesLoading()).toBe(false);
+
+    const ownerB = coordinator.claimOwner();
+    const listB = deferred<readonly StoredBrowserProviderProfile[]>();
+    list.mockImplementationOnce(() => listB.promise);
+    const loadingB = coordinator.loadProfiles(scope(), ownerB);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(coordinator.profilesLoading()).toBe(true);
+
+    // A stale cancel can never clear the newer owner's spinner.
+    coordinator.cancel(ownerA);
+    expect(coordinator.profilesLoading()).toBe(true);
+    listB.resolve([]);
+    await loadingB;
+    expect(coordinator.profilesLoading()).toBe(false);
+    list.mockRestore();
+  });
+
+  it('aborts only the owning dialog work and keeps an accepted runtime after owner release', async () => {
+    const { coordinator, registry, provider } = await setup();
+    const owner = coordinator.claimOwner();
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testing = coordinator.testConnection(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      owner,
+    );
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+    coordinator.cancel(owner);
+    await expect(testing).resolves.toBe(false);
+    expect(provider.state.testCalls[0].signal.aborted).toBe(true);
+    testGate.resolve();
+
+    const connection = expectDefined(
+      await coordinator.connect(scope(), draft(), owner),
+      'accepted connection',
+    );
+    coordinator.releaseOwner(owner);
+    expect(coordinator.isOwnerCurrent(owner)).toBe(false);
+    expect(
+      registry.resolve(connection.selectionId, scope())?.profile.id,
+    ).toBe(connection.profile.id);
+    expect(
+      coordinator.activeConnections().map((item) => item.selectionId),
+    ).toContain(connection.selectionId);
+  });
+
+  it('clears old principal credentials on logout without a query page and never resets a matching principal', async () => {
+    const { coordinator, registry, provider, auth } = await setup();
+    const connection = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'connection',
+    );
+    auth.next({ status: 'authenticated', user: { uid: 'alice' } });
+    await Promise.resolve();
+    expect(coordinator.scope()?.principal).toBe('alice');
+    expect(registry.resolve(connection.selectionId, scope())).toBeDefined();
+
+    auth.next({ status: 'notAuthenticated' });
+    await vi.waitFor(() => expect(coordinator.scope()).toBeUndefined());
+    expect(registry.candidates(scope())).toEqual([]);
+    expect(coordinator.activeConnections()).toEqual([]);
+    expect(provider.state.executorDisposals).toBeGreaterThan(0);
   });
 });

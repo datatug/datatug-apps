@@ -1,4 +1,5 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import type { TugQLSchema } from '@dalgo/core';
 import {
   BROWSER_PROVIDER_FACTORIES,
@@ -78,17 +79,32 @@ interface OwnedRuntime {
 interface ActiveOperation {
   readonly controller: AbortController;
   readonly generation: number;
+  readonly ownerToken?: string;
+}
+
+/**
+ * One opaque lifetime per connection dialog. Claiming a newer owner supersedes
+ * an older one even when both work in the same principal/project/environment;
+ * revoking it aborts only the work that owner started.
+ */
+export interface BrowserProviderDialogOwner {
+  readonly token: string;
+  readonly signal: AbortSignal;
+  /** Aborts everything still running for this owner; committed runtimes stay. */
+  readonly revoke: () => void;
 }
 
 /**
  * The scope a caller entered and the coordinator generation that authorized it.
  * A lease is valid only while both still match; every completed reset or cancel
  * advances the generation, so a caller that waited through another reset can
- * never start work under the newer generation with its older scope.
+ * never start work under the newer generation with its older scope. A dialog
+ * lease additionally pins the opaque owner that entered it.
  */
 export interface ScopeLease {
   readonly key: string;
   readonly generation: number;
+  readonly ownerToken?: string;
 }
 
 const abortError = (): Error => {
@@ -144,6 +160,20 @@ export class BrowserProviderConnectionCoordinator {
   private generation = 0;
   private readonly operations = new Map<BrowserProviderWorkStage, ActiveOperation>();
   private readonly handles = new Map<string, OwnedRuntime>();
+  private owner?: BrowserProviderDialogOwner;
+  /** The load that currently owns `profilesLoading`, if any. */
+  private loadingLease?: ScopeLease;
+
+  constructor() {
+    const auth = inject(SneatAuthStateService, { optional: true });
+    if (!auth) return;
+    const subscription = auth.authState.subscribe((state) => {
+      const principal =
+        state.status === 'authenticated' ? state.user?.uid ?? '' : '';
+      this.invalidateForPrincipal(principal);
+    });
+    inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
+  }
 
   readonly scope = this.scopeState.asReadonly();
   readonly entries: readonly BrowserProviderCatalogEntry[] = this.catalog.list();
@@ -173,16 +203,78 @@ export class BrowserProviderConnectionCoordinator {
    * invalidates this call, so it never starts work for an older scope under the
    * newer generation.
    */
-  async beginScope(scope: BrowserProviderScope): Promise<ScopeLease | undefined> {
+  async beginScope(
+    scope: BrowserProviderScope,
+    owner?: BrowserProviderDialogOwner,
+  ): Promise<ScopeLease | undefined> {
+    if (!this.isOwnerCurrent(owner)) return undefined;
     validateBrowserProviderScope(scope);
     const key = browserProviderScopeKey(scope);
     if (key === this.scopeKey) {
       this.scopeState.set(scope);
-      return { key, generation: this.generation };
+      return { key, generation: this.generation, ...(owner ? { ownerToken: owner.token } : {}) };
     }
-    const generation = await this.resetScope(key, scope);
+    const generation = await this.resetScope(key, scope, !!owner);
+    if (!this.isOwnerCurrent(owner)) return undefined;
     if (this.scopeKey !== key || this.generation !== generation) return undefined;
-    return { key, generation };
+    return { key, generation, ...(owner ? { ownerToken: owner.token } : {}) };
+  }
+
+  /** Creates an owner lifetime without making it current. */
+  createOwner(): BrowserProviderDialogOwner {
+    const controller = new AbortController();
+    return Object.freeze({
+      token: `browser-provider-dialog-${crypto.randomUUID()}`,
+      signal: controller.signal,
+      revoke: () => controller.abort(),
+    });
+  }
+
+  /**
+   * Makes one dialog the current owner. Claiming B supersedes A even in the
+   * same scope: A's pending work is aborted before B starts.
+   */
+  claimOwner(owner?: BrowserProviderDialogOwner): BrowserProviderDialogOwner {
+    const claimed = owner ?? this.createOwner();
+    if (claimed.signal.aborted) return claimed;
+    const previous = this.owner;
+    if (previous && previous.token !== claimed.token) {
+      this.owner = undefined;
+      previous.revoke();
+      this.abortOperations(previous.token);
+      this.settleTransientState();
+    }
+    this.owner = claimed;
+    return claimed;
+  }
+
+  /** True only while this exact owner still owns the coordinator dialog. */
+  isOwnerCurrent(owner?: BrowserProviderDialogOwner): boolean {
+    return (
+      owner === undefined ||
+      (this.owner?.token === owner.token && !owner.signal.aborted)
+    );
+  }
+
+  /**
+   * Revokes ownership. A stale owner only aborts work it started; it can never
+   * clear the newer owner's state. Committed runtimes are never released here.
+   */
+  releaseOwner(owner?: BrowserProviderDialogOwner): void {
+    if (!owner) {
+      const current = this.owner;
+      if (!current) return;
+      this.owner = undefined;
+      current.revoke();
+      this.abortOperations(current.token);
+      this.settleTransientState();
+      return;
+    }
+    owner.revoke();
+    this.abortOperations(owner.token);
+    if (this.owner?.token !== owner.token) return;
+    this.owner = undefined;
+    this.settleTransientState();
   }
 
   /** Drops pending work and live runtimes when the page context changes. */
@@ -196,8 +288,9 @@ export class BrowserProviderConnectionCoordinator {
   }
 
   /** Cancels in-flight test/discovery/connect work without closing a runtime. */
-  cancel(): void {
-    this.abortOperations();
+  cancel(owner?: BrowserProviderDialogOwner): void {
+    if (!this.isOwnerCurrent(owner)) return;
+    this.abortOperations(owner?.token);
     this.generation++;
     this.stage.set(undefined);
     this.message.set(undefined);
@@ -211,9 +304,13 @@ export class BrowserProviderConnectionCoordinator {
     await this.resetScope('', undefined);
   }
 
-  async loadProfiles(scope: BrowserProviderScope): Promise<void> {
-    const lease = await this.beginScope(scope);
-    if (!lease) return;
+  async loadProfiles(
+    scope: BrowserProviderScope,
+    owner?: BrowserProviderDialogOwner,
+  ): Promise<void> {
+    if (!this.isOwnerCurrent(owner)) return;
+    const lease = await this.beginScope(scope, owner);
+    if (!lease || !this.isOwnerCurrent(owner)) return;
     await this.loadProfilesFor(scope, lease);
   }
 
@@ -222,10 +319,12 @@ export class BrowserProviderConnectionCoordinator {
     providerId: string,
     endpoint: string,
     credentials: BrowserProviderCredentials,
+    owner?: BrowserProviderDialogOwner,
   ): Promise<boolean> {
-    const lease = await this.beginScope(scope);
-    if (!lease) return false;
-    const factory = this.factory(providerId);
+    if (!this.isOwnerCurrent(owner)) return false;
+    const lease = await this.beginScope(scope, owner);
+    if (!lease || !this.isOwnerCurrent(owner)) return false;
+    const factory = this.factory(providerId, owner);
     if (!factory) return false;
     let normalizedEndpoint: string;
     let normalizedCredentials: BrowserProviderCredentials;
@@ -233,10 +332,11 @@ export class BrowserProviderConnectionCoordinator {
       normalizedEndpoint = normalizeBrowserProviderEndpoint(endpoint);
       normalizedCredentials = this.acceptedCredentials(factory, credentials);
     } catch (error) {
+      if (!this.isOwnerCurrent(owner)) return false;
       this.fail(storageFailureText(error, 'Check the database address and credentials.'));
       return false;
     }
-    const operation = this.startOperation('test', lease);
+    const operation = this.startOperation('test', lease, owner);
     if (!operation) return false;
     try {
       await abortable(
@@ -269,13 +369,16 @@ export class BrowserProviderConnectionCoordinator {
     providerId: string,
     endpoint: string,
     credentials: BrowserProviderCredentials,
+    owner?: BrowserProviderDialogOwner,
   ): Promise<readonly BrowserProviderDiscoveredResource[] | undefined> {
-    const lease = await this.beginScope(scope);
-    if (!lease) return undefined;
-    const factory = this.factory(providerId);
+    if (!this.isOwnerCurrent(owner)) return undefined;
+    const lease = await this.beginScope(scope, owner);
+    if (!lease || !this.isOwnerCurrent(owner)) return undefined;
+    const factory = this.factory(providerId, owner);
     if (!factory) return undefined;
     const entry = this.catalog.entry(providerId);
     if (entry?.discovery !== 'resources' || !factory.discover) {
+      if (!this.isOwnerCurrent(owner)) return undefined;
       this.discovery.set(undefined);
       this.discoveryState.set('unsupported');
       this.message.set(
@@ -289,10 +392,11 @@ export class BrowserProviderConnectionCoordinator {
       normalizedEndpoint = normalizeBrowserProviderEndpoint(endpoint);
       normalizedCredentials = this.acceptedCredentials(factory, credentials);
     } catch (error) {
+      if (!this.isOwnerCurrent(owner)) return undefined;
       this.fail(storageFailureText(error, 'Check the database address and credentials.'));
       return undefined;
     }
-    const operation = this.startOperation('discover', lease);
+    const operation = this.startOperation('discover', lease, owner);
     if (!operation) return undefined;
     this.discovery.set(undefined);
     this.discoveryState.set('loading');
@@ -338,13 +442,16 @@ export class BrowserProviderConnectionCoordinator {
   async connect(
     scope: BrowserProviderScope,
     draft: BrowserProviderConnectDraft,
+    owner?: BrowserProviderDialogOwner,
   ): Promise<BrowserProviderConnection | undefined> {
-    const lease = await this.beginScope(scope);
-    if (!lease) return undefined;
-    const factory = this.factory(draft.providerId);
+    if (!this.isOwnerCurrent(owner)) return undefined;
+    const lease = await this.beginScope(scope, owner);
+    if (!lease || !this.isOwnerCurrent(owner)) return undefined;
+    const factory = this.factory(draft.providerId, owner);
     if (!factory) return undefined;
     const entry = this.catalog.entry(draft.providerId);
     if (!entry) return undefined;
+    if (!this.isOwnerCurrent(owner)) return undefined;
     const profileId =
       draft.profileId ?? `browser-provider-${crypto.randomUUID()}`;
     if (!isBrowserProviderProfileId(profileId)) {
@@ -381,7 +488,7 @@ export class BrowserProviderConnectionCoordinator {
       return undefined;
     }
 
-    const operation = this.startOperation('connect', lease);
+    const operation = this.startOperation('connect', lease, owner);
     if (!operation) return undefined;
     let candidate: BrowserProviderCandidate | undefined;
     let saved: StoredBrowserProviderProfile | undefined;
@@ -429,6 +536,7 @@ export class BrowserProviderConnectionCoordinator {
       const executor = this.runtimeExecutor(candidate, entry);
       if (!executor) {
         await disposeOnce(candidate);
+        if (!this.isCurrent(operation)) return undefined;
         this.fail(
           'The selected provider cannot run a query with cancellation. Choose another provider.',
         );
@@ -438,6 +546,7 @@ export class BrowserProviderConnectionCoordinator {
         saved = await this.store.save(scope, profile, expectedRevision);
       } catch (error) {
         await disposeOnce(candidate);
+        if (!this.isCurrent(operation)) return undefined;
         this.fail(
           storageFailureText(
             error,
@@ -467,6 +576,7 @@ export class BrowserProviderConnectionCoordinator {
       } catch (error) {
         await this.rollbackProfile(scope, stored, expectedRevision, draft.previous);
         await disposeOnce(candidate);
+        if (!this.isCurrent(operation)) return undefined;
         this.fail(
           storageFailureText(error, 'The database connection could not be opened. Try again.'),
         );
@@ -534,18 +644,28 @@ export class BrowserProviderConnectionCoordinator {
     scope: BrowserProviderScope,
     stored: StoredBrowserProviderProfile,
     credentials: BrowserProviderCredentials,
+    owner?: BrowserProviderDialogOwner,
   ): Promise<BrowserProviderConnection | undefined> {
-    return this.connect(scope, {
-      providerId: stored.profile.providerId,
-      endpoint: stored.profile.endpoint,
-      credentials,
-      resource: stored.profile.resource,
-      schema: stored.profile.schema,
-      profileId: stored.profile.id,
-      expectedRevision: stored.revision,
-      createdAt: stored.profile.createdAt,
-      previous: stored.profile,
-    });
+    return this.connect(
+      scope,
+      {
+        providerId: stored.profile.providerId,
+        endpoint: stored.profile.endpoint,
+        credentials,
+        resource: stored.profile.resource,
+        schema: stored.profile.schema,
+        profileId: stored.profile.id,
+        expectedRevision: stored.revision,
+        createdAt: stored.profile.createdAt,
+        previous: stored.profile,
+      },
+      owner,
+    );
+  }
+
+  /** Releases a runtime a dialog created but never handed to the page. */
+  async discardConnection(connection: BrowserProviderConnection): Promise<void> {
+    await this.releaseHandle(connection.selectionId);
   }
 
   async disconnect(scope: BrowserProviderScope, selectionId: string): Promise<void> {
@@ -566,16 +686,20 @@ export class BrowserProviderConnectionCoordinator {
   async disconnectProfile(
     scope: BrowserProviderScope,
     profileId: string,
+    owner?: BrowserProviderDialogOwner,
   ): Promise<void> {
+    if (!this.isOwnerCurrent(owner)) return;
     await this.closeProfileRuntimes(scope, profileId);
   }
 
   async removeProfile(
     scope: BrowserProviderScope,
     stored: StoredBrowserProviderProfile,
+    owner?: BrowserProviderDialogOwner,
   ): Promise<void> {
-    const lease = await this.beginScope(scope);
-    if (!lease) return;
+    if (!this.isOwnerCurrent(owner)) return;
+    const lease = await this.beginScope(scope, owner);
+    if (!lease || !this.isOwnerCurrent(owner)) return;
     await this.closeProfileRuntimes(scope, stored.profile.id);
     if (!this.isLeaseCurrent(lease)) return;
     try {
@@ -622,7 +746,9 @@ export class BrowserProviderConnectionCoordinator {
   private async resetScope(
     key: string,
     scope: BrowserProviderScope | undefined,
+    preserveOwner = false,
   ): Promise<number> {
+    if (!preserveOwner) this.releaseOwner();
     this.abortOperations();
     const generation = ++this.generation;
     // Delete ownership before awaiting disposal: a concurrent reset collects
@@ -631,6 +757,7 @@ export class BrowserProviderConnectionCoordinator {
     this.handles.clear();
     this.connectedProfileIds.set(new Set());
     this.profiles.set([]);
+    this.loadingLease = undefined;
     this.profilesLoading.set(false);
     this.profilesError.set(undefined);
     this.stage.set(undefined);
@@ -650,6 +777,7 @@ export class BrowserProviderConnectionCoordinator {
     lease: ScopeLease,
   ): Promise<void> {
     if (!this.isLeaseCurrent(lease)) return;
+    this.loadingLease = lease;
     this.profilesLoading.set(true);
     this.profilesError.set(undefined);
     try {
@@ -662,27 +790,36 @@ export class BrowserProviderConnectionCoordinator {
         storageFailureText(error, 'Saved database connections could not be read on this device.'),
       );
     } finally {
-      if (this.isLeaseCurrent(lease)) this.profilesLoading.set(false);
+      // The load that owns the spinner settles it even when a cancel advanced
+      // the generation. A newer load already replaced the owner, so it survives.
+      if (this.loadingLease === lease) {
+        this.loadingLease = undefined;
+        this.profilesLoading.set(false);
+      }
     }
   }
 
-  private abortOperations(): void {
-    for (const operation of this.operations.values())
+  private abortOperations(ownerToken?: string): void {
+    for (const [stage, operation] of this.operations) {
+      if (ownerToken !== undefined && operation.ownerToken !== ownerToken) continue;
       operation.controller.abort();
-    this.operations.clear();
+      this.operations.delete(stage);
+    }
   }
 
   private startOperation(
     stage: BrowserProviderWorkStage,
     lease: ScopeLease,
+    owner?: BrowserProviderDialogOwner,
   ): ActiveOperation | undefined {
-    if (!this.isLeaseCurrent(lease)) return undefined;
+    if (!this.isLeaseCurrent(lease) || !this.isOwnerCurrent(owner)) return undefined;
     // Only one connection operation owns the dialog at a time; starting a new
     // stage stops an older one so it can never save or activate afterwards.
-    this.abortOperations();
+    this.abortOperations(owner?.token);
     const operation: ActiveOperation = {
       controller: new AbortController(),
       generation: lease.generation,
+      ...(owner ? { ownerToken: owner.token } : {}),
     };
     this.operations.set(stage, operation);
     this.stage.set(stage);
@@ -702,18 +839,27 @@ export class BrowserProviderConnectionCoordinator {
   private isCurrent(operation: ActiveOperation): boolean {
     return (
       !operation.controller.signal.aborted &&
-      operation.generation === this.generation
+      operation.generation === this.generation &&
+      operation.ownerToken === this.owner?.token
     );
   }
 
   private isLeaseCurrent(lease: ScopeLease): boolean {
-    return lease.generation === this.generation && lease.key === this.scopeKey;
+    return (
+      lease.generation === this.generation &&
+      lease.key === this.scopeKey &&
+      (lease.ownerToken === undefined || lease.ownerToken === this.owner?.token)
+    );
   }
 
-  private factory(providerId: string): BrowserProviderFactory | undefined {
+  private factory(
+    providerId: string,
+    owner?: BrowserProviderDialogOwner,
+  ): BrowserProviderFactory | undefined {
     const factory = this.catalog.factory(providerId);
     if (!factory) {
-      this.fail('This database provider is not available in this DataTug version.');
+      if (this.isOwnerCurrent(owner))
+        this.fail('This database provider is not available in this DataTug version.');
       return undefined;
     }
     return factory;
@@ -858,12 +1004,38 @@ export class BrowserProviderConnectionCoordinator {
       this.handles.delete(selectionId);
       await owned.handle.dispose();
     }
-    if (matching.length)
-      this.connectedProfileIds.update((current) => {
-        const next = new Set(current);
-        next.delete(profileId);
-        return next;
-      });
+    // Derive the marker from the handles that still exist after disposal. A
+    // replacement opened while the old runtime was closing keeps its marker.
+    const stillOwned = [...this.handles.values()].some(
+      (owned) => owned.scopeKey === key && owned.profileId === profileId,
+    );
+    this.connectedProfileIds.update((current) => {
+      if (current.has(profileId) === stillOwned) return current;
+      const next = new Set(current);
+      if (stillOwned) next.add(profileId);
+      else next.delete(profileId);
+      return next;
+    });
+  }
+
+  /**
+   * The one shared principal invalidation path. A principal change clears the
+   * old dialog and its credentials; an emission for the principal that already
+   * owns the scope leaves that newer scope alone.
+   */
+  private invalidateForPrincipal(principal: string): void {
+    const current = this.scopeState();
+    if (!current || current.principal === principal) return;
+    void this.reset();
+  }
+
+  private settleTransientState(): void {
+    if (this.operations.size) return;
+    this.stage.set(undefined);
+    this.message.set(undefined);
+    this.error.set(undefined);
+    this.discovery.set(undefined);
+    this.discoveryState.set('idle');
   }
 
   private fail(message: string): void {

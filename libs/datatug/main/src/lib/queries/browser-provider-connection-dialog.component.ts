@@ -35,6 +35,7 @@ import type { BrowserProviderCatalogEntry } from './browser-provider-catalog';
 import {
   BrowserProviderConnectionCoordinator,
   type BrowserProviderConnection,
+  type BrowserProviderDialogOwner,
 } from './browser-provider-connection.service';
 import type {
   BrowserProviderCredentials,
@@ -143,6 +144,8 @@ export class BrowserProviderConnectionDialogComponent
 
   private scopeValue?: BrowserProviderScope;
   private credentials: Record<string, string> = {};
+  private dialogOwner?: BrowserProviderDialogOwner;
+  private formRevision = 0;
 
   @Input({ required: true }) set scope(value: BrowserProviderScope) {
     this.scopeValue = value;
@@ -150,6 +153,11 @@ export class BrowserProviderConnectionDialogComponent
   get scope(): BrowserProviderScope | undefined {
     return this.scopeValue;
   }
+
+  /** The page creates one explicit overlay identity per opening. */
+  @Input() modalId?: string;
+  /** The page may pre-claim its dialog lifetime so leave/destroy can revoke it. */
+  @Input() owner?: BrowserProviderDialogOwner;
 
   readonly entries = this.catalog.list();
   readonly view = signal<DialogView>('sources');
@@ -237,15 +245,24 @@ export class BrowserProviderConnectionDialogComponent
 
   ngOnInit(): void {
     const scope = this.scopeValue;
+    // A page-created dialog already holds a pre-claimed lifetime; adopting it
+    // must never let a stale late-opening dialog supersede a newer one. A
+    // dialog constructed without a page owner claims its own lifetime.
+    this.dialogOwner = this.owner ?? this.coordinator.claimOwner();
     // A dialog that a page context change made stale must not re-enter its old
     // scope and reset the shared coordinator away from the newer principal.
+    if (!this.coordinator.isOwnerCurrent(this.dialogOwner)) return;
     if (scope && this.coordinator.isScopeCurrent(scope))
-      void this.coordinator.loadProfiles(scope);
+      void this.coordinator.loadProfiles(scope, this.dialogOwner);
   }
 
   override ngOnDestroy(): void {
+    // Revoking is synchronous and affects only this dialog: a newer dialog in
+    // the same scope keeps its pending work and its committed runtime.
+    const owner = this.dialogOwner;
+    this.dialogOwner = undefined;
     this.clearCredentials();
-    this.coordinator.cancel();
+    this.coordinator.releaseOwner(owner);
     super.ngOnDestroy();
   }
 
@@ -262,9 +279,10 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   chooseProvider(entry: BrowserProviderCatalogEntry): void {
-    this.coordinator.cancel();
+    this.cancelPending();
     this.clearCredentials();
     this.formGeneration.update((value) => value + 1);
+    ++this.formRevision;
     this.view.set('form');
     this.selectedProvider.set(entry);
     this.endpoint.set('');
@@ -290,9 +308,10 @@ export class BrowserProviderConnectionDialogComponent
       );
       return;
     }
-    this.coordinator.cancel();
+    this.cancelPending();
     this.clearCredentials();
     this.formGeneration.update((value) => value + 1);
+    ++this.formRevision;
     this.view.set('form');
     this.selectedProvider.set(entry);
     this.endpoint.set(stored.profile.endpoint);
@@ -316,9 +335,10 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   backToSources(): void {
-    this.coordinator.cancel();
+    this.cancelPending();
     this.clearCredentials();
     this.formGeneration.update((value) => value + 1);
+    ++this.formRevision;
     this.view.set('sources');
     this.selectedProvider.set(undefined);
     this.tested.set(false);
@@ -327,11 +347,13 @@ export class BrowserProviderConnectionDialogComponent
 
   endpointChanged(value: string | null | undefined): void {
     this.endpoint.set(typeof value === 'string' ? value : '');
+    ++this.formRevision;
     this.resetTest();
   }
 
   resourceChanged(value: string | null | undefined): void {
     this.resource.set(typeof value === 'string' ? value.trim() : '');
+    ++this.formRevision;
   }
 
   credentialChanged(id: string, value: string | null | undefined): void {
@@ -340,11 +362,13 @@ export class BrowserProviderConnectionDialogComponent
       ...current,
       [id]: !!(typeof value === 'string' ? value.trim() : ''),
     }));
+    ++this.formRevision;
     this.resetTest();
   }
 
   manualTableName(index: number, value: string | null | undefined): void {
     const text = typeof value === 'string' ? value : '';
+    ++this.formRevision;
     this.manualTables.update((tables) =>
       Object.freeze(
         tables.map((table, at) => (at === index ? { ...table, name: text } : table)),
@@ -354,6 +378,7 @@ export class BrowserProviderConnectionDialogComponent
 
   manualTableFields(index: number, value: string | null | undefined): void {
     const text = typeof value === 'string' ? value : '';
+    ++this.formRevision;
     this.manualTables.update((tables) =>
       Object.freeze(
         tables.map((table, at) => (at === index ? { ...table, fields: text } : table)),
@@ -362,22 +387,26 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   addManualTable(): void {
+    ++this.formRevision;
     this.manualTables.update((tables) => Object.freeze([...tables, { name: '', fields: '' }]));
   }
 
   removeManualTable(index: number): void {
+    ++this.formRevision;
     this.manualTables.update((tables) =>
       Object.freeze(tables.filter((_, at) => at !== index)),
     );
   }
 
   selectDiscoveredResource(resource: string): void {
+    ++this.formRevision;
     const found = this.discovery()?.find((item) => item.resource === resource);
     this.resource.set(resource);
     this.discoveredTables.set(found ? this.tablesFor(found) : []);
   }
 
   toggleTable(index: number, checked: boolean): void {
+    ++this.formRevision;
     this.discoveredTables.update((tables) =>
       Object.freeze(
         tables.map((table, at) =>
@@ -394,6 +423,7 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   selectFields(index: number, value: unknown): void {
+    ++this.formRevision;
     const values = Array.isArray(value)
       ? value.filter((item): item is string => typeof item === 'string')
       : typeof value === 'string'
@@ -411,27 +441,37 @@ export class BrowserProviderConnectionDialogComponent
   async test(): Promise<void> {
     const entry = this.selectedProvider();
     const scope = this.scopeValue;
-    if (!entry || !scope || !this.canTest()) return;
+    const owner = this.dialogOwner;
+    const revision = this.formRevision;
+    if (!entry || !scope || !owner || !this.isLive(owner, revision) || !this.canTest())
+      return;
     this.tested.set(false);
     const succeeded = await this.coordinator.testConnection(
       scope,
       entry.id,
       this.endpoint(),
       this.credentialsSnapshot(),
+      owner,
     );
+    if (!this.isLive(owner, revision)) return;
     if (succeeded && this.selectedProvider()?.id === entry.id) this.tested.set(true);
   }
 
   async discover(): Promise<void> {
     const entry = this.selectedProvider();
     const scope = this.scopeValue;
-    if (!entry || !scope || !this.canDiscover()) return;
+    const owner = this.dialogOwner;
+    const revision = this.formRevision;
+    if (!entry || !scope || !owner || !this.isLive(owner, revision) || !this.canDiscover())
+      return;
     const resources = await this.coordinator.discover(
       scope,
       entry.id,
       this.endpoint(),
       this.credentialsSnapshot(),
+      owner,
     );
+    if (!this.isLive(owner, revision)) return;
     if (!resources || this.selectedProvider()?.id !== entry.id) return;
     if (resources.length) this.selectDiscoveredResource(resources[0].resource);
   }
@@ -440,27 +480,48 @@ export class BrowserProviderConnectionDialogComponent
     const entry = this.selectedProvider();
     const scope = this.scopeValue;
     const schema = this.schema();
-    if (!entry || !scope || !schema || !this.canConnect()) return;
+    const owner = this.dialogOwner;
+    const revision = this.formRevision;
+    if (
+      !entry ||
+      !scope ||
+      !schema ||
+      !owner ||
+      !this.isLive(owner, revision) ||
+      !this.canConnect()
+    )
+      return;
     const profileId = this.profileId();
     const previous = this.previousProfile();
-    const connection = await this.coordinator.connect(scope, {
-      providerId: entry.id,
-      endpoint: this.endpoint(),
-      credentials: this.credentialsSnapshot(),
-      resource: this.resource(),
-      schema,
-      ...(profileId ? { profileId, expectedRevision: this.expectedRevision() } : {}),
-      ...(this.createdAt() ? { createdAt: this.createdAt() } : {}),
-      ...(previous ? { previous } : {}),
-    });
+    const connection = await this.coordinator.connect(
+      scope,
+      {
+        providerId: entry.id,
+        endpoint: this.endpoint(),
+        credentials: this.credentialsSnapshot(),
+        resource: this.resource(),
+        schema,
+        ...(profileId ? { profileId, expectedRevision: this.expectedRevision() } : {}),
+        ...(this.createdAt() ? { createdAt: this.createdAt() } : {}),
+        ...(previous ? { previous } : {}),
+      },
+      owner,
+    );
     if (!connection) return;
+    if (!this.isLive(owner, revision)) {
+      // The dialog changed shape (or was closed) before it could deliver this
+      // connection. Do not leave that runtime unaccepted.
+      await this.coordinator.discardConnection(connection);
+      return;
+    }
     this.finish(connection);
   }
 
   async disconnectSaved(stored: StoredBrowserProviderProfile): Promise<void> {
     const scope = this.scopeValue;
-    if (!scope) return;
-    await this.coordinator.disconnectProfile(scope, stored.profile.id);
+    const owner = this.dialogOwner;
+    if (!scope || !owner || !this.isLive(owner, this.formRevision)) return;
+    await this.coordinator.disconnectProfile(scope, stored.profile.id, owner);
   }
 
   armDelete(profileId: string): void {
@@ -471,8 +532,11 @@ export class BrowserProviderConnectionDialogComponent
 
   async confirmDelete(stored: StoredBrowserProviderProfile): Promise<void> {
     const scope = this.scopeValue;
-    if (!scope) return;
-    await this.coordinator.removeProfile(scope, stored);
+    const owner = this.dialogOwner;
+    const revision = this.formRevision;
+    if (!scope || !owner || !this.isLive(owner, revision)) return;
+    await this.coordinator.removeProfile(scope, stored, owner);
+    if (!this.isLive(owner, revision)) return;
     if (this.profileId() === stored.profile.id) {
       this.clearCredentials();
       this.tested.set(false);
@@ -481,19 +545,36 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   cancel(): void {
-    this.coordinator.cancel();
+    this.cancelPending();
     this.clearCredentials();
-    this.dismissModal(undefined, 'cancel');
+    this.dismissOwnedModal(undefined, 'cancel');
   }
 
   private finish(connection: BrowserProviderConnection): void {
     this.clearCredentials();
-    this.dismissModal(connection, 'confirm');
+    this.dismissOwnedModal(connection, 'confirm');
   }
 
   private resetTest(): void {
     this.tested.set(false);
-    this.coordinator.cancel();
+    this.cancelPending();
+  }
+
+  private cancelPending(): void {
+    if (this.dialogOwner) this.coordinator.cancel(this.dialogOwner);
+  }
+
+  /** True while this dialog still owns its form revision and coordinator lifetime. */
+  private isLive(owner: BrowserProviderDialogOwner, revision: number): boolean {
+    return (
+      owner === this.dialogOwner &&
+      revision === this.formRevision &&
+      this.coordinator.isOwnerCurrent(owner)
+    );
+  }
+
+  private dismissOwnedModal(data: unknown, role: string): void {
+    this.dismissModal(data, role, this.modalId);
   }
 
   private tablesFor(

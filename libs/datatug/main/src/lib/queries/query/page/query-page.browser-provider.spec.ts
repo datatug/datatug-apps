@@ -21,12 +21,20 @@ import { GitHubProjectActivityService } from '../../../services/project/github-p
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
 import { DetectiveClientService } from '../../../detective/detective-client.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
-import { BrowserProviderConnectionCoordinator } from '../../browser-provider-connection.service';
+import {
+  BrowserProviderConnectionCoordinator,
+  type BrowserProviderDialogOwner,
+} from '../../browser-provider-connection.service';
 import { BrowserProviderRuntimeRegistry } from '../../browser-provider-runtime.service';
+import { BROWSER_PROVIDER_FACTORIES } from '../../browser-provider-catalog';
 import {
   type BrowserProviderScope,
   normalizeBrowserProviderProfile,
 } from '../../browser-provider-profile';
+import {
+  controlledBrowserProvider,
+  type ControlledBrowserProvider,
+} from '../../browser-provider-factory.spec-helper';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 import {
   agentContextStub,
@@ -93,7 +101,10 @@ const project: IProjectContext = {
   ref: { storeId: 'github.com', projectId: 'acme/datatug' },
 };
 
-const authState = new BehaviorSubject({
+const authState = new BehaviorSubject<{
+  readonly status: string;
+  readonly user?: { readonly uid: string };
+}>({
   status: 'authenticated',
   user: { uid: 'alice' },
 });
@@ -105,12 +116,23 @@ const modalController = {
 
 const fx = createDispatchFixtures();
 
+const activatedRoute = {
+  queryParamMap: of(convertToParamMap({})),
+  paramMap: of(convertToParamMap({})),
+  snapshot: {
+    queryParamMap: convertToParamMap({}),
+    paramMap: convertToParamMap({}),
+    params: {},
+  },
+};
+
 const asModal = (modal: FakeBrowserProviderModal): HTMLIonModalElement =>
   modal as unknown as HTMLIonModalElement;
 
 describe('QueryPageComponent — browser provider dialog lifecycle', () => {
   let fixture: ComponentFixture<QueryPageComponent>;
   let component: QueryPageComponent;
+  let provider: ControlledBrowserProvider;
 
   const coordinator = (): BrowserProviderConnectionCoordinator =>
     TestBed.inject(BrowserProviderConnectionCoordinator);
@@ -160,10 +182,12 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
     });
     vi.mocked(modalController.create).mockReset();
     authState.next({ status: 'authenticated', user: { uid: 'alice' } });
+    provider = controlledBrowserProvider();
     await TestBed.configureTestingModule({
       imports: [QueryPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        { provide: BROWSER_PROVIDER_FACTORIES, useValue: [provider.factory] },
         { provide: ProjectMeaningsService, useValue: {} },
         { provide: GitHubProjectActivityService, useValue: githubProjectActivityStub() },
         provideMockErrorLogger(),
@@ -181,15 +205,7 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
         },
         {
           provide: ActivatedRoute,
-          useValue: {
-            queryParamMap: of(convertToParamMap({})),
-            paramMap: of(convertToParamMap({})),
-            snapshot: {
-              queryParamMap: convertToParamMap({}),
-              paramMap: convertToParamMap({}),
-              params: {},
-            },
-          },
+          useValue: activatedRoute,
         },
         {
           provide: Router,
@@ -198,6 +214,9 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
             events: of(),
             currentNavigation: vi.fn(() => null),
             lastSuccessfulNavigation: vi.fn(() => null),
+            routerState: {
+              root: { snapshot: activatedRoute.snapshot, children: [] },
+            },
           },
         },
         {
@@ -412,6 +431,120 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
     expect(component.browserProviderError()).toBeUndefined();
     expect(component['browserProviderModal']).toBeUndefined();
     expect(coordinator().scope()?.principal).toBe('bob');
+  });
+
+  it('gives every opening an explicit modal id and a pre-claimed owner lifetime', async () => {
+    const first = new FakeBrowserProviderModal();
+    vi.mocked(modalController.create).mockResolvedValueOnce(asModal(first));
+    await component.openBrowserProviderConnection();
+
+    const firstOptions = vi.mocked(modalController.create).mock.calls[0][0];
+    const firstProps = firstOptions.componentProps as {
+      readonly owner: BrowserProviderDialogOwner;
+    };
+    const firstOwner = firstProps.owner;
+    expect(firstOptions.id).toBeTruthy();
+    expect(firstOwner.token).toBeTruthy();
+    expect(coordinator().isOwnerCurrent(firstOwner)).toBe(true);
+
+    // Leaving revokes the dialog synchronously, before Ionic finishes dismissal.
+    component.ionViewWillLeave();
+    expect(coordinator().isOwnerCurrent(firstOwner)).toBe(false);
+
+    component.ionViewWillEnter();
+    const second = new FakeBrowserProviderModal();
+    vi.mocked(modalController.create).mockResolvedValueOnce(asModal(second));
+    await component.openBrowserProviderConnection();
+    const secondOptions = vi.mocked(modalController.create).mock.calls[1][0];
+    const secondProps = secondOptions.componentProps as {
+      readonly owner: BrowserProviderDialogOwner;
+    };
+    expect(secondOptions.id).toBeTruthy();
+    expect(secondOptions.id).not.toBe(firstOptions.id);
+    expect(secondProps.owner.token).not.toBe(firstOwner.token);
+  });
+
+  it('never lets a cached page context effect reset a newer owner and its pending work', async () => {
+    const ownerB = coordinator().claimOwner();
+    await coordinator().beginScope(bobScope, ownerB);
+    const runtime = registerBobRuntime();
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testingB = coordinator().testConnection(
+      bobScope,
+      'test-db',
+      'https://bob.example.test',
+      { username: 'bob', password: 'secret' },
+      ownerB,
+    );
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+
+    component.ionViewWillLeave();
+    // The cached page's project/environment effect runs only after B started.
+    component.envId = 'qa';
+    begin();
+
+    expectBobOwnsCoordinator(runtime);
+    expect(coordinator().isOwnerCurrent(ownerB)).toBe(true);
+    testGate.resolve();
+    await expect(testingB).resolves.toBe(true);
+    expectBobOwnsCoordinator(runtime);
+  });
+
+  it('lets the cached page reclaim the coordinator only when it becomes the active route again', async () => {
+    const ownerB = coordinator().claimOwner();
+    await coordinator().beginScope(bobScope, ownerB);
+    const runtime = registerBobRuntime();
+    component.ionViewWillLeave();
+    component.envId = 'qa';
+    begin();
+    expectBobOwnsCoordinator(runtime);
+
+    component.ionViewWillEnter();
+    component.ionViewDidEnter();
+
+    expect(coordinator().scope()).toEqual({
+      principal: 'alice',
+      projectRef: project.ref,
+      environment: 'qa',
+    });
+    expect(coordinator().isOwnerCurrent(ownerB)).toBe(false);
+    expect(coordinator().activeConnections()).toEqual([]);
+  });
+
+  it('clears an old principal runtime on logout even when no query page is active', async () => {
+    const aliceScope: BrowserProviderScope = {
+      principal: 'alice',
+      projectRef: project.ref,
+      environment: 'device',
+    };
+    const owner = coordinator().claimOwner();
+    const connection = await coordinator().connect(
+      aliceScope,
+      {
+        providerId: 'test-db',
+        endpoint: 'https://alice.example.test',
+        credentials: { username: 'alice', password: 'secret' },
+        resource: 'products',
+        schema: { tables: [{ name: 'products', fields: ['id'] }] },
+      },
+      owner,
+    );
+    if (!connection) throw new Error('Expected the runtime to connect.');
+    expect(coordinator().activeConnections()).toHaveLength(1);
+
+    component.ionViewWillLeave();
+    authState.next({ status: 'notAuthenticated' });
+    await vi.waitFor(() => expect(coordinator().scope()).toBeUndefined());
+
+    expect(coordinator().isOwnerCurrent(owner)).toBe(false);
+    expect(coordinator().activeConnections()).toEqual([]);
+    expect(
+      TestBed.inject(BrowserProviderRuntimeRegistry).resolve(
+        connection.selectionId,
+        aliceScope,
+      ),
+    ).toBeUndefined();
   });
 });
 

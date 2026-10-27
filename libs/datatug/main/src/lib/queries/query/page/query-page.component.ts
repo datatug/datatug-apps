@@ -545,6 +545,7 @@ import type { QueryExecutionSession, QueryResultPage } from '../../query-dispatc
 import {
   BrowserProviderConnectionCoordinator,
   type BrowserProviderConnection,
+  type BrowserProviderDialogOwner,
 } from '../../browser-provider-connection.service';
 import { BrowserProviderConnectionDialogComponent } from '../../browser-provider-connection-dialog.component';
 import {
@@ -1355,6 +1356,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly browserProviderOptions =
     this.browserProviderCoordinator.activeConnections;
   private browserProviderModal?: HTMLIonModalElement;
+  private browserProviderOwner?: BrowserProviderDialogOwner;
   private browserProviderContextKey = '';
   /** Bumped by every context change and by destroy; fences pending opens. */
   private browserProviderLifetime = 0;
@@ -1392,7 +1394,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public openBrowserProviderConnection(): Promise<void> {
-    if (this.challengeActive() || !this.browserProviderSelectable())
+    if (
+      this.challengeActive() ||
+      !this.browserProviderSelectable() ||
+      !this.browserProviderPageOwnsContext()
+    )
       return Promise.resolve();
     const principal = this.authUserId();
     if (!principal) {
@@ -1449,13 +1455,27 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     // A stale or superseded open must never re-assert a coordinator scope: the
     // shared coordinator may already belong to another active page.
     if (!lease || !this.browserProviderLifetimeIs(lifetime, key)) return;
+    // Claim before creating the overlay so leave/destroy can revoke this
+    // dialog's ownership synchronously, before Ionic finishes dismissal.
+    const owner = this.browserProviderCoordinator.createOwner();
+    this.browserProviderCoordinator.claimOwner(owner);
+    this.browserProviderOwner = owner;
+    const owned = (): boolean => this.browserProviderOwns(lifetime, key, owner);
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      return;
+    }
+    const modalId = `browser-provider-dialog-${crypto.randomUUID()}`;
     let modal: HTMLIonModalElement;
     try {
       modal = await modalController.create({
+        id: modalId,
         component: BrowserProviderConnectionDialogComponent,
-        componentProps: { scope },
+        componentProps: { scope, owner, modalId },
       });
     } catch {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
       if (this.browserProviderLifetimeIs(lifetime, key))
         this.browserProviderError.set(
           'The database connection dialog could not be opened.',
@@ -1464,7 +1484,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     // The context changed while the modal was being created: never present a
     // dialog bound to the old principal/project/environment.
-    if (!this.browserProviderLifetimeIs(lifetime, key)) {
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
       this.discardUnpresentedBrowserProviderModal(modal);
       return;
     }
@@ -1474,6 +1496,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       .then(({ data, role }) => {
         if (this.browserProviderModal === modal)
           this.browserProviderModal = undefined;
+        if (this.browserProviderOwner === owner) {
+          this.browserProviderOwner = undefined;
+          this.browserProviderCoordinator.releaseOwner(owner);
+        }
         if (!this.browserProviderLifetimeIs(lifetime, key)) return;
         if (role === 'confirm' && data)
           this.selectBrowserProviderConnection(
@@ -1485,19 +1511,40 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     try {
       await modal.present();
     } catch {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
       if (this.browserProviderModal === modal)
         this.browserProviderModal = undefined;
+      await modal.dismiss().catch(() => undefined);
       if (this.browserProviderLifetimeIs(lifetime, key))
         this.browserProviderError.set(
           'The database connection dialog could not be opened.',
         );
       return;
     }
-    if (!this.browserProviderLifetimeIs(lifetime, key)) {
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
       if (this.browserProviderModal === modal)
         this.browserProviderModal = undefined;
       await modal.dismiss().catch(() => undefined);
     }
+  }
+
+  private browserProviderPageOwnsContext(): boolean {
+    return this.authorViewActive && this.isCurrentRoute();
+  }
+
+  private browserProviderOwns(
+    lifetime: number,
+    key: string,
+    owner: BrowserProviderDialogOwner,
+  ): boolean {
+    return (
+      this.browserProviderOwner === owner &&
+      this.browserProviderCoordinator.isOwnerCurrent(owner) &&
+      this.browserProviderLifetimeIs(lifetime, key)
+    );
   }
 
   private browserProviderContextKeyOf(scope: BrowserProviderScope): string {
@@ -1542,6 +1589,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private fenceBrowserProviderDialog(): void {
     ++this.browserProviderLifetime;
     this.browserProviderOpening = undefined;
+    const owner = this.browserProviderOwner;
+    this.browserProviderOwner = undefined;
+    // Revoke ownership before the asynchronous Ionic dismissal destroys the
+    // component. A newer dialog keeps its own lifetime because releaseOwner
+    // only aborts operations whose token matches this page's dialog.
+    if (owner) this.browserProviderCoordinator.releaseOwner(owner);
     const modal = this.browserProviderModal;
     this.browserProviderModal = undefined;
     if (modal) void modal.dismiss().catch(() => undefined);
@@ -1619,7 +1672,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
   }
 
-  private reconcileBrowserProviderContext(): void {
+  private reconcileBrowserProviderContext(force = false): void {
     const key = JSON.stringify({
       project: this.project?.ref,
       principal: this.authUserId(),
@@ -1629,24 +1682,38 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.browserProviderContextKey = key;
       return;
     }
-    if (key === this.browserProviderContextKey) return;
-    this.browserProviderContextKey = key;
-    // Every pending open, created modal and dismissal callback from the old
-    // context is now stale, including one whose create() is still in flight.
-    ++this.browserProviderLifetime;
-    void this.browserProviderModal?.dismiss().catch(() => undefined);
-    this.browserProviderModal = undefined;
-    const hadConnection = !!this.browserProviderConnection();
-    if (hadConnection) {
-      this.invalidateFederatedRun();
-      this.stopFederatedRun();
-      this.setDisplayedResult(undefined);
-      this.committedRun.set(undefined);
-      this.browserProviderConnection.set(undefined);
-      this.browserProviderError.set(
-        'The browser database connection closed because the project, account or environment changed.',
-      );
+    const changed = key !== this.browserProviderContextKey;
+    if (changed) {
+      this.browserProviderContextKey = key;
+      // Every pending open, created modal and dismissal callback from the old
+      // context is now stale, including one whose create() is still in flight.
+      // Local cleanup is unconditional; only the shared coordinator mutation
+      // waits for this page to be the active route.
+      ++this.browserProviderLifetime;
+      this.browserProviderOpening = undefined;
+      const owner = this.browserProviderOwner;
+      this.browserProviderOwner = undefined;
+      if (owner) this.browserProviderCoordinator.releaseOwner(owner);
+      void this.browserProviderModal?.dismiss().catch(() => undefined);
+      this.browserProviderModal = undefined;
+      const hadConnection = !!this.browserProviderConnection();
+      if (hadConnection) {
+        this.invalidateFederatedRun();
+        this.stopFederatedRun();
+        this.setDisplayedResult(undefined);
+        this.committedRun.set(undefined);
+        this.browserProviderConnection.set(undefined);
+        this.browserProviderError.set(
+          'The browser database connection closed because the project, account or environment changed.',
+        );
+      }
     }
+    // A cached page must not re-enter its old project just because its
+    // constructor effect still runs. Only the active page on its own route may
+    // mutate the shared coordinator; reentry force-reconciles because the
+    // context key itself may not change.
+    if (!this.browserProviderPageOwnsContext()) return;
+    if (!changed && !force) return;
     const scope = this.browserProviderScope();
     if (scope) void this.browserProviderCoordinator.invalidateScope(scope);
     else void this.browserProviderCoordinator.reset();
@@ -7654,6 +7721,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     } catch (e) {
       this.errorLogger.logError(e, 'Failed to process ionViewDidEnter event');
     }
+    // A re-entered cached page legitimately reclaims the shared coordinator
+    // even when its project/principal/environment key did not change.
+    this.reconcileBrowserProviderContext(true);
   }
 
   ionViewWillEnter(): void {

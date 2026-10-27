@@ -10,9 +10,11 @@ import { BrowserProviderConnectionCoordinator } from './browser-provider-connect
 import { BrowserProviderConnectionDialogComponent } from './browser-provider-connection-dialog.component';
 import { BrowserProviderFailure } from './browser-provider-factory';
 import type { BrowserProviderScope } from './browser-provider-profile';
+import { normalizeBrowserProviderProfile } from './browser-provider-profile';
 import { DeviceBrowserProviderProfiles } from './browser-provider-profiles';
 import {
   controlledBrowserProvider,
+  deferred,
   type ControlledBrowserProvider,
 } from './browser-provider-factory.spec-helper';
 import { provideMockErrorLogger } from '../testing/error-logger.spec-helper';
@@ -90,11 +92,33 @@ describe('BrowserProviderConnectionDialogComponent', () => {
   };
 
   const chooseAndFill = async () => {
-    const entry = component.entries[0];
-    component.chooseProvider(entry);
-    component.endpointChanged('https://db.example.test');
-    enterCredentials();
+    enterForm(component);
     fixture.detectChanges();
+  };
+
+  const enterForm = (target: BrowserProviderConnectionDialogComponent) => {
+    const entry = target.entries[0];
+    target.chooseProvider(entry);
+    target.endpointChanged('https://db.example.test');
+    target.credentialChanged('username', 'alice');
+    target.credentialChanged('password', 'session-secret');
+  };
+
+  const mountDialog = async (
+    scopeValue: BrowserProviderScope = scope(),
+    modalId?: string,
+  ): Promise<ComponentFixture<BrowserProviderConnectionDialogComponent>> => {
+    const created = TestBed.createComponent(
+      BrowserProviderConnectionDialogComponent,
+    );
+    created.componentRef.setInput('scope', scopeValue);
+    if (modalId) created.componentRef.setInput('modalId', modalId);
+    created.detectChanges();
+    await vi.waitFor(() =>
+      expect(created.componentInstance.profilesLoading()).toBe(false),
+    );
+    created.detectChanges();
+    return created;
   };
 
   beforeEach(async () => {
@@ -291,11 +315,211 @@ describe('BrowserProviderConnectionDialogComponent', () => {
       .spyOn(coordinator(), 'removeProfile')
       .mockResolvedValue(undefined);
     await component.confirmDelete(saved);
-    expect(remove).toHaveBeenCalledWith(scope(), saved);
+    expect(remove).toHaveBeenCalledWith(
+      scope(),
+      saved,
+      expect.objectContaining({ token: expect.any(String) }),
+    );
     expect(component.deleteCandidate()).toBeUndefined();
     component.armDelete(saved.profile.id);
     component.armDelete(saved.profile.id);
     expect(component.deleteCandidate()).toBeUndefined();
+  });
+
+  it('lets a newer dialog supersede an older one in the same scope and finish its own work', async () => {
+    await create();
+    fixture.componentRef.setInput('modalId', 'modal-a');
+    enterForm(component);
+    fixture.detectChanges();
+
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testingA = component.test();
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+
+    const secondFixture = await mountDialog(scope(), 'modal-b');
+    const second = secondFixture.componentInstance;
+    enterForm(second);
+    secondFixture.detectChanges();
+
+    provider.state.testGate = undefined;
+    await second.test();
+    expect(second.tested()).toBe(true);
+
+    testGate.resolve();
+    await testingA;
+    expect(component.tested()).toBe(false);
+    expect(second.tested()).toBe(true);
+    expect(component.credentialPresence()).not.toEqual({});
+  });
+
+  it('survives an older dialog being destroyed after a newer one starts in another scope', async () => {
+    await create();
+    enterForm(component);
+    fixture.detectChanges();
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testingA = component.test();
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+
+    const otherScope = scope({ environment: 'prod' });
+    const secondFixture = await mountDialog(otherScope, 'modal-b');
+    const second = secondFixture.componentInstance;
+    enterForm(second);
+    secondFixture.detectChanges();
+    provider.state.testGate = undefined;
+    await second.test();
+    expect(second.tested()).toBe(true);
+
+    fixture.destroy();
+    testGate.resolve();
+    await testingA;
+    expect(component.tested()).toBe(false);
+    expect(second.tested()).toBe(true);
+    expect(coordinator().isScopeCurrent(otherScope)).toBe(true);
+  });
+
+  it('does not dismiss a newer dialog or leave an unaccepted runtime after a stale connect', async () => {
+    await create();
+    fixture.componentRef.setInput('modalId', 'modal-a');
+    enterForm(component);
+    component.resourceChanged('products');
+    component.manualTableName(0, 'products');
+    component.manualTableFields(0, 'id');
+    fixture.detectChanges();
+
+    const store = TestBed.inject(DeviceBrowserProviderProfiles);
+    const saveGate = deferred<{
+      readonly profile: ReturnType<typeof normalizeBrowserProviderProfile>;
+      readonly revision: number;
+    }>();
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(() => saveGate.promise);
+    const connectingA = component.connect();
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+    const secondFixture = await mountDialog(scope(), 'modal-b');
+    const second = secondFixture.componentInstance;
+    enterForm(second);
+    secondFixture.detectChanges();
+
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-99999999-9999-9999-9999-999999999999',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id'] }] },
+    });
+    saveGate.resolve({ profile, revision: 1 });
+    await connectingA;
+
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(second.tested()).toBe(false);
+    expect(coordinator().activeConnections()).toEqual([]);
+    expect(provider.state.candidateDisposals).toBeGreaterThan(0);
+    expect(secondFixture.componentInstance).toBe(second);
+    save.mockRestore();
+  });
+
+  it('keeps a successful connection only when the dialog still owns the form revision', async () => {
+    await create();
+    fixture.componentRef.setInput('modalId', 'modal-a');
+    enterForm(component);
+    component.resourceChanged('products');
+    component.manualTableName(0, 'products');
+    component.manualTableFields(0, 'id');
+    fixture.detectChanges();
+
+    const store = TestBed.inject(DeviceBrowserProviderProfiles);
+    const saveGate = deferred<{
+      readonly profile: ReturnType<typeof normalizeBrowserProviderProfile>;
+      readonly revision: number;
+    }>();
+    const save = vi.spyOn(store, 'save').mockImplementationOnce(() => saveGate.promise);
+    const connecting = component.connect();
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+    // Editing the form after the save started makes this success unaccepted.
+    component.resourceChanged('archive');
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id'] }] },
+    });
+    saveGate.resolve({ profile, revision: 1 });
+    await connecting;
+
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(coordinator().activeConnections()).toEqual([]);
+    expect(provider.state.candidateDisposals).toBeGreaterThan(0);
+    save.mockRestore();
+  });
+
+  it('does not accept a delayed test or discovery result after the form changed', async () => {
+    await create();
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    await chooseAndFill();
+    const testing = component.test();
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+    component.resourceChanged('orders');
+    testGate.resolve();
+    await testing;
+    expect(component.tested()).toBe(false);
+    expect(component.discoveredTables()).toEqual([]);
+
+    provider.state.testGate = undefined;
+    await component.test();
+    expect(component.tested()).toBe(true);
+    const discoverGate = deferred<readonly never[]>();
+    provider.state.discoverGate = discoverGate.promise;
+    const discovering = component.discover();
+    await vi.waitFor(() => expect(provider.state.discoverCalls).toHaveLength(1));
+    component.resourceChanged('archive');
+    discoverGate.resolve([]);
+    await discovering;
+    expect(component.resource()).toBe('archive');
+    expect(component.discoveredTables()).toEqual([]);
+  });
+
+  it('targets only its own modal identity when cancelling beside a newer dialog', async () => {
+    await create();
+    fixture.componentRef.setInput('modalId', 'modal-a');
+    enterForm(component);
+    fixture.detectChanges();
+    const secondFixture = await mountDialog(scope(), 'modal-b');
+    const second = secondFixture.componentInstance;
+    enterForm(second);
+    secondFixture.detectChanges();
+
+    component.cancel();
+    expect(dismiss).toHaveBeenCalledWith(undefined, 'cancel', 'modal-a');
+    expect(dismiss).not.toHaveBeenCalledWith(undefined, 'cancel', 'modal-b');
+    expect(second.credentialPresence()).not.toEqual({});
+    second.cancel();
+    expect(dismiss).toHaveBeenCalledWith(undefined, 'cancel', 'modal-b');
+  });
+
+  it('does not clear a newer form when a delayed delete resolves after the form changed', async () => {
+    await create();
+    await chooseAndFill();
+    await component.test();
+    await component.discover();
+    await component.connect();
+    const saved = coordinator().profiles()[0];
+    component.backToSources();
+    component.armDelete(saved.profile.id);
+    const removal = deferred<void>();
+    const remove = vi
+      .spyOn(coordinator(), 'removeProfile')
+      .mockImplementationOnce(() => removal.promise);
+    const confirming = component.confirmDelete(saved);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    component.manualTableName(0, 'another');
+    removal.resolve();
+    await confirming;
+    expect(component.deleteCandidate()).toBe(saved.profile.id);
   });
 
   it('removes credentials from the component when it is destroyed', async () => {
