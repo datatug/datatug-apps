@@ -19,6 +19,9 @@ import type { OvdbConnection } from '../ovdb/ovdb-connection';
 import { QueryRuntimeRegistry } from './query-runtime-registry.service';
 import { FederatedQueryService } from './federated-query.service';
 import { createHostedDemoDbQuery } from './hosted-demo-db-query';
+import { BrowserProviderRuntimeRegistry } from './browser-provider-runtime.service';
+import { normalizeBrowserProviderProfile } from './browser-provider-profile';
+import type { BrowserProviderQueryExecutor } from './browser-provider-contract';
 
 function comparisonDefinition(wire: typeof comparisonFixture.open.savedQuery) {
   if (wire.type !== QueryType.SQL) throw new Error('Expected actual SQL fixture');
@@ -597,6 +600,121 @@ describe('QueryDispatchService transport boundary', () => {
     } finally {
       run.mockRestore(); getPage.mockRestore(); dispose.mockRestore();
     }
+  });
+
+  const providerScope = {
+    principal: 'alice',
+    projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+    environment: 'dev',
+  };
+  const providerProfile = normalizeBrowserProviderProfile({
+    id: 'browser-provider-55555555-5555-5555-5555-555555555555',
+    providerId: 'postgrest',
+    endpoint: 'https://db.example.test/rest/v1',
+    resource: 'public.customers',
+    schema: { tables: [{ name: 'customers', fields: ['id', 'name'] }] },
+  });
+  const providerDefinition = (): IQueryDef => ({
+    ...sqlDefinition(),
+    request: {
+      queryType: QueryType.TugQL,
+      representation: 'yaml',
+      text: 'from: {name: customers}\nlimit: 2',
+    } as ITextQueryRequest,
+    recordsets: [{
+      name: 'customers',
+      columns: [{ name: 'id', type: 'integer' }, { name: 'name', type: 'string' }],
+    }],
+  });
+
+  it('runs a saved structured TugQL query through an explicitly selected provider runtime without Go or OVDB transport', async () => {
+    const queryWithSignal = vi.fn(async () => ({
+      records: [{ key: [], exists: true, data: { id: 1, name: 'Ada' } }],
+    }));
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+    });
+    const output = await service.execute({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    expect(queryWithSignal).toHaveBeenCalledTimes(1);
+    expect(output.recordset.rows[0]).toEqual([
+      { type: 'integer', value: '1' },
+      { type: 'string', value: 'Ada' },
+    ]);
+    expect(output.browserExecution).toEqual({
+      runtime: 'browser-provider',
+      providerId: 'postgrest',
+      profileId: providerProfile.id,
+    });
+    expect(output.provenance.queryId).toBe('folder/customers');
+    expect(catalog).not.toHaveBeenCalled();
+    expect(github).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    expect(hosted).not.toHaveBeenCalled();
+    http.expectNone((call) => call.url.includes('/exec/run_query'));
+    handle.dispose();
+  });
+
+  it('cancels an in-flight provider call through the dispatch session', async () => {
+    let adapterSignal: AbortSignal | undefined;
+    const queryWithSignal = vi.fn(async (_query: unknown, signal: AbortSignal) => {
+      adapterSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+      });
+    });
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    await vi.waitFor(() => expect(queryWithSignal).toHaveBeenCalledTimes(1));
+    await session.cancel();
+    await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(adapterSignal?.aborted).toBe(true);
+    expect(queryWithSignal).toHaveBeenCalledTimes(1);
+    handle.dispose();
+  });
+
+  it('refuses a provider runtime opened for a different principal', async () => {
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: {
+        queryWithSignal: async () => ({ records: [] }),
+      } as unknown as BrowserProviderQueryExecutor,
+    });
+    await expect(service.execute({
+      projectRef: providerScope.projectRef,
+      principal: 'bob',
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    })).rejects.toThrow(/closed or no longer matches/u);
+    handle.dispose();
   });
 });
 

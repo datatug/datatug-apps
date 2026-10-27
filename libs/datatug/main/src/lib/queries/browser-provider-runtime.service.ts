@@ -1,0 +1,100 @@
+import { Injectable, signal } from '@angular/core';
+import {
+  cloneBrowserProviderRuntimeBinding,
+  normalizeBrowserProviderCapabilities,
+  type BrowserProviderQueryExecutor,
+  type BrowserProviderRuntimeBinding,
+  type BrowserProviderRuntimeOption,
+  type BrowserProviderRuntimeRegistration,
+} from './browser-provider-contract';
+import {
+  browserProviderScopeKey,
+  normalizeBrowserProviderProfile,
+  validateBrowserProviderScope,
+} from './browser-provider-profile';
+import type { BrowserProviderScope } from './browser-provider-profile';
+
+interface Entry {
+  readonly binding: BrowserProviderRuntimeBinding;
+  readonly scopeKey: string;
+}
+
+export interface BrowserProviderRuntimeHandle {
+  readonly selectionId: string;
+  update(registration: BrowserProviderRuntimeRegistration): void;
+  dispose(): void;
+}
+
+/**
+ * Live browser provider runtimes for this page. Unlike the OVDB registry, an
+ * entry is looked up by its full principal + project + environment scope, so a
+ * runtime opened by one principal is never resolvable by another. The registry
+ * is memory-only: credentials and executors die with the page.
+ */
+@Injectable({ providedIn: 'root' })
+export class BrowserProviderRuntimeRegistry {
+  private readonly entries = new Map<string, Entry>();
+  readonly revision = signal(0);
+
+  register(registration: BrowserProviderRuntimeRegistration): BrowserProviderRuntimeHandle {
+    // A profile URL can outlive this page; never let a new registry reuse an old ID.
+    const selectionId = `provider-runtime-${crypto.randomUUID()}`;
+    const publish = (current: BrowserProviderRuntimeRegistration): void => {
+      const scopeKey = browserProviderScopeKey(current.scope);
+      const binding = this.buildBinding(selectionId, current);
+      const existing = this.entries.get(selectionId);
+      if (existing && existing.scopeKey !== scopeKey)
+        throw new Error('A browser provider runtime cannot move to another principal, project or environment.');
+      this.entries.set(selectionId, { binding, scopeKey });
+      this.revision.update((value) => value + 1);
+    };
+    publish(registration);
+    return {
+      selectionId,
+      update: (current) => {
+        if (this.entries.has(selectionId)) publish(current);
+      },
+      dispose: () => {
+        if (this.entries.delete(selectionId)) this.revision.update((value) => value + 1);
+      },
+    };
+  }
+
+  candidates(scope: BrowserProviderScope): readonly BrowserProviderRuntimeOption[] {
+    const scopeKey = browserProviderScopeKey(scope);
+    return [...this.entries.values()]
+      .filter((entry) => entry.scopeKey === scopeKey)
+      .map(({ binding }) => ({ selectionId: binding.selectionId, title: binding.title }));
+  }
+
+  resolve(
+    selectionId: string,
+    scope: BrowserProviderScope,
+  ): BrowserProviderRuntimeBinding | undefined {
+    const entry = this.entries.get(selectionId);
+    if (!entry || entry.scopeKey !== browserProviderScopeKey(scope)) return undefined;
+    return entry.binding;
+  }
+
+  private buildBinding(
+    selectionId: string,
+    registration: BrowserProviderRuntimeRegistration,
+  ): BrowserProviderRuntimeBinding {
+    validateBrowserProviderScope(registration.scope);
+    const profile = normalizeBrowserProviderProfile(registration.profile);
+    const title = registration.title?.trim();
+    if (title !== undefined && (title.length < 1 || title.length > 200))
+      throw new Error('The browser provider runtime title is invalid.');
+    const capabilities = normalizeBrowserProviderCapabilities(
+      registration.capabilities ?? registration.executor.capabilities,
+    );
+    return cloneBrowserProviderRuntimeBinding({
+      selectionId,
+      title: title || `${profile.providerId} · ${profile.resource}`,
+      scope: registration.scope,
+      profile,
+      capabilities,
+      executor: registration.executor as BrowserProviderQueryExecutor,
+    });
+  }
+}
