@@ -22,6 +22,7 @@ import { EnvironmentService } from '../../../services/unsorted/environment.servi
 import { DetectiveClientService } from '../../../detective/detective-client.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
 import { BrowserProviderConnectionCoordinator } from '../../browser-provider-connection.service';
+import { BrowserProviderRuntimeRegistry } from '../../browser-provider-runtime.service';
 import {
   type BrowserProviderScope,
   normalizeBrowserProviderProfile,
@@ -116,6 +117,39 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
 
   const begin = (): void => {
     component['reconcileBrowserProviderContext']();
+  };
+
+  const bobScope: BrowserProviderScope = {
+    principal: 'bob',
+    projectRef: project.ref,
+    environment: 'device',
+  };
+
+  const registerBobRuntime = () => {
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-77777777-7777-7777-7777-777777777777',
+      providerId: 'test-db',
+      endpoint: 'https://bob.example.test',
+      resource: 'orders',
+      schema: { tables: [{ name: 'orders', fields: ['id'] }] },
+    });
+    return TestBed.inject(BrowserProviderRuntimeRegistry).register({
+      scope: bobScope,
+      profile,
+      executor: { queryWithSignal: vi.fn() },
+    });
+  };
+
+  const expectBobOwnsCoordinator = (
+    runtime: ReturnType<typeof registerBobRuntime>,
+  ): void => {
+    expect(coordinator().scope()).toEqual(bobScope);
+    expect(coordinator().isScopeCurrent(bobScope)).toBe(true);
+    expect(
+      coordinator()
+        .activeConnections()
+        .map((connection) => connection.selectionId),
+    ).toContain(runtime.selectionId);
   };
 
   beforeEach(async () => {
@@ -253,6 +287,8 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
     await vi.waitFor(() => expect(modalController.create).toHaveBeenCalledOnce());
 
     component.ngOnDestroy();
+    await coordinator().beginScope(bobScope);
+    const runtime = registerBobRuntime();
     const modal = new FakeBrowserProviderModal();
     creation.resolve(asModal(modal));
     await opening;
@@ -260,6 +296,80 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
     expect(modal.present).not.toHaveBeenCalled();
     expect(modal.remove).toHaveBeenCalledOnce();
     expect(component['browserProviderModal']).toBeUndefined();
+    expectBobOwnsCoordinator(runtime);
+  });
+
+  it('never lets a left cached page completion reset the active page runtime', async () => {
+    const creation = deferred<HTMLIonModalElement>();
+    vi.mocked(modalController.create).mockReturnValueOnce(creation.promise);
+    const opening = component.openBrowserProviderConnection();
+    await vi.waitFor(() => expect(modalController.create).toHaveBeenCalledOnce());
+
+    component.ionViewWillLeave();
+    await coordinator().beginScope(bobScope);
+    const runtime = registerBobRuntime();
+    const modal = new FakeBrowserProviderModal();
+    creation.resolve(asModal(modal));
+    await opening;
+
+    expect(modal.present).not.toHaveBeenCalled();
+    expect(modal.remove).toHaveBeenCalledOnce();
+    expect(component['browserProviderModal']).toBeUndefined();
+    expectBobOwnsCoordinator(runtime);
+  });
+
+  it('never lets a destroyed page completion reset a runtime started before it was destroyed', async () => {
+    const creation = deferred<HTMLIonModalElement>();
+    vi.mocked(modalController.create).mockReturnValueOnce(creation.promise);
+    const opening = component.openBrowserProviderConnection();
+    await vi.waitFor(() => expect(modalController.create).toHaveBeenCalledOnce());
+
+    await coordinator().beginScope(bobScope);
+    const runtime = registerBobRuntime();
+    component.ngOnDestroy();
+    const modal = new FakeBrowserProviderModal();
+    creation.resolve(asModal(modal));
+    await opening;
+
+    expect(modal.present).not.toHaveBeenCalled();
+    expect(modal.remove).toHaveBeenCalledOnce();
+    expect(component['browserProviderModal']).toBeUndefined();
+    expectBobOwnsCoordinator(runtime);
+  });
+
+  it('lets a re-entered cached page open a fresh dialog after leave fenced the old one', async () => {
+    const creation = deferred<HTMLIonModalElement>();
+    vi.mocked(modalController.create).mockReturnValueOnce(creation.promise);
+    const opening = component.openBrowserProviderConnection();
+    await vi.waitFor(() => expect(modalController.create).toHaveBeenCalledOnce());
+
+    component.ionViewWillLeave();
+    const staleModal = new FakeBrowserProviderModal();
+    creation.resolve(asModal(staleModal));
+    await opening;
+    expect(staleModal.present).not.toHaveBeenCalled();
+    expect(staleModal.remove).toHaveBeenCalledOnce();
+
+    component.ionViewWillEnter();
+    const nextModal = new FakeBrowserProviderModal();
+    vi.mocked(modalController.create).mockResolvedValueOnce(asModal(nextModal));
+    await component.openBrowserProviderConnection();
+
+    expect(nextModal.present).toHaveBeenCalledOnce();
+    expect(component['browserProviderModal']).toBe(nextModal);
+  });
+
+  it('reports a failed presentation without reasserting a stale scope', async () => {
+    const scope = expectScope(component.browserProviderScope());
+    const modal = new FakeBrowserProviderModal();
+    modal.present.mockRejectedValueOnce(new Error('overlay unavailable'));
+    vi.mocked(modalController.create).mockResolvedValueOnce(asModal(modal));
+
+    await component.openBrowserProviderConnection();
+
+    expect(component.browserProviderError()).toContain('could not be opened');
+    expect(component['browserProviderModal']).toBeUndefined();
+    expect(coordinator().isScopeCurrent(scope)).toBe(true);
   });
 
   it('ignores a confirm from a dialog dismissed by a later context change', async () => {

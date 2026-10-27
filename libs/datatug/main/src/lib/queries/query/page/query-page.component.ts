@@ -1446,10 +1446,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const modalController = this.modalController;
     if (!modalController) return;
     const lease = await this.browserProviderCoordinator.beginScope(scope);
-    if (!lease || !this.browserProviderLifetimeIs(lifetime, key)) {
-      this.restoreBrowserProviderContext();
-      return;
-    }
+    // A stale or superseded open must never re-assert a coordinator scope: the
+    // shared coordinator may already belong to another active page.
+    if (!lease || !this.browserProviderLifetimeIs(lifetime, key)) return;
     let modal: HTMLIonModalElement;
     try {
       modal = await modalController.create({
@@ -1467,7 +1466,6 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     // dialog bound to the old principal/project/environment.
     if (!this.browserProviderLifetimeIs(lifetime, key)) {
       this.discardUnpresentedBrowserProviderModal(modal);
-      this.restoreBrowserProviderContext();
       return;
     }
     this.browserProviderModal = modal;
@@ -1499,7 +1497,6 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       if (this.browserProviderModal === modal)
         this.browserProviderModal = undefined;
       await modal.dismiss().catch(() => undefined);
-      this.restoreBrowserProviderContext();
     }
   }
 
@@ -1517,7 +1514,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   ): boolean {
     if (lifetime !== this.browserProviderLifetime) return false;
     const scope = this.browserProviderScope();
-    return !!scope && this.browserProviderContextKeyOf(scope) === key;
+    return (
+      !!scope &&
+      this.browserProviderContextKeyOf(scope) === key &&
+      this.browserProviderCoordinator.isScopeCurrent(scope)
+    );
   }
 
   private discardUnpresentedBrowserProviderModal(
@@ -1532,11 +1533,18 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
   }
 
-  /** Re-asserts the current page context after a stale open was fenced. */
-  private restoreBrowserProviderContext(): void {
-    const scope = this.browserProviderScope();
-    if (scope) void this.browserProviderCoordinator.invalidateScope(scope);
-    else void this.browserProviderCoordinator.reset();
+  /**
+   * Ends this page's ownership of browser-provider dialogs. Ionic caches the
+   * page, so leave must fence pending opens and close the current dialog just
+   * like destroy. A completion that arrives later is discarded without touching
+   * the shared coordinator, which may already belong to another page.
+   */
+  private fenceBrowserProviderDialog(): void {
+    ++this.browserProviderLifetime;
+    this.browserProviderOpening = undefined;
+    const modal = this.browserProviderModal;
+    this.browserProviderModal = undefined;
+    if (modal) void modal.dismiss().catch(() => undefined);
   }
 
   public selectBrowserProviderConnection(
@@ -4321,6 +4329,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   public ionViewWillLeave(): void {
     this.challengeCoordinator?.leave();
+    // Ionic retains this component after navigation, so destroy alone cannot
+    // fence a dialog whose creation is still in flight.
+    this.fenceBrowserProviderDialog();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
     this.fencePublicSqlHandoff();
@@ -7967,12 +7978,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   ngOnDestroy(): void {
     // Leaving the page invalidates any modal that is still being created and
     // prevents its dismissal or confirm callback from touching the page.
-    ++this.browserProviderLifetime;
-    this.browserProviderOpening = undefined;
-    const browserProviderModal = this.browserProviderModal;
-    this.browserProviderModal = undefined;
-    if (browserProviderModal)
-      void browserProviderModal.dismiss().catch(() => undefined);
+    this.fenceBrowserProviderDialog();
     this.challengeCoordinator?.destroy();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
