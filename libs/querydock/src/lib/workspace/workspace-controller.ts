@@ -129,6 +129,10 @@ export class QueryDockWorkspaceController {
   }
   importSnapshot(source: string | Uint8Array): void {
     const snapshot = importSnapshot(source);
+    if (snapshot.engineVersion !== QUERYDOCK_ENGINE_VERSIONS[snapshot.engine])
+      throw new Error(
+        `Unsupported ${snapshot.engine} engine version. Import a snapshot using the bundled pinned version.`,
+      );
     this.mutate((drafts) => drafts.createFiddle(snapshot));
   }
   /** True only when this request actually restored a stored workspace and remains current. */

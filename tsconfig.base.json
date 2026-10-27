@@ -48,6 +48,9 @@
       ],
       "@sneat/core/testing": ["./libs/testing/src/test-setup.ts"],
       "@datatug/querydock": ["./libs/querydock/src/index.ts"],
+      "@datatug/querydock/engine-versions": [
+        "./libs/querydock/src/lib/engine-versions.ts"
+      ],
       "@datatug/query-ui/sql-editor": [
         "./libs/datatug/main/src/lib/components/sqleditor/sql-editor.component.ts"
       ],
@@ -62,6 +65,19 @@
       ],
       "@datatug/query-ui/category-bars": [
         "./libs/datatug/main/src/lib/board/ui/components/held-result-presentation/category-bars.ts"
+      ],
+      "@datatug/querydock-ui/controller": [
+        "./libs/querydock-ui/src/lib/local-workspace-controller.ts"
+      ],
+      "@datatug/querydock-ui/workspace": [
+        "./libs/querydock-ui/src/lib/local-workspace.component.ts"
+      ],
+      "@datatug/querydock-ui/labels": ["./libs/querydock-ui/src/lib/labels.ts"],
+      "@datatug/querydock-ui/local-chart": [
+        "./libs/querydock-ui/src/lib/local-chart.ts"
+      ],
+      "@datatug/querydock-ui/blank-snapshot": [
+        "./libs/querydock-ui/src/lib/blank-snapshot.ts"
       ]
     }
   },

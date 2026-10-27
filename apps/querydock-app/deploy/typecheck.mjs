@@ -3,6 +3,10 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+const [
+  config = 'apps/querydock-app/wrangler.jsonc',
+  source = 'apps/querydock-app/deploy/serve.mjs',
+] = process.argv.slice(2);
 const temporary = await mkdtemp(join(tmpdir(), 'querydock-worker-types-'));
 function run(args) {
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
@@ -16,7 +20,7 @@ try {
     'types',
     join(temporary, 'worker.d.ts'),
     '--config',
-    'apps/querydock-app/wrangler.jsonc',
+    config,
   ]);
   await writeFile(
     join(temporary, 'tsconfig.json'),
@@ -33,10 +37,7 @@ try {
         types: [],
         lib: ['ES2022'],
       },
-      files: [
-        join(temporary, 'worker.d.ts'),
-        resolve('apps/querydock-app/deploy/serve.mjs'),
-      ],
+      files: [join(temporary, 'worker.d.ts'), resolve(source)],
     }),
   );
   run([
