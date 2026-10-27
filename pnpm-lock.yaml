@@ -293,8 +293,8 @@ importers:
         specifier: 0.27.43
         version: 0.27.43(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/auth-ui':
-        specifier: 0.27.43
-        version: 0.27.43(e7cb017062cba1e64f2f1ffe7d5cdad8)
+        specifier: 0.27.44
+        version: 0.27.44(e7cb017062cba1e64f2f1ffe7d5cdad8)
       '@sneat/components':
         specifier: 0.27.43
         version: 0.27.43(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.43(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))
@@ -5236,8 +5236,8 @@ packages:
       '@angular/core': '>=22.0.0 <23.0.0'
       '@sneat/extension-media-contract': ^0.1.1
 
-  '@sneat/auth-ui@0.27.43':
-    resolution: {integrity: sha512-kMfYQvGOcaDMF4eTa3TCV91p0yib1YD/DBTNNPuY8ly5/krj2pSP82Hvq/3Ce5/bgLFqtB8AfV8uqYgRGk2GFw==}
+  '@sneat/auth-ui@0.27.44':
+    resolution: {integrity: sha512-tc3ZLEvv5+n/2h7OKuWd06TVvleyTnkBDF0J+yw/pemfXmHUebnbgKCUSWJL5E8xKCruxy9RK23ExgQ6ktj7KA==}
     peerDependencies:
       '@angular/common': '>=22.0.0 <23.0.0'
       '@angular/core': '>=22.0.0 <23.0.0'
@@ -16024,7 +16024,7 @@ snapshots:
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
       tslib: 2.8.1
 
-  '@sneat/auth-ui@0.27.43(e7cb017062cba1e64f2f1ffe7d5cdad8)':
+  '@sneat/auth-ui@0.27.44(e7cb017062cba1e64f2f1ffe7d5cdad8)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
