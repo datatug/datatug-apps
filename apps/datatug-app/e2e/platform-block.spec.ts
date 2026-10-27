@@ -65,15 +65,16 @@ test('home composition introduces DataTug, the public demo, and two other entry 
   expect(terminalBounds).toBeTruthy();
   expect(agentBounds).toBeTruthy();
   expect(incidentBounds).toBeTruthy();
-  expect(Math.abs(incidentBounds!.x - terminalBounds!.x)).toBeLessThanOrEqual(
+  if (!incidentBounds || !terminalBounds || !agentBounds) throw new Error('Expected visible home cards');
+  expect(Math.abs(incidentBounds.x - terminalBounds.x)).toBeLessThanOrEqual(
     1,
   );
   expect(
     Math.abs(
-      incidentBounds!.x +
-        incidentBounds!.width -
-        agentBounds!.x -
-        agentBounds!.width,
+      incidentBounds.x +
+        incidentBounds.width -
+        agentBounds.x -
+        agentBounds.width,
     ),
   ).toBeLessThanOrEqual(1);
 
@@ -225,10 +226,11 @@ for (const mode of ['md', 'ios']) {
       const bounds = await Promise.all(cards.map((card) => card.boundingBox()));
       const [heroBounds, terminal, agent, incident] = bounds;
       expect(bounds.every(Boolean)).toBe(true);
-      expect(Math.abs(incident!.x - heroBounds!.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(terminal!.x - incident!.x)).toBeLessThanOrEqual(1);
+      if (!incident || !heroBounds || !terminal || !agent) throw new Error('Expected visible home cards');
+      expect(Math.abs(incident.x - heroBounds.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(terminal.x - incident.x)).toBeLessThanOrEqual(1);
       expect(
-        Math.abs(agent!.x + agent!.width - incident!.x - incident!.width),
+        Math.abs(agent.x + agent.width - incident.x - incident.width),
       ).toBeLessThanOrEqual(1);
     });
   }
