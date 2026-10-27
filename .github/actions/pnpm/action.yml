@@ -18,7 +18,7 @@ runs:
         PNPM_CONFIG_PM_ON_FAIL: ignore
 
     - name: Setup NodeJS
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@v7
       with:
         cache: 'pnpm'
         node-version: '24'
