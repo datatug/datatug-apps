@@ -488,7 +488,35 @@ describe('PostgREST production factory', () => {
     }
   });
 
-  it('distinguishes metadata denied to a publishable key from a wrong user token', async () => {
+  it('keeps HTTP 401 as an authentication diagnosis for an expired bearer', async () => {
+    const expiredBearer = `header.${base64Url(JSON.stringify({
+      role: 'authenticated',
+      exp: 1_600_000_000,
+    }))}.signature`;
+    const server = await startFixtureServer(postgrestHandler({ unauthorized: true }));
+    try {
+      await expect(
+        postgrestBrowserProviderFactory.testConnection({
+          endpoint: `${server.origin}/rest/v1`,
+          credentials: { apiKey: 'sb_publishable_test_key', bearer: expiredBearer },
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof BrowserProviderFailure &&
+          error.kind === 'auth' &&
+          /HTTP 401/u.test(error.message) &&
+          /API key or user token/u.test(error.message) &&
+          !/may be inaccessible/iu.test(error.message) &&
+          !error.message.includes('SECRET_VENDOR_BODY') &&
+          !error.message.includes(server.origin),
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('explains metadata denied to a publishable key without ruling on the bearer token', async () => {
     const server = await startFixtureServer(
       postgrestHandler({ metadataForbidden: true }),
     );
@@ -499,9 +527,12 @@ describe('PostgREST production factory', () => {
         (error: unknown) =>
           error instanceof BrowserProviderFailure &&
           error.kind === 'auth' &&
+          /HTTP 403/u.test(error.message) &&
           /publishable key/iu.test(error.message) &&
+          /may be inaccessible/iu.test(error.message) &&
           /Supabase Kong/iu.test(error.message) &&
-          !/wrong token/iu.test(error.message) &&
+          !/wrong (user )?token/iu.test(error.message) &&
+          !/bearer token is (valid|invalid)/iu.test(error.message) &&
           !error.message.includes('SECRET_VENDOR_BODY'),
       );
     } finally {

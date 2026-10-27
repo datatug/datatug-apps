@@ -26,8 +26,8 @@ const SAFE_MESSAGES = {
     'PostgREST rejected the API key or user token (HTTP 401). Check the publishable key and the signed-in user token.',
   forbidden:
     'This PostgREST role is not allowed to read the database metadata (HTTP 403). Ask the database owner for access.',
-  metadataUnavailableToPublishableKey:
-    'This endpoint does not expose PostgREST metadata to a publishable key. A self-hosted Supabase Kong gateway commonly protects /rest/v1/ metadata with an admin key, and this browser provider never uses one. This is not a wrong user token: ask the database owner for a role that can read the OpenAPI document, or use a PostgREST endpoint that serves metadata.',
+  metadataForbiddenToPublishableKey:
+    'PostgREST refused this role access to the database metadata (HTTP 403). The metadata may be inaccessible to this publishable key: a self-hosted Supabase Kong gateway commonly protects /rest/v1/ metadata with an admin key, and this browser provider never uses one. The 403 does not by itself establish the user bearer token’s validity. Ask the database owner for a role that can read the OpenAPI document, or use a PostgREST endpoint that serves metadata to this key.',
   metadataDisabled:
     'This PostgREST server has its OpenAPI metadata disabled, so this page cannot discover and verify tables safely.',
   metadataMalformed:
@@ -195,14 +195,19 @@ function cancelled(
 
 function metadataDenied(
   credentials: PostgrestCredentials,
-  base: string,
+  status: 'unauthorized' | 'forbidden',
 ): BrowserProviderFailure {
-  // A denied metadata request is not proof that the user token is wrong: an
-  // anonymous/publishable key is commonly refused the OpenAPI document by a
-  // gateway in front of PostgREST. Say so instead of blaming the credentials.
+  // HTTP 401 is the server rejecting the credentials this request carried, so
+  // it stays an authentication diagnosis. HTTP 403 means the role may read the
+  // data but not the metadata document (a gateway in front of PostgREST often
+  // protects it); that does not establish whether the bearer token is valid.
+  if (status === 'unauthorized')
+    return new BrowserProviderFailure('auth', SAFE_MESSAGES.unauthorized);
   return new BrowserProviderFailure(
     'auth',
-    isAnonymousKey(credentials) ? SAFE_MESSAGES.metadataUnavailableToPublishableKey : base,
+    isAnonymousKey(credentials)
+      ? SAFE_MESSAGES.metadataForbiddenToPublishableKey
+      : SAFE_MESSAGES.forbidden,
   );
 }
 
@@ -212,9 +217,9 @@ function connectionFailure(
 ): BrowserProviderFailure {
   switch (status.status) {
     case 'unauthorized':
-      return metadataDenied(credentials, SAFE_MESSAGES.unauthorized);
+      return metadataDenied(credentials, 'unauthorized');
     case 'forbidden':
-      return metadataDenied(credentials, SAFE_MESSAGES.forbidden);
+      return metadataDenied(credentials, 'forbidden');
     case 'metadata-disabled':
       return new BrowserProviderFailure('discovery', SAFE_MESSAGES.metadataDisabled);
     case 'metadata-malformed':
@@ -236,9 +241,9 @@ function discoveryFailure(
 ): BrowserProviderFailure {
   switch (discovery.reason) {
     case 'unauthorized':
-      return metadataDenied(credentials, SAFE_MESSAGES.unauthorized);
+      return metadataDenied(credentials, 'unauthorized');
     case 'forbidden':
-      return metadataDenied(credentials, SAFE_MESSAGES.forbidden);
+      return metadataDenied(credentials, 'forbidden');
     case 'metadata-disabled':
       return new BrowserProviderFailure('discovery', SAFE_MESSAGES.metadataDisabled);
     case 'no-relations':
