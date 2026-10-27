@@ -54,19 +54,15 @@ ion-app.compact-header-mode > ion-split-pane {
 }
 
 /*
- * The one persistent walkthrough guide sits at the app edge. It is ordinary
- * content inside the app, not a fixed overlay: the split pane's bottom is
- * inset by the measured shell height, so a page's own toolbar, editor and Run
- * controls stay reachable, and no space is reserved while the guide is absent.
- * `height: auto` with the inherited `top`/new `bottom` keeps the compact
- * header's existing top offset (including its safe area) intact.
+ * The guide's own docking rule lives with its owner
+ * (WalkthroughSessionHostSlotComponent's styles): this shell's emulated scope
+ * cannot reach a div declared by that component's template. What stays here is
+ * the shell's half of the contract — the split pane's bottom is inset by the
+ * measured shell height, so a page's own toolbar, editor and Run controls stay
+ * reachable, and no space is reserved while the guide is absent. `height: auto`
+ * with the inherited `top`/new `bottom` keeps the compact header's existing top
+ * offset (including its safe area) intact.
  */
-.walkthrough-dock {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 50;
-}
-
 ion-app.walkthrough-docked > ion-split-pane {
   bottom: var(--datatug-walkthrough-dock-height, 0px);
   height: auto;

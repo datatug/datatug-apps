@@ -235,6 +235,40 @@ describe('WalkthroughShellComponent', () => {
     ]);
   });
 
+  it('names the chapter exit only where Next leaves the chapter', () => {
+    const exitLabel = 'Next: Ask the carrier';
+
+    // A Guided intermediate step keeps an ordinary Next even though the parent
+    // names this chapter's exit.
+    render(
+      view({ nextExitLabel: exitLabel, step: step({ status: 'complete' }) }),
+    );
+    expect(text('walkthrough-shell-next')).toBe('Next');
+
+    // The last Guided step is the chapter exit.
+    render(
+      view({
+        nextExitLabel: exitLabel,
+        step: step({ status: 'complete', ordinal: 4, total: 4 }),
+      }),
+    );
+    expect(text('walkthrough-shell-next')).toBe(exitLabel);
+
+    // A terminal Guided chapter without a current step is also the exit.
+    render(view({ nextExitLabel: exitLabel, step: null }));
+    expect(text('walkthrough-shell-next')).toBe(exitLabel);
+
+    // Explore always leaves the chapter, checklist notwithstanding.
+    render(view({ mode: 'explore', nextExitLabel: exitLabel, step: step() }));
+    expect(text('walkthrough-shell-next')).toBe(exitLabel);
+    click('walkthrough-shell-next');
+    expect(commands.at(-1)).toEqual({ kind: 'next' });
+
+    // No parent label keeps the plain Next.
+    render(view({ mode: 'explore' }));
+    expect(text('walkthrough-shell-next')).toBe('Next');
+  });
+
   it('blocks acknowledge and checklist selection while the parent is busy', () => {
     render(view({ busy: true, acknowledgeEligible: true }));
     const acknowledge = control('walkthrough-shell-acknowledge');

@@ -705,6 +705,7 @@ export class WalkthroughRouteCoordinator {
       notice: this.#shellNoticeFor(current?.step, route),
       canPrevious: index > 0,
       canNext: true,
+      nextExitLabel: this.#nextExitLabel(),
       acknowledgeEligible:
         current?.step.done.kind === 'acknowledged' &&
         current.status === 'pending',
@@ -1071,9 +1072,10 @@ export class WalkthroughRouteCoordinator {
   }
 
   /**
-   * Copies the stable DECLARING chapter address: the declaring project, the
-   * walkthrough and its canonical chapter id, with no mode, resolved clone,
-   * captured value or other query content.
+   * Copies the stable DECLARING chapter address as a complete URL: the actual
+   * app origin plus the declaring project, the walkthrough and its canonical
+   * chapter id, with no mode, resolved clone, captured value or other query
+   * content. A pasted link therefore opens the chapter from outside the app.
    */
   public async copyChapterLink(): Promise<void> {
     const href = this.#declaringChapterHref();
@@ -1087,7 +1089,7 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     try {
-      await clipboard.writeText(href);
+      await clipboard.writeText(this.#absoluteAppLink(href));
       this.#shellNotice.set(undefined);
       this.#shellAnnouncement.set('Chapter link copied.');
     } catch {
@@ -1095,6 +1097,21 @@ export class WalkthroughRouteCoordinator {
         text: 'This browser did not allow copying the chapter link.',
         tone: 'warning',
       });
+    }
+  }
+
+  /**
+   * The complete URL of an in-app address: the origin this app actually runs
+   * on, never a hardcoded host. A context without a usable origin (no location
+   * at all) keeps the app-relative address rather than inventing one.
+   */
+  #absoluteAppLink(href: string): string {
+    const location = globalThis.location;
+    if (location === undefined) return href;
+    try {
+      return new URL(href, location.origin).href;
+    } catch {
+      return href;
     }
   }
 
@@ -1648,6 +1665,27 @@ export class WalkthroughRouteCoordinator {
     this.#shellAnnouncement.set('');
     this.#shellNotice.set(undefined);
     return true;
+  }
+
+  /**
+   * The visible label of the chapter's real Next exit (REQ:chapter-next-exit):
+   * the following chapter's authored title, or the declaration's `finish` exit
+   * when this is the last chapter. It names the actual destination and nothing
+   * else — no resolved clone, mode or capture value.
+   */
+  #nextExitLabel(): string | undefined {
+    const next = this.nextChapter();
+    if (next !== undefined) return `Next: ${next.title}`;
+    const declaration = this.declaration();
+    if (declaration === undefined) return undefined;
+    const finish = declaration.finish;
+    if (finish.kind === 'chapter') {
+      const chapter = declaration.chapters.find(
+        (candidate) => candidate.id === finish.chapter,
+      );
+      if (chapter !== undefined) return `Next: ${chapter.title}`;
+    }
+    return 'Finish';
   }
 
   /** Next chapter, else the declaration's real finish exit. */

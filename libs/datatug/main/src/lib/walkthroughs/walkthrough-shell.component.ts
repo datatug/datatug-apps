@@ -83,6 +83,19 @@ export class WalkthroughShellComponent {
     return view.step && view.step.status === 'pending' ? 'skip' : 'next';
   });
 
+  /**
+   * The advance control leaves the chapter in Explore always, and in Guided on
+   * its last (or honest empty) step. Only then is its label the parent's chapter
+   * exit (REQ:chapter-next-exit); an intermediate Guided Next stays plain `Next`.
+   */
+  protected readonly advanceLabel = computed(() => {
+    const view = this.view();
+    const step = view.step;
+    const exitsChapter =
+      view.mode === 'explore' || step === null || step.ordinal === step.total;
+    return exitsChapter && view.nextExitLabel ? view.nextExitLabel : 'Next';
+  });
+
   /** Explicit `Got it` only for a pending step the parent marked eligible. */
   protected readonly acknowledgeEligible = computed(() => {
     const view = this.view();

@@ -348,6 +348,55 @@ describe('DatatugAppComponent — lazy walkthrough session host', () => {
     vi.unstubAllGlobals();
   });
 
+  it('applies the docking rule from the component that owns the dock element', async () => {
+    // The dock div is declared by the slot's template, so an emulated rule in
+    // the app shell's stylesheet is scoped to the shell's own nodes and never
+    // reaches it. The rule must therefore live with (and carry the scope of)
+    // the slot component itself.
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [WalkthroughSessionHostSlotComponent],
+      providers: [
+        {
+          provide: WALKTHROUGH_SESSION_HOST_LOADER,
+          useValue: () => Promise.resolve(TestWalkthroughDockHostComponent),
+        },
+        {
+          provide: ErrorLogger,
+          useValue: {
+            logError: vi.fn(),
+            logErrorHandler: vi.fn(() => vi.fn()),
+          },
+        },
+      ],
+    }).compileComponents();
+    const slot = TestBed.createComponent(WalkthroughSessionHostSlotComponent);
+    slot.detectChanges();
+    await slot.whenStable();
+    slot.detectChanges();
+
+    const dock = slot.nativeElement.querySelector(
+      '.walkthrough-dock',
+    ) as HTMLElement;
+    expect(dock).not.toBeNull();
+
+    // The element carries exactly the emulated scope of the component whose
+    // template declared it; the docking rule must match that same scope.
+    const scope = Array.from(dock.attributes)
+      .map((attribute) => attribute.name)
+      .find((name) => name.startsWith('_ngcontent-'));
+    expect(scope).toBeTruthy();
+    const styleText = Array.from(document.querySelectorAll('style'))
+      .map((style) => style.textContent ?? '')
+      .filter((text) => text.includes('.walkthrough-dock'));
+    expect(styleText).toHaveLength(1);
+    const rule = styleText[0] ?? '';
+    const scopedRule = rule.slice(rule.indexOf(`.walkthrough-dock[${scope}]`));
+    expect(scopedRule).toContain('position: absolute');
+    expect(scopedRule).toContain('inset: auto 0 0');
+    expect(scopedRule).toContain('z-index: 50');
+  });
+
   it('keeps the session host inside one idle defer block, out of the eager render', async () => {
     const fixture = await render();
 
