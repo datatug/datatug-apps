@@ -45,7 +45,7 @@ runs:
 
     - name: Cache Playwright browsers
       id: cache
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ steps.version.outputs.os-key }}-${{ steps.version.outputs.playwright }}-${{ steps.version.outputs.browsers-key }}
@@ -54,7 +54,7 @@ runs:
     # whether the job can install the browsers' system libraries.
     - name: Cache Playwright system-library archives
       id: debs
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: ~/.cache/playwright-apt-archives
         key: playwright-apt-${{ steps.version.outputs.os-key }}-${{ steps.version.outputs.playwright }}-${{ steps.version.outputs.browsers-key }}_${{ steps.version.outputs.image }}
