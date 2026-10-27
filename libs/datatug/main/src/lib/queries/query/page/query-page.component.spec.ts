@@ -10640,6 +10640,206 @@ select (
     expect(component.runError()).toContain('session changed');
   });
 
+  describe('native saved-query route.loaded activity', () => {
+    const routeRef: IProjectRef = {
+      storeId: 'localhost:8989',
+      projectId: 'demo-project',
+    };
+
+    const savedQuery = (id: string): IQueryDef => ({
+      ...queryDef,
+      id,
+      parameters: [],
+      request: {
+        queryType: QueryType.SQL,
+        text: 'SELECT 1',
+      } as ISqlQueryRequest,
+    });
+
+    const fact = (id: string): WalkthroughActivity => ({
+      signal: 'route.loaded',
+      project: routeRef,
+      routeKind: 'query',
+      assetIds: [id],
+    });
+
+    function seenActivities(): WalkthroughActivity[] {
+      const seen: WalkthroughActivity[] = [];
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      return seen;
+    }
+
+    async function mountDelayedQuery(
+      id: string,
+      options: {
+        readonly project?: Observable<IProjectContext | undefined>;
+        readonly authState?: Observable<{
+          status: string;
+          user?: { uid?: string };
+        }>;
+      } = {},
+    ): Promise<{
+      readonly delayed: Subject<IQueryDef>;
+      readonly getQuery: ReturnType<typeof vi.fn>;
+      readonly seen: WalkthroughActivity[];
+    }> {
+      const delayed = new Subject<IQueryDef>();
+      const getQuery = vi.fn(() => delayed);
+      component = await createComponent({}, queryDef, '<p></p>', {
+        realEditor: true,
+        project: options.project ?? of({ ref: routeRef }),
+        routeRef,
+        routeId: id,
+        queries: { getQuery },
+        ...(options.authState ? { authState: options.authState } : {}),
+      });
+      component.ionViewWillEnter();
+      const seen = seenActivities();
+      await vi.waitFor(() => expect(getQuery).toHaveBeenCalled());
+      return { delayed, getQuery, seen };
+    }
+
+    it('publishes only after the addressed saved-query metadata resolves, once per visible visit', async () => {
+      const id = 'carrier/booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+
+      expect(component.queryDef()).toBeUndefined();
+      expect(seen).toEqual([]);
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen).toEqual([fact(id)]);
+      expect(component.queryDef()?.id).toBe(id);
+
+      // A later draft/editor emission in the same visit is not a second route.
+      const editor = TestBed.inject(QueryEditorStateService);
+      const settled = editor.getQueryState(id);
+      if (!settled) throw new Error('the resolved query state is missing');
+      editor.updateQueryState({
+        ...settled,
+        title: 'Edited title',
+      });
+      await runFixture.whenStable();
+      expect(seen).toHaveLength(1);
+
+      // A genuine leave and re-entry is a new visible visit of the same query.
+      component.ionViewWillLeave();
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id), fact(id)]);
+    });
+
+    it('publishes nothing while hidden and publishes the resolved query on a genuine re-entry', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      component.ionViewWillLeave();
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id)]);
+    });
+
+    it('refuses a load that settles under a different full project', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      component.project = {
+        ref: { storeId: 'localhost:8989', projectId: 'another-project' },
+      };
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+
+      // Positive control: under the addressed project the same visit publishes.
+      component.project = { ref: routeRef };
+      component.ionViewWillLeave();
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id)]);
+    });
+
+    it('refuses a load that settles under a different signed-in identity', async () => {
+      const id = 'carrier-booking';
+      const auth = new Subject<{ status: string; user?: { uid?: string } }>();
+      auth.next({ status: 'authenticated', user: { uid: 'sarah' } });
+      const { delayed, seen } = await mountDelayedQuery(id, {
+        authState: auth,
+      });
+
+      auth.next({ status: 'authenticated', user: { uid: 'mallory' } });
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+    });
+
+    it('does not publish a stale load for a query the page no longer addresses', async () => {
+      const first = 'carrier-booking';
+      const second = 'orders-at-risk';
+      const firstLoad = new Subject<IQueryDef>();
+      const secondLoad = new Subject<IQueryDef>();
+      const getQuery = vi.fn((_ref: IProjectRef, id: string) =>
+        id === first ? firstLoad : secondLoad,
+      );
+      component = await createComponent({}, queryDef, '<p></p>', {
+        realEditor: true,
+        project: of({ ref: routeRef }),
+        routeRef,
+        routeId: first,
+        queries: { getQuery },
+      });
+      component.ionViewWillEnter();
+      const seen = seenActivities();
+      await vi.waitFor(() => expect(getQuery).toHaveBeenCalledWith(routeRef, first));
+
+      TestBed.inject(QueryEditorStateService).openQuery(second);
+      await vi.waitFor(() => expect(component.queryId).toBe(second));
+      firstLoad.next(savedQuery(first));
+      firstLoad.complete();
+      await vi.waitFor(() =>
+        expect(
+          TestBed.inject(QueryEditorStateService).getQueryState(first)?.def?.id,
+        ).toBe(first),
+      );
+      expect(seen).toEqual([]);
+
+      secondLoad.next(savedQuery(second));
+      secondLoad.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen).toEqual([fact(second)]);
+    });
+
+    it('publishes nothing when no saved-query metadata ever resolves', async () => {
+      const { delayed, getQuery, seen } = await mountDelayedQuery(
+        'carrier-booking',
+      );
+      expect(getQuery).toHaveBeenCalledTimes(1);
+      await runFixture.whenStable();
+      expect(seen).toEqual([]);
+      // The still-open read has not settled; completing it later is covered by
+      // the missing-state path above and must not be inferred from the URL.
+      delayed.complete();
+      await runFixture.whenStable();
+      expect(seen).toEqual([]);
+    });
+
+    it('publishes nothing when the page is destroyed before the metadata settles', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      runFixture.destroy();
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+    });
+  });
+
   describe('native query.completed activity', () => {
     const localDefinition = (): IQueryDef => ({
       ...queryDef,

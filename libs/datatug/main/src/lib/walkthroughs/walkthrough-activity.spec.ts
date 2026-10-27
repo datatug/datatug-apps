@@ -27,6 +27,7 @@ import type {
   ParameterSetActivity,
   QueryCompletedActivity,
   RecordSelectedActivity,
+  RouteLoadedActivity,
   WalkthroughActivity,
   WalkthroughActivityScalar,
 } from '@datatug/product-profiles/tab-runtime';
@@ -230,6 +231,39 @@ function chapters(): unknown[] {
           why: 'Confirm why',
           target: { kind: 'check', checkId: 'confirm-check' },
           done: { kind: 'acknowledged' },
+        },
+      ],
+    },
+    {
+      id: 'routes',
+      title: 'Routes',
+      why: 'Route facts.',
+      requires: 'anonymous',
+      steps: [
+        {
+          id: 'open-query',
+          title: 'Open query',
+          why: 'Open query why',
+          target: { kind: 'query', queryId: 'q1' },
+          done: { kind: 'route-reached' },
+        },
+        {
+          id: 'open-query-with-parameters',
+          title: 'Open parameterized query',
+          why: 'Open query with parameters why',
+          target: {
+            kind: 'query',
+            queryId: 'q1',
+            parameters: { CustomerID: 'BOTTM' },
+          },
+          done: { kind: 'route-reached' },
+        },
+        {
+          id: 'open-board',
+          title: 'Open board',
+          why: 'Open board why',
+          target: { kind: 'board', boardId: 'b1' },
+          done: { kind: 'route-reached' },
         },
       ],
     },
@@ -577,6 +611,81 @@ describe('walkthrough activity bridge', () => {
       row: overrides.row ?? { CustomerID: scalar('BOTTM') },
     };
   }
+
+  it('completes only the exact no-parameter query route from a genuine query route.loaded fact', async () => {
+    const coordinator = await openChapter('routes', 'explore');
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate');
+    const navigateByUrl = vi.spyOn(router, 'navigateByUrl');
+    const cursor = progressNow().cursor;
+
+    publish({
+      signal: 'route.loaded',
+      project: PROJECT,
+      routeKind: 'query',
+      assetIds: ['q1'],
+    });
+
+    expect(statusOf(coordinator, 'open-query')).toBe('complete');
+    // The authored parameter cannot be witnessed by a signal that carries none,
+    // so the parameterized target stays pending rather than borrowing step data.
+    expect(statusOf(coordinator, 'open-query-with-parameters')).toBe('pending');
+    // Only the saved-query adapter exists; a board target stays unsupported.
+    expect(statusOf(coordinator, 'open-board')).toBe('pending');
+    expect(progressNow().completed).toEqual(['open-query']);
+    // A fact completes the eligible step but never moves the visitor onward.
+    expect(progressNow().cursor).toBe(cursor);
+    expect(coordinator.cursorStepId()).toBe('open-query');
+    expect(coordinator.chapter()?.id).toBe('routes');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('refuses route.loaded facts that cannot witness the exact target', async () => {
+    const coordinator = await openChapter('routes', 'explore');
+    const routeLoaded = (
+      overrides: Partial<RouteLoadedActivity> = {},
+    ): RouteLoadedActivity => ({
+      signal: 'route.loaded',
+      project: PROJECT,
+      routeKind: 'query',
+      assetIds: ['q1'],
+      ...overrides,
+    });
+
+    for (const activity of [
+      // Every full-ref field must match the resolved project.
+      routeLoaded({ project: OTHER_PROJECT }),
+      routeLoaded({
+        project: { storeId: 'firestore', projectId: 'fixture-project' },
+      }),
+      // Exactly one real query id, not none or a duplicated list.
+      routeLoaded({ assetIds: [] }),
+      routeLoaded({ assetIds: ['q1', 'q1'] }),
+      // A different query is a different target.
+      routeLoaded({ assetIds: ['q2'] }),
+      // Only routeKind=query is adapted; another kind is never guessed.
+      routeLoaded({ routeKind: 'board' }),
+      routeLoaded({ routeKind: 'table-record' }),
+    ] as readonly RouteLoadedActivity[]) {
+      publish(activity);
+    }
+    // A run/parameter signal is not route evidence for a route-reached step.
+    publish(queryCompleted({ queryId: 'q1' }));
+    publish(parameterSet());
+    expect(statuses(coordinator)).toEqual({
+      'open-query': 'pending',
+      'open-query-with-parameters': 'pending',
+      'open-board': 'pending',
+    });
+    expect(progressNow().completed).toEqual([]);
+
+    // Positive control: the exact fact still completes, so the negatives above
+    // were not vacuous.
+    publish(routeLoaded());
+    expect(statusOf(coordinator, 'open-query')).toBe('complete');
+    expect(progressNow().completed).toEqual(['open-query']);
+  });
 
   it('completes and captures from genuine parameter, query, check and board facts', async () => {
     const coordinator = await openChapter('all');

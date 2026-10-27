@@ -47,6 +47,7 @@ import {
 } from '../../../challenges/challenge-parity.spec-helper';
 import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
 import { ProductActivityService } from '../../../services/product-activity.service';
+import { QueryType } from '../../../models/definition/query-def';
 
 const fx = createDispatchFixtures();
 const COMMIT = 'a'.repeat(40);
@@ -461,6 +462,37 @@ describe('QueryPageComponent guided challenge adapter', () => {
     expect(run).toHaveBeenCalledWith('');
     expect(fx.dispatchStart).not.toHaveBeenCalled();
     expect(seen).toEqual([]);
+  });
+
+  it('never publishes a route.loaded fact from the guided training editor', async () => {
+    const component = await create();
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) =>
+      seen.push(activity),
+    );
+    const editor = TestBed.inject(QueryEditorStateService) as unknown as {
+      newQuery(state: IQueryState): void;
+    };
+    editor.newQuery({
+      id: 'training-query',
+      queryType: QueryType.SQL,
+      request: { queryType: QueryType.SQL, text: 'SELECT 1' },
+      def: {
+        id: 'training-query',
+        title: 'Training',
+        request: { queryType: QueryType.SQL, text: 'SELECT 1' },
+      },
+      isNew: false,
+      isLoading: false,
+    } as IQueryState);
+
+    component.ionViewWillEnter();
+    component.ionViewDidEnter();
+
+    expect(component.challengeActive()).toBe(true);
+    expect(seen.filter((activity) => activity.signal === 'route.loaded')).toEqual(
+      [],
+    );
   });
 
   it('proves direct Save, branch, runtime and environment handlers cannot write or select production targets', async () => {
