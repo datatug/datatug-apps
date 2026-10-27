@@ -1,15 +1,20 @@
 /**
- * Page-scoped ordinary `/1` walkthrough route coordinator.
+ * The one ordinary `/1` walkthrough session owner for this app tab.
  *
- * One owner per rendered walkthrough page: it reads the declaration from the
- * declaring project, admits the chapter access gate before any readiness/target
- * read, restores the same tab's progress and pointer, and exposes signal-based
- * state for the route page (and, later, the persistent shell). Every async
+ * It is root-provided: the walkthrough page is a binding client of the same
+ * coordinator, and the lazily rendered session host re-admits the admitted
+ * chapter lifetime on a generic target route of the same project. It reads the
+ * declaration from the declaring project, admits the chapter access gate before
+ * any readiness/target read, restores the same tab's progress and pointer, and
+ * exposes signal-based state for the route page and the later shell. Every async
  * continuation is generation-fenced and aborted on the next load; a late
  * project, ref or auth answer can never restore a previous private view.
  *
- * It never executes SQL/Checks/HTTP, never marks a step complete, never emits
- * analytics and never resets a board session.
+ * A same-project target transfer keeps the pointer and re-admits the same
+ * chapter under the actual visible project. A recognized outside-project,
+ * identity, credential, Exit or destruction change fences and clears the private
+ * presentation synchronously. It never executes SQL/Checks/HTTP, never marks a
+ * step complete, never emits analytics and never resets a board session.
  */
 import {
   DestroyRef,
@@ -19,7 +24,9 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
+import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import { tabStorage } from '@datatug/product-profiles';
 import {
   equalProjectRef,
@@ -33,6 +40,7 @@ import {
 } from '../core/datatug-routing-params';
 import { readProjectApiQuery } from '../nav/project-api-routing';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
+import { parseProjectUrl } from '../nav/nav-models';
 import {
   WALKTHROUGH_STATE_REJECTED_WARNING,
   WalkthroughStateStore,
@@ -84,12 +92,10 @@ export const WALKTHROUGH_TAB_STORE = new InjectionToken<WalkthroughStateStore>(
   },
 );
 
-export type WalkthroughPagePhase = 'loading' | 'ready' | 'error';
+export type WalkthroughPagePhase = 'idle' | 'loading' | 'ready' | 'error';
 
 export type WalkthroughChapterStatus =
-  | 'not-started'
-  | 'in-progress'
-  | 'complete';
+  'not-started' | 'in-progress' | 'complete';
 
 export interface WalkthroughChapterRow {
   readonly chapter: WalkthroughChapter;
@@ -140,11 +146,69 @@ export interface WalkthroughResumePointer {
   readonly mode: WalkthroughMode;
 }
 
+/**
+ * One validated admission address. A route-derived address comes from the
+ * matched route; a pointer-derived address comes from the tab's active pointer
+ * only after its resolved project matched the actual visible project on all
+ * five fields (optional absence included).
+ *
+ * `declaringProject` is present only when the declaration must be read from a
+ * recorded origin that differs from the visible project (a training copy). A
+ * load whose origin no longer matches the pointer fails instead of reading the
+ * visible clone's declaration as a fallback.
+ */
+export interface WalkthroughSessionAddress {
+  /** The full visible project scope, all five fields and optional absence. */
+  readonly project: IProjectRef;
+  readonly declaringProject?: IProjectRef;
+  readonly walkthroughId: string;
+  /** Empty for the walkthrough index. */
+  readonly chapterId: string;
+  readonly mode?: WalkthroughMode;
+  readonly stepId?: string;
+}
+
+/**
+ * How one load was addressed: from the matched walkthrough route (so a former
+ * chapter id or an unsupported mode may be canonicalized), or from the tab
+ * pointer (so an unrelated native target URL is never rewritten).
+ */
+interface BoundWalkthroughAddress {
+  readonly address: WalkthroughSessionAddress;
+  readonly fromRoute: boolean;
+  /** The presentation query as addressed, including an unsupported spelling. */
+  readonly rawMode: string | null;
+  /** Whether an internal one-shot `?step=` continuation belongs to the route. */
+  readonly stepQuery: boolean;
+}
+
+type BoundAddressResult =
+  | { readonly kind: 'address'; readonly bound: BoundWalkthroughAddress }
+  | { readonly kind: 'not-walkthrough' }
+  | { readonly kind: 'invalid'; readonly message: string };
+
 const GUIDED = 'guided';
 const EXPLORE = 'explore';
 
 /** The identity of a visitor with no authenticated principal. */
 export const WALKTHROUGH_ANONYMOUS_IDENTITY = 'anonymous';
+
+/**
+ * The private-context identity: a real Firebase uid only for an authenticated,
+ * non-anonymous principal. The raw token/email never enters it. It lives with
+ * the root session owner so an identity change is observed even when the
+ * walkthrough page has been destroyed.
+ */
+function walkthroughIdentity(
+  authState: ISneatAuthState | null | undefined,
+): string {
+  const user = authState?.user;
+  return authState?.status === 'authenticated' &&
+    !!user?.uid &&
+    user.isAnonymous !== true
+    ? `user:${user.uid}`
+    : WALKTHROUGH_ANONYMOUS_IDENTITY;
+}
 
 /** A query source qualifier that could not be read at all. */
 const INVALID_SOURCE_KEY = '\u0000invalid-source';
@@ -193,14 +257,97 @@ interface SelfNavigationRecord {
   readonly resolvedProject: IProjectRef | undefined;
   /** The declaration revision of the issuing context; never another revision. */
   readonly revision: string;
+  /**
+   * Whether the load that issued this navigation already applied the whole
+   * change and keeps running after it (a query-only mode switch or the
+   * one-shot step cleanup). Such an echo must not start a second admission. A
+   * navigation whose address change the issuer does not settle itself (the
+   * canonical chapter, the Guided base entry, a training-copy continuation) is
+   * a genuine transition and its settled route must still be admitted.
+   */
+  readonly handledByIssuer: boolean;
 }
 
+/**
+ * Project-scope params of the matched route path. The OUTERMOST value wins:
+ * child pages may reuse `storeId`/`projectId` for their own records (the
+ * Incident detail routes do), and a shadowed leaf value must never become the
+ * project authority for an admission.
+ */
 function routeParams(route: ActivatedRoute): Record<string, string> {
   const params: Record<string, string> = {};
   for (const snapshot of route.snapshot.pathFromRoot) {
-    Object.assign(params, snapshot.params);
+    for (const [key, value] of Object.entries(snapshot.params)) {
+      if (!(key in params)) params[key] = value;
+    }
   }
   return params;
+}
+
+/**
+ * The full visible project scope the matched route names, or `undefined` when
+ * the route is not a project address (home, login, a store page) or its
+ * transport qualifiers are invalid. Never inferred from URL text alone.
+ */
+function projectOfRoute(route: ActivatedRoute): IProjectRef | undefined {
+  const params = routeParams(route);
+  const storeId = params[routingParamStoreId] ?? '';
+  const projectId = params[routingParamProjectId] ?? '';
+  const spaceId = params[routingParamSpaceId];
+  let ref: IProjectRef;
+  try {
+    ref = {
+      storeId,
+      projectId,
+      ...(spaceId === undefined || spaceId === '' ? {} : { spaceID: spaceId }),
+      ...readProjectApiQuery(route.snapshot.queryParamMap),
+    };
+  } catch {
+    return undefined;
+  }
+  return isValidProjectRef(ref) ? snapshotProject(ref) : undefined;
+}
+
+/**
+ * The project a navigation-start URL names, used only to recognize a
+ * conservative outside-project fence before the target activates. The actual
+ * admission always re-reads the matched route, never this value.
+ */
+function projectOfAddressText(url: string): IProjectRef | undefined {
+  const withoutFragment = url.split('#')[0] ?? '';
+  const parsed = parseProjectUrl(withoutFragment);
+  if (!parsed.ok) return undefined;
+  let qualifiers: Pick<IProjectRef, 'projectApi' | 'branch'>;
+  try {
+    qualifiers = readProjectApiQuery(
+      new URL(withoutFragment || '/', 'https://datatug.invalid').searchParams,
+    );
+  } catch {
+    return undefined;
+  }
+  const ref: IProjectRef = {
+    storeId: parsed.storeId,
+    projectId: parsed.projectId,
+    ...(parsed.spaceID === undefined ? {} : { spaceID: parsed.spaceID }),
+    ...qualifiers,
+  };
+  return isValidProjectRef(ref) ? snapshotProject(ref) : undefined;
+}
+
+/** The exact five-field identity of one address, for admission de-duplication. */
+function addressKey(address: WalkthroughSessionAddress): string {
+  const project = address.project;
+  return JSON.stringify([
+    project.storeId,
+    project.projectId,
+    project.spaceID ?? null,
+    project.projectApi ?? null,
+    project.branch ?? null,
+    address.walkthroughId,
+    address.chapterId,
+    address.mode ?? null,
+    address.stepId ?? null,
+  ]);
 }
 
 function modeOf(raw: string | null): WalkthroughMode | undefined {
@@ -321,8 +468,7 @@ function guidedEntryChapter(
     for (const chapter of declaration.chapters) {
       if (
         chapter.steps.some(
-          (step) =>
-            step.id === progress.cursor && step.modes.includes(GUIDED),
+          (step) => step.id === progress.cursor && step.modes.includes(GUIDED),
         )
       ) {
         return chapter;
@@ -345,11 +491,12 @@ function guidedEntryChapter(
   );
 }
 
-@Injectable()
+@Injectable({ providedIn: 'root' })
 export class WalkthroughRouteCoordinator {
   /**
-   * A route-level provider's own ActivatedRoute is the router root route; the
-   * page binds its matched child here before the first load.
+   * The router's root ActivatedRoute is only a fallback: the page binds its own
+   * matched route and the session host binds the actual deepest primary route
+   * on every real entry, so an obsolete destroyed route is never retained.
    */
   readonly #injectedRoute = inject(ActivatedRoute, { optional: true });
   #route?: ActivatedRoute;
@@ -361,6 +508,7 @@ export class WalkthroughRouteCoordinator {
   readonly #trainingCopies = inject(WALKTHROUGH_TRAINING_COPY);
   readonly #router = inject(Router);
   readonly #destroyRef = inject(DestroyRef);
+  readonly #auth = inject(SneatAuthStateService, { optional: true });
 
   readonly phase = signal<WalkthroughPagePhase>('loading');
   readonly failure = signal<WalkthroughPageFailure | undefined>(undefined);
@@ -431,9 +579,7 @@ export class WalkthroughRouteCoordinator {
     const project = this.resolvedProject();
     return project ? projectPageHref(project) : '/';
   });
-  readonly previousChapter = computed(() =>
-    this.#neighbourChapter(-1),
-  );
+  readonly previousChapter = computed(() => this.#neighbourChapter(-1));
   readonly nextChapter = computed(() => this.#neighbourChapter(1));
 
   #signedIn = false;
@@ -478,6 +624,15 @@ export class WalkthroughRouteCoordinator {
   #suspended = false;
   #destroyed = false;
   #ownerEventsBound = false;
+  /** A recognized outside-project navigation fenced the surface before activation. */
+  #navigationFenced = false;
+  /** The address of the newest admitted load and the fence epoch it belongs to. */
+  #admittedKey = '';
+  #admittedEpoch = -1;
+  /** The exact addressed (not resolved) chapter of the newest admission. */
+  #admittedAddress?: WalkthroughSessionAddress;
+  #fenceEpoch = 0;
+  #authSubscription?: { unsubscribe(): void };
 
   public constructor() {
     // A same-uid credential change never changes the Firebase uid, so the page's
@@ -493,6 +648,12 @@ export class WalkthroughRouteCoordinator {
     } catch {
       this.#ownerEventsBound = false;
     }
+    // The root owner observes the existing auth state itself, so a UID or
+    // anonymous distinction is still fenced after the page is destroyed. It
+    // never creates a second auth storage or reads a token.
+    this.#authSubscription = this.#auth?.authState
+      ?.pipe(takeUntilDestroyed(this.#destroyRef))
+      .subscribe((state) => this.setIdentity(walkthroughIdentity(state)));
     this.#destroyRef.onDestroy(() => this.destroy());
   }
 
@@ -504,9 +665,12 @@ export class WalkthroughRouteCoordinator {
     this.#invalidateCredential();
   };
 
-  /** Binds the page's matched child route before the first `load()`. */
+  /**
+   * Binds the newest actual route. Always replacing is deliberate: a cached or
+   * destroyed page's old route must never stay the authority of a later load.
+   */
   public bindRoute(route: ActivatedRoute): void {
-    this.#route ??= route;
+    this.#route = route;
   }
 
   /**
@@ -521,6 +685,101 @@ export class WalkthroughRouteCoordinator {
     this.#signedIn = next !== WALKTHROUGH_ANONYMOUS_IDENTITY;
     if (!this.#installed || this.#suspended || this.#destroyed) return;
     this.#invalidateAndReload();
+  }
+
+  /**
+   * A navigation started. When its target is not this exact visible project,
+   * fence and clear the private presentation synchronously, before the target
+   * activates. The pointer is retained until the router settles, so a cancelled
+   * or failed outside navigation can re-admit the still-visible chapter.
+   */
+  public observeNavigationStart(url: string): void {
+    if (this.#destroyed || this.#suspended || !this.#installed) return;
+    const active = this.#resolved;
+    if (active === undefined) return;
+    const destination = projectOfAddressText(url);
+    if (destination !== undefined && equalProjectRef(destination, active)) {
+      return;
+    }
+    this.#navigationFenced = true;
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('idle');
+  }
+
+  /**
+   * The router settled on an actual visible route (completion, cancellation or
+   * error): bind it, then re-admit the chapter it names. A walkthrough route is
+   * loaded from its own matched address; any other route of the same project is
+   * re-admitted from the tab pointer, which names the declaring origin. A route
+   * outside the pointer's project clears the private context and the pointer.
+   */
+  public enterRoute(route: ActivatedRoute): Promise<void> {
+    if (this.#destroyed || this.#suspended) return Promise.resolve();
+    this.bindRoute(route);
+    const self = this.#currentSelfNavigation();
+    if (self?.handledByIssuer === true) {
+      // The router is executing exactly the query-only navigation this owner
+      // issued and already applied (a mode switch or the consumed `?step=`).
+      // A second admission here would abort the live load, re-read the source
+      // and flicker the surface. Only this exact navigation is skipped: a
+      // genuine visitor chapter/source transition is a different router
+      // navigation, and an address transition the issuer does not settle is
+      // admitted below.
+      return Promise.resolve();
+    }
+    const force = this.#navigationFenced;
+    this.#navigationFenced = false;
+    const bound = this.#boundForRoute(route);
+    if (bound.kind === 'invalid') {
+      this.#failInvalid(bound.message);
+      return Promise.resolve();
+    }
+    if (bound.kind === 'address') {
+      // A settled mode-only query/Back-Forward on the same full source,
+      // walkthrough and chapter is presentation, not a new admission. The
+      // same rule the page's query subscription applies keeps this route's
+      // read/training-copy/readiness calls from running twice.
+      if (this.#isPresentationOnly(bound.bound)) {
+        this.applyRouteMode(bound.bound.rawMode);
+        return Promise.resolve();
+      }
+      return this.#beginLoad(bound.bound, { force });
+    }
+    const project = projectOfRoute(route);
+    if (project === undefined) {
+      this.#leaveVisibleProject();
+      return Promise.resolve();
+    }
+    const resume = this.#pointerForVisibleProject(project);
+    if (resume === undefined) {
+      this.#leaveVisibleProject();
+      return Promise.resolve();
+    }
+    return this.#beginLoad(resume, { force: true });
+  }
+
+  /**
+   * Whether a route-derived address differs from the newest admitted one only
+   * by its presentation (`?mode=` or the consumed one-shot `?step=`), so it
+   * must stay a lightweight switch. The full five-field project (source
+   * qualifiers included), walkthrough and *addressed* chapter must all match; a
+   * former chapter id (canonicalization) or any project/source change is a real
+   * admission, exactly as before.
+   */
+  #isPresentationOnly(bound: BoundWalkthroughAddress): boolean {
+    if (!bound.fromRoute) return false;
+    if (bound.address.stepId !== undefined) return false;
+    if (bound.address.declaringProject !== undefined) return false;
+    const phase = this.phase();
+    if (phase !== 'loading' && phase !== 'ready') return false;
+    const admitted = this.#admittedAddress;
+    return (
+      admitted !== undefined &&
+      equalProjectRef(admitted.project, bound.address.project) &&
+      admitted.walkthroughId === bound.address.walkthroughId &&
+      admitted.chapterId === bound.address.chapterId
+    );
   }
 
   /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
@@ -553,10 +812,7 @@ export class WalkthroughRouteCoordinator {
     // An in-flight admitted load and a training-copy gate both have a later
     // continuation that must use the newest presentation. A settled allowed
     // chapter switches below; a settled other gate keeps its existing behavior.
-    if (
-      this.phase() === 'loading' ||
-      this.access()?.kind === 'training-copy'
-    ) {
+    if (this.phase() === 'loading' || this.access()?.kind === 'training-copy') {
       this.#retainPresentation(raw);
     }
     if (this.access()?.kind === 'allowed') {
@@ -603,31 +859,212 @@ export class WalkthroughRouteCoordinator {
     if (wasSuspended) void this.load();
   }
 
-  public async load(): Promise<void> {
-    if (this.#destroyed || this.#suspended) return;
+  /**
+   * Loads the walkthrough address the coordinator is bound to, or the exact
+   * validated address a caller supplies (the host's pointer resume). Both go
+   * through the same source/access/readiness/progress pipeline.
+   */
+  public load(address?: WalkthroughSessionAddress): Promise<void> {
+    if (this.#destroyed || this.#suspended) return Promise.resolve();
+    if (address !== undefined) {
+      const bound = this.#boundAddress(address);
+      if (bound.kind === 'invalid') {
+        this.#failInvalid(bound.message);
+        return Promise.resolve();
+      }
+      if (bound.kind !== 'address') return Promise.resolve();
+      return this.#beginLoad(bound.bound, { force: true });
+    }
+    const route = this.#route ?? this.#injectedRoute ?? undefined;
+    if (!route) return Promise.resolve();
+    this.bindRoute(route);
+    const bound = this.#boundForRoute(route);
+    if (bound.kind === 'invalid') {
+      this.#failInvalid(bound.message);
+      return Promise.resolve();
+    }
+    if (bound.kind === 'address') {
+      return this.#beginLoad(bound.bound, { force: true });
+    }
+    const project = projectOfRoute(route);
+    if (project === undefined) {
+      this.#leaveVisibleProject();
+      return Promise.resolve();
+    }
+    const resume = this.#pointerForVisibleProject(project);
+    if (resume === undefined) {
+      this.#leaveVisibleProject();
+      return Promise.resolve();
+    }
+    return this.#beginLoad(resume, { force: true });
+  }
+
+  /**
+   * Starts one admission. A non-forced entry for the exact address already
+   * loading/ready in this fence epoch is the same admission (the page and the
+   * host both bind one real navigation); a forced entry re-admits the same
+   * chapter under a newly visible context.
+   */
+  #beginLoad(
+    bound: BoundWalkthroughAddress,
+    options: { readonly force?: boolean } = {},
+  ): Promise<void> {
+    if (this.#destroyed || this.#suspended) return Promise.resolve();
+    const key = addressKey(bound.address);
+    if (
+      options.force !== true &&
+      key === this.#admittedKey &&
+      this.#admittedEpoch === this.#fenceEpoch &&
+      (this.phase() === 'loading' || this.phase() === 'ready')
+    ) {
+      return Promise.resolve();
+    }
+    this.#admittedKey = key;
+    this.#admittedEpoch = this.#fenceEpoch;
+    this.#admittedAddress = bound.address;
     const generation = ++this.#generation;
     this.#controller?.abort();
     const controller = new AbortController();
     this.#controller = controller;
-    try {
-      await this.#load(generation, controller);
-    } catch {
+    return this.#load(generation, controller, bound).catch(() => {
       if (generation === this.#generation && !controller.signal.aborted) {
         this.#fail({
           kind: 'unexpected',
           message: 'This walkthrough could not be opened.',
         });
       }
+    });
+  }
+
+  /** One route-derived address, or `not-walkthrough`/`invalid`. */
+  #boundForRoute(route: ActivatedRoute): BoundAddressResult {
+    const snapshot = route.snapshot;
+    const walkthroughId = snapshot.paramMap.get('walkthroughId') ?? '';
+    if (walkthroughId === '') return { kind: 'not-walkthrough' };
+    const project = projectOfRoute(route);
+    if (project === undefined) {
+      return {
+        kind: 'invalid',
+        message: 'This address is not a valid project address.',
+      };
     }
+    if (!WALKTHROUGH_ID_PATTERN.test(walkthroughId)) {
+      return {
+        kind: 'invalid',
+        message: 'This address does not name a valid walkthrough.',
+      };
+    }
+    const rawMode = snapshot.queryParamMap.get('mode');
+    const mode = modeOf(rawMode);
+    const step = snapshot.queryParamMap.get('step');
+    return {
+      kind: 'address',
+      bound: {
+        fromRoute: true,
+        rawMode,
+        stepQuery: step !== null,
+        address: {
+          project,
+          walkthroughId,
+          chapterId: snapshot.paramMap.get('chapterId') ?? '',
+          ...(mode === undefined ? {} : { mode }),
+          ...(step === null ? {} : { stepId: step }),
+        },
+      },
+    };
+  }
+
+  /** One explicit address from a caller, validated before any read. */
+  #boundAddress(address: WalkthroughSessionAddress): BoundAddressResult {
+    if (!isValidProjectRef(address.project)) {
+      return {
+        kind: 'invalid',
+        message: 'This address is not a valid project address.',
+      };
+    }
+    if (!WALKTHROUGH_ID_PATTERN.test(address.walkthroughId)) {
+      return {
+        kind: 'invalid',
+        message: 'This address does not name a valid walkthrough.',
+      };
+    }
+    if (
+      address.declaringProject !== undefined &&
+      !isValidProjectRef(address.declaringProject)
+    ) {
+      return {
+        kind: 'invalid',
+        message: 'This address does not name a valid declaring project.',
+      };
+    }
+    return {
+      kind: 'address',
+      bound: {
+        fromRoute: false,
+        rawMode: address.mode ?? null,
+        stepQuery: address.stepId !== undefined,
+        address: {
+          ...address,
+          project: snapshotProject(address.project),
+          ...(address.declaringProject === undefined
+            ? {}
+            : {
+                declaringProject: snapshotProject(address.declaringProject),
+              }),
+        },
+      },
+    };
+  }
+
+  /**
+   * The pointer's own address, only when its resolved project equals the
+   * actual visible project on all five fields (optional absence included).
+   * The declaring origin travels with it, so a clone's declaration is never
+   * read as a fallback.
+   */
+  #pointerForVisibleProject(
+    visible: IProjectRef,
+  ): BoundWalkthroughAddress | undefined {
+    const read = this.#store.readActivePointer();
+    this.#mergeWarning(read.warning);
+    if (read.status !== 'found') return undefined;
+    const pointer = read.pointer;
+    if (!equalProjectRef(pointer.resolvedProject, visible)) return undefined;
+    return {
+      fromRoute: false,
+      rawMode: pointer.mode,
+      stepQuery: false,
+      address: {
+        project: snapshotProject(visible),
+        declaringProject: snapshotProject(pointer.declaringProject),
+        walkthroughId: pointer.walkthroughId,
+        chapterId: pointer.chapterId,
+        mode: pointer.mode,
+      },
+    };
+  }
+
+  /**
+   * No active chapter belongs to the actual visible context: fence, clear the
+   * private presentation and drop the pointer, whose project this route is not.
+   */
+  #leaveVisibleProject(): void {
+    const warning = this.storageWarning();
+    const cleared = this.#store.clearActivePointer();
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('idle');
+    // A rejected pointer's own warning survives the surface reset that keeps
+    // no private presentation around it.
+    this.#mergeWarning(warning);
+    this.#mergeWarning(cleared.warning);
   }
 
   async #load(
     generation: number,
     controller: AbortController,
+    bound: BoundWalkthroughAddress,
   ): Promise<void> {
-    const route = this.#route ?? this.#injectedRoute ?? undefined;
-    if (!route) return;
-    this.#route = route;
     this.#installed = true;
     const alive = (): boolean =>
       generation === this.#generation && !controller.signal.aborted;
@@ -643,43 +1080,14 @@ export class WalkthroughRouteCoordinator {
     this.#resetSurface();
     this.phase.set('loading');
 
-    const snapshot = route.snapshot;
-    const params = routeParams(route);
-    const rawId = snapshot.paramMap.get('walkthroughId') ?? '';
-    const rawChapter = snapshot.paramMap.get('chapterId') ?? '';
+    const address = bound.address;
+    const routed = snapshotProject(address.project);
+    const rawId = address.walkthroughId;
+    const rawChapter = address.chapterId;
     this.walkthroughId.set(rawId);
     this.chapterId.set(rawChapter);
-
-    const storeId = params[routingParamStoreId] ?? '';
-    const projectId = params[routingParamProjectId] ?? '';
-    const spaceId = params[routingParamSpaceId];
-    let routed: IProjectRef;
-    try {
-      routed = {
-        storeId,
-        projectId,
-        ...(spaceId === undefined || spaceId === ''
-          ? {}
-          : { spaceID: spaceId }),
-        ...readProjectApiQuery(snapshot.queryParamMap),
-      };
-    } catch {
-      this.#sourceKey = INVALID_SOURCE_KEY;
-      this.#fail({
-        kind: 'invalid-address',
-        message: 'This address is not a valid project address.',
-      });
-      return;
-    }
     this.#sourceKey = sourceQualifierKey(routed);
-    if (!isValidProjectRef(routed)) {
-      this.#fail({
-        kind: 'invalid-address',
-        message: 'This address is not a valid project address.',
-      });
-      return;
-    }
-    this.#resolved = snapshotProject(routed);
+    this.#resolved = routed;
     this.resolvedProject.set(this.#resolved);
     if (!WALKTHROUGH_ID_PATTERN.test(rawId)) {
       this.#fail({
@@ -694,7 +1102,28 @@ export class WalkthroughRouteCoordinator {
     const pointer =
       pointerRead.status === 'found' ? pointerRead.pointer : undefined;
     let declaring = snapshotProject(routed);
-    if (
+    const recordedOrigin = address.declaringProject;
+    if (recordedOrigin !== undefined) {
+      const origin = snapshotProject(recordedOrigin);
+      const pointerProvesOrigin =
+        pointer !== undefined &&
+        pointer.walkthroughId === rawId &&
+        equalProjectRef(pointer.resolvedProject, routed) &&
+        equalProjectRef(pointer.declaringProject, origin);
+      if (!pointerProvesOrigin && !equalProjectRef(origin, routed)) {
+        // The pointer this load was derived from is gone or changed. Read the
+        // visible project's declaration only when it *is* the origin; never a
+        // clone's declaration as a fallback.
+        this.#fail({
+          kind: 'source',
+          reason: 'source-unavailable',
+          message:
+            'This walkthrough origin is no longer available in this tab.',
+        });
+        return;
+      }
+      declaring = origin;
+    } else if (
       pointer !== undefined &&
       pointer.walkthroughId === rawId &&
       equalProjectRef(pointer.resolvedProject, routed) &&
@@ -703,6 +1132,7 @@ export class WalkthroughRouteCoordinator {
       declaring = snapshotProject(pointer.declaringProject);
     }
     this.declaringProject.set(declaring);
+
     // The declaring origin this load started from, before the reader's own
     // normalization: a carry record is issued against this same value.
     const startedDeclaring = snapshotProject(declaring);
@@ -741,6 +1171,15 @@ export class WalkthroughRouteCoordinator {
     if (rawChapter !== '') {
       chapter = resolveWalkthroughChapter(declaration.chapters, rawChapter);
       if (chapter === undefined) {
+        if (!bound.fromRoute) {
+          // This chapter came from the tab pointer on an unrelated native
+          // target: the declaration no longer has it. Deactivate the pointer
+          // and leave the target alone instead of pinning an error overlay
+          // (and re-reading the declaration) on every project navigation. A
+          // genuine walkthrough address still reports the honest refusal.
+          this.#leaveVisibleProject();
+          return;
+        }
         this.#fail({
           kind: 'chapter-not-found',
           chapterId: rawChapter,
@@ -766,10 +1205,7 @@ export class WalkthroughRouteCoordinator {
     // a query-only mode navigation during the source wait cannot re-enter this
     // load, so its retained value wins over the initial route snapshot. A
     // source/identity/disposal change already fenced this generation above.
-    const rawMode = this.#takePendingPresentation(
-      generation,
-      snapshot.queryParamMap.get('mode'),
-    );
+    const rawMode = this.#takePendingPresentation(generation, bound.rawMode);
     let mode: WalkthroughMode = chapter
       ? this.#modeFor(chapter, rawMode, pointer, rawId, declaring, routed)
       : EXPLORE;
@@ -781,12 +1217,16 @@ export class WalkthroughRouteCoordinator {
       // A former id or an unsupported/invalid explicit mode is replaced before
       // the access gate and before any readiness read. A query-only
       // canonicalization may reuse this very component (no new paramMap), so
-      // the admitted load continues here instead of waiting for a reload.
-      const addressedMode =
-        this.#route?.snapshot.queryParamMap.get('mode') ?? rawMode;
+      // the admitted load continues here instead of waiting for a reload. A
+      // pointer-derived load on an unrelated native target never rewrites that
+      // target's address; it normalizes the retained state only.
+      const addressedMode = bound.fromRoute
+        ? (this.#route?.snapshot.queryParamMap.get('mode') ?? rawMode)
+        : rawMode;
       if (
-        rawChapter !== chapter.id ||
-        (addressedMode !== null && addressedMode !== mode)
+        bound.fromRoute &&
+        (rawChapter !== chapter.id ||
+          (addressedMode !== null && addressedMode !== mode))
       ) {
         await this.#navigateToChapter(
           startedDeclaring,
@@ -795,6 +1235,9 @@ export class WalkthroughRouteCoordinator {
           chapter.id,
           mode,
           true,
+          // The canonical address is a genuine chapter transition; the settled
+          // route admits it once with the retained presentation carried across.
+          false,
         );
         if (!alive()) return;
         // A presentation the visitor chose while the canonicalization
@@ -810,6 +1253,7 @@ export class WalkthroughRouteCoordinator {
             chapter.id,
             mode,
             true,
+            false,
           );
           if (!alive()) return;
           mode = this.#adoptPresentation(chapter, mode);
@@ -822,14 +1266,19 @@ export class WalkthroughRouteCoordinator {
     );
 
     if (chapter === undefined) {
-      const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
+      const progress = this.#openProgress(
+        declaring,
+        rawId,
+        declaration,
+        stepIds,
+      );
       if (!alive()) return;
       if (progress === undefined) return;
       // A Guided base URL opens the chapter owning the stored eligible cursor,
       // else the first unfinished chapter; a no-mode (or Explore) index remains
       // the index. `rawMode` already reconciled any query change during the
       // source wait.
-      if (rawMode === GUIDED) {
+      if (bound.fromRoute && rawMode === GUIDED) {
         const entry = guidedEntryChapter(
           declaration,
           progress.progress,
@@ -848,6 +1297,8 @@ export class WalkthroughRouteCoordinator {
             entry.id,
             GUIDED,
             true,
+            // The entry chapter is admitted by the settled route's own load.
+            false,
           );
           return;
         }
@@ -932,6 +1383,18 @@ export class WalkthroughRouteCoordinator {
         return;
       }
       case 'continue-to-copy': {
+        if (!bound.fromRoute) {
+          // A pointer-derived admission on an unrelated native target never
+          // rewrites that target's URL. Expose the copy gate instead.
+          this.access.set({
+            kind: 'training-copy',
+            reason: decision.reason,
+            availability,
+          });
+          this.#pendingPresentation = undefined;
+          this.phase.set('ready');
+          return;
+        }
         this.#writePointer(
           declaring,
           rawId,
@@ -946,6 +1409,8 @@ export class WalkthroughRouteCoordinator {
           chapter.id,
           mode,
           true,
+          // The copy's own settled route admits the resolved project.
+          false,
         );
         return;
       }
@@ -964,17 +1429,16 @@ export class WalkthroughRouteCoordinator {
     // An internal `?step=` continuation from sign-in is admitted only against
     // this declared chapter and mode, then consumed exactly once. A stale or
     // hostile step value is stripped without touching progress.
-    const requestedStep = snapshot.queryParamMap.get('step') ?? '';
+    const requestedStep = bound.address.stepId ?? '';
     if (requestedStep !== '') {
       if (
         chapter.steps.some(
-          (step) =>
-            step.id === requestedStep && step.modes.includes(mode),
+          (step) => step.id === requestedStep && step.modes.includes(mode),
         )
       ) {
         progress.moveTo(requestedStep);
       }
-      this.#consumeStepQuery();
+      if (bound.stepQuery) this.#consumeStepQuery();
     }
 
     // Only now, after access is admitted, may the readiness asset be read.
@@ -987,9 +1451,7 @@ export class WalkthroughRouteCoordinator {
       });
       if (!alive()) return;
       this.readiness.set(readiness);
-      this.readinessNotice.set(
-        walkthroughReadinessNotice(chapter, readiness),
-      );
+      this.readinessNotice.set(walkthroughReadinessNotice(chapter, readiness));
       // The newest presentation chosen while readiness was pending owns the
       // settled cursor and pointer; a stale local mode never overwrites them.
       mode = this.#adoptPresentation(chapter, mode);
@@ -1012,7 +1474,9 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.#switchMode(mode);
-    this.#navigateOwnQuery({ mode });
+    // A pointer-derived admission on a native target never moves that target's
+    // URL into a walkthrough address; only a real walkthrough route owns one.
+    if (this.#onWalkthroughRoute()) this.#navigateOwnQuery({ mode });
   }
 
   public openChapter(chapterId: string, mode?: WalkthroughMode): void {
@@ -1138,12 +1602,24 @@ export class WalkthroughRouteCoordinator {
       chapter.id,
       this.mode(),
       true,
+      // The explicit continuation's settled route admits the ready copy.
+      false,
     );
   }
 
-  /** The shell's Exit/dismiss control (C) clears exactly this tab's pointer. */
+  /**
+   * The shell's Exit/dismiss control (C) clears exactly this tab's pointer and
+   * synchronously fences and clears the private presentation.
+   */
   public clearActivePointer(): void {
+    // An earlier durable-storage rejection is still true after Exit; the
+    // surface reset must not silently replace it with the clear result.
+    const warning = this.storageWarning();
     const result = this.#store.clearActivePointer();
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('idle');
+    this.#mergeWarning(warning);
     this.#mergeWarning(result.warning);
   }
 
@@ -1153,6 +1629,8 @@ export class WalkthroughRouteCoordinator {
     this.#suspended = true;
     this.#fence();
     this.#resetSurface();
+    this.#authSubscription?.unsubscribe();
+    this.#authSubscription = undefined;
     if (this.#ownerEventsBound) {
       this.#ownerEventsBound = false;
       try {
@@ -1308,14 +1786,13 @@ export class WalkthroughRouteCoordinator {
    * navigation's own completion, cancellation or error, and a stale settlement
    * never touches another navigation's record.
    */
-  #issueSelfNavigation(
-    input: {
-      readonly walkthroughId?: string;
-      readonly chapterId?: string;
-      readonly declaringProject?: IProjectRef;
-      readonly resolvedProject?: IProjectRef;
-    } = {},
-  ): SelfNavigationToken {
+  #issueSelfNavigation(input: {
+    readonly handledByIssuer: boolean;
+    readonly walkthroughId?: string;
+    readonly chapterId?: string;
+    readonly declaringProject?: IProjectRef;
+    readonly resolvedProject?: IProjectRef;
+  }): SelfNavigationToken {
     const token: SelfNavigationToken = Object.freeze({
       selfNavigation: true as const,
     });
@@ -1332,6 +1809,7 @@ export class WalkthroughRouteCoordinator {
       resolvedProject:
         resolved === undefined ? undefined : snapshotProject(resolved),
       revision: this.declaration()?.revision ?? '',
+      handledByIssuer: input.handledByIssuer,
     });
     return token;
   }
@@ -1350,7 +1828,9 @@ export class WalkthroughRouteCoordinator {
   #navigateOwnQuery(queryParams: Record<string, string | null>): void {
     const route = this.#route;
     if (!route) return;
-    const token = this.#issueSelfNavigation();
+    // The presentation was already applied by the load issuing this query; its
+    // echo must not start a second admission.
+    const token = this.#issueSelfNavigation({ handledByIssuer: true });
     void this.#router
       .navigate([], {
         relativeTo: route,
@@ -1366,6 +1846,7 @@ export class WalkthroughRouteCoordinator {
   /** Fences every in-flight answer of the previous context. */
   #fence(): void {
     ++this.#generation;
+    ++this.#fenceEpoch;
     this.#controller?.abort();
     this.#controller = undefined;
     this.#progress = undefined;
@@ -1405,6 +1886,15 @@ export class WalkthroughRouteCoordinator {
     this.#navigateOwnQuery({ step: null });
   }
 
+  /**
+   * Whether the actually bound route is a walkthrough address. A native target
+   * may carry a `walkthrough` *query* for board tutorial eligibility, but never
+   * a `walkthroughId` path parameter, so it cannot be mistaken for one.
+   */
+  #onWalkthroughRoute(): boolean {
+    return (this.#route?.snapshot.paramMap.get('walkthroughId') ?? '') !== '';
+  }
+
   #neighbourChapter(offset: number): WalkthroughChapter | undefined {
     const declaration = this.declaration();
     const chapter = this.chapter();
@@ -1440,8 +1930,7 @@ export class WalkthroughRouteCoordinator {
       equalProjectRef(pointer.resolvedProject, routed)
         ? pointer.mode
         : undefined;
-    const preferred: WalkthroughMode =
-      requested ?? fromPointer ?? EXPLORE;
+    const preferred: WalkthroughMode = requested ?? fromPointer ?? EXPLORE;
     return preferred === GUIDED && !chapterHasMode(chapter, GUIDED)
       ? EXPLORE
       : preferred;
@@ -1569,6 +2058,7 @@ export class WalkthroughRouteCoordinator {
     chapterId: string,
     mode: WalkthroughMode,
     replaceUrl: boolean,
+    handledByIssuer: boolean,
   ): Promise<void> {
     const generation = this.#generation;
     const href = withQuery(
@@ -1578,13 +2068,15 @@ export class WalkthroughRouteCoordinator {
     if (href === '/') {
       this.#fail({
         kind: 'invalid-address',
-        message: 'The walkthrough address cannot be represented for this project.',
+        message:
+          'The walkthrough address cannot be represented for this project.',
       });
       return;
     }
     // The opaque token marks exactly this navigation: the router hands it back
     // through its own current Navigation while this navigation executes.
     const token = this.#issueSelfNavigation({
+      handledByIssuer,
       walkthroughId,
       chapterId,
       declaringProject,
@@ -1619,11 +2111,27 @@ export class WalkthroughRouteCoordinator {
     }
   }
 
+  /**
+   * An address refused before any source read: fence the old context and clear
+   * every private signal synchronously, then publish the refusal. The tab
+   * pointer is not a fallback for an invalid address.
+   */
+  #failInvalid(message: string): void {
+    const cleared = this.#store.clearActivePointer();
+    this.#fence();
+    this.#resetSurface();
+    this.#fail({ kind: 'invalid-address', message });
+    this.#mergeWarning(cleared.warning);
+  }
+
   #resetSurface(): void {
     this.#progress = undefined;
+    this.#resolved = undefined;
     this.failure.set(undefined);
     this.declaration.set(undefined);
     this.chapter.set(undefined);
+    this.walkthroughId.set('');
+    this.chapterId.set('');
     this.chapters.set([]);
     this.steps.set([]);
     this.cursorStepId.set('');

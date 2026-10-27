@@ -21,7 +21,10 @@ import {
 } from 'ionicons/icons';
 import { of } from 'rxjs';
 import type { IProjectRef } from '../core/project-context';
-import type { WalkthroughChapter, WalkthroughDeclaration } from './walkthrough-contract';
+import type {
+  WalkthroughChapter,
+  WalkthroughDeclaration,
+} from './walkthrough-contract';
 import { WalkthroughPageComponent } from './walkthrough-page.component';
 import {
   WalkthroughRouteCoordinator,
@@ -122,12 +125,15 @@ function coordinatorDouble(overrides: Record<string, unknown> = {}) {
     loading: signal(false),
     chapterRequirement: signal('anonymous'),
     guidedAvailable: signal(true),
-    indexHref: signal('/project/github.com/datatug/demo/datatug/-/walkthrough/tour'),
+    indexHref: signal(
+      '/project/github.com/datatug/demo/datatug/-/walkthrough/tour',
+    ),
     projectHref: signal('/project/github.com/datatug/demo/datatug/'),
     previousChapter: signal(undefined),
     nextChapter: signal(undefined),
     bindRoute: vi.fn(),
-    load: vi.fn(),
+    enterRoute: vi.fn(() => Promise.resolve()),
+    load: vi.fn(() => Promise.resolve()),
     setIdentity: vi.fn(),
     applyRouteMode: vi.fn(),
     applyRouteQuery: vi.fn(),
@@ -257,11 +263,11 @@ describe('WalkthroughPageComponent', () => {
     expect(html).toContain('Open the board');
     expect(html).toContain('Waiting for the chapter prerequisite');
     expect(html).toContain('Completed');
+    expect(fixture.nativeElement.querySelector('ion-segment')).toBeTruthy();
     expect(
-      fixture.nativeElement.querySelector('ion-segment'),
-    ).toBeTruthy();
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="walkthrough-readiness"]'),
+      fixture.nativeElement.querySelector(
+        '[data-testid="walkthrough-readiness"]',
+      ),
     ).toBeTruthy();
   });
 
@@ -356,9 +362,9 @@ describe('WalkthroughPageComponent', () => {
       '[data-testid="walkthrough-readiness"]',
     ) as HTMLElement | null;
     expect(card?.textContent).toContain('Intro chapter');
-    expect(
-      card?.querySelector('a')?.getAttribute('href'),
-    ).toContain('/walkthrough/tour/intro');
+    expect(card?.querySelector('a')?.getAttribute('href')).toContain(
+      '/walkthrough/tour/intro',
+    );
     const step = fixture.nativeElement.querySelector(
       '[data-testid="walkthrough-step-open"]',
     ) as HTMLElement | null;
@@ -382,9 +388,7 @@ describe('WalkthroughPageComponent', () => {
     const terminal = fixture.nativeElement.querySelector(
       '[data-testid="walkthrough-terminal"]',
     ) as HTMLElement | null;
-    expect(terminal?.textContent).toContain(
-      'skipped steps are not completed',
-    );
+    expect(terminal?.textContent).toContain('skipped steps are not completed');
     expect(state.openChapter).not.toHaveBeenCalled();
   });
 
