@@ -140,6 +140,20 @@ function fixedFetch(body: Uint8Array | Response) {
   return { state, fetchFn };
 }
 
+/** A fetch that answers the nth call with the nth answer, and fails the read if called past the list. */
+function sequenceFetch(answers: Array<Uint8Array | Response>) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchFn: GithubFetch = async (url, init) => {
+    const answer = answers[calls.length];
+    if (answer === undefined) {
+      throw new TypeError('Failed to fetch');
+    }
+    calls.push({ url, init });
+    return answer instanceof Response ? answer : new Response(answer as BodyInit);
+  };
+  return { calls, fetchFn };
+}
+
 /** A fetch that routes by URL so a raw host and the mirror can answer differently. */
 function routedFetch(routes: (url: string) => Response | 'network') {
   const calls: string[] = [];
@@ -855,5 +869,184 @@ describe('GithubProjectBinaryReaderService', () => {
     expect(asset.bytes.byteLength).toBe(MAX_PROJECT_FILE_BYTES + 1);
     expect(DEFAULT_PROJECT_ASSET_BYTES).toBe(4 * 1024 * 1024);
     expect(MAX_PROJECT_ASSET_BYTES).toBe(10 * 1024 * 1024);
+  });
+
+  it('fetches twice for two no-store reads and retains nothing for a later default read', async () => {
+    const { calls, fetchFn } = sequenceFetch([
+      new Uint8Array([1, 2, 3]),
+      new Uint8Array([4, 5, 6]),
+      new Uint8Array([7, 8, 9]),
+    ]);
+    const reader = configureBinary(fetchFn);
+
+    const first = await reader.read(request({ cache: 'no-store' }));
+    const second = await reader.read(request({ cache: 'no-store' }));
+    expect(Array.from(first.bytes)).toEqual([1, 2, 3]);
+    expect(Array.from(second.bytes)).toEqual([4, 5, 6]);
+    expect(calls).toHaveLength(2);
+
+    // Nothing a no-store read fetched is served to a later default read.
+    const retained = await reader.read(request());
+    expect(Array.from(retained.bytes)).toEqual([7, 8, 9]);
+    expect(calls).toHaveLength(3);
+
+    // That default read is then cached as usual.
+    const cached = await reader.read(request());
+    expect(Array.from(cached.bytes)).toEqual([7, 8, 9]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('lets a no-store read bypass a default cached entry without disturbing it', async () => {
+    const { calls, fetchFn } = sequenceFetch([
+      new Uint8Array([1, 2, 3]),
+      new Uint8Array([4, 5, 6]),
+    ]);
+    const reader = configureBinary(fetchFn);
+
+    const kept = await reader.read(request());
+    const fresh = await reader.read(request({ cache: 'no-store' }));
+    expect(Array.from(kept.bytes)).toEqual([1, 2, 3]);
+    expect(Array.from(fresh.bytes)).toEqual([4, 5, 6]);
+    expect(calls).toHaveLength(2);
+
+    // The no-store read neither replaced nor evicted the entry default callers still use.
+    const stillCached = await reader.read(request());
+    expect(Array.from(stillCached.bytes)).toEqual([1, 2, 3]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('never lets a mutated no-store answer change a later answer', async () => {
+    const { calls, fetchFn } = sequenceFetch([
+      new Uint8Array([1, 2, 3]),
+      new Uint8Array([4, 5, 6]),
+    ]);
+    const reader = configureBinary(fetchFn);
+    const kept = await reader.read(request());
+
+    const noStore = await reader.read(request({ cache: 'no-store' }));
+    noStore.bytes.fill(0xff);
+
+    // The no-store array is not the cache's array, and nothing of it was retained.
+    const cached = await reader.read(request());
+    expect(Array.from(cached.bytes)).toEqual([1, 2, 3]);
+    expect(Array.from(kept.bytes)).toEqual([1, 2, 3]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('snapshots the cache option so mutating the request after dispatch cannot change retention', async () => {
+    const releases: Array<() => void> = [];
+    let calls = 0;
+    const fetchFn: GithubFetch = async () => {
+      calls += 1;
+      const answer = new Uint8Array([calls]);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return new Response(answer);
+    };
+    const reader = configureBinary(fetchFn);
+
+    // Dispatched as no-store, then flipped to the default while the read is delayed: nothing is retained.
+    const noStoreStarted = request({ cache: 'no-store' });
+    const first = reader.read(noStoreStarted);
+    (noStoreStarted as { cache?: 'no-store' }).cache = undefined;
+    releases.shift()?.();
+    expect(Array.from((await first).bytes)).toEqual([1]);
+
+    // Dispatched as a default read, then flipped to no-store: the answer is still kept.
+    const defaultStarted = request();
+    const second = reader.read(defaultStarted);
+    (defaultStarted as { cache?: 'no-store' }).cache = 'no-store';
+    releases.shift()?.();
+    expect(Array.from((await second).bytes)).toEqual([2]);
+
+    const after = await reader.read(request());
+    expect(Array.from(after.bytes)).toEqual([2]);
+    expect(calls).toBe(2);
+  });
+
+  it('refuses an unsupported runtime cache option before any request', async () => {
+    const { state, fetchFn } = fixedFetch(new Uint8Array([1]));
+    const reader = configureBinary(fetchFn);
+
+    for (const cache of ['store', 'no-cache', '', null, true]) {
+      const invalid = {
+        ...request(),
+        cache,
+      } as unknown as IGithubBinaryAssetRequest;
+      expect(await reasonOf(reader.read(invalid))).toBe('refused');
+    }
+    expect(state.count).toBe(0);
+  });
+
+  it('does not seed the cache from a no-store read that overflowed', async () => {
+    const { response: oversized } = streamResponse(
+      Array.from({ length: 20 }, (_, i) => new Uint8Array(3).fill(i)),
+      { headers: { 'content-length': '3' } },
+    );
+    const { calls, fetchFn } = sequenceFetch([
+      oversized,
+      new Uint8Array([4, 5, 6]),
+    ]);
+    const reader = configureBinary(fetchFn);
+
+    expect(
+      await reasonOf(reader.read(request({ maxBytes: 8, cache: 'no-store' }))),
+    ).toBe('too-large');
+    expect(calls).toHaveLength(1);
+
+    const after = await reader.read(request({ path: 'after.bin' }));
+    expect(Array.from(after.bytes)).toEqual([4, 5, 6]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('does not seed the cache from a cancelled no-store read', async () => {
+    let calls = 0;
+    const fetchFn: GithubFetch = async () => {
+      calls += 1;
+      return calls === 1
+        ? hangingResponse().response
+        : new Response(new Uint8Array([7, 8]));
+    };
+    const reader = configureBinary(fetchFn);
+    const controller = new AbortController();
+    const pending = reader
+      .read(request({ cache: 'no-store', signal: controller.signal }))
+      .then(
+        () => 'resolved',
+        (error: GithubBinaryAssetError) => error.reason,
+      );
+    await Promise.resolve();
+    await Promise.resolve();
+    controller.abort();
+
+    expect(await pending).toBe('cancelled');
+    expect(calls).toBe(1);
+    const after = await reader.read(request());
+    expect(Array.from(after.bytes)).toEqual([7, 8]);
+    expect(calls).toBe(2);
+  });
+
+  it('does not seed the cache from a no-store read fenced by a credential-authority change', async () => {
+    let calls = 0;
+    const fetchFn: GithubFetch = async () => {
+      calls += 1;
+      return calls === 1
+        ? hangingResponse().response
+        : new Response(new Uint8Array([9, 10]));
+    };
+    const reader = configureBinary(fetchFn, { token: () => 'signed-in' });
+    const pending = reader.read(request({ cache: 'no-store' })).then(
+      () => 'resolved',
+      (error: GithubBinaryAssetError) => error.reason,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    globalThis.dispatchEvent(new Event(GITHUB_AUTHORITY_CHANGED_EVENT));
+
+    expect(await pending).toBe('cancelled');
+    expect(calls).toBe(1);
+    const after = await reader.read(request());
+    expect(Array.from(after.bytes)).toEqual([9, 10]);
+    expect(calls).toBe(2);
   });
 });
