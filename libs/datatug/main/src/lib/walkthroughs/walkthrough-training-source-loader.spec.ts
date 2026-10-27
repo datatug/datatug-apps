@@ -756,6 +756,23 @@ describe('WalkthroughSourceReaderService training source read', () => {
     },
   );
 
+  it('snapshots the caller request before the lazy import await', async () => {
+    const fixture = buildFixture();
+    serve(fixture);
+    const request = { project: PROJECT, walkthroughId: 'demo' };
+
+    const pending = service().readTraining(request);
+    request.walkthroughId = 'other';
+    const result = await pending;
+
+    expect(result.kind).toBe('ready');
+    if (result.kind !== 'ready') return;
+    expect(result.walkthroughId).toBe('demo');
+    expect(
+      binaryRead.mock.calls.some(([read]) => read.path.includes('/other/')),
+    ).toBe(false);
+  });
+
   it('leaves the ordinary /1 declaration read unchanged', async () => {
     const fixture = buildFixture();
     serve(fixture);
