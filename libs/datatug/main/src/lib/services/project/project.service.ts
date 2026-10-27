@@ -78,7 +78,7 @@ export class ProjectService {
 
   constructor() {
     // this.projectsCollection =
-    // 	db.collection<IProjectSummary>('datatug_projects');
+    // 	db.collection<IProjectSummary>('ext/datatug/projects');
   }
 
   public watchProjectSummary(
