@@ -223,11 +223,25 @@ export class BrowserProviderConnectionCoordinator {
   /** Creates an owner lifetime without making it current. */
   createOwner(): BrowserProviderDialogOwner {
     const controller = new AbortController();
-    return Object.freeze({
+    const owner: BrowserProviderDialogOwner = {
       token: `browser-provider-dialog-${crypto.randomUUID()}`,
       signal: controller.signal,
       revoke: () => controller.abort(),
-    });
+    };
+    // A caller may revoke the public owner directly. Wire that signal to the
+    // vendor-work lifetimes it owns so the abort reaches the provider I/O
+    // instead of only flipping a flag checked after the next await.
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        this.abortOperations(owner.token);
+        if (this.owner?.token !== owner.token) return;
+        this.owner = undefined;
+        this.settleTransientState();
+      },
+      { once: true },
+    );
+    return Object.freeze(owner);
   }
 
   /**
@@ -299,6 +313,27 @@ export class BrowserProviderConnectionCoordinator {
     this.discoveryState.set('idle');
   }
 
+  /**
+   * Stops the in-flight work this owner started without discarding a discovery
+   * result that already completed. A form edit uses it so a pending result can
+   * never publish against the newer form, while another owner's work and every
+   * committed runtime stay untouched.
+   */
+  cancelPending(owner?: BrowserProviderDialogOwner): void {
+    if (!this.isOwnerCurrent(owner)) return;
+    if (!this.hasOwnedOperations(owner?.token)) return;
+    this.abortOperations(owner?.token);
+    this.message.set(undefined);
+    this.error.set(undefined);
+    if (!this.operations.size) this.stage.set(undefined);
+    // A discovery that was still loading reverts to manual entry; an already
+    // published list is a completed result and stays selectable.
+    if (this.discoveryState() === 'loading') {
+      this.discovery.set(undefined);
+      this.discoveryState.set('idle');
+    }
+  }
+
   /** Drops every pending operation and live runtime, leaving no active scope. */
   async reset(): Promise<void> {
     await this.resetScope('', undefined);
@@ -323,7 +358,8 @@ export class BrowserProviderConnectionCoordinator {
   ): Promise<boolean> {
     if (!this.isOwnerCurrent(owner)) return false;
     const lease = await this.beginScope(scope, owner);
-    if (!lease || !this.isOwnerCurrent(owner)) return false;
+    if (!lease || !this.isOwnerCurrent(owner) || !this.isLeaseCurrent(lease))
+      return false;
     const factory = this.factory(providerId, owner);
     if (!factory) return false;
     let normalizedEndpoint: string;
@@ -373,7 +409,8 @@ export class BrowserProviderConnectionCoordinator {
   ): Promise<readonly BrowserProviderDiscoveredResource[] | undefined> {
     if (!this.isOwnerCurrent(owner)) return undefined;
     const lease = await this.beginScope(scope, owner);
-    if (!lease || !this.isOwnerCurrent(owner)) return undefined;
+    if (!lease || !this.isOwnerCurrent(owner) || !this.isLeaseCurrent(lease))
+      return undefined;
     const factory = this.factory(providerId, owner);
     if (!factory) return undefined;
     const entry = this.catalog.entry(providerId);
@@ -446,7 +483,8 @@ export class BrowserProviderConnectionCoordinator {
   ): Promise<BrowserProviderConnection | undefined> {
     if (!this.isOwnerCurrent(owner)) return undefined;
     const lease = await this.beginScope(scope, owner);
-    if (!lease || !this.isOwnerCurrent(owner)) return undefined;
+    if (!lease || !this.isOwnerCurrent(owner) || !this.isLeaseCurrent(lease))
+      return undefined;
     const factory = this.factory(draft.providerId, owner);
     if (!factory) return undefined;
     const entry = this.catalog.entry(draft.providerId);
@@ -807,6 +845,14 @@ export class BrowserProviderConnectionCoordinator {
     }
   }
 
+  /** True while at least one in-flight operation belongs to this owner. */
+  private hasOwnedOperations(ownerToken?: string): boolean {
+    if (ownerToken === undefined) return this.operations.size > 0;
+    for (const operation of this.operations.values())
+      if (operation.ownerToken === ownerToken) return true;
+    return false;
+  }
+
   private startOperation(
     stage: BrowserProviderWorkStage,
     lease: ScopeLease,
@@ -840,7 +886,8 @@ export class BrowserProviderConnectionCoordinator {
     return (
       !operation.controller.signal.aborted &&
       operation.generation === this.generation &&
-      operation.ownerToken === this.owner?.token
+      operation.ownerToken === this.owner?.token &&
+      !this.owner?.signal.aborted
     );
   }
 
@@ -848,7 +895,9 @@ export class BrowserProviderConnectionCoordinator {
     return (
       lease.generation === this.generation &&
       lease.key === this.scopeKey &&
-      (lease.ownerToken === undefined || lease.ownerToken === this.owner?.token)
+      (lease.ownerToken === undefined ||
+        (lease.ownerToken === this.owner?.token &&
+          !this.owner.signal.aborted))
     );
   }
 

@@ -807,6 +807,100 @@ describe('BrowserProviderConnectionCoordinator', () => {
     ).toContain(connection.selectionId);
   });
 
+  it('stops owned vendor work when the public owner is revoked directly', async () => {
+    const { coordinator, registry, store, provider } = await setup();
+    const owner = coordinator.claimOwner();
+    await coordinator.beginScope(scope(), owner);
+
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testing = coordinator.testConnection(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      owner,
+    );
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+    owner.revoke();
+    await expect(testing).resolves.toBe(false);
+    expect(provider.state.testCalls[0].signal.aborted).toBe(true);
+    expect(coordinator.isOwnerCurrent(owner)).toBe(false);
+    testGate.resolve();
+
+    const nextOwner = coordinator.claimOwner();
+    await coordinator.beginScope(scope(), nextOwner);
+    const connectGate = deferred<BrowserProviderCandidate>();
+    provider.state.testGate = undefined;
+    provider.state.connectGate = connectGate.promise;
+    const connecting = coordinator.connect(scope(), draft(), nextOwner);
+    await vi.waitFor(() => expect(provider.state.connectCalls).toHaveLength(1));
+
+    nextOwner.revoke();
+    const lateDispose = vi.fn(async () => undefined);
+    connectGate.resolve({
+      executor: provider.executor,
+      dispose: lateDispose,
+    });
+    await expect(connecting).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(lateDispose).toHaveBeenCalledOnce());
+
+    expect(await store.list(scope())).toEqual([]);
+    expect(registry.candidates(scope())).toEqual([]);
+    expect(coordinator.activeConnections()).toEqual([]);
+  });
+
+  it('never cancels a current owner when a superseded owner is revoked directly', async () => {
+    const { coordinator, provider } = await setup();
+    const ownerA = coordinator.claimOwner();
+    await coordinator.beginScope(scope(), ownerA);
+    const ownerB = coordinator.claimOwner();
+    await coordinator.beginScope(scope(), ownerB);
+
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testingB = coordinator.testConnection(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      ownerB,
+    );
+    await vi.waitFor(() => expect(provider.state.testCalls).toHaveLength(1));
+
+    ownerA.revoke();
+    testGate.resolve();
+    await expect(testingB).resolves.toBe(true);
+    expect(coordinator.isOwnerCurrent(ownerB)).toBe(true);
+    expect(coordinator.message()).toBe('Connection test succeeded.');
+  });
+
+  it('does not republish a cancelled status after the begin-scope continuation', async () => {
+    const noDiscovery = controlledBrowserProvider({ discovery: false });
+    const { coordinator } = await setup(noDiscovery);
+    const owner = coordinator.claimOwner();
+    await coordinator.beginScope(scope(), owner);
+
+    const discovering = coordinator.discover(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      owner,
+    );
+    // cancel() runs synchronously before discover() resumes from beginScope;
+    // the stale lease must not republish the unsupported status it would have
+    // written before any operation even started.
+    coordinator.cancel(owner);
+    await expect(discovering).resolves.toBeUndefined();
+
+    expect(coordinator.discoveryState()).toBe('idle');
+    expect(coordinator.discovery()).toBeUndefined();
+    expect(coordinator.message()).toBeUndefined();
+    expect(coordinator.error()).toBeUndefined();
+    expect(noDiscovery.state.discoverCalls).toHaveLength(0);
+  });
+
   it('clears old principal credentials on logout without a query page and never resets a matching principal', async () => {
     const { coordinator, registry, provider, auth } = await setup();
     const connection = expectDefined(

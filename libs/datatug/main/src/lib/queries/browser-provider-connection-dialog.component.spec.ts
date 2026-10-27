@@ -9,11 +9,16 @@ import {
 import { BrowserProviderConnectionCoordinator } from './browser-provider-connection.service';
 import { BrowserProviderConnectionDialogComponent } from './browser-provider-connection-dialog.component';
 import { BrowserProviderFailure } from './browser-provider-factory';
+import type {
+  BrowserProviderCandidate,
+  BrowserProviderDiscoveredResource,
+} from './browser-provider-factory';
 import type { BrowserProviderScope } from './browser-provider-profile';
 import { normalizeBrowserProviderProfile } from './browser-provider-profile';
 import { DeviceBrowserProviderProfiles } from './browser-provider-profiles';
 import {
   controlledBrowserProvider,
+  controlledDiscoveredResources,
   deferred,
   type ControlledBrowserProvider,
 } from './browser-provider-factory.spec-helper';
@@ -481,6 +486,131 @@ describe('BrowserProviderConnectionDialogComponent', () => {
     await discovering;
     expect(component.resource()).toBe('archive');
     expect(component.discoveredTables()).toEqual([]);
+  });
+
+  it('keeps the manual schema and controls when an edit cancels pending discovery', async () => {
+    await create();
+    await chooseAndFill();
+    await component.test();
+    const owner = component['dialogOwner'];
+    if (!owner) throw new Error('Expected the dialog to own a lifetime.');
+
+    component.resourceChanged('orders');
+    component.manualTableName(0, 'orders');
+    component.manualTableFields(0, 'id, total');
+    fixture.detectChanges();
+    expect(component.schema()).toEqual({
+      tables: [{ name: 'orders', fields: ['id', 'total'] }],
+    });
+
+    const discoverGate = deferred<readonly BrowserProviderDiscoveredResource[]>();
+    provider.state.discoverGate = discoverGate.promise;
+    const discovering = component.discover();
+    await vi.waitFor(() => expect(provider.state.discoverCalls).toHaveLength(1));
+
+    component.resourceChanged('archive');
+    expect(coordinator().isOwnerCurrent(owner)).toBe(true);
+    component.manualTableName(0, 'archive');
+    component.manualTableFields(0, 'id');
+    discoverGate.resolve(controlledDiscoveredResources);
+    await discovering;
+    fixture.detectChanges();
+
+    // The stale list never publishes, so the effective schema stays manual and
+    // its controls remain usable instead of silently disappearing.
+    expect(component.discovery()).toBeUndefined();
+    expect(component.discoveryState()).toBe('idle');
+    expect(component.schema()).toEqual({
+      tables: [{ name: 'archive', fields: ['id'] }],
+    });
+    expect(byTestId('browser-provider-manual')).toContain(
+      'Or enter the details yourself',
+    );
+
+    // A later discovery started from the settled form still works.
+    provider.state.discoverGate = undefined;
+    await component.discover();
+    fixture.detectChanges();
+    expect(component.discoveryState()).toBe('ready');
+    expect(component.resource()).toBe('products');
+    expect(component.schema()).toEqual({
+      tables: [{ name: 'products', fields: ['id', 'name', 'price'] }],
+    });
+  });
+
+  it('ends its owner and form epoch synchronously before the cancel dismissal', async () => {
+    await create();
+    await chooseAndFill();
+    await component.test();
+    const owner = component['dialogOwner'];
+    if (!owner) throw new Error('Expected the dialog to own a lifetime.');
+
+    const discoverGate = deferred<readonly BrowserProviderDiscoveredResource[]>();
+    provider.state.discoverGate = discoverGate.promise;
+    const discovering = component.discover();
+    await vi.waitFor(() => expect(provider.state.discoverCalls).toHaveLength(1));
+
+    component.cancel();
+    expect(dismiss).toHaveBeenCalledWith(undefined, 'cancel', undefined);
+    expect(component['dialogOwner']).toBeUndefined();
+    expect(coordinator().isOwnerCurrent(owner)).toBe(false);
+    expect(provider.state.discoverCalls[0].signal.aborted).toBe(true);
+
+    discoverGate.resolve(controlledDiscoveredResources);
+    await discovering;
+    fixture.detectChanges();
+    expect(component.discovery()).toBeUndefined();
+    expect(component.discoveryState()).toBe('idle');
+    expect(component.discoveredTables()).toEqual([]);
+    expect(component.credentialPresence()).toEqual({});
+  });
+
+  it('cannot register a delayed connect after the terminal cancel', async () => {
+    await create();
+    await chooseAndFill();
+    await component.test();
+    component.resourceChanged('products');
+    component.manualTableName(0, 'products');
+    component.manualTableFields(0, 'id, name');
+    fixture.detectChanges();
+
+    const connectGate = deferred<BrowserProviderCandidate>();
+    provider.state.connectGate = connectGate.promise;
+    const connecting = component.connect();
+    await vi.waitFor(() => expect(provider.state.connectCalls).toHaveLength(1));
+
+    component.cancel();
+    const lateDispose = vi.fn(async () => undefined);
+    connectGate.resolve({
+      executor: provider.executor,
+      dispose: lateDispose,
+    });
+    await connecting;
+    await vi.waitFor(() => expect(lateDispose).toHaveBeenCalledOnce());
+
+    const store = TestBed.inject(DeviceBrowserProviderProfiles);
+    expect(await store.list(scope())).toEqual([]);
+    expect(coordinator().activeConnections()).toEqual([]);
+    expect(coordinator().connectedProfileIds().size).toBe(0);
+  });
+
+  it('keeps an accepted runtime after the completed dialog is destroyed', async () => {
+    await create();
+    await chooseAndFill();
+    await component.test();
+    await component.discover();
+    await component.connect();
+    const selectionId = coordinator().activeConnections()[0]?.selectionId;
+    expect(selectionId).toBeDefined();
+
+    fixture.destroy();
+
+    expect(
+      coordinator()
+        .activeConnections()
+        .map((item) => item.selectionId),
+    ).toContain(selectionId);
+    expect(coordinator().resolveConnection(selectionId as string)).toBeDefined();
   });
 
   it('targets only its own modal identity when cancelling beside a newer dialog', async () => {

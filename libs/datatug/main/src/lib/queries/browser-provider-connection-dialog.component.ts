@@ -262,7 +262,7 @@ export class BrowserProviderConnectionDialogComponent
     const owner = this.dialogOwner;
     this.dialogOwner = undefined;
     this.clearCredentials();
-    this.coordinator.releaseOwner(owner);
+    if (owner) this.coordinator.releaseOwner(owner);
     super.ngOnDestroy();
   }
 
@@ -279,7 +279,7 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   chooseProvider(entry: BrowserProviderCatalogEntry): void {
-    this.cancelPending();
+    this.cancelOwnedWork();
     this.clearCredentials();
     this.formGeneration.update((value) => value + 1);
     ++this.formRevision;
@@ -308,7 +308,7 @@ export class BrowserProviderConnectionDialogComponent
       );
       return;
     }
-    this.cancelPending();
+    this.cancelOwnedWork();
     this.clearCredentials();
     this.formGeneration.update((value) => value + 1);
     ++this.formRevision;
@@ -335,7 +335,7 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   backToSources(): void {
-    this.cancelPending();
+    this.cancelOwnedWork();
     this.clearCredentials();
     this.formGeneration.update((value) => value + 1);
     ++this.formRevision;
@@ -352,8 +352,8 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   resourceChanged(value: string | null | undefined): void {
+    this.advanceForm();
     this.resource.set(typeof value === 'string' ? value.trim() : '');
-    ++this.formRevision;
   }
 
   credentialChanged(id: string, value: string | null | undefined): void {
@@ -368,7 +368,7 @@ export class BrowserProviderConnectionDialogComponent
 
   manualTableName(index: number, value: string | null | undefined): void {
     const text = typeof value === 'string' ? value : '';
-    ++this.formRevision;
+    this.advanceForm();
     this.manualTables.update((tables) =>
       Object.freeze(
         tables.map((table, at) => (at === index ? { ...table, name: text } : table)),
@@ -378,7 +378,7 @@ export class BrowserProviderConnectionDialogComponent
 
   manualTableFields(index: number, value: string | null | undefined): void {
     const text = typeof value === 'string' ? value : '';
-    ++this.formRevision;
+    this.advanceForm();
     this.manualTables.update((tables) =>
       Object.freeze(
         tables.map((table, at) => (at === index ? { ...table, fields: text } : table)),
@@ -387,26 +387,26 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   addManualTable(): void {
-    ++this.formRevision;
+    this.advanceForm();
     this.manualTables.update((tables) => Object.freeze([...tables, { name: '', fields: '' }]));
   }
 
   removeManualTable(index: number): void {
-    ++this.formRevision;
+    this.advanceForm();
     this.manualTables.update((tables) =>
       Object.freeze(tables.filter((_, at) => at !== index)),
     );
   }
 
   selectDiscoveredResource(resource: string): void {
-    ++this.formRevision;
+    this.advanceForm();
     const found = this.discovery()?.find((item) => item.resource === resource);
     this.resource.set(resource);
     this.discoveredTables.set(found ? this.tablesFor(found) : []);
   }
 
   toggleTable(index: number, checked: boolean): void {
-    ++this.formRevision;
+    this.advanceForm();
     this.discoveredTables.update((tables) =>
       Object.freeze(
         tables.map((table, at) =>
@@ -423,7 +423,7 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   selectFields(index: number, value: unknown): void {
-    ++this.formRevision;
+    this.advanceForm();
     const values = Array.isArray(value)
       ? value.filter((item): item is string => typeof item === 'string')
       : typeof value === 'string'
@@ -545,23 +545,53 @@ export class BrowserProviderConnectionDialogComponent
   }
 
   cancel(): void {
-    this.cancelPending();
-    this.clearCredentials();
+    // End this dialog's lifetime and form epoch synchronously, before Ionic's
+    // asynchronous dismissal. A delayed discovery or connect then finds no
+    // owner to publish into, and a committed runtime is still untouched.
+    this.endOwnedLifetime();
     this.dismissOwnedModal(undefined, 'cancel');
   }
 
   private finish(connection: BrowserProviderConnection): void {
+    // A successful confirm has no pending work left to fence; the page accepts
+    // this connection when Ionic reports the dismissal.
     this.clearCredentials();
     this.dismissOwnedModal(connection, 'confirm');
   }
 
-  private resetTest(): void {
-    this.tested.set(false);
-    this.cancelPending();
+  /** Ends the owned lifetime and bumps the form epoch in one synchronous step. */
+  private endOwnedLifetime(): void {
+    ++this.formRevision;
+    const owner = this.dialogOwner;
+    this.dialogOwner = undefined;
+    this.clearCredentials();
+    if (owner) this.coordinator.releaseOwner(owner);
   }
 
-  private cancelPending(): void {
+  private resetTest(): void {
+    this.tested.set(false);
+    this.cancelOwnedWork();
+  }
+
+  /**
+   * Starts a new form epoch. With no completed discovery list there is nothing
+   * to keep, so a full owned cancel also invalidates an in-flight beginScope
+   * continuation. With a published list the edit is changing that selection, so
+   * only pending work stops and the list stays selectable.
+   */
+  private advanceForm(): void {
+    if (this.discovery() === undefined) this.cancelOwnedWork();
+    else this.cancelPendingWork();
+    ++this.formRevision;
+  }
+
+  /** Drops an already published discovery along with pending owned work. */
+  private cancelOwnedWork(): void {
     if (this.dialogOwner) this.coordinator.cancel(this.dialogOwner);
+  }
+
+  private cancelPendingWork(): void {
+    if (this.dialogOwner) this.coordinator.cancelPending(this.dialogOwner);
   }
 
   /** True while this dialog still owns its form revision and coordinator lifetime. */
