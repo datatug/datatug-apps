@@ -118,7 +118,9 @@ import {
 import type {
   ChallengeNativeAttemptContext,
   ChallengeNativeValidation,
+  ChallengeRoutePin,
 } from '../challenges/challenge-page-coordinator';
+import type { ChallengeDeclaredAssets } from '../challenges/challenge-execution';
 import {
   walkthroughChallengeTargetRoute,
 } from './walkthrough-target-route';
@@ -3280,6 +3282,70 @@ export class WalkthroughRouteCoordinator {
       'Validation accepted. The dialogue resumes from this checkpoint.',
     );
     this.#releaseTicketAndContinue();
+  }
+
+  /**
+   * The exact package-declared manifest/fixture bytes for a challenge route in
+   * this admitted training session. Only the same declaring project, commit and
+   * declared challenge revision can receive them; any other route gets nothing
+   * and keeps the ordinary canonical project path.
+   */
+  public declaredChallengeAssets(
+    ref: IProjectRef,
+    pin: ChallengeRoutePin,
+  ): ChallengeDeclaredAssets | undefined {
+    if (this.#destroyed || this.#suspended) return undefined;
+    const training = this.training();
+    const declaring = this.declaringProject();
+    if (
+      training === undefined ||
+      this.#trainingPins === undefined ||
+      declaring === undefined ||
+      pin.commit !== this.#trainingCommit ||
+      !equalProjectRef(ref, declaring)
+    ) {
+      return undefined;
+    }
+    const revision = String(pin.revision);
+    const step = training.training.challengeSteps.find(
+      (candidate) =>
+        candidate.challengeId === pin.challengeId &&
+        candidate.revision === revision &&
+        candidate.assets !== undefined,
+    );
+    if (step?.assets === undefined) return undefined;
+    const manifestBytes = Number(step.assets.manifest.bytes);
+    if (!Number.isSafeInteger(manifestBytes) || manifestBytes <= 0) {
+      return undefined;
+    }
+    const fixtures: {
+      readonly fixtureId: string;
+      readonly asset: {
+        readonly path: string;
+        readonly sha256: string;
+        readonly bytes: number;
+      };
+    }[] = [];
+    for (const fixture of step.assets.fixtures) {
+      const bytes = Number(fixture.asset.bytes);
+      if (!Number.isSafeInteger(bytes) || bytes <= 0) return undefined;
+      fixtures.push({
+        fixtureId: fixture.fixtureId,
+        asset: {
+          path: fixture.asset.path,
+          sha256: fixture.asset.sha256,
+          bytes,
+        },
+      });
+    }
+    return {
+      manifest: {
+        path: step.assets.manifest.path,
+        sha256: step.assets.manifest.sha256,
+        bytes: manifestBytes,
+      },
+      fixtures,
+    };
   }
 
   /**

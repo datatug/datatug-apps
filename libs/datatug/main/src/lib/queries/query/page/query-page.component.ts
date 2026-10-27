@@ -6912,6 +6912,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.walkthroughCoordinator()?.acceptChallengeAttemptContext(context),
         onValidatedAttempt: (validation) =>
           this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
+        declaredChallengeAssets: (ref, pin) =>
+          this.walkthroughCoordinator()?.declaredChallengeAssets(ref, pin),
       });
       challenge.setIdentity(
         this.authUserId() ? `user:${this.authUserId()}` : 'anonymous',

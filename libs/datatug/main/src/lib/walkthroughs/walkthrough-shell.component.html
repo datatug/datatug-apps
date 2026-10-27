@@ -118,9 +118,9 @@
         id="walkthrough-shell-body"
         data-testid="walkthrough-shell-body"
       >
-        @if (view().dialogue; as dialogue) {
+        @if (view().dialogue; as dialogueView) {
           <sneat-datatug-walkthrough-dialogue
-            [view]="dialogue"
+            [view]="dialogueView"
             (dialogueCommand)="dialogue($event)"
           />
         }

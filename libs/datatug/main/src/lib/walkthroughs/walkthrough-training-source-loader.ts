@@ -821,7 +821,39 @@ function narrativeOwner(
           `The training package does not declare challenge ${challengeId} at revision ${revision}.`,
         );
       }
-      return { challengeId, revision };
+      // The declared manifest and fixture bytes are already verified and closed
+      // by package admission; expose only their exact references. The challenge
+      // page reads these paths instead of the canonical challenge folder.
+      const manifestAsset = pkg.assets.find(
+        (asset) => asset.id === record.manifestAssetId,
+      );
+      if (manifestAsset?.kind !== 'challenge-manifest') {
+        throw new Error(
+          `The training package has no manifest asset for challenge ${challengeId}.`,
+        );
+      }
+      const fixtures = record.fixtures.map((fixture) => {
+        const asset = pkg.assets.find(
+          (candidate) => candidate.id === fixture.assetId,
+        );
+        if (asset?.kind !== 'challenge-fixture') {
+          throw new Error(
+            `The training package has no fixture asset ${fixture.assetId} for challenge ${challengeId}.`,
+          );
+        }
+        return {
+          fixtureId: fixture.fixtureId,
+          asset: { ...asset.reference },
+        };
+      });
+      return {
+        challengeId,
+        revision,
+        assets: {
+          manifest: { ...manifestAsset.reference },
+          fixtures,
+        },
+      };
     },
     admitNarrativeInventory(ref) {
       if (!equalPackageReference(ref, pkg.reference)) {

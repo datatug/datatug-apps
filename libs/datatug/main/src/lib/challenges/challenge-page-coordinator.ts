@@ -43,6 +43,7 @@ import type { ChallengeQueryResult, ChallengeResultValue } from './challenge-sql
 import type { OpenedChallengeBundle } from './challenge-bundle';
 import {
   ChallengeExecutionService,
+  type ChallengeDeclaredAssets,
   type ChallengePartAnswer,
   type ChallengeSubmissionResult,
 } from './challenge-execution';
@@ -134,6 +135,16 @@ export interface ChallengeQueryHost {
    * preview, a row count or an absent result.
    */
   onValidatedAttempt?(validation: ChallengeNativeValidation): void;
+  /**
+   * Optional: the exact package-declared manifest/fixture paths this page's
+   * challenge route is admitted with, from the native training owner. When it
+   * answers, those bytes are the only ones read; otherwise the ordinary
+   * canonical project path is used.
+   */
+  declaredChallengeAssets?(
+    ref: IProjectRef,
+    pin: ChallengeRoutePin,
+  ): ChallengeDeclaredAssets | undefined;
 }
 
 export interface ChallengePartFeedback {
@@ -179,6 +190,23 @@ const MAX_FEEDBACK_MESSAGE = 600;
  * normally enough; the bound keeps a pathological storage hook from looping.
  */
 const MAX_ATTEMPT_START_RETRIES = 3;
+
+/**
+ * An independent copy of the native owner's declared asset map, so a later
+ * caller mutation cannot retarget an open that already started.
+ */
+function copyDeclaredAssets(
+  source: ChallengeDeclaredAssets | undefined,
+): ChallengeDeclaredAssets | undefined {
+  if (source === undefined) return undefined;
+  return {
+    manifest: { ...source.manifest },
+    fixtures: source.fixtures.map((entry) => ({
+      fixtureId: entry.fixtureId,
+      asset: { ...entry.asset },
+    })),
+  };
+}
 
 export function parseChallengeRoute(
   data: unknown,
@@ -760,12 +788,16 @@ export class ChallengePageCoordinator {
     const { ref, pin, controller, generation } = options;
     try {
       const source = challengeGithubSource(ref, pin.commit);
+      const declaredAssets = copyDeclaredAssets(
+        this.#host?.declaredChallengeAssets?.(ref, pin),
+      );
       const assets = githubChallengeAssetReader({
         reader: this.#binary,
         projectRef: source,
         commit: pin.commit,
         signal: controller.signal,
         generation: () => this.#generation,
+        ...(declaredAssets === undefined ? {} : { declaredAssets }),
       });
       const service = new ChallengeExecutionService({
         assets,
@@ -778,6 +810,7 @@ export class ChallengePageCoordinator {
         projectPin: { kind: 'git-commit', commit: pin.commit },
         challengeId: pin.challengeId,
         revision: pin.revision,
+        ...(declaredAssets === undefined ? {} : { declaredAssets }),
       });
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#service = service;
@@ -956,6 +989,10 @@ export class ChallengePageCoordinator {
     if (bundle === undefined || service === undefined || host === undefined)
       return;
     const generation = this.#generation;
+    // The exact native attempt this submission belongs to. A stale lease can
+    // make the store adopt a different active attempt below; the finished
+    // grading must then stay attributed to the attempt that actually ran.
+    const submittedAttemptId = this.#attempt?.attemptId;
     this.submitting.set(true);
     this.notice.set(undefined);
     this.#host?.setRunError(undefined);
@@ -980,8 +1017,15 @@ export class ChallengePageCoordinator {
         finished = true;
       }
       this.#syncTimer();
-      this.#persistAttempt();
-      this.#publishValidation(result, submissionGeneration);
+      const persisted = this.#persistAttempt();
+      const published = persisted && submittedAttemptId !== undefined;
+      if (published && submittedAttemptId !== undefined) {
+        this.#publishValidation(
+          result,
+          submissionGeneration,
+          submittedAttemptId,
+        );
+      }
       if (result.cancelled) {
         this.announcement.set('Grading was cancelled.');
         this.notice.set(
@@ -1014,6 +1058,14 @@ export class ChallengePageCoordinator {
           'Grading complete. The attempt is not complete yet.',
         );
         this.notice.set(undefined);
+      }
+      if (!published) {
+        // A dead/superseded lease adopted store-owned history instead of
+        // recording this attempt. Never publish this grading against the
+        // adopted attempt: say so and leave the store's attempt authoritative.
+        this.notice.set(
+          'The attempt changed while grading, so this result was not recorded for it. The store-owned attempt is shown instead.',
+        );
       }
     } catch (error) {
       if (generation === this.#generation) {
@@ -1371,6 +1423,7 @@ export class ChallengePageCoordinator {
   #publishValidation(
     result: ChallengeSubmissionResult,
     submissionGeneration: number,
+    submittedAttemptId: string,
   ): void {
     const host = this.#host;
     if (host?.onValidatedAttempt === undefined) return;
@@ -1381,7 +1434,9 @@ export class ChallengePageCoordinator {
       manifest === undefined ||
       pin === undefined ||
       attempt === undefined ||
-      this.#bundle === undefined
+      attempt.attemptId !== submittedAttemptId ||
+      this.#bundle === undefined ||
+      this.#bundle.definitionDigest !== result.definitionDigest
     ) {
       return;
     }
@@ -1640,12 +1695,12 @@ export class ChallengePageCoordinator {
     this.#editorSql = selected === undefined ? '' : (drafts.get(selected) ?? '');
   }
 
-  #persistAttempt(): void {
+  #persistAttempt(): boolean {
     const state = this.#state;
     const pins = this.#pins;
     const attempt = this.#attempt;
     if (state === undefined || pins === undefined || attempt === undefined)
-      return;
+      return false;
     const updated: ChallengeAttemptRecord = {
       ...attempt,
       ...(this.mode() === undefined ? {} : { mode: this.mode() }),
@@ -1668,7 +1723,7 @@ export class ChallengePageCoordinator {
     const lease = this.#lease;
     if (lease === undefined) {
       this.#adoptStoredAttempt(pins);
-      return;
+      return false;
     }
     const written = this.#attemptStore.update(
       this.identity(),
@@ -1680,7 +1735,7 @@ export class ChallengePageCoordinator {
       // A dead or superseded lease must not remove or rewrite what another
       // page retained. Adopt the store-owned history instead.
       this.#adoptStoredAttempt(pins);
-      return;
+      return false;
     }
     if (written.lease !== undefined) this.#lease = written.lease;
     if (written.state !== undefined) {
@@ -1706,6 +1761,9 @@ export class ChallengePageCoordinator {
     // address or identity/credential authority) or the page reloads.
     if (written.evictionNotice !== undefined)
       this.evictionNotice.set(written.evictionNotice);
+    // The published attempt must still be the one this write recorded. A store
+    // write that applied for a different native attempt is never this result's.
+    return this.#attempt?.attemptId === updated.attemptId;
   }
 
   /**

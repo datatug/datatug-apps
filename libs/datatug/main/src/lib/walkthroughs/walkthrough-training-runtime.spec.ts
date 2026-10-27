@@ -291,6 +291,25 @@ describe('training runtime closure (real loader + adapter + native pins)', () =>
         challengeId: 'retry-query',
         revision: '1',
         checkpointId: 'result',
+        assets: {
+          manifest: {
+            path: 'training/challenge.json',
+            sha256:
+              '1e6914892b8bbf33237e5e4ecbb5aca256965795a44d0d742b95fca7a4c653b6',
+            bytes: '2047',
+          },
+          fixtures: [
+            {
+              fixtureId: 'base',
+              asset: {
+                path: 'training/retry.sqlite',
+                sha256:
+                  '9ff3d798c12ea39926f0ac6f0fee2ed80aab20c7211c2d1d3edcc35b64a52b8d',
+                bytes: '45',
+              },
+            },
+          ],
+        },
       },
     ]);
     const eventIds = result.narrative.events.map((event) => event.id);
