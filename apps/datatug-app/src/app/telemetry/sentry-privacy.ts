@@ -202,7 +202,20 @@ export function withSentryLinkPrivacy(options: BrowserOptions): BrowserOptions {
   } = options;
   return {
     ...options,
-    sendDefaultPii: false,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      frameContextLines: 0,
+    },
     beforeSend: (event, hint) => {
       const scrubbed = scrubSentryEvent(event);
       return beforeSend ? beforeSend(scrubbed, hint) : scrubbed;

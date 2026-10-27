@@ -9,6 +9,16 @@ import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 import { activePage } from './journey/helpers/active-page';
 
+// Stop producers before removing routes; draining with wait keeps real request
+// errors visible and lets the guard account for every in-flight request before
+// its automatic fixture summarizes this test's counters.
+test.afterEach(async ({ context }) => {
+  const pages = context.pages();
+  await Promise.all(pages.map((page) => page.goto('about:blank')));
+  await Promise.all(pages.map((page) => page.unrouteAll({ behavior: 'wait' })));
+  await context.unrouteAll({ behavior: 'wait' });
+});
+
 /**
  * S136 (founder ruling 2026-09-11: "Not a single page is loading from side
  * menu without error... Make sure all projects pages are loadable with
@@ -369,7 +379,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     // A row opens its meaning; the meaning links to the project's entity definition (fields, types, preview).
     await entityFileRow(page, 'Album').click();
     await activePage(page).getByTestId('entity-file-link').click();
-    await expect(activePage(page).getByText('Title', { exact: true })).toBeVisible({
+    await expect(activePage(page).getByRole('heading', { name: 'Title', exact: true })).toBeVisible({
       timeout: 15_000,
     });
     await expect(

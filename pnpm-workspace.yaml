@@ -87,3 +87,5 @@ minimumReleaseAgeExclude:
   - nx@24.0.2
   - posthog-js@1.440.0
   - wrangler@4.154.0
+patchedDependencies:
+  happy-dom@21.0.4: patches/happy-dom@21.0.4.patch
