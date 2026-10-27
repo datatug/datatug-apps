@@ -228,8 +228,8 @@ importers:
         specifier: 1.15.1
         version: 1.15.1
       tabulator-tables:
-        specifier: 6.4.0
-        version: 6.4.0
+        specifier: 6.7.0
+        version: 6.7.0
       tslib:
         specifier: 2.8.1
         version: 2.8.1
@@ -10058,8 +10058,8 @@ packages:
     resolution: {integrity: sha512-gAQ9qrUN/UCypHtGFbbe7Rc/f9bzO88IwrG8TDo/aMKAApKyD6E3W4Cm0EfhfBb6Z6SKt59tTCTfD+n1xmAvMg==}
     engines: {node: '>=16.0.0'}
 
-  tabulator-tables@6.4.0:
-    resolution: {integrity: sha512-Lxh+leFNoBo/Yyr4USs6gxqbfo8anYUaUMmoT91pfVLtoUgl/dE+qV7ahnFrKVMCYYqGG33aIMPR7FzpPBaNYA==}
+  tabulator-tables@6.7.0:
+    resolution: {integrity: sha512-JO4sU6BapqZiwlFHoXJY+PXQdqjgGaWafoDYJUAvdF/qpDp4ihp23psIYKwA+xEIqk5iHtY6pFWL8IOaARR3/w==}
 
   tapable@2.3.3:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
@@ -21584,7 +21584,7 @@ snapshots:
 
   sync-message-port@1.2.0: {}
 
-  tabulator-tables@6.4.0: {}
+  tabulator-tables@6.7.0: {}
 
   tapable@2.3.3:
     optional: true

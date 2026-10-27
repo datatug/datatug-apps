@@ -11,8 +11,13 @@ import '@sneat/components';
 import '@sneat/auth-ui';
 import '@sneat/app-auth';
 import '@sneat/grid';
-import '@sneat/datagrid';
 import '@sneat/datatug-semantic';
+
+// tabulator-tables@6.7.0 touches `document` while evaluating @sneat/datagrid. Node specs in this
+// project intentionally run without a DOM, so load that package only when a document exists.
+if (typeof document !== 'undefined') {
+  await import('@sneat/datagrid');
+}
 
 setupTestEnvironment();
 
