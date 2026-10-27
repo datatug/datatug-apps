@@ -125,8 +125,9 @@ test('homepage: complete examples, independent Clone, history, privacy and real 
     .filter({ hasText: 'Portsmouth' })
     .boundingBox();
   expect(lastRow, 'real second result row is rendered').not.toBeNull();
+  if (lastRow === null) throw new Error('The second result row was not rendered');
   expect(
-    lastRow!.y + lastRow!.height,
+    lastRow.y + lastRow.height,
     'both result rows are above the desktop footer',
   ).toBeLessThan(970);
   await shot(page, 'home-1440-sqlite-results');
