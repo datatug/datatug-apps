@@ -73,10 +73,6 @@ const SHARED_RESOLVED: IProjectRef = {
   spaceID: 'space-1',
 };
 
-function project(overrides: Partial<IProjectRef> = {}): IProjectRef {
-  return { ...RESOLVED, ...overrides };
-}
-
 function scalar(value: unknown): WalkthroughScalar {
   if (value === null) return { kind: 'null' };
   if (typeof value === 'boolean') return { kind: 'boolean', value };
