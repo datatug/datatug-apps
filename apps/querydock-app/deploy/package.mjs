@@ -1,4 +1,5 @@
 import { localizedDocument } from './documents.mjs';
+import { parse } from 'parse5';
 import { createHash } from 'node:crypto';
 import {
   mkdir,
@@ -27,6 +28,15 @@ export async function* files(root, prefix = '') {
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const OMIT = 'engines/duckdb/1.33.1-dev57.0/duckdb-eh.wasm';
 const PIN = '3abdec74989dcc54d2f2ea5621f611f3c45db1e7dff2f408476014d82beb2029';
+function* inlineScriptBodies(node) {
+  if (
+    node.tagName === 'script' &&
+    !node.attrs.some((attribute) => attribute.name === 'src')
+  ) {
+    yield node.childNodes.map((child) => child.value ?? '').join('');
+  }
+  for (const child of node.childNodes ?? []) yield* inlineScriptBodies(child);
+}
 export async function packageApp(input, output) {
   input = resolve(input);
   output = resolve(output);
@@ -60,7 +70,7 @@ export async function packageApp(input, output) {
     join(output, 'serve.mjs'),
   );
   // Angular's production critical-CSS loader is an inline script. Authorize
-  // exact build bytes rather than allowing arbitrary inline scripts.
+  // the text parsed by the browser rather than allowing arbitrary inline scripts.
   const html = await readFile(join(input, 'index.html'), 'utf8');
   for (const locale of ['en', 'ru']) {
     for (const [kind, engine] of [
@@ -82,14 +92,9 @@ export async function packageApp(input, output) {
       );
     }
   }
-  const scriptHashes = [
-    ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi),
-  ]
-    .filter((match) => !/\bsrc\s*=/i.test(match[1]))
-    .map(
-      (match) =>
-        `sha256-${createHash('sha256').update(match[2]).digest('base64')}`,
-    );
+  const scriptHashes = [...inlineScriptBodies(parse(html))].map(
+    (body) => `sha256-${createHash('sha256').update(body).digest('base64')}`,
+  );
   await writeFile(
     join(output, 'worker.mjs'),
     `import { createHandler } from './serve.mjs';\nexport default createHandler(${JSON.stringify(scriptHashes)});\n`,

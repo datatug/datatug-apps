@@ -396,6 +396,9 @@ importers:
       nx:
         specifier: 24.0.0
         version: 24.0.0(@swc-node/register@1.12.1(@swc/core@1.16.20(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@10.2.2)(typescript@6.0.3))(@swc/core@1.16.20(@swc/helpers@0.5.23))
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       prettier:
         specifier: 3.9.10
         version: 3.9.10

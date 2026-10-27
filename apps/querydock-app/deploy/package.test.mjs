@@ -64,7 +64,7 @@ test('unexpected local WASM bytes fail closed before replacing deployment output
   }
 });
 
-test('inline CSP hashes preserve exact script bodies with closing-tag whitespace', async () => {
+test('inline CSP hashes use browser-parsed script text across HTML edge cases', async () => {
   const root = await mkdtemp(join(tmpdir(), 'querydock-script-whitespace-'));
   try {
     const source = join(root, 'source'),
@@ -77,18 +77,22 @@ test('inline CSP hashes preserve exact script bodies with closing-tag whitespace
       join('dist/apps/querydock-app/browser', wasm),
       join(source, wasm),
     );
-    const endings = [' ', '\t', '\r\n', '\f', ''];
+    const endings = [' ', '\t', '\r\n', '\f', '', '\t\n bar', '/'];
     const bodies = endings.map(
-      (_, index) => `window.fixture${index} = ${index};\n`,
+      (_, index) => `window.fixture${index} = ${index};${index === 1 ? '\r\n' : '\n'}`,
     );
     const scripts = bodies
-      .map((body, index) => `<script>${body}</ScRiPt${endings[index]}>`)
+      .map(
+        (body, index) =>
+          `<script${index === 0 ? ' data-note="literal src= and >"' : ''}>${body}</ScRiPt${endings[index]}>`,
+      )
       .join('');
-    const html = `<!doctype html><html lang="en"><head><title>Fixture</title></head><body><querydock-root></querydock-root><script src="/external.js">excludedExternalBody()</script >${scripts}</body></html>`;
+    const html = `<!doctype html><html lang="en"><head><title>Fixture</title></head><body><querydock-root></querydock-root><!-- <script>excludedCommentBody()</script> --><script SRC="/external.js">excludedExternalBody()</script >${scripts}</body></html>`;
     await writeFile(join(source, 'index.html'), html);
     await packageApp(source, output);
     const hashes = bodies.map(
-      (body) => `sha256-${createHash('sha256').update(body).digest('base64')}`,
+      (body) =>
+        `sha256-${createHash('sha256').update(body.replace(/\r\n?/g, '\n')).digest('base64')}`,
     );
     assert.equal(
       await readFile(join(output, 'worker.mjs'), 'utf8'),
