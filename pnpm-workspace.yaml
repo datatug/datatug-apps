@@ -1,7 +1,7 @@
 overrides:
   # Security overrides: transitive deps whose parent has no fixed release yet.
   # Dependabot #62 (high), #61 #63 #64 #69 #70: nx 23.x and 24.0.0 pin undici 7.29.0 exactly.
-  'nx>undici': 7.30.1
+  'nx>undici': 8.12.3
   # Dependabot #97 (high), #95: @firebase/firestore (latest 4.19.0) pins @grpc/grpc-js ~1.9.0.
   '@firebase/firestore>@grpc/grpc-js': ^1.14.6
   # Dependabot #6: @dalgo/core (dal-go/dalgo-js@99165e9) pins yaml 2.8.2 exactly (runtime,
