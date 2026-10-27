@@ -5,6 +5,14 @@
       <ion-menu-button />
     </ion-buttons>
     <sneat-datatug-page-title pageTitle="Servers" />
+    @if (tab === 'db') {
+      <ion-buttons slot="end">
+        <ion-button (click)="addDbServer()">
+          <ion-icon name="add-outline" slot="start" aria-hidden="true" />
+          Add DB server
+        </ion-button>
+      </ion-buttons>
+    }
   </ion-toolbar>
 </ion-header>
 
@@ -117,9 +125,6 @@
             {{ instanceCount() }}
             {{ instanceCount() === 1 ? 'source instance' : 'source instances' }}
           </ion-label>
-          <ion-button slot="end" fill="outline" (click)="addDbServer()"
-            >Add DB server</ion-button
-          >
         </ion-item>
       </sneat-datatug-list-card>
     } @else {

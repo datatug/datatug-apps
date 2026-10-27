@@ -1,3 +1,12 @@
+:host {
+  --home-card-gutter: 16px;
+}
+
+.home-hero,
+.incident-landing {
+  margin-inline: var(--home-card-gutter);
+}
+
 // Below the split-pane breakpoint the shell renders its own compact header
 // (brand + motto + Sign in), so the home content header would stack a second
 // bar under it — hide it there (UX brief §1).
@@ -81,11 +90,16 @@
   }
 
   .hero-layout::before {
-    content: "";
+    content: '';
     position: absolute;
     inset: 0;
     z-index: 0;
-    background: linear-gradient(90deg, #fafdfff2, #fafdff99 32%, transparent 53%);
+    background: linear-gradient(
+      90deg,
+      #fafdfff2,
+      #fafdff99 32%,
+      transparent 53%
+    );
     pointer-events: none;
   }
 
@@ -166,6 +180,7 @@
 // across the Angular view-encapsulation boundary, so reaching it needs
 // ::ng-deep. Scoped to .home-cards-col so it can't affect cards elsewhere.
 .home-cards-col ::ng-deep ion-card {
+  margin-inline: var(--home-card-gutter);
   height: 100%;
 }
 
@@ -266,5 +281,38 @@
     .hero-visual {
       background: var(--ion-card-background, #1e1e1e);
     }
+  }
+}
+
+.incident-landing {
+  ion-card-content {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+  .incident-copy {
+    flex: 1;
+  }
+  p {
+    max-width: 48rem;
+    line-height: 1.6;
+    margin-bottom: 16px;
+  }
+  img {
+    width: 30%;
+    max-width: 260px;
+    height: auto;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+}
+@media (max-width: 575.98px) {
+  .incident-landing ion-card-content {
+    flex-direction: column-reverse;
+    gap: 12px;
+  }
+  .incident-landing img {
+    width: 60%;
+    max-height: 160px;
   }
 }
