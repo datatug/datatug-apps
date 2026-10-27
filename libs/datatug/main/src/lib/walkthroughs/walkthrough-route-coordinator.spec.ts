@@ -762,6 +762,29 @@ describe('WalkthroughRouteCoordinator', () => {
     expect(refreshed.state.mode()).toBe('guided');
   });
 
+  it('settles Explore when a settled address drops the mode it had named', async () => {
+    const { harness } = await open(chapterUrl(DECLARING, 'find', 'guided'));
+    expect(pageOf(harness).state.mode()).toBe('guided');
+    const calls = read.mock.calls.length;
+
+    // Same chapter with no `?mode=` at all: the address had named Guided, so
+    // its absence is a deliberate removal, not a bookmarked no-mode address.
+    await harness.navigateByUrl(
+      projectPageHref(DECLARING, ['walkthrough', 'tour', 'find']),
+      WalkthroughPageComponent,
+    );
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(pageOf(harness).state.mode()).toBe('explore');
+    });
+    expect(read).toHaveBeenCalledTimes(calls);
+    const pointer = store.readActivePointer();
+    expect(pointer.status).toBe('found');
+    if (pointer.status === 'found') {
+      expect(pointer.pointer.mode).toBe('explore');
+    }
+  });
+
   it('ignores a pointer that names another resolved project', async () => {
     const other: IProjectRef = {
       storeId: 'github.com',

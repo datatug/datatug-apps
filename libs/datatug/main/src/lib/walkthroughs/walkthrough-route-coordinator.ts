@@ -631,6 +631,15 @@ export class WalkthroughRouteCoordinator {
   #admittedEpoch = -1;
   /** The exact addressed (not resolved) chapter of the newest admission. */
   #admittedAddress?: WalkthroughSessionAddress;
+  /**
+   * The raw `?mode=` of the newest address actually settled for the admitted
+   * chapter, `null` when that address named none. A settled no-mode address
+   * that follows a mode-naming one is a deliberate removal (Explore); one that
+   * follows another no-mode address — a bookmark, a history entry, an unrelated
+   * native target — makes no presentation claim, so the retained pointer mode
+   * of the same admitted chapter stands.
+   */
+  #addressedRawMode: string | null = null;
   #fenceEpoch = 0;
   #authSubscription?: { unsubscribe(): void };
 
@@ -791,6 +800,13 @@ export class WalkthroughRouteCoordinator {
       // the same mode/address is a different router navigation, and is real.
       return;
     }
+    // An address that names no mode makes no presentation claim when the
+    // previously settled address named none either: re-entering the page or
+    // settling the host on a bookmarked, history or native no-mode address must
+    // retain the mode restored from the pointer. Dropping a mode the address
+    // itself named is a deliberate removal, which still settles to Explore.
+    if (raw === null && this.#addressedRawMode === null) return;
+    this.#addressedRawMode = raw;
     const chapter = this.chapter();
     if (!chapter) {
       if (this.phase() === 'loading') {
@@ -922,6 +938,9 @@ export class WalkthroughRouteCoordinator {
     this.#admittedKey = key;
     this.#admittedEpoch = this.#fenceEpoch;
     this.#admittedAddress = bound.address;
+    // Only a real walkthrough address owns a presentation; a pointer resume on
+    // an unrelated native target names none.
+    this.#addressedRawMode = bound.fromRoute ? bound.rawMode : null;
     const generation = ++this.#generation;
     this.#controller?.abort();
     const controller = new AbortController();

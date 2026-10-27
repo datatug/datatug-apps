@@ -880,6 +880,49 @@ describe('WalkthroughSessionHostComponent', () => {
     });
   });
 
+  it('keeps the pointer-restored Guided mode when a no-mode chapter address settles again', async () => {
+    const state = receipt();
+    // The previous visit left Guided in the tab pointer; this chapter address is
+    // a bookmark/history entry that names no mode of its own.
+    state.store.writeActivePointer({
+      declaringProject: PROJECT,
+      walkthroughId: 'tour',
+      chapterId: 'find',
+      mode: 'guided',
+      resolvedProject: PROJECT,
+    });
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, chapterAt());
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+    expect(coordinator.mode()).toBe('guided');
+
+    // The admitted chapter lifetime transfers to a real native target of the
+    // same project, which resumes the pointer and the Guided presentation...
+    await go(fixture, router, projectPageHref(PROJECT, ['query', 'q1']));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+    expect(coordinator.mode()).toBe('guided');
+    const reads = state.read.mock.calls.length;
+
+    // ...and returning to the same no-mode chapter address re-enters the page
+    // and settles the host again. That settlement presents no mode, so it is
+    // presentation-only: the restored Guided mode and the pointer it came from
+    // must stand, with no declaration read.
+    await go(fixture, router, chapterAt());
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+    expect(coordinator.mode()).toBe('guided');
+    expect(pointerOf(state)?.mode).toBe('guided');
+    expect(state.read).toHaveBeenCalledTimes(reads);
+  });
+
   it('normalizes a former chapter id in retained state without rewriting the native target URL', async () => {
     const declared = chapterDeclaration();
     const state = receipt();
