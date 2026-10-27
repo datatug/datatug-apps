@@ -28,6 +28,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
 import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import { tabStorage } from '@datatug/product-profiles';
+import type { WalkthroughActivitySubscription } from '@datatug/product-profiles/tab-runtime';
 import {
   equalProjectRef,
   isValidProjectRef,
@@ -41,13 +42,22 @@ import {
 import { readProjectApiQuery } from '../nav/project-api-routing';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { parseProjectUrl } from '../nav/nav-models';
+import { ProductActivityService } from '../services/product-activity.service';
 import {
   WALKTHROUGH_STATE_REJECTED_WARNING,
   WalkthroughStateStore,
+  type WalkthroughCapture,
   type WalkthroughMode,
   type WalkthroughProgress,
+  type WalkthroughProgressBaseline,
   type WalkthroughProgressStore,
 } from './walkthrough-state';
+import {
+  evaluateWalkthroughCondition,
+  type WalkthroughConditionEvidence,
+  type WalkthroughEvaluationContext,
+  type WalkthroughReadinessStatus,
+} from './walkthrough-condition-evaluator';
 import {
   WALKTHROUGH_ID_PATTERN,
   parseWalkthroughDeclaration,
@@ -186,6 +196,27 @@ type BoundAddressResult =
   | { readonly kind: 'address'; readonly bound: BoundWalkthroughAddress }
   | { readonly kind: 'not-walkthrough' }
   | { readonly kind: 'invalid'; readonly message: string };
+
+/**
+ * The admitted page context one activity fact is evaluated and applied against.
+ * It is captured inside the one synchronous handler, so it is module private
+ * and never a handle a caller may hold across other work. The store baseline it
+ * carries is the authority a write presents, and its token is what refuses a
+ * proposal a sibling handle has already superseded.
+ */
+interface ActivityContext {
+  readonly declaration: WalkthroughDeclaration;
+  readonly chapter: WalkthroughChapter;
+  readonly mode: WalkthroughMode;
+  /** The eligible cursor step ID, or `''` when no declared step remains. */
+  readonly cursorStepId: string;
+  readonly declaringProject: IProjectRef;
+  readonly resolvedProject: IProjectRef;
+  readonly readiness: WalkthroughAssetExistence | undefined;
+  readonly progress: WalkthroughProgressStore;
+  /** The progress copy and opaque token this context was taken from. */
+  readonly baseline: WalkthroughProgressBaseline;
+}
 
 const GUIDED = 'guided';
 const EXPLORE = 'explore';
@@ -397,6 +428,24 @@ function chapterRow(
   };
 }
 
+/**
+ * The chapter prerequisite as the evaluator's readiness answer. A chapter that
+ * declares none is `not-required`; a declared one is `ready` only for a genuine
+ * `exists`, and otherwise `blocked` with the owner's own answer, so
+ * `unavailable` is never read as existence.
+ */
+function evaluatorReadiness(
+  chapter: WalkthroughChapter,
+  existence: WalkthroughAssetExistence | undefined,
+): WalkthroughReadinessStatus {
+  if (walkthroughReadiness(chapter) === undefined) {
+    return { kind: 'not-required' };
+  }
+  return existence?.kind === 'exists'
+    ? { kind: 'ready' }
+    : { kind: 'blocked', existence: existence ?? { kind: 'unavailable' } };
+}
+
 function stepStatus(
   step: WalkthroughStep,
   progress: WalkthroughProgress,
@@ -509,6 +558,7 @@ export class WalkthroughRouteCoordinator {
   readonly #router = inject(Router);
   readonly #destroyRef = inject(DestroyRef);
   readonly #auth = inject(SneatAuthStateService, { optional: true });
+  readonly #activity = inject(ProductActivityService);
 
   readonly phase = signal<WalkthroughPagePhase>('loading');
   readonly failure = signal<WalkthroughPageFailure | undefined>(undefined);
@@ -642,6 +692,7 @@ export class WalkthroughRouteCoordinator {
   #addressedRawMode: string | null = null;
   #fenceEpoch = 0;
   #authSubscription?: { unsubscribe(): void };
+  #activitySubscription?: WalkthroughActivitySubscription;
 
   public constructor() {
     // A same-uid credential change never changes the Firebase uid, so the page's
@@ -663,6 +714,12 @@ export class WalkthroughRouteCoordinator {
     this.#authSubscription = this.#auth?.authState
       ?.pipe(takeUntilDestroyed(this.#destroyRef))
       .subscribe((state) => this.setIdentity(walkthroughIdentity(state)));
+    // The one ordinary-activity bridge: this page owner listens to the app-root
+    // bus and applies each fact to the progress it already owns. No queue,
+    // history, logging or second state owner.
+    this.#activitySubscription = this.#activity.subscribe((activity) => {
+      this.#applyEvidence({ kind: 'activity', activity });
+    });
     this.#destroyRef.onDestroy(() => this.destroy());
   }
 
@@ -858,6 +915,18 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.applyRouteMode(query.get('mode'));
+  }
+
+  /**
+   * The visitor's explicit intent for the step this page currently shows. It is
+   * the only producer of an `acknowledged` fact: no activity signal can stand in
+   * for it, and the evaluator still refuses it unless it names the admitted
+   * cursor.
+   */
+  public acknowledgeCurrentStep(): void {
+    const stepId = this.cursorStepId();
+    if (stepId === '') return;
+    this.#applyEvidence({ kind: 'acknowledged', stepId });
   }
 
   /** Ionic has kept this page alive but left it: show no private content. */
@@ -1652,6 +1721,8 @@ export class WalkthroughRouteCoordinator {
     this.#resetSurface();
     this.#authSubscription?.unsubscribe();
     this.#authSubscription = undefined;
+    this.#activitySubscription?.unsubscribe();
+    this.#activitySubscription = undefined;
     if (this.#ownerEventsBound) {
       this.#ownerEventsBound = false;
       try {
@@ -1984,18 +2055,33 @@ export class WalkthroughRouteCoordinator {
     }
   }
 
+  /**
+   * Renders one chapter's rows from a progress copy. A caller that is reflecting
+   * a fact passes the cursor this page already displays, so a refresh never
+   * advances the visitor's position; an absent display keeps the existing
+   * stored-cursor-or-first-unconsumed rule.
+   */
   #refreshSteps(
     chapter: WalkthroughChapter,
     progress: WalkthroughProgress,
     mode: WalkthroughMode,
     readiness: WalkthroughAssetExistence | undefined,
+    displayedCursor?: string,
   ): void {
     const blocked = new Set(
       readiness !== undefined && readiness.kind !== 'exists'
         ? walkthroughReadinessBlockedStepIds(chapter)
         : [],
     );
-    const cursor = chapterCursorStepId(chapter, progress, mode);
+    const cursor =
+      displayedCursor !== undefined &&
+      (displayedCursor === '' ||
+        chapter.steps.some(
+          (step) =>
+            step.id === displayedCursor && step.modes.includes(mode),
+        ))
+        ? displayedCursor
+        : chapterCursorStepId(chapter, progress, mode);
     this.cursorStepId.set(cursor);
     this.steps.set(
       chapter.steps.map((step) => ({
@@ -2005,6 +2091,147 @@ export class WalkthroughRouteCoordinator {
         blocked: blocked.has(step.id),
         needsNewer: step.support === 'needs-newer',
       })),
+    );
+  }
+
+  /**
+   * The exact admitted context a fact may be applied against, or `undefined`
+   * when this page does not currently own one (loading, suspended, destroyed,
+   * index, gated, missing a project or progress). Reading it mutates nothing.
+   */
+  #admittedContext(): ActivityContext | undefined {
+    if (this.#destroyed || this.#suspended || this.phase() !== 'ready') {
+      return undefined;
+    }
+    const declaration = this.declaration();
+    const chapter = this.chapter();
+    const access = this.access();
+    const declaring = this.declaringProject();
+    const resolved = this.resolvedProject();
+    const progress = this.#progress;
+    if (
+      declaration === undefined ||
+      chapter === undefined ||
+      access?.kind !== 'allowed' ||
+      declaring === undefined ||
+      resolved === undefined ||
+      progress === undefined ||
+      !equalProjectRef(access.resolvedProject, resolved)
+    ) {
+      return undefined;
+    }
+    return {
+      declaration,
+      chapter,
+      mode: this.mode(),
+      cursorStepId: this.cursorStepId(),
+      declaringProject: snapshotProject(declaring),
+      resolvedProject: snapshotProject(resolved),
+      readiness: this.readiness(),
+      progress,
+      baseline: progress.batchBaseline,
+    };
+  }
+
+  /** The evaluator context of the admitted context, never a second live read. */
+  #evaluationContext(context: ActivityContext): WalkthroughEvaluationContext {
+    return {
+      declarationId: context.declaration.id,
+      declarationRevision: context.declaration.revision,
+      activeChapterId: context.chapter.id,
+      mode: context.mode,
+      cursorStepId: context.cursorStepId === '' ? null : context.cursorStepId,
+      declaringProject: context.declaringProject,
+      resolvedProject: context.resolvedProject,
+      admission: { kind: 'allowed' },
+      readiness: evaluatorReadiness(context.chapter, context.readiness),
+      completedStepIds: context.baseline.progress.completed,
+      skippedStepIds: context.baseline.progress.skipped,
+      captures: context.baseline.progress.captures,
+    };
+  }
+
+  /**
+   * Applies one evidence fact to exactly the context this page owns now.
+   *
+   * The pure evaluator runs synchronously over the admitted context. The one
+   * write presents that context's store baseline token, so `applyBatch` itself
+   * refuses a proposal a sibling write has already superseded; there is no
+   * second context capture to compare. This one fact's completions and captures
+   * commit together. Nothing here moves the cursor, switches chapter or mode,
+   * navigates, runs a target or enqueues a replay; a refusal leaves both fields
+   * untouched.
+   */
+  #applyEvidence(evidence: WalkthroughConditionEvidence): void {
+    const context = this.#admittedContext();
+    if (context === undefined) return;
+    const evaluation = evaluateWalkthroughCondition(
+      evidence,
+      context.declaration,
+      this.#evaluationContext(context),
+    );
+    if (evaluation.kind === 'refused' || evaluation.matches.length === 0)
+      return;
+    const completed: string[] = [];
+    const captures: WalkthroughCapture[] = [];
+    for (const match of evaluation.matches) {
+      if (!completed.includes(match.stepId)) completed.push(match.stepId);
+      if (match.capture !== undefined) captures.push(match.capture);
+    }
+    const write = context.progress.applyBatch(context.baseline.token, {
+      completed,
+      captures,
+    });
+    if (write.applied) {
+      this.#mergeWarning(write.warning);
+      this.#refreshActivityRows(context);
+      return;
+    }
+    if (write.reason === 'no-change') return;
+    this.#mergeWarning(write.warning);
+    if (write.reason === 'stale') {
+      // A sibling handle or another tab generation already superseded this
+      // progress. The durable owner state is newer than this proposal, so the
+      // fact is refused rather than claimed, and the handle is reopened through
+      // the existing progress owner path so later facts can write again.
+      this.#reopenProgress(context);
+    }
+  }
+
+  /**
+   * Renders the step rows this page actually shows from the applied progress.
+   * The displayed cursor is preserved: a fact refreshes statuses but never
+   * advances the visitor's position. The stored cursor is not written.
+   */
+  #refreshActivityRows(context: ActivityContext): void {
+    this.#refreshSteps(
+      context.chapter,
+      context.progress.progress,
+      context.mode,
+      context.readiness,
+      this.cursorStepId(),
+    );
+  }
+
+  /** Reopens this page's handle after a sibling write superseded it. */
+  #reopenProgress(context: ActivityContext): void {
+    if (this.#progress !== context.progress) return;
+    const stepIds = context.declaration.chapters.flatMap((candidate) =>
+      candidate.steps.map((step) => step.id),
+    );
+    const reopened = this.#openProgress(
+      context.declaringProject,
+      this.walkthroughId(),
+      context.declaration,
+      stepIds,
+    );
+    if (reopened === undefined) return;
+    this.#refreshSteps(
+      context.chapter,
+      reopened.progress,
+      context.mode,
+      context.readiness,
+      this.cursorStepId(),
     );
   }
 
