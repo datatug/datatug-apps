@@ -2670,7 +2670,9 @@ test('cold saved CustomerId count supports parameterized HAVING thresholds in th
 test('cold saved Chinook query previews and runs the same bound TugQL plan in the real SQLite worker', async ({
   page,
 }, testInfo) => {
-  test.setTimeout(90_000);
+  // This journey executes three real workers and verifies join/apply/remove/Undo.
+  // Linux WebKit CI completed its assertions but exhausted 90s during teardown.
+  test.setTimeout(120_000);
   const isMobile = testInfo.project.use.isMobile === true;
   const errors: string[] = [];
   let workersStarted = 0;

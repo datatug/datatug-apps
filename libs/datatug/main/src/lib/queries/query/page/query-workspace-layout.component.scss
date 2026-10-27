@@ -173,6 +173,12 @@
   display: none;
 }
 @media (max-width: 700px) {
+  // Keep Source and Parameters visible beside More/Run, including wider
+  // Linux font metrics; the existing 48px tab height preserves touch targets.
+  :host ::ng-deep .workspace-tab-row ion-segment-button {
+    --padding-start: 4px;
+    --padding-end: 4px;
+  }
   .workspace-mobile-navigation {
     display: block;
     margin-block: 0.35rem 0.65rem;
