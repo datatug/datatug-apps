@@ -612,6 +612,7 @@ jobs:
           if PROJECTS_JSON="$projects" node -e 'process.exit(JSON.parse(process.env.PROJECTS_JSON).includes("querydock-app") ? 0 : 1)'; then
             # Nx reuses the build already prepared by the affected e2e target.
             pnpm nx run querydock-app:e2e-deploy
+            pnpm nx run querydock-app:e2e-embed
           fi
 
       # Independent chart sources need the per-database customer queries the
@@ -659,6 +660,7 @@ jobs:
           path: |
             coverage/apps/querydock-app-e2e/results
             coverage/apps/querydock-app-deploy-e2e/results
+            coverage/apps/querydock-embed/results
           if-no-files-found: ignore
           retention-days: 7
 

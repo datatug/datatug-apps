@@ -164,3 +164,30 @@ Generation fencing clears/ignores late phases on edits, cancellation, errors and
 disposal. No percent or ETA is inferred. `loading.spec.ts` holds actual WASM
 responses for all three engines, captures English desktop/Russian 390px loading
 screenshots, then exercises running, cancellation and real recovery queries.
+
+## Compact public embeds
+
+`/sql/{id}/{revision}/embed` lazy-loads a separate read-only viewer, bypassing
+workspace drafts, publication recovery storage and Firebase initialization.
+It verifies the bounded public snapshot and digest with credentialless,
+referrer-free, no-store reads; a missing/deleted/invalid revision shows unavailable
+and never becomes a sample fixture. All saved source, seed descriptors, queries
+and typed parameters are readable. Run executes only the saved active query,
+using the same fresh-worker limits, loading/running phases, cancellation and
+lossless result text. It never runs on load. Open in QueryDock pins the same
+revision; the workspace Copy embed action requires its exact current saved digest
+and escapes the iframe title and attributes.
+
+`pnpm nx run querydock-app:e2e-embed` owns an app Worker, the actual edge Worker
+artifact and a different-site parent (localhost versus 127.0.0.1), then disposes
+all listeners/Workers/browser processes. Chromium third-party-cookie restriction
+is explicitly enabled. The exact edge artifact/provenance/SHA256 is checked in
+`e2e/fixtures/querydock-edge.mjs{,.json}`; it is a byte-identical copy of the owning
+querydock-run source with the Task 5 route guard, not a header surrogate. Update
+it only from a reviewed owning source. API payloads in these UI tests are contract
+fixtures; SQL engines/results and both Workers are real. These checks do not
+establish live API/account or hosted routing acceptance. Persisted-pageshow
+revalidation is tested by dispatching that event; native bfcache selection is not
+claimed. Normal workspace routes retain DENY/frame-ancestors protection; only
+strict pinned embed routes are frameable. The embed document omits auth origins,
+while dedicated-engine Worker policy remains independent and narrow.

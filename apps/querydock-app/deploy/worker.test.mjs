@@ -6,7 +6,7 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
   const worker = localWorker('dist/apps/querydock-deploy');
   try {
     const origin = (await worker.ready).origin;
-    for (const path of ['/sql/', '/sql/duckdb', '/sql/example/1/embed']) {
+    for (const path of ['/sql/', '/sql/duckdb']) {
       const response = await fetch(origin + path);
       assert.equal(response.status, 200);
       assert.match(
@@ -22,6 +22,17 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
       assert.doesNotMatch(policy, /\*|['"]unsafe-eval['"]/);
       assert.match(await response.text(), /<html/);
     }
+    const embed = await fetch(origin + '/sql/abcdefghijklmnop/3/embed');
+    assert.equal(embed.status, 200);
+    const embedPolicy = embed.headers.get('content-security-policy');
+    assert.match(
+      embedPolicy,
+      /connect-src 'self'; worker-src 'self'; frame-src 'none'/,
+    );
+    assert.doesNotMatch(
+      embedPolicy,
+      /apis.google|auth.sneat|identitytoolkit|securetoken|\*|['"]unsafe-eval['"]/,
+    );
     const asset =
       '/_querydock/engines/duckdb/1.33.1-dev57.0/duckdb-blocking.mjs';
     const workerAsset = await fetch(origin + asset);

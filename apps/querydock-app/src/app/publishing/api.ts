@@ -97,6 +97,7 @@ export async function readPublication(
   const response = await fetcher(path, {
     method: 'GET',
     credentials: 'omit',
+    referrerPolicy: 'no-referrer',
     cache: 'no-store',
     redirect: 'error',
     signal,

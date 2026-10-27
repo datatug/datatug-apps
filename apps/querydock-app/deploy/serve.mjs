@@ -7,13 +7,15 @@ export function createHandler(scriptHashes = []) {
    * policy independent of future document authentication origins.
    * The runtime loader admits exactly one URL and seals network after it.
    * Do not replace an upstream policy: additional policies intersect in browsers.
-   * @param {Response} response @param {boolean} document */
-  const secure = (response, document = false) => {
+   * @param {Response} response @param {boolean} document @param {boolean} embed */
+  const secure = (response, document = false, embed = false) => {
     const headers = new Headers(response.headers);
     headers.append(
       'Content-Security-Policy',
       document
-        ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' https://auth.sneat.co; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; worker-src 'self'; object-src 'none'; base-uri 'self'`
+        ? embed
+          ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'`
+          : `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' https://auth.sneat.co; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; worker-src 'self'; object-src 'none'; base-uri 'self'`
         : "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'none'",
     );
     headers.set('Referrer-Policy', 'no-referrer');
@@ -40,7 +42,11 @@ export function createHandler(scriptHashes = []) {
           !(url.pathname.split('/').at(-1) ?? '').includes('.'))
       ) {
         url.pathname = '/sql/index.html';
-        return secure(await env.ASSETS.fetch(new Request(url, request)), true);
+        return secure(
+          await env.ASSETS.fetch(new Request(url, request)),
+          true,
+          /\/embed(?:\/|$)/.test(new URL(request.url).pathname),
+        );
       }
       if (!url.pathname.startsWith('/_querydock/'))
         return new Response(null, { status: 404 });

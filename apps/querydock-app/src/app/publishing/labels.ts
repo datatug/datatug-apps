@@ -1,4 +1,6 @@
 const en = {
+  embed: 'Copy embed',
+  embedCopied: 'Pinned iframe markup copied.',
   signOut: 'Sign out',
   resolve: 'Resolve save conflict',
   save: 'Save online',
@@ -24,6 +26,8 @@ const en = {
   forked: 'Created a local fork. No online write was performed.',
 };
 const ru: typeof en = {
+  embed: 'Копировать iframe',
+  embedCopied: 'Код iframe фиксированной ревизии скопирован.',
   signOut: 'Выйти из аккаунта',
   resolve: 'Разрешить конфликт ревизий',
   save: 'Сохранить онлайн',

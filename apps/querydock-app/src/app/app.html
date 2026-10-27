@@ -128,6 +128,13 @@
           >
           <ion-button
             size="small"
+            fill="outline"
+            [disabled]="!publication.shareReceipt() || !!workspace.validationError() || hasParameterError()"
+            (click)="shareOnline(true)"
+            >{{p('embed')}}</ion-button
+          >
+          <ion-button
+            size="small"
             fill="clear"
             [disabled]="!(publication.shareReceipt() || latestReceipt()) || !!workspace.validationError() || hasParameterError()"
             (click)="forkLocally()"

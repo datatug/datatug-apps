@@ -140,6 +140,13 @@
       "options": {
         "command": "node apps/querydock-app/deploy/typecheck.mjs"
       }
+    },
+    "e2e-embed": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["package-deploy", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/embed-browser.mjs"
+      }
     }
   }
 }

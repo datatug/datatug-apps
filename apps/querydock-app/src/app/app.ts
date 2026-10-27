@@ -51,6 +51,7 @@ import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { columnKind, resultColumnDef } from '@datatug/query-ui/result-data';
 import { resultCsvText } from '@datatug/query-ui/csv';
+import { iframeMarkup } from './embed/route';
 import { blankSnapshot, SAMPLE_SNAPSHOT } from './sample';
 import { LABELS, RUSSIAN_GRID_TEXT, type LabelKey } from './labels';
 import { localCategoryBars } from './local-chart';
@@ -331,7 +332,7 @@ export class App {
   saveOnline(): void {
     void this.publication.save(() => this.confirm(this.p('unlisted')));
   }
-  async shareOnline(): Promise<void> {
+  async shareOnline(embed = false): Promise<void> {
     this.publicNotice.set('');
     try {
       const frame = this.snapshot(),
@@ -348,9 +349,13 @@ export class App {
         this.workspace.validationError()
       )
         throw new Error(this.p('needsSave'));
-      await navigator.clipboard.writeText(saved.canonicalUrl);
+      await navigator.clipboard.writeText(
+        embed
+          ? iframeMarkup(saved.canonicalUrl, frame.title)
+          : saved.canonicalUrl,
+      );
       this.copiedLink.set(saved.canonicalUrl);
-      this.publicNotice.set(this.p('copied'));
+      this.publicNotice.set(this.p(embed ? 'embedCopied' : 'copied'));
     } catch (error) {
       this.publicNotice.set(
         error instanceof Error ? error.message : this.t('failed'),

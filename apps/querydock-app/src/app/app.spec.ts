@@ -469,3 +469,49 @@ it('A then B publication selects B for Resolve/Delete and never falls back to an
   expect(component.latestReceipt()).toBeUndefined();
   expect(component.publication.currentMetadata().receipts[a].id).toBe(idA);
 });
+
+it('copies escaped iframe markup only for the exact current saved snapshot', async () => {
+  const { component, fixture, controller } = await mounted();
+  const current = controller.drafts.workspace().activeFiddleId;
+  const saved = {
+    id: 'abcdefghijklmnop',
+    revision: 3,
+    digest: await snapshotDigest(component.snapshot()),
+    canonicalUrl: 'https://querydock.run/sql/abcdefghijklmnop/3',
+  };
+  component.publication.metadata.set({
+    [current]: { receipts: { owner: saved }, attempts: [], deletions: [] },
+  });
+  await fixture.whenStable();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    await component.shareOnline(true);
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'src="https://querydock.run/sql/abcdefghijklmnop/3/embed"',
+      ),
+    );
+    controller.update((snapshot) => ({
+      ...snapshot,
+      queries: snapshot.queries.map((query) => ({
+        ...query,
+        parameters: {
+          ...query.parameters,
+          minimum: { type: 'number', value: 99 },
+        },
+      })),
+    }));
+    await fixture.whenStable();
+    writeText.mockClear();
+    await component.shareOnline(true);
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    if (old) Object.defineProperty(navigator, 'clipboard', old);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});

@@ -20,6 +20,7 @@ describe('publication public API boundary', () => {
       `/api/querydock/fiddles/${id}/revisions/3`,
       expect.objectContaining({
         credentials: 'omit',
+        referrerPolicy: 'no-referrer',
         cache: 'no-store',
         redirect: 'error',
         method: 'GET',
