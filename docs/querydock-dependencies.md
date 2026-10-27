@@ -60,3 +60,11 @@ explicit DOM event dispatch stays synchronous. This avoids reentering
 CodeMirror 6.43.15 while it updates a selection. Production browser code is
 unchanged. `selection-events.spec.ts` covers task timing, reentrancy, independent
 documents, cancellation, fake timers and closed/replaced selections.
+
+All CodeMirror consumers share the exact `@codemirror/view` module through a
+workspace override. A mixed graph (editor wrapper at 6.43.15, `codemirror` basic
+setup at 6.43.13) creates different keymap and gutter facets: mobile WebKit then
+loses the default keyboard bindings and line-number setup. The singleton graph
+regression checks both view and state across the actual wrapper, basic setup,
+commands, language, lint, search, merge and theme packages. The original mobile
+browser assertions remain unchanged.
