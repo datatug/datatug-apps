@@ -626,6 +626,12 @@ describe('QueryDispatchService transport boundary', () => {
       columns: [{ name: 'id', type: 'integer' }, { name: 'name', type: 'string' }],
     }],
   });
+  const providerRows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, offset) => ({
+      key: [] as never,
+      exists: true as const,
+      data: { id: from + offset, name: `row-${from + offset}` },
+    }));
 
   it('runs a saved structured TugQL query through an explicitly selected provider runtime without Go or OVDB transport', async () => {
     const queryWithSignal = vi.fn(async () => ({
@@ -662,7 +668,7 @@ describe('QueryDispatchService transport boundary', () => {
     expect(browser).not.toHaveBeenCalled();
     expect(hosted).not.toHaveBeenCalled();
     http.expectNone((call) => call.url.includes('/exec/run_query'));
-    handle.dispose();
+    await handle.dispose();
   });
 
   it('cancels an in-flight provider call through the dispatch session', async () => {
@@ -693,7 +699,7 @@ describe('QueryDispatchService transport boundary', () => {
     await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
     expect(adapterSignal?.aborted).toBe(true);
     expect(queryWithSignal).toHaveBeenCalledTimes(1);
-    handle.dispose();
+    await handle.dispose();
   });
 
   it('refuses a provider runtime opened for a different principal', async () => {
@@ -714,7 +720,90 @@ describe('QueryDispatchService transport boundary', () => {
       target: { kind: 'browser-provider' },
       runtimeSelectionId: handle.selectionId,
     })).rejects.toThrow(/closed or no longer matches/u);
-    handle.dispose();
+    await handle.dispose();
+  });
+
+  it('aborts a pending continuation when a completed provider session is disposed', async () => {
+    let calls = 0;
+    let continuationSignal: AbortSignal | undefined;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }, signal: AbortSignal) => {
+      calls++;
+      if (!query.startAfter) return { records: providerRows(0, 120), nextCursor: { values: [120] } };
+      continuationSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+      });
+    });
+    const dispose = vi.fn(async () => undefined);
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal, dispose } as unknown as BrowserProviderQueryExecutor,
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    const result = await session.result;
+    expect(result.recordset.rows).toHaveLength(100);
+    expect(result.hasMore).toBe(true);
+    const pending = session.getPage?.(1);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await session.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(continuationSignal?.aborted).toBe(true);
+    expect(calls).toBe(2);
+    expect(dispose).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  it('keeps a second query running on a shared adapter and disposes it only on runtime removal', async () => {
+    let calls = 0;
+    const dispose = vi.fn(async () => undefined);
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: {
+        dispose,
+        queryWithSignal: async () => {
+          calls++;
+          return { records: providerRows(calls, 1) };
+        },
+      } as unknown as BrowserProviderQueryExecutor,
+    });
+    const request = {
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' as const },
+      runtimeSelectionId: handle.selectionId,
+    };
+    const first = service.start(request);
+    const second = service.start(request);
+    await Promise.all([first.result, second.result]);
+    await first.cancel();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(await second.getPage?.(0)).toEqual([
+      [{ type: 'integer', value: '2' }, { type: 'string', value: 'row-2' }],
+    ]);
+    await second.dispose();
+    const third = service.start(request);
+    await third.result;
+    await third.dispose();
+    expect(calls).toBe(3);
+    expect(dispose).not.toHaveBeenCalled();
+    await handle.dispose();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    await expect(service.execute(request)).rejects.toThrow(/closed or no longer matches/u);
   });
 });
 

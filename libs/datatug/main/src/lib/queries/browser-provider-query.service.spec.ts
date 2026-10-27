@@ -1,4 +1,5 @@
 import type { QueryCursor, TugQLSchema } from '@dalgo/core';
+import type { TypedValue } from '@sneat/datatug-semantic';
 import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/definition/query-def';
 import type {
   BrowserProviderQueryExecutor,
@@ -12,6 +13,7 @@ import {
   type BrowserProviderScope,
 } from './browser-provider-profile';
 import { BrowserProviderQueryService } from './browser-provider-query.service';
+import { QUERY_RESULT_PAGE_SIZE } from './query-result-paging';
 import type { QueryDispatchPlan, QueryDispatchRequest } from './query-dispatch';
 
 const scope: BrowserProviderScope = {
@@ -63,6 +65,32 @@ const page = (
   records: records.map((data) => ({ key: [] as never, exists: true as const, data })),
   ...(nextCursor ? { nextCursor: { values: nextCursor } satisfies QueryCursor } : {}),
 }) as BrowserProviderQueryPage;
+
+const namedRows = (
+  from: number,
+  count: number,
+): Record<string, unknown>[] =>
+  Array.from({ length: count }, (_, offset) => ({
+    id: from + offset,
+    name: `row-${from + offset}`,
+  }));
+
+const numberedPage = (rows: readonly (readonly TypedValue[])[]): number[] =>
+  rows.map((row) => Number(row[0]?.value));
+
+const deferred = <T>(): {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+  reject(error: unknown): void;
+} => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+};
 
 const binding = (
   executor: BrowserProviderQueryExecutor,
@@ -137,35 +165,295 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
-  it('owns query-bound cursors across several pages without dropping nextCursor', async () => {
+  it('calls queryWithSignal through the adapter so private transport state survives', async () => {
+    class CouchLikeExecutor {
+      readonly #label: string;
+      #calls = 0;
+
+      constructor(label: string) {
+        this.#label = label;
+      }
+
+      get calls(): number {
+        return this.#calls;
+      }
+
+      async queryWithSignal(): Promise<BrowserProviderQueryPage> {
+        this.#calls++;
+        // A detached function has no `this`, so this throws before the fix.
+        return page([{ id: 1, name: this.#label }]);
+      }
+    }
+    const executor = new CouchLikeExecutor('Ada');
+    const session = service.start(
+      request(),
+      plan(binding(executor as unknown as BrowserProviderQueryExecutor)),
+    );
+    const result = await session.result;
+    expect(executor.calls).toBe(1);
+    expect(result.recordset.rows[0]).toEqual([
+      { type: 'integer', value: '1' },
+      { type: 'string', value: 'Ada' },
+    ]);
+    await session.dispose();
+  });
+
+  it('re-chunks many small provider pages into fixed logical pages without hiding rows', async () => {
+    const providerPages: { readonly after?: unknown; readonly returned: number }[] = [];
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        const count = Math.min(20, 250 - from);
+        providerPages.push({ after, returned: count });
+        const next = from + count;
+        return page(namedRows(from, count), next < 250 ? [next] : undefined);
+      },
+    };
+    const session = service.start(request(), plan(binding(executor)));
+    const first = await session.result;
+    expect(QUERY_RESULT_PAGE_SIZE).toBe(100);
+    expect(numberedPage(first.recordset.rows)).toEqual(
+      Array.from({ length: 100 }, (_, index) => index),
+    );
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const second = await session.getPage(1);
+    expect(second).toHaveLength(100);
+    expect(numberedPage(second)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    const third = await session.getPage(2);
+    expect(numberedPage(third)).toEqual(
+      Array.from({ length: 50 }, (_, index) => 200 + index),
+    );
+    expect(await session.getPage(3)).toEqual([]);
+    expect(providerPages).toHaveLength(13);
+    expect(providerPages.map((entry) => entry.after)).toEqual(
+      Array.from({ length: 13 }, (_, index) => index === 0 ? undefined : index * 20),
+    );
+    await session.dispose();
+  });
+
+  it('pages a first provider page larger than one logical page without refetching cached rows', async () => {
     const received: unknown[] = [];
     const executor: BrowserProviderQueryExecutor = {
       queryWithSignal: async (query) => {
         received.push(query);
-        if (!('startAfter' in query)) return page([{ id: 1, name: 'Ada' }], [1]);
-        const cursor = (query.startAfter as QueryCursor).values[0];
-        if (cursor === 1) return page([{ id: 2, name: 'Grace' }], [2]);
-        if (cursor === 2) return page([{ id: 3, name: 'Linus' }]);
+        if (!('startAfter' in query)) return page(namedRows(0, 150));
         throw new Error('unexpected cursor');
       },
     };
     const session = service.start(request(), plan(binding(executor)));
     const first = await session.result;
+    expect(numberedPage(first.recordset.rows)).toEqual(
+      Array.from({ length: 100 }, (_, index) => index),
+    );
     expect(first.hasMore).toBe(true);
-    expect(first.truncated).toBe(false);
-    expect(await session.getPage(0)).toEqual([
-      [{ type: 'integer', value: '1' }, { type: 'string', value: 'Ada' }],
+    const second = await session.getPage(1);
+    expect(numberedPage(second)).toEqual(
+      Array.from({ length: 50 }, (_, index) => 100 + index),
+    );
+    expect(await session.getPage(2)).toEqual([]);
+    expect(received).toHaveLength(1);
+    await session.dispose();
+  });
+
+  it('continues after a first provider page larger than one logical page', async () => {
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        if (!('startAfter' in query)) return page(namedRows(0, 150), [150]);
+        return page(namedRows(150, 30));
+      },
+    };
+    const session = service.start(request(), plan(binding(executor)));
+    await session.result;
+    const second = await session.getPage(1);
+    expect(numberedPage(second)).toEqual(
+      Array.from({ length: 80 }, (_, index) => 100 + index),
+    );
+    expect(await session.getPage(2)).toEqual([]);
+    await session.dispose();
+  });
+
+  it('stops a logical page at the overall row budget with honest metadata', async () => {
+    let providerPages = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        providerPages++;
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        return page(namedRows(from, 50), [from + 50]);
+      },
+    };
+    const session = service.start(
+      request(),
+      plan(binding(executor)),
+      { maxRows: 100 },
+    );
+    const result = await session.result;
+    expect(numberedPage(result.recordset.rows)).toEqual(
+      Array.from({ length: 100 }, (_, index) => index),
+    );
+    expect(result.hasMore).toBe(false);
+    expect(result.truncated).toBe(true);
+    expect(result.limitations[0]?.policy).toMatch(/budget/u);
+    await expect(session.getPage(1)).rejects.toThrow(/row budget/u);
+    expect(providerPages).toBe(2);
+    await session.dispose();
+  });
+
+  it('shares one in-flight logical page and serializes different page indices', async () => {
+    const cursors: unknown[] = [];
+    const second = deferred<BrowserProviderQueryPage>();
+    let calls = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        calls++;
+        const after = query.startAfter?.values[0];
+        cursors.push(after);
+        if (after === undefined) return page(namedRows(0, 120), [120]);
+        if (after === 120) return second.promise;
+        if (after === 240) return page(namedRows(240, 120));
+        throw new Error('unexpected cursor');
+      },
+    };
+    const session = service.start(
+      request(),
+      plan(binding(executor)),
+      { maxRows: 360 },
+    );
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    const pageOne = session.getPage(1);
+    const pageOneAgain = session.getPage(1);
+    const pageTwo = session.getPage(2);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    second.resolve(page(namedRows(120, 120), [240]));
+    const [one, oneAgain, two] = await Promise.all([pageOne, pageOneAgain, pageTwo]);
+    expect(oneAgain).toBe(one);
+    expect(numberedPage(one)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(numberedPage(two)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 200 + index),
+    );
+    expect(calls).toBe(3);
+    expect(cursors).toEqual([undefined, 120, 240]);
+    const three = await session.getPage(3);
+    expect(numberedPage(three)).toEqual(
+      Array.from({ length: 60 }, (_, index) => 300 + index),
+    );
+    const all = [
+      ...numberedPage(first.recordset.rows),
+      ...numberedPage(one),
+      ...numberedPage(two),
+      ...numberedPage(three),
+    ];
+    expect(new Set(all).size).toBe(360);
+    expect(calls).toBe(3);
+    await session.dispose();
+  });
+
+  it('keeps immutable declared columns and maps later reversed records by name', async () => {
+    const typedDefinition = definition({
+      recordsets: [{
+        name: 'customers',
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+          { name: 'created', type: 'date' },
+          { name: 'amount', type: 'decimal' },
+        ],
+      }],
+    });
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        if (!('startAfter' in query)) return page([
+          ...namedRows(0, 120),
+          { id: 120, name: 'Ada', created: '2026-01-02', amount: '12.50' },
+          { id: 121, created: null },
+        ], [122]);
+        return page([
+          // A field outside the saved projection is ignored, not shifted into it.
+          { amount: '9.25', created: '2026-02-03', name: 'Grace', id: 122, extra: 'ignored' },
+        ]);
+      },
+    };
+    const session = service.start(
+      request({ definition: typedDefinition }),
+      { ...plan(binding(executor)), definition: typedDefinition },
+    );
+    const result = await session.result;
+    expect(result.recordset.columns).toEqual([
+      { name: 'id', type: 'integer' },
+      { name: 'name', type: 'string' },
+      { name: 'created', type: 'date' },
+      { name: 'amount', type: 'decimal' },
     ]);
-    expect(await session.getPage(1)).toEqual([
-      [{ type: 'integer', value: '2' }, { type: 'string', value: 'Grace' }],
+    const second = await session.getPage(1);
+    expect(second[20]).toEqual([
+      { type: 'integer', value: '120' },
+      { type: 'string', value: 'Ada' },
+      { type: 'date', value: '2026-01-02' },
+      { type: 'decimal', value: '12.50' },
     ]);
-    expect(await session.getPage(2)).toEqual([
-      [{ type: 'integer', value: '3' }, { type: 'string', value: 'Linus' }],
+    expect(second[21]).toEqual([
+      { type: 'integer', value: '121' },
+      { type: 'null', value: null },
+      { type: 'null', value: null },
+      { type: 'null', value: null },
     ]);
-    await expect(session.getPage(3)).rejects.toThrow(/no further page/u);
-    expect(received).toHaveLength(3);
-    expect(received[1]).toMatchObject({ startAfter: { values: [1] } });
-    expect(received[2]).toMatchObject({ startAfter: { values: [2] } });
+    expect(second[22]).toEqual([
+      { type: 'integer', value: '122' },
+      { type: 'string', value: 'Grace' },
+      { type: 'date', value: '2026-02-03' },
+      { type: 'decimal', value: '9.25' },
+    ]);
+    await session.dispose();
+  });
+
+  it('refuses a later value that changes a declared column type', async () => {
+    const typedDefinition = definition({
+      recordsets: [{
+        name: 'customers',
+        columns: [{ name: 'id', type: 'integer' }],
+      }],
+    });
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        if (!('startAfter' in query))
+          return page(namedRows(0, 120).map(({ id }) => ({ id })), [120]);
+        return page([{ id: true }]);
+      },
+    };
+    const session = service.start(
+      request({ definition: typedDefinition }),
+      { ...plan(binding(executor)), definition: typedDefinition },
+    );
+    await session.result;
+    await expect(session.getPage(1)).rejects.toThrow(/declared column type/u);
+    await session.dispose();
+  });
+
+  it('refuses a new field on a later page when the first page inferred the schema', async () => {
+    const inferredDefinition = definition({ recordsets: undefined });
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        if (!('startAfter' in query)) return page(namedRows(0, 120), [120]);
+        return page([{ name: 'Grace', id: 120, surprise: 'new' }]);
+      },
+    };
+    const session = service.start(
+      request({ definition: inferredDefinition }),
+      { ...plan(binding(executor)), definition: inferredDefinition },
+    );
+    const result = await session.result;
+    expect(result.recordset.columns).toEqual([
+      { name: 'id', type: 'integer' },
+      { name: 'name', type: 'string' },
+    ]);
+    await expect(session.getPage(1)).rejects.toThrow(/field that was not present/u);
     await session.dispose();
   });
 
@@ -278,16 +566,111 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
-  it('disposes the adapter once and refuses later pages after normal disposal', async () => {
-    const queryWithSignal = vi.fn(async () => page([{ id: 1, name: 'Ada' }], [1]));
+  it('never disposes the shared adapter from a query session and closes later pages', async () => {
+    const queryWithSignal = vi.fn(async () => page([{ id: 1, name: 'Ada' }]));
     const dispose = vi.fn();
     const session = service.start(request(), plan(binding({ queryWithSignal, dispose })));
     await session.result;
     await session.dispose();
     await session.dispose();
-    expect(dispose).toHaveBeenCalledTimes(1);
+    await session.cancel();
+    expect(dispose).not.toHaveBeenCalled();
     await expect(session.getPage(1)).rejects.toThrow('The browser provider result was closed.');
     expect(queryWithSignal).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts an in-flight continuation on normal disposal after the first page was delivered', async () => {
+    let adapterSignal: AbortSignal | undefined;
+    let calls = 0;
+    const dispose = vi.fn();
+    const executor: BrowserProviderQueryExecutor = {
+      dispose,
+      queryWithSignal: async (query, signal) => {
+        calls++;
+        if (!('startAfter' in query)) return page(namedRows(0, 120), [120]);
+        adapterSignal = signal;
+        return new Promise<BrowserProviderQueryPage>((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('Cancelled', 'AbortError')),
+            { once: true },
+          );
+        });
+      },
+    };
+    const session = service.start(request(), plan(binding(executor)));
+    await session.result;
+    const pending = session.getPage(1);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await session.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(adapterSignal?.aborted).toBe(true);
+    expect(calls).toBe(2);
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it('keeps concurrent sessions and later queries alive on one shared adapter', async () => {
+    let calls = 0;
+    const dispose = vi.fn();
+    const executor: BrowserProviderQueryExecutor = {
+      dispose,
+      queryWithSignal: async () => {
+        calls++;
+        return page([{ id: calls, name: `Ada ${calls}` }]);
+      },
+    };
+    const runtime = binding(executor);
+    const first = service.start(request(), plan(runtime));
+    const second = service.start(request(), plan(runtime));
+    await Promise.all([first.result, second.result]);
+    await first.cancel();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(await second.getPage(0)).toEqual([
+      [{ type: 'integer', value: '2' }, { type: 'string', value: 'Ada 2' }],
+    ]);
+    await second.dispose();
+    const third = service.start(request(), plan(runtime));
+    const thirdResult = await third.result;
+    expect(thirdResult.recordset.rows[0]?.[0]).toEqual({ type: 'integer', value: '3' });
+    await third.dispose();
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it('redacts adapter failures and value details from later-page errors', async () => {
+    const adapterFailure = new Error('Bearer secret-token-123 was rejected');
+    const failing = service.start(
+      request(),
+      plan(binding({
+        queryWithSignal: async () => Promise.reject(adapterFailure),
+      })),
+    );
+    await expect(failing.result).rejects.toThrow(
+      'The browser provider query failed. Check the connection and credentials, then retry.',
+    );
+    let adapterMessage = '';
+    try {
+      await failing.result;
+    } catch (error) {
+      adapterMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(adapterMessage).not.toMatch(/secret-token/u);
+    await failing.dispose();
+
+    const invalidValue = service.start(
+      request(),
+      plan(binding({
+        queryWithSignal: async () => page([{ id: 'not-an-integer', name: 'Ada' }]),
+      })),
+    );
+    let valueMessage = '';
+    try {
+      await invalidValue.result;
+    } catch (error) {
+      valueMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(valueMessage).toMatch(/declared column type/u);
+    expect(valueMessage).not.toContain('not-an-integer');
+    await invalidValue.dispose();
   });
 
   const refusedStart = (

@@ -50,6 +50,7 @@ import { testAuthorProof } from './author-query-proof.spec-helper';
 import { GitHubProjectActivityService } from '../../../services/project/github-project-activity.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../../../detective/detective-client.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
+import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
@@ -1736,6 +1737,38 @@ select i.InvoiceId
     expect(component.resultPageIndex()).toBe(1);
     expect(component.resultPageLoading()).toBe(false);
     expect(component.resultTotalRows()).toBe(101);
+  });
+
+  it('treats a full shared-size page as continuing and a shorter page as the end', async () => {
+    component = await createTugQLAuthor(authorSource);
+    expect(component.resultPageSize).toBe(QUERY_RESULT_PAGE_SIZE);
+    const pageRows = (from: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer' as const, value: String(from + offset) },
+      ]);
+    const firstPage = pageRows(1, QUERY_RESULT_PAGE_SIZE);
+    const lastPage = pageRows(101, 50);
+    component.runResult.set({
+      ...historyResultFor(queryDef),
+      recordset: {
+        columns: [{ name: 'InvoiceId', type: 'integer' }],
+        rows: firstPage,
+      },
+      totalRows: undefined,
+      hasMore: true,
+    } as FederatedQueryResult);
+    (component as unknown as {
+      resultPageRows: { set(rows: unknown): void };
+    }).resultPageRows.set(firstPage);
+    expect(component.visibleResultRows()).toHaveLength(QUERY_RESULT_PAGE_SIZE);
+    fx.dispatchPageResponse.mockResolvedValueOnce(lastPage as never);
+
+    await component.changeResultPage(1);
+
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component.visibleResultRows()).toEqual(lastPage);
+    expect(component.resultTotalRows()).toBe(150);
+    expect(component.resultHasMore()).toBe(false);
   });
 
   it.each(['new result', 'query scope invalidation'])(

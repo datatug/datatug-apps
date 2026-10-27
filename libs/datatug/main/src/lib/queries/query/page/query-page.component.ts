@@ -66,6 +66,7 @@ import {
   type TugQLFormatOptions,
 } from '@dalgo/core';
 import { isTugqlYamlRequest } from '../../tugql-representation';
+import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { queryTypeDisplayName } from '../../query-type-display';
 import { NgTemplateOutlet } from '@angular/common';
 import { HeldResultPresentationComponent } from '../../../board/ui/components/held-result-presentation/held-result-presentation.component';
@@ -2623,7 +2624,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     FederatedQueryProgress | undefined
   >(undefined);
   public readonly resultPageIndex = signal(0);
-  public readonly resultPageSize = 100;
+  public readonly resultPageSize = QUERY_RESULT_PAGE_SIZE;
   public readonly federatedMode = signal<'full' | 'visible'>('full');
   public readonly visibleModeSupport = computed(() => {
     const definition = this.queryDef();

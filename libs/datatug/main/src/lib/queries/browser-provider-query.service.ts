@@ -15,6 +15,7 @@ import {
   type QueryDispatchRequest,
 } from './query-dispatch';
 import { isTugqlYamlRequest } from './tugql-representation';
+import { QUERY_RESULT_PAGE_SIZE } from './query-result-paging';
 import type {
   BrowserProviderCapabilities,
   BrowserProviderQueryPage,
@@ -59,13 +60,12 @@ interface PreparedQuery {
   readonly limits: BrowserProviderQueryLimits;
 }
 
-interface FetchedPage {
-  readonly rows: TypedValue[][];
-  readonly columns: { readonly name: string; readonly type: string }[];
-  readonly nextCursor?: QueryCursor;
-  readonly truncated: boolean;
-  readonly budget: 'rows' | 'bytes' | undefined;
+interface ResultColumn {
+  readonly name: string;
+  readonly type: string;
 }
+
+type PagingStop = 'rows' | 'bytes' | 'pages' | 'pagination';
 
 const TYPED_VALUE_KINDS = new Set([
   'string',
@@ -77,6 +77,30 @@ const TYPED_VALUE_KINDS = new Set([
   'datetime',
   'null',
 ]);
+
+/**
+ * The semantic cell type a declared datatug column type can carry. `unknown`
+ * (and an unrecognised declaration) accepts any cell rather than inventing a
+ * conversion; every other declared type must produce exactly one cell type so a
+ * later page cannot silently change a column's meaning.
+ */
+const EXPECTED_CELL_TYPE: Readonly<Record<string, TypedValue['type'] | undefined>> =
+  Object.freeze({
+    string: 'string',
+    text: 'string',
+    UUID: 'string',
+    GUID: 'string',
+    binary: 'string',
+    integer: 'integer',
+    number: 'number',
+    float: 'number',
+    money: 'number',
+    decimal: 'decimal',
+    boolean: 'boolean',
+    bit: 'boolean',
+    date: 'date',
+    datetime: 'datetime',
+  });
 
 /** A single adapter page larger than this is refused rather than materialised. */
 const MAX_ADAPTER_PAGE_RECORDS = 10_000;
@@ -196,6 +220,19 @@ function typedCell(value: unknown, declaredType: string): TypedValue {
   throw new QueryDispatchError('The browser provider returned a value that cannot be shown in this result.');
 }
 
+/**
+ * A value that arrives under a declared column must keep that column's cell
+ * type. Nulls are allowed everywhere; a mismatch is refused instead of silently
+ * reinterpreting a later page's value under the first page's column list.
+ */
+function assertColumnType(column: ResultColumn, cell: TypedValue): void {
+  const expected = EXPECTED_CELL_TYPE[column.type];
+  if (!expected || cell.type === 'null' || cell.type === expected) return;
+  throw new QueryDispatchError(
+    `The browser provider returned a value that does not match the declared column type (${column.name}: ${column.type}).`,
+  );
+}
+
 function inferType(
   records: readonly { readonly data: Readonly<Record<string, unknown>> }[],
   name: string,
@@ -276,6 +313,10 @@ function prepareQuery(
   if (typeof binding.executor.queryWithSignal !== 'function')
     throw new QueryDispatchError('The selected browser provider runtime cannot propagate cancellation. Use an adapter with queryWithSignal.');
   const limits = resolveLimits(capabilities, overrides);
+  if ((request.definition.recordsets?.[0]?.columns.length ?? 0) > limits.maxColumns)
+    throw new QueryDispatchError(
+      `This saved query declares more than the browser limit of ${limits.maxColumns} columns. Narrow the query.`,
+    );
   let parsed: ReturnType<typeof parseTugQLYaml>;
   try {
     parsed = parseTugQLYaml(
@@ -324,23 +365,83 @@ export class BrowserProviderQueryService {
 
     let terminal = false;
     let cancelled = false;
-    let disposed = false;
     let dispatched = false;
+    /** A provider page was cut short, so its cursor may not be used further. */
     let gap = false;
-    let pageCount = 0;
+    let pageRequests = 0;
     let totalRows = 0;
     let totalBytes = 0;
-    const pages: TypedValue[][][] = [];
-    const cursors: (QueryCursor | undefined)[] = [];
+    let stop: PagingStop | undefined;
+    let exhausted = false;
+    let nextCursor: QueryCursor | undefined;
+    let columns: readonly ResultColumn[] | undefined;
+    let columnNames: ReadonlySet<string> | undefined;
 
-    const disposeExecutor = async (): Promise<void> => {
-      if (disposed) return;
-      disposed = true;
-      try {
-        await prepared.binding.executor.dispose?.();
-      } catch {
-        // Session teardown is best effort; credentials are memory-only anyway.
-      }
+    const declaredColumns = request.definition.recordsets?.[0]?.columns ?? [];
+    const strictShape = declaredColumns.length === 0;
+    if (declaredColumns.length) {
+      columns = Object.freeze(declaredColumns.map((column) => Object.freeze({
+        name: column.name,
+        type: column.type || 'unknown',
+      })));
+    }
+
+    /** Provider rows admitted so far; logical UI pages are slices of this list. */
+    const accumulated: TypedValue[][] = [];
+    const logicalPages = new Map<number, TypedValue[][]>();
+    const logicalRequests = new Map<number, Promise<TypedValue[][]>>();
+    let firstPage: TypedValue[][] | undefined;
+    let queue: Promise<void> = Promise.resolve();
+
+    const ensureColumns = (
+      records: readonly { readonly data: Readonly<Record<string, unknown>> }[],
+    ): void => {
+      if (columns || !records.length) return;
+      const inferred = resultColumns(records, request);
+      if (inferred.length > prepared.limits.maxColumns)
+        throw new QueryDispatchError(
+          `The browser provider result exceeds the browser limit of ${prepared.limits.maxColumns} columns. Narrow the query.`,
+        );
+      columns = Object.freeze(inferred.map((column) => Object.freeze({
+        name: column.name,
+        type: column.type,
+      })));
+      columnNames = new Set(inferred.map((column) => column.name));
+    };
+
+    /**
+     * Maps a record into the session's immutable columns. Later provider pages
+     * are read by name, never by their own property order, so a reversed object
+     * cannot shift values between columns. A missing field is an explicit null;
+     * an inferred-shape page that introduces a new field is refused instead of
+     * silently dropping it. Declared columns are the saved projection, so extra
+     * fields are outside the result by contract.
+     */
+    const mapRecord = (
+      data: Readonly<Record<string, unknown>>,
+    ): TypedValue[] => {
+      if (!columns)
+        throw new QueryDispatchError('The browser provider returned a row before its columns were known.');
+      if (strictShape && columnNames)
+        for (const name of Object.keys(data))
+          if (!columnNames.has(name))
+            throw new QueryDispatchError(
+              'The browser provider returned a field that was not present on its first page. Reload the query before its schema changes.',
+            );
+      return columns.map((column) => {
+        let cell: TypedValue;
+        try {
+          cell = typedCell(
+            Object.hasOwn(data, column.name) ? data[column.name] : null,
+            column.type,
+          );
+        } catch (error) {
+          if (error instanceof QueryDispatchError) throw error;
+          throw new QueryDispatchError('The browser provider returned a value that does not match its declared column type.');
+        }
+        assertColumnType(column, cell);
+        return cell;
+      });
     };
 
     const failure = (): Error => {
@@ -357,11 +458,13 @@ export class BrowserProviderQueryService {
         request.onDispatched?.();
       }
       let pending: Promise<BrowserProviderQueryPage>;
-      const queryWithSignal = prepared.binding.executor.queryWithSignal;
-      if (!queryWithSignal)
+      const executor = prepared.binding.executor;
+      if (typeof executor.queryWithSignal !== 'function')
         throw new QueryDispatchError('The selected browser provider runtime cannot propagate cancellation. Use an adapter with queryWithSignal.');
       try {
-        pending = queryWithSignal(query, signal);
+        // Call through the adapter object: real CouchDB/PostgREST classes keep
+        // transport state in private fields, so a detached function loses `this`.
+        pending = executor.queryWithSignal(query, signal);
       } catch (error) {
         if (signal.aborted) throw failure();
         if (error instanceof QueryDispatchError) throw error;
@@ -378,92 +481,116 @@ export class BrowserProviderQueryService {
       }
     };
 
-    const fetchPage = async (cursor: QueryCursor | undefined): Promise<FetchedPage> => {
-      if (pageCount >= prepared.limits.maxPages)
+    /**
+     * Fetches one provider page and appends every admitted row to the query's
+     * accumulated row list. Provider pages may be any size; logical UI paging
+     * below slices this one ordered list.
+     */
+    const fetchPage = async (cursor: QueryCursor | undefined): Promise<void> => {
+      if (pageRequests >= prepared.limits.maxPages) {
+        stop = 'pages';
         throw new QueryDispatchError('The browser provider result exceeded the browser page budget. Narrow the query.');
-      pageCount++;
+      }
+      pageRequests++;
       const query = cursor
         ? Object.freeze({ ...prepared.query, startAfter: cursor })
         : prepared.query;
       const page = await invoke(query);
       if (cursor && page.nextCursor && cursorEquals(cursor, page.nextCursor))
         throw new QueryDispatchError('The browser provider returned a repeated continuation cursor.');
-      const columns = resultColumns(page.records, request);
-      if (columns.length > prepared.limits.maxColumns)
-        throw new QueryDispatchError(`The browser provider result exceeds the browser limit of ${prepared.limits.maxColumns} columns. Narrow the query.`);
-      const rows: TypedValue[][] = [];
+      ensureColumns(page.records);
+      const pageRows: TypedValue[][] = [];
       let pageBytes = 0;
       let budget: 'rows' | 'bytes' | undefined;
       for (const record of page.records) {
-        if (totalRows + rows.length >= prepared.limits.maxRows) {
+        if (totalRows + pageRows.length >= prepared.limits.maxRows) {
           budget = 'rows';
           break;
         }
-        const row = columns.map((column) => {
-          try {
-            return typedCell(
-              Object.hasOwn(record.data, column.name) ? record.data[column.name] : null,
-              column.type,
-            );
-          } catch (error) {
-            if (error instanceof QueryDispatchError) throw error;
-            throw new QueryDispatchError('The browser provider returned a value that does not match its declared column type.');
-          }
-        });
+        const row = mapRecord(record.data);
         const bytes = recordBytes(record.data);
         if (totalBytes + pageBytes + bytes > prepared.limits.maxBytes) {
-          if (!rows.length)
+          if (!pageRows.length)
             throw new QueryDispatchError('The browser provider returned a row that exceeds the browser byte budget. Narrow the query.');
           budget = 'bytes';
           break;
         }
-        rows.push(row);
+        pageRows.push(row);
         pageBytes += bytes;
       }
-      totalRows += rows.length;
+      accumulated.push(...pageRows);
+      totalRows += pageRows.length;
       totalBytes += pageBytes;
-      return {
-        rows,
-        columns,
-        ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-        truncated: budget !== undefined,
-        budget,
-      };
+      if (budget) {
+        gap = true;
+        stop = budget;
+      }
+      nextCursor = page.nextCursor;
+      if (!nextCursor) exhausted = true;
     };
 
+    /** Fetches provider pages until `target` accumulated rows or an honest stop. */
+    const fillThrough = async (target: number): Promise<void> => {
+      while (accumulated.length < target && !exhausted && !gap) {
+        if (stop) break;
+        if (pageRequests >= prepared.limits.maxPages) {
+          stop = 'pages';
+          break;
+        }
+        if (totalRows >= prepared.limits.maxRows) {
+          stop = 'rows';
+          break;
+        }
+        if (totalBytes >= prepared.limits.maxBytes) {
+          stop = 'bytes';
+          break;
+        }
+        if (prepared.binding.capabilities.pagination === 'none' && nextCursor) {
+          stop = 'pagination';
+          break;
+        }
+        await fetchPage(nextCursor);
+      }
+    };
+
+    const canContinue = (): boolean =>
+      !!nextCursor &&
+      !gap &&
+      prepared.binding.capabilities.pagination !== 'none' &&
+      pageRequests < prepared.limits.maxPages &&
+      totalRows < prepared.limits.maxRows &&
+      totalBytes < prepared.limits.maxBytes;
+
     const result = (async (): Promise<FederatedQueryResult> => {
-      const first = await fetchPage(undefined);
-      pages.push(first.rows);
-      cursors.push(first.nextCursor);
-      if (first.truncated) gap = true;
-      const pagination = prepared.binding.capabilities.pagination !== 'none';
-      const budgetStops = !pagination ||
-        totalRows >= prepared.limits.maxRows ||
-        totalBytes >= prepared.limits.maxBytes ||
-        pageCount >= prepared.limits.maxPages;
-      const hasMore = !!first.nextCursor && !first.truncated && !budgetStops;
+      await fillThrough(QUERY_RESULT_PAGE_SIZE);
+      const resultColumnsIdentity = columns ?? Object.freeze([] as ResultColumn[]);
+      const first = accumulated.slice(0, QUERY_RESULT_PAGE_SIZE);
+      firstPage = first;
+      logicalPages.set(0, first);
+      const hasMore = accumulated.length > QUERY_RESULT_PAGE_SIZE || canContinue();
+      const truncated = gap || (!!nextCursor && (stop !== undefined || !hasMore));
       const limitations: { policy: string; rowsFiltered: boolean; hiddenColumns: string[] }[] = [];
-      if (first.truncated)
+      if (gap)
         limitations.push({
-          policy: first.budget === 'bytes'
+          policy: stop === 'bytes'
             ? 'The browser provider page exceeded the browser byte budget; its remaining rows were not returned. Narrow the query.'
             : 'The browser provider page exceeded the browser row budget; its remaining rows were not returned. Narrow the query.',
           rowsFiltered: false,
           hiddenColumns: [],
         });
-      else if (first.nextCursor && !hasMore)
+      else if (nextCursor && (stop !== undefined || !hasMore))
         limitations.push({
-          policy: !pagination
-            ? 'This browser provider does not offer result continuation; only the first page is shown.'
+          policy: stop === 'pagination'
+            ? 'This browser provider does not offer result continuation; only the rows it returned are shown.'
             : 'More provider rows are available, but this browser result reached its page, row or byte budget. Narrow the query.',
           rowsFiltered: false,
           hiddenColumns: [],
         });
       return {
-        recordset: { columns: first.columns, rows: first.rows },
+        recordset: { columns: resultColumnsIdentity, rows: first },
         limitations,
         bindingsApplied: [],
-        truncated: first.truncated || (!!first.nextCursor && !hasMore),
+        truncated,
         hasMore,
         provenance: {
           source: `Browser provider ${prepared.profile.providerId}`,
@@ -486,6 +613,79 @@ export class BrowserProviderQueryService {
       if (deadline?.aborted) throw deadlineError(prepared.limits);
     };
 
+    const closedFailure = (): Error => cancelled ? abortError() : closedError();
+
+    /** Serializes cursor advancement; every queued job settles so the chain survives errors. */
+    const enqueue = <T>(job: () => Promise<T>): Promise<T> => {
+      const run = queue.then(job, job);
+      queue = run.then(() => undefined, () => undefined);
+      return run;
+    };
+
+    const nextPageFailure = (): Error => {
+      if (gap)
+        return new QueryDispatchError('This browser provider result cannot continue after a truncated page. Narrow the query.');
+      switch (stop) {
+        case 'pages':
+          return new QueryDispatchError('The browser provider result exceeded the browser page budget. Narrow the query.');
+        case 'rows':
+          return new QueryDispatchError('The browser provider result exceeded the browser row budget. Narrow the query.');
+        case 'bytes':
+          return new QueryDispatchError('The browser provider result exceeded the browser byte budget. Narrow the query.');
+        case 'pagination':
+          return new QueryDispatchError('This browser provider does not offer result continuation.');
+        default:
+          return new QueryDispatchError('There is no further page for this browser provider result.');
+      }
+    };
+
+    /**
+     * Builds one fixed-size logical page from the accumulated provider rows.
+     * Fetching is queued and per-index promises are shared, so overlapping
+     * `getPage(1)` calls issue one request and different indices cannot skip or
+     * duplicate records while the last provider cursor advances.
+     */
+    const loadPage = (index: number): Promise<TypedValue[][]> => {
+      const cached = logicalPages.get(index);
+      if (cached) return Promise.resolve(cached);
+      const inFlight = logicalRequests.get(index);
+      if (inFlight) return inFlight;
+      const run = enqueue(async () => {
+        if (terminal) throw closedFailure();
+        rethrowIfAborted();
+        const start = index * QUERY_RESULT_PAGE_SIZE;
+        const target = start + QUERY_RESULT_PAGE_SIZE;
+        if (accumulated.length < target) await fillThrough(target);
+        if (terminal) throw closedFailure();
+        rethrowIfAborted();
+        if (accumulated.length >= target)
+          return accumulated.slice(start, target);
+        // A short page is honest only when the provider has no further rows.
+        if (exhausted) return accumulated.slice(start);
+        // Cached provider rows remain readable when the adapter declares that
+        // provider pagination does not exist.
+        if (stop === 'pagination' && start < accumulated.length)
+          return accumulated.slice(start);
+        throw nextPageFailure();
+      }).then((page) => {
+        logicalPages.set(index, page);
+        return page;
+      });
+      logicalRequests.set(index, run);
+      void run.finally(() => logicalRequests.delete(index)).catch(() => undefined);
+      return run;
+    };
+
+    const close = (isCancelled: boolean): void => {
+      if (!terminal) {
+        terminal = true;
+        cancelled = isCancelled;
+        // Always abort: normal disposal must also stop an in-flight later page.
+        controller.abort();
+      }
+      request.signal?.removeEventListener('abort', relayAbort);
+    };
+
     const session: BrowserProviderExecutionSession = {
       result,
       getPage: async (index, resultSet) => {
@@ -494,50 +694,19 @@ export class BrowserProviderQueryService {
           throw new QueryDispatchError('This browser provider result has only its declared recordset.');
         if (!Number.isSafeInteger(index) || index < 0)
           throw new QueryDispatchError('The requested browser provider page is invalid.');
+        if (terminal) throw closedFailure();
         rethrowIfAborted();
-        if (terminal) throw cancelled ? abortError() : closedError();
         await result;
+        if (terminal) throw closedFailure();
         rethrowIfAborted();
-        if (terminal) throw cancelled ? abortError() : closedError();
-        if (index === 0) return pages[0];
-        if (prepared.binding.capabilities.pagination === 'none')
-          throw new QueryDispatchError('This browser provider does not offer result continuation.');
-        if (gap)
-          throw new QueryDispatchError('This browser provider result cannot continue after a truncated page. Narrow the query.');
-        while (pages.length <= index) {
-          const cursor = cursors[cursors.length - 1];
-          if (!cursor)
-            throw new QueryDispatchError('There is no further page for this browser provider result.');
-          if (pageCount >= prepared.limits.maxPages)
-            throw new QueryDispatchError('The browser provider result exceeded the browser page budget. Narrow the query.');
-          if (totalRows >= prepared.limits.maxRows)
-            throw new QueryDispatchError('The browser provider result exceeded the browser row budget. Narrow the query.');
-          if (totalBytes >= prepared.limits.maxBytes)
-            throw new QueryDispatchError('The browser provider result exceeded the browser byte budget. Narrow the query.');
-          const page = await fetchPage(cursor);
-          if (page.truncated) {
-            gap = true;
-            throw new QueryDispatchError('The browser provider page exceeded the browser result budget before all rows were read. Narrow the query.');
-          }
-          pages.push(page.rows);
-          cursors.push(page.nextCursor);
-        }
-        rethrowIfAborted();
-        return pages[index];
+        if (index === 0) return firstPage ?? [];
+        return loadPage(index);
       },
       cancel: async () => {
-        if (!terminal) {
-          terminal = true;
-          cancelled = true;
-          controller.abort();
-        }
-        request.signal?.removeEventListener('abort', relayAbort);
-        await disposeExecutor();
+        close(true);
       },
       dispose: async () => {
-        terminal = true;
-        request.signal?.removeEventListener('abort', relayAbort);
-        await disposeExecutor();
+        close(false);
       },
     };
     return Object.freeze(session);

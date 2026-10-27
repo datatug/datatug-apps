@@ -221,7 +221,9 @@ export class QueryDispatchService {
     const endSession = (cancel = true): Promise<void> => {
       if (terminalPromise) return terminalPromise;
       terminal = true;
-      // Successful delivery is complete: normal disposal must not cancel its fetch.
+      // Successful delivery is complete: normal disposal must not cancel its
+      // first fetch. A browser provider session still aborts its own in-flight
+      // continuation from `provider.dispose()` below.
       if (cancel || !completedSuccessfully) controller.abort();
       request.signal?.removeEventListener('abort', relayAbort);
       terminalPromise = Promise.resolve().then(async () => {

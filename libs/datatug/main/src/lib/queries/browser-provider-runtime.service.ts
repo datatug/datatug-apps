@@ -22,7 +22,8 @@ interface Entry {
 export interface BrowserProviderRuntimeHandle {
   readonly selectionId: string;
   update(registration: BrowserProviderRuntimeRegistration): void;
-  dispose(): void;
+  /** Removes the runtime and disposes the adapter(s) it owns exactly once. */
+  dispose(): Promise<void>;
 }
 
 /**
@@ -30,6 +31,11 @@ export interface BrowserProviderRuntimeHandle {
  * entry is looked up by its full principal + project + environment scope, so a
  * runtime opened by one principal is never resolvable by another. The registry
  * is memory-only: credentials and executors die with the page.
+ *
+ * Lifecycle ownership: a handle owns the shared adapter (transport and
+ * credentials). Query sessions clone the binding but never dispose the adapter;
+ * only removing the runtime does, so cancelling one query cannot invalidate a
+ * concurrent query or the next query on the same profile.
  */
 @Injectable({ providedIn: 'root' })
 export class BrowserProviderRuntimeRegistry {
@@ -39,6 +45,8 @@ export class BrowserProviderRuntimeRegistry {
   register(registration: BrowserProviderRuntimeRegistration): BrowserProviderRuntimeHandle {
     // A profile URL can outlive this page; never let a new registry reuse an old ID.
     const selectionId = `provider-runtime-${crypto.randomUUID()}`;
+    const owned = new Set<BrowserProviderQueryExecutor>();
+    let removal: Promise<void> | undefined;
     const publish = (current: BrowserProviderRuntimeRegistration): void => {
       const scopeKey = browserProviderScopeKey(current.scope);
       const binding = this.buildBinding(selectionId, current);
@@ -46,16 +54,28 @@ export class BrowserProviderRuntimeRegistry {
       if (existing && existing.scopeKey !== scopeKey)
         throw new Error('A browser provider runtime cannot move to another principal, project or environment.');
       this.entries.set(selectionId, { binding, scopeKey });
+      // Replacing the adapter keeps the old one alive for already cloned
+      // sessions, but removal still disposes every adapter this handle owned.
+      owned.add(current.executor);
       this.revision.update((value) => value + 1);
     };
     publish(registration);
     return {
       selectionId,
       update: (current) => {
-        if (this.entries.has(selectionId)) publish(current);
+        if (!removal && this.entries.has(selectionId)) publish(current);
       },
       dispose: () => {
+        if (removal) return removal;
         if (this.entries.delete(selectionId)) this.revision.update((value) => value + 1);
+        removal = Promise.all([...owned].map(async (executor) => {
+          try {
+            await executor.dispose?.();
+          } catch {
+            // Runtime teardown is best effort; credentials are memory-only.
+          }
+        })).then(() => undefined);
+        return removal;
       },
     };
   }

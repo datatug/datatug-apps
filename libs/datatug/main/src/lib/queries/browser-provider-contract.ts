@@ -14,11 +14,19 @@ export type BrowserProviderQueryPage = QueryPage<Record<string, unknown>>;
  * silently dropping caller cancellation.
  */
 export interface BrowserProviderQueryExecutor {
+  /**
+   * Must be called through the executor object: real adapters keep transport
+   * state in private fields and rely on their receiver.
+   */
   readonly queryWithSignal?: (
     query: BrowserProviderStructuredQuery,
     signal: AbortSignal,
   ) => Promise<BrowserProviderQueryPage>;
-  /** Best-effort release of memory-only credentials and transport state. */
+  /**
+   * Best-effort release of memory-only credentials and transport state. The
+   * runtime handle that owns this shared adapter calls it once on removal; an
+   * individual query session never disposes it.
+   */
   readonly dispose?: () => void | Promise<void>;
   readonly capabilities?: BrowserProviderCapabilities;
 }

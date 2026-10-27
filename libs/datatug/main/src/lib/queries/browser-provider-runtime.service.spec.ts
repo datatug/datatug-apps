@@ -49,17 +49,54 @@ describe('browser provider runtime registry', () => {
     }
   });
 
-  it('disposes a runtime so later lookups fail', () => {
+  it('disposes a runtime so later lookups fail', async () => {
     const registry = new BrowserProviderRuntimeRegistry();
     const profile = normalizeBrowserProviderProfile(profileDefinition());
     const handle = registry.register({ scope: scope(), profile, executor: executor() });
     const revision = registry.revision();
-    handle.dispose();
+    await handle.dispose();
     expect(registry.revision()).toBe(revision + 1);
     expect(registry.resolve(handle.selectionId, scope())).toBeUndefined();
     expect(registry.candidates(scope())).toEqual([]);
-    handle.dispose();
+    await handle.dispose();
     expect(registry.revision()).toBe(revision + 1);
+  });
+
+  it('owns the shared adapter and disposes it exactly once on removal', async () => {
+    const registry = new BrowserProviderRuntimeRegistry();
+    const profile = normalizeBrowserProviderProfile(profileDefinition());
+    const dispose = vi.fn(async () => undefined);
+    const shared = { ...executor(), dispose } as BrowserProviderQueryExecutor;
+    const handle = registry.register({ scope: scope(), profile, executor: shared });
+    expect(registry.resolve(handle.selectionId, scope())?.executor).toBe(shared);
+    // Lookups and queries do not own teardown; only removing the runtime does.
+    expect(dispose).not.toHaveBeenCalled();
+    const first = handle.dispose();
+    const second = handle.dispose();
+    await Promise.all([first, second]);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(registry.resolve(handle.selectionId, scope())).toBeUndefined();
+  });
+
+  it('keeps every adapter published by an updated runtime for one removal', async () => {
+    const registry = new BrowserProviderRuntimeRegistry();
+    const profile = normalizeBrowserProviderProfile(profileDefinition());
+    const firstDispose = vi.fn(async () => undefined);
+    const secondDispose = vi.fn(async () => undefined);
+    const handle = registry.register({
+      scope: scope(),
+      profile,
+      executor: { ...executor(), dispose: firstDispose } as BrowserProviderQueryExecutor,
+    });
+    handle.update({
+      scope: scope(),
+      profile,
+      executor: { ...executor(), dispose: secondDispose } as BrowserProviderQueryExecutor,
+    });
+    expect(registry.resolve(handle.selectionId, scope())?.executor.dispose).toBe(secondDispose);
+    await handle.dispose();
+    expect(firstDispose).toHaveBeenCalledTimes(1);
+    expect(secondDispose).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to move an existing runtime to another scope', () => {
