@@ -74,13 +74,12 @@
   font-size: 1.1rem;
 }
 :host ::ng-deep .author-results-heading {
-  grid-column: 1;
-  grid-row: 1;
+  grid-column: 1 / -1;
+  grid-row: auto;
   align-self: start;
   --min-height: 2.75rem;
   --padding-start: var(--ion-padding, 16px);
   --inner-padding-end: var(--ion-padding, 16px);
-  --background: transparent;
 }
 :host ::ng-deep .author-results-heading ion-label {
   margin: 0;
@@ -95,8 +94,8 @@
   line-height: 1.45;
 }
 :host ::ng-deep .author-results > .author-receipt {
-  grid-column: 2;
-  grid-row: 1;
+  grid-column: 1 / -1;
+  grid-row: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -199,3 +198,14 @@
     min-width: 0;
   }
 }
+
+@media (min-width: 992px) {
+  :host.workspace-right { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  :host.workspace-right .workspace-navigation { grid-column: 1 / -1; }
+  :host.workspace-right .workspace-results-pane { margin: 0; padding: 0; border: 0; }
+}
+
+:host ::ng-deep .author-results { margin: 0; }
+:host ::ng-deep .author-results > .result-detail { padding: 16px; border-top: 1px solid var(--ion-border-color, #d7d8da); }
+:host ::ng-deep .author-results > .result-detail-error { color: var(--ion-color-danger); }
+:host ::ng-deep .author-results > .result-detail h3 { margin: 0 0 8px; }

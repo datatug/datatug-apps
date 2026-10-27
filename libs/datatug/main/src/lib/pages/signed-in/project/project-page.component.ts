@@ -1,3 +1,5 @@
+import { ProjectItemCreationService, NewProjectItem } from '../../../services/project/project-item-creation.service';
+import { ProjectChallengesComponent } from '../../../challenges/project-challenges.component';
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
@@ -63,7 +65,7 @@ import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatu
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { qualifiedLocalReadVersionGuidance } from '../../../services/project/project-query-api.service';
 import { DemoDbConnectionsComponent } from './demo-db-connections.component';
-import { QueriesService } from '../../../queries/queries.service';
+import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
 import { ProjectDatabaseServersPreviewComponent } from './project-database-servers-preview.component';
@@ -85,6 +87,7 @@ import { ErrorStateComponent } from '../../../components/error-state/error-state
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
+import { GithubAuthorizationStateService } from '../../../services/project/github-authorization-state.service';
 import { readGithubProjectId } from '@datatug/project-address';
 import {
   isHostedReadRefused,
@@ -110,6 +113,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   imports: [
     SharedEvidenceLinkComponent,
     SourceEntriesComponent,
+    ProjectChallengesComponent,
     BusinessClockChipComponent,
     RouterLink,
     ErrorStateComponent,
@@ -150,6 +154,10 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
 export class ProjectPageComponent
   implements OnDestroy, ViewWillEnter, ViewDidLeave
 {
+  private readonly creation = inject(ProjectItemCreationService);
+  addItem(kind: NewProjectItem): void { void this.creation.open(this.project()?.ref, kind); }
+  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  protected readonly githubRequestFloor = signal(0);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -279,6 +287,7 @@ export class ProjectPageComponent
   protected readonly entityError = signal(false);
   protected readonly entityErrorMessage = signal<string | undefined>(undefined);
   protected readonly environmentPresentation = environmentPresentation;
+  protected readonly canListChallenges = isGithubReadOnlyProject;
   /** Quick client-side filters typed in the Boards and Entities overview cards. */
   readonly boardFilter = signal('');
   readonly entityFilter = signal('');
@@ -357,6 +366,7 @@ export class ProjectPageComponent
 
   private setProjRef = (ref: IProjectRef) => {
     try {
+      this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
       this.scopeChanged.next();
       if (!equalProjectRef(this.project()?.ref, ref))
         this.quickSearchQuery.set('');
@@ -508,10 +518,12 @@ export class ProjectPageComponent
   };
 
   ionViewWillEnter(): void {
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     this.isActiveView = true;
   }
 
   ionViewDidLeave(): void {
+    this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
     this.isActiveView = false;
   }
 

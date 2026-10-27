@@ -71,8 +71,13 @@
     @if (project()?.ref; as projectRef) {
       <sneat-datatug-github-reauthorization-banner
         [projectRef]="projectRef"
+        [requestFloor]="githubRequestFloor()"
         [publicRepository]="project()?.brief?.access === 'public'"
       />
+    }
+
+    @if (canListChallenges(project()?.ref)) {
+      <sneat-datatug-project-challenges [projectRef]="project()?.ref" />
     }
 
     @if (sandboxHref(); as href) {
@@ -245,7 +250,7 @@
         [titleHref]="sectionHref().boards"
         [filterable]="false"
       >
-        <ion-list
+        <ion-button listActions size="small" fill="outline" (click)="addItem('board')">+ Add</ion-button><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
               >Boards are unavailable for this project connection or
@@ -267,7 +272,7 @@
         [(filter)]="boardFilter"
         [(sort)]="boardSort"
         [(direction)]="boardDirection"
-        ><ion-list listRows>
+        ><ion-button listActions size="small" fill="outline" (click)="addItem('board')">+ Add</ion-button><ion-list listRows>
           @if (boardError()) {
             <sneat-datatug-error-state
               compact
@@ -318,7 +323,7 @@
         cardTitle="Databases"
         [titleHref]="sectionHref().servers"
         [filterable]="false"
-        ><ion-list
+        ><ion-button listActions size="small" fill="outline" (click)="addItem('database')">+ Add</ion-button><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
               >Databases are unavailable for this project connection or
@@ -340,7 +345,7 @@
         cardTitle="Meanings"
         [titleHref]="sectionHref().entities"
         [filterable]="false"
-        ><ion-list
+        ><ion-button listActions size="small" fill="outline" (click)="addItem('meaning')">+ Add</ion-button><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
               >Meanings are unavailable for this project connection or
@@ -363,6 +368,7 @@
         [(sort)]="entitySort"
         [(direction)]="entityDirection"
       >
+        <ion-button listActions size="small" fill="outline" (click)="addItem('meaning')">+ Add</ion-button>
         <ion-list listRows>
           @if (entityError()) {
             <sneat-datatug-error-state

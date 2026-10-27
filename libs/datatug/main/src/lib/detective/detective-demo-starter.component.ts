@@ -1,9 +1,11 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   inject,
   input,
+  output,
   signal,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -11,7 +13,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { IonButton, IonNote, IonSpinner } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { TimeoutError, firstValueFrom, filter, take, timeout } from 'rxjs';
+import { Subject, TimeoutError, firstValueFrom, filter, take, takeUntil, timeout } from 'rxjs';
 import { isSharedProjectRef } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
 import {
@@ -80,7 +82,9 @@ export function demoStarterErrorMessage(error: unknown): string {
         <ion-spinner slot="start" name="dots" />
       }
       {{
-        signedIn()
+        destination() === 'new-board' || destination() === 'new-meaning'
+          ? signedIn() ? 'Create in my private project' : 'Sign in and create in my private project'
+          : signedIn()
           ? destination() === 'sessions'
             ? 'Open private Sessions demo'
             : destination() === 'incidents'
@@ -100,8 +104,9 @@ export function demoStarterErrorMessage(error: unknown): string {
 })
 export class DetectiveDemoStarterComponent {
   readonly destination = input<
-    'checks' | 'detective' | 'sessions' | 'incidents'
+    'checks' | 'detective' | 'sessions' | 'incidents' | 'new-board' | 'new-meaning'
   >('detective');
+  readonly opened = output<void>();
   private readonly auth = inject(SneatAuthStateService);
   private readonly client = inject(DetectiveClientService);
   private readonly router = inject(Router);
@@ -114,9 +119,25 @@ export class DetectiveDemoStarterComponent {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   private operationId?: string;
+  private generation = 0;
+  private destroyed = false;
+  private readonly cancelled = new Subject<void>();
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => { this.destroyed = true; this.cancel(); });
+  }
+
+  cancel(): void {
+    this.generation++;
+    this.cancelled.next();
+    this.busy.set(false);
+  }
 
   protected async start(): Promise<void> {
-    if (this.busy()) return;
+    if (this.busy() || this.destroyed) return;
+    const generation = ++this.generation;
+    const current = () => !this.destroyed && generation === this.generation;
+    const destination = this.destination();
     this.busy.set(true);
     this.error.set('');
     this.operationId ??= detectiveOperationId();
@@ -125,37 +146,41 @@ export class DetectiveDemoStarterComponent {
         // signInWith uses signInWithPopup, which replaces an anonymous user (it does not link). The wait below still
         // ignores the old anonymous state, so only the new, non-anonymous, token-ready state lets the request go.
         await this.auth.signInWith('google.com');
+        if (!current()) return;
         await firstValueFrom(
           this.auth.authState.pipe(
             filter((state) => isSignedInForDemo(state)),
             take(1),
             timeout(SIGN_IN_TIMEOUT_MS),
+            takeUntil(this.cancelled),
           ),
         );
       }
+      if (!current()) return;
       const ref = await firstValueFrom(
         this.client
           .demoProject(undefined, this.operationId)
-          .pipe(timeout(DEMO_PROJECT_TIMEOUT_MS)),
+          .pipe(timeout(DEMO_PROJECT_TIMEOUT_MS), takeUntil(this.cancelled)),
       );
+      if (!current()) return;
       if (!isSharedProjectRef(ref))
         throw new Error(
           'The server returned an invalid demo project reference.',
         );
       this.operationId = undefined;
-      const opened = await this.router.navigateByUrl(
-        projectPageHref(ref, this.destination()),
-      );
+      const url = projectPageHref(ref, destination === 'new-board' ? ['boards','new'] : destination === 'new-meaning' ? ['meanings','new-entity'] : destination);
+      const opened = await this.router.navigateByUrl(destination === 'new-board' || destination === 'new-meaning' ? `${url}?environment=demo` : url);
+      if (!current()) return;
       // `false` (refused by a guard) and `null` (superseded or cancelled) both mean the person is not there.
       if (opened === false || opened === null) {
         this.error.set(
           'The private demo was created but could not be opened. Open it from your projects list.',
         );
-      }
+      } else this.opened.emit();
     } catch (error) {
-      this.error.set(demoStarterErrorMessage(error));
+      if (current()) this.error.set(demoStarterErrorMessage(error));
     } finally {
-      this.busy.set(false);
+      if (current()) this.busy.set(false);
     }
   }
 }

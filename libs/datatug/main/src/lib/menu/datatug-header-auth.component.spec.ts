@@ -21,7 +21,7 @@ describe('DatatugHeaderAuthComponent', () => {
     });
     const fixture = TestBed.createComponent(DatatugHeaderAuthComponent);
     fixture.detectChanges();
-    authState.next({ status: 'notAuthenticated' });
+    authState.next({ status: 'authenticated', user: { uid: 'guest', isAnonymous: true } });
     await fixture.whenStable();
     expect(
       fixture.nativeElement.querySelector('[data-testid="home-sign-in"]')

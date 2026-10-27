@@ -28,6 +28,11 @@
         (retry)="retryLoad()"
       />
     } @else {
+      @if (favoriteState()?.error) {
+        <p class="ion-padding" role="alert">{{ favoriteState()?.error }}
+          <ion-button fill="clear" size="small" (click)="retryFavorites()">Retry favorites</ion-button>
+        </p>
+      }
       @if (favoriteBoards().length) {
         <ion-card
           role="region"
@@ -38,7 +43,7 @@
             <ion-label
               ><h2 id="favorite-boards-title">Favorite boards</h2></ion-label
             >
-            <ion-note slot="end">Saved in this browser</ion-note>
+            <ion-note slot="end">{{ accountFavorites() ? 'Saved to your account' : 'Saved in this browser' }}</ion-note>
           </ion-item-divider>
           <ion-list>
             @for (board of favoriteBoards(); track board.id) {
@@ -52,7 +57,11 @@
                   color="medium"
                   aria-hidden="true"
                 />
-                <ion-label>{{ board.title || board.id }}</ion-label></ion-item
+                <ion-label>{{ board.title || board.id }}
+                  @if (board.tags?.length) {
+                    <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
+                  }
+                </ion-label></ion-item
               >
             }
           </ion-list>
@@ -67,11 +76,22 @@
         [filterable]="true"
         [hideSort]="!boards()?.length"
         [sortOptions]="sortOptions"
+        [sortAsSelect]="true"
         [syncUrl]="true"
         [(filter)]="filter"
         [(sort)]="sort"
         [(direction)]="direction"
       >
+        <ion-button listActions size="small" fill="outline" (click)="newBoard()">+ New board</ion-button>
+        @if (tagItems().length) {
+          <sneat-datatug-selectable-chips groupLabel="Filter boards by tag" [items]="tagItems()" [(selected)]="selectedTags" />
+        }
+        @if (sort() === 'newest') {
+          @if (modificationLoading()) { <p class="ion-padding-horizontal" role="status">Loading modification dates…</p> }
+          @else if (modificationError()) {
+            <p class="ion-padding-horizontal" role="alert">{{ modificationError() }} <ion-button fill="clear" size="small" (click)="retryDates()">Retry dates</ion-button></p>
+          } @else { <p class="ion-padding-horizontal">Boards without a modification date appear last.</p> }
+        }
         <ion-list listRows>
           @if (boards(); as items) {
             @for (board of filteredBoards(); track board.id) {
@@ -85,7 +105,12 @@
                   color="medium"
                   aria-hidden="true"
                 />
-                <ion-label>{{ board.title || board.id }}</ion-label></ion-item
+                <ion-label>{{ board.title || board.id }}
+                  @if (sort() === 'newest' && modificationDates()[board.id]; as date) { <p>Modified {{ date | date:'mediumDate' }}</p> }
+                  @if (board.tags?.length) {
+                    <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
+                  }
+                </ion-label></ion-item
               >
             } @empty {
               <ion-item lines="none"

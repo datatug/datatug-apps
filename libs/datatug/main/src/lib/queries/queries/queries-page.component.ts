@@ -1,21 +1,19 @@
-import { Component, effect, inject, signal } from '@angular/core';
+import { Component, inject, Injector, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { combineLatest, of } from 'rxjs';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
   IonBackButton,
   IonButtons,
+  IonButton,
   IonCard,
-  IonCardContent,
   IonContent,
   IonHeader,
   IonIcon,
-  IonItem,
   IonItemDivider,
   IonLabel,
-  IonList,
   IonSegment,
   IonSegmentButton,
-  IonSpinner,
   IonToolbar,
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
@@ -30,14 +28,12 @@ import { projectPageHref } from '../../nav/project-page-href';
 import { ProjectContextService } from '../../services/project/project-context.service';
 import { DatatugServicesNavModule } from '../../services/nav/datatug-services-nav.module';
 import { DatatugQueriesServicesModule } from '../datatug-queries-services.module';
+import { QueriesUiService } from '../queries-ui.service';
 import { QueriesTabComponent } from './queries-tab.component';
 import { PageContentComponent } from '../../components/page-content/page-content.component';
 import { ProjectQueriesPreviewComponent } from '../../pages/signed-in/project/project-queries-preview.component';
 import { SneatDatatugPageTitleComponent } from '../../components/page-title/sneat-datatug-page-title.component';
-import {
-  ChallengeCatalogService,
-  type ChallengeCatalogEntry,
-} from '../../challenges/challenge-catalog.service';
+
 
 const views = ['all', 'folders'] as const;
 type View = (typeof views)[number];
@@ -75,6 +71,7 @@ type Source = (typeof sources)[number];
     DatatugServicesNavModule,
     DatatugQueriesServicesModule,
     IonButtons,
+    IonButton,
     IonHeader,
     IonToolbar,
     IonBackButton,
@@ -83,12 +80,8 @@ type Source = (typeof sources)[number];
     IonSegmentButton,
     IonLabel,
     IonCard,
-    IonCardContent,
-    IonItem,
-    IonItemDivider,
-    IonList,
-    IonSpinner,
-    QueriesTabComponent,
+        IonItemDivider,
+        QueriesTabComponent,
     ProjectQueriesPreviewComponent,
     PageContentComponent,
     IonSegment,
@@ -102,13 +95,7 @@ export class QueriesPageComponent
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly projectContext = inject(ProjectContextService);
-  private readonly challengeCatalog = inject(ChallengeCatalogService);
-  public readonly challenges = signal<readonly ChallengeCatalogEntry[]>([]);
-  public readonly challengesLoading = signal(false);
-  public readonly challengesError = signal<string | undefined>(undefined);
-  /** Races a slow catalog read from a previous project; only the latest may write. */
-  private challengesRequest = 0;
-
+  private readonly injector = inject(Injector);
   public isActiveView = false;
 
   /**
@@ -131,14 +118,11 @@ export class QueriesPageComponent
   }
 
   constructor() {
-    effect(() => {
-      const ref = this.currentProjectRef();
-      void this.loadChallenges(ref);
-    });
-    this.route.queryParamMap.subscribe((q) => {
+    combineLatest([this.route.queryParamMap, this.route.fragment ?? of(null)]).subscribe(([q, fragment]) => {
       const tab = q.get('tab');
       const legacySource = sources.find((source) => source === tab);
-      const view = views.find((candidate) => candidate === q.get('view'));
+      const fragmentView = fragment?.startsWith('view=') ? fragment.slice(5) : undefined;
+      const view = views.find((candidate) => candidate === fragmentView) ?? views.find((candidate) => candidate === q.get('view'));
       // A legacy `?tab=` link or a `?folder=` deep link is a folder-tree address.
       this.view.set(
         view ?? (legacySource || q.get('folder') ? 'folders' : 'all'),
@@ -147,75 +131,35 @@ export class QueriesPageComponent
     });
   }
 
+  protected newQuery(): void {
+    const ref = this.currentProjectRef();
+    if (ref) {
+      this.injector.get(QueriesUiService).openNewQuery(ref)
+        .catch(this.errorLogger.logErrorHandler('failed to open new query'));
+    }
+  }
+
   public setView(value: unknown): void {
     const view = views.find((candidate) => candidate === value);
     if (!view || view === this.view()) return;
     this.view.set(view);
-    this.setUrlParams({
-      view: view === 'all' ? null : view,
-      tab: null,
-      folder: null,
-    });
-  }
-
-  /**
-   * Lists the project's published challenge revisions beside both query views.
-   * A delayed read is applied only for the exact project key it began with, and
-   * only if no later read has superseded it, so a previous project's loading or
-   * error state can never overwrite the current one.
-   */
-  private async loadChallenges(
-    ref: IProjectContext['ref'] | undefined,
-  ): Promise<void> {
-    const key = ref ? JSON.stringify(ref) : '';
-    const request = ++this.challengesRequest;
-    this.challengesLoading.set(true);
-    this.challengesError.set(undefined);
-    this.challenges.set([]);
-    try {
-      const result = await new Promise<{
-        readonly entries: readonly ChallengeCatalogEntry[];
-        readonly error?: string;
-      }>((resolve) => {
-        this.challengeCatalog.list(ref).subscribe({
-          next: resolve,
-          error: (error: unknown) =>
-            resolve({
-              entries: [],
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Challenges could not be listed.',
-            }),
-        });
-      });
-      if (request !== this.challengesRequest) return;
-      if (key !== this.projectKey()) return;
-      this.challenges.set(result.entries);
-      this.challengesError.set(result.error);
-    } finally {
-      if (request === this.challengesRequest) this.challengesLoading.set(false);
-    }
-  }
-
-  private projectKey(): string {
-    const ref = this.currentProjectRef();
-    return ref ? JSON.stringify(ref) : '';
+    this.setUrlParams({ view: null, tab: null, folder: null }, view === 'folders' ? 'view=folders' : undefined);
   }
 
   public setSource(value: unknown): void {
     const source = sources.find((candidate) => candidate === value);
     if (!source || source === this.source()) return;
     this.source.set(source);
-    this.setUrlParams({ view: 'folders', tab: source, folder: null });
+    this.setUrlParams({ view: null, tab: source, folder: null }, 'view=folders');
   }
 
-  private setUrlParams(queryParams: Params): void {
+  private setUrlParams(queryParams: Params, fragment?: string): void {
     this.router
       .navigate([], {
         relativeTo: this.route,
         queryParams,
         queryParamsHandling: 'merge',
+        fragment,
       })
       .catch(
         this.errorLogger.logErrorHandler(
@@ -225,16 +169,6 @@ export class QueriesPageComponent
   }
 
   ionViewWillEnter(): void {
-    // Query lists have no fragment-based deep links. Clear an incoming
-    // fragment without routing so unrelated query parameters and Back history
-    // remain untouched.
-    if (window.location.hash) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        window.location.pathname + window.location.search,
-      );
-    }
     this.isActiveView = true;
   }
 

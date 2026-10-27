@@ -78,6 +78,7 @@ import { PublicDataService } from '../../public-data/public-data.service';
 import { IEnvironmentFull } from '../../../models/definition/environments';
 import { ResultCellCardsComponent } from '../../../cards/result-cell-cards.component';
 import { ProjectService } from '../../../services/project/project.service';
+import { GithubAuthorizationStateService } from '../../../services/project/github-authorization-state.service';
 import { agentBaseUrl } from '../../../services/repo/agent-url';
 import { ConfiguredPublicDataSourcesService } from '../../public-data/configured-public-data-sources.service';
 import { SavedPlanReview } from '../../public-data/saved-plan-review';
@@ -424,6 +425,7 @@ import {
   IonIcon,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonListHeader,
@@ -932,6 +934,7 @@ function declaredParameterDefault(
     IonChip,
     IonCardContent,
     IonItem,
+    IonItemDivider,
     IonInput,
     IonPopover,
     IonSelect,
@@ -1442,6 +1445,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly coordinator = inject(Coordinator);
   private readonly queryEditorStateService = inject(QueryEditorStateService);
+  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  readonly githubRequestFloor = signal(this.githubAuthorization.captureFloor());
+  private githubVisitRef?: IProjectRef;
+  private captureGithubVisit(ref: IProjectRef): void {
+    if (this.githubVisitRef && equalProjectRef(this.githubVisitRef, ref)) return;
+    this.githubVisitRef = ref;
+    this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
+  }
   private readonly envService = inject(EnvironmentService);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private authorRunAbort?: AbortController;
@@ -1507,6 +1518,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly authorMode = signal<'compose' | 'code' | 'preview'>(
     'compose',
   );
+  public readonly resultsRight = signal(false);
   public readonly workspaceTab = signal<WorkspaceTab>('tugql');
   private readonly loadedTextRepresentation = signal<
     { readonly scope: string; readonly kind: 'tugql' | 'tugql-yaml' } | undefined
@@ -2549,6 +2561,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public get queriesBackHref(): string {
     // Read so the template binding is re-evaluated when the project or the folder is known later than the first render.
     this.backTarget();
+    if (this.challengeActive()) return projectPageHref(this.project?.ref);
     const href = projectPageHref(this.project?.ref, 'queries');
     return `${href}${href.includes('?') ? '&' : '?'}folder=${encodeURIComponent(this.queryFolderPath)}`;
   }
@@ -3995,6 +4008,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
     this.challengeCoordinator?.leave();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
@@ -7313,6 +7327,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   ionViewWillEnter(): void {
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     this.challengeCoordinator?.reenter();
     this.authorViewActive = true;
   }
@@ -7773,6 +7788,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           !equalProjectRef(this.comparisonRouteProjectRef, currentProject.ref)
         )
           return;
+        this.captureGithubVisit(currentProject.ref);
         if (
           equalProjectRef(this.project?.ref, currentProject.ref) &&
           this.project?.summary?.environments?.length ===
@@ -8321,7 +8337,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             );
           }
         }
-        const isNew = !addressQueryId;
+        const isNew = !addressQueryId || queryParams.get('draft') === '1';
         if (!queryId) {
           queryId = this.randomIdService.newRandomId();
         }
@@ -8420,6 +8436,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private onProjRefChanged = (ref: IProjectRef) => {
+    this.captureGithubVisit(ref);
     this.challengeCoordinator?.setProject(ref);
     this.comparisonRouteProjectRef = ref;
     const prevProject = this.project;
@@ -8673,6 +8690,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const queryParams: Params = {
       id: unsavedResultDraft || unsavedTableDraft || unsavedPublicSqlDraft ? undefined : this.queryId,
       editor: this.editorTab,
+      draft: this.queryState.isNew ? '1' : undefined,
       env: this.queryState.activeEnv?.id,
       ...(savedResultDraft ? { [RESULT_QUERY_PARAM]: undefined } : {}),
       ...(unsavedPublicSqlDraft && this.publicSqlEntry ? {

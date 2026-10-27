@@ -22,7 +22,7 @@ import { DatatugAuthMenuItemComponent } from './datatug-auth-menu-item.component
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (auth()?.status === 'authenticated') {
+    @if (auth()?.status === 'authenticated' && !auth()?.user?.isAnonymous) {
       <ion-button
         color="primary"
         (click)="accountMenu.present($event)"
@@ -38,7 +38,7 @@ import { DatatugAuthMenuItemComponent } from './datatug-auth-menu-item.component
           <ion-content><sneat-datatug-auth-menu-item /></ion-content>
         </ng-template>
       </ion-popover>
-    } @else if (auth()?.status === 'notAuthenticated') {
+    } @else if (auth()?.status === 'notAuthenticated' || auth()?.user?.isAnonymous) {
       <ion-button
         color="primary"
         routerLink="/login"

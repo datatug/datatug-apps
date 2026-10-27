@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { BehaviorSubject, NEVER, of, throwError } from 'rxjs';
+import { BehaviorSubject, NEVER, Subject, of, throwError } from 'rxjs';
 import { DetectiveClientService } from './detective-client.service';
 import {
   DetectiveDemoStarterComponent,
@@ -48,6 +48,43 @@ describe('DetectiveDemoStarterComponent', () => {
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(DetectiveDemoStarterComponent);
+  });
+
+  it.each([['new-board', 'boards/new'], ['new-meaning', 'meanings/new-entity']])('opens %s in the returned private project', async (destination, path) => {
+    fixture.componentRef.setInput('destination', destination);
+    const opened = vi.fn();
+    fixture.componentInstance.opened.subscribe(opened);
+    fixture.detectChanges();
+    await start();
+    expect(router.navigateByUrl).toHaveBeenCalledWith(`/space/private-space/store/firestore/project/private-project/${path}?environment=demo`);
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it('does not create or navigate after cancellation while sign-in is pending', async () => {
+    let finish!: () => void;
+    auth.signInWith.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+    fixture.detectChanges();
+    const pending = start();
+    fixture.componentInstance.cancel();
+    authState.next({ status: 'authenticated', user: { uid: 'user-1' } });
+    finish();
+    await pending;
+    expect(client.demoProject).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'destroy'])('unsubscribes and does not navigate after %s during project creation', async (action) => {
+    authState.next({ status: 'authenticated', user: { uid: 'user-1' } });
+    const response = new Subject<typeof privateDemo>();
+    client.demoProject.mockReturnValue(response);
+    fixture.detectChanges();
+    const pending = start();
+    expect(response.observed).toBe(true);
+    if (action === 'cancel') fixture.componentInstance.cancel(); else fixture.destroy();
+    expect(response.observed).toBe(false);
+    response.next(privateDemo);
+    await pending;
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('signs in, creates a private demo, and opens its Sessions destination', async () => {

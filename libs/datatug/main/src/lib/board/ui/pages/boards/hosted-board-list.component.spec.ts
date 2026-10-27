@@ -1,3 +1,4 @@
+import { IProjBoard } from '../../../../models/definition/project';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -9,7 +10,7 @@ import { ProjectAssetsApiService } from '../../../../services/project/project-as
 import { IProjectRef } from '../../../../core/project-context';
 import { renderedText } from '../../../../testing/rendered-text.spec-helper';
 
-type Boards = { id: string; title?: string }[];
+type Boards = IProjBoard[];
 const ref: IProjectRef = { storeId: 'firestore', spaceID: 'space', projectId: 'training' };
 
 function fakeScope(initial: { admitted?: boolean; projectRef?: IProjectRef } = {}) {
@@ -71,6 +72,33 @@ async function setup(scope = fakeScope()) {
 describe('HostedBoardListComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('clears hidden tag selections when changing project scope', async () => {
+    const {fixture, scope, respond, stable} = await setup();
+    await respond([{id:'sales',tags:['sales']}]);
+    fixture.componentInstance.selectedTags.set(new Set(['sales']));
+    scope.identity.set('space/other/demo');
+    scope.page.ref.set({...ref, projectId:'other'});
+    await stable();
+    await respond([{id:'ops',tags:['ops']}]);
+    expect(fixture.componentInstance.selectedTags().size).toBe(0);
+    expect(fixture.componentInstance['filteredBoards']().map(board => board.id)).toEqual(['ops']);
+  });
+
+  it('combines tag filtering and authoritative last-modified sorting', async () => {
+    const { fixture, respond, text } = await setup();
+    await respond([
+      { id: 'older', title: 'Older board', tags: ['sales'], updatedAt: '2025-01-01T00:00:00Z' },
+      { id: 'newer', title: 'Newer board', tags: ['sales'], updatedAt: '2026-01-01T00:00:00Z' },
+      { id: 'unknown', title: 'Unknown date', tags: ['sales'] },
+      { id: 'other', title: 'Other board', tags: ['ops'], updatedAt: '2027-01-01T00:00:00Z' },
+    ]);
+    const component = fixture.componentInstance;
+    component.selectedTags.set(new Set(['sales'])); component.sort.set('newest'); component.direction.set('desc');
+    await fixture.whenStable();
+    expect(component['filteredBoards']().map(board => board.id)).toEqual(['newer','older','unknown']);
+    expect(text()).toContain('sales');
+  });
+
   it('loads boards for the admitted scope and lists them as links once they arrive', async () => {
     const { api, text, respond, links } = await setup();
     expect(api.boards).toHaveBeenCalledWith(ref, 'demo');
@@ -99,8 +127,9 @@ describe('HostedBoardListComponent', () => {
     scope.canWrite.set(canWrite);
     const { el, respond } = await setup(scope);
     await respond([]);
-    const create = Array.from(el.querySelectorAll('ion-button')).filter((node) => node.innerHTML.includes('Create board'));
-    expect(create).toHaveLength(count);
+    const create = Array.from(el.querySelectorAll('ion-button')).filter((node) => node.innerHTML.includes('New board'));
+    expect(create).toHaveLength(1);
+    expect((create[0] as HTMLButtonElement).disabled).toBe(!canWrite);
   });
 
   it('builds the new-board link from the project ref', async () => {

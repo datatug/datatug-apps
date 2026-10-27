@@ -384,15 +384,6 @@
         } @else if (unsupportedReason(); as reason) {
           <p role="status">{{ reason }}</p>
         } @else if (definition()) {
-          <p>
-            Environment:
-            {{ boardContext()?.environment || 'connection default' }}. Runtime:
-            {{
-              selectedRuntimeId() === 'snapshot'
-                ? projectRuntimeLabel()
-                : 'open working copy'
-            }}.
-          </p>
           @if (!result() && !running() && !runError() && !(showcase() && readBoardForRun())) {
             <!-- Boards other than the showcase do not run cards by themselves: say how to see the rows. -->
             <p role="status" class="board-run-prompt">
@@ -523,4 +514,11 @@
   }
 }
 
+}
+
+@if (!executionOnly() && !independent() && !cardMode() && definition() && !definitionLoading() && !unsupportedReason() && (widgetDef()?.name === 'SQL' || widgetDef()?.name === 'chart')) {
+  <div class="board-runtime-footer ion-margin-horizontal ion-margin-bottom">
+    Environment: {{ boardContext()?.environment || 'connection default' }}. Runtime:
+    {{ selectedRuntimeId() === 'snapshot' ? projectRuntimeLabel() : 'open working copy' }}.
+  </div>
 }

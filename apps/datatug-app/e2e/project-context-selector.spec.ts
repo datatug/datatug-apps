@@ -142,3 +142,32 @@ test('overview tabs restore their URL fragment and follow browser history', asyn
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(page.locator('.overview-environments')).toBeVisible();
 });
+
+test('queries page keeps folder view in the fragment and starts a draft query', async ({ page }) => {
+  await page.goto(`${PROJECT_URL}/-/queries?branch=main#view=folders`);
+  await expect(page.getByTestId('queries-by-folder')).toBeVisible(coldLoad);
+  await expect(page.getByTestId('project-challenges')).toHaveCount(0);
+  await page.locator('.queries-view ion-segment-button[value="all"]').click();
+  await expect(page).toHaveURL(/\?branch=main$/);
+  const queryPanel = page.getByTestId('overview-queries-panel');
+  await expect(queryPanel.locator('ion-select')).toBeVisible();
+  await expect(queryPanel.locator('ion-item-divider [aria-label="Query type"]')).toBeVisible();
+  await page.locator('.queries-view ion-segment-button[value="folders"]').click();
+  await expect(page).toHaveURL(/\?branch=main#view=folders$/);
+  await page.reload();
+  await expect(page.getByTestId('queries-by-folder')).toBeVisible(coldLoad);
+  await page.getByTestId('queries-by-folder').getByText('albums', { exact: true }).click();
+  await expect(page).toHaveURL(/folder=albums.*#view=folders$/);
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click();
+  await expect(page.getByText('Select type of query to be created')).toBeVisible();
+  await page.getByRole('button', { name: 'SQL', exact: true }).click();
+  await expect(page).toHaveURL(/\/query\//);
+});
+
+test('overview query Add opens the query type picker', async ({ page }) => {
+  await page.goto(`${PROJECT_URL}#tab=queries`);
+  const panel = page.getByTestId('overview-queries-panel');
+  await expect(panel).toBeVisible(coldLoad);
+  await panel.getByRole('button', { name: '+ Add' }).click();
+  await expect(page.getByText('Select type of query to be created')).toBeVisible();
+});
