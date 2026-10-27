@@ -27,6 +27,8 @@ function openApi(): Record<string, unknown> {
       '/no_id': { get: {} },
       '/missing_fields': { get: {} },
       '/write_only': { post: {} },
+      '/no_pk': { get: {} },
+      '/view': { get: {} },
     },
     definitions: {
       orders: {
@@ -56,6 +58,20 @@ function openApi(): Record<string, unknown> {
           id: { type: 'integer', description: PRIMARY_KEY },
         },
       },
+      // Neither relation declares a primary key: they may be a view or a table
+      // whose key metadata the request role cannot see. Presence of `id` is not
+      // proof of uniqueness, so both must stay unselectable.
+      no_pk: {
+        properties: {
+          id: { type: 'integer' },
+          title: { type: 'string' },
+        },
+      },
+      view: {
+        properties: {
+          id: { type: 'integer' },
+        },
+      },
     },
   };
 }
@@ -63,6 +79,7 @@ function openApi(): Record<string, unknown> {
 function postgrestHandler(options: {
   readonly rows?: readonly Record<string, unknown>[] | string;
   readonly unauthorized?: boolean;
+  readonly metadataForbidden?: boolean;
   readonly metadata?: Record<string, unknown>;
 } = {}): (request: FixtureRequest) => FixtureResponse | undefined {
   return (request) => {
@@ -71,6 +88,14 @@ function postgrestHandler(options: {
       return {
         status: 401,
         body: { message: 'SECRET_VENDOR_BODY https://fixture' },
+      };
+    if (
+      options.metadataForbidden &&
+      (url.pathname === '/rest/v1' || url.pathname === '/rest/v1/')
+    )
+      return {
+        status: 403,
+        body: { message: 'SECRET_VENDOR_BODY admin key required' },
       };
     if (
       (url.pathname === '/rest/v1' || url.pathname === '/rest/v1/') &&
@@ -357,6 +382,95 @@ describe('PostgREST production factory', () => {
         error instanceof BrowserProviderFailure &&
         error.kind === 'network' &&
         /CORS/u.test(error.message),
+    );
+  });
+
+  it('refuses a relation with no declared primary key before any data-page query', async () => {
+    const server = await startFixtureServer(postgrestHandler());
+    try {
+      const resources = await discoveryOf(postgrestBrowserProviderFactory)(
+        request(`${server.origin}/rest/v1`),
+      );
+      expect(resources.map((resource) => resource.resource)).toEqual(['orders']);
+
+      await expect(
+        postgrestBrowserProviderFactory.connect({
+          ...request(`${server.origin}/rest/v1`),
+          resource: 'no_pk',
+          schema: {
+            tables: [{ name: 'no_pk', fields: ['id', 'title'] }],
+          },
+        }),
+      ).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof BrowserProviderFailure &&
+          error.kind === 'invalid' &&
+          /declared primary key|configured contract|not safely queryable/iu.test(
+            error.message,
+          ),
+      );
+      expect(
+        server.requests.filter((entry) =>
+          entry.path.startsWith('/rest/v1/no_pk'),
+        ),
+      ).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('rejects an sb_secret_ server key in either credential before any HTTP request', async () => {
+    const server = await startFixtureServer(postgrestHandler());
+    try {
+      for (const input of [
+        { apiKey: 'sb_secret_synthetic', bearer: 'user-token' },
+        { apiKey: 'sb_publishable_test_key', bearer: 'sb_secret_synthetic' },
+      ]) {
+        await expect(
+          postgrestBrowserProviderFactory.testConnection({
+            endpoint: `${server.origin}/rest/v1`,
+            credentials: input,
+            signal: new AbortController().signal,
+          }),
+        ).rejects.toSatisfy(
+          (error: unknown) =>
+            error instanceof BrowserProviderFailure &&
+            error.kind === 'invalid' &&
+            /sb_secret_/u.test(error.message),
+        );
+      }
+      expect(server.requests).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('distinguishes metadata denied to a publishable key from a wrong user token', async () => {
+    const server = await startFixtureServer(
+      postgrestHandler({ metadataForbidden: true }),
+    );
+    try {
+      await expect(
+        postgrestBrowserProviderFactory.testConnection(request(`${server.origin}/rest/v1`)),
+      ).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof BrowserProviderFailure &&
+          error.kind === 'auth' &&
+          /publishable key/iu.test(error.message) &&
+          /Supabase Kong/iu.test(error.message) &&
+          !/wrong token/iu.test(error.message) &&
+          !error.message.includes('SECRET_VENDOR_BODY'),
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('labels the delivered provider as PostgREST-only and says Supabase is undelivered', () => {
+    expect(postgrestBrowserProviderFactory.title).toMatch(/^PostgREST/iu);
+    expect(postgrestBrowserProviderFactory.summary).toMatch(/PostgREST-only/iu);
+    expect(postgrestBrowserProviderFactory.summary).toMatch(
+      /Supabase configured-metadata path is explicitly undelivered/iu,
     );
   });
 });

@@ -44,6 +44,28 @@ interface AdapterRecord {
 const own = (value: object, key: string): boolean => Object.hasOwn(value, key);
 
 /**
+ * Native providers hand this layer plain JSON values. JSON objects and arrays
+ * must stay JSON in the result instead of being reinterpreted as an adapter's
+ * typed cell: an ordinary `{ type: "number", value: 7 }` payload from CouchDB or
+ * PostgREST is data, not a `TypedValue`, and rendering it as the scalar `7`
+ * would silently lose the document. Stringifying here happens before the
+ * generic runtime's type inference, so the cell is a JSON string on every page
+ * (including a later cursor page) and typed-value-shaped objects included in a
+ * document are displayed as JSON too. The generic runtime keeps its own
+ * TypedValue contract for adapters that really produce one.
+ */
+function nativeCell(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  try {
+    const text = JSON.stringify(value);
+    if (typeof text !== 'string') throw invalidResult();
+    return text;
+  } catch {
+    throw invalidResult();
+  }
+}
+
+/**
  * Converts a modern TS adapter page into the browser runtime's structural page
  * contract without losing the adapter's identity:
  *
@@ -51,8 +73,10 @@ const own = (value: object, key: string): boolean => Object.hasOwn(value, key);
  * - a missing allowlisted field is an explicit null, never an invented value;
  * - a `key`-owned identity column is restored from `record.key.id` (PostgREST
  *   removes it from `data`), while a native `_id` is kept as the document has it;
- * - vendor values are passed through unchanged: this layer never turns a first
- *   page's whole number into an integer type or a decimal into a float.
+ * - vendor scalar values are passed through unchanged: this layer never turns a
+ *   first page's whole number into an integer type or a decimal into a float;
+ * - native JSON objects and arrays are serialized once here as JSON text, never
+ *   inferred as a typed cell (see `nativeCell`).
  *
  * Cancellation, cursors and vendor query compilation stay in the adapter.
  */
@@ -97,13 +121,16 @@ export function browserProviderAdapterExecutor(
           typeof keyId !== 'number'
         )
           throw invalidResult();
-        const projected: Record<string, unknown> = {};
+        const projected: [string, unknown][] = [];
         for (const field of table.fields) {
           if (field === options.identity.field && options.identity.kind === 'key') {
-            projected[field] = keyId;
+            projected.push([field, keyId]);
             continue;
           }
-          projected[field] = own(source, field) ? source[field] : null;
+          projected.push([
+            field,
+            own(source, field) ? nativeCell(source[field]) : null,
+          ]);
         }
         // A key-owned identity must never disagree with the row body when a
         // provider (or a future adapter) starts including it again.
@@ -113,7 +140,10 @@ export function browserProviderAdapterExecutor(
           source[options.identity.field] !== keyId
         )
           throw invalidResult();
-        return Object.freeze({ data: Object.freeze(projected) });
+        // `Object.fromEntries` defines own properties, so a selected column
+        // literally named `__proto__` (or `constructor`) is kept as data
+        // instead of mutating the projection's prototype or being dropped.
+        return Object.freeze({ data: Object.freeze(Object.fromEntries(projected)) });
       });
       return Object.freeze({
         records: Object.freeze(records),

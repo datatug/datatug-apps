@@ -20,7 +20,7 @@ import { browserProviderAdapterExecutor } from './browser-provider-adapter-execu
 const PROVIDER_ID = 'couchdb';
 const IDENTITY_FIELD = '_id';
 /** The adapter's honest default; the browser runtime may only tighten it. */
-const MAX_QUERY_LIMIT = 100;
+const MAX_QUERY_LIMIT = 1000;
 
 const SAFE_MESSAGES = {
   unauthorized:
@@ -123,6 +123,7 @@ function createSession(
   const databaseOptions: NativeCouchDbDatabaseOptions = {
     databaseUrl: endpoint,
     collection,
+    maxQueryLimit: MAX_QUERY_LIMIT,
     // Re-evaluated for every request; clearing the cell on dispose leaves a
     // later accidental request unauthenticated instead of sending a stale token.
     headers: () => retained.current,

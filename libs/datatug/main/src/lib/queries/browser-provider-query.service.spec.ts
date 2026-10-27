@@ -179,6 +179,36 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
+  it('uses a bounded provider page size while honoring the caller’s total limit', async () => {
+    const limits: (number | undefined)[] = [];
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) => {
+        limits.push(query.limit);
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        if (from >= 300) throw new Error('unexpected provider page');
+        return page(namedRows(from, 100), [from + 100]);
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(250) }),
+      plan(binding(executor)),
+    );
+    const result = await session.result;
+    expect(result.recordset.rows).toHaveLength(100);
+    expect(result.hasMore).toBe(true);
+    expect(result.truncated).toBe(false);
+    expect(numberedPage(await session.getPage(1))).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(numberedPage(await session.getPage(2))).toEqual(
+      Array.from({ length: 50 }, (_, index) => 200 + index),
+    );
+    expect(limits).toEqual([100, 100, 100]);
+    expect((await session.result).truncated).toBe(false);
+    await session.dispose();
+  });
+
   it('calls queryWithSignal through the adapter so private transport state survives', async () => {
     class CouchLikeExecutor {
       readonly #label: string;
@@ -448,6 +478,52 @@ describe('browser provider query execution', () => {
     await session.result;
     await expect(session.getPage(1)).rejects.toThrow(/declared column type/u);
     await session.dispose();
+  });
+
+  it('renders native JSON text as a string cell on every page and still honors a real typed cell', async () => {
+    const inferredDefinition = definition({ recordsets: undefined });
+    const nativeExecutor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query) =>
+        query.startAfter === undefined
+          ? page([{ payload: '{"nested":{"answer":42}}' }], ['next'])
+          : page([{ payload: '["a","b"]' }]),
+    };
+    const nativeSession = service.start(
+      request({ definition: inferredDefinition }),
+      { ...plan(binding(nativeExecutor)), definition: inferredDefinition },
+    );
+    const nativeResult = await nativeSession.result;
+    expect(nativeResult.recordset.columns).toEqual([
+      { name: 'payload', type: 'string' },
+    ]);
+    expect(nativeResult.recordset.rows).toEqual([
+      [{ type: 'string', value: '{"nested":{"answer":42}}' }],
+      [{ type: 'string', value: '["a","b"]' }],
+    ]);
+    // A later provider page keeps the same string cell type; it never becomes
+    // an inferred typed cell or a scalar.
+    expect(await nativeSession.getPage(1)).toEqual([]);
+    await nativeSession.dispose();
+
+    const typedDefinition = definition({
+      recordsets: [{
+        name: 'customers',
+        columns: [{ name: 'typed', type: 'number' }],
+      }],
+    });
+    const typedExecutor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async () =>
+        page([{ typed: { type: 'number', value: 7 } }]),
+    };
+    const typedSession = service.start(
+      request({ definition: typedDefinition }),
+      { ...plan(binding(typedExecutor)), definition: typedDefinition },
+    );
+    const typedResult = await typedSession.result;
+    expect(typedResult.recordset.rows).toEqual([
+      [{ type: 'number', value: 7 }],
+    ]);
+    await typedSession.dispose();
   });
 
   it('infers a number column when an integer first row is followed by a fractional row', async () => {

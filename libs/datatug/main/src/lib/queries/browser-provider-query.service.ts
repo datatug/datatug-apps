@@ -58,7 +58,12 @@ export interface BrowserProviderExecutionSession {
 interface PreparedQuery {
   readonly binding: BrowserProviderRuntimeBinding;
   readonly profile: BrowserProviderProfile;
-  readonly query: BrowserProviderStructuredQuery;
+  /**
+   * The query the adapter receives. Its `limit` is the provider's page size,
+   * not the caller's semantic total, so one long-lived cursor can span several
+   * provider pages while the service still stops at the caller's total.
+   */
+  readonly providerQuery: BrowserProviderStructuredQuery;
   readonly limits: BrowserProviderQueryLimits;
   /** Caller's semantic TOTAL row count; independent from safety budgets and provider pages. */
   readonly semanticLimit: number | undefined;
@@ -342,12 +347,22 @@ function prepareQuery(
   }
   if (isJoinedTugQLQuery(parsed) || isRecursiveTugQLQuery(parsed))
     throw new QueryDispatchError('This browser provider runtime accepts one source table per query. Use the admitted federated runtime for joins.');
+  const semanticLimit = parsed.limit;
+  const providerLimit = Math.min(
+    QUERY_RESULT_PAGE_SIZE,
+    limits.maxLimit,
+    semanticLimit ?? QUERY_RESULT_PAGE_SIZE,
+  );
+  const query = parsed as BrowserProviderStructuredQuery;
   return Object.freeze({
     binding,
     profile,
-    query: parsed as BrowserProviderStructuredQuery,
+    providerQuery:
+      query.limit === providerLimit
+        ? query
+        : Object.freeze({ ...query, limit: providerLimit }),
     limits,
-    semanticLimit: parsed.limit,
+    semanticLimit,
   });
 }
 
@@ -517,8 +532,8 @@ export class BrowserProviderQueryService {
       }
       pageRequests++;
       const query = cursor
-        ? Object.freeze({ ...prepared.query, startAfter: cursor })
-        : prepared.query;
+        ? Object.freeze({ ...prepared.providerQuery, startAfter: cursor })
+        : prepared.providerQuery;
       const page = await invoke(query);
       if (cursor && page.nextCursor && cursorEquals(cursor, page.nextCursor))
         throw new QueryDispatchError('The browser provider returned a repeated continuation cursor.');

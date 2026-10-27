@@ -1029,6 +1029,10 @@
               @if (running()) { <ion-spinner name="dots" slot="start" /> }
               Run
             </ion-button>
+            @if (running() && browserProviderConnection()) {
+              <ion-button class="workspace-run-cancel" data-testid="browser-provider-cancel" fill="clear" size="small"
+                (click)="cancelBrowserProviderQuery()">Cancel</ion-button>
+            }
           </div>
           @if (nativeRunBlock(); as block) {
             <ion-item class="author-run-readiness" lines="none" data-testid="workspace-run-readiness-row">

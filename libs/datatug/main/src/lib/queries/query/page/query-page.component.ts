@@ -1656,6 +1656,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
+  /**
+   * Stops the running browser-provider query without disconnecting its
+   * runtime. The shared session aborts the provider request; the runtime stays
+   * available for the next query on the same connection.
+   */
+  public cancelBrowserProviderQuery(): void {
+    if (!this.browserProviderConnection() || !this.running()) return;
+    this.stopFederatedRun();
+  }
+
   private refreshBrowserProviderSelection(): void {
     const connection = this.browserProviderConnection();
     if (!connection) return;

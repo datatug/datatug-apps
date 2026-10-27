@@ -19,13 +19,15 @@ import { browserProviderAdapterExecutor } from './browser-provider-adapter-execu
 const PROVIDER_ID = 'postgrest';
 /** This batch supports only the explicitly shown default id column. */
 const ID_COLUMN = 'id';
-const MAX_QUERY_LIMIT = 100;
+const MAX_QUERY_LIMIT = 1000;
 
 const SAFE_MESSAGES = {
   unauthorized:
     'PostgREST rejected the API key or user token (HTTP 401). Check the publishable key and the signed-in user token.',
   forbidden:
     'This PostgREST role is not allowed to read the database metadata (HTTP 403). Ask the database owner for access.',
+  metadataUnavailableToPublishableKey:
+    'This endpoint does not expose PostgREST metadata to a publishable key. A self-hosted Supabase Kong gateway commonly protects /rest/v1/ metadata with an admin key, and this browser provider never uses one. This is not a wrong user token: ask the database owner for a role that can read the OpenAPI document, or use a PostgREST endpoint that serves metadata.',
   metadataDisabled:
     'This PostgREST server has its OpenAPI metadata disabled, so this page cannot discover and verify tables safely.',
   metadataMalformed:
@@ -40,14 +42,16 @@ const SAFE_MESSAGES = {
     'Enter the publishable (anon) API key and the signed-in user’s bearer token.',
   elevatedKey:
     'Use a publishable (anon) API key and a signed-in user token. Service-role and admin keys are refused by this browser provider.',
+  opaqueSecretKey:
+    'The sb_secret_… key is an elevated server key. This browser provider accepts only the publishable (sb_publishable_…) key and the signed-in user token.',
   invalidSchema:
     'This PostgREST connection must expose exactly one relation whose name matches the saved resource, and must include the id column.',
   unknownField:
     'The selected PostgREST columns are not all declared for this relation. Run discovery again and select from the declared columns.',
   notQueryable:
-    'This PostgREST relation is not safely queryable: it needs a declared field list and a single-column id that the server reports as the primary key or as the configured contract.',
+    'This PostgREST relation is not safely queryable here: it needs a declared field list and an id column that the metadata declares as the only primary key. Relations without a declared primary key (for example views) are refused rather than assumed unique.',
   noUsableRelations:
-    'No exposed PostgREST relation has the declared, readable field list and single-column id this browser provider needs.',
+    'No exposed PostgREST relation has the declared, readable field list and declared single-column primary key this browser provider needs. This browser provider cannot infer an identity contract from a name or a sample.',
 } as const;
 
 interface PostgrestCredentials {
@@ -83,12 +87,7 @@ function credentialsOf(
   };
 }
 
-/**
- * Best-effort refusal of an obviously elevated key. It reads only the JWT
- * payload's `role` claim without verifying or retaining the token: a
- * service-role key must never be encouraged or silently accepted here.
- */
-function elevatedRole(token: string): string | undefined {
+function tokenRole(token: string): string | undefined {
   const parts = token.split('.');
   if (parts.length !== 3) return undefined;
   const encoded = parts[1] ?? '';
@@ -102,20 +101,43 @@ function elevatedRole(token: string): string | undefined {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
       return undefined;
     const role = (payload as Record<string, unknown>)['role'];
-    return typeof role === 'string' && ELEVATED_ROLES.has(role) ? role : undefined;
+    return typeof role === 'string' ? role : undefined;
   } catch {
     // An opaque/non-JWT key has no readable role claim; the server still decides.
     return undefined;
   }
 }
 
+/**
+ * Best-effort refusal of an obviously elevated key. It reads only the JWT
+ * payload's `role` claim without verifying or retaining the token: a
+ * service-role key must never be encouraged or silently accepted here.
+ */
+function elevatedRole(token: string): string | undefined {
+  const role = tokenRole(token);
+  return role !== undefined && ELEVATED_ROLES.has(role) ? role : undefined;
+}
+
 function assertNotElevated(credentials: PostgrestCredentials): void {
+  // Supabase's modern opaque server key is not a JWT, so the role-decode check
+  // below cannot see it. Refuse the known `sb_secret_` prefix in both inputs
+  // before any network I/O: this browser provider never uses a server key.
+  if (
+    credentials.apiKey.startsWith('sb_secret_') ||
+    credentials.bearer.startsWith('sb_secret_')
+  )
+    throw new BrowserProviderFailure('invalid', SAFE_MESSAGES.opaqueSecretKey);
   if (
     elevatedRole(credentials.apiKey) !== undefined ||
     elevatedRole(credentials.bearer) !== undefined
   )
     throw new BrowserProviderFailure('invalid', SAFE_MESSAGES.elevatedKey);
 }
+
+const isAnonymousKey = (credentials: PostgrestCredentials): boolean =>
+  credentials.apiKey.startsWith('sb_publishable_') ||
+  tokenRole(credentials.apiKey) === 'anon';
+
 
 function headersOf(credentials: PostgrestCredentials): Readonly<Record<string, string>> {
   if (!credentials.apiKey || !credentials.bearer)
@@ -139,6 +161,7 @@ function createSession(
     // development service; the adapter repeats that rule.
     allowInsecureLoopbackHttp: new URL(endpoint).protocol === 'http:',
     idColumn: ID_COLUMN,
+    maxQueryLimit: MAX_QUERY_LIMIT,
     headers: () => retained.current,
   });
   return {
@@ -170,12 +193,28 @@ function cancelled(
     (error instanceof Error && error.name === 'AbortError');
 }
 
-function connectionFailure(status: PostgrestConnectionStatus): BrowserProviderFailure {
+function metadataDenied(
+  credentials: PostgrestCredentials,
+  base: string,
+): BrowserProviderFailure {
+  // A denied metadata request is not proof that the user token is wrong: an
+  // anonymous/publishable key is commonly refused the OpenAPI document by a
+  // gateway in front of PostgREST. Say so instead of blaming the credentials.
+  return new BrowserProviderFailure(
+    'auth',
+    isAnonymousKey(credentials) ? SAFE_MESSAGES.metadataUnavailableToPublishableKey : base,
+  );
+}
+
+function connectionFailure(
+  status: PostgrestConnectionStatus,
+  credentials: PostgrestCredentials,
+): BrowserProviderFailure {
   switch (status.status) {
     case 'unauthorized':
-      return new BrowserProviderFailure('auth', SAFE_MESSAGES.unauthorized);
+      return metadataDenied(credentials, SAFE_MESSAGES.unauthorized);
     case 'forbidden':
-      return new BrowserProviderFailure('auth', SAFE_MESSAGES.forbidden);
+      return metadataDenied(credentials, SAFE_MESSAGES.forbidden);
     case 'metadata-disabled':
       return new BrowserProviderFailure('discovery', SAFE_MESSAGES.metadataDisabled);
     case 'metadata-malformed':
@@ -191,12 +230,15 @@ function connectionFailure(status: PostgrestConnectionStatus): BrowserProviderFa
   }
 }
 
-function discoveryFailure(discovery: PostgrestDiscovery): BrowserProviderFailure {
+function discoveryFailure(
+  discovery: PostgrestDiscovery,
+  credentials: PostgrestCredentials,
+): BrowserProviderFailure {
   switch (discovery.reason) {
     case 'unauthorized':
-      return new BrowserProviderFailure('auth', SAFE_MESSAGES.unauthorized);
+      return metadataDenied(credentials, SAFE_MESSAGES.unauthorized);
     case 'forbidden':
-      return new BrowserProviderFailure('auth', SAFE_MESSAGES.forbidden);
+      return metadataDenied(credentials, SAFE_MESSAGES.forbidden);
     case 'metadata-disabled':
       return new BrowserProviderFailure('discovery', SAFE_MESSAGES.metadataDisabled);
     case 'no-relations':
@@ -214,20 +256,25 @@ function discoveryFailure(discovery: PostgrestDiscovery): BrowserProviderFailure
   }
 }
 
+/**
+ * This batch admits only a relation whose metadata declares exactly one
+ * primary key and that key is this adapter's configured id column. A relation
+ * with no declared primary key (commonly a view) is *not* inferable as unique
+ * from its name or a sample: `configured-contract` rows are refused before any
+ * data-page query instead of silently collapsing or skipping duplicate ids.
+ */
 function queryable(relation: PostgrestRelationDiscovery): boolean {
   return relation.readable &&
     relation.adapterQueryable &&
     relation.fieldsStatus === 'declared' &&
     relation.idColumn.present &&
-    relation.idColumn.uniqueStatus !== 'not-unique' &&
+    relation.idColumn.name === ID_COLUMN &&
+    relation.idColumn.uniqueStatus === 'declared-primary-key' &&
     relation.fields.some((field) => field.name === ID_COLUMN);
 }
 
 function relationLabel(relation: PostgrestRelationDiscovery): string {
-  const identity = relation.idColumn.uniqueStatus === 'declared-primary-key'
-    ? `id is the declared primary key`
-    : `id is the configured identity contract (server declares no primary key)`;
-  return `${relation.name} — ${identity}`.slice(0, 200);
+  return `${relation.name} — id is the declared primary key`.slice(0, 200);
 }
 
 function resourceOf(
@@ -260,7 +307,8 @@ async function loadDiscovery(
   try {
     const discovery = await session.database.discover(signal);
     abortIfNeeded(signal);
-    if (discovery.status !== 'available') throw discoveryFailure(discovery);
+    if (discovery.status !== 'available')
+      throw discoveryFailure(discovery, credentials);
     if (discovery.truncated)
       throw new BrowserProviderFailure('discovery', SAFE_MESSAGES.truncated);
     return discovery;
@@ -277,11 +325,12 @@ async function testPostgrestConnection(
   request: BrowserProviderConnectionRequest,
 ): Promise<void> {
   abortIfNeeded(request.signal);
-  const session = createSession(request.endpoint, credentialsOf(request.credentials));
+  const credentials = credentialsOf(request.credentials);
+  const session = createSession(request.endpoint, credentials);
   try {
     const status = await session.database.testConnection(request.signal);
     abortIfNeeded(request.signal);
-    if (!status.ok) throw connectionFailure(status);
+    if (!status.ok) throw connectionFailure(status, credentials);
   } catch (error) {
     if (cancelled(error, request.signal)) throw abortError();
     if (error instanceof BrowserProviderFailure) throw error;
@@ -381,9 +430,9 @@ async function connectPostgrest(
  */
 export const postgrestBrowserProviderFactory: BrowserProviderFactory = Object.freeze({
   id: PROVIDER_ID,
-  title: 'PostgREST / Supabase',
+  title: 'PostgREST (Supabase configured path not yet delivered)',
   summary:
-    'Read exposed PostgREST or Supabase tables in this browser. The server default PostgREST profile and the endpoint subpath are used; discovery lists only relations with a declared field list and a usable single-column id. Use a publishable (anon) API key and the signed-in user token, never a service-role or admin key. Credentials stay in this page session.',
+    'Read exposed PostgREST tables in this browser. This is a PostgREST-only path: it uses the request role’s OpenAPI metadata and lists only relations whose metadata declares a readable field list and an id that is the only declared primary key. Self-hosted Supabase commonly denies that metadata to a publishable key; the dedicated Supabase configured-metadata path is explicitly undelivered, so this profile must not be presented as Supabase support. Use a publishable (anon) API key and the signed-in user token, never a service-role, sb_secret_ or admin key. Credentials stay in this page session.',
   credentials: Object.freeze([
     Object.freeze({
       id: 'apiKey',
