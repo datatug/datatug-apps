@@ -129,7 +129,7 @@ describe('HostedBoardListComponent', () => {
     await respond([]);
     const create = Array.from(el.querySelectorAll('ion-button')).filter((node) => node.innerHTML.includes('New board'));
     expect(create).toHaveLength(1);
-    expect((create[0] as HTMLButtonElement).disabled).toBe(!canWrite);
+    expect(create[0].disabled).toBe(!canWrite);
   });
 
   it('builds the new-board link from the project ref', async () => {

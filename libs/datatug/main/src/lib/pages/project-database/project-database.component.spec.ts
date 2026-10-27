@@ -33,7 +33,7 @@ describe('project database load lifetime', () => {
   });
   it('cancels a superseded summary and never opens its database using the new controller', async () => {
     const requests: Subject<IProjectSummary | undefined>[] = [];
-    const fetcher = vi.fn(async () => Response.json({ id: 'two', capabilities: { tugql: true }, collections: [] }));
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: 'two', capabilities: { tugql: true }, collections: [] }));
     vi.stubGlobal('fetch', fetcher);
     const { fixture, params, component } = await setup(vi.fn(() => { const request = new Subject<IProjectSummary | undefined>(); requests.push(request); return request; }));
     params.next(convertToParamMap({ databaseId: 'two' }));

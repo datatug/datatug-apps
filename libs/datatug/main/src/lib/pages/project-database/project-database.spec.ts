@@ -1,5 +1,6 @@
 import { openProjectDatabase, projectDatabaseTableQuery } from './project-database';
 import type { ProjectDatabase } from '../../models/definition/project';
+import type { ITextQueryRequest } from '../../models/definition/query-def';
 import { parseTugQLYaml } from '@dalgo/core';
 
 const database: ProjectDatabase = { id: 'music', connectionId: 'music', ovdb: { baseUrl: 'https://public.example', databaseId: 'music-postgresql' } };
@@ -13,8 +14,8 @@ describe('project OVDB database', () => {
     expect(connection.descriptor.capabilities).toMatchObject({ query: true, write: false, delete: false, reset: false });
     const query = projectDatabaseTableQuery(connection, 'Artist', 'new');
     expect(query.federation?.tables).toEqual([{ database: 'music-postgresql', schema: 'music', name: 'Artist', fields: ['ArtistId', 'Name'] }]);
-    expect(() => parseTugQLYaml((query.request as { text: string }).text, { tables: query.federation?.tables ?? [] })).not.toThrow();
-    expect(JSON.parse((query.request as { text: string }).text)).toMatchObject({ from: { database: 'music-postgresql', schema: 'music', name: 'Artist' }, limit: 20 });
+    expect(() => parseTugQLYaml((query.request as ITextQueryRequest).text, { tables: query.federation?.tables ?? [] })).not.toThrow();
+    expect(JSON.parse((query.request as ITextQueryRequest).text)).toMatchObject({ from: { database: 'music-postgresql', schema: 'music', name: 'Artist' }, limit: 20 });
     expect(() => projectDatabaseTableQuery(connection, 'missing', 'new')).toThrow('absent');
     await expect(connection.fetch('https://public.example/v1/databases/music-postgresql/reset', { method: 'POST' })).rejects.toThrow('reads only');
   });
