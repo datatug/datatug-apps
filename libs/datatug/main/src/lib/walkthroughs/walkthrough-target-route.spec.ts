@@ -18,6 +18,19 @@ function route(target: WalkthroughResolvedTarget) {
 }
 
 describe('walkthroughTargetRoute', () => {
+  it.each<WalkthroughResolvedTarget>([
+    { kind: 'query', queryId: '..', parameters: [] },
+    { kind: 'board', boardId: '..', parameters: [], tutorial: false },
+    { kind: 'card', cardId: '..', parameters: [] },
+    { kind: 'check', checkId: '..' },
+    {
+      kind: 'incident',
+      incident: { storeId: 'incident-store', incidentId: '..' },
+    },
+  ])('refuses an unrepresentable $kind target without navigating home', (target) => {
+    expect(route(target)).toMatchObject({ kind: 'unavailable' });
+  });
+
   it('opens a saved query through its native page and id, preserving qualifiers', () => {
     const result = route({ kind: 'query', queryId: 'carrier/booking', parameters: [] });
     expect(result.kind).toBe('href');

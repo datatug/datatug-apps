@@ -77,6 +77,18 @@ export function walkthroughTargetRoute(
     readonly walkthroughId: string;
   },
 ): WalkthroughTargetRoute {
+  const result = nativeTargetRoute(target, context);
+  // projectPageHref's generic fallback is home, never a usable step target.
+  // Check before navigation, including a query's appended ?id= value.
+  return result.kind === 'href' && result.href.split(/[?#]/u)[0] === '/'
+    ? unavailable(target, 'This target cannot be opened from this project.')
+    : result;
+}
+
+function nativeTargetRoute(
+  target: WalkthroughResolvedTarget,
+  context: { readonly project: IProjectRef; readonly walkthroughId: string },
+): WalkthroughTargetRoute {
   const page = (...segments: string[]): string =>
     projectPageHref(context.project, segments);
 
