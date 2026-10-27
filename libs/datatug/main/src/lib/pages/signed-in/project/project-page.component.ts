@@ -1,6 +1,6 @@
+import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { race, Subject, of, Observable } from 'rxjs';
@@ -14,7 +14,6 @@ import {
   IonButton,
   IonButtons,
   IonCard,
-  IonBadge,
   IonChip,
   IonContent,
   IonHeader,
@@ -66,10 +65,7 @@ import { qualifiedLocalReadVersionGuidance } from '../../../services/project/pro
 import { DemoDbConnectionsComponent } from './demo-db-connections.component';
 import { QueriesService } from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
-import {
-  ProjectQueriesPreviewComponent,
-  countProjectQueries,
-} from './project-queries-preview.component';
+import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
 import { ProjectDatabaseServersPreviewComponent } from './project-database-servers-preview.component';
 import { NoticeCardComponent } from '../../../components/notice-card/notice-card.component';
 import {
@@ -113,10 +109,10 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   styleUrls: ['./project-page.component.scss'],
   imports: [
     SharedEvidenceLinkComponent,
+    SourceEntriesComponent,
     BusinessClockChipComponent,
     RouterLink,
     ErrorStateComponent,
-    SourceEntriesComponent,
     DatatugCoreModule,
     DatatugServicesNavModule,
     DatatugServicesProjectModule,
@@ -139,7 +135,6 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     IonTitle,
     IonContent,
     IonCard,
-    IonBadge,
     IonChip,
     IonSegment,
     IonSegmentButton,
@@ -163,7 +158,6 @@ export class ProjectPageComponent
   private readonly auth = inject(SneatAuthStateService);
   private readonly projectAssets = inject(ProjectAssetsReadService);
   private readonly queriesService = inject(QueriesService);
-  protected readonly queryCount = signal<number | undefined>(undefined);
   protected readonly querySource = signal<
     Observable<IQueryFolder | null | undefined> | undefined
   >(undefined);
@@ -349,6 +343,9 @@ export class ProjectPageComponent
       'ProjectPageComponent.constructor()',
       route?.snapshot?.paramMap,
     );
+    route.fragment
+      ?.pipe(takeUntil(this.destroyed))
+      .subscribe((fragment) => this.applyFragment(fragment));
     this.projectTracker = new ProjectTracker(this.destroyed, route);
     this.projectTracker.projectRef.subscribe({
       next: this.setProjRef,
@@ -370,8 +367,7 @@ export class ProjectPageComponent
       this.metadataState.set('loading');
       this.metadataReadError.set(undefined);
       this.metadataFailure.set(undefined);
-      this.activeTab.set(isCanonicalDemoDbProject(ref) ? 'queries' : 'boards');
-      this.queryCount.set(undefined);
+      this.applyFragment(this.route.snapshot?.fragment);
       this.querySource.set(undefined);
       this.environments.set(undefined);
       this.entities.set(undefined);
@@ -396,10 +392,6 @@ export class ProjectPageComponent
           .getQueriesFolder(ref, '~', 'shared')
           .pipe(shareReplay({ bufferSize: 1, refCount: true }));
         this.querySource.set(queries$);
-        queries$.pipe(takeUntil(cancel$)).subscribe({
-          next: (folder) => this.queryCount.set(countProjectQueries(folder)),
-          error: () => this.queryCount.set(undefined),
-        });
         const environments$ = this.projectAssets.environments(ref);
         environments$
           .pipe(
@@ -544,9 +536,24 @@ export class ProjectPageComponent
     this.datatugNavService.goEnvironment(this.project(), projEnv);
   }
 
+  private applyFragment(fragment: string | null | undefined): void {
+    const tab = fragment?.startsWith('tab=') ? fragment.slice(4) : undefined;
+    const known = this.overviewTabs.find((candidate) => candidate.id === tab);
+    this.activeTab.set(
+      known?.id ??
+        (isCanonicalDemoDbProject(this.project()?.ref) ? 'queries' : 'boards'),
+    );
+  }
+
   protected selectTab(tab: unknown): void {
     const known = this.overviewTabs.find((candidate) => candidate.id === tab);
-    if (known) this.activeTab.set(known.id);
+    if (!known || known.id === this.activeTab()) return;
+    this.activeTab.set(known.id);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParamsHandling: 'preserve',
+      fragment: `tab=${known.id}`,
+    });
   }
 
   // noinspection JSUnusedGlobalSymbols

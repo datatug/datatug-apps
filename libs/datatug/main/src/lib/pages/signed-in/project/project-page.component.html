@@ -101,6 +101,10 @@
     }
   </div>
 
+  @if (activeTab() !== 'databases') {
+    <sneat-source-entries class="overview-source-entries" />
+  }
+
   @if (!project()?.ref?.spaceID && !everythingFailed()) {
     <section class="overview-environments" aria-label="Project environments">
       <ion-button
@@ -181,21 +185,8 @@
           [value]="tab.id"
           [attr.value]="tab.id"
           [attr.aria-label]="tab.label"
-          [attr.aria-description]="
-            tab.id === 'queries' && queryCount() !== undefined
-              ? queryCount() + ' queries'
-              : null
-          "
         >
           <ion-label>{{ tab.label }}</ion-label>
-          @if (tab.id === 'queries' && queryCount() !== undefined) {
-            <ion-badge
-              class="overview-tab-count"
-              color="medium"
-              [attr.aria-label]="queryCount() + ' queries'"
-              >{{ queryCount() }}</ion-badge
-            >
-          }
         </ion-segment-button>
       }
     </ion-segment>
@@ -322,7 +313,6 @@
       [projectRef]="project()?.ref"
     />
   } @else if (activeTab() === 'databases') {
-    <sneat-source-entries />
     @if (projectItemsUnsupported()) {
       <sneat-datatug-list-card
         cardTitle="Databases"
