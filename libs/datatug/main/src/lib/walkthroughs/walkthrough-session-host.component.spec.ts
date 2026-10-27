@@ -1,4 +1,5 @@
 import { Component } from '@angular/core';
+import { Location } from '@angular/common';
 import {
   ComponentFixture,
   DeferBlockState,
@@ -48,6 +49,7 @@ import {
 import { WalkthroughSessionHostComponent, deepestPrimaryRoute } from './walkthrough-session-host.component';
 import { WalkthroughSourceReaderService } from './walkthrough-source-reader.service';
 import { WALKTHROUGH_TRAINING_COPY } from './walkthrough-training-copy';
+import { ProductActivityService } from '../services/product-activity.service';
 
 const PROJECT: IProjectRef = {
   storeId: 'local-agent',
@@ -103,6 +105,41 @@ function chapterDeclaration(): Uint8Array {
               why: 'Pick one.',
               target: { kind: 'query', queryId: 'q1' },
               done: { kind: 'query-run' },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+}
+
+/** Two ordinary steps: an explicit Got it, then an observable query run. */
+function twoStepDeclaration(): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      schema: 'datatug-walkthrough/1',
+      id: 'tour',
+      version: 1,
+      title: 'Tour',
+      chapters: [
+        {
+          id: 'find',
+          title: 'Find the customer',
+          why: 'Find them.',
+          steps: [
+            {
+              id: 'pick',
+              title: 'Pick a customer',
+              why: 'Pick one.',
+              target: { kind: 'query', queryId: 'q1' },
+              done: { kind: 'acknowledged' },
+            },
+            {
+              id: 'read',
+              title: 'Read the invoices',
+              why: 'Read them.',
+              target: { kind: 'query', queryId: 'q2' },
+              done: { kind: 'query-run', minRows: 1 },
             },
           ],
         },
@@ -395,6 +432,35 @@ function readResult(project: IProjectRef = PROJECT) {
 
 const chapterAt = (chapterId = 'find'): string =>
   projectPageHref(PROJECT, ['walkthrough', 'tour', chapterId]);
+const queryAt = (queryId: string): string =>
+  withQuery(projectPageHref(PROJECT, ['query', queryId]), `id=${queryId}`);
+const guidedAt = withQuery(chapterAt(), 'mode=guided');
+
+function twoStepReceipt(): Receipt {
+  const state = receipt();
+  const bytes = twoStepDeclaration();
+  state.read.mockImplementation(async (request: { project: IProjectRef }) => ({
+    kind: 'read',
+    declaringProject: request.project,
+    path: 'walkthroughs/tour/walkthrough.json',
+    bytes,
+    commit: 'a'.repeat(40),
+    host: 'raw.githubusercontent.com',
+    byteLength: bytes.byteLength,
+  }));
+  return state;
+}
+
+function shellControl(
+  fixture: ComponentFixture<SessionRootComponent>,
+  testId: string,
+): HTMLElement {
+  const element = fixture.nativeElement.querySelector(
+    `[data-testid="${testId}"]`,
+  ) as HTMLElement | null;
+  if (element === null) throw new Error(`Missing ${testId}`);
+  return element;
+}
 
 describe('WalkthroughSessionHostComponent', () => {
   beforeEach(() => {
@@ -456,7 +522,10 @@ describe('WalkthroughSessionHostComponent', () => {
     await go(
       fixture,
       router,
-      projectPageHref(PROJECT, ['walkthrough', 'tour', 'find']),
+      withQuery(
+        projectPageHref(PROJECT, ['walkthrough', 'tour', 'find']),
+        'mode=guided',
+      ),
     );
     await vi.waitFor(() => {
       fixture.detectChanges();
@@ -470,6 +539,28 @@ describe('WalkthroughSessionHostComponent', () => {
     expect(page?.state).toBe(coordinator);
     expect(coordinator.chapter()?.id).toBe('find');
     expect(pointerOf(state)?.chapterId).toBe('find');
+  });
+
+  it('does not construct the guide runtime on a non-project route', async () => {
+    const state = receipt();
+    await TestBed.configureTestingModule({
+      imports: [SessionRootComponent],
+      providers: providersFor(state),
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SessionRootComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const router = TestBed.inject(Router);
+    await go(fixture, router, '/login');
+    fixture.detectChanges();
+
+    const host = fixture.debugElement.query(
+      By.directive(WalkthroughSessionHostComponent),
+    )?.componentInstance as
+      | { owner(): WalkthroughRouteCoordinator | undefined }
+      | undefined;
+    expect(host?.owner()).toBeUndefined();
+    expect(state.read).not.toHaveBeenCalled();
   });
 
   it('binds the same root owner into the real host component', async () => {
@@ -588,20 +679,29 @@ describe('WalkthroughSessionHostComponent', () => {
     const readinessCalls = state.readiness.mock.calls.length;
     const copyCalls = state.resolveCopy.mock.calls.length;
 
+    // The Explore entry resolved to its native target; a mode switch on that
+    // target is presentation only and never rewrites the target's address.
+    expect(router.url).toBe(
+      withQuery(projectPageHref(PROJECT, ['query', 'q1']), 'id=q1'),
+    );
     coordinator.setMode('guided');
-    await vi.waitFor(() => {
-      expect(router.url).toContain('mode=guided');
-    });
     await fixture.whenStable();
     fixture.detectChanges();
 
     expect(coordinator.mode()).toBe('guided');
     expect(coordinator.chapter()?.id).toBe('find');
+    expect(router.url).toBe(
+      withQuery(projectPageHref(PROJECT, ['query', 'q1']), 'id=q1'),
+    );
     expect(state.read).toHaveBeenCalledTimes(reads);
     expect(state.readiness).toHaveBeenCalledTimes(readinessCalls);
     expect(state.resolveCopy).toHaveBeenCalledTimes(copyCalls);
 
-    // Removing a mode set by the guide itself is still a deliberate change.
+    // Removing a mode named by the guide's own chapter address is still a
+    // deliberate change; returning to the native target keeps the guide.
+    coordinator.openChapter('find', 'guided');
+    await fixture.whenStable();
+    fixture.detectChanges();
     await go(fixture, router, chapterAt());
     expect(coordinator.mode()).toBe('explore');
     expect(pointerOf(state)?.mode).toBe('explore');
@@ -649,9 +749,12 @@ describe('WalkthroughSessionHostComponent', () => {
     });
 
     expect(coordinator.chapter()?.id).toBe('find');
-    expect(router.url).toBe(withQuery(chapterAt(), 'mode=explore'));
-    // The initial admission plus exactly one canonical-address admission; the
-    // host does not add a third.
+    // The canonical chapter admission resolves its declared Explore entry and
+    // replaces the former-id address; the self-issued target transfer does not
+    // add a third declaration read.
+    expect(router.url).toBe(
+      withQuery(projectPageHref(PROJECT, ['query', 'q1']), 'id=q1'),
+    );
     expect(state.read).toHaveBeenCalledTimes(2);
   });
 
@@ -812,7 +915,9 @@ describe('WalkthroughSessionHostComponent', () => {
     expect(coordinator.declaration()).toBeUndefined();
     expect(coordinator.resolvedProject()).toBeUndefined();
     expect(pointerOf(state)).toBeDefined();
-    expect(router.url).toBe(chapterAt());
+    expect(router.url).toBe(
+      withQuery(projectPageHref(PROJECT, ['query', 'q1']), 'id=q1'),
+    );
 
     release(false);
     await navigation;
@@ -821,7 +926,9 @@ describe('WalkthroughSessionHostComponent', () => {
       expect(coordinator.phase()).toBe('ready');
     });
     expect(coordinator.chapter()?.id).toBe('find');
-    expect(router.url).toBe(chapterAt());
+    expect(router.url).toBe(
+      withQuery(projectPageHref(PROJECT, ['query', 'q1']), 'id=q1'),
+    );
   });
 
   it('keeps the admitted chapter and declaring origin across same-project native targets', async () => {
@@ -1248,6 +1355,227 @@ describe('WalkthroughSessionHostComponent', () => {
     expect(router.url).toBe(projectPageHref(PROJECT, ['query', 'q1']));
     expect(coordinator.chapter()?.id).toBe('find');
     expect(pointerOf(state)).toBeDefined();
+  });
+
+  it('Explore cold chapter link opens the declared entry target once and Back leaves', async () => {
+    const state = receipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, projectPageHref(PROJECT));
+    await go(fixture, router, chapterAt());
+
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+      expect(router.url).toBe(queryAt('q1'));
+    });
+    expect(state.read).toHaveBeenCalledTimes(1);
+    expect(
+      shellControl(fixture, 'walkthrough-shell-position').textContent,
+    ).toContain('Find the customer');
+    expect(
+      shellControl(fixture, 'walkthrough-shell').getAttribute('data-mode'),
+    ).toBe('explore');
+
+    TestBed.inject(Location).back();
+    await vi.waitFor(() =>
+      expect(TestBed.inject(Location).path()).toBe(projectPageHref(PROJECT)),
+    );
+  });
+
+  it('Guided shell controls act on the admitted cursor and open only on Show me', async () => {
+    const state = twoStepReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, guidedAt);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    expect(coordinator.cursorStepId()).toBe('pick');
+    expect(router.url).toBe(guidedAt);
+
+    // Got it is the explicit acknowledged condition of the displayed step.
+    shellControl(fixture, 'walkthrough-shell-acknowledge').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(
+      coordinator.steps().find((row) => row.step.id === 'pick')?.status,
+    ).toBe('complete');
+    expect(coordinator.cursorStepId()).toBe('pick');
+    expect(router.url).toBe(guidedAt);
+
+    // Next moves the cursor only: no completion and no navigation.
+    shellControl(fixture, 'walkthrough-shell-next').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(coordinator.cursorStepId()).toBe('read');
+    expect(router.url).toBe(guidedAt);
+
+    // Show me opens the admitted step target through the native route.
+    shellControl(fixture, 'walkthrough-shell-show-target').click();
+    await vi.waitFor(() => expect(router.url).toBe(queryAt('q2')));
+
+    // Previous moves back and opens that step's target without undoing work.
+    shellControl(fixture, 'walkthrough-shell-previous').click();
+    await vi.waitFor(() => expect(router.url).toBe(queryAt('q1')));
+    expect(coordinator.cursorStepId()).toBe('pick');
+    expect(
+      coordinator.steps().find((row) => row.step.id === 'pick')?.status,
+    ).toBe('complete');
+  });
+
+  it('Skip records a skip then advances; Restart clears progress to the first step', async () => {
+    const state = twoStepReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, guidedAt);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    shellControl(fixture, 'walkthrough-shell-skip').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(coordinator.cursorStepId()).toBe('read');
+    expect(
+      coordinator.steps().find((row) => row.step.id === 'pick')?.status,
+    ).toBe('skipped');
+    expect(router.url).toBe(guidedAt);
+
+    shellControl(fixture, 'walkthrough-shell-restart').click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+      expect(coordinator.cursorStepId()).toBe('pick');
+      expect(
+        coordinator.steps().every((row) => row.status === 'pending'),
+      ).toBe(true);
+    });
+    expect(router.url).toBe(guidedAt);
+    expect(pointerOf(state)?.chapterId).toBe('find');
+  });
+
+  it('Explore checklist opens that step target without completing it', async () => {
+    const state = twoStepReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, chapterAt());
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(router.url).toBe(queryAt('q1'));
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    shellControl(fixture, 'walkthrough-shell-checklist-toggle').click();
+    fixture.detectChanges();
+    const row = fixture.nativeElement.querySelector(
+      '[data-testid="walkthrough-shell-checklist"] [data-step-id="read"]',
+    ) as HTMLElement | null;
+    expect(row).not.toBeNull();
+    row?.click();
+    await vi.waitFor(() => expect(router.url).toBe(queryAt('q2')));
+    expect(coordinator.cursorStepId()).toBe('read');
+    expect(
+      coordinator.steps().find((candidate) => candidate.step.id === 'read')
+        ?.status,
+    ).toBe('pending');
+  });
+
+  it('Explore Next uses the declaration finish exit, not the checklist', async () => {
+    const state = twoStepReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, chapterAt());
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(router.url).toBe(queryAt('q1'));
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    // No checklist item is complete, and the exit is still available.
+    expect(
+      coordinator.steps().every((row) => row.status === 'pending'),
+    ).toBe(true);
+    shellControl(fixture, 'walkthrough-shell-next').click();
+    await vi.waitFor(() => {
+      expect(router.url).toBe(
+        projectPageHref(PROJECT, ['walkthrough', 'tour']),
+      );
+    });
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="walkthrough-shell"]',
+      ),
+    ).toBeNull();
+  });
+
+  it('a completion from activity announces without advancing the cursor', async () => {
+    const state = twoStepReceipt();
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, guidedAt);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+
+    // Skip the read-and-acknowledge first step so the observable query step
+    // is current, then publish its ordinary completion signal.
+    shellControl(fixture, 'walkthrough-shell-skip').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(coordinator.cursorStepId()).toBe('read');
+
+    TestBed.inject(ProductActivityService).publish({
+      signal: 'query.completed',
+      project: { storeId: PROJECT.storeId, projectId: PROJECT.projectId },
+      queryId: 'q2',
+      ok: true,
+      rowCount: 1,
+    });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(
+        coordinator.steps().find((row) => row.step.id === 'read')?.status,
+      ).toBe('complete');
+    });
+    expect(coordinator.cursorStepId()).toBe('read');
+    expect(router.url).toBe(guidedAt);
+    expect(
+      shellControl(fixture, 'walkthrough-shell-announcement').textContent,
+    ).toContain('Read the invoices');
+    expect(
+      shellControl(fixture, 'walkthrough-shell-next').textContent,
+    ).toContain('Next');
+  });
+
+  it('Copy link uses the declaring chapter address and Exit keeps a native target', async () => {
+    const state = receipt();
+    state.store.writeActivePointer({
+      declaringProject: PROJECT,
+      walkthroughId: 'tour',
+      chapterId: 'find',
+      mode: 'explore',
+      resolvedProject: CLONE,
+    });
+    const { fixture, router, coordinator } = await bootstrap(state);
+    await go(fixture, router, projectPageHref(CLONE, ['query', 'q1']));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(coordinator.phase()).toBe('ready');
+    });
+    expect(coordinator.resolvedProject()).toEqual(CLONE);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    shellControl(fixture, 'walkthrough-shell-copy-link').click();
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(chapterAt());
+    });
+
+    shellControl(fixture, 'walkthrough-shell-exit').click();
+    fixture.detectChanges();
+    expect(pointerOf(state)).toBeUndefined();
+    expect(coordinator.chapter()).toBeUndefined();
+    expect(router.url).toBe(projectPageHref(CLONE, ['query', 'q1']));
   });
 
   it('removes its router subscription with the host', async () => {

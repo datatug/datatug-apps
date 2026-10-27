@@ -202,7 +202,9 @@ describe('WalkthroughShellComponent', () => {
     expect(commands).toEqual([{ kind: 'skip' }]);
     commands.length = 0;
     control('walkthrough-shell-acknowledge').click();
-    expect(commands).toEqual([{ kind: 'acknowledge' }]);
+    expect(commands).toEqual([
+      { kind: 'acknowledge', stepId: 'open-order' },
+    ]);
 
     render(
       view({ acknowledgeEligible: true, step: step({ status: 'complete' }) }),
@@ -395,6 +397,9 @@ describe('WalkthroughShellComponent', () => {
       { kind: 'select-step', stepId: 'find-order' },
       { kind: 'select-step', stepId: 'open-order' },
     ]);
+
+    click('walkthrough-shell-copy-link');
+    expect(commands.at(-1)).toEqual({ kind: 'copy-link' });
 
     next.click();
     expect(commands.at(-1)).toEqual({ kind: 'next' });

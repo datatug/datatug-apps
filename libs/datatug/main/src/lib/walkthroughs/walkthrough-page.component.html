@@ -264,26 +264,6 @@
                 >
               </sneat-datatug-notice-card>
             }
-
-            <div class="walkthrough-nav">
-              @if (state.previousChapter(); as previous) {
-                <ion-button
-                  fill="clear"
-                  (click)="state.openChapter(previous.id, state.mode())"
-                  >Previous: {{ previous.title }}</ion-button
-                >
-              }
-              <ion-button fill="clear" (click)="state.openIndex()"
-                >All chapters</ion-button
-              >
-              @if (state.nextChapter(); as next) {
-                <ion-button
-                  fill="clear"
-                  (click)="state.openChapter(next.id, state.mode())"
-                  >Next: {{ next.title }}</ion-button
-                >
-              }
-            </div>
           }
           @default {
             <sneat-datatug-notice-card

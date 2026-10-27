@@ -88,8 +88,9 @@ export type WalkthroughShellCommand =
   | { readonly kind: 'previous' }
   | { readonly kind: 'next' }
   | { readonly kind: 'skip' }
-  | { readonly kind: 'acknowledge' }
+  | { readonly kind: 'acknowledge'; readonly stepId: string }
   | { readonly kind: 'restart' }
   | { readonly kind: 'explore' }
   | { readonly kind: 'exit' }
+  | { readonly kind: 'copy-link' }
   | { readonly kind: 'select-step'; readonly stepId: string };

@@ -1,4 +1,4 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, DeferBlockState, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
@@ -28,7 +28,18 @@ interface ShellInternals {
 const peek = (c: DatatugAppComponent): ShellInternals =>
   c as unknown as ShellInternals;
 
-import { DatatugAppComponent, WALKTHROUGH_SESSION_HOST_LOADER } from './datatug-app.component';
+import {
+  DatatugAppComponent,
+  WALKTHROUGH_SESSION_HOST_LOADER,
+  WalkthroughSessionHostSlotComponent,
+} from './datatug-app.component';
+
+@Component({
+  selector: 'sneat-test-walkthrough-dock-host',
+  template: '<p>guide</p>',
+  standalone: true,
+})
+class TestWalkthroughDockHostComponent {}
 
 describe('AppComponent', () => {
   let fixture: ComponentFixture<DatatugAppComponent>;
@@ -240,6 +251,102 @@ describe('DatatugAppComponent — lazy walkthrough session host', () => {
     fixture.detectChanges();
     return fixture;
   };
+
+  it('reserves only the measured guide height and clears the reservation', async () => {
+    const fixture = await render();
+    const app = fixture.nativeElement.querySelector('ion-app') as HTMLElement;
+    const height = (
+      fixture.componentInstance as unknown as {
+        walkthroughDockHeight: { set(value: number): void };
+      }
+    ).walkthroughDockHeight;
+
+    expect(app.classList.contains('walkthrough-docked')).toBe(false);
+    expect(
+      app.style.getPropertyValue('--datatug-walkthrough-dock-height'),
+    ).toBe('0px');
+
+    height.set(120);
+    fixture.detectChanges();
+    expect(app.classList.contains('walkthrough-docked')).toBe(true);
+    expect(
+      app.style.getPropertyValue('--datatug-walkthrough-dock-height'),
+    ).toBe('120px');
+
+    height.set(0);
+    fixture.detectChanges();
+    expect(app.classList.contains('walkthrough-docked')).toBe(false);
+    expect(
+      app.style.getPropertyValue('--datatug-walkthrough-dock-height'),
+    ).toBe('0px');
+  });
+
+  it('measures the dock content and resets the reservation on removal', async () => {
+    TestBed.resetTestingModule();
+    let observerCallback: ResizeObserverCallback | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        public constructor(callback: ResizeObserverCallback) {
+          observerCallback = callback;
+        }
+        public observe(): void {
+          // The test drives the one measured element directly.
+        }
+        public disconnect(): void {
+          disconnect();
+        }
+      },
+    );
+    await TestBed.configureTestingModule({
+      imports: [WalkthroughSessionHostSlotComponent],
+      providers: [
+        {
+          provide: WALKTHROUGH_SESSION_HOST_LOADER,
+          useValue: () => Promise.resolve(TestWalkthroughDockHostComponent),
+        },
+        {
+          provide: ErrorLogger,
+          useValue: {
+            logError: vi.fn(),
+            logErrorHandler: vi.fn(() => vi.fn()),
+          },
+        },
+      ],
+    }).compileComponents();
+    const slot = TestBed.createComponent(WalkthroughSessionHostSlotComponent);
+    const heights: number[] = [];
+    slot.componentInstance.dockHeightChange.subscribe((height) =>
+      heights.push(height),
+    );
+    slot.detectChanges();
+    await slot.whenStable();
+    slot.detectChanges();
+
+    const dock = slot.nativeElement.querySelector(
+      '.walkthrough-dock',
+    ) as HTMLElement;
+    Object.defineProperty(dock, 'offsetHeight', {
+      configurable: true,
+      value: 120,
+    });
+    observerCallback?.([], {} as ResizeObserver);
+    expect(heights.at(-1)).toBe(120);
+
+    // An inactive guide shrinks to nothing: the reservation follows the
+    // measured content instead of keeping a phantom slot.
+    Object.defineProperty(dock, 'offsetHeight', {
+      configurable: true,
+      value: 0,
+    });
+    observerCallback?.([], {} as ResizeObserver);
+    expect(heights.at(-1)).toBe(0);
+
+    slot.destroy();
+    expect(disconnect).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 
   it('keeps the session host inside one idle defer block, out of the eager render', async () => {
     const fixture = await render();

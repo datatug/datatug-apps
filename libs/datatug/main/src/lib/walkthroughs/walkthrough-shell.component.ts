@@ -172,8 +172,18 @@ export class WalkthroughShellComponent {
     this.emit({ kind: 'skip' });
   }
 
+  /**
+   * The displayed step id is part of the command: a stale DOM that survived a
+   * manual step change cannot acknowledge the step that is current now.
+   */
   protected acknowledge(): void {
-    this.emit({ kind: 'acknowledge' });
+    const stepId = this.view().step?.id;
+    if (stepId === undefined) return;
+    this.emit({ kind: 'acknowledge', stepId });
+  }
+
+  protected copyLink(): void {
+    this.emit({ kind: 'copy-link' });
   }
 
   protected restart(): void {

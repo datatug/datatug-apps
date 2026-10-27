@@ -1,4 +1,8 @@
-<ion-app [class.compact-header-mode]="compactHeader()">
+<ion-app
+  [class.compact-header-mode]="compactHeader()"
+  [class.walkthrough-docked]="walkthroughDockHeight() > 0"
+  [style.--datatug-walkthrough-dock-height]="walkthroughDockHeight() + 'px'"
+>
   <!--
     Compact application header for narrow layouts (UX brief §1): when the
     side panel is hidden there was no header/menu affordance at all. Sits
@@ -73,6 +77,8 @@
     injects is created with it, never during the eager app bootstrap.
   -->
   @defer (on idle) {
-    <sneat-datatug-walkthrough-session-host-slot />
+    <sneat-datatug-walkthrough-session-host-slot
+      (dockHeightChange)="walkthroughDockHeight.set($event)"
+    />
   }
 </ion-app>

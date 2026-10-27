@@ -3,12 +3,15 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   EnvironmentInjector,
   InjectionToken,
   afterNextRender,
   computed,
   inject,
+  output,
   signal,
+  viewChild,
   type Type,
 } from '@angular/core';
 import { NgComponentOutlet } from '@angular/common';
@@ -70,19 +73,47 @@ export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
 @Component({
   selector: 'sneat-datatug-walkthrough-session-host-slot',
   template: `
-    @if (component(); as component) {
-      <ng-container *ngComponentOutlet="component" />
-    }
+    <div #dock class="walkthrough-dock">
+      @if (component(); as component) {
+        <ng-container *ngComponentOutlet="component" />
+      }
+    </div>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [NgComponentOutlet],
 })
 export class WalkthroughSessionHostSlotComponent {
   protected readonly component = signal<Type<unknown> | undefined>(undefined);
+  /**
+   * The measured height of the rendered guide, so the app's content area is
+   * inset by exactly what the shell occupies and by nothing when it is absent.
+   */
+  readonly dockHeightChange = output<number>();
+  private readonly dock = viewChild<ElementRef<HTMLElement>>('dock');
+  private observer: ResizeObserver | undefined;
+  private lastHeight = 0;
   private readonly loadHost = inject(WALKTHROUGH_SESSION_HOST_LOADER);
   private readonly errorLogger = inject(ErrorLogger);
 
   public constructor() {
+    afterNextRender(() => {
+      const element = this.dock()?.nativeElement;
+      if (element === undefined) return;
+      if (typeof ResizeObserver === 'undefined') {
+        this.publishHeight(element.offsetHeight);
+        return;
+      }
+      this.observer = new ResizeObserver(() => {
+        const current = this.dock()?.nativeElement;
+        if (current !== undefined) this.publishHeight(current.offsetHeight);
+      });
+      this.observer.observe(element);
+      this.publishHeight(element.offsetHeight);
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.observer?.disconnect();
+      this.observer = undefined;
+    });
     void this.loadHost()
       .then((component) => this.component.set(component))
       .catch((reason: unknown) => {
@@ -100,6 +131,13 @@ export class WalkthroughSessionHostSlotComponent {
           { report: false, feedback: false, show: false },
         );
       });
+  }
+
+  private publishHeight(height: number): void {
+    const rounded = Math.max(0, Math.ceil(height));
+    if (rounded === this.lastHeight) return;
+    this.lastHeight = rounded;
+    this.dockHeightChange.emit(rounded);
   }
 }
 
@@ -170,6 +208,8 @@ export class DatatugAppComponent {
   );
   private readonly menuController = inject(MenuController);
   private readonly errorLogger = inject(ErrorLogger);
+  /** The shell's measured height; zero when there is no admitted guide. */
+  protected readonly walkthroughDockHeight = signal(0);
 
   // Single source for the side-panel breakpoint: at or above it the split
   // pane reveals the panel, below it the shell renders its own compact

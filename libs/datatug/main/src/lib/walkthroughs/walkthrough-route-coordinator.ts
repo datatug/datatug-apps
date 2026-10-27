@@ -54,6 +54,7 @@ import {
 } from './walkthrough-state';
 import {
   evaluateWalkthroughCondition,
+  resolveWalkthroughTarget,
   type WalkthroughConditionEvidence,
   type WalkthroughEvaluationContext,
   type WalkthroughReadinessStatus,
@@ -66,7 +67,18 @@ import type {
   WalkthroughChapter,
   WalkthroughDeclaration,
   WalkthroughStep,
+  WalkthroughTarget,
 } from './walkthrough-contract';
+import type {
+  WalkthroughShellCommand,
+  WalkthroughShellNotice,
+  WalkthroughShellView,
+} from './walkthrough-shell-model';
+import {
+  walkthroughTargetName,
+  walkthroughTargetRoute,
+  type WalkthroughTargetRoute,
+} from './walkthrough-target-route';
 import type { WalkthroughIssue } from './walkthrough-error';
 import {
   evaluateWalkthroughChapterAccess,
@@ -632,6 +644,77 @@ export class WalkthroughRouteCoordinator {
   readonly previousChapter = computed(() => this.#neighbourChapter(-1));
   readonly nextChapter = computed(() => this.#neighbourChapter(1));
 
+  /**
+   * The narrow view of the one persistent Guided/Explore shell. It exists only
+   * for an admitted, allowed chapter: loading, sign-in, training-copy and
+   * refusal states keep their own page prompt and never expose stale private
+   * controls here.
+   */
+  readonly shellView = computed<WalkthroughShellView | undefined>(() => {
+    if (this.phase() !== 'ready' || this.access()?.kind !== 'allowed') {
+      return undefined;
+    }
+    const chapter = this.chapter();
+    const resolved = this.resolvedProject();
+    const declaring = this.declaringProject();
+    if (chapter === undefined || resolved === undefined || declaring === undefined)
+      return undefined;
+    const mode = this.mode();
+    const eligible = chapter.steps.filter((step) => step.modes.includes(mode));
+    const rows = this.steps();
+    const cursor = this.cursorStepId();
+    const index = eligible.findIndex((step) => step.id === cursor);
+    const current =
+      index < 0 ? undefined : rows.find((row) => row.step.id === cursor);
+    const target = current?.step.target;
+    const route = target === undefined ? undefined : this.#targetRoute(target);
+    const boardAction =
+      current !== undefined &&
+      target?.kind === 'board' &&
+      target.tutorial === true &&
+      route?.kind === 'href';
+    return {
+      chapter: { title: chapter.title, why: chapter.why },
+      step:
+        current === undefined
+          ? null
+          : {
+              id: current.step.id,
+              title: current.step.title,
+              why: current.step.why,
+              hint: current.step.hint,
+              status: current.status,
+              ordinal: index + 1,
+              total: eligible.length,
+            },
+      mode,
+      boardAction,
+      checklist: rows
+        .filter((row) => row.step.modes.includes(mode))
+        .map((row) => ({
+          id: row.step.id,
+          title: row.step.title,
+          status: row.status,
+          current: row.step.id === cursor,
+        })),
+      busy: false,
+      notice: this.#shellNoticeFor(current?.step, route),
+      canPrevious: index > 0,
+      canNext: true,
+      acknowledgeEligible:
+        current?.step.done.kind === 'acknowledged' &&
+        current.status === 'pending',
+      focusRequest: this.#shellFocusRequest(),
+      announcement: this.#shellAnnouncement(),
+    };
+  });
+
+  readonly #shellFocusRequest = signal(0);
+  readonly #shellAnnouncement = signal('');
+  readonly #shellNotice = signal<WalkthroughShellNotice | undefined>(undefined);
+  /** The one Explore entry-target navigation of this admission. */
+  #entryTargetOpenedKey = '';
+
   #signedIn = false;
   #resolved?: IProjectRef;
   #progress?: WalkthroughProgressStore;
@@ -929,6 +1012,179 @@ export class WalkthroughRouteCoordinator {
     this.#applyEvidence({ kind: 'acknowledged', stepId });
   }
 
+  /**
+   * One explicit shell intent. Every branch re-reads the admitted context it
+   * currently owns, so a control rendered for another step or another chapter
+   * cannot act on the newest one. Exit alone works while there is no admitted
+   * chapter, because it is the way out of a refusal.
+   */
+  public runShellCommand(command: WalkthroughShellCommand): void {
+    if (command.kind === 'exit') {
+      this.exitWalkthrough();
+      return;
+    }
+    const context = this.#admittedContext();
+    if (context === undefined) return;
+    // A board-action step delegates every control but Exit to the board
+    // tutorial; the shell already hides them, and this is the second guard.
+    if (this.shellView()?.boardAction === true) return;
+    switch (command.kind) {
+      case 'show-target':
+        this.#openCurrentTarget(false);
+        return;
+      case 'previous':
+        this.#openPreviousStep();
+        return;
+      case 'next':
+        if (this.mode() === EXPLORE) this.#leaveChapter();
+        else this.#advanceGuidedCursor();
+        return;
+      case 'skip':
+        if (this.mode() === GUIDED) this.#skipCurrentAndAdvance();
+        return;
+      case 'acknowledge':
+        if (command.stepId === this.cursorStepId())
+          this.acknowledgeCurrentStep();
+        return;
+      case 'restart':
+        void this.restart();
+        return;
+      case 'explore':
+        this.setMode(EXPLORE);
+        return;
+      case 'copy-link':
+        void this.copyChapterLink();
+        return;
+      case 'select-step':
+        this.#selectExploreStep(command.stepId);
+        return;
+    }
+  }
+
+  /**
+   * Copies the stable DECLARING chapter address: the declaring project, the
+   * walkthrough and its canonical chapter id, with no mode, resolved clone,
+   * captured value or other query content.
+   */
+  public async copyChapterLink(): Promise<void> {
+    const href = this.#declaringChapterHref();
+    if (href === '') return;
+    const clipboard = globalThis.navigator?.clipboard;
+    if (clipboard === undefined || typeof clipboard.writeText !== 'function') {
+      this.#shellNotice.set({
+        text: 'This browser did not allow copying the chapter link.',
+        tone: 'warning',
+      });
+      return;
+    }
+    try {
+      await clipboard.writeText(href);
+      this.#shellNotice.set(undefined);
+      this.#shellAnnouncement.set('Chapter link copied.');
+    } catch {
+      this.#shellNotice.set({
+        text: 'This browser did not allow copying the chapter link.',
+        tone: 'warning',
+      });
+    }
+  }
+
+  /**
+   * Exit clears the active pointer and the private guide, exactly as the owner
+   * already did. A native target route stays where it is; a standalone
+   * walkthrough page returns to the project page.
+   */
+  public exitWalkthrough(): void {
+    const onWalkthroughPage = this.#onWalkthroughRoute();
+    const projectHref = this.projectHref();
+    this.clearActivePointer();
+    if (onWalkthroughPage && projectHref !== '/') {
+      void this.#router.navigateByUrl(projectHref);
+    }
+  }
+
+  /**
+   * Restart clears this walkthrough's progress and pointer in this tab, then
+   * re-enters the first chapter through the ordinary admission gates. It does
+   * not touch project data; a board-tutorial reset is requested only through a
+   * real owner port.
+   */
+  public async restart(): Promise<void> {
+    const declaration = this.declaration();
+    const declaring = this.declaringProject();
+    const resolved = this.resolvedProject();
+    const walkthroughId = this.walkthroughId();
+    const chapterId = this.chapterId();
+    if (
+      declaration === undefined ||
+      declaring === undefined ||
+      resolved === undefined ||
+      !walkthroughId
+    ) {
+      return;
+    }
+    const first = declaration.chapters[0];
+    if (first === undefined) return;
+    const mode = this.mode();
+    const targetHref = withQuery(
+      projectPageHref(resolved, ['walkthrough', walkthroughId, first.id]),
+      `mode=${mode}`,
+    );
+    const warning = this.storageWarning();
+    let result: ReturnType<WalkthroughStateStore['restart']>;
+    try {
+      result = this.#store.restart({
+        declaringProject: declaring,
+        walkthroughId,
+        // The declaration's board-action steps name the sessions a real owner
+        // reset would clear. No reset callback means no board session is
+        // touched; it never falls back to project data.
+        boardIds: declaration.chapters.flatMap((chapter) =>
+          chapter.steps
+            .filter(
+              (step) =>
+                step.target.kind === 'board' && step.target.tutorial === true,
+            )
+            .map((step) => step.target.boardId ?? ''),
+        ),
+      });
+    } catch {
+      this.#shellNotice.set({
+        text: 'This walkthrough could not be restarted.',
+        tone: 'danger',
+      });
+      return;
+    }
+    this.#fence();
+    this.#resetSurface();
+    this.phase.set('loading');
+    this.#mergeWarning(warning);
+    this.#mergeWarning(result.warning);
+    this.#shellAnnouncement.set('');
+    this.#shellNotice.set(undefined);
+    if (
+      this.#onWalkthroughRoute() &&
+      chapterId === first.id &&
+      targetHref !== '/'
+    ) {
+      // Already on the canonical first chapter address: a navigation to the
+      // same URL is ignored, so re-admit the bound address explicitly.
+      await this.load();
+      return;
+    }
+    if (targetHref !== '/') {
+      await this.#navigateToChapter(
+        declaring,
+        resolved,
+        walkthroughId,
+        first.id,
+        mode,
+        false,
+        false,
+      );
+    }
+  }
+
   /** Ionic has kept this page alive but left it: show no private content. */
   public suspend(): void {
     if (this.#destroyed) return;
@@ -1148,6 +1404,309 @@ export class WalkthroughRouteCoordinator {
     // no private presentation around it.
     this.#mergeWarning(warning);
     this.#mergeWarning(cleared.warning);
+  }
+
+  /** The native route of one declared target, or the honest unavailable state. */
+  #targetRoute(target: WalkthroughTarget): WalkthroughTargetRoute {
+    const resolved = this.resolvedProject();
+    const progress = this.#progress;
+    if (resolved === undefined || progress === undefined) {
+      return {
+        kind: 'unavailable',
+        reason: 'No admitted project owns this step.',
+        target: walkthroughTargetName(target),
+      };
+    }
+    const resolution = resolveWalkthroughTarget(
+      target,
+      progress.progress.captures,
+    );
+    if (resolution.kind === 'refused') {
+      return {
+        kind: 'unavailable',
+        reason:
+          resolution.detail ??
+          'This version of DataTug does not know this target.',
+        target: walkthroughTargetName(target),
+      };
+    }
+    // The board tutorial's eligibility provider is a separate native contract;
+    // until it exists, opening the board with the tutorial query would silently
+    // show the ordinary board and claim a step the visitor cannot take.
+    if (resolution.target.kind === 'board' && resolution.target.tutorial) {
+      return {
+        kind: 'unavailable',
+        reason:
+          'The board tutorial eligibility provider is not wired yet, so this board-action step cannot run.',
+        target: walkthroughTargetName(target),
+      };
+    }
+    return walkthroughTargetRoute(resolution.target, {
+      project: resolved,
+      walkthroughId: this.walkthroughId(),
+    });
+  }
+
+  /** Plain visitor words for the current step's state, never admission jargon. */
+  #shellNoticeFor(
+    step: WalkthroughStep | undefined,
+    route: WalkthroughTargetRoute | undefined,
+  ): WalkthroughShellNotice | null {
+    const transient = this.#shellNotice();
+    if (transient !== undefined) return transient;
+    if (step === undefined) return null;
+    if (step.support === 'needs-newer') {
+      return {
+        text: 'This step needs a newer version of DataTug.',
+        tone: 'warning',
+      };
+    }
+    if (step.needs === 'readiness') {
+      const prerequisite = this.prerequisiteChapter();
+      return {
+        text:
+          prerequisite === undefined
+            ? 'This step needs a prerequisite from an earlier chapter.'
+            : `This step needs "${prerequisite.title}" first.`,
+        tone: 'warning',
+      };
+    }
+    const readiness = this.readinessNotice();
+    if (readiness !== undefined) return { text: readiness, tone: 'warning' };
+    if (route?.kind === 'unavailable') {
+      return {
+        text: `This step is not available in this project (${route.target}).`,
+        tone: 'warning',
+      };
+    }
+    if (route?.kind === 'none') {
+      return { text: 'This step has no page to open.', tone: 'info' };
+    }
+    return null;
+  }
+
+  #declaringChapterHref(): string {
+    const declaring = this.declaringProject();
+    const walkthroughId = this.walkthroughId();
+    const chapter = this.chapter();
+    if (declaring === undefined || !walkthroughId || chapter === undefined)
+      return '';
+    const href = projectPageHref(declaring, [
+      'walkthrough',
+      walkthroughId,
+      chapter.id,
+    ]);
+    return href === '/' ? '' : href;
+  }
+
+  #openCurrentTarget(replaceUrl: boolean): void {
+    const stepId = this.cursorStepId();
+    if (stepId === '') return;
+    this.#openStepTarget(stepId, replaceUrl);
+  }
+
+  #openStepTarget(stepId: string, replaceUrl: boolean): void {
+    const chapter = this.chapter();
+    const step = chapter?.steps.find((candidate) => candidate.id === stepId);
+    if (step === undefined) return;
+    this.#openTarget(step.target, replaceUrl);
+  }
+
+  #openTarget(target: WalkthroughTarget, replaceUrl: boolean): boolean {
+    const route = this.#targetRoute(target);
+    if (route.kind === 'href') {
+      this.#shellNotice.set(undefined);
+      this.#navigateToHref(route.href, replaceUrl);
+      return true;
+    }
+    if (route.kind === 'unavailable') {
+      this.#shellNotice.set({
+        text: `This step is not available in this project (${route.target}).`,
+        tone: 'warning',
+      });
+      return false;
+    }
+    this.#shellNotice.set({
+      text: 'This step has no page to open.',
+      tone: 'info',
+    });
+    return false;
+  }
+
+  #openPreviousStep(): void {
+    const chapter = this.chapter();
+    if (chapter === undefined) return;
+    const eligible = chapter.steps.filter((step) =>
+      step.modes.includes(this.mode()),
+    );
+    const index = eligible.findIndex(
+      (step) => step.id === this.cursorStepId(),
+    );
+    if (index <= 0) return;
+    const previous = eligible[index - 1];
+    if (this.#moveCursor(previous.id)) {
+      this.#openStepTarget(previous.id, false);
+    }
+  }
+
+  /** Guided Next moves the cursor only: it never completes, executes or runs. */
+  #advanceGuidedCursor(): void {
+    const chapter = this.chapter();
+    if (chapter === undefined) return;
+    const eligible = chapter.steps.filter((step) =>
+      step.modes.includes(GUIDED),
+    );
+    const index = eligible.findIndex(
+      (step) => step.id === this.cursorStepId(),
+    );
+    if (index < 0) {
+      // The honest empty cursor is the all-consumed terminal: its Next is the
+      // real chapter-next/finish exit, never a silent jump back to step one.
+      this.#leaveChapter();
+      return;
+    }
+    if (index < eligible.length - 1) {
+      this.#moveCursor(eligible[index + 1].id);
+      return;
+    }
+    // The last step's Next is the real chapter-next/finish exit.
+    this.#leaveChapter();
+  }
+
+  /** Explicit Skip records the skip, then advances without completing. */
+  #skipCurrentAndAdvance(): void {
+    const chapter = this.chapter();
+    const progress = this.#progress;
+    const stepId = this.cursorStepId();
+    if (chapter === undefined || progress === undefined || stepId === '')
+      return;
+    const step = chapter.steps.find((candidate) => candidate.id === stepId);
+    if (step === undefined) return;
+    const write = progress.skip(stepId);
+    if (!write.applied && write.reason !== 'no-change') {
+      this.#mergeWarning(write.warning);
+      return;
+    }
+    this.#mergeWarning(write.warning);
+    this.#refreshSteps(
+      chapter,
+      progress.progress,
+      this.mode(),
+      this.readiness(),
+      stepId,
+    );
+    this.#shellNotice.set(undefined);
+    this.#advanceGuidedCursor();
+    this.#shellAnnouncement.set(`Step "${step.title}" skipped.`);
+  }
+
+  /** Explore checklist selection: its cursor and its target, never a completion. */
+  #selectExploreStep(stepId: string): void {
+    if (this.mode() !== EXPLORE) return;
+    if (!this.#moveCursor(stepId)) return;
+    this.#openStepTarget(stepId, false);
+  }
+
+  /**
+   * One manual cursor move. It writes only the bounded tab cursor, refreshes
+   * the displayed rows, asks the shell to focus its heading and never treats
+   * the move as a completion, skip, navigation or execution.
+   */
+  #moveCursor(stepId: string): boolean {
+    const chapter = this.chapter();
+    const progress = this.#progress;
+    if (chapter === undefined || progress === undefined) return false;
+    if (
+      !chapter.steps.some(
+        (step) => step.id === stepId && step.modes.includes(this.mode()),
+      )
+    ) {
+      return false;
+    }
+    const write = progress.moveTo(stepId);
+    if (!write.applied && write.reason !== 'no-change') {
+      this.#mergeWarning(write.warning);
+      return false;
+    }
+    this.#mergeWarning(write.warning);
+    this.#refreshSteps(
+      chapter,
+      progress.progress,
+      this.mode(),
+      this.readiness(),
+    );
+    this.#shellFocusRequest.update((request) => request + 1);
+    this.#shellAnnouncement.set('');
+    this.#shellNotice.set(undefined);
+    return true;
+  }
+
+  /** Next chapter, else the declaration's real finish exit. */
+  #leaveChapter(): void {
+    const next = this.nextChapter();
+    if (next !== undefined) {
+      this.openChapter(next.id, this.mode());
+      return;
+    }
+    const finish = this.declaration()?.finish;
+    switch (finish?.kind) {
+      case 'chapter':
+        this.openChapter(finish.chapter, this.mode());
+        return;
+      case 'walkthrough': {
+        const project = this.resolvedProject();
+        if (project === undefined) return;
+        const href = projectPageHref(project, [
+          'walkthrough',
+          finish.walkthrough,
+        ]);
+        if (href !== '/')
+          void this.#router.navigateByUrl(href).catch(() => false);
+        return;
+      }
+      case 'target':
+        this.#openTarget(finish.target, false);
+        return;
+      default:
+        this.openIndex();
+    }
+  }
+
+  /**
+   * A cold Explore chapter link opens the chapter's declared entry target once,
+   * replacing the chapter address so Back leaves the walkthrough instead of
+   * looping. It never derives route.loaded from the resulting URL.
+   */
+  #maybeOpenExploreEntry(
+    bound: BoundWalkthroughAddress,
+    chapter: WalkthroughChapter,
+  ): void {
+    if (this.mode() !== EXPLORE) return;
+    // Only an actual settled navigation can back a visible chapter link; a
+    // route object bound directly by a unit harness is not one.
+    if (!this.#router.navigated) return;
+    if (!bound.fromRoute || bound.address.chapterId === '' || bound.stepQuery)
+      return;
+    const key = addressKey(bound.address);
+    if (this.#entryTargetOpenedKey === key) return;
+    this.#entryTargetOpenedKey = key;
+    const entry =
+      chapter.steps.find((step) => step.id === chapter.entryStepId) ??
+      chapter.steps.find(
+        (step) => step.modes.includes(EXPLORE) && step.target.kind !== 'none',
+      );
+    if (entry === undefined) return;
+    const route = this.#targetRoute(entry.target);
+    if (route.kind === 'href') {
+      this.#navigateToHref(route.href, true);
+      return;
+    }
+    if (route.kind === 'unavailable') {
+      this.#shellNotice.set({
+        text: `This chapter's first step is not available in this project (${route.target}).`,
+        tone: 'warning',
+      });
+    }
   }
 
   async #load(
@@ -1551,6 +2110,7 @@ export class WalkthroughRouteCoordinator {
     this.#refreshSteps(chapter, progress.progress, mode, this.readiness());
     this.#pendingPresentation = undefined;
     this.phase.set('ready');
+    this.#maybeOpenExploreEntry(bound, chapter);
   }
 
   public setMode(mode: WalkthroughMode): void {
@@ -1912,6 +2472,20 @@ export class WalkthroughRouteCoordinator {
   }
 
   /**
+   * One native target navigation this coordinator issues itself. The token
+   * proves it to the host's own router subscription, so the already-admitted
+   * chapter survives the same-project transfer without a second declaration
+   * read; a manual navigation to the same route still admits normally.
+   */
+  #navigateToHref(href: string, replaceUrl: boolean): void {
+    const token = this.#issueSelfNavigation({ handledByIssuer: true });
+    void this.#router
+      .navigateByUrl(href, { replaceUrl, info: token })
+      .catch(() => false)
+      .finally(() => this.#settleSelfNavigation(token));
+  }
+
+  /**
    * One query-only navigation this coordinator issues itself (mode
    * canonicalization, a settled mode switch, the one-shot step cleanup): it
    * carries its own token, so only its echo is ignored and only its own
@@ -2185,6 +2759,17 @@ export class WalkthroughRouteCoordinator {
     if (write.applied) {
       this.#mergeWarning(write.warning);
       this.#refreshActivityRows(context);
+      const titles = completed
+        .map(
+          (stepId) =>
+            context.chapter.steps.find((step) => step.id === stepId)?.title,
+        )
+        .filter((title): title is string => title !== undefined);
+      if (titles.length === 1) {
+        this.#shellAnnouncement.set(`Step "${titles[0]}" completed.`);
+      } else if (titles.length > 1) {
+        this.#shellAnnouncement.set(`${titles.length} steps completed.`);
+      }
       return;
     }
     if (write.reason === 'no-change') return;
@@ -2375,6 +2960,9 @@ export class WalkthroughRouteCoordinator {
   #resetSurface(): void {
     this.#progress = undefined;
     this.#resolved = undefined;
+    this.#entryTargetOpenedKey = '';
+    this.#shellAnnouncement.set('');
+    this.#shellNotice.set(undefined);
     this.failure.set(undefined);
     this.declaration.set(undefined);
     this.chapter.set(undefined);

@@ -35,22 +35,32 @@
         Details
       </button>
 
-      @if (acknowledgeEligible()) {
-        <ion-button
-          color="primary"
-          data-testid="walkthrough-shell-acknowledge"
-          [disabled]="view().busy"
-          (click)="acknowledge()"
-          >Got it</ion-button
-        >
-      } @else if (advance() === 'skip') {
-        <ion-button
-          fill="outline"
-          data-testid="walkthrough-shell-skip"
-          [disabled]="view().busy"
-          (click)="skip()"
-          >Skip step</ion-button
-        >
+      @if (view().mode === 'guided') {
+        @if (acknowledgeEligible()) {
+          <ion-button
+            color="primary"
+            data-testid="walkthrough-shell-acknowledge"
+            [disabled]="view().busy"
+            (click)="acknowledge()"
+            >Got it</ion-button
+          >
+        } @else if (advance() === 'skip') {
+          <ion-button
+            fill="outline"
+            data-testid="walkthrough-shell-skip"
+            [disabled]="view().busy"
+            (click)="skip()"
+            >Skip step</ion-button
+          >
+        } @else {
+          <ion-button
+            color="primary"
+            data-testid="walkthrough-shell-next"
+            [disabled]="view().busy || !view().canNext"
+            (click)="next()"
+            >Next</ion-button
+          >
+        }
       } @else {
         <ion-button
           color="primary"
@@ -231,6 +241,22 @@
               (click)="showTarget()"
               >Show me</ion-button
             >
+            <ion-button
+              fill="clear"
+              data-testid="walkthrough-shell-copy-link"
+              [disabled]="view().busy"
+              (click)="copyLink()"
+              >Copy link</ion-button
+            >
+            @if (acknowledgeEligible()) {
+              <ion-button
+                fill="outline"
+                data-testid="walkthrough-shell-acknowledge"
+                [disabled]="view().busy"
+                (click)="acknowledge()"
+                >Got it</ion-button
+              >
+            }
           </div>
 
           <button

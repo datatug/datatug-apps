@@ -22,6 +22,7 @@ import {
   Injector,
   afterNextRender,
   inject,
+  signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -33,7 +34,9 @@ import {
   Router,
 } from '@angular/router';
 import { filter } from 'rxjs';
+import { parseProjectUrl } from '../nav/nav-models';
 import { WalkthroughRouteCoordinator } from './walkthrough-route-coordinator';
+import { WalkthroughShellComponent } from './walkthrough-shell.component';
 
 /**
  * The deepest activated PRIMARY-outlet route of the router's actual state, or
@@ -62,18 +65,31 @@ export function deepestPrimaryRoute(
 
 @Component({
   selector: 'sneat-datatug-walkthrough-session-host',
-  template: '<ng-container></ng-container>',
+  template: `
+    @if (owner(); as owner) {
+      @if (owner.shellView(); as view) {
+        <sneat-datatug-walkthrough-shell
+          [view]="view"
+          (shellCommand)="owner.runShellCommand($event)"
+        />
+      }
+    }
+  `,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [WalkthroughShellComponent],
 })
 export class WalkthroughSessionHostComponent {
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   /**
-   * Resolved only when a real primary activation exists, so the idle defer
-   * block never constructs the full walkthrough runtime before the app's first
-   * successful navigation (and never resolves its owner ports during bootstrap).
+   * Resolved only when a real primary activation exists, and only for a route
+   * that can own a project guide. An unrelated profile's home, auth and
+   * checkout routes never construct the walkthrough runtime at all.
    */
+  protected readonly owner = signal<WalkthroughRouteCoordinator | undefined>(
+    undefined,
+  );
   private coordinator?: WalkthroughRouteCoordinator;
 
   public constructor() {
@@ -103,8 +119,8 @@ export class WalkthroughSessionHostComponent {
           // private session exists to fence yet. Once one does, a recognized
           // outside-project target fences the private view before it activates;
           // the pointer survives until the router settles.
-          if (!this.router.navigated) return;
-          this.sessionOwner().observeNavigationStart(event.url);
+          if (!this.router.navigated || this.coordinator === undefined) return;
+          this.coordinator.observeNavigationStart(event.url);
           return;
         }
         // Completed, cancelled and failed navigations all rebind only the
@@ -115,9 +131,11 @@ export class WalkthroughSessionHostComponent {
   }
 
   private sessionOwner(): WalkthroughRouteCoordinator {
-    return (this.coordinator ??= this.injector.get(
-      WalkthroughRouteCoordinator,
-    ));
+    if (this.coordinator === undefined) {
+      this.coordinator = this.injector.get(WalkthroughRouteCoordinator);
+      this.owner.set(this.coordinator);
+    }
+    return this.coordinator;
   }
 
   private enterActualRoute(): void {
@@ -131,6 +149,16 @@ export class WalkthroughSessionHostComponent {
     if (!this.router.navigated) return;
     const route = deepestPrimaryRoute(this.router.routerState.root);
     if (route === undefined) return;
+    // An unrelated profile's home/auth/checkout route has no project guide
+    // capability: do not construct the runtime for it. An already constructed
+    // owner still settles the route, so leaving a project clears exactly as
+    // before.
+    if (this.coordinator === undefined && !this.#onProjectRoute()) return;
     void this.sessionOwner().enterRoute(route);
+  }
+
+  /** The existing project-address route capability, not a profile branch. */
+  #onProjectRoute(): boolean {
+    return parseProjectUrl(this.router.url.split(/[?#]/)[0]).ok;
   }
 }
