@@ -54,7 +54,8 @@ import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
-import type { QueryDispatchRequest } from '../../query-dispatch';
+import type { QueryDispatchRequest, QueryExecutionSession, QueryResultPage } from '../../query-dispatch';
+import type { BrowserProviderConnection } from '../../browser-provider-connection.service';
 import { normalizeBrowserProviderProfile } from '../../browser-provider-profile';
 import type { DetectiveState } from '../../../detective/models';
 import { graphFixturePlan } from '../../public-data/native-graph.spec-helper';
@@ -1776,6 +1777,79 @@ select i.InvoiceId
     expect(component.visibleResultRows()).toEqual(lastPage);
     expect(component.resultTotalRows()).toBe(150);
     expect(component.resultHasMore()).toBe(false);
+  });
+
+  it('cancels an in-flight later provider page and keeps the accepted rows', async () => {
+    component = await createComponent();
+    const acceptedRows = [[{ type: 'integer' as const, value: '1' }]];
+    const result = {
+      recordset: {
+        columns: [{ name: 'id', type: 'integer' }],
+        rows: acceptedRows,
+      },
+      totalRows: 2,
+      hasMore: true,
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      provenance: {
+        observedAt: '2026-10-27T00:00:00Z',
+        queryId: queryDef.id,
+        source: 'Browser provider postgrest',
+        mode: 'live',
+        executionProfile: 'protected',
+      },
+    } as FederatedQueryResult;
+    component.runResult.set(result);
+    (
+      component as unknown as { resultPageRows: { set(rows: unknown): void } }
+    ).resultPageRows.set(acceptedRows);
+    let resolvePage!: (page: QueryResultPage) => void;
+    const cancel = vi.fn(async () => undefined);
+    const dispose = vi.fn(async () => undefined);
+    (
+      component as unknown as { activeDispatchSession: QueryExecutionSession }
+    ).activeDispatchSession = {
+      result: new Promise<FederatedQueryResult>(() => undefined),
+      cancel,
+      dispose,
+      getPageWithMetadata: () =>
+        new Promise<QueryResultPage>((resolve) => {
+          resolvePage = resolve;
+        }),
+    };
+    component.browserProviderConnection.set({
+      selectionId: 'provider-page-cancel',
+    } as unknown as BrowserProviderConnection);
+
+    const pending = component.changeResultPage(1);
+    await Promise.resolve();
+    expect(component.resultPageLoading()).toBe(true);
+    expect(component.running()).toBe(false);
+    expect(component.browserProviderCancelAvailable()).toBe(true);
+
+    component.cancelBrowserProviderQuery();
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(component.resultPageLoading()).toBe(false);
+    expect(component.browserProviderCancelAvailable()).toBe(false);
+    expect(component.runResult()).toBe(result);
+    expect(component.resultPageIndex()).toBe(0);
+    expect(component.visibleResultRows()).toEqual(acceptedRows);
+    expect(component.runError()).toBeUndefined();
+
+    resolvePage({
+      rows: [[{ type: 'integer', value: '2' }]],
+      hasMore: false,
+      truncated: false,
+      limitations: [],
+    });
+    await pending;
+
+    expect(component.runResult()).toBe(result);
+    expect(component.resultPageIndex()).toBe(0);
+    expect(component.visibleResultRows()).toEqual(acceptedRows);
+    expect(component.runError()).toBeUndefined();
   });
 
   it.each(['new result', 'query scope invalidation'])(

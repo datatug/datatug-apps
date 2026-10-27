@@ -1659,11 +1659,27 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   /**
    * Stops the running browser-provider query without disconnecting its
    * runtime. The shared session aborts the provider request; the runtime stays
-   * available for the next query on the same connection.
+   * available for the next query on the same connection. The same control
+   * cancels a later provider page read, whose request can outlive the first
+   * result's `running` indicator: the session is aborted, its settlement is
+   * fenced and the rows the user already accepted stay readable.
    */
   public cancelBrowserProviderQuery(): void {
-    if (!this.browserProviderConnection() || !this.running()) return;
+    if (!this.browserProviderConnection()) return;
+    const pageRequest = this.resultPageLoading();
+    if (!this.running() && !pageRequest) return;
+    if (pageRequest) {
+      // Starting a page read clears the displayed rows. Fence the aborted
+      // request first, then put back the page the user already accepted so a
+      // late rejection (or a late resolution) cannot replace or empty it.
+      ++this.resultPageRequestGeneration;
+      this.resultPageLoading.set(false);
+      this.resultPageRows.set(this.acceptedResultPageRows);
+    }
     this.stopFederatedRun();
+    // Settle the run indicator now; the aborted session's own settlement is
+    // fenced and must not drive the UI after this explicit cancel.
+    if (this.running()) this.running.set(false);
   }
 
   private refreshBrowserProviderSelection(): void {
@@ -3076,6 +3092,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly resultPageRows = signal<
     RunQueryResponse['recordset']['rows']
   >([]);
+  /** Rows of the page already accepted, restored when a page read is cancelled. */
+  private acceptedResultPageRows: RunQueryResponse['recordset']['rows'] = [];
+  /**
+   * Cancel applies to a running provider query and to a provider page read that
+   * outlives it: the first result clears `running` before a later page loads.
+   */
+  public readonly browserProviderCancelAvailable = computed(
+    () =>
+      !!this.browserProviderConnection() &&
+      (this.running() || this.resultPageLoading()),
+  );
   /** In-memory OVDB credential for the current query only. */
   public readonly ovdbToken = signal('');
   /** Changes fence work authorized by a previous token without storing token bytes. */
@@ -11556,8 +11583,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const requestGeneration = ++this.resultPageRequestGeneration;
     const selection = this.historySelection,
       set = this.relatedResultSet();
+    this.acceptedResultPageRows = previousRows;
     this.resultPageRows.set([]);
     this.resultPageLoading.set(true);
+    const pageRequestCurrent = (): boolean =>
+      requestGeneration === this.resultPageRequestGeneration &&
+      selection === this.historySelection &&
+      set === this.relatedResultSet() &&
+      this.runResult() === result;
     try {
       const historicalRef = this.selectedHistoricalResult();
       // A metadata-capable runtime carries continuation truth with the rows, so a
@@ -11582,43 +11615,32 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           : await this.activeDispatchSession?.getPage?.(next, set);
       if (!rows) throw new Error('The result pages are unavailable.');
       const current = this.runResult();
-      if (
-        selection === this.historySelection &&
-        set === this.relatedResultSet() &&
-        current === result
-      ) {
-        if (rows.length === 0 && next > 0) {
-          this.resultPageRows.set(previousRows);
-          this.runResult.set(
-            page
-              ? this.resultWithPageMetadata(current, page)
-              : {
-                  ...current,
-                  totalRows: next * this.resultPageSize,
-                  hasMore: false,
-                },
-          );
-        } else {
-          this.resultPageIndex.set(next);
-          this.resultPageRows.set(rows);
-          if (page)
-            this.runResult.set(this.resultWithPageMetadata(current, page));
-          else if (current.hasMore && rows.length < this.resultPageSize)
-            this.runResult.set({
-              ...current,
-              totalRows: next * this.resultPageSize + rows.length,
-              hasMore: false,
-            });
-        }
+      if (!current || !pageRequestCurrent()) return;
+      if (rows.length === 0 && next > 0) {
+        this.resultPageRows.set(previousRows);
+        this.runResult.set(
+          page
+            ? this.resultWithPageMetadata(current, page)
+            : {
+                ...current,
+                totalRows: next * this.resultPageSize,
+                hasMore: false,
+              },
+        );
+      } else {
+        this.resultPageIndex.set(next);
+        this.resultPageRows.set(rows);
+        if (page)
+          this.runResult.set(this.resultWithPageMetadata(current, page));
+        else if (current.hasMore && rows.length < this.resultPageSize)
+          this.runResult.set({
+            ...current,
+            totalRows: next * this.resultPageSize + rows.length,
+            hasMore: false,
+          });
       }
     } catch (error) {
-      const current = this.runResult();
-      if (
-        selection !== this.historySelection ||
-        set !== this.relatedResultSet() ||
-        current !== result
-      )
-        return;
+      if (!pageRequestCurrent()) return;
       this.resultPageRows.set(previousRows);
       this.runError.set(
         error instanceof Error ? error.message : 'Cannot load result page.',

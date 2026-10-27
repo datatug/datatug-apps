@@ -9,6 +9,7 @@ import { RandomIdService } from '@sneat/random';
 import { BehaviorSubject, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryPageComponent } from './query-page.component';
+import queryPageTemplate from './query-page.component.html?raw';
 import type { IProjectContext } from '../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { QueryContextSqlService } from '../../query-context-sql.service';
@@ -23,6 +24,7 @@ import { DetectiveClientService } from '../../../detective/detective-client.serv
 import { QueryDispatchService } from '../../query-dispatch.service';
 import {
   BrowserProviderConnectionCoordinator,
+  type BrowserProviderConnection,
   type BrowserProviderDialogOwner,
 } from '../../browser-provider-connection.service';
 import { BrowserProviderRuntimeRegistry } from '../../browser-provider-runtime.service';
@@ -259,6 +261,26 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
     component = fixture.componentInstance;
     component.project = project;
     begin();
+  });
+
+  it('offers Cancel while a provider page request is active after the first execute', () => {
+    expect(queryPageTemplate).toContain(
+      '@if (browserProviderCancelAvailable())',
+    );
+    expect(component.browserProviderCancelAvailable()).toBe(false);
+    component.browserProviderConnection.set({
+      selectionId: 'provider-page',
+    } as unknown as BrowserProviderConnection);
+    expect(component.browserProviderCancelAvailable()).toBe(false);
+    component.resultPageLoading.set(true);
+    expect(component.browserProviderCancelAvailable()).toBe(true);
+    component.resultPageLoading.set(false);
+    component.running.set(true);
+    expect(component.browserProviderCancelAvailable()).toBe(true);
+    component.running.set(false);
+    component.browserProviderConnection.set(undefined);
+    component.resultPageLoading.set(true);
+    expect(component.browserProviderCancelAvailable()).toBe(false);
   });
 
   it('joins a concurrent open instead of creating and presenting a second dialog', async () => {
