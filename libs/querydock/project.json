@@ -5,6 +5,9 @@
   "projectType": "library",
   "tags": ["scope:querydock", "type:contract"],
   "targets": {
+    "test": {
+      "parallelism": false
+    },
     "typecheck": {
       "executor": "nx:run-commands",
       "options": {
