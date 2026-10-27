@@ -1040,9 +1040,28 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
     await editor.focus();
     await editor.press(`${mod}+A`);
     const selection = editorHost.locator('.cm-selectionBackground').first();
-    await expect(selection).toBeVisible();
+    // CodeMirror keeps the primary iOS selection native for touch handles.
+    // Assert the complete real DOM selection; do not require a desktop-only layer.
+    const nativeSelection = (await editor.getAttribute('data-sql-native-selection')) === 'true';
+    if (/iPhone|iPad|iPod/u.test(await page.evaluate(() => navigator.userAgent))) expect(nativeSelection).toBe(true);
+    await expect.poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString().replace(/\r\n|\r/gu, '\n'))).toBe(await copyEditorSource(page, editor));
+    if (!nativeSelection) await expect(selection).toBeVisible();
     const measure = async (focus: 'focused' | 'unfocused'): Promise<void> => {
-      const pair = await selection.evaluate((element) => {
+      const pair = nativeSelection ? await editor.locator('.sql-token-identifier').first().evaluate((token) => {
+        const surface = token.closest('.cm-editor');
+        if (!surface) throw new Error('SQL editor surface is missing.');
+        const styles = getComputedStyle(token, '::selection');
+        return {
+          foregroundColor: styles.color,
+          selectionBackgroundColor: styles.backgroundColor,
+          backgroundLayers: [styles.backgroundColor, getComputedStyle(surface).backgroundColor],
+          selectionOutline: styles.outline,
+          selectionOutlineColor: styles.outlineColor,
+          selectionOutlineStyle: styles.outlineStyle,
+          selectionOutlineWidth: styles.outlineWidth,
+          surfaceColor: getComputedStyle(surface).backgroundColor,
+        };
+      }) : await selection.evaluate((element) => {
         const token = element
           .closest('.cm-editor')
           ?.querySelector('.sql-token-identifier');
@@ -1063,6 +1082,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
           selectionOutlineColor: styles.outlineColor,
           selectionOutlineStyle: styles.outlineStyle,
           selectionOutlineWidth: styles.outlineWidth,
+          surfaceColor: getComputedStyle(element.closest('.cm-editor') ?? element).backgroundColor,
         };
       });
       console.info(
@@ -1075,12 +1095,15 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
       expect(contrast.ratio).toBeGreaterThanOrEqual(4.5);
       let outlineContrast: ReturnType<typeof contrastBetweenColors> | undefined;
       if (theme === 'forced-colors') {
-        expect(pair.selectionOutlineStyle).toBe('solid');
-        expect(pair.selectionOutlineWidth).toBe('2px');
-        outlineContrast = contrastBetweenColors(
-          pair.selectionOutlineColor,
-          pair.backgroundLayers,
-        );
+        if (nativeSelection) {
+          // Native ::selection does not support outlines: its system-color fill
+          // must instead visibly contrast with the editor surface.
+          outlineContrast = contrastBetweenColors(pair.selectionBackgroundColor, [pair.surfaceColor]);
+        } else {
+          expect(pair.selectionOutlineStyle).toBe('solid');
+          expect(pair.selectionOutlineWidth).toBe('2px');
+          outlineContrast = contrastBetweenColors(pair.selectionOutlineColor, pair.backgroundLayers);
+        }
         expect(outlineContrast.ratio).toBeGreaterThanOrEqual(3);
       }
       console.info(
@@ -1103,12 +1126,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await expect(keyword).toBeVisible();
   await expect(identifier).toBeVisible();
   await expect(number).toBeVisible();
-  const darkSurface = await keyword.evaluate((element) => {
-    const editorElement = element.closest('.cm-editor');
-    if (!editorElement) throw new Error('SQL editor surface is missing.');
-    return getComputedStyle(editorElement).backgroundColor;
-  });
-  expect(darkSurface).toBe('rgb(17, 24, 39)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
   const contrastSample = `${source}\n-- contrast sample\nSELECT 'sample', 42;`;
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('system-dark');
@@ -1117,12 +1135,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await expectEditorSource(page, editor, source);
 
   await page.emulateMedia({ colorScheme: 'light' });
-  const lightSurface = await keyword.evaluate((element) => {
-    const editorElement = element.closest('.cm-editor');
-    if (!editorElement) throw new Error('SQL editor surface is missing.');
-    return getComputedStyle(editorElement).backgroundColor;
-  });
-  expect(lightSurface).toBe('rgb(255, 255, 255)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('system-light');
   await logSelectionContrast('system-light');
@@ -1132,12 +1145,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await page
     .locator('ion-app')
     .evaluate((app) => app.classList.add('ion-palette-dark'));
-  const classDarkSurface = await keyword.evaluate((element) => {
-    const editorElement = element.closest('.cm-editor');
-    if (!editorElement) throw new Error('SQL editor surface is missing.');
-    return getComputedStyle(editorElement).backgroundColor;
-  });
-  expect(classDarkSurface).toBe('rgb(17, 24, 39)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('class-dark');
   await logSelectionContrast('class-dark');
