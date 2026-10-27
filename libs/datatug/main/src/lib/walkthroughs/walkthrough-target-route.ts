@@ -1,6 +1,7 @@
 import type { IProjectRef } from '../core/project-context';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import type { WalkthroughResolvedTarget } from './walkthrough-condition-evaluator';
+import type { WalkthroughTarget } from './walkthrough-contract';
 
 /**
  * The native address of one admitted walkthrough target, or the honest reason
@@ -32,6 +33,9 @@ export interface WalkthroughTargetIdentity {
   readonly cardId?: string;
   readonly provider?: string;
   readonly checkId?: string;
+  readonly challengeId?: string;
+  readonly revision?: string;
+  readonly manifestCaseId?: string;
 }
 
 export function walkthroughTargetName(
@@ -46,6 +50,10 @@ export function walkthroughTargetName(
       return `card "${target.cardId ?? ''}"`;
     case 'check':
       return `Check "${target.checkId ?? ''}"`;
+    case 'challenge':
+      return `challenge "${target.challengeId ?? ''}" v${target.revision ?? ''}`;
+    case 'training-case':
+      return `training case "${target.manifestCaseId ?? ''}"`;
     case 'table-record':
       return `table "${target.source ?? ''}/${target.table ?? ''}"`;
     case 'related':
@@ -179,4 +187,63 @@ function nativeTargetRoute(
     case 'none':
       return { kind: 'none' };
   }
+}
+
+const GIT_COMMIT_PATTERN = /^[0-9a-f]{40}$/u;
+const CHALLENGE_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
+const CHALLENGE_REVISION_PATTERN = /^(0|[1-9][0-9]*)$/u;
+
+/**
+ * The native address of one declared `/2` challenge target: the existing
+ * challenge route of the resolved project, pinned to the exact commit the
+ * challenge manifest and fixtures were admitted at. A missing or malformed pin
+ * refuses instead of opening the mutable branch.
+ */
+export function walkthroughChallengeTargetRoute(
+  target: Pick<WalkthroughTarget, 'challengeId' | 'revision'>,
+  context: {
+    readonly project: IProjectRef;
+    readonly commit: string | undefined;
+  },
+): WalkthroughTargetRoute {
+  const name: WalkthroughTargetIdentity = {
+    kind: 'challenge',
+    ...(target.challengeId === undefined
+      ? {}
+      : { challengeId: target.challengeId }),
+    ...(target.revision === undefined ? {} : { revision: target.revision }),
+  };
+  const challengeId = target.challengeId ?? '';
+  const revision = target.revision ?? '';
+  if (
+    !CHALLENGE_ID_PATTERN.test(challengeId) ||
+    !CHALLENGE_REVISION_PATTERN.test(revision) ||
+    revision === '0' ||
+    Number(revision) > 1_000_000
+  ) {
+    return {
+      kind: 'unavailable',
+      reason: 'This challenge step does not name a valid pinned challenge.',
+      target: walkthroughTargetName(name),
+    };
+  }
+  if (context.commit === undefined || !GIT_COMMIT_PATTERN.test(context.commit)) {
+    return {
+      kind: 'unavailable',
+      reason:
+        'This challenge is not pinned to an exact commit, so its manifest and fixtures cannot be opened immutably.',
+      target: walkthroughTargetName(name),
+    };
+  }
+  const href = withQuery(
+    projectPageHref(context.project, ['challenge', challengeId, 'v', revision]),
+    `commit=${context.commit}`,
+  );
+  return href.split(/[?#]/u)[0] === '/'
+    ? {
+        kind: 'unavailable',
+        reason: 'This challenge cannot be opened from this project.',
+        target: walkthroughTargetName(name),
+      }
+    : { kind: 'href', href };
 }

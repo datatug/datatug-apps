@@ -12,6 +12,8 @@ import {
   challengeResultAsFederated,
   emptyExpectation,
   parseChallengeRoute,
+  type ChallengeNativeAttemptContext,
+  type ChallengeNativeValidation,
   type ChallengeQueryHost,
 } from './challenge-page-coordinator';
 import { ChallengeGuidedPanelComponent } from './challenge-guided-panel.component';
@@ -81,6 +83,16 @@ class FakeHost implements ChallengeQueryHost {
   public confirm = true;
   public relinquished = false;
   public readonly edits: string[] = [];
+  public readonly attemptContexts: Array<
+    ChallengeNativeAttemptContext | undefined
+  > = [];
+  public readonly validations: ChallengeNativeValidation[] = [];
+  public onAttemptContext(context: ChallengeNativeAttemptContext | undefined): void {
+    this.attemptContexts.push(context);
+  }
+  public onValidatedAttempt(validation: ChallengeNativeValidation): void {
+    this.validations.push(validation);
+  }
   public setEditorSql(sql: string): void {
     this.sql = sql;
     this.edits.push(sql);
@@ -708,6 +720,47 @@ describe('ChallengePageCoordinator', () => {
     expect(
       feedback.cases.some((item) => item.invariantId !== undefined),
     ).toBe(true);
+  });
+
+  it('publishes only the native attempt identity and real whole-attempt results', async () => {
+    const { coordinator, host } = await opened('off');
+    await vi.waitFor(() => expect(host.attemptContexts.length).toBeGreaterThan(0));
+    const context = host.attemptContexts.at(-1);
+    expect(context).toBeDefined();
+    if (context === undefined) return;
+    expect(context.challengeId).toBe(CHALLENGE_PUBLIC_CHALLENGE_ID);
+    expect(context.attemptId.length).toBeGreaterThan(0);
+    expect(context.nextSubmissionGeneration).toBe(1);
+
+    coordinator.updateEditorSql('DELETE FROM customers;');
+    await coordinator.submit();
+    const failed = host.validations.at(-1);
+    expect(failed).toMatchObject({
+      outcome: 'failed',
+      complete: false,
+      submissionGeneration: 1,
+      attemptId: context.attemptId,
+    });
+
+    // Assistance is orthogonal: a hinted, genuinely complete pass still
+    // publishes the native whole-attempt verdict.
+    coordinator.requestHint();
+    const reference = coordinator.referenceFor(
+      coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    coordinator.updateEditorSql(reference ?? '');
+    host.sql = reference ?? '';
+    await coordinator.submit();
+    const passed = host.validations.at(-1);
+    expect(passed).toMatchObject({
+      outcome: 'passed',
+      complete: true,
+      assisted: true,
+      submissionGeneration: 2,
+      attemptId: context.attemptId,
+    });
+    expect(passed?.definitionDigest).toBe(coordinator.definitionDigest());
   });
 
   it('awards completion only from a passing submission and keeps it after reset', async () => {

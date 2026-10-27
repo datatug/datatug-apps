@@ -67,6 +67,100 @@ export const WALKTHROUGH_STATE_MAX_TOTAL_BYTES = 256 * 1024;
 export const WALKTHROUGH_STATE_REJECTED_WARNING =
   'Stored walkthrough state did not match the ordinary walkthrough format and was discarded.';
 
+/**
+ * The separate bounded tab namespace of one `/2` training session. It is
+ * deliberately not `/1` progress: narrative position, presentation choices and
+ * the bounded evidence of a consumed native attempt are pinned to the exact
+ * declaration/narrative/package/source bytes that produced them, so a pin
+ * change can never resume an older story under newer content.
+ *
+ * Only this tab's sessionStorage (memory fallback) holds it. It never holds a
+ * credential, token, SQL, rows, evidence bytes or a learner result beyond the
+ * opaque attempt identity and its authoritative outcome.
+ */
+export const WALKTHROUGH_TRAINING_STATE_NAMESPACE = 'datatug-walkthrough/2';
+export const WALKTHROUGH_TRAINING_STATE_VERSION = 1;
+export const WALKTHROUGH_TRAINING_STATE_MAX_BYTES = 16 * 1024;
+export const WALKTHROUGH_TRAINING_STATE_MAX_COMPLETIONS = 32;
+export const WALKTHROUGH_TRAINING_ATTEMPT_ID_PATTERN =
+  /^[\x20-\x7e]{1,128}$/u;
+export const WALKTHROUGH_TRAINING_STATE_PIN_MISMATCH_WARNING =
+  'Stored training progress belongs to different pinned content and was discarded.';
+
+export type WalkthroughTrainingPresentationMode = 'play' | 'watch';
+export type WalkthroughTrainingSpeed = 0.5 | 1 | 2 | 4;
+
+/** One exact immutable input identity this tab record belongs to. */
+export interface WalkthroughTrainingPins {
+  readonly contentPin:
+    | { readonly kind: 'git'; readonly commit: string }
+    | { readonly kind: 'digest'; readonly sha256: string };
+  readonly declarationSha256: string;
+  readonly narrativeSha256: string;
+  readonly trainingPackageSha256: string;
+}
+
+/**
+ * Bounded evidence of one consumed whole-challenge validation. It carries the
+ * opaque execution-owned attempt identity and its own submission generation so
+ * a revisit can re-verify the identical wait without resubmitting.
+ */
+export interface WalkthroughTrainingCompletion {
+  readonly chapterId: string;
+  readonly challengeStepId: string;
+  readonly challengeId: string;
+  readonly challengeRevision: string;
+  readonly checkpointId: string;
+  readonly attemptId: string;
+  readonly submissionGeneration: string;
+  readonly outcome: 'passed';
+  readonly complete: true;
+}
+
+/** Where this dialogue segment was left, and the visitor's presentation choices. */
+export interface WalkthroughTrainingPresentation {
+  readonly chapterId: string;
+  readonly stepId: string;
+  readonly segmentId: string;
+  /** Inclusive Chatwright timeline index inside that segment. */
+  readonly cursor: number;
+  readonly timelineStartIndex: number;
+  readonly timelineEndIndex: number;
+  readonly mode: WalkthroughTrainingPresentationMode;
+  readonly speed: WalkthroughTrainingSpeed;
+  readonly reducedMotion: boolean;
+}
+
+export interface WalkthroughTrainingState {
+  readonly namespace: typeof WALKTHROUGH_TRAINING_STATE_NAMESPACE;
+  readonly version: typeof WALKTHROUGH_TRAINING_STATE_VERSION;
+  readonly declaringProject: IProjectRef;
+  readonly walkthroughId: string;
+  readonly pins: WalkthroughTrainingPins;
+  /** Tab-local authority epoch restored with this record; positive integer. */
+  readonly authorityGeneration: string;
+  readonly presentation?: WalkthroughTrainingPresentation;
+  readonly completions: readonly WalkthroughTrainingCompletion[];
+}
+
+export interface WalkthroughTrainingStateInput {
+  readonly declaringProject: IProjectRef;
+  readonly walkthroughId: string;
+  readonly pins: WalkthroughTrainingPins;
+}
+
+export type WalkthroughTrainingStateOpenStatus =
+  | 'fresh'
+  | 'restored'
+  | 'discarded';
+
+export interface WalkthroughTrainingStateOpen {
+  readonly status: WalkthroughTrainingStateOpenStatus;
+  readonly state: WalkthroughTrainingState;
+  readonly persisted: boolean;
+  readonly warning?: string;
+}
+
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u;
 const REVISION_PATTERN = /^[0-9a-f]{64}$/u;
 const JSON_NUMBER_PATTERN =
@@ -865,18 +959,464 @@ function storeLimits() {
   } as const;
 }
 
+function trainingStoreLimits() {
+  return {
+    maxValueBytes: WALKTHROUGH_TRAINING_STATE_MAX_BYTES,
+    maxEntries: WALKTHROUGH_STATE_MAX_RETAINED_RECORDS,
+    maxTotalBytes: WALKTHROUGH_STATE_MAX_TOTAL_BYTES,
+  } as const;
+}
+
+const TRAINING_STATE_FIELDS = new Set([
+  'namespace',
+  'version',
+  'declaringProject',
+  'walkthroughId',
+  'pins',
+  'authorityGeneration',
+  'presentation',
+  'completions',
+]);
+const TRAINING_PIN_FIELDS = new Set([
+  'contentPin',
+  'declarationSha256',
+  'narrativeSha256',
+  'trainingPackageSha256',
+]);
+const TRAINING_PRESENTATION_FIELDS = new Set([
+  'chapterId',
+  'stepId',
+  'segmentId',
+  'cursor',
+  'timelineStartIndex',
+  'timelineEndIndex',
+  'mode',
+  'speed',
+  'reducedMotion',
+]);
+const TRAINING_COMPLETION_FIELDS = new Set([
+  'chapterId',
+  'challengeStepId',
+  'challengeId',
+  'challengeRevision',
+  'checkpointId',
+  'attemptId',
+  'submissionGeneration',
+  'outcome',
+  'complete',
+]);
+const TRAINING_POSITIVE_INTEGER = /^(0|[1-9][0-9]*)$/u;
+const TRAINING_SPEEDS = new Set([0.5, 1, 2, 4]);
+
+function trainingPinsEqual(
+  left: WalkthroughTrainingPins,
+  right: WalkthroughTrainingPins,
+): boolean {
+  if (
+    left.declarationSha256 !== right.declarationSha256 ||
+    left.narrativeSha256 !== right.narrativeSha256 ||
+    left.trainingPackageSha256 !== right.trainingPackageSha256 ||
+    left.contentPin.kind !== right.contentPin.kind
+  ) {
+    return false;
+  }
+  return left.contentPin.kind === 'git' && right.contentPin.kind === 'git'
+    ? left.contentPin.commit === right.contentPin.commit
+    : left.contentPin.kind === 'digest' &&
+        right.contentPin.kind === 'digest' &&
+        left.contentPin.sha256 === right.contentPin.sha256;
+}
+
+function parseTrainingContentPin(
+  value: unknown,
+): WalkthroughTrainingPins['contentPin'] | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value['kind'] === 'git') {
+    if (Object.keys(value).length !== 2) return undefined;
+    const commit = value['commit'];
+    return typeof commit === 'string' && /^[0-9a-f]{40}$/u.test(commit)
+      ? { kind: 'git', commit }
+      : undefined;
+  }
+  if (value['kind'] === 'digest') {
+    if (Object.keys(value).length !== 2) return undefined;
+    const sha256 = value['sha256'];
+    return typeof sha256 === 'string' && REVISION_PATTERN.test(sha256)
+      ? { kind: 'digest', sha256 }
+      : undefined;
+  }
+  return undefined;
+}
+
+function parseTrainingPins(
+  value: unknown,
+): WalkthroughTrainingPins | undefined {
+  if (!isRecord(value) || !hasOnlyKeys(value, TRAINING_PIN_FIELDS))
+    return undefined;
+  const contentPin = parseTrainingContentPin(value['contentPin']);
+  const declarationSha256 = boundedText(value['declarationSha256'], 64);
+  const narrativeSha256 = boundedText(value['narrativeSha256'], 64);
+  const trainingPackageSha256 = boundedText(
+    value['trainingPackageSha256'],
+    64,
+  );
+  if (
+    !contentPin ||
+    !declarationSha256 ||
+    !REVISION_PATTERN.test(declarationSha256) ||
+    !narrativeSha256 ||
+    !REVISION_PATTERN.test(narrativeSha256) ||
+    !trainingPackageSha256 ||
+    !REVISION_PATTERN.test(trainingPackageSha256)
+  ) {
+    return undefined;
+  }
+  return {
+    contentPin,
+    declarationSha256,
+    narrativeSha256,
+    trainingPackageSha256,
+  };
+}
+
+function parseTrainingPresentation(
+  value: unknown,
+): WalkthroughTrainingPresentation | undefined {
+  if (!isRecord(value) || !hasOnlyKeys(value, TRAINING_PRESENTATION_FIELDS))
+    return undefined;
+  const chapterId = boundedText(
+    value['chapterId'],
+    WALKTHROUGH_STATE_MAX_ID_CHARS,
+  );
+  const stepId = boundedText(value['stepId'], WALKTHROUGH_STATE_MAX_ID_CHARS);
+  const segmentId = boundedText(
+    value['segmentId'],
+    WALKTHROUGH_STATE_MAX_ID_CHARS,
+  );
+  const cursor = value['cursor'];
+  const timelineStartIndex = value['timelineStartIndex'];
+  const timelineEndIndex = value['timelineEndIndex'];
+  const mode = value['mode'];
+  const speed = value['speed'];
+  const reducedMotion = value['reducedMotion'];
+  if (
+    !chapterId ||
+    !ID_PATTERN.test(chapterId) ||
+    !stepId ||
+    !ID_PATTERN.test(stepId) ||
+    !segmentId ||
+    !ID_PATTERN.test(segmentId) ||
+    !Number.isSafeInteger(cursor) ||
+    !Number.isSafeInteger(timelineStartIndex) ||
+    !Number.isSafeInteger(timelineEndIndex) ||
+    (mode !== 'play' && mode !== 'watch') ||
+    typeof speed !== 'number' ||
+    !TRAINING_SPEEDS.has(speed) ||
+    typeof reducedMotion !== 'boolean'
+  ) {
+    return undefined;
+  }
+  if (
+    (timelineStartIndex as number) < -1 ||
+    (timelineEndIndex as number) < (timelineStartIndex as number) ||
+    (cursor as number) < (timelineStartIndex as number) ||
+    (cursor as number) > (timelineEndIndex as number) ||
+    (timelineStartIndex as number) > 10_000 ||
+    (timelineEndIndex as number) > 10_000
+  ) {
+    return undefined;
+  }
+  return {
+    chapterId,
+    stepId,
+    segmentId,
+    cursor: cursor as number,
+    timelineStartIndex: timelineStartIndex as number,
+    timelineEndIndex: timelineEndIndex as number,
+    mode,
+    speed: speed as WalkthroughTrainingSpeed,
+    reducedMotion,
+  };
+}
+
+function parseTrainingCompletion(
+  value: unknown,
+): WalkthroughTrainingCompletion | undefined {
+  if (!isRecord(value) || !hasOnlyKeys(value, TRAINING_COMPLETION_FIELDS))
+    return undefined;
+  const chapterId = boundedText(
+    value['chapterId'],
+    WALKTHROUGH_STATE_MAX_ID_CHARS,
+  );
+  const challengeStepId = boundedText(
+    value['challengeStepId'],
+    WALKTHROUGH_STATE_MAX_ID_CHARS,
+  );
+  const checkpointId = boundedText(
+    value['checkpointId'],
+    WALKTHROUGH_STATE_MAX_ID_CHARS,
+  );
+  const challengeId = boundedText(value['challengeId'], 64);
+  const challengeRevision = value['challengeRevision'];
+  const attemptId = value['attemptId'];
+  const submissionGeneration = value['submissionGeneration'];
+  if (
+    !chapterId ||
+    !ID_PATTERN.test(chapterId) ||
+    !challengeStepId ||
+    !ID_PATTERN.test(challengeStepId) ||
+    !checkpointId ||
+    !ID_PATTERN.test(checkpointId) ||
+    !challengeId ||
+    !/^[a-z][a-z0-9-]{0,63}$/u.test(challengeId) ||
+    typeof challengeRevision !== 'string' ||
+    !TRAINING_POSITIVE_INTEGER.test(challengeRevision) ||
+    typeof attemptId !== 'string' ||
+    !WALKTHROUGH_TRAINING_ATTEMPT_ID_PATTERN.test(attemptId) ||
+    typeof submissionGeneration !== 'string' ||
+    !TRAINING_POSITIVE_INTEGER.test(submissionGeneration) ||
+    value['outcome'] !== 'passed' ||
+    value['complete'] !== true
+  ) {
+    return undefined;
+  }
+  return {
+    chapterId,
+    challengeStepId,
+    challengeId,
+    challengeRevision,
+    checkpointId,
+    attemptId,
+    submissionGeneration,
+    outcome: 'passed',
+    complete: true,
+  };
+}
+
+function parseTrainingState(
+  value: unknown,
+  input: WalkthroughTrainingStateInput,
+): WalkthroughTrainingState | undefined {
+  if (!isRecord(value) || !hasOnlyKeys(value, TRAINING_STATE_FIELDS))
+    return undefined;
+  if (
+    value['namespace'] !== WALKTHROUGH_TRAINING_STATE_NAMESPACE ||
+    value['version'] !== WALKTHROUGH_TRAINING_STATE_VERSION
+  ) {
+    return undefined;
+  }
+  const project = parseProject(value['declaringProject']);
+  const walkthroughId = boundedText(
+    value['walkthroughId'],
+    WALKTHROUGH_STATE_MAX_ID_CHARS,
+  );
+  const pins = parseTrainingPins(value['pins']);
+  const authorityGeneration = value['authorityGeneration'];
+  const completionsValue = value['completions'];
+  if (
+    !project ||
+    !sameProject(project, input.declaringProject) ||
+    !walkthroughId ||
+    walkthroughId !== input.walkthroughId ||
+    !pins ||
+    !trainingPinsEqual(pins, input.pins) ||
+    typeof authorityGeneration !== 'string' ||
+    !TRAINING_POSITIVE_INTEGER.test(authorityGeneration) ||
+    authorityGeneration === '0' ||
+    !Array.isArray(completionsValue) ||
+    completionsValue.length > WALKTHROUGH_TRAINING_STATE_MAX_COMPLETIONS
+  ) {
+    return undefined;
+  }
+  const completions: WalkthroughTrainingCompletion[] = [];
+  for (const item of completionsValue) {
+    const completion = parseTrainingCompletion(item);
+    if (completion === undefined) return undefined;
+    if (
+      completions.some(
+        (existing) =>
+          existing.chapterId === completion.chapterId &&
+          existing.challengeStepId === completion.challengeStepId &&
+          existing.checkpointId === completion.checkpointId,
+      )
+    ) {
+      return undefined;
+    }
+    completions.push(completion);
+  }
+  const presentation =
+    value['presentation'] === undefined
+      ? undefined
+      : parseTrainingPresentation(value['presentation']);
+  if (value['presentation'] !== undefined && presentation === undefined) {
+    return undefined;
+  }
+  return {
+    namespace: WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+    version: WALKTHROUGH_TRAINING_STATE_VERSION,
+    declaringProject: project,
+    walkthroughId,
+    pins,
+    authorityGeneration,
+    ...(presentation === undefined ? {} : { presentation }),
+    completions,
+  };
+}
+
+function freshTrainingState(
+  input: WalkthroughTrainingStateInput,
+): WalkthroughTrainingState {
+  return {
+    namespace: WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+    version: WALKTHROUGH_TRAINING_STATE_VERSION,
+    declaringProject: input.declaringProject,
+    walkthroughId: input.walkthroughId,
+    pins: input.pins,
+    authorityGeneration: '1',
+    completions: [],
+  };
+}
+
+function walkthroughTrainingKey(
+  declaringProject: IProjectRef,
+  walkthroughId: string,
+): string {
+  return JSON.stringify([
+    WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+    'session',
+    projectKey(declaringProject),
+    walkthroughId,
+  ]);
+}
 /**
  * Tab-wide pointer and progress entry point. Construct it with the tab's
  * session storage port (or undefined for the memory fallback).
  */
 export class WalkthroughStateStore {
   readonly #storage: BoundedTabStore;
+  readonly #training: BoundedTabStore;
 
   constructor(storage: TabStoragePort | undefined) {
     this.#storage = new BoundedTabStore(storage, {
       namespace: WALKTHROUGH_STATE_NAMESPACE,
       limits: storeLimits(),
     });
+    this.#training = new BoundedTabStore(storage, {
+      namespace: WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+      limits: trainingStoreLimits(),
+    });
+  }
+
+  /**
+   * Opens the one `/2` session record for this tab, declaring project,
+   * walkthrough and exact pin set. A record written under any other pin is
+   * discarded (never migrated), so a changed declaration, narrative, package or
+   * source can neither resume an older narrative position nor carry a challenge
+   * completion into new content.
+   */
+  openTraining(
+    input: WalkthroughTrainingStateInput,
+  ): WalkthroughTrainingStateOpen {
+    const project = parseProject(input.declaringProject);
+    if (
+      !project ||
+      !sameProject(project, input.declaringProject) ||
+      !ID_PATTERN.test(input.walkthroughId)
+    ) {
+      throw new Error('Invalid training walkthrough state identity.');
+    }
+    const pins = parseTrainingPins(input.pins);
+    if (pins === undefined) {
+      throw new Error('Invalid training walkthrough state pins.');
+    }
+    const identity: WalkthroughTrainingStateInput = {
+      declaringProject: project,
+      walkthroughId: input.walkthroughId,
+      pins,
+    };
+    const key = walkthroughTrainingKey(project, identity.walkthroughId);
+    const read = this.#training.read(key);
+    if (!read.found || read.value === undefined) {
+      const removed = read.oversized ? this.#training.remove(key) : undefined;
+      if (read.oversized) this.#training.invalidateGeneration(key);
+      return {
+        status: removed?.removed === true ? 'discarded' : 'fresh',
+        state: freshTrainingState(identity),
+        persisted: false,
+        ...(read.warning === undefined ? {} : { warning: read.warning }),
+      };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(read.value);
+    } catch {
+      parsed = undefined;
+    }
+    const state = parseTrainingState(parsed, identity);
+    if (state === undefined) {
+      this.#training.remove(key);
+      this.#training.invalidateGeneration(key);
+      return {
+        status: 'discarded',
+        state: freshTrainingState(identity),
+        persisted: false,
+        warning: WALKTHROUGH_TRAINING_STATE_PIN_MISMATCH_WARNING,
+      };
+    }
+    return {
+      status: 'restored',
+      state,
+      persisted: true,
+      ...(read.warning === undefined ? {} : { warning: read.warning }),
+    };
+  }
+
+  /** Replaces the one `/2` session record; every field is re-validated first. */
+  writeTraining(state: WalkthroughTrainingState): WalkthroughStateWriteResult {
+    const identity: WalkthroughTrainingStateInput = {
+      declaringProject: state.declaringProject,
+      walkthroughId: state.walkthroughId,
+      pins: state.pins,
+    };
+    const parsed = parseTrainingState(state, identity);
+    if (parsed === undefined) {
+      return { applied: false, persisted: false, reason: 'invalid' };
+    }
+    const raw = JSON.stringify(parsed);
+    if (utf8ByteLength(raw) > WALKTHROUGH_TRAINING_STATE_MAX_BYTES) {
+      return { applied: false, persisted: false, reason: 'too-large' };
+    }
+    const key = walkthroughTrainingKey(parsed.declaringProject, parsed.walkthroughId);
+    const write = this.#training.write(key, raw);
+    return {
+      applied: write.applied,
+      persisted: write.persisted,
+      ...(write.reason === undefined ? {} : { reason: write.reason }),
+      ...(write.warning === undefined ? {} : { warning: write.warning }),
+    };
+  }
+
+  /** Clears exactly this walkthrough's `/2` session record for this tab. */
+  clearTraining(
+    declaringProject: IProjectRef,
+    walkthroughId: string,
+  ): WalkthroughStateWriteResult {
+    const project = parseProject(declaringProject);
+    if (
+      !project ||
+      !sameProject(project, declaringProject) ||
+      !ID_PATTERN.test(walkthroughId)
+    ) {
+      return { applied: false, persisted: false, reason: 'invalid' };
+    }
+    const key = walkthroughTrainingKey(project, walkthroughId);
+    const removed = this.#training.remove(key);
+    this.#training.invalidateGeneration(key);
+    return {
+      applied: removed.removed,
+      persisted: removed.persisted,
+      ...(removed.warning === undefined ? {} : { warning: removed.warning }),
+    };
   }
 
   readActivePointer(): WalkthroughPointerRead {
@@ -1300,6 +1840,30 @@ export class WalkthroughProgressStore {
       ...this.#progress,
       skipped,
       completed: this.#progress.completed.filter((id) => id !== stepId),
+    });
+  }
+
+  /**
+   * Removes the completion of the named steps in one bounded commit. It is the
+   * `/2` pin-change owner path: a changed declaration/narrative/package/source
+   * pin invalidates challenge-step/checkpoint completion, and a skip cannot
+   * stand in for it. `undefined` means no such step is completed.
+   */
+  uncomplete(stepIds: readonly string[]): WalkthroughStateWriteResult {
+    if (!Array.isArray(stepIds))
+      return { applied: false, persisted: false, reason: 'invalid' };
+    const remove = new Set<string>();
+    for (const stepId of stepIds) {
+      if (typeof stepId !== 'string' || !this.#hasStep(stepId)) {
+        return { applied: false, persisted: false, reason: 'unknown-step' };
+      }
+      if (this.#progress.completed.includes(stepId)) remove.add(stepId);
+    }
+    if (remove.size === 0) return this.#noChange();
+    return this.#commit({
+      ...this.#progress,
+      completed: this.#progress.completed.filter((id) => !remove.has(id)),
+      skipped: this.#progress.skipped.filter((id) => !remove.has(id)),
     });
   }
 

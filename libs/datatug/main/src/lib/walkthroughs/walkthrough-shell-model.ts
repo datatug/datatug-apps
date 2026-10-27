@@ -1,5 +1,6 @@
 import type { WalkthroughStepStatus } from './walkthrough-route-coordinator';
 import type { WalkthroughMode } from './walkthrough-state';
+import type { WalkthroughDialogueView } from './walkthrough-dialogue-model';
 
 /**
  * The authored chapter content the Guided/Explore shell renders. It carries no
@@ -84,6 +85,12 @@ export interface WalkthroughShellView {
   readonly focusRequest?: number;
   /** Parent-composed polite announcement, for example a completion from a signal. */
   readonly announcement?: string;
+  /**
+   * The admitted scripted-dialogue segment of the current step, when it is a
+   * `/2` dialogue step. Absent for `/1` and for every non-dialogue step, so the
+   * ordinary guide keeps exactly its former model.
+   */
+  readonly dialogue?: WalkthroughDialogueView;
 }
 
 /**

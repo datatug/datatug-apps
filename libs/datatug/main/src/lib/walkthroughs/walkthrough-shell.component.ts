@@ -21,6 +21,8 @@ import type {
   WalkthroughShellCommand,
   WalkthroughShellView,
 } from './walkthrough-shell-model';
+import { WalkthroughDialogueComponent } from './walkthrough-dialogue.component';
+import type { WalkthroughDialogueCommand } from './walkthrough-dialogue-model';
 
 /**
  * The live Ionic overlays whose presence means Escape belongs to them, not to
@@ -45,11 +47,12 @@ const IONIC_OVERLAY_SELECTOR =
   templateUrl: './walkthrough-shell.component.html',
   styleUrls: ['./walkthrough-shell.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonSpinner],
+  imports: [IonButton, IonSpinner, WalkthroughDialogueComponent],
 })
 export class WalkthroughShellComponent {
   readonly view = input.required<WalkthroughShellView>();
   readonly shellCommand = output<WalkthroughShellCommand>();
+  readonly dialogueCommand = output<WalkthroughDialogueCommand>();
 
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
@@ -213,6 +216,10 @@ export class WalkthroughShellComponent {
 
   protected selectStep(stepId: string): void {
     this.emit({ kind: 'select-step', stepId });
+  }
+
+  protected dialogue(command: WalkthroughDialogueCommand): void {
+    this.dialogueCommand.emit(command);
   }
 
   /**
