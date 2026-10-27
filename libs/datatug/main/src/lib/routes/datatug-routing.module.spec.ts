@@ -227,6 +227,14 @@ describe('datatugRoutes', () => {
   });
 
   describe('the start page', () => {
+    let expectedHome: unknown;
+    beforeAll(async () => {
+      // Prepare the real Angular module before asserting the route-wiring contract.
+      // Cold transformation is compiler setup, not the latency of these callbacks.
+      const module = await import('../pages/home/datatug-home-page.component');
+      expectedHome = module.DatatugHomePageComponent;
+    });
+
     const route = (path: string) =>
       datatugRoutes.find((candidate) => candidate.path === path);
 
@@ -249,6 +257,7 @@ describe('datatugRoutes', () => {
       ]);
       expect(home).toBeDefined();
       expect(home).toBe(root);
+      expect(home).toBe(expectedHome);
     });
 
     it('is where the datatug profile sends /, and every non-empty homePath is a route of this table', () => {
