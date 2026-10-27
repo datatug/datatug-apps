@@ -728,6 +728,7 @@ export class WalkthroughRouteCoordinator {
     this.bindRoute(route);
     const self = this.#currentSelfNavigation();
     if (self?.handledByIssuer === true) {
+      this.#addressedRawMode = route.snapshot.queryParamMap.get('mode');
       // The router is executing exactly the query-only navigation this owner
       // issued and already applied (a mode switch or the consumed `?step=`).
       // A second admission here would abort the live load, re-read the source
@@ -794,6 +795,7 @@ export class WalkthroughRouteCoordinator {
   /** Applies a `?mode=` restored by Back/Forward without re-reading the declaration. */
   public applyRouteMode(raw: string | null): void {
     if (this.#isSelfNavigationEcho()) {
+      this.#addressedRawMode = raw;
       // The router is running exactly the navigation this coordinator issued.
       // Its own query echo never overwrites the newest presentation a visitor
       // chose while that navigation was still in flight. A user navigation to

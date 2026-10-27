@@ -611,6 +611,12 @@ describe('WalkthroughSessionHostComponent', () => {
     expect(state.read).toHaveBeenCalledTimes(reads);
     expect(state.readiness).toHaveBeenCalledTimes(readinessCalls);
     expect(state.resolveCopy).toHaveBeenCalledTimes(copyCalls);
+
+    // Removing a mode set by the guide itself is still a deliberate change.
+    await go(fixture, router, chapterAt());
+    expect(coordinator.mode()).toBe('explore');
+    expect(pointerOf(state)?.mode).toBe('explore');
+    expect(state.read).toHaveBeenCalledTimes(reads);
   });
 
   it('retains an externally chosen mode during a host-backed pending read without a second read', async () => {
