@@ -901,6 +901,151 @@ describe('BrowserProviderConnectionCoordinator', () => {
     expect(noDiscovery.state.discoverCalls).toHaveLength(0);
   });
 
+  it('keeps a published discovery list while fencing a fresh discover in the pre-operation await gap', async () => {
+    const { coordinator, provider } = await setup();
+    const owner = coordinator.claimOwner();
+    const published = expectDefined(
+      await coordinator.discover(
+        scope(),
+        'test-db',
+        'https://db.example.test',
+        credentials(),
+        owner,
+      ),
+      'published discovery',
+    );
+    expect(coordinator.discoveryState()).toBe('ready');
+    expect(provider.state.discoverCalls).toHaveLength(1);
+
+    // The dialog starts a fresh discovery, then edits the form synchronously,
+    // before the coordinator resumes from beginScope and registers an
+    // operation for the superseded form revision.
+    const stale = coordinator.discover(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      owner,
+    );
+    coordinator.cancelPending(owner);
+    await expect(stale).resolves.toBeUndefined();
+
+    expect(provider.state.discoverCalls).toHaveLength(1);
+    expect(coordinator.discoveryState()).toBe('ready');
+    expect(coordinator.discovery()).toEqual(published);
+    expect(coordinator.discovery()?.[1]?.schema.tables).toEqual([
+      { name: 'orders', fields: ['id', 'product_id', 'quantity'] },
+    ]);
+    expect(coordinator.message()).toBeUndefined();
+    expect(coordinator.error()).toBeUndefined();
+    expect(coordinator.isOwnerCurrent(owner)).toBe(true);
+
+    // An operation started from the settled form gets a fresh lease.
+    expect(
+      await coordinator.discover(
+        scope(),
+        'test-db',
+        'https://db.example.test',
+        credentials(),
+        owner,
+      ),
+    ).toEqual(published);
+    expect(provider.state.discoverCalls).toHaveLength(2);
+  });
+
+  it('never starts, saves or publishes a connect fenced in the pre-operation await gap', async () => {
+    const { coordinator, registry, store, provider } = await setup();
+    const owner = coordinator.claimOwner();
+    const published = expectDefined(
+      await coordinator.discover(
+        scope(),
+        'test-db',
+        'https://db.example.test',
+        credentials(),
+        owner,
+      ),
+      'published discovery',
+    );
+
+    // The edit supersedes the form revision before connect registers its
+    // operation, so no vendor call, save or activation may happen.
+    const stale = coordinator.connect(scope(), draft(), owner);
+    coordinator.cancelPending(owner);
+    await expect(stale).resolves.toBeUndefined();
+
+    expect(provider.state.testCalls).toHaveLength(0);
+    expect(provider.state.connectCalls).toHaveLength(0);
+    expect(await store.list(scope())).toEqual([]);
+    expect(registry.candidates(scope())).toEqual([]);
+    expect(coordinator.connectedProfileIds().size).toBe(0);
+    expect(coordinator.discoveryState()).toBe('ready');
+    expect(coordinator.discovery()).toEqual(published);
+
+    // The settled form's later connect still commits normally.
+    const connection = expectDefined(
+      await coordinator.connect(scope(), draft(), owner),
+      'fresh connection',
+    );
+    expect(provider.state.testCalls).toHaveLength(1);
+    expect(provider.state.connectCalls).toHaveLength(1);
+    expect(await store.list(scope())).toHaveLength(1);
+    expect(registry.resolve(connection.selectionId, scope())?.profile.id).toBe(
+      connection.profile.id,
+    );
+  });
+
+  it('settles the profiles spinner when a form edit advances the generation mid-load', async () => {
+    const { coordinator, store } = await setup();
+    const owner = coordinator.claimOwner();
+    const listGate = deferred<readonly StoredBrowserProviderProfile[]>();
+    const list = vi.spyOn(store, 'list').mockImplementationOnce(() => listGate.promise);
+    const loading = coordinator.loadProfiles(scope(), owner);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    expect(coordinator.profilesLoading()).toBe(true);
+
+    coordinator.cancelPending(owner);
+    listGate.resolve([]);
+    await loading;
+    expect(coordinator.profilesLoading()).toBe(false);
+    expect(coordinator.profiles()).toEqual([]);
+    list.mockRestore();
+  });
+
+  it('does not let a superseded owner cancel pending work or close an accepted runtime', async () => {
+    const { coordinator, registry, store, provider } = await setup();
+    const owner = coordinator.claimOwner();
+    const accepted = expectDefined(
+      await coordinator.connect(scope(), draft(), owner),
+      'accepted connection',
+    );
+    const nextOwner = coordinator.claimOwner();
+    const baseline = provider.state.testCalls.length;
+    const testGate = deferred<void>();
+    provider.state.testGate = testGate.promise;
+    const testing = coordinator.testConnection(
+      scope(),
+      'test-db',
+      'https://db.example.test',
+      credentials(),
+      nextOwner,
+    );
+    await vi.waitFor(() =>
+      expect(provider.state.testCalls).toHaveLength(baseline + 1),
+    );
+
+    coordinator.cancelPending(owner);
+    testGate.resolve();
+    await expect(testing).resolves.toBe(true);
+    expect(coordinator.message()).toBe('Connection test succeeded.');
+    expect(registry.resolve(accepted.selectionId, scope())?.profile.id).toBe(
+      accepted.profile.id,
+    );
+    expect(
+      coordinator.activeConnections().map((item) => item.selectionId),
+    ).toContain(accepted.selectionId);
+    expect(await store.list(scope())).toHaveLength(1);
+  });
+
   it('clears old principal credentials on logout without a query page and never resets a matching principal', async () => {
     const { coordinator, registry, provider, auth } = await setup();
     const connection = expectDefined(

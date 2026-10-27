@@ -538,6 +538,56 @@ describe('BrowserProviderConnectionDialogComponent', () => {
     });
   });
 
+  it('fences a fresh discovery started before a same-task edit and keeps the published list usable', async () => {
+    await create();
+    await chooseAndFill();
+    await component.test();
+    await component.discover();
+    fixture.detectChanges();
+    expect(component.discoveryState()).toBe('ready');
+    const published = component.discovery();
+    const discoverCalls = provider.state.discoverCalls.length;
+
+    // A fresh discovery is requested, then the user changes the selection in
+    // the same task, before the coordinator resumes from its begin-scope await.
+    provider.state.resources = [
+      {
+        resource: 'archive',
+        label: 'Archive',
+        schema: { tables: [{ name: 'archive', fields: ['id'] }] },
+      },
+    ];
+    const discovering = component.discover();
+    component.selectDiscoveredResource('orders');
+    await discovering;
+    fixture.detectChanges();
+
+    expect(component.discoveryState()).toBe('ready');
+    expect(component.discovery()).toEqual(published);
+    expect(provider.state.discoverCalls).toHaveLength(discoverCalls);
+    expect(component.resource()).toBe('orders');
+    expect(component.schema()).toEqual({
+      tables: [{ name: 'orders', fields: ['id', 'product_id', 'quantity'] }],
+    });
+    expect(component.discoveredTables()).toEqual([
+      {
+        name: 'orders',
+        available: ['id', 'product_id', 'quantity'],
+        fields: ['id', 'product_id', 'quantity'],
+        enabled: true,
+      },
+    ]);
+
+    // A later discovery from the settled form still publishes and selects.
+    provider.state.resources = controlledDiscoveredResources;
+    await component.discover();
+    fixture.detectChanges();
+    expect(component.discoveryState()).toBe('ready');
+    expect(component.discovery()).toEqual(controlledDiscoveredResources);
+    expect(component.resource()).toBe('products');
+    expect(provider.state.discoverCalls).toHaveLength(discoverCalls + 1);
+  });
+
   it('ends its owner and form epoch synchronously before the cancel dismissal', async () => {
     await create();
     await chooseAndFill();

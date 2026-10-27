@@ -321,10 +321,17 @@ export class BrowserProviderConnectionCoordinator {
    */
   cancelPending(owner?: BrowserProviderDialogOwner): void {
     if (!this.isOwnerCurrent(owner)) return;
-    if (!this.hasOwnedOperations(owner?.token)) return;
+    const hadOperations = this.hasOwnedOperations(owner?.token);
     this.abortOperations(owner?.token);
-    this.message.set(undefined);
-    this.error.set(undefined);
+    // Advance the generation even when no operation has registered yet: a
+    // caller still waiting in beginScope holds the superseded form's lease and
+    // must not start vendor work or publish for it. The already published
+    // discovery list and committed runtimes are not part of that lifetime.
+    this.generation++;
+    if (hadOperations) {
+      this.message.set(undefined);
+      this.error.set(undefined);
+    }
     if (!this.operations.size) this.stage.set(undefined);
     // A discovery that was still loading reverts to manual entry; an already
     // published list is a completed result and stays selectable.
