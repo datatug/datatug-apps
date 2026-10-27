@@ -8,8 +8,6 @@ import {
 import {
   BrowserProviderFailure,
   type BrowserProviderCandidate,
-  type BrowserProviderConnectRequest,
-  type BrowserProviderConnectionRequest,
   type BrowserProviderCredentials,
   type BrowserProviderDiscoveredResource,
   type BrowserProviderFactory,

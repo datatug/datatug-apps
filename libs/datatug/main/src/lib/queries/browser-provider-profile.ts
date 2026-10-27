@@ -189,7 +189,7 @@ export function normalizeBrowserProviderProfile(
     id: definition.id,
     providerId: definition.providerId,
     endpoint,
-    resource: definition.resource,
+    resource,
     schema,
     createdAt: chosenCreatedAt,
   });

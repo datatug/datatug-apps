@@ -67,6 +67,12 @@ import { SqlEditorHostStub, agentContextStub, asReadWire, clearCurrentRouterNavi
 
 const fx = createDispatchFixtures();
 
+function expectDefined<T>(value: T | undefined | null, what: string): T {
+  if (value === undefined || value === null)
+    throw new Error(`Expected ${what} to be defined.`);
+  return value;
+}
+
 describe('SqlEditorPage', () => {
   let component: QueryPageComponent;
   let fixture: ComponentFixture<QueryPageComponent>;
@@ -4034,8 +4040,10 @@ select (
       } as ITextQueryRequest,
     };
     component = await createComponent({}, definition);
-    const scope = component.browserProviderScope();
-    expect(scope).toBeDefined();
+    const scope = expectDefined(
+      component.browserProviderScope(),
+      'browser provider scope',
+    );
     const profile = normalizeBrowserProviderProfile({
       id: 'browser-provider-44444444-4444-4444-4444-444444444444',
       providerId: 'test-db',
@@ -4046,7 +4054,7 @@ select (
     const connection = {
       selectionId: 'provider-runtime-1',
       title: 'Test Database · products',
-      scope: scope!,
+      scope,
       profile,
       revision: 1,
     };
@@ -4078,9 +4086,9 @@ select (
     component.runQuery();
     expect(fx.dispatchStart).toHaveBeenCalledWith(
       expect.objectContaining({
-        projectRef: scope!.projectRef,
-        principal: scope!.principal,
-        environment: scope!.environment,
+        projectRef: scope.projectRef,
+        principal: scope.principal,
+        environment: scope.environment,
         target: { kind: 'browser-provider' },
         runtimeSelectionId: 'provider-runtime-1',
         definition,
@@ -4105,8 +4113,10 @@ select (
       request: { queryType: QueryType.SQL, text: 'select 1' } as ISqlQueryRequest,
     };
     component = await createComponent({}, definition);
-    const scope = component.browserProviderScope();
-    expect(scope).toBeDefined();
+    const scope = expectDefined(
+      component.browserProviderScope(),
+      'browser provider scope',
+    );
     const profile = normalizeBrowserProviderProfile({
       id: 'browser-provider-55555555-5555-5555-5555-555555555555',
       providerId: 'test-db',
@@ -4118,7 +4128,7 @@ select (
       component.selectBrowserProviderConnection({
         selectionId: 'provider-runtime-sql',
         title: 'Test Database · products',
-        scope: scope!,
+        scope,
         profile,
         revision: 1,
       }),

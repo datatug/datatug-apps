@@ -114,6 +114,12 @@ function storedOf(
   return { profile: connection.profile, revision: connection.revision };
 }
 
+function expectDefined<T>(value: T | undefined | null, what: string): T {
+  if (value === undefined || value === null)
+    throw new Error(`Expected ${what} to be defined.`);
+  return value;
+}
+
 describe('BrowserProviderConnectionCoordinator', () => {
   beforeEach(async () => {
     await deleteProfilesDatabase();
@@ -205,11 +211,13 @@ describe('BrowserProviderConnectionCoordinator', () => {
 
   it('connects, saves only non-secret profile fields and exposes one scoped runtime', async () => {
     const { coordinator, registry, store, provider } = await setup();
-    const connection = await coordinator.connect(scope(), draft());
-    expect(connection).toBeDefined();
-    expect(connection?.title).toBe('Test Database · products');
-    expect(connection?.profile.providerId).toBe('test-db');
-    expect(connection?.profile.endpoint).toBe('https://db.example.test/');
+    const connection = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'connection',
+    );
+    expect(connection.title).toBe('Test Database · products');
+    expect(connection.profile.providerId).toBe('test-db');
+    expect(connection.profile.endpoint).toBe('https://db.example.test/');
     expect(provider.state.testCalls).toHaveLength(1);
     expect(provider.state.connectCalls).toHaveLength(1);
     expect(provider.state.connectCalls[0].credentials).toEqual(credentials());
@@ -231,15 +239,15 @@ describe('BrowserProviderConnectionCoordinator', () => {
     expect(JSON.stringify(saved[0])).not.toContain('session-secret-value');
     expect(JSON.stringify(saved[0])).not.toContain('username');
 
-    const binding = registry.resolve(connection!.selectionId, scope());
-    expect(binding?.profile.id).toBe(connection!.profile.id);
+    const binding = registry.resolve(connection.selectionId, scope());
+    expect(binding?.profile.id).toBe(connection.profile.id);
     expect(registry.candidates(scope())).toEqual([
-      { selectionId: connection!.selectionId, title: 'Test Database · products' },
+      { selectionId: connection.selectionId, title: 'Test Database · products' },
     ]);
-    expect(coordinator.resolveConnection(connection!.selectionId)?.profile.id).toBe(
-      connection!.profile.id,
+    expect(coordinator.resolveConnection(connection.selectionId)?.profile.id).toBe(
+      connection.profile.id,
     );
-    expect(coordinator.connectedProfileIds().has(connection!.profile.id)).toBe(true);
+    expect(coordinator.connectedProfileIds().has(connection.profile.id)).toBe(true);
   });
 
   it('cancels a pending test, discovery and connect without saving or activating', async () => {
@@ -310,8 +318,11 @@ describe('BrowserProviderConnectionCoordinator', () => {
 
   it('reopens a saved profile with fresh credentials, re-tests and keeps its identity', async () => {
     const { coordinator, registry, store, provider } = await setup();
-    const first = await coordinator.connect(scope(), draft());
-    const stored = storedOf(first!);
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    const stored = storedOf(first);
     expect(provider.state.testCalls).toHaveLength(1);
 
     const reopened = await coordinator.reopen(
@@ -319,10 +330,10 @@ describe('BrowserProviderConnectionCoordinator', () => {
       stored,
       credentials({ username: 'bob', password: 'second-session-secret' }),
     );
-    expect(reopened).toBeDefined();
-    expect(reopened?.profile.id).toBe(stored.profile.id);
-    expect(reopened?.profile.createdAt).toBe(stored.profile.createdAt);
-    expect(reopened?.selectionId).not.toBe(first?.selectionId);
+    const reopenedConnection = expectDefined(reopened, 'reopened connection');
+    expect(reopenedConnection.profile.id).toBe(stored.profile.id);
+    expect(reopenedConnection.profile.createdAt).toBe(stored.profile.createdAt);
+    expect(reopenedConnection.selectionId).not.toBe(first.selectionId);
     expect(provider.state.testCalls).toHaveLength(2);
     expect(provider.state.testCalls[1].credentials).toEqual({
       username: 'bob',
@@ -333,13 +344,16 @@ describe('BrowserProviderConnectionCoordinator', () => {
     expect(saved[0].revision).toBe(stored.revision + 1);
     expect(JSON.stringify(saved[0])).not.toContain('second-session-secret');
     expect(registry.candidates(scope())).toHaveLength(1);
-    expect(registry.resolve(first!.selectionId, scope())).toBeUndefined();
+    expect(registry.resolve(first.selectionId, scope())).toBeUndefined();
   });
 
   it('reports an optimistic profile conflict without activating a second runtime', async () => {
     const { coordinator, registry, store, provider } = await setup();
-    const first = await coordinator.connect(scope(), draft());
-    const stored = storedOf(first!);
+    const first = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'first connection',
+    );
+    const stored = storedOf(first);
     // Another tab saves a new revision after this dialog read the profile.
     await store.save(
       scope(),
@@ -363,7 +377,7 @@ describe('BrowserProviderConnectionCoordinator', () => {
     expect(connecting).toBeUndefined();
     expect(coordinator.error()).toContain('changed in another tab');
     expect(registry.candidates(scope())).toHaveLength(1);
-    expect(registry.resolve(first!.selectionId, scope())).toBeDefined();
+    expect(registry.resolve(first.selectionId, scope())).toBeDefined();
     expect(provider.state.candidateDisposals).toBeGreaterThan(0);
     const saved = await store.list(scope());
     expect(saved).toHaveLength(1);
@@ -373,9 +387,14 @@ describe('BrowserProviderConnectionCoordinator', () => {
 
   it('disconnect and profile removal abort an active query and clear runtime credentials', async () => {
     const { coordinator, registry, store, provider } = await setup();
-    const connection = await coordinator.connect(scope(), draft());
-    const binding = registry.resolve(connection!.selectionId, scope());
-    expect(binding).toBeDefined();
+    const connection = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'connection',
+    );
+    const binding = expectDefined(
+      registry.resolve(connection.selectionId, scope()),
+      'runtime binding',
+    );
     const queryDefinition = definition();
     const request: QueryDispatchRequest = {
       projectRef: scope().projectRef,
@@ -396,16 +415,19 @@ describe('BrowserProviderConnectionCoordinator', () => {
     const queryService = TestBed.inject(BrowserProviderQueryService);
     const session = queryService.start(request, plan);
     await vi.waitFor(() => expect(provider.state.querySignals).toHaveLength(1));
-    await coordinator.disconnect(scope(), connection!.selectionId);
+    await coordinator.disconnect(scope(), connection.selectionId);
     await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
     expect(provider.state.executorDisposals).toBeGreaterThan(0);
     expect(registry.candidates(scope())).toEqual([]);
 
-    await coordinator.removeProfile(scope(), storedOf(connection!));
+    await coordinator.removeProfile(scope(), storedOf(connection));
     expect(await store.list(scope())).toEqual([]);
 
-    const second = await coordinator.connect(scope(), draft());
-    const secondBinding = registry.resolve(second!.selectionId, scope());
+    const second = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'second connection',
+    );
+    const secondBinding = registry.resolve(second.selectionId, scope());
     const secondRequest: QueryDispatchRequest = {
       ...request,
       browserProviderRuntime: secondBinding,
@@ -416,7 +438,7 @@ describe('BrowserProviderConnectionCoordinator', () => {
     };
     const secondSession = queryService.start(secondRequest, secondPlan);
     await vi.waitFor(() => expect(provider.state.querySignals).toHaveLength(2));
-    const stored = storedOf(second!);
+    const stored = storedOf(second);
     await coordinator.removeProfile(scope(), stored);
     await expect(secondSession.result).rejects.toMatchObject({ name: 'AbortError' });
     expect(await store.list(scope())).toEqual([]);
@@ -426,17 +448,19 @@ describe('BrowserProviderConnectionCoordinator', () => {
 
   it('keeps a query page connection valid until its principal, project or environment changes', async () => {
     const { coordinator, registry, provider } = await setup();
-    const connection = await coordinator.connect(scope(), draft());
-    expect(connection).toBeDefined();
+    const connection = expectDefined(
+      await coordinator.connect(scope(), draft()),
+      'connection',
+    );
     const other = scope({ principal: 'bob' });
-    expect(registry.resolve(connection!.selectionId, other)).toBeUndefined();
-    expect(coordinator.resolveConnection(connection!.selectionId)?.profile.id).toBe(
-      connection!.profile.id,
+    expect(registry.resolve(connection.selectionId, other)).toBeUndefined();
+    expect(coordinator.resolveConnection(connection.selectionId)?.profile.id).toBe(
+      connection.profile.id,
     );
     await coordinator.invalidateScope(other);
     expect(provider.state.executorDisposals).toBeGreaterThan(0);
     expect(registry.candidates(scope())).toEqual([]);
-    expect(coordinator.resolveConnection(connection!.selectionId)).toBeUndefined();
+    expect(coordinator.resolveConnection(connection.selectionId)).toBeUndefined();
     expect(coordinator.activeConnections()).toEqual([]);
 
     TestBed.resetTestingModule();
