@@ -39,7 +39,7 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
     assert.equal(workerAsset.status, 200);
     assert.match(
       workerAsset.headers.get('content-security-policy'),
-      /https:\/\/cdn.jsdelivr.net/,
+      /https:\/\/cdn\.jsdelivr\.net/,
     );
     assert.equal(
       workerAsset.headers.get('content-security-policy'),

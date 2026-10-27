@@ -83,7 +83,7 @@ export async function packageApp(input, output) {
     }
   }
   const scriptHashes = [
-    ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi),
+    ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi),
   ]
     .filter((match) => !/\bsrc\s*=/i.test(match[1]))
     .map(

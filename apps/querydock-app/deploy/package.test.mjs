@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat, readFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  rm,
+  stat,
+  readFile,
+  mkdir,
+  writeFile,
+  copyFile,
+} from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packageApp, verifyApp, files, CAP } from './package.mjs';
@@ -49,6 +58,45 @@ test('unexpected local WASM bytes fail closed before replacing deployment output
     assert.equal(
       await readFile(join(root, 'deploy/receipt'), 'utf8'),
       'retained',
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('inline CSP hashes preserve exact script bodies with closing-tag whitespace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'querydock-script-whitespace-'));
+  try {
+    const source = join(root, 'source'),
+      output = join(root, 'deploy');
+    const wasm = 'engines/duckdb/1.33.1-dev57.0/duckdb-eh.wasm';
+    await mkdir(join(source, 'engines/duckdb/1.33.1-dev57.0'), {
+      recursive: true,
+    });
+    await copyFile(
+      join('dist/apps/querydock-app/browser', wasm),
+      join(source, wasm),
+    );
+    const endings = [' ', '\t', '\r\n', '\f', ''];
+    const bodies = endings.map(
+      (_, index) => `window.fixture${index} = ${index};\n`,
+    );
+    const scripts = bodies
+      .map((body, index) => `<script>${body}</ScRiPt${endings[index]}>`)
+      .join('');
+    const html = `<!doctype html><html lang="en"><head><title>Fixture</title></head><body><querydock-root></querydock-root><script src="/external.js">excludedExternalBody()</script >${scripts}</body></html>`;
+    await writeFile(join(source, 'index.html'), html);
+    await packageApp(source, output);
+    const hashes = bodies.map(
+      (body) => `sha256-${createHash('sha256').update(body).digest('base64')}`,
+    );
+    assert.equal(
+      await readFile(join(output, 'worker.mjs'), 'utf8'),
+      `import { createHandler } from './serve.mjs';\nexport default createHandler(${JSON.stringify(hashes)});\n`,
+    );
+    assert.equal(
+      await readFile(join(output, 'assets/sql/index.html'), 'utf8'),
+      html,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
