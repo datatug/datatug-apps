@@ -1,4 +1,5 @@
 .querydock-home {
+  bottom: var(--querydock-consent-banner-height, 0px);
   --local-workspace-muted-color: #526a6b;
   --local-workspace-error-color: #a82036;
   --local-workspace-warning-color: #80581b;
@@ -619,4 +620,8 @@
   .querydock-home .home-hero h1 {
     font-size: 30px;
   }
+}
+
+.examples-page {
+  padding-bottom: calc(35px + var(--querydock-consent-banner-height, 0px));
 }

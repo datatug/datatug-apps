@@ -11,7 +11,7 @@ export default defineConfig({
       ? ['**/handoff.spec.ts']
       : []),
     ...(!process.env['QUERYDOCK_WORKER_PREVIEW']
-      ? ['**/worker-csp.spec.ts', '**/homepage.spec.ts']
+      ? ['**/worker-csp.spec.ts', '**/homepage.spec.ts', '**/analytics.spec.ts']
       : []),
     ...(!process.env['QUERYDOCK_EMBED_PARENT'] ? ['**/embed.spec.ts'] : []),
   ],

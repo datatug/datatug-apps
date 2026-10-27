@@ -1,3 +1,5 @@
+import { WebsiteAnalytics } from './website-analytics/website-analytics';
+import { WebsiteConsentComponent } from './website-analytics/website-consent.component';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { assertSafeAuthLocation } from './publishing/auth-location';
@@ -78,6 +80,7 @@ export const QUERYDOCK_WORKSPACE =
 @Component({
   selector: 'querydock-root',
   imports: [
+    WebsiteConsentComponent,
     LocalWorkspaceComponent,
     IonButton,
     IonCard,
@@ -90,6 +93,7 @@ export const QUERYDOCK_WORKSPACE =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly websiteAnalytics = new WebsiteAnalytics(window, document);
   readonly examples = EXAMPLES;
   readonly examplesView = signal(/\/examples\/$/.test(location.pathname));
   readonly homepage = signal(
@@ -177,6 +181,7 @@ export class App extends LocalWorkspaceController {
       });
     });
     inject(DestroyRef).onDestroy(() => {
+      this.websiteAnalytics.dispose();
       this.#handoffGeneration++;
       this.#handoffController?.abort();
       this.#publicRead++;
@@ -258,6 +263,7 @@ export class App extends LocalWorkspaceController {
     this.applyLocalRoute();
   }
   private applyLocalRoute(): void {
+    this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
     if (match) {
       this.locale.set(match[1] as 'en' | 'ru');
