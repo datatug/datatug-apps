@@ -121,6 +121,58 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it('reports malformed curated roots without reading assets or replacing local work', async () => {
+    const { fixture, component, controller } = await mounted();
+    const before = controller.drafts.workspace();
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    for (const path of [
+      '/sql/example',
+      '/sql/example/',
+      '/sql/example/malformed',
+    ]) {
+      history.replaceState(null, '', path);
+      await component.openRoute();
+      expect(component.curatedError()).toBe(true);
+      expect(component.publicNotice()).toContain('Unknown example');
+      expect(controller.drafts.workspace()).toEqual(before);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('keeps existing work on a missing curated asset and offers retry or a new blank local query', async () => {
+    const { fixture, component, controller, run } = await mounted();
+    const before = controller.drafts.workspace();
+    const fetcher = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetcher);
+    history.replaceState(
+      null,
+      '',
+      `/sql/example/${'a'.repeat(64)}/join/${'b'.repeat(64)}/`,
+    );
+    await component.openRoute();
+    await fixture.whenStable();
+    expect(controller.drafts.workspace()).toEqual(before);
+    expect(component.curatedError()).toBe(true);
+    expect(
+      fixture.nativeElement.querySelector('.curated-error').textContent,
+    ).toContain('Retry example');
+    await component.openRoute();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    component.startBlankFromExample();
+    expect(component.curatedError()).toBe(false);
+    expect(controller.drafts.workspace().drafts).toHaveLength(2);
+    expect(controller.snapshot().schemaSql).toBe('');
+    expect(
+      controller.drafts
+        .workspace()
+        .drafts.find((draft) => draft.id === before.activeFiddleId),
+    ).toEqual(before.drafts[0]);
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
   it('opens a portable link as a new locally saved draft, preserving existing work without executing', async () => {
     const { fixture, component, controller, run } = await mounted();
     const original = controller.drafts.workspace().drafts[0];

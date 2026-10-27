@@ -1,0 +1,1 @@
+{"id":"aggregate-ex1","name":"Exercise solution: countries with at least 20 invoices","parameters":{},"sql":"SELECT BillingCountry, COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS Revenue\nFROM Invoice\nGROUP BY BillingCountry\nHAVING COUNT(*) >= 20\nORDER BY BillingCountry;"}

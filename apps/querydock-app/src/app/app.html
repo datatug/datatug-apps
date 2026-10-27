@@ -97,6 +97,17 @@
       }}</a
     >
   </section>
+  } @if(curatedError()) {
+  <section class="curated-error" role="alert">
+    <p>{{publicNotice()}}</p>
+    <ion-button (click)="openRoute()"
+      >{{locale() === 'ru' ? 'Повторить загрузку' : 'Retry
+      example'}}</ion-button
+    >
+    <ion-button (click)="startBlankFromExample()"
+      >{{locale() === 'ru' ? 'Новый запрос' : 'New query'}}</ion-button
+    >
+  </section>
   }
   <section class="publication-panel" [attr.aria-label]="p('title')">
     <div class="button-row">

@@ -1,0 +1,1 @@
+{"id":"filter-redundant","name":"Same result with a redundant aggregate","parameters":{},"sql":"SELECT CustomerId, COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice\nGROUP BY CustomerId\nHAVING MAX(CustomerId) <= 3\nORDER BY CustomerId;"}

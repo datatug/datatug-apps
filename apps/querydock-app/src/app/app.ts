@@ -33,12 +33,13 @@ import {
 import { iframeMarkup } from './embed/route';
 import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
 import { EXAMPLES } from './examples';
+import { CURATED_ROUTE, readCuratedExample } from './curated-examples';
 import {
   decodeSnapshotFragment,
   encodeSnapshotFragment,
 } from '@datatug/querydock/snapshot-transfer';
 import { receipt } from '@datatug/querydock/public-reader';
-import type { QueryDockEngine } from '@datatug/querydock';
+import type { QueryDockEngine, QueryDockSnapshot } from '@datatug/querydock';
 import { QueryDockPublicationCoordinator } from './publishing/coordinator';
 import { IndexedDbPublicationMetadata } from './publishing/metadata';
 import {
@@ -147,6 +148,7 @@ export class App extends LocalWorkspaceController {
   });
   readonly publicNotice = signal('');
   readonly copiedLink = signal('');
+  readonly curatedError = signal(false);
   readonly pendingDeletions = computed(() =>
     Object.entries(this.publication.metadata()).flatMap(([localId, data]) =>
       data.deletions.map((value) => ({ ...value, localId })),
@@ -516,8 +518,31 @@ export class App extends LocalWorkspaceController {
   }
   async openRoute(): Promise<void> {
     this.applyLocalRoute();
+    if (
+      location.pathname === '/sql/example' ||
+      location.pathname.startsWith('/sql/example/')
+    ) {
+      const route = CURATED_ROUTE.exec(location.pathname);
+      if (!route) {
+        this.curatedError.set(true);
+        this.publicNotice.set(
+          this.locale() === 'ru'
+            ? 'Неизвестный пример. Повторите загрузку или создайте новый запрос.'
+            : 'Unknown example. Retry or start a new query.',
+        );
+      } else
+        await this.openIncoming(
+          (signal) =>
+            readCuratedExample(route[1], route[2], route[3], fetch, signal),
+          false,
+        );
+      return;
+    }
     if (/^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname) && location.hash) {
-      await this.openFragment();
+      await this.openIncoming(
+        (signal) => decodeSnapshotFragment(location.hash, signal),
+        true,
+      );
       return;
     }
     const engineRoute =
@@ -543,7 +568,10 @@ export class App extends LocalWorkspaceController {
       await this.openPublic(route[1], route[2] ? Number(route[2]) : undefined);
   }
   /** Import a bounded portable link into a new local draft; execution requires Run. */
-  private async openFragment(): Promise<void> {
+  private async openIncoming(
+    load: (signal: AbortSignal) => Promise<QueryDockSnapshot>,
+    portable: boolean,
+  ): Promise<void> {
     if (
       !this.workspace.ready() ||
       this.workspace.validationError() ||
@@ -552,6 +580,7 @@ export class App extends LocalWorkspaceController {
       this.publicNotice.set(this.t('editInvalid'));
       return;
     }
+    this.curatedError.set(false);
     const generation = ++this.#publicRead;
     this.#publicReadController?.abort();
     const controller = (this.#publicReadController = new AbortController());
@@ -564,12 +593,10 @@ export class App extends LocalWorkspaceController {
         : 'Opening a local copy…',
     );
     try {
-      const snapshot = await decodeSnapshotFragment(
-        location.hash,
-        controller.signal,
-      );
+      const snapshot = await load(controller.signal);
       if (generation !== this.#publicRead || address !== location.href) return;
       if (
+        !this.workspace.ready() ||
         before !== this.snapshot() ||
         localId !== this.workspace.drafts.workspace().activeFiddleId ||
         this.workspace.validationError() ||
@@ -592,11 +619,16 @@ export class App extends LocalWorkspaceController {
         importedId === this.workspace.drafts.workspace().activeFiddleId
       ) {
         // Strip private input only after its complete local draft is durably saved.
-        history.replaceState(null, '', location.pathname + location.search);
+        if (portable)
+          history.replaceState(null, '', location.pathname + location.search);
         this.publicNotice.set(
-          this.locale() === 'ru'
-            ? 'Запрос открыт локально. Ничего не выполнено; остальные черновики сохранены.'
-            : 'Query opened locally. Nothing has run; your other drafts are preserved.',
+          portable
+            ? this.locale() === 'ru'
+              ? 'Запрос открыт локально. Ничего не выполнено; остальные черновики сохранены.'
+              : 'Query opened locally. Nothing has run; your other drafts are preserved.'
+            : this.locale() === 'ru'
+              ? 'Готово к выполнению. Ничего не выполнено; остальные черновики сохранены.'
+              : 'Ready to run. Nothing has run; your other drafts are preserved.',
         );
       } else {
         this.publicNotice.set(
@@ -607,11 +639,25 @@ export class App extends LocalWorkspaceController {
       }
     } catch {
       if (generation !== this.#publicRead || address !== location.href) return;
+      this.curatedError.set(!portable);
       this.publicNotice.set(
-        this.locale() === 'ru'
-          ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
-          : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.',
+        portable
+          ? this.locale() === 'ru'
+            ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
+            : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.'
+          : this.locale() === 'ru'
+            ? 'Не удалось загрузить пример. Повторите загрузку или создайте новый запрос. Черновики не изменены.'
+            : 'Unable to load this example. Retry or start a new query. Your drafts are unchanged.',
       );
+    }
+  }
+  startBlankFromExample(): void {
+    const before = this.workspace.drafts.workspace().activeFiddleId;
+    this.createFiddle();
+    if (before !== this.workspace.drafts.workspace().activeFiddleId) {
+      this.curatedError.set(false);
+      this.publicNotice.set('');
+      this.navigateLocal(false);
     }
   }
   async openPublic(id: string, revision?: number): Promise<void> {

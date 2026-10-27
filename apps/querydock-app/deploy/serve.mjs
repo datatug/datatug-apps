@@ -51,7 +51,9 @@ export function createHandler(scriptHashes = []) {
         /^\/sql\/[A-Za-z0-9_-]{16,128}(?:\/([1-9][0-9]*)(?:\/embed)?)?\/?$/.exec(
           url.pathname,
         );
+      const curated = /^\/sql\/example(?:\/.*)?$/.test(url.pathname);
       const sql =
+        curated ||
         /^\/sql(?:\/(?:postgres|sqlite|duckdb))?\/?$/.test(url.pathname) ||
         (!!publicRoute &&
           (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));

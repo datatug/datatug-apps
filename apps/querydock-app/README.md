@@ -205,3 +205,20 @@ JSON download. Changes made during decoding cancel the import.
 The browser acceptance fixture is a derived Chinook Employee/Customer/Invoice
 subset, retaining every row in those tables and its MIT notice. It is separate
 from DataTug's complete downloadable database.
+
+### Immutable article catalog
+
+Article links use `/sql/example/<catalog-digest>/<example-id>/<snapshot-digest>/`.
+The catalog pins a dataset identity plus dataset, query and complete snapshot
+SHA-256 digests. The reader fetches only same-origin digest-named static assets,
+checks their shared RFC 8785 canonical form, and applies the same snapshot bounds
+and supported engine pins as file/fragment imports. Missing, altered, unknown or
+unsupported examples show explicit Retry example and New query recovery controls;
+existing local drafts remain intact and nothing runs automatically.
+
+`node apps/querydock-app/tools/curate-lessons.mjs <websites-worktree>` generates
+append-only assets and the website's catalog/source-signature mirror from the
+reviewed lesson inventory. Both repositories must have writable WB markers. Keep
+older digest assets; deploy the app catalog before publishing its article links.
+The 45 current examples share a complete derived three-table Chinook input with
+its MIT notice. Reader tests validate every retained catalog entry.

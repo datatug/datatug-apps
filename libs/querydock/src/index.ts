@@ -1,7 +1,11 @@
 export * from './lib/snapshot';
 export * from './lib/snapshot-codec';
 export * from './lib/execution';
-export { SnapshotError } from './lib/strict-json';
+export {
+  SnapshotError,
+  canonicalizeJson,
+  type JsonValue,
+} from './lib/strict-json';
 export * from './lib/parameters';
 export * from './lib/execution-errors';
 export * from './lib/result-stream';
