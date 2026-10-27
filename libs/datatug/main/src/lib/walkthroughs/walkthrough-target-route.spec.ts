@@ -1,5 +1,7 @@
 import type { IProjectRef } from '../core/project-context';
+import { parseProjectUrl } from '../nav/nav-models';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
+import { datatugProjectRoutes } from '../routes/datatug-routing-proj';
 import type { WalkthroughResolvedTarget } from './walkthrough-condition-evaluator';
 import { walkthroughTargetRoute } from './walkthrough-target-route';
 
@@ -15,6 +17,36 @@ function route(target: WalkthroughResolvedTarget) {
     project: PROJECT,
     walkthroughId: 'tour',
   });
+}
+
+/**
+ * Matches a project-relative page path against the real route table: a
+ * `:param` segment accepts one non-empty decoded segment, every other segment
+ * must be literal. This reads `datatugProjectRoutes` itself, so the assertion
+ * cannot agree with a mapping this spec invented.
+ */
+function registeredRoutesFor(rest: string): readonly string[] {
+  const actual = rest
+    .replace(/^\//, '')
+    .split('/')
+    .filter((segment) => segment !== '')
+    .map((segment) => decodeURIComponent(segment));
+  return datatugProjectRoutes
+    .filter((candidate) => {
+      const expected =
+        candidate.path === undefined || candidate.path === ''
+          ? []
+          : candidate.path.split('/');
+      return (
+        expected.length === actual.length &&
+        expected.every((segment, index) =>
+          segment.startsWith(':')
+            ? actual[index].length > 0
+            : segment === actual[index],
+        )
+      );
+    })
+    .map((candidate) => candidate.path ?? '');
 }
 
 describe('walkthroughTargetRoute', () => {
@@ -101,8 +133,35 @@ describe('walkthroughTargetRoute', () => {
       }),
     ).toEqual({
       kind: 'href',
-      href: projectPageHref(PROJECT, ['browser-db', 'northwind', 'orders']),
+      href: projectPageHref(PROJECT, [
+        'browser-db',
+        'northwind',
+        'table',
+        'orders',
+      ]),
     });
+  });
+
+  it('opens an unkeyed table at the registered browser-db table route, preserving qualifiers', () => {
+    const result = route({
+      kind: 'table-record',
+      source: 'northwind/retail',
+      table: 'orders',
+      key: [],
+    });
+    expect(result.kind).toBe('href');
+    if (result.kind !== 'href') return;
+
+    const parsed = parseProjectUrl(result.href);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.rest).toBe('/browser-db/northwind%2Fretail/table/orders');
+    expect(registeredRoutesFor(parsed.rest)).toEqual([
+      'browser-db/:connectionId/table/:table',
+    ]);
+    // The old mapping named the table as a second path segment, which no
+    // registered project route serves (it is not a browser-db page).
+    expect(registeredRoutesFor('/browser-db/northwind/orders')).toEqual([]);
   });
 
   it('keeps keyed records, related panels, logs and providers explicitly unavailable', () => {

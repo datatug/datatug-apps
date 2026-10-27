@@ -123,8 +123,14 @@ export function walkthroughTargetRoute(
             'The card page has no address contract for authored parameter values.',
           );
     case 'table-record':
+      // The native table route is `browser-db/:connectionId/table/:table`,
+      // not `browser-db/:connectionId/:table`: the literal `table` segment is
+      // part of the address and omitting it would open the connection page.
       return target.key.length === 0
-        ? { kind: 'href', href: page('browser-db', target.source, target.table) }
+        ? {
+            kind: 'href',
+            href: page('browser-db', target.source, 'table', target.table),
+          }
         : unavailable(
             target,
             'The table page has no address contract for opening one keyed record.',

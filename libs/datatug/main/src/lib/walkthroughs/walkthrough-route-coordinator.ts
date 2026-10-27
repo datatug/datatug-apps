@@ -28,7 +28,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, type ParamMap } from '@angular/router';
 import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import { tabStorage } from '@datatug/product-profiles';
-import type { WalkthroughActivitySubscription } from '@datatug/product-profiles/tab-runtime';
+import type {
+  WalkthroughActivity,
+  WalkthroughActivitySubscription,
+} from '@datatug/product-profiles/tab-runtime';
 import {
   equalProjectRef,
   isValidProjectRef,
@@ -58,6 +61,7 @@ import {
   type WalkthroughConditionEvidence,
   type WalkthroughEvaluationContext,
   type WalkthroughReadinessStatus,
+  type WalkthroughRouteBinding,
 } from './walkthrough-condition-evaluator';
 import {
   WALKTHROUGH_ID_PATTERN,
@@ -801,7 +805,12 @@ export class WalkthroughRouteCoordinator {
     // bus and applies each fact to the progress it already owns. No queue,
     // history, logging or second state owner.
     this.#activitySubscription = this.#activity.subscribe((activity) => {
-      this.#applyEvidence({ kind: 'activity', activity });
+      const routeBinding = this.#queryRouteBinding(activity);
+      this.#applyEvidence(
+        routeBinding === undefined
+          ? { kind: 'activity', activity }
+          : { kind: 'activity', activity, routeBinding },
+      );
     });
     this.#destroyRef.onDestroy(() => this.destroy());
   }
@@ -2722,6 +2731,32 @@ export class WalkthroughRouteCoordinator {
       completedStepIds: context.baseline.progress.completed,
       skippedStepIds: context.baseline.progress.skipped,
       captures: context.baseline.progress.captures,
+    };
+  }
+
+  /**
+   * The one route binding a genuine `route.loaded` fact can witness here.
+   *
+   * Only the saved-query route has an admitted adapter today: `routeKind` must
+   * be `query`, and the fact must name exactly one non-empty query id. The
+   * descriptor target is built from that id alone with an empty parameter list;
+   * an authored step's parameters are never copied into it, so this signal can
+   * never manufacture a match for a parameterized target. Every other target
+   * kind stays unsupported instead of being guessed from a URL or wildcard.
+   */
+  #queryRouteBinding(
+    activity: WalkthroughActivity,
+  ): WalkthroughRouteBinding | undefined {
+    if (activity.signal !== 'route.loaded') return undefined;
+    if (activity.routeKind !== 'query') return undefined;
+    if (!Array.isArray(activity.assetIds) || activity.assetIds.length !== 1)
+      return undefined;
+    const queryId: unknown = activity.assetIds[0];
+    if (typeof queryId !== 'string' || queryId.length === 0) return undefined;
+    return {
+      target: { kind: 'query', queryId, parameters: [] },
+      routeKind: 'query',
+      assetIds: [queryId],
     };
   }
 

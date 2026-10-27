@@ -297,6 +297,20 @@ interface QueryCompletionActivitySnapshot {
   readonly visit: number;
 }
 
+/**
+ * The exact identity of one native saved-query load attempt. It is captured
+ * while the addressed query is loading, so a later settle under a different
+ * full project, principal, credential generation or visible visit is stale and
+ * cannot publish a route fact.
+ */
+interface QueryRouteLoadAttempt {
+  readonly projectRefKey: string;
+  readonly identity: string;
+  readonly credentialGeneration: number;
+  readonly visit: number;
+  readonly queryId: string;
+}
+
 interface PendingAuthorLookupNavigation {
   readonly targetId: string;
   readonly requestRevision: number;
@@ -1489,6 +1503,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly productActivity = inject(ProductActivityService);
   /** Activity-only visit identity; it never gates execution or its result. */
   private activityVisit = 0;
+  /** True only while this routed query page is the visible visit. */
+  private routeLoadedVisible = false;
+  private routeLoadAttempt?: QueryRouteLoadAttempt;
+  private lastRouteLoadedKey?: string;
   private readonly queryEditorStateService = inject(QueryEditorStateService);
   private readonly envService = inject(EnvironmentService);
   private readonly changeDetector = inject(ChangeDetectorRef);
@@ -4044,6 +4062,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   public ionViewWillLeave(): void {
     ++this.activityVisit;
+    this.routeLoadedVisible = false;
     this.challengeCoordinator?.leave();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
@@ -7364,6 +7383,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   ionViewWillEnter(): void {
     this.challengeCoordinator?.reenter();
     this.authorViewActive = true;
+    this.routeLoadedVisible = true;
+    // A genuine re-entry is a new visible visit: metadata that settled while
+    // this cached page was hidden may now be published under the new visit.
+    this.routeLoadAttempt = undefined;
+    this.publishRouteLoadedIfCurrent();
   }
 
   private readonly onQueryEditorStateChanged = (
@@ -7678,10 +7702,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         'Failed to process query editor state change',
       );
     }
+    // The ordinary saved-query metadata has settled through its native owner.
+    // This never reads the URL or a navigation promise: the guards below see
+    // the live editor state, current project/query and this visible visit.
+    this.publishRouteLoadedIfCurrent();
   };
 
   ngOnDestroy(): void {
     ++this.activityVisit;
+    this.routeLoadedVisible = false;
     this.challengeCoordinator?.destroy();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
@@ -9698,6 +9727,87 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       queryId: activity.queryId,
       ok: true,
       rowCount,
+    });
+  }
+
+  /**
+   * Publishes the one ordinary `route.loaded` fact for the saved query this
+   * visible page actually opened.
+   *
+   * The fact is derived only from the native editor owner's settled metadata
+   * (`queryState.def`, not loading, not a new/draft query, no load error) for
+   * the addressed query under this page's current full project identity. It
+   * never comes from a URL, a navigation promise, a query run, a snapshot, a
+   * history entry, a training session or a cached query for another address.
+   * A load attempt records the project, principal, credential generation and
+   * visible visit while it is still loading, so a late settle after any of
+   * them changed is refused instead of relabeled.
+   *
+   * One fact is published per visible visit; a genuine leave and re-enter is a
+   * new visit. Nothing here runs, saves or navigates the query.
+   */
+  private publishRouteLoadedIfCurrent(): void {
+    if (!this.routeLoadedVisible || this.challengeActive()) return;
+    const queryId = this.queryId;
+    if (!queryId || isDevicePersonalQuery(queryId)) return;
+    const queryState = this.getQueryState(queryId);
+    if (!queryState || queryState.id !== queryId) return;
+    const ref = this.project?.ref;
+    const project = activityProjectFromRef(ref);
+    const projectRefKey = this.projectRefKey(ref);
+    if (!project || !projectRefKey) return;
+    const identity = this.authUserId();
+    const credentialGeneration = this.ovdbCredentialGeneration();
+    const attempt = this.routeLoadAttempt;
+    const sameAttempt =
+      attempt !== undefined &&
+      attempt.queryId === queryId &&
+      attempt.projectRefKey === projectRefKey &&
+      attempt.identity === identity &&
+      attempt.credentialGeneration === credentialGeneration &&
+      attempt.visit === this.activityVisit;
+    const resolved =
+      queryState.def !== undefined &&
+      queryState.loadError === undefined &&
+      queryState.isLoading !== true &&
+      queryState.isNew !== true;
+    if (!resolved) {
+      if (!sameAttempt) {
+        this.routeLoadAttempt = {
+          projectRefKey,
+          identity,
+          credentialGeneration,
+          visit: this.activityVisit,
+          queryId,
+        };
+      }
+      return;
+    }
+    // A settle that belongs to a different captured attempt is stale. Nothing
+    // captured (a cached state already settled at mount/re-entry) is accepted
+    // only because every current-identity guard above already holds.
+    if (attempt !== undefined && !sameAttempt) return;
+    this.routeLoadAttempt = {
+      projectRefKey,
+      identity,
+      credentialGeneration,
+      visit: this.activityVisit,
+      queryId,
+    };
+    const key = JSON.stringify([
+      projectRefKey,
+      identity,
+      credentialGeneration,
+      this.activityVisit,
+      queryId,
+    ]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project,
+      routeKind: 'query',
+      assetIds: [queryId],
     });
   }
 
