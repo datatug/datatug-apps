@@ -10621,6 +10621,715 @@ select (
     expect(agentContext.refresh).toHaveBeenCalled();
     expect(component.runError()).toContain('session changed');
   });
+
+  describe('native query.completed activity', () => {
+    const localDefinition = (): IQueryDef => ({
+      ...queryDef,
+      parameters: [],
+    });
+
+    const localResult = (
+      rows: number,
+      overrides: Partial<FederatedQueryResult> = {},
+    ): FederatedQueryResult => ({
+      recordset: {
+        columns: [{ name: 'InvoiceId', type: 'integer' }],
+        rows: Array.from({ length: rows }, (_, index) => [
+          { type: 'integer' as const, value: String(index + 1) },
+        ]),
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      provenance: {
+        source: 'chinook',
+        queryId: localDefinition().id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+        executionProfile: 'protected',
+      },
+      ...overrides,
+    });
+
+    const seenActivities = (): WalkthroughActivity[] => {
+      const seen: WalkthroughActivity[] = [];
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      return seen;
+    };
+
+    async function prepareLocalRun(
+      definition: IQueryDef,
+      projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      },
+    ): Promise<void> {
+      component = await createComponent({}, definition);
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+    }
+
+    async function prepareTugqlAuthorRun(
+      isNew: boolean,
+    ): Promise<IQueryDef> {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'chinook-invoice-author',
+        connectionId: 'chinook-sqlite',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: authorSource,
+        } as ITextQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      component.project = {
+        ref: {
+          storeId: 'github.com',
+          projectId: 'demo@buyer@project',
+          projectApi: 'cloud',
+          branch: 'main',
+        },
+      };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'chinook-sqlite',
+        queryType: QueryType.TugQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      component.setAuthorMode('code');
+      component.authorCustomerId.set('1');
+      component.authorPlan.set({
+        draftRevision: component.authorDraftRevision(),
+      } as never);
+      return definition;
+    }
+
+    it('publishes one scoped success fact for an ordinary saved-query Run with the exact full ref', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      };
+      await prepareLocalRun(definition, projectRef);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()?.recordset.rows).toHaveLength(2);
+      expect(component.runError()).toBeUndefined();
+    });
+
+    it('publishes rowCount 0 for a completed saved query with no rows', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(of(localResult(0)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        expect.objectContaining({
+          signal: 'query.completed',
+          queryId: definition.id,
+          ok: true,
+          rowCount: 0,
+        }),
+      ]);
+    });
+
+    it('publishes the exact reported total for a complete result holding one page', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(
+        of(localResult(2, { totalRows: 5 })),
+      );
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        expect.objectContaining({
+          signal: 'query.completed',
+          queryId: definition.id,
+          ok: true,
+          rowCount: 5,
+        }),
+      ]);
+    });
+
+    it('publishes once for each distinct explicit Run', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const first = new Subject<FederatedQueryResult>();
+      const second = new Subject<FederatedQueryResult>();
+      fx.localResultFixture
+        .mockReturnValueOnce(first)
+        .mockReturnValueOnce(second);
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(fx.localResultFixture).toHaveBeenCalledTimes(1),
+      );
+      first.next(localResult(1));
+      first.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      await vi.waitFor(() => expect(component.running()).toBe(false));
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(fx.localResultFixture).toHaveBeenCalledTimes(2),
+      );
+      second.next(localResult(3));
+      second.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+
+      expect(
+        seen.map((activity) =>
+          activity.signal === 'query.completed' ? activity.rowCount : -1,
+        ),
+      ).toEqual([1, 3]);
+    });
+
+    it('leaves the displayed result and ordinary session behavior unchanged with no listener', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const result = localResult(2);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(component.runResult()).toBe(result);
+      expect(component.committedRun()?.result.recordset.rows).toHaveLength(2);
+      expect(component.runError()).toBeUndefined();
+    });
+
+    it('delivers the same fixed payload to a later listener when an earlier listener navigates', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      };
+      await prepareLocalRun(definition, projectRef);
+      const seen: WalkthroughActivity[] = [];
+      const router = TestBed.inject(Router);
+      TestBed.inject(ProductActivityService).subscribe((activity) => {
+        component.project = {
+          ref: { ...projectRef, projectId: 'navigated-away' },
+        };
+        void router.navigate(['/elsewhere']);
+        seen.push(activity);
+      });
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+
+      expect(seen[0]).toEqual(seen[1]);
+      expect(seen[1]).toEqual({
+        signal: 'query.completed',
+        project: projectRef,
+        queryId: definition.id,
+        ok: true,
+        rowCount: 2,
+      });
+    });
+
+    it('publishes for the admitted public SQLite TugQL Run', async () => {
+      const definition = await prepareTugqlAuthorRun(false);
+      const seen = seenActivities();
+      const result = localResult(2);
+      vi.spyOn(
+        TestBed.inject(PublicSqliteQueryService),
+        'runTugQL',
+      ).mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: component.project?.ref,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('publishes for the admitted browser SQLite Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'browser-sql',
+        connectionId: 'chinook-sqlite',
+        parameters: [],
+        request: { queryType: QueryType.SQL, text: 'SELECT 1' } as ISqlQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      const projectRef: IProjectRef = {
+        storeId: 'github.com',
+        projectId: 'demo@buyer@project',
+        projectApi: 'cloud',
+        branch: 'main',
+      };
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'chinook-sqlite',
+        queryType: QueryType.SQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const seen = seenActivities();
+      fx.dispatchBrowserResponse.mockReturnValue(localResult(2));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('publishes for the admitted hosted Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'hosted-invoices',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: Invoice\n',
+        } as ITextQueryRequest,
+      };
+      const projectRef: IProjectRef = {
+        storeId: 'firestore',
+        spaceID: 'space_1',
+        projectId: 'project_1',
+      };
+      component = await createComponent({}, definition, undefined, {
+        project: of({ ref: projectRef }),
+        queries: {
+          capabilities: vi.fn(() => of({ querySave: true })),
+        },
+      });
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      component.hostedDetectiveState.set({
+        checks: [],
+        validators: [],
+        queryValidators: [],
+        cases: [],
+        runs: [],
+        scenarios: [],
+        runsHasMore: false,
+        environments: ['demo'],
+        capabilities: {
+          localOnly: false,
+          canRead: true,
+          canWrite: true,
+          canRun: true,
+          maxRows: 1000,
+          maxFanout: 100,
+        },
+      });
+      component.hostedEnvironment.set('demo');
+      const execution = {
+        storeId: 'firestore',
+        projectId: 'project_1',
+        executionId: 'hosted-execution-1',
+      };
+      const result = localResult(2, {
+        provenance: {
+          source: 'hosted',
+          queryId: definition.id,
+          mode: 'live',
+          observedAt: '2026-10-27T00:00:00Z',
+          executionProfile: 'protected',
+        },
+        execution,
+      });
+      fx.dispatchHostedResponse.mockReturnValue({
+        result,
+        queryRevision: 'rev-1',
+        resultFingerprint: 'sha256-1',
+      });
+      vi.spyOn(TestBed.inject(DetectiveClientService), 'action').mockReturnValue(
+        of({ run: undefined }) as never,
+      );
+      const seen = seenActivities();
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(
+          fx.dispatchStart,
+          component.runError(),
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            target: { kind: 'hosted-cloud' },
+            queryId: definition.id,
+          }),
+        ),
+      );
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('publishes for the admitted federated Run', async () => {
+      const definition = historyDefinition();
+      component = await createComponent({}, definition, undefined, {
+        editor: new BehaviorSubject(historyStateFor(definition)),
+        project: new BehaviorSubject(project),
+      });
+      const seen = seenActivities();
+      const result: FederatedQueryResult = {
+        ...historyResultFor(definition),
+        totalRows: 2,
+        recordset: {
+          columns: [{ name: 'Affiliation', type: 'string' }],
+          rows: [
+            [{ type: 'string', value: 'first' }],
+            [{ type: 'string', value: 'second' }],
+          ],
+        },
+      };
+      fx.federationResultFixture.mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: project.ref,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('never publishes a late result after the query identity changes', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component.queryDef.set({ ...definition, title: 'Changed while running' });
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBeUndefined();
+    });
+
+    it('never publishes after the page is left', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component.ionViewWillLeave();
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes after the page is destroyed', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      runFixture.destroy();
+      pending.next(localResult(2));
+      pending.complete();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes a transport failure and keeps the existing error', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(
+        throwError(() => new Error('network down')),
+      );
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() =>
+        expect(component.runError()).toContain('network down'),
+      );
+
+      expect(seen).toEqual([]);
+    });
+
+    it.each([
+      ['truncated', { truncated: true }],
+      ['has more', { hasMore: true }],
+    ])('never publishes an incomplete result: %s', async (_name, patch) => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2, patch as Partial<FederatedQueryResult>);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it.each([-1, 1.5, Number.NaN, 1])(
+      'never publishes an unsafe or inconsistent rowCount: %s',
+      async (totalRows) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition);
+        const seen = seenActivities();
+        const result = localResult(2, { totalRows });
+        fx.localResultFixture.mockReturnValue(of(result));
+
+        component.runQuery();
+        await runFixture.whenStable();
+
+        expect(seen).toEqual([]);
+        expect(component.runResult()).toBe(result);
+      },
+    );
+
+    it('never publishes a recorded-snapshot replay as a live completion', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const request = {
+        project: 'demo-project',
+        environment: 'production',
+        securityContextId: 'sctx-1',
+        queryId: definition.id,
+        parameters: {},
+        bindingOrigins: [],
+        mode: 'live' as const,
+      };
+      component['lastRequest'] = request as never;
+      component['lastRequestScope'] = {
+        project: 'demo-project',
+        environment: 'production',
+        securityContextId: 'sctx-1',
+      };
+      component.availableSnapshot.set({ snapshotId: 'snapshot-1' } as never);
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runSnapshot();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()?.recordset.rows).toHaveLength(2);
+    });
+
+    it('never publishes a device-personal query', async () => {
+      const definition = {
+        ...localDefinition(),
+        id: 'device-personal-123e4567-e89b-12d3-a456-426614174000',
+      };
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('never publishes an author-unsaved query', async () => {
+      const definition = await prepareTugqlAuthorRun(true);
+      const seen = seenActivities();
+      const result = localResult(2);
+      vi.spyOn(
+        TestBed.inject(PublicSqliteQueryService),
+        'runTugQL',
+      ).mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+      expect(definition.id).toBe(component.queryId);
+    });
+
+    it('never publishes a restored/copied result', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      const route = TestBed.inject(ActivatedRoute);
+      Object.defineProperty(route, 'snapshot', {
+        configurable: true,
+        value: {
+          ...route.snapshot,
+          queryParamMap: convertToParamMap({ id: definition.id }),
+          paramMap: convertToParamMap({ queryId: definition.id }),
+        },
+      });
+      (
+        TestBed.inject(Router) as unknown as {
+          routerState: { root: unknown };
+        }
+      ).routerState = { root: route };
+      (
+        QueryPageComponent as unknown as {
+          pendingSemanticCopy?: {
+            id: string;
+            result: FederatedQueryResult;
+            definition: IQueryDef;
+            environment: string;
+            selectedSource?: string;
+          };
+        }
+      ).pendingSemanticCopy = {
+        id: definition.id,
+        result,
+        definition,
+        environment: 'production',
+      };
+
+      component.ionViewWillEnter();
+      component.ionViewDidEnter();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('never publishes a retained history result or a result page', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      component.runResult.set(result);
+      const federated = TestBed.inject(FederatedQueryService) as unknown as {
+        openLocalResult: ReturnType<typeof vi.fn>;
+        getPage: ReturnType<typeof vi.fn>;
+      };
+      federated.openLocalResult.mockResolvedValue({
+        result,
+        executedDefinition: definition,
+      });
+
+      await component.openHistoricalResult('retained-1');
+      expect(seen).toEqual([]);
+
+      component.runResult.set({
+        ...result,
+        localResult: { id: 'retained-2', generation: 1 },
+        hasMore: true,
+        totalRows: 3,
+      });
+      fx.dispatchPageResponse.mockResolvedValue([
+        [{ type: 'integer', value: '3' }],
+      ]);
+      await component.changeResultPage(1);
+
+      expect(seen).toEqual([]);
+    });
+  });
+
 });
 
 /**
@@ -10857,6 +11566,7 @@ describe('QueryPageComponent — clearing a required parameter blocks Run (S96)'
       }),
     );
   });
+
 });
 
 /**

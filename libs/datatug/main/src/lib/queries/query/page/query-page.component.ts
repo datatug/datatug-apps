@@ -280,6 +280,14 @@ interface QueryRunTiming {
   readonly noRecords: boolean;
 }
 
+/** Exact saved-query identity captured before a native run is dispatched. */
+interface QueryCompletionActivitySnapshot {
+  readonly project: WalkthroughActivityProject;
+  readonly queryId: string;
+  /** Activity-only visit identity: leaving or destroying the page suppresses it. */
+  readonly visit: number;
+}
+
 interface PendingAuthorLookupNavigation {
   readonly targetId: string;
   readonly requestRevision: number;
@@ -497,7 +505,10 @@ import {
   activityProjectFromRef,
   activityScalarFromTypedValue,
 } from '../../../services/product-activity-projection';
-import type { WalkthroughActivityScalar } from '@datatug/product-profiles/tab-runtime';
+import type {
+  WalkthroughActivityProject,
+  WalkthroughActivityScalar,
+} from '@datatug/product-profiles/tab-runtime';
 import { httpRequestSaveProblem } from '../../http-request-rules';
 import {
   IHttpQueryRequest,
@@ -1467,6 +1478,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly coordinator = inject(Coordinator);
   private readonly productActivity = inject(ProductActivityService);
+  /** Activity-only visit identity; it never gates execution or its result. */
+  private activityVisit = 0;
   private readonly queryEditorStateService = inject(QueryEditorStateService);
   private readonly envService = inject(EnvironmentService);
   private readonly changeDetector = inject(ChangeDetectorRef);
@@ -4021,6 +4034,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    ++this.activityVisit;
     this.challengeCoordinator?.leave();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
@@ -7658,6 +7672,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   };
 
   ngOnDestroy(): void {
+    ++this.activityVisit;
     this.challengeCoordinator?.destroy();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
@@ -9599,6 +9614,57 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
+  /**
+   * Captures the exact saved-query run identity before any asynchronous
+   * dispatch. A later accepted result is published with this frozen snapshot,
+   * never with the ambient project/query at completion time.
+   */
+  private captureQueryCompletionActivity(
+    projectRef: IProjectRef | undefined,
+    queryId: string | undefined,
+  ): QueryCompletionActivitySnapshot | undefined {
+    if (!queryId || this.queryState.isNew || isDevicePersonalQuery(queryId))
+      return undefined;
+    const project = activityProjectFromRef(projectRef);
+    if (!project) return undefined;
+    return Object.freeze({
+      project: Object.freeze(project),
+      queryId,
+      visit: this.activityVisit,
+    });
+  }
+
+  /**
+   * Publishes one ordinary saved-query completion fact after the path's own
+   * admission fence accepted a complete result. A listener receives a fixed
+   * snapshot: it may navigate, but the payload never picks up that change.
+   */
+  private publishQueryCompleted(
+    activity: QueryCompletionActivitySnapshot | undefined,
+    result: FederatedQueryResult,
+  ): void {
+    if (
+      !activity ||
+      activity.visit !== this.activityVisit ||
+      !this.hasCompleteResult(result)
+    )
+      return;
+    const rowCount = result.totalRows ?? result.recordset.rows.length;
+    if (
+      !Number.isSafeInteger(rowCount) ||
+      rowCount < 0 ||
+      rowCount < result.recordset.rows.length
+    )
+      return;
+    this.productActivity.publish({
+      signal: 'query.completed',
+      project: activity.project,
+      queryId: activity.queryId,
+      ok: true,
+      rowCount,
+    });
+  }
+
   private commitSuccessfulResult(
     result: FederatedQueryResult,
     definition: IQueryDef,
@@ -9770,6 +9836,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     };
     const projectKey = JSON.stringify(ref);
     const definitionKey = JSON.stringify(definition);
+    const activity = this.captureQueryCompletionActivity(ref, queryId);
     const lifetime = ++this.federatedRunLifetime;
     const current = (): boolean =>
       !native.signal.aborted &&
@@ -9828,6 +9895,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         };
         this.queryRunTiming.set(timing);
         this.commitSuccessfulResult(result, definition, timing);
+        this.publishQueryCompleted(activity, result);
         const evidenceIdentity = heldEvidenceIdentity(response, {
           projectRef: ref,
           environment,
@@ -10496,6 +10564,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const customerId = this.authorCustomerId();
       const queryIdSnapshot = this.queryId;
       const projectSnapshot = JSON.stringify(projectRef);
+      const activity = this.captureQueryCompletionActivity(
+        projectRef,
+        queryIdSnapshot,
+      );
       const lifetime = ++this.federatedRunLifetime;
       const controller = new AbortController();
       this.authorRunAbort = controller;
@@ -10531,6 +10603,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           };
           this.queryRunTiming.set(timing);
           this.commitSuccessfulResult(result, executedDefinition, timing);
+          this.publishQueryCompleted(activity, result);
         })
         .catch((error: unknown) => {
           if (
@@ -10601,6 +10674,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const scope = this.historyScope();
       const dispatchScope = this.currentBrowserDispatchScope();
       const revision = this.queryDispatch.runtimeRevision();
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const lifetime = ++this.federatedRunLifetime;
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
@@ -10630,8 +10704,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             noRecords: result.recordset.rows.length === 0,
           };
           this.queryRunTiming.set(timing);
-          if (!result.truncated && !result.hasMore)
+          if (!result.truncated && !result.hasMore) {
             this.commitSuccessfulResult(result, executedDefinition, timing);
+            this.publishQueryCompleted(activity, result);
+          }
         })
         .catch((error: unknown) => {
           if (current())
@@ -10713,6 +10789,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const dispatchScope = this.currentBrowserDispatchScope();
       const executedDefinition = structuredClone(definition);
       const executedBindings = JSON.stringify(effective);
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const lifetime = ++this.federatedRunLifetime;
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
@@ -10767,6 +10844,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             executedDefinition,
             timing,
           );
+          this.publishQueryCompleted(activity, displayedResult);
         })
         .catch((error: unknown) => {
           if (current()) {
@@ -10802,6 +10880,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         lifetime = ++this.federatedRunLifetime;
       const executedDefinition = structuredClone(definition);
       const executedIdentity = graphStableIdentity(executedDefinition);
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const credentialGeneration = this.ovdbCredentialGeneration();
       const runtimeToken = this.ovdbToken().trim();
       let reportedTotalRows: number | undefined;
@@ -10881,12 +10960,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             this.showAttemptResult(completedResult);
             resultPublished = true;
             publishedGeneration = this.displayedResultGeneration();
-            if (runMode === 'full' && allResultsComplete)
+            if (runMode === 'full' && allResultsComplete) {
               this.commitSuccessfulResult(
                 completedResult,
                 executedDefinition,
                 timing,
               );
+              this.publishQueryCompleted(activity, completedResult);
+            }
             if (completedResult.localResult && this.project?.ref) {
               void Promise.resolve(
                 session.associateLocalResult?.(
@@ -11421,6 +11502,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.currentResultTargetIdentity() === targetIdentity;
     const projectRef = this.project?.ref;
     if (!projectRef) return;
+    // A recorded-snapshot replay is a different execution than the live run
+    // that failed; it never publishes a live completion fact.
+    const activity =
+      request.mode === 'live'
+        ? this.captureQueryCompletionActivity(projectRef, request.queryId)
+        : undefined;
     const session = this.queryDispatch.start({
       projectRef,
       definition: executedDefinition,
@@ -11463,6 +11550,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.showAttemptResult(response);
         this.queryRunTiming.set(timing);
         this.commitSuccessfulResult(response, executedDefinition, timing);
+        this.publishQueryCompleted(activity, response);
         this.running.set(false);
       })
       .catch((err: unknown) => {

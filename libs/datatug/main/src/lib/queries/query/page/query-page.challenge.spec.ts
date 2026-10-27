@@ -45,6 +45,8 @@ import {
   readPublicFixtures,
   readPublicManifestBytes,
 } from '../../../challenges/challenge-parity.spec-helper';
+import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
+import { ProductActivityService } from '../../../services/product-activity.service';
 
 const fx = createDispatchFixtures();
 const COMMIT = 'a'.repeat(40);
@@ -441,6 +443,24 @@ describe('QueryPageComponent guided challenge adapter', () => {
     expect(run).toHaveBeenCalledWith('');
     expect(fx.dispatchStart).not.toHaveBeenCalled();
     component.publicSqlHandoffLoading.set(false);
+  });
+
+  it('never publishes an ordinary query.completed fact from guided training Run', async () => {
+    const component = await create();
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) =>
+      seen.push(activity),
+    );
+    const run = vi.spyOn(
+      TestBed.inject(ChallengePageCoordinator),
+      'runExploration',
+    );
+
+    component.runQuery();
+
+    expect(run).toHaveBeenCalledWith('');
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
   });
 
   it('proves direct Save, branch, runtime and environment handlers cannot write or select production targets', async () => {
