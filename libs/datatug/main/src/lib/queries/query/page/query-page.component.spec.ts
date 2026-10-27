@@ -10951,6 +10951,63 @@ select (
       ]);
     });
 
+    it('publishes for the admitted working-copy Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'folder/current-customers',
+        connectionId: 'logical-ledger-v7',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: "customers"\nlimit: 10\n',
+        } as ITextQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      const projectRef: IProjectRef = {
+        storeId: 'github.com',
+        projectId: 'r@o@@main',
+        projectApi: 'cloud',
+        branch: 'main',
+      };
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'logical-ledger-v7',
+        queryType: QueryType.TugQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const dispatcher = TestBed.inject(QueryDispatchService) as unknown as {
+        availableWorkingCopies: ReturnType<typeof vi.fn>;
+      };
+      dispatcher.availableWorkingCopies.mockResolvedValue([
+        { selectionId: 'runtime-17', title: 'Edited copy' },
+      ]);
+      await component.loadWorkingCopies();
+      component.selectWorkingCopy('runtime-17');
+      const seen = seenActivities();
+      fx.dispatchOvdbResponse.mockResolvedValue(localResult(2));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
     it('publishes for the admitted hosted Run', async () => {
       const definition: IQueryDef = {
         ...queryDef,
