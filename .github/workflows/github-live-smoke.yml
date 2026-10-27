@@ -33,7 +33,7 @@ jobs:
       attestations: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Check every GitHub pin against the real GitHub
         env:
