@@ -53,6 +53,7 @@ import {
   type WalkthroughMode,
   type WalkthroughProgress,
   type WalkthroughProgressBaseline,
+  type WalkthroughProgressFormat,
   type WalkthroughProgressStore,
   type WalkthroughTrainingCompletion,
   type WalkthroughTrainingPins,
@@ -1278,6 +1279,7 @@ export class WalkthroughRouteCoordinator {
       result = this.#store.restart({
         declaringProject: declaring,
         walkthroughId,
+        format: this.training() === undefined ? '1' : '2',
         // The declaration's board-action steps name the sessions a real owner
         // reset would clear. No reset callback means no board session is
         // touched; it never falls back to project data.
@@ -2163,6 +2165,8 @@ export class WalkthroughRouteCoordinator {
     const stepIds = declaration.chapters.flatMap((candidate) =>
       candidate.steps.map((step) => step.id),
     );
+    const progressFormat: WalkthroughProgressFormat =
+      trainingReady === undefined ? '1' : '2';
 
     if (chapter === undefined) {
       const progress = this.#openProgress(
@@ -2170,6 +2174,7 @@ export class WalkthroughRouteCoordinator {
         rawId,
         declaration,
         stepIds,
+        progressFormat,
       );
       if (!alive()) return;
       if (progress === undefined) return;
@@ -2270,6 +2275,7 @@ export class WalkthroughRouteCoordinator {
             rawId,
             declaration,
             stepIds,
+            progressFormat,
           );
           if (!alive()) return;
           if (progress === undefined) return;
@@ -2321,7 +2327,13 @@ export class WalkthroughRouteCoordinator {
     this.#resolved = snapshotProject(resolved);
     this.resolvedProject.set(this.#resolved);
 
-    const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
+    const progress = this.#openProgress(
+      declaring,
+      rawId,
+      declaration,
+      stepIds,
+      progressFormat,
+    );
     if (!alive()) return;
     if (progress === undefined) return;
 
@@ -2872,6 +2884,7 @@ export class WalkthroughRouteCoordinator {
     walkthroughId: string,
     declaration: WalkthroughDeclaration,
     stepIds: readonly string[],
+    format: WalkthroughProgressFormat = '1',
   ): WalkthroughProgressStore | undefined {
     try {
       const progress = this.#store.openProgress({
@@ -2881,6 +2894,7 @@ export class WalkthroughRouteCoordinator {
         // The whole walkthrough's ids: opening one chapter never prunes
         // another chapter's retained progress.
         stepIds,
+        format,
       });
       this.#progress = progress;
       this.#mergeWarning(progress.openResult.warning);
@@ -3101,6 +3115,7 @@ export class WalkthroughRouteCoordinator {
       this.walkthroughId(),
       context.declaration,
       stepIds,
+      this.training() === undefined ? '1' : '2',
     );
     if (reopened === undefined) return;
     this.#refreshSteps(
@@ -3442,31 +3457,39 @@ export class WalkthroughRouteCoordinator {
     this.presentationSpeed.set(opened.state.presentation?.speed ?? 1);
     this.reducedMotion.set(opened.state.presentation?.reducedMotion ?? false);
 
-    // A migrated declaration revision, a discarded pin set or a challenge step
-    // completed without its accepted attempt evidence cannot keep `/2` credit.
-    const challengeStepIds = declaration.chapters.flatMap((chapter) =>
-      chapter.steps
-        .filter((step) => step.kind === 'challenge')
-        .map((step) => step.id),
-    );
-    const hasEvidence = (stepId: string): boolean =>
-      this.#retainedCompletions.some(
-        (completion) => completion.record.challengeStepId === stepId,
-      );
-    const loseCredit =
+    // A changed declaration/training pin or a progress record from older bytes
+    // cannot keep any `/2` credit or narrative position: restart the distinct
+    // `/2` progress record instead of clearing only challenge-step IDs. This is
+    // what stops a same-ID completed dialogue step from skipping new narration.
+    const progressDiscarded =
       opened.status === 'discarded' ||
-      progress.openResult.status === 'migrated' ||
-      challengeStepIds.some(
+      progress.openResult.status === 'discarded' ||
+      progress.openResult.status === 'migrated';
+    if (progressDiscarded) {
+      const write = progress.restart();
+      this.#mergeWarning(write.warning);
+      this.#retainedCompletions = [];
+      this.#persistedPresentation = undefined;
+      this.#persistTraining();
+    } else {
+      // A challenge step completed without its accepted attempt evidence cannot
+      // keep `/2` credit even when the pins are unchanged.
+      const challengeStepIds = declaration.chapters.flatMap((chapter) =>
+        chapter.steps
+          .filter((step) => step.kind === 'challenge')
+          .map((step) => step.id),
+      );
+      const hasEvidence = (stepId: string): boolean =>
+        this.#retainedCompletions.some(
+          (completion) => completion.record.challengeStepId === stepId,
+        );
+      const loseCredit = challengeStepIds.some(
         (stepId) =>
           progress.progress.completed.includes(stepId) && !hasEvidence(stepId),
       );
-    if (loseCredit) {
-      const write = progress.uncomplete(challengeStepIds);
-      this.#mergeWarning(write.warning);
-      if (opened.status === 'discarded') {
-        this.#retainedCompletions = [];
-        this.#persistedPresentation = undefined;
-        this.#persistTraining();
+      if (loseCredit) {
+        const write = progress.uncomplete(challengeStepIds);
+        this.#mergeWarning(write.warning);
       }
     }
     await this.#loadPresentationModules(training);
@@ -4350,6 +4373,11 @@ export class WalkthroughRouteCoordinator {
     if (declaring !== undefined && walkthroughId !== '') {
       const cleared = this.#store.clearTraining(declaring, walkthroughId);
       this.#mergeWarning(cleared.warning);
+      const clearedProgress = this.#store.clearTrainingProgress(
+        declaring,
+        walkthroughId,
+      );
+      this.#mergeWarning(clearedProgress.warning);
     }
   }
 

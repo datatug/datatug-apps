@@ -994,6 +994,64 @@ describe('guided /2 training runtime', () => {
     ).toBe(false);
   });
 
+  it('invalidates a completed dialogue step when the content pin changes', async () => {
+    const { harness, state } = await open('intro');
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-dialogue-pin',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-dialogue-pin',
+    });
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-dialogue-pin',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-dialogue-pin',
+      outcome: 'passed',
+      complete: true,
+      assisted: false,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(solveStep(state)?.status).toBe('complete');
+    });
+    state.acceptChallengeAttemptContext(undefined);
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: true });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.status).toBe('ended');
+    });
+    expect(discussionStep(state)?.status).toBe('complete');
+
+    // Only the content pin changes: every authored step ID stays identical.
+    read.mockImplementation(async () => ({
+      kind: 'read',
+      declaringProject: PROJECT,
+      path: DECLARATION_PATH,
+      bytes: fixture.declaration,
+      commit: COMMIT_B,
+      host: 'raw.githubusercontent.com',
+      byteLength: fixture.declaration.byteLength,
+    }));
+    readTraining.mockImplementation(async () => fixture.result(COMMIT_B));
+    await state.load();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    // A same-ID dialogue completion from the old pin is not newer narration's
+    // finished state.
+    expect(solveStep(state)?.status).toBe('pending');
+    expect(discussionStep(state)?.status).toBe('pending');
+  });
+
   it('clears private presentation and challenge credit on an authority change', async () => {
     const { harness, state } = await open('intro');
     state.runShellCommand({ kind: 'next' });

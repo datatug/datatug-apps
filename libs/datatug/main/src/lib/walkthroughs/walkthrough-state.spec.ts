@@ -19,6 +19,7 @@ import {
   type WalkthroughActivePointer,
   type WalkthroughCapture,
   type WalkthroughProgressBatch,
+  type WalkthroughProgressFormat,
   type WalkthroughStateWriteResult,
 } from './walkthrough-state';
 
@@ -713,6 +714,167 @@ describe('WalkthroughStateStore progress', () => {
     const opened = open(store(storage));
     expect(opened.openResult.status).toBe('rejected');
     expect(storage.values.has(progressKey())).toBe(false);
+  });
+});
+
+describe('WalkthroughStateStore /1 and /2 progress isolation', () => {
+  function openFormat(
+    state: WalkthroughStateStore,
+    format: WalkthroughProgressFormat,
+    revision = REVISION_A,
+    stepIds: readonly string[] = ['a', 'b', 'c'],
+  ) {
+    return state.openProgress({
+      declaringProject: declaring,
+      walkthroughId: 'tour',
+      revision,
+      stepIds,
+      format,
+    });
+  }
+
+  it('keeps the exact /1 key and same-ID migration when the format is explicit', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const first = openFormat(state, '1');
+    expect(progressKey()).toBe(
+      JSON.stringify([
+        'datatug-walkthrough/1',
+        'progress',
+        ['github', 'demo-project', null, 'cloud', 'main'],
+        'tour',
+      ]),
+    );
+    first.complete('a');
+    expect(storage.values.has(progressKey())).toBe(true);
+
+    const migrated = openFormat(state, '1', REVISION_B, ['a', 'c', 'd']);
+    expect(migrated.openResult).toMatchObject({
+      status: 'migrated',
+      discardedCaptures: 0,
+      discardedStepIds: [],
+      persisted: true,
+    });
+    expect(migrated.progress).toMatchObject({
+      namespace: 'datatug-walkthrough/1',
+      revision: REVISION_B,
+      completed: ['a'],
+      cursor: 'c',
+    });
+  });
+
+  it('never reads or writes /1 credit through the /2 record kind', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const legacy = state.openProgress({
+      declaringProject: declaring,
+      walkthroughId: 'tour',
+      revision: REVISION_A,
+      stepIds: ['a', 'b', 'c'],
+    });
+    legacy.complete('a');
+
+    const training = openFormat(state, '2');
+    expect(training.openResult.status).toBe('fresh');
+    expect(training.progress).toMatchObject({
+      namespace: 'datatug-walkthrough/2',
+      completed: [],
+      skipped: [],
+      captures: [],
+      cursor: 'a',
+    });
+    training.complete('b');
+
+    expect(openFormat(state, '1').progress.completed).toEqual(['a']);
+    expect(openFormat(state, '2').progress.completed).toEqual(['b']);
+    expect(walkthroughProgressKey(declaring, 'tour', '2')).not.toBe(
+      progressKey(),
+    );
+    expect(
+      storage.values.has(walkthroughProgressKey(declaring, 'tour', '2')),
+    ).toBe(true);
+  });
+
+  it('discards /2 same-ID completion and position on a revision change', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const first = openFormat(state, '2');
+    first.complete('a');
+    first.skip('b');
+    first.moveTo('b');
+    first.setCapture(
+      scalar('customer', { kind: 'string', value: 'BOTTM' }),
+    );
+
+    const changed = openFormat(state, '2', REVISION_B, ['a', 'b', 'c']);
+    expect(changed.openResult).toMatchObject({
+      status: 'discarded',
+      discardedCaptures: 1,
+      discardedStepIds: ['a', 'b'],
+      persisted: false,
+    });
+    expect(changed.progress).toMatchObject({
+      namespace: 'datatug-walkthrough/2',
+      revision: REVISION_B,
+      cursor: 'a',
+      completed: [],
+      skipped: [],
+      captures: [],
+      emittedEventKeys: [],
+    });
+    // The old bytes' record is gone: the new revision starts genuinely fresh.
+    expect(openFormat(state, '2', REVISION_B).openResult.status).toBe('fresh');
+  });
+
+  it('restores genuine /2 progress under identical pins and keeps the fallback explicit', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    const first = openFormat(state, '2');
+    first.complete('a');
+    first.moveTo('b');
+    first.setCapture(
+      scalar('customer', { kind: 'string', value: 'BOTTM' }),
+    );
+
+    const restored = openFormat(state, '2');
+    expect(restored.openResult.status).toBe('restored');
+    expect(restored.progress.completed).toEqual(['a']);
+    expect(restored.progress.cursor).toBe('b');
+    expect(restored.progress.captures).toHaveLength(1);
+
+    storage.denyWrite = true;
+    expect(restored.complete('b')).toMatchObject({
+      applied: true,
+      persisted: false,
+      warning: BOUNDED_TAB_MEMORY_WARNING,
+    });
+    expect(restored.progress.completed).toEqual(['a', 'b']);
+    // The same live tab realm reads the newer memory copy.
+    expect(openFormat(state, '2').progress.completed).toEqual(['a', 'b']);
+  });
+
+  it('keeps /2 inside the existing /2 record bound while /1 keeps its own bound', () => {
+    const state = store();
+    const text = 'x'.repeat(WALKTHROUGH_STATE_MAX_TEXT_CHARS);
+    const training = openFormat(state, '2');
+    for (let index = 0; index < 4; index += 1) {
+      const write = training.setCapture(
+        scalar(`capture-${String(index)}`, { kind: 'string', value: text }),
+      );
+      expect(write.applied).toBe(index < 3);
+      if (index === 3) expect(write).toMatchObject({ reason: 'too-large' });
+    }
+    expect(training.progress.captures).toHaveLength(3);
+
+    const legacy = openFormat(state, '1');
+    for (let index = 0; index < 4; index += 1) {
+      expect(
+        legacy.setCapture(
+          scalar(`capture-${String(index)}`, { kind: 'string', value: text }),
+        ).applied,
+      ).toBe(true);
+    }
+    expect(legacy.progress.captures).toHaveLength(4);
   });
 });
 
