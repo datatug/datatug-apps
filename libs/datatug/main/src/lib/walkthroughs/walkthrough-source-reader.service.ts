@@ -133,6 +133,14 @@ export class WalkthroughSourceReaderService {
   public async readTraining(
     request: WalkthroughTrainingSourceRequest,
   ): Promise<WalkthroughTrainingSourceRead> {
+    // The dynamic import is already an await: snapshot every caller option
+    // before it so a later mutation cannot change what this read loads.
+    const snapshot: WalkthroughTrainingSourceRequest = {
+      project: snapshotProject(request.project),
+      walkthroughId: request.walkthroughId,
+      ...(request.locale === undefined ? {} : { locale: request.locale }),
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    };
     try {
       const loader = await import('./walkthrough-training-source-loader');
       return await loader.loadWalkthroughTrainingSource(
@@ -142,7 +150,7 @@ export class WalkthroughSourceReaderService {
           binary: this.binary,
           token: this.token,
         },
-        request,
+        snapshot,
       );
     } catch {
       return {
