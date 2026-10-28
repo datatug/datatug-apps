@@ -1,4 +1,4 @@
-import {WorkArtifactLinksComponent} from '../work/work-artifact-links.component';
+import { WorkArtifactLinksComponent } from '../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../evidence/evidence-copy-link.component';
 import type { EvidenceLink } from '../evidence/evidence-link';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
@@ -75,8 +75,10 @@ import {
   compatibleCaseInput,
   compatibleCaseInputs,
   displayInputValue,
+  expectedOnKindChange,
+  parseExpectedValue,
   parseInputValue,
-  parseScalar,
+  rowCountProblem,
   validParameterBindings,
   validValidatorBindings,
 } from './detective-forms';
@@ -209,7 +211,9 @@ export class ChecksPageComponent {
    */
   private readonly credentialGeneration = signal(0);
   /** The exact pageIdentity whose load settled the data now shown. */
-  private readonly admittedStateIdentity = signal<string | undefined>(undefined);
+  private readonly admittedStateIdentity = signal<string | undefined>(
+    undefined,
+  );
   private readonly publicationVisit = signal(0);
   private readonly publicationVisible = signal(true);
   private enteredOnce = false;
@@ -737,6 +741,44 @@ export class ChecksPageComponent {
     this.messageOutcome.set(outcome);
     this.message.set(message);
   }
+  /**
+   * A changed assertion must never carry an expectation into a save that Core's
+   * row-count shape rejects: convert a whole number, keep anything else visible
+   * and say what still has to change before the user saves.
+   */
+  private expectedPatch(
+    validator: ValidatorDefinition,
+    patch: Partial<ValidatorDefinition>,
+  ): Partial<ValidatorDefinition> {
+    if (!('kind' in patch) || patch.kind === validator.kind) return patch;
+    if ('expected' in patch) return patch;
+    const converted = expectedOnKindChange(patch.kind, validator.expected);
+    if (converted !== validator.expected)
+      return { ...patch, expected: converted };
+    if (validator.expected) {
+      const problem = rowCountProblem(
+        patch.kind,
+        validator.scope,
+        validator.expected,
+      );
+      if (problem) this.error.set(problem);
+    }
+    return patch;
+  }
+  /** The first row-count assertion the project store would reject, if any. */
+  private firstRowCountProblem(
+    validators: readonly ValidatorDefinition[],
+  ): string | undefined {
+    for (const validator of validators) {
+      const problem = rowCountProblem(
+        validator.kind,
+        validator.scope,
+        validator.expected,
+      );
+      if (problem) return `Validator ${validator.id}: ${problem}`;
+    }
+    return undefined;
+  }
   protected editQueryValidators(): void {
     const queryId = this.queryId();
     if (!queryId) return;
@@ -771,12 +813,14 @@ export class ChecksPageComponent {
     index: number,
     patch: Partial<ValidatorDefinition>,
   ): void {
+    const current = this.queryValidatorDraft()?.validators[index];
+    const applied = current ? this.expectedPatch(current, patch) : patch;
     this.queryValidatorDraft.update((draft) =>
       draft
         ? {
             ...draft,
             validators: draft.validators.map((validator, i) =>
-              i === index ? { ...validator, ...patch } : validator,
+              i === index ? { ...validator, ...applied } : validator,
             ),
           }
         : draft,
@@ -834,12 +878,16 @@ export class ChecksPageComponent {
       });
   }
   protected setQueryExpected(index: number, raw: string): void {
+    const kind = this.queryValidatorDraft()?.validators[index]?.kind;
     try {
       this.updateQueryValidator(index, {
-        expected: raw.trim() ? parseScalar(raw, 'number') : undefined,
+        expected: parseExpectedValue(raw, kind),
       });
       this.error.set('');
     } catch (error) {
+      // A rejected row count must not leave the previous count to be saved.
+      if (kind === 'row-count')
+        this.updateQueryValidator(index, { expected: undefined });
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
@@ -866,6 +914,11 @@ export class ChecksPageComponent {
       this.error.set(
         'Binding input names must use the Check parameter name format (up to 128 characters).',
       );
+      return;
+    }
+    const expectedProblem = this.firstRowCountProblem(draft.validators);
+    if (expectedProblem) {
+      this.error.set(expectedProblem);
       return;
     }
     this.busy.set(true);
@@ -1147,10 +1200,12 @@ export class ChecksPageComponent {
     patch: Partial<ValidatorDefinition>,
   ): void {
     const step = this.draft()?.steps[stepIndex];
+    const current = (step?.validators || [])[index];
+    const applied = current ? this.expectedPatch(current, patch) : patch;
     if (step)
       this.updateStep(stepIndex, {
         validators: (step.validators || []).map((validator, i) =>
-          i === index ? { ...validator, ...patch } : validator,
+          i === index ? { ...validator, ...applied } : validator,
         ),
       });
   }
@@ -1206,12 +1261,16 @@ export class ChecksPageComponent {
       });
   }
   protected setExpected(stepIndex: number, index: number, raw: string): void {
+    const kind = this.draft()?.steps[stepIndex]?.validators?.[index]?.kind;
     try {
       this.updateValidator(stepIndex, index, {
-        expected: parseScalar(raw, 'number'),
+        expected: parseExpectedValue(raw, kind, 'required'),
       });
       this.error.set('');
     } catch (error) {
+      // A rejected row count must not leave the previous count to be saved.
+      if (kind === 'row-count')
+        this.updateValidator(stepIndex, index, { expected: undefined });
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
@@ -1249,6 +1308,13 @@ export class ChecksPageComponent {
       this.error.set(
         'Binding input names must start with a letter and use letters, digits, underscores or hyphens (up to 128 characters).',
       );
+      return;
+    }
+    const expectedProblem = this.firstRowCountProblem(
+      draft.steps.flatMap((step) => step.validators || []),
+    );
+    if (expectedProblem) {
+      this.error.set(expectedProblem);
       return;
     }
     this.busy.set(true);
@@ -1307,8 +1373,12 @@ export class ChecksPageComponent {
   protected updatePublishedDefinition(
     patch: Partial<ValidatorDefinition>,
   ): void {
+    const current = this.validatorDraft()?.validator;
+    const applied = current ? this.expectedPatch(current, patch) : patch;
     this.validatorDraft.update((draft) =>
-      draft ? { ...draft, validator: { ...draft.validator, ...patch } } : draft,
+      draft
+        ? { ...draft, validator: { ...draft.validator, ...applied } }
+        : draft,
     );
   }
   protected addPublishedBinding(): void {
@@ -1338,12 +1408,16 @@ export class ChecksPageComponent {
       });
   }
   protected setPublishedExpected(raw: string): void {
+    const kind = this.validatorDraft()?.validator.kind;
     try {
       this.updatePublishedDefinition({
-        expected: raw.trim() ? parseScalar(raw, 'number') : undefined,
+        expected: parseExpectedValue(raw, kind),
       });
       this.error.set('');
     } catch (error) {
+      // A rejected row count must not leave the previous count to be saved.
+      if (kind === 'row-count')
+        this.updatePublishedDefinition({ expected: undefined });
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
@@ -1363,6 +1437,15 @@ export class ChecksPageComponent {
       this.error.set(
         'Binding input names must use the Check parameter name format (up to 128 characters).',
       );
+      return;
+    }
+    const expectedProblem = rowCountProblem(
+      validator.validator.kind,
+      validator.validator.scope,
+      validator.validator.expected,
+    );
+    if (expectedProblem) {
+      this.error.set(expectedProblem);
       return;
     }
     this.busy.set(true);
