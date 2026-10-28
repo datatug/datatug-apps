@@ -207,6 +207,26 @@
             }
           ]
         },
+        "browser-provider-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.browser-provider-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
         "watch-cloud-e2e": {
           "optimization": false,
           "extractLicenses": false,
@@ -290,6 +310,9 @@
         },
         "sso-e2e": {
           "buildTarget": "datatug-app:build:sso-e2e"
+        },
+        "browser-provider-e2e": {
+          "buildTarget": "datatug-app:build:browser-provider-e2e"
         },
         "business-preview": {
           "buildTarget": "datatug-app:build:business-preview",
@@ -421,6 +444,14 @@
       "outputs": ["{workspaceRoot}/coverage/apps/datatug-checkout"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.checkout.config.ts --forbid-only"
+      }
+    },
+    "e2e-browser-providers": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-browser-providers-e2e"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.browser-providers.config.ts --forbid-only"
       }
     },
     "e2e-cloud-logs": {
