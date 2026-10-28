@@ -73,6 +73,7 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
       );
       await page.getByRole('button', { name: /^(Run|Выполнить)/ }).click();
       await requested;
+      await expect(page.locator('.footer-run ion-spinner')).toBeVisible();
       const name =
         engine === 'postgres'
           ? 'PostgreSQL'

@@ -95,6 +95,39 @@ async function setup() {
   };
 }
 describe('online publication coordinator', () => {
+  it('calls the default browser transport with its global receiver', async () => {
+    const f = await setup();
+    const nativeFetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(function (
+        this: unknown,
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ) {
+        if (this !== globalThis) throw new TypeError('Illegal invocation');
+        return f.fetcher(input, init);
+      });
+    try {
+      const coordinator = new QueryDockPublicationCoordinator(f.repository, {
+        context: f.context,
+        session: () => f.account,
+        login: async () => f.account,
+        key: () => 'browser_native_transport',
+      });
+      await coordinator.initialize();
+      coordinator.contextChanged();
+      await coordinator.save(async () => true);
+      expect(coordinator.shareReceipt()?.id).toBe(id);
+      expect(nativeFetch).toHaveBeenCalledOnce();
+      expect(f.fetcher.mock.calls[0][1]).toMatchObject({
+        method: 'POST',
+        credentials: 'omit',
+        headers: { Authorization: 'Bearer request-local-token' },
+      });
+    } finally {
+      nativeFetch.mockRestore();
+    }
+  });
   it('constructs/restores locally without auth/network and invalid buffers block before login', async () => {
     const f = await setup();
     expect(f.login).not.toHaveBeenCalled();

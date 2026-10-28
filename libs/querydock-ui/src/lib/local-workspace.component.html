@@ -140,7 +140,7 @@
       </ion-buttons>
     </ion-toolbar>
   </ion-header>
-  <ion-content>
+  <ion-content #scrollViewport>
     <main class="workspace-shell">
       @if (homepage()) {
         <section class="home-hero">
@@ -796,7 +796,7 @@
               }
             </ion-card-content>
           </ion-card>
-          <ion-card class="results-card">
+          <ion-card #resultsCard class="results-card">
             <ion-item-divider color="light"
               ><ion-label>{{ c.t('results') }}</ion-label
               ><ion-button
@@ -1100,6 +1100,7 @@
       </section>
       <ion-button
         class="footer-run"
+        [attr.aria-busy]="!!c.workspace.running()"
         size="small"
         [attr.aria-label]="
           c.locale() === 'ru' ? 'Быстро выполнить' : 'Quick Run'
@@ -1110,10 +1111,24 @@
           !!c.workspace.validationError() ||
           c.hasParameterError()
         "
-        (click)="c.run()"
+        (click)="quickRun()"
         fill="solid"
-        >{{ c.t('run') }}</ion-button
       >
+        @if (c.workspace.running()) {
+          <ion-spinner name="dots" aria-hidden="true" />
+          <span>{{
+            c.workspace.phase() === 'initializing'
+              ? c.locale() === 'ru'
+                ? 'Загрузка…'
+                : 'Loading…'
+              : c.locale() === 'ru'
+                ? 'Выполнение…'
+                : 'Running…'
+          }}</span>
+        } @else {
+          {{ c.t('run') }}
+        }
+      </ion-button>
     </div>
   </ion-footer>
 </ion-app>
