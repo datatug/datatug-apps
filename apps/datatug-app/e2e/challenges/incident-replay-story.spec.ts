@@ -488,33 +488,49 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     const draftBefore = await readEditorText(page);
     expect(draftBefore).toContain('retry_events');
 
-    // Cold reload the pending challenge query URL: the dialogue wait, the shell
-    // and the retained draft must all come back from the exact pins.
+    // Cold reload the pending challenge query URL: the shell and the retained
+    // draft must both come back from the exact pins, and the exchange is a pure
+    // paused reconstruction at the saved cursor. It neither replays the
+    // authored delay nor executes/consumes the unresolved checkpoint, so the
+    // wait appears only when the real Play control resumes.
     await page.reload();
     await waitChallengeReady(page);
-    await expect(page.getByTestId('walkthrough-dialogue')).toBeVisible({
+    const dialogue = page.getByTestId('walkthrough-dialogue');
+    await expect(dialogue).toBeVisible({ timeout: 60_000 });
+    await expect(dialogue).toHaveAttribute('data-status', 'paused', {
       timeout: 60_000,
     });
-    await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeVisible({
-      timeout: 60_000,
-    });
+    await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeHidden();
     await expect(page.getByTestId('walkthrough-shell-position')).toContainText(
       INCIDENT_REPLAY_CHAPTER_TITLES['retry-evidence'],
     );
-    expect(await readEditorText(page)).toContain('retry_events');
-
-    // Watch is reference-only: returning to Play stops again at the unresolved
-    // checkpoint, and a seek/End does not award the step.
     const status = page.getByTestId('walkthrough-shell-step-status');
     await expect(status).toHaveAttribute('data-status', 'pending');
+    expect(await readEditorText(page)).toContain('retry_events');
+
+    // Resuming Play restores the unresolved barrier: the next checkpoint still
+    // waits for a validated pass and is never auto-played on reload.
+    await page.getByTestId('walkthrough-dialogue-play').click();
+    await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(status).toHaveAttribute('data-status', 'pending');
+
+    // Watch is reference-only: after it reaches the segment end, Play restarts
+    // a fresh lifetime at the same position, and its next real Play press stops
+    // again at the unresolved checkpoint; a seek/End awards no step.
     await page.getByTestId('walkthrough-dialogue-mode-watch').click();
     await page.getByTestId('walkthrough-dialogue-play').click();
-    await expect(page.getByTestId('walkthrough-dialogue')).toHaveAttribute(
+    await expect(dialogue).toHaveAttribute(
       'data-status',
       /(?:segment-end|ended)/u,
       { timeout: 60_000 },
     );
     await page.getByTestId('walkthrough-dialogue-mode-play').click();
+    await expect(dialogue).toHaveAttribute('data-status', 'paused', {
+      timeout: 60_000,
+    });
+    await page.getByTestId('walkthrough-dialogue-play').click();
     await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeVisible({
       timeout: 60_000,
     });

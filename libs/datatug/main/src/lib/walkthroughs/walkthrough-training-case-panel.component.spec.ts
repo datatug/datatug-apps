@@ -19,6 +19,27 @@ class CaseHostComponent {
   readonly view = signal<WalkthroughCaseView | undefined>(undefined);
 }
 
+/**
+ * A host that renders the panel only once a Case is opened, mirroring the
+ * routed page's conditional panel, and can report whether its page is entered.
+ */
+@Component({
+  standalone: true,
+  imports: [WalkthroughTrainingCasePanelComponent],
+  template: `@if (view(); as view) {
+      <sneat-datatug-walkthrough-training-case
+        [view]="view"
+        [guideHref]="'/project/demo/walkthrough/replay/follow'"
+        [active]="active()"
+      />
+    }
+    <button type="button" data-testid="other-focus">Other</button>`,
+})
+class LateCaseHostComponent {
+  readonly view = signal<WalkthroughCaseView | undefined>(undefined);
+  readonly active = signal(true);
+}
+
 function baseView(): WalkthroughCaseView {
   const pkg = admitCorpusPackage('full', {
     project: { ownerOpaque: 'panel-spec' },
@@ -82,7 +103,13 @@ async function render(view: WalkthroughCaseView): Promise<HTMLElement> {
   fixture.componentInstance.view.set(view);
   fixture.detectChanges();
   await fixture.whenStable();
+  await nextFrame();
   return fixture.nativeElement as HTMLElement;
+}
+
+/** The panel focuses after the render's layout frame, not during the render. */
+async function nextFrame(): Promise<void> {
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
 describe('WalkthroughTrainingCasePanelComponent', () => {
@@ -198,5 +225,86 @@ describe('WalkthroughTrainingCasePanelComponent', () => {
         .querySelector('[data-testid="training-case-back"]')
         ?.getAttribute('href'),
     ).toBe('/project/demo/walkthrough/replay/follow');
+  });
+
+  it('focuses the heading when the Case opens after the host rendered', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(LateCaseHostComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="training-case-title"]')).toBeNull();
+    const other = host.querySelector(
+      '[data-testid="other-focus"]',
+    ) as HTMLButtonElement;
+    other.focus();
+    expect(document.activeElement).toBe(other);
+
+    fixture.componentInstance.view.set(baseView());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await nextFrame();
+
+    expect(document.activeElement).toBe(
+      host.querySelector('[data-testid="training-case-title"]'),
+    );
+  });
+
+  it('waits for the owning page to enter and fences focus after leave', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(LateCaseHostComponent);
+    fixture.componentInstance.active.set(false);
+    fixture.componentInstance.view.set(baseView());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const host = fixture.nativeElement as HTMLElement;
+    const other = host.querySelector(
+      '[data-testid="other-focus"]',
+    ) as HTMLButtonElement;
+    other.focus();
+    expect(document.activeElement).toBe(other);
+
+    fixture.componentInstance.active.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await nextFrame();
+    const heading = host.querySelector(
+      '[data-testid="training-case-title"]',
+    ) as HTMLElement;
+    expect(document.activeElement).toBe(heading);
+
+    other.focus();
+    fixture.componentInstance.active.set(false);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await nextFrame();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('does not steal focus when the same Case rerenders', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(LateCaseHostComponent);
+    const first = baseView();
+    fixture.componentInstance.view.set(first);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await nextFrame();
+    const host = fixture.nativeElement as HTMLElement;
+    const heading = host.querySelector(
+      '[data-testid="training-case-title"]',
+    ) as HTMLElement;
+    expect(document.activeElement).toBe(heading);
+
+    const back = host.querySelector(
+      '[data-testid="training-case-back"]',
+    ) as HTMLElement;
+    back.focus();
+    expect(document.activeElement).toBe(back);
+    fixture.componentInstance.view.set({ ...first });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await nextFrame();
+
+    expect(document.activeElement).toBe(back);
   });
 });

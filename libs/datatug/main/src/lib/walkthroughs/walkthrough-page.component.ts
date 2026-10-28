@@ -8,6 +8,7 @@ import {
   computed,
   effect,
   inject,
+  signal,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -30,6 +31,7 @@ import {
   IonSegmentButton,
   IonTitle,
   IonToolbar,
+  type ViewDidEnter,
   type ViewDidLeave,
   type ViewWillEnter,
 } from '@ionic/angular';
@@ -86,13 +88,21 @@ import { WalkthroughTrainingCasePanelComponent } from './walkthrough-training-ca
     IonList,
   ],
 })
-export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
+export class WalkthroughPageComponent
+  implements ViewWillEnter, ViewDidEnter, ViewDidLeave
+{
   public readonly state = inject(WalkthroughRouteCoordinator);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
   private readonly chapterHeading =
     viewChild<ElementRef<HTMLElement>>('chapterHeading');
+  /**
+   * True only between Ionic's real view entry and leave. The Case panel uses
+   * it to focus after the page it belongs to is actually visible, not while a
+   * cached page or a transition would ignore the request.
+   */
+  protected readonly entered = signal(false);
   /** Ionic keeps this page alive while it is hidden; only a visible page drives. */
   #visible = true;
   /** True while the Case panel (or its refusal) owns the visible workspace. */
@@ -157,6 +167,11 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
     void this.state.enterRoute(this.route);
   }
 
+  /** Ionic reports real entry after the transition; focus may run from here. */
+  public ionViewDidEnter(): void {
+    this.entered.set(true);
+  }
+
   /**
    * A cached page is only hidden, never destroyed: the root session owner keeps
    * the admitted chapter when a same-project target route takes over. A hidden
@@ -165,6 +180,7 @@ export class WalkthroughPageComponent implements ViewWillEnter, ViewDidLeave {
    */
   public ionViewDidLeave(): void {
     this.#visible = false;
+    this.entered.set(false);
   }
 
   protected chapterStatusLabel(row: WalkthroughChapterRow): string {

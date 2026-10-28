@@ -2,9 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  Injector,
-  afterNextRender,
-  effect,
+  afterRenderEffect,
   inject,
   input,
   viewChild,
@@ -42,23 +40,48 @@ export class WalkthroughTrainingCasePanelComponent {
   readonly view = input.required<WalkthroughCaseView>();
   /** The canonical chapter address without the Case selection. */
   readonly guideHref = input.required<string>();
+  /**
+   * True only while the routed page that owns this Case is actually entered.
+   * A cached page is hidden by Ionic; its pending focus must not run there.
+   */
+  readonly active = input<boolean>(true);
 
-  private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('caseHeading');
   private focusedCaseId = '';
 
   public constructor() {
     // Opening the view (or switching to another admitted Case) is the explicit
-    // focus request. A re-render of the same Case never steals focus.
-    effect(() => {
+    // focus request; a re-render of the same Case never steals focus. This runs
+    // after the real render, waits for the owning page to be entered, and then
+    // lets the browser complete that render's layout before focusing: an Ionic
+    // card that has not been laid out yet ignores focus. The frame is fenced by
+    // the effect cleanup, so a leave, destroy or Case change cannot focus late.
+    afterRenderEffect((onCleanup) => {
       const caseId = this.view().id;
+      if (!this.active()) {
+        // Leaving fences a pending request; the next entry is an explicit open.
+        this.focusedCaseId = '';
+        return;
+      }
       if (caseId === this.focusedCaseId) return;
-      this.focusedCaseId = caseId;
-      afterNextRender(
-        () => this.heading()?.nativeElement.focus({ preventScroll: true }),
-        { injector: this.injector },
-      );
+      const heading = this.heading()?.nativeElement;
+      if (heading === undefined) return;
+      const frame = requestAnimationFrame(() => {
+        if (
+          !this.active() ||
+          this.view().id !== caseId ||
+          !heading.isConnected
+        ) {
+          return;
+        }
+        this.focusedCaseId = caseId;
+        heading.focus({ preventScroll: true });
+        // Focus never scrolls here, so reveal the panel inside the page's own
+        // scroll region after it has actually taken focus.
+        heading.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      });
+      onCleanup(() => cancelAnimationFrame(frame));
     });
   }
 
