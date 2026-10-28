@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { installFakeGithub } from '../helpers/fake-github';
 import {
   attachJson,
+  type BlockedAuthBootstrap,
   challengeControl,
   challengePanel,
   chooseMultiSelect,
@@ -118,6 +119,25 @@ function assertPinnedGithubTransport(
     decoded.filter((request) => canonicalChallenge.test(request)),
     'no canonical challenge manifest or fixture may be read as a fallback',
   ).toEqual([]);
+}
+
+/**
+ * Accepted foundation (challenge-execution implementation, 2026-10-25): the production Firebase
+ * Auth SDK may attempt its static gapi bootstrap, which the audit aborts locally. That is a blocked
+ * static-asset attempt, never a completed auth exchange; an empty ledger is valid.
+ */
+function expectBlockedAuthBootstrap(
+  ledger: readonly BlockedAuthBootstrap[],
+): void {
+  for (const entry of ledger) {
+    expect(entry).toEqual({
+      url: `https://apis.google.com/js/api.js?onload=${entry.callback}`,
+      method: 'GET',
+      resourceType: 'script',
+      callback: expect.stringMatching(/^__iframefcb[0-9]{1,6}$/u),
+      disposition: 'aborted-blockedbyclient',
+    });
+  }
 }
 
 async function installStoryTransport(
@@ -434,7 +454,7 @@ test.describe('published Phantom Orders replay', () => {
     assertPinnedGithubTransport(decoded);
     expect(audit.unexpected).toEqual([]);
     expect(audit.blockedTelemetry).toEqual([]);
-    expect(audit.blockedAuthBootstrap).toEqual([]);
+    expectBlockedAuthBootstrap(audit.blockedAuthBootstrap);
     const workers = await workerActivity(page);
     expect(workers.workers).toBeGreaterThan(0);
     // Six authored chapter submissions were graded by the native worker; a
@@ -648,7 +668,7 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     assertPinnedGithubTransport(decoded);
     expect(audit.unexpected).toEqual([]);
     expect(audit.blockedTelemetry).toEqual([]);
-    expect(audit.blockedAuthBootstrap).toEqual([]);
+    expectBlockedAuthBootstrap(audit.blockedAuthBootstrap);
     attachJson(testInfo, 'incident-replay-direct-four', {
       kind: 'incident-replay-direct-four/v1',
       pin: { id: 'demo-incident-replay', commit: PIN.sha },
@@ -734,7 +754,14 @@ test.describe('published Phantom Orders absent-config variant', () => {
     assertPinnedGithubTransport(decoded);
     expect(audit.unexpected).toEqual([]);
     expect(audit.blockedTelemetry).toEqual([]);
-    expect(audit.blockedAuthBootstrap).toEqual([]);
+    expectBlockedAuthBootstrap(audit.blockedAuthBootstrap);
+    attachJson(testInfo, 'incident-replay-absent-config', {
+      kind: 'incident-replay-absent-config/v1',
+      pin: { id: 'demo-incident-replay', commit: PIN.sha },
+      transport: {
+        blockedAuthBootstrap: audit.blockedAuthBootstrap,
+      },
+    });
   });
 });
 
@@ -846,6 +873,13 @@ test.describe('published Phantom Orders mobile and motion', () => {
     assertPinnedGithubTransport(decoded);
     expect(audit.unexpected).toEqual([]);
     expect(audit.blockedTelemetry).toEqual([]);
-    expect(audit.blockedAuthBootstrap).toEqual([]);
+    expectBlockedAuthBootstrap(audit.blockedAuthBootstrap);
+    attachJson(testInfo, 'incident-replay-mobile-motion', {
+      kind: 'incident-replay-mobile-motion/v1',
+      pin: { id: 'demo-incident-replay', commit: PIN.sha },
+      transport: {
+        blockedAuthBootstrap: audit.blockedAuthBootstrap,
+      },
+    });
   });
 });
