@@ -73,11 +73,13 @@ describe('My page shared Quick logins integration', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     http.verify();
     TestBed.resetTestingModule();
   });
 
   it('renders Telegram in shared Quick logins and disconnects through DataTug', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const fixture = TestBed.createComponent(DatatugMyPageComponent);
     await fixture.whenStable();
     const status = http.expectOne(
@@ -103,6 +105,10 @@ describe('My page shared Quick logins integration', () => {
     ).find((button) => button.textContent?.trim() === 'Disconnect');
     expect(disconnect).toBeTruthy();
     disconnect?.click();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringMatching(/disconnect.*telegram/i),
+    );
     const unlink = http.expectOne(
       DATATUG_TELEGRAM_API_BASE_URL + 'auth/disconnect?provider=telegram',
     );
