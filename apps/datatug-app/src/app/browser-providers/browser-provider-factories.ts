@@ -1,5 +1,6 @@
 import type { BrowserProviderFactory } from '@datatug/browser-provider';
 import { couchDbBrowserProviderFactory } from './browser-provider-couchdb.factory';
+import { libsqlBrowserProviderFactory } from './browser-provider-libsql.factory';
 import { postgrestBrowserProviderFactory } from './browser-provider-postgrest.factory';
 import { supabaseBrowserProviderFactory } from './browser-provider-supabase.factory';
 
@@ -16,4 +17,5 @@ export const productionBrowserProviderFactories: readonly BrowserProviderFactory
     couchDbBrowserProviderFactory,
     postgrestBrowserProviderFactory,
     supabaseBrowserProviderFactory,
+    libsqlBrowserProviderFactory,
   ]);

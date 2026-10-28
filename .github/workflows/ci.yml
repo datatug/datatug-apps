@@ -980,7 +980,7 @@ jobs:
   # gone and fails the run if they are not. Nothing here prunes Docker state or
   # discards an ownership record. The target is cache:false, retries are 0 and
   # the job invokes it unconditionally in full mode rather than through
-  # `nx affected`, so green means all three named real-service journeys really ran.
+  # `nx affected`, so green means all four named real-service journeys really ran.
   e2e-browser-providers:
     if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
     timeout-minutes: 60
@@ -1046,7 +1046,7 @@ jobs:
           docker version --format '{{.Server.Version}}'
           docker compose version
 
-      - name: nx e2e-browser-providers (real CouchDB and PostgREST UI journeys)
+      - name: nx e2e-browser-providers (real CouchDB, PostgREST, Supabase-gateway and libSQL UI journeys)
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}

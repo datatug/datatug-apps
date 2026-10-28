@@ -585,7 +585,7 @@ export class BrowserProviderConnectionCoordinator {
       // one normal Connect. Every metadata-discovering/legacy provider keeps
       // its preliminary Test unchanged.
       const connectOwnsValidatedRead =
-        factory.configuredMetadata === 'postgrest-known-relation' &&
+        factory.configuredMetadata !== undefined &&
         configuredMetadata !== undefined;
       if (!connectOwnsValidatedRead) {
         await abortable(

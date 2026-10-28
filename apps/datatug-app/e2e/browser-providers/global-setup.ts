@@ -8,6 +8,13 @@ import { cleanupOwned } from './cleanup';
 import { startOwnedProxy } from './fixture-process';
 import { assertNoRetainedOwnership } from './ownership';
 import {
+  libsqlKeyMaterial,
+  libsqlStatement,
+  seedLibsql,
+  verifyPinnedLibsqlImage,
+  LIBSQL_IMAGE,
+} from './libsql-fixture';
+import {
   APP_ORIGIN,
   OWNED_PREFIX,
   PROXY_DELAY_MS,
@@ -331,7 +338,11 @@ async function setup(): Promise<void> {
     couchProxyPort,
     postgrestProxyPort,
     supabaseProxyPort,
+    libsqlPort,
+    libsqlProxyPort,
   ] = await Promise.all([
+    freePort(),
+    freePort(),
     freePort(),
     freePort(),
     freePort(),
@@ -354,6 +365,8 @@ async function setup(): Promise<void> {
   const postgrestProxy = `http://127.0.0.1:${postgrestProxyPort}`;
   const kongDirect = `http://127.0.0.1:${kongPort}`;
   const supabaseProxy = `http://127.0.0.1:${supabaseProxyPort}`;
+  const libsqlDirect = `http://127.0.0.1:${libsqlPort}`;
+  const libsqlProxy = `http://127.0.0.1:${libsqlProxyPort}`;
 
   // Generated before `compose up`, so a failed start still records the exact
   // path and environment the teardown must interpolate. The file is world-
@@ -527,6 +540,129 @@ async function setup(): Promise<void> {
     throw new Error(
       `CouchDB reader write probe exited HTTP ${couchWriterProbe.status}, want 403`,
     );
+
+  // --- Pinned account-free libSQL server (JSON Hrana HTTP v3) --------------
+  //
+  // The image is digest-pinned to the SDK's own fixture build. The ephemeral
+  // Ed25519 key pair is generated here: only the public verification key is
+  // written to disk (inside this run's private runtime directory) because the
+  // unprivileged container user must read it; the private key and every JWT
+  // stay in this process's memory and in the private 0600 state file.
+  const libsqlContainer = `${owned}-libsql`;
+  const libsqlKeys = join(runtime, 'libsql-keys');
+  mkdirSync(libsqlKeys, { recursive: true, mode: 0o700 });
+  const libsqlImage = verifyPinnedLibsqlImage();
+  const libsqlKeysMaterial = libsqlKeyMaterial(libsqlKeys);
+  for (const token of [
+    libsqlKeysMaterial.readerToken,
+    libsqlKeysMaterial.expiredReaderToken,
+    libsqlKeysMaterial.writerToken,
+  ])
+    secrets.add(token);
+
+  run([
+    'run', '-d', '--name', libsqlContainer,
+    '-p', `127.0.0.1:${libsqlPort}:8080`,
+    '-v', `${libsqlKeys}:/keys:ro`,
+    '-e', 'SQLD_DB_PATH=/data/browser-provider',
+    '-e', 'SQLD_HTTP_LISTEN_ADDR=0.0.0.0:8080',
+    '-e', 'SQLD_AUTH_JWT_KEY_FILE=/keys/public.pem',
+    LIBSQL_IMAGE,
+  ]);
+  const libsqlContainerId = run([
+    'inspect', '--format', '{{.Id}}', libsqlContainer,
+  ]).trim();
+  persist({
+    ...state,
+    libsql: {
+      container: libsqlContainer,
+      containerId: libsqlContainerId,
+      directUrl: libsqlDirect,
+      proxyUrl: libsqlProxy,
+      keyDir: libsqlKeys,
+      // The writer token is deliberately not retained: only the seeded reader
+      // view of this fixture is needed after setup.
+      readerToken: libsqlKeysMaterial.readerToken,
+      expiredToken: libsqlKeysMaterial.expiredReaderToken,
+    },
+  });
+  assertLoopbackBindings('owned libSQL', libsqlContainerId, '8080/tcp', libsqlPort);
+
+  await waitFor('libSQL /health', 120_000, async () => {
+    const response = await fetch(`${libsqlDirect}/health`, {
+      redirect: 'error',
+    });
+    return response.ok;
+  });
+  await seedLibsql(libsqlDirect, libsqlKeysMaterial.writerToken);
+
+  // The real reader write probe is HTTP 403, asserted separately from the
+  // native facade's own no-I/O mutation refusal (which the unit contract owns).
+  const libsqlWriteProbe = await libsqlStatement(
+    libsqlDirect,
+    libsqlKeysMaterial.readerToken,
+    "INSERT INTO browser_provider_records (record_id, title) VALUES (990001, 'reader write probe')",
+  );
+  if (libsqlWriteProbe.status !== 403)
+    throw new Error(
+      `the libSQL reader write probe exited HTTP ${libsqlWriteProbe.status}, want 403`,
+    );
+  const libsqlProbeCount = await libsqlStatement(
+    libsqlDirect,
+    libsqlKeysMaterial.writerToken,
+    'SELECT count(*) FROM browser_provider_records',
+    [],
+    true,
+  );
+  const probeCount = libsqlProbeCount.result?.rows?.[0]?.[0] as
+    | { readonly type?: string; readonly value?: string }
+    | undefined;
+  if (probeCount?.value !== '250')
+    throw new Error(
+      'the libSQL reader write probe changed the seeded row count',
+    );
+  const libsqlRows = await libsqlStatement(
+    libsqlDirect,
+    libsqlKeysMaterial.readerToken,
+    'SELECT count(*) FROM browser_provider_records',
+    [],
+    true,
+  );
+  const readerCount = libsqlRows.result?.rows?.[0]?.[0] as
+    | { readonly type?: string; readonly value?: string }
+    | undefined;
+  if (readerCount?.value !== '250')
+    throw new Error('the libSQL reader cannot read the seeded 250 rows');
+  const libsqlExpired = await libsqlStatement(
+    libsqlDirect,
+    libsqlKeysMaterial.expiredReaderToken,
+    'SELECT 1',
+    [],
+    true,
+  );
+  if (libsqlExpired.status !== 401 && libsqlExpired.status !== 403)
+    throw new Error(
+      `the expired libSQL reader token exited HTTP ${libsqlExpired.status}, want 401 or 403`,
+    );
+  // The pinned server's own source configures `cors::Any` for origin, methods
+  // and headers. This proves a real browser can send Authorization across
+  // origins; it deliberately does NOT claim an exact-origin libSQL policy.
+  const libsqlPreflight = await rawRequest(
+    `${libsqlDirect}/v3/pipeline`,
+    'OPTIONS',
+    {
+      origin: APP_ORIGIN,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type',
+    },
+  );
+  if (libsqlPreflight.headers['access-control-allow-origin'] !== '*')
+    throw new Error(
+      `the pinned libSQL server did not answer with its documented any-origin CORS (allow-origin ${JSON.stringify(libsqlPreflight.headers['access-control-allow-origin'])})`,
+    );
+  process.stdout.write(
+    `libSQL fixture: ${libsqlImage.image} (server ${libsqlImage.sourceCommit.slice(0, 7)}) at ${libsqlDirect}, 250 native rows\n`,
+  );
 
   // --- PostgreSQL 17 + PostgREST 16.5 -------------------------------------
   run([...composeArgs, 'up', '-d'], composeEnv);
@@ -899,6 +1035,7 @@ async function setup(): Promise<void> {
   const couchLog = join(runtime, 'couch-proxy.log');
   const postgrestLog = join(runtime, 'postgrest-proxy.log');
   const supabaseLog = join(runtime, 'supabase-proxy.log');
+  const libsqlLog = join(runtime, 'libsql-proxy.log');
   await startProxy(couchProxyPort, couchDirect, 'POST', '/_find$', couchLog);
   await startProxy(postgrestProxyPort, postgrestDirect, 'GET', '^/orders$', postgrestLog);
   await startProxy(
@@ -908,9 +1045,16 @@ async function setup(): Promise<void> {
     `^/rest/v1/${SUPABASE_RELATION}$`,
     supabaseLog,
   );
+  await startProxy(
+    libsqlProxyPort,
+    libsqlDirect,
+    'POST',
+    '^/v3/pipeline$',
+    libsqlLog,
+  );
 
   process.stdout.write(
-    `browser-provider fixtures ready: CouchDB ${couchDirect}/${COUCH_DATABASE}, PostgREST ${postgrestDirect}, Supabase Kong ${kongDirect}, app ${APP_ORIGIN}\n`,
+    `browser-provider fixtures ready: CouchDB ${couchDirect}/${COUCH_DATABASE}, PostgREST ${postgrestDirect}, Supabase Kong ${kongDirect}, libSQL ${libsqlDirect}, app ${APP_ORIGIN}\n`,
   );
 }
 

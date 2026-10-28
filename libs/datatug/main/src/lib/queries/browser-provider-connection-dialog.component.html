@@ -127,7 +127,7 @@
 
       @if (configuredProvider()) {
         <ion-item-divider color="light">
-          <ion-label>Known table and identity</ion-label>
+          <ion-label>{{ configuredSpec()?.label ?? 'Known table and identity' }}</ion-label>
         </ion-item-divider>
         <ion-item>
           <ion-input label="Table" labelPlacement="stacked" [value]="resource()"
@@ -152,6 +152,19 @@
             }
           </ion-select>
         </ion-item>
+        @if (requiresIdentityType()) {
+          <ion-item>
+            <ion-select [label]="configuredSpec()?.identityTypeLabel ?? 'Identity type'"
+              labelPlacement="stacked" interface="popover" [value]="identityType()"
+              placeholder="Select the native storage class"
+              (ionChange)="identityTypeChanged($event.detail.value)"
+              data-testid="browser-provider-identity-type">
+              @for (type of configuredSpec()?.identityTypes ?? []; track type) {
+                <ion-select-option [value]="type">{{ type }}</ion-select-option>
+              }
+            </ion-select>
+          </ion-item>
+        }
         @if (configuredFieldsProblem(); as problem) {
           <ion-item lines="none">
             <ion-label class="ion-text-wrap" color="danger" role="alert"
@@ -162,6 +175,14 @@
           <ion-item lines="none">
             <ion-label class="ion-text-wrap" color="danger">
               Select the identity column among the table columns.
+            </ion-label>
+          </ion-item>
+        }
+        @if (configuredIdentityTypeMissing()) {
+          <ion-item lines="none">
+            <ion-label class="ion-text-wrap" color="danger"
+              data-testid="browser-provider-identity-type-required">
+              {{ configuredSpec()?.identityTypeHint }}
             </ion-label>
           </ion-item>
         }

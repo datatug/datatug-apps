@@ -19,13 +19,15 @@ function supabaseFixture(fixture: BrowserProviderFixtureState) {
 }
 
 interface ProviderCase {
-  readonly id: 'couchdb' | 'postgrest' | 'supabase';
+  readonly id: 'couchdb' | 'postgrest' | 'supabase' | 'libsql';
   readonly queryId: string;
   readonly resource: string;
   readonly title: string;
   readonly queryMethod: 'GET' | 'POST';
   /** Configured mode: known relation + selected columns + owner guarantee, no discovery. */
   readonly configured?: boolean;
+  /** The configured kind's required native identity class, when it has one. */
+  readonly identityType?: 'text' | 'integer' | 'real';
   readonly identityColumn: string;
   readonly fractionColumn: string;
   /**
@@ -41,6 +43,12 @@ interface ProviderCase {
   readonly badCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
   readonly goodCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
   readonly endpoint: (fixture: BrowserProviderFixtureState) => string;
+}
+
+function libsqlFixture(fixture: BrowserProviderFixtureState) {
+  if (!fixture.libsql)
+    throw new Error('The libSQL fixture was not recorded by global setup.');
+  return fixture.libsql;
 }
 
 const CASES: readonly ProviderCase[] = [
@@ -111,6 +119,28 @@ const CASES: readonly ProviderCase[] = [
       bearer: supabaseFixture(fixture).bearer,
     }),
   },
+  {
+    id: 'libsql',
+    queryId: 'browser-provider/libsql-records',
+    resource: 'browser_provider_records',
+    title: 'libSQL',
+    queryMethod: 'POST',
+    configured: true,
+    identityType: 'integer',
+    identityColumn: 'record_id',
+    fractionColumn: 'amount',
+    fields: ['record_id', 'title', 'amount', 'nullable', 'payload'],
+    excludedField: 'created_at',
+    identityText: (sequence) => String(sequence),
+    fractionText: (sequence) => String((sequence % 40) / 4),
+    endpoint: (fixture) => libsqlFixture(fixture).proxyUrl,
+    badCredential: (fixture) => ({
+      token: libsqlFixture(fixture).expiredToken,
+    }),
+    goodCredential: (fixture) => ({
+      token: libsqlFixture(fixture).readerToken,
+    }),
+  },
 ];
 
 function scratchProject(): string {
@@ -158,6 +188,21 @@ function scratchProject(): string {
     { name: 'nullable', type: 'string' },
     { name: 'payload', type: 'string' },
   ]);
+  query('libsql-records', 'libSQL records', 'browser_provider_records', [
+    { name: 'record_id', type: 'integer' },
+    { name: 'title', type: 'string' },
+    { name: 'amount', type: 'number' },
+    { name: 'nullable', type: 'string' },
+    { name: 'payload', type: 'string' },
+  ]);
+  query('libsql-text-key', 'libSQL text key', 'text_key_items', [
+    { name: 'code', type: 'string' },
+    { name: 'title', type: 'string' },
+  ]);
+  query('libsql-empty', 'libSQL empty relation', 'empty_items', [
+    { name: 'record_id', type: 'integer' },
+    { name: 'title', type: 'string' },
+  ]);
   // The bounded negative relations are queried through the same normal UI; each
   // one really holds the duplicate, NULL or unsafe identity the provider must
   // refuse instead of rounding, coercing or dropping a row.
@@ -170,6 +215,39 @@ function scratchProject(): string {
       { name: 'record_id', type: 'integer' },
       { name: 'title', type: 'string' },
     ]);
+  }
+  // libSQL refuses a missing selected column, a BLOB and an unsafe 64-bit
+  // value; these use native relations of their own.
+  for (const [id, table, title, columns] of [
+    [
+      'libsql-negative-missing',
+      'negative_missing_column',
+      'libSQL missing column',
+      [
+        { name: 'record_id', type: 'integer' },
+        { name: 'absent_column', type: 'string' },
+      ],
+    ],
+    [
+      'libsql-negative-blob',
+      'negative_blob',
+      'libSQL BLOB value',
+      [
+        { name: 'record_id', type: 'integer' },
+        { name: 'payload', type: 'string' },
+      ],
+    ],
+    [
+      'libsql-negative-unsafe-value',
+      'negative_unsafe_value',
+      'libSQL unsafe value',
+      [
+        { name: 'record_id', type: 'integer' },
+        { name: 'amount', type: 'integer' },
+      ],
+    ],
+  ] as const) {
+    query(id, title, table, [...columns]);
   }
   execFileSync('git', ['add', 'demo-project-1/queries/browser-provider'], { cwd: directory });
   execFileSync(
@@ -331,6 +409,27 @@ async function configureKnownRelation(
   await option.click();
   await expect(popover).toBeHidden();
   await expect(identity).toHaveJSProperty('value', provider.identityColumn);
+  if (provider.identityType) {
+    // The generic form derives a required native storage-class control from
+    // the provider's configured kind; libSQL sets it, PostgREST does not.
+    const type = page.getByTestId('browser-provider-identity-type');
+    await expect(type).toBeVisible();
+    await type.click();
+    const typePopover = page.locator('ion-popover.select-popover:visible');
+    await expect(typePopover).toHaveCount(1);
+    const typeOption = typePopover
+      .locator('ion-item')
+      .filter({
+        hasText: new RegExp(`^\\s*${provider.identityType}\\s*$`, 'u'),
+      })
+      .first();
+    await expect(typeOption).toBeVisible();
+    await typeOption.click();
+    await expect(typePopover).toBeHidden();
+    await expect(type).toHaveJSProperty('value', provider.identityType);
+  } else {
+    await expect(page.getByTestId('browser-provider-identity-type')).toHaveCount(0);
+  }
   const guarantee = page.getByTestId('browser-provider-identity-guarantee');
   await guarantee.click();
   await expect(guarantee).toHaveJSProperty('checked', true);
@@ -357,6 +456,10 @@ async function expectConfiguredContractRestored(
   await expect(
     page.getByTestId('browser-provider-identity-guarantee'),
   ).toHaveJSProperty('checked', true);
+  if (provider.identityType)
+    await expect(
+      page.getByTestId('browser-provider-identity-type'),
+    ).toHaveJSProperty('value', provider.identityType);
   // A previous Test success is not part of the saved profile.
   await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
 }
@@ -365,13 +468,20 @@ interface ProviderTraffic {
   readonly method: string;
   readonly path: string;
   readonly search: string;
+  /**
+   * The non-secret Hrana statement body for this provider call. It is kept in
+   * memory only (never logged or written) so the libSQL journey can prove the
+   * bounded single statement, the ordered projection and the keyset cursor.
+   */
+  readonly body?: string;
 }
 
 /**
  * Records every browser request that reaches the provider origin. It keeps only
- * method and path, never headers, credentials or query values; the journey uses
- * it to prove that only the named relation was addressed (no metadata root, no
- * admin route, no Go query backend) and to count Connect's one read.
+ * method, path and, for the libSQL Hrana route, the statement body; never
+ * headers, credentials or query values. The journey uses it to prove that only
+ * the named relation was addressed (no metadata root, no admin route, no Go
+ * query backend) and to count Connect's one read.
  */
 function recordProviderTraffic(page: Page, endpoint: string): ProviderTraffic[] {
   const origin = new URL(endpoint).origin;
@@ -384,13 +494,48 @@ function recordProviderTraffic(page: Page, endpoint: string): ProviderTraffic[] 
       return;
     }
     if (url.origin !== origin) return;
+    const body =
+      request.method() === 'POST' && url.pathname === '/v3/pipeline'
+        ? (request.postData() ?? undefined)
+        : undefined;
     traffic.push({
       method: request.method(),
       path: url.pathname,
       search: url.search,
+      ...(body === undefined ? {} : { body }),
     });
   });
   return traffic;
+}
+
+interface HranaRequestStatement {
+  readonly type: string;
+  readonly stmt?: {
+    readonly sql: string;
+    readonly args: readonly unknown[];
+    readonly want_rows: boolean;
+  };
+}
+
+function hranaStatements(body: string | undefined): readonly HranaRequestStatement[] {
+  if (!body) return [];
+  try {
+    const parsed = JSON.parse(body) as {
+      readonly baton?: unknown;
+      readonly requests?: readonly HranaRequestStatement[];
+    };
+    return Array.isArray(parsed.requests) ? parsed.requests : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The single executable statement of one libSQL request, if it is well-shaped. */
+function hranaSelect(body: string | undefined): HranaRequestStatement['stmt'] | undefined {
+  const requests = hranaStatements(body);
+  if (requests.length !== 2) return undefined;
+  if (requests[0]?.type !== 'execute' || requests[1]?.type !== 'close') return undefined;
+  return requests[0].stmt;
 }
 
 function isRelationRead(
@@ -399,8 +544,16 @@ function isRelationRead(
   fixture: BrowserProviderFixtureState,
   limit: string,
 ): boolean {
-  if (entry.method !== 'GET') return false;
+  if (entry.method !== provider.queryMethod) return false;
   if (entry.path !== nativeQueryPath(provider, fixture)) return false;
+  if (provider.id === 'libsql') {
+    const statement = hranaSelect(entry.body);
+    return (
+      !!statement &&
+      statement.want_rows &&
+      statement.sql.endsWith(`LIMIT ${limit}`)
+    );
+  }
   return new URLSearchParams(entry.search).get('limit') === limit;
 }
 
@@ -420,13 +573,15 @@ async function connectWithSingleRelationRead(
   ).length;
   const read = page.waitForRequest(
     (request) => {
-      if (request.method() !== 'GET') return false;
+      if (request.method() !== provider.queryMethod) return false;
       const url = new URL(request.url());
-      return (
-        url.origin === new URL(provider.endpoint(fixture)).origin &&
-        url.pathname === nativeQueryPath(provider, fixture) &&
-        url.searchParams.get('limit') === '1'
-      );
+      if (url.origin !== new URL(provider.endpoint(fixture)).origin) return false;
+      if (url.pathname !== nativeQueryPath(provider, fixture)) return false;
+      if (provider.id === 'libsql')
+        return hranaSelect(request.postData() ?? undefined)?.sql.endsWith(
+          'LIMIT 1',
+        ) === true;
+      return url.searchParams.get('limit') === '1';
     },
     { timeout: 30_000 },
   );
@@ -668,19 +823,34 @@ function savedConfiguredProfile(
   expect(saved.key).toBe(`${saved.scope}:${saved.profile.id}`);
   expect(Number.isSafeInteger(saved.revision)).toBe(true);
   expect(saved.revision).toBeGreaterThanOrEqual(1);
-  expect(saved.profile.providerId).toBe('supabase');
+  expect(saved.profile.providerId).toBe(provider.id);
   expect(saved.profile.resource).toBe(provider.resource);
   expect(saved.profile.schema?.tables?.[0]?.name).toBe(provider.resource);
   expect(saved.profile.schema?.tables?.[0]?.fields).toEqual(provider.fields);
-  expect(saved.profile.configuredMetadata).toEqual({
-    kind: 'postgrest-known-relation',
-    identity: {
-      column: provider.identityColumn,
-      unique: true,
-      nonNull: true,
-      source: 'user-guarantee',
-    },
-  });
+  // The native kind records the owner-declared storage class; the PostgREST
+  // kind has no such class because its protocol exposes one JSON number type.
+  expect(saved.profile.configuredMetadata).toEqual(
+    provider.id === 'libsql'
+      ? {
+          kind: 'libsql-known-relation',
+          identity: {
+            column: provider.identityColumn,
+            type: provider.identityType,
+            unique: true,
+            nonNull: true,
+            source: 'user-guarantee',
+          },
+        }
+      : {
+          kind: 'postgrest-known-relation',
+          identity: {
+            column: provider.identityColumn,
+            unique: true,
+            nonNull: true,
+            source: 'user-guarantee',
+          },
+        },
+  );
   expect(
     Number.isFinite(Date.parse(saved.profile.createdAt ?? '')),
     'the saved profile keeps a real creation instant',
@@ -733,6 +903,7 @@ function nativeQueryPath(
 ): string {
   const base = new URL(provider.endpoint(fixture));
   const prefix = base.pathname.replace(/\/+$/u, '');
+  if (provider.id === 'libsql') return `${prefix}/v3/pipeline`;
   return provider.id === 'couchdb'
     ? `${prefix}/_find`
     : `${prefix}/${provider.resource}`;
@@ -797,6 +968,31 @@ function assertBoundedCursorRequest(
   provider: ProviderCase,
   cursor: boolean,
 ): void {
+  if (provider.id === 'libsql') {
+    // The real Hrana body: exactly one bounded execute plus its close, never a
+    // batch, a second statement or a metadata query.
+    const statement = hranaSelect(request.postData() ?? undefined);
+    expect(statement, 'one bounded execute and close statement').toBeDefined();
+    const sql = statement?.sql ?? '';
+    expect(statement?.want_rows).toBe(true);
+    expect(sql).toMatch(/^SELECT /u);
+    expect(sql).toContain(' AS "__dalgo_key"');
+    expect(sql).toContain('ORDER BY t."record_id" ASC NULLS FIRST');
+    expect(sql.endsWith('LIMIT 100')).toBe(true);
+    // Strict ordered projection of exactly the selected columns: the excluded
+    // fixture column is never addressed, and every selected column is.
+    for (const field of provider.fields.filter(
+      (field) => field !== provider.identityColumn,
+    ))
+      expect(sql).toContain(`"${field}" AS "${field}"`);
+    expect(sql).not.toContain('created_at');
+    expect(sql.toLowerCase()).not.toContain('pragma');
+    expect(sql.toLowerCase()).not.toContain('sqlite_master');
+    // A keyset continuation sends the previous page's key as a positional
+    // binding; the first page sends none.
+    expect(statement?.args).toHaveLength(cursor ? 1 : 0);
+    return;
+  }
   if (provider.id === 'couchdb') {
     const body = (request.postDataJSON() ?? {}) as {
       readonly limit?: unknown;
@@ -1244,7 +1440,10 @@ async function assertNativePage(
   if (sequence % 5 === 0) {
     await expect(nullable).toHaveClass(/dt-rg-null/u);
     await expect(nullable).toHaveText('null');
-  } else if (provider.id === 'supabase' && sequence % 7 === 0) {
+  } else if (
+    (provider.id === 'supabase' || provider.id === 'libsql') &&
+    sequence % 7 === 0
+  ) {
     // The fixture really has empty text as well as NULL; an empty string must
     // not be drawn as the grid's NULL.
     await expect(nullable).toHaveText('');
@@ -1260,7 +1459,7 @@ async function assertNativePage(
   );
   await expect(nullCells.first()).toBeVisible();
   await expect(nullCells.first()).toHaveText('null');
-  if (provider.id === 'supabase') {
+  if (provider.id === 'supabase' || provider.id === 'libsql') {
     const emptySequence = ids
       .map((id) => sequenceOf(provider, id))
       .find((value) => value % 7 === 0 && value % 5 !== 0);
@@ -1307,6 +1506,9 @@ async function journey(
           fixture.supabase.expiredBearer,
           fixture.supabase.emptyBearer,
         ]
+      : []),
+    ...(fixture.libsql
+      ? [fixture.libsql.readerToken, fixture.libsql.expiredToken]
       : []),
   ];
   const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
@@ -1393,7 +1595,7 @@ async function journey(
   const firstIds = await exportIds(page);
   expect(firstIds).toHaveLength(100);
   const firstProof = await assertNativePage(page, provider, firstIds);
-  if (provider.id === 'supabase') {
+  if (provider.id === 'supabase' || provider.id === 'libsql') {
     await photographNativeValues(page, provider, firstIds, firstProof, evidence);
   }
   const pageOffset = readFileSync(log, 'utf8').length;
@@ -1852,6 +2054,282 @@ test('Supabase: a role with no visible rows reads an honest empty result', async
     });
     // The real empty page retains no credential, including the public fixture
     // key the browser had to send.
+    await assertNoSecrets(page, Object.values(credentials), '');
+    expect(
+      localApi.unexpected(),
+      'unexpected traffic left the page for the unowned local API origin',
+    ).toEqual([]);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+// ---- configured libSQL refusals and the honest empty result --------------
+
+function libsqlProviderCase(): ProviderCase {
+  const provider = CASES.find((candidate) => candidate.id === 'libsql');
+  if (!provider)
+    throw new Error('The libSQL provider case is required by this journey.');
+  return provider;
+}
+
+interface LibsqlRefusalCase {
+  readonly title: string;
+  readonly queryId: string;
+  readonly relation: string;
+  readonly fields: readonly string[];
+  /**
+   * `test` for a relation whose very first bounded row is already refused,
+   * `run` for a relation whose limit-1 Test row is safe while a real page holds
+   * the duplicate or unsafe identity.
+   */
+  readonly boundary: 'test' | 'run';
+  readonly message: RegExp;
+  /** Real response evidence that the refusal was about this native data. */
+  readonly received?: RegExp;
+}
+
+const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
+  {
+    title: 'a selected column the relation does not have',
+    queryId: 'browser-provider/libsql-negative-missing',
+    relation: 'negative_missing_column',
+    fields: ['record_id', 'absent_column'],
+    boundary: 'test',
+    // The server itself refuses the compiled statement (in-band SQLITE_ERROR),
+    // so Test fails before a success or a connection.
+    message: /selected column/iu,
+  },
+  {
+    title: 'a BLOB value in a selected column',
+    queryId: 'browser-provider/libsql-negative-blob',
+    relation: 'negative_blob',
+    fields: ['record_id', 'payload'],
+    boundary: 'test',
+    message: /BLOB/iu,
+  },
+  {
+    title: 'an unsafe 64-bit integer value',
+    queryId: 'browser-provider/libsql-negative-unsafe-value',
+    relation: 'negative_unsafe_value',
+    fields: ['record_id', 'amount'],
+    boundary: 'test',
+    message: /64-bit/iu,
+  },
+  {
+    title: 'a row with a NULL identity',
+    queryId: 'browser-provider/negative-null',
+    relation: 'negative_null_identity',
+    fields: ['record_id', 'title'],
+    boundary: 'test',
+    // SQLite sorts NULL first ascending, so the bounded Test row is the NULL
+    // identity itself and the adapter refuses to key a record from it.
+    message: /identity/iu,
+    received: /"type":"null"/iu,
+  },
+  {
+    title: 'an identity the page observes twice',
+    queryId: 'browser-provider/negative-duplicate',
+    relation: 'negative_duplicate_identity',
+    fields: ['record_id', 'title'],
+    boundary: 'run',
+    message: /browser provider query failed|same identity/iu,
+    received: /"title":"duplicate"/u,
+  },
+  {
+    title: 'a row with the unsafe 2^53+1 identity',
+    queryId: 'browser-provider/negative-unsafe',
+    relation: 'negative_unsafe_identity',
+    fields: ['record_id', 'title'],
+    boundary: 'run',
+    // The safe row 1 is the Test row; the later page really carries the exact
+    // 2^53+1 identity, which must never be rounded into a number.
+    message: /browser provider query failed|64-bit/iu,
+    received: /"value":"9007199254740993"/u,
+  },
+];
+
+test('libSQL: configured relations refuse a missing column, a BLOB, an unsafe value, a NULL and duplicate or unsafe identities', async ({
+  context,
+  page,
+}, testInfo) => {
+  const fixture = readFixtureState();
+  const provider = libsqlProviderCase();
+  const project = scratchProject();
+  try {
+    await installFakeGithub(context, [
+      { fullName: 'datatug/datatug-demo-project', dir: project },
+    ]);
+    const localApi = await guardLocalApi(page);
+    await signUpAndSignIn(page);
+    const credentials = provider.goodCredential(fixture);
+    const secrets = Object.values(credentials);
+    for (const refusal of LIBSQL_REFUSALS) {
+      const relation: ProviderCase = {
+        ...provider,
+        resource: refusal.relation,
+        fields: refusal.fields,
+      };
+      const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
+      await page.goto(queryUrl(refusal.queryId));
+      await expect(page.getByTestId('browser-provider-source')).toBeVisible();
+      await openConnectionDialog(page);
+      await chooseProvider(page, relation);
+      await fillInput(
+        page,
+        'browser-provider-endpoint',
+        provider.endpoint(fixture),
+      );
+      await configureKnownRelation(page, relation);
+      await fillCredentials(page, credentials);
+      if (refusal.boundary === 'test') {
+        const response = page.waitForResponse(
+          (candidate) =>
+            candidate.request().method() === 'POST' &&
+            isNativeQueryRequest(
+              candidate.url(),
+              relation,
+              fixture,
+            ),
+        );
+        await page.getByTestId('browser-provider-test').click();
+        const bounded = await response;
+        expect(bounded.status()).toBe(200);
+        if (refusal.received)
+          expect(await bounded.text()).toMatch(refusal.received);
+        const error = page.getByTestId('browser-provider-error');
+        await expect(error).toBeVisible();
+        await expect(error).toContainText(refusal.message);
+        const refusalText = await error.innerText();
+        for (const secret of secrets)
+          expect(refusalText).not.toContain(secret);
+        await assertNoSecrets(page, secrets, refusalText);
+        await expect(
+          page.getByTestId('browser-provider-test-success'),
+        ).toHaveCount(0);
+        await expect(
+          page.getByTestId('browser-provider-active-source'),
+        ).toHaveCount(0);
+        await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
+        await error.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: testInfo.outputPath(
+            `09-libsql-refused-${refusal.queryId.split('/')[1]}.png`,
+          ),
+          fullPage: true,
+        });
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(page.getByTestId('browser-provider-form')).toHaveCount(0);
+        continue;
+      }
+      // The bounded limit-1 row is safe, so the refusal belongs to the query.
+      await testGoodCredentials(page);
+      await connectWithSingleRelationRead(page, relation, fixture, traffic);
+      const started = waitForNativeQueryStart(page, relation, fixture);
+      const received = page.waitForResponse(
+        (candidate) =>
+          candidate.request().method() === 'POST' &&
+          isNativeQueryRequest(candidate.url(), relation, fixture),
+      );
+      await page.getByTestId('workspace-run').click();
+      assertBoundedCursorRequest(await started, relation, false);
+      const response = await received;
+      expect(response.status()).toBe(200);
+      if (refusal.received)
+        expect(await response.text()).toMatch(refusal.received);
+      const failure = page.locator('ion-card[color="danger"] [role="alert"]');
+      await expect(failure).toBeVisible();
+      await expect(failure).toContainText(refusal.message);
+      await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
+      for (const text of await page
+        .getByTestId('results-grid-count')
+        .allTextContents())
+        expect(text).not.toMatch(/[1-9]/u);
+      await expect(
+        page.locator('sneat-datatug-results-grid .ag-cell[col-id^="result_"]'),
+      ).toHaveCount(0);
+      const failureText = await failure.innerText();
+      for (const secret of secrets)
+        await expect(failure).not.toContainText(secret);
+      await assertNoSecrets(page, secrets, failureText);
+      await page.screenshot({
+        path: testInfo.outputPath(
+          `09-libsql-refused-${refusal.queryId.split('/')[1]}.png`,
+        ),
+        fullPage: true,
+      });
+      await page.getByTestId('browser-provider-disconnect').click();
+      await expect(
+        page.getByTestId('browser-provider-active-source'),
+      ).toHaveCount(0);
+    }
+    expect(
+      localApi.unexpected(),
+      'unexpected traffic left the page for the unowned local API origin',
+    ).toEqual([]);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('libSQL: a table with no rows reads an honest empty result', async ({
+  context,
+  page,
+}, testInfo) => {
+  const fixture = readFixtureState();
+  const provider = libsqlProviderCase();
+  const project = scratchProject();
+  try {
+    await installFakeGithub(context, [
+      { fullName: 'datatug/datatug-demo-project', dir: project },
+    ]);
+    const localApi = await guardLocalApi(page);
+    await signUpAndSignIn(page);
+    const emptyRelation: ProviderCase = {
+      ...provider,
+      resource: 'empty_items',
+      fields: ['record_id', 'title'],
+    };
+    const credentials = provider.goodCredential(fixture);
+    const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
+    await page.goto(queryUrl('browser-provider/libsql-empty'));
+    await expect(page.getByTestId('browser-provider-source')).toBeVisible();
+    await openConnectionDialog(page);
+    await chooseProvider(page, emptyRelation);
+    await fillInput(
+      page,
+      'browser-provider-endpoint',
+      provider.endpoint(fixture),
+    );
+    await configureKnownRelation(page, emptyRelation);
+    await fillCredentials(page, credentials);
+    // An empty visible page is an honest access success, not an error, and it
+    // cannot prove the relation is empty for every role.
+    await testGoodCredentials(page);
+    await connectWithSingleRelationRead(page, emptyRelation, fixture, traffic);
+    const started = waitForNativeQueryStart(page, emptyRelation, fixture);
+    const received = page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === 'POST' &&
+        isNativeQueryRequest(candidate.url(), emptyRelation, fixture),
+    );
+    await page.getByTestId('workspace-run').click();
+    assertBoundedCursorRequest(await started, emptyRelation, false);
+    const response = await received;
+    expect(response.status()).toBe(200);
+    expect(await response.text()).toMatch(/"rows":\[\]/u);
+    await expect(page.getByTestId('results-grid-count')).toHaveText('0 rows');
+    await expect(page.getByText('No rows.', { exact: true })).toBeVisible();
+    await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
+    await assertNoRunFailure(page);
+    // No fabricated row: the grid holds no data cell at all.
+    await expect(
+      page.locator('sneat-datatug-results-grid .ag-cell[col-id^="result_"]'),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath('10-libsql-honest-empty-result.png'),
+      fullPage: true,
+    });
     await assertNoSecrets(page, Object.values(credentials), '');
     expect(
       localApi.unexpected(),

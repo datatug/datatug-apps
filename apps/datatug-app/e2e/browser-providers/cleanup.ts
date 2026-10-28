@@ -367,6 +367,119 @@ function removeCouch(
 }
 
 /**
+ * Removes the owned published-key directory only when it is the exact private
+ * path this run recorded and the container that mounts it is gone. The
+ * directory lives inside the run's runtime directory, so treating it as owned
+ * is not a guess: it must be that directory's child, not any other path.
+ */
+function removeLibsqlKeyDir(
+  state: BrowserProviderFixtureState,
+  deps: CleanupDependencies,
+  failures: string[],
+): void {
+  const libsql = state.libsql;
+  if (!libsql) return;
+  if (
+    !libsql.keyDir ||
+    !state.runtimeDir ||
+    !libsql.keyDir.startsWith(`${state.runtimeDir}/`)
+  ) {
+    failures.push(
+      'refusing to remove a libSQL key directory outside this run’s private runtime directory',
+    );
+    return;
+  }
+  try {
+    deps.remove(libsql.keyDir);
+  } catch (error) {
+    failures.push(
+      `could not remove the owned libSQL key directory: ${safeMessage(error)}`,
+    );
+  }
+}
+
+function removeLibsql(
+  state: BrowserProviderFixtureState,
+  deps: CleanupDependencies,
+  failures: string[],
+): void {
+  const libsql = state.libsql;
+  // Older retained states (before this fixture existed) simply have none.
+  if (!libsql) return;
+  if (!libsql.container?.startsWith(OWNED_PREFIX)) {
+    failures.push(
+      `refusing to remove unowned libSQL container ${libsql.container}`,
+    );
+    return;
+  }
+  let containerId: string;
+  try {
+    const existing = deps
+      .docker([
+        'ps',
+        '-a',
+        '--filter',
+        `name=^/${libsql.container}$`,
+        '--format',
+        '{{.ID}}',
+      ])
+      .trim()
+      .split(/\s+/u)
+      .filter(Boolean);
+    // An empty answer is proof there is nothing to remove. A Docker error
+    // throws instead, so it is reported and the state is retained.
+    if (!existing.length) {
+      removeLibsqlKeyDir(state, deps, failures);
+      return;
+    }
+    if (existing.length > 1) {
+      failures.push(
+        `refusing to remove ${existing.length} containers named ${libsql.container}`,
+      );
+      return;
+    }
+    containerId = deps
+      .docker(['inspect', '--format', '{{.Id}}', existing[0]])
+      .trim();
+    if (libsql.containerId && containerId !== libsql.containerId) {
+      failures.push(
+        `refusing to remove libSQL container ${libsql.container}: its id ${containerId} is not the recorded ${libsql.containerId}`,
+      );
+      return;
+    }
+  } catch (error) {
+    failures.push(
+      `could not verify owned libSQL container ${libsql.container}: ${safeMessage(error)}`,
+    );
+    return;
+  }
+  const volumes = attachedVolumes(deps.docker, [containerId], failures);
+  try {
+    deps.docker(['rm', '-f', '-v', containerId]);
+  } catch (error) {
+    failures.push(
+      `could not remove owned libSQL container ${libsql.container}: ${safeMessage(error)}`,
+    );
+    return;
+  }
+  try {
+    const remaining = deps
+      .docker(['ps', '-a', '--filter', `id=${containerId}`, '--format', '{{.ID}}'])
+      .trim();
+    if (remaining)
+      failures.push(
+        `owned libSQL container ${libsql.container} still exists: ${remaining}`,
+      );
+    verifyVolumesGone(deps.docker, volumes, failures);
+  } catch (error) {
+    failures.push(
+      `could not verify removal of owned libSQL container ${libsql.container}: ${safeMessage(error)}`,
+    );
+  }
+  removeLibsqlKeyDir(state, deps, failures);
+}
+
+/**
  * Removes only this run's own containers, volumes, networks and proxies.
  *
  * Every failure is reported instead of hidden, and the private state file is
@@ -383,6 +496,7 @@ export function cleanupOwned(
   const failures: string[] = [];
   if (!state) return failures;
   for (const proxy of state.proxies ?? []) failures.push(...stopOwnedProxy(proxy, deps));
+  removeLibsql(state, deps, failures);
   if (state.postgrest) removeCompose(state, deps, failures);
   else failures.push('retained ownership is incomplete: no PostgREST fixture was recorded');
   removeCouch(state, deps, failures);

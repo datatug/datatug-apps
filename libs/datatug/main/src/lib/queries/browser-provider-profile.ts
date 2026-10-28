@@ -52,15 +52,32 @@ const PROFILE_KEYS = new Set([
   'createdAt',
 ]);
 const CONFIGURED_METADATA_KEYS = new Set(['kind', 'identity']);
-const CONFIGURED_IDENTITY_KEYS = new Set(['column', 'unique', 'nonNull', 'source']);
+const CONFIGURED_IDENTITY_KEYS = new Set([
+  'column',
+  'unique',
+  'nonNull',
+  'source',
+]);
+const CONFIGURED_IDENTITY_TYPE_KEY = 'type';
+const IDENTITY_KEY_TYPES = new Set(['text', 'integer', 'real']);
 /**
  * The providers whose Test/Connect is defined by one known relation and an
- * owner guarantee rather than a metadata document. A property of the adapter
- * seam, not of any project or saved query.
+ * owner guarantee rather than a metadata document, and the exact configured
+ * shape each accepts. A property of the adapter seam, not of any project or
+ * saved query: a foreign kind is refused rather than reinterpreted.
  */
-const CONFIGURED_METADATA_PROVIDERS = new Set(['supabase']);
+const CONFIGURED_METADATA_PROVIDERS: Readonly<
+  Record<string, BrowserProviderConfiguredMetadata['kind']>
+> = Object.freeze({
+  supabase: 'postgrest-known-relation',
+  libsql: 'libsql-known-relation',
+});
 const SAFE_CONFIGURE_SOURCE_MESSAGE =
   'The configured browser provider identity must be an explicit database-owner guarantee, not described as discovered or verified.';
+const CONFIGURED_REQUIRED_MESSAGE =
+  'This browser provider requires one known table, its selected columns and the owner’s UNIQUE and NOT NULL identity guarantee.';
+const NATIVE_CONFIGURED_REQUIRED_MESSAGE =
+  'This browser provider requires one known table, its selected columns, the identity’s native storage class and the owner’s UNIQUE and NOT NULL identity guarantee.';
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
 export const isBrowserProviderProfileId = (id: string): boolean =>
@@ -201,13 +218,17 @@ export function normalizeBrowserProviderConfiguredMetadata(
     readonly schema: TugQLSchema;
   },
 ): BrowserProviderConfiguredMetadata | undefined {
-  const supported = CONFIGURED_METADATA_PROVIDERS.has(context.providerId);
+  const expectedKind = CONFIGURED_METADATA_PROVIDERS[context.providerId];
+  const supported = expectedKind !== undefined;
+  const native = expectedKind === 'libsql-known-relation';
   if (raw === undefined) {
     // The configured provider cannot run a lossy query without this contract;
     // every other provider keeps its metadata/legacy behavior unchanged.
     if (supported)
       throw new QueryDispatchError(
-        'This browser provider requires one known table, its selected columns and the owner’s UNIQUE and NOT NULL identity guarantee.',
+        native
+          ? NATIVE_CONFIGURED_REQUIRED_MESSAGE
+          : CONFIGURED_REQUIRED_MESSAGE,
       );
     return undefined;
   }
@@ -218,7 +239,9 @@ export function normalizeBrowserProviderConfiguredMetadata(
   if (!isPlainObject(raw))
     throw new QueryDispatchError('The configured browser provider metadata is invalid.');
   const kind = raw['kind'];
-  if (kind !== 'postgrest-known-relation')
+  // The kind is part of the provider contract: another configured provider's
+  // shape (or an invented one) must never be reinterpreted here.
+  if (kind !== expectedKind)
     throw new QueryDispatchError('The configured browser provider metadata kind is invalid.');
   for (const key of Object.keys(raw))
     if (!CONFIGURED_METADATA_KEYS.has(key))
@@ -229,7 +252,10 @@ export function normalizeBrowserProviderConfiguredMetadata(
   if (!isPlainObject(identity))
     throw new QueryDispatchError('The configured browser provider identity is invalid.');
   for (const key of Object.keys(identity))
-    if (!CONFIGURED_IDENTITY_KEYS.has(key))
+    if (
+      !CONFIGURED_IDENTITY_KEYS.has(key) &&
+      !(native && key === CONFIGURED_IDENTITY_TYPE_KEY)
+    )
       throw new QueryDispatchError(
         'The configured browser provider identity cannot store unknown settings.',
       );
@@ -245,6 +271,21 @@ export function normalizeBrowserProviderConfiguredMetadata(
     );
   if (identity['source'] !== 'user-guarantee')
     throw new QueryDispatchError(SAFE_CONFIGURE_SOURCE_MESSAGE);
+  const type = identity[CONFIGURED_IDENTITY_TYPE_KEY];
+  if (native) {
+    // A native SQLite identity keeps a real storage class. It is the owner's
+    // statement, never inferred from a sampled row; text/integer/real only.
+    if (typeof type !== 'string' || !IDENTITY_KEY_TYPES.has(type))
+      throw new QueryDispatchError(
+        'The configured browser provider identity requires its native storage class: text, integer or real.',
+      );
+  } else if (Object.hasOwn(identity, CONFIGURED_IDENTITY_TYPE_KEY)) {
+    // PostgREST reports one JSON number type, so a storage class would be a
+    // foreign setting that this kind must not silently retain.
+    throw new QueryDispatchError(
+      'The configured browser provider identity cannot store unknown settings.',
+    );
+  }
   const tables = context.schema.tables;
   if (tables.length !== 1)
     throw new QueryDispatchError(
@@ -259,12 +300,14 @@ export function normalizeBrowserProviderConfiguredMetadata(
     throw new QueryDispatchError(
       'The configured browser provider table must match the selected resource.',
     );
-  // Configured mode has no schema/database selector and the factory builds the
-  // default PostgREST profile. Refuse the qualifier rather than persist it and
+  // Configured mode has no schema/database selector: the factory addresses the
+  // one table the person named. Refuse the qualifier rather than persist it and
   // silently test or connect to a different binding.
   if (table.schema !== undefined || table.database !== undefined)
     throw new QueryDispatchError(
-      'A configured browser provider reads the endpoint’s default PostgREST profile; remove the table’s schema or database qualifier.',
+      native
+        ? 'A configured browser provider addresses one table without a schema or database qualifier; remove the table’s qualifier.'
+        : 'A configured browser provider reads the endpoint’s default PostgREST profile; remove the table’s schema or database qualifier.',
     );
   if (table.fields.some((field) => !SQL_IDENTIFIER.test(field)))
     throw new QueryDispatchError(
@@ -274,6 +317,17 @@ export function normalizeBrowserProviderConfiguredMetadata(
     throw new QueryDispatchError(
       'Select the identity column among the table columns so every row keeps its identity.',
     );
+  if (native)
+    return Object.freeze({
+      kind: 'libsql-known-relation',
+      identity: Object.freeze({
+        column,
+        type: type as 'text' | 'integer' | 'real',
+        unique: true,
+        nonNull: true,
+        source: 'user-guarantee',
+      }),
+    });
   return Object.freeze({
     kind: 'postgrest-known-relation',
     identity: Object.freeze({

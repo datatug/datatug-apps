@@ -402,4 +402,96 @@ describe('device-local browser provider profiles', () => {
       ),
     ).toThrow(/not supported by this browser provider/iu);
   });
+
+  it('stores a native libSQL identity with its owner-declared storage class', async () => {
+    const nativeMetadata = Object.freeze({
+      kind: 'libsql-known-relation' as const,
+      identity: Object.freeze({
+        column: 'record_id',
+        type: 'integer' as const,
+        unique: true as const,
+        nonNull: true as const,
+        source: 'user-guarantee' as const,
+      }),
+    });
+    const definition = configuredDefinition({
+      providerId: 'libsql',
+      endpoint: 'http://127.0.0.1:8080',
+      resource: 'items',
+      schema: {
+        tables: [{ name: 'items', fields: ['record_id', 'title', 'amount'] }],
+      },
+      configuredMetadata: nativeMetadata,
+    });
+    const normalized = normalizeBrowserProviderProfile(definition);
+    expect(normalized.configuredMetadata).toEqual(nativeMetadata);
+    expect(normalized.endpoint).toBe('http://127.0.0.1:8080/');
+    // The exact selected order survives normalization.
+    expect(normalized.schema.tables[0]?.fields).toEqual([
+      'record_id',
+      'title',
+      'amount',
+    ]);
+
+    const store = new DeviceBrowserProviderProfiles();
+    const saved = await store.save(scope(), definition, 0);
+    expect(saved.profile.configuredMetadata).toEqual(nativeMetadata);
+    expect(saved.profile.providerId).toBe('libsql');
+
+    const invalid = (overrides: Partial<BrowserProviderProfileDefinition>, pattern: RegExp) =>
+      expect(() =>
+        normalizeBrowserProviderProfile({ ...definition, ...overrides }),
+      ).toThrow(pattern);
+
+    invalid({ configuredMetadata: undefined }, /known table/iu);
+    // A foreign configured kind is refused, not reinterpreted.
+    invalid(
+      { configuredMetadata: configuredMetadata as never },
+      /kind is invalid/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...nativeMetadata,
+          identity: { ...nativeMetadata.identity, type: 'boolean' },
+        } as never,
+      },
+      /text, integer or real/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...nativeMetadata,
+          identity: { ...nativeMetadata.identity, type: undefined },
+        } as never,
+      },
+      /text, integer or real/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...nativeMetadata,
+          identity: { ...nativeMetadata.identity, headers: {} },
+        } as never,
+      },
+      /unknown settings/iu,
+    );
+    // PostgREST's kind has no storage class, and a libSQL kind is refused for
+    // a provider that does not declare it.
+    expect(() =>
+      normalizeBrowserProviderProfile(
+        configuredDefinition({
+          configuredMetadata: {
+            ...configuredMetadata,
+            identity: { ...configuredMetadata.identity, type: 'integer' },
+          } as never,
+        }),
+      ),
+    ).toThrow(/unknown settings/iu);
+    expect(() =>
+      normalizeBrowserProviderProfile(
+        configuredDefinition({ configuredMetadata: nativeMetadata as never }),
+      ),
+    ).toThrow(/kind is invalid/iu);
+  });
 });

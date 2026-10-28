@@ -41,7 +41,9 @@ import type {
   BrowserProviderConfiguredMetadata,
   BrowserProviderCredentials,
   BrowserProviderDiscoveredResource,
+  BrowserProviderKeyType,
 } from './browser-provider-factory';
+import { BROWSER_PROVIDER_CONFIGURED_METADATA_SPECS } from './browser-provider-factory';
 import type {
   BrowserProviderProfile,
   BrowserProviderScope,
@@ -187,6 +189,8 @@ export class BrowserProviderConnectionDialogComponent
   readonly credentialPresence = signal<Readonly<Record<string, boolean>>>({});
   /** Configured-mode identity: selected from the typed columns, owner-guaranteed. */
   readonly identityColumn = signal('');
+  /** A native key's storage class, required only by kinds that declare one. */
+  readonly identityType = signal<BrowserProviderKeyType | ''>('');
   readonly identityGuaranteed = signal(false);
   readonly tested = signal(false);
   readonly profileId = signal<string | undefined>(undefined);
@@ -208,13 +212,26 @@ export class BrowserProviderConnectionDialogComponent
   readonly connectedProfileIds = this.coordinator.connectedProfileIds;
 
   /**
-   * A configured provider (Supabase) has no readable metadata document: the
-   * person names one known table and guarantees its identity. Its form never
+   * A configured provider (Supabase, libSQL) has no readable metadata document:
+   * the person names one known table and guarantees its identity. Its form never
    * renders a discovery action or an extra-table control.
    */
   readonly configuredProvider = computed(
-    () =>
-      this.selectedProvider()?.configuredMetadata === 'postgrest-known-relation',
+    () => !!this.selectedProvider()?.configuredMetadata,
+  );
+
+  /**
+   * The controls this configured kind needs, declared with the kind rather than
+   * hard-coded per provider: a libSQL identity also states its native storage
+   * class, while PostgREST's JSON identity has one number type.
+   */
+  readonly configuredSpec = computed(() => {
+    const kind = this.selectedProvider()?.configuredMetadata;
+    return kind ? BROWSER_PROVIDER_CONFIGURED_METADATA_SPECS[kind] : undefined;
+  });
+
+  readonly requiresIdentityType = computed(
+    () => (this.configuredSpec()?.identityTypes.length ?? 0) > 0,
   );
 
   readonly configuredFields = computed<readonly string[]>(() => {
@@ -261,12 +278,37 @@ export class BrowserProviderConnectionDialogComponent
     return !!identity && this.configuredFields().includes(identity);
   });
 
+  /** A kind that requires a native key class cannot be tested without one. */
+  readonly configuredIdentityTypeMissing = computed(
+    () =>
+      this.requiresIdentityType() &&
+      this.configuredIdentitySelected() &&
+      !this.identityType(),
+  );
+
   readonly configuredMetadata = computed<
     BrowserProviderConfiguredMetadata | undefined
   >(() => {
-    if (!this.configuredProvider() || !this.identityGuaranteed()) return undefined;
+    const kind = this.selectedProvider()?.configuredMetadata;
+    if (!kind || !this.identityGuaranteed()) return undefined;
     const column = this.identityColumn();
     if (!column || !this.configuredFields().includes(column)) return undefined;
+    if (kind === 'libsql-known-relation') {
+      const type = this.identityType();
+      // The owner's native storage class is part of this kind's contract; an
+      // omitted or invented class must never be guessed from a sampled value.
+      if (!type) return undefined;
+      return Object.freeze({
+        kind: 'libsql-known-relation' as const,
+        identity: Object.freeze({
+          column,
+          type,
+          unique: true as const,
+          nonNull: true as const,
+          source: 'user-guarantee' as const,
+        }),
+      });
+    }
     return Object.freeze({
       kind: 'postgrest-known-relation' as const,
       identity: Object.freeze({
@@ -399,6 +441,7 @@ export class BrowserProviderConnectionDialogComponent
     this.discoveredTables.set([]);
     this.credentialPresence.set({});
     this.identityColumn.set('');
+    this.identityType.set('');
     this.identityGuaranteed.set(false);
     this.tested.set(false);
     this.profileId.set(undefined);
@@ -434,12 +477,15 @@ export class BrowserProviderConnectionDialogComponent
     );
     this.discoveredTables.set([]);
     this.credentialPresence.set({});
-    // The saved contract is non-secret, so its identity and explicit guarantee
-    // are restored; the Test success is not, and credentials must be re-entered.
-    this.identityColumn.set(
-      stored.profile.configuredMetadata?.identity.column ?? '',
+    // The saved contract is non-secret, so its identity, native key class and
+    // explicit guarantee are restored; the Test success is not, and credentials
+    // must be re-entered.
+    const configured = stored.profile.configuredMetadata;
+    this.identityColumn.set(configured?.identity.column ?? '');
+    this.identityType.set(
+      configured?.kind === 'libsql-known-relation' ? configured.identity.type : '',
     );
-    this.identityGuaranteed.set(!!stored.profile.configuredMetadata);
+    this.identityGuaranteed.set(!!configured);
     this.tested.set(false);
     this.profileId.set(stored.profile.id);
     this.expectedRevision.set(stored.revision);
@@ -458,6 +504,7 @@ export class BrowserProviderConnectionDialogComponent
     this.view.set('sources');
     this.selectedProvider.set(undefined);
     this.identityColumn.set('');
+    this.identityType.set('');
     this.identityGuaranteed.set(false);
     this.tested.set(false);
     this.localError.set(undefined);
@@ -514,6 +561,7 @@ export class BrowserProviderConnectionDialogComponent
     const identity = this.identityColumn();
     if (identity && !this.configuredFields().includes(identity)) {
       this.identityColumn.set('');
+      this.identityType.set('');
       this.identityGuaranteed.set(false);
     }
     this.tested.set(false);
@@ -538,6 +586,24 @@ export class BrowserProviderConnectionDialogComponent
   identityColumnChanged(value: unknown): void {
     this.advanceForm();
     this.identityColumn.set(typeof value === 'string' ? value.trim() : '');
+    this.invalidateConfiguredGuarantee();
+    this.tested.set(false);
+  }
+
+  /**
+   * The owner's native storage class for a configured SQL identity. It is a
+   * separate declaration from the uniqueness guarantee, so changing either one
+   * invalidates the access Test that preceded it.
+   */
+  identityTypeChanged(value: unknown): void {
+    this.advanceForm();
+    const declared = typeof value === 'string' ? value.trim() : '';
+    const allowed = this.configuredSpec()?.identityTypes ?? [];
+    this.identityType.set(
+      allowed.includes(declared as BrowserProviderKeyType)
+        ? (declared as BrowserProviderKeyType)
+        : '',
+    );
     this.invalidateConfiguredGuarantee();
     this.tested.set(false);
   }

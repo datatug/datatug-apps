@@ -937,6 +937,145 @@ describe('BrowserProviderConnectionDialogComponent', () => {
     });
   });
 
+  describe('native configured metadata provider', () => {
+    const metadata = Object.freeze({
+      kind: 'libsql-known-relation' as const,
+      identity: Object.freeze({
+        column: 'record_id',
+        type: 'integer' as const,
+        unique: true as const,
+        nonNull: true as const,
+        source: 'user-guarantee' as const,
+      }),
+    });
+
+    const native = () =>
+      controlledBrowserProvider({
+        id: 'libsql',
+        configuredMetadata: 'libsql-known-relation',
+      });
+
+    const chooseNative = (
+      target: BrowserProviderConnectionDialogComponent,
+    ) => {
+      target.chooseProvider(target.entries[0]);
+      target.endpointChanged('http://127.0.0.1:8080');
+      target.resourceChanged('items');
+      target.manualTableFields(0, 'record_id, title, amount');
+      target.identityColumnChanged('record_id');
+      target.credentialChanged('username', 'reader');
+      target.credentialChanged('password', 'reader-token');
+    };
+
+    const typeControl = (): Element | null =>
+      (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="browser-provider-identity-type"]',
+      );
+
+    it('derives a required native storage class from the provider kind', async () => {
+      provider = native();
+      await create([provider.factory]);
+      chooseNative(component);
+      fixture.detectChanges();
+
+      expect(component.configuredProvider()).toBe(true);
+      expect(component.requiresIdentityType()).toBe(true);
+      expect(component.configuredSpec()?.identityTypes).toEqual([
+        'text',
+        'integer',
+        'real',
+      ]);
+      expect(typeControl()).not.toBeNull();
+
+      component.identityGuaranteeChanged(true);
+      fixture.detectChanges();
+      // The guarantee alone is not the whole contract: the storage class is
+      // the owner's separate statement and is required before any Test.
+      expect(component.configuredMetadata()).toBeUndefined();
+      expect(component.canTest()).toBe(false);
+      expect(
+        (fixture.nativeElement as HTMLElement)
+          .querySelector(
+            '[data-testid="browser-provider-identity-type-required"]',
+          )
+          ?.innerHTML ?? '',
+      ).toMatch(/storage class/iu);
+
+      // A class outside the declared set is never retained or guessed.
+      component.identityTypeChanged('boolean');
+      expect(component.identityType()).toBe('');
+      expect(component.canTest()).toBe(false);
+
+      component.identityTypeChanged('integer');
+      // Changing the declared class invalidates the previous guarantee, so it
+      // must be restated for this identity contract.
+      expect(component.identityGuaranteed()).toBe(false);
+      expect(component.canTest()).toBe(false);
+      component.identityGuaranteeChanged(true);
+      fixture.detectChanges();
+      expect(component.configuredMetadata()).toEqual(metadata);
+      expect(component.canTest()).toBe(true);
+      await component.test();
+      expect(component.tested()).toBe(true);
+      expect(provider.state.testCalls[0]).toMatchObject({
+        resource: 'items',
+        schema: {
+          tables: [
+            { name: 'items', fields: ['record_id', 'title', 'amount'] },
+          ],
+        },
+        configuredMetadata: metadata,
+      });
+    });
+
+    it('restores the native storage class on reopen but not the credentials', async () => {
+      provider = native();
+      await create([provider.factory]);
+      chooseNative(component);
+      component.identityTypeChanged('integer');
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      await component.connect();
+      expect(provider.state.connectCalls[0]).toMatchObject({
+        endpoint: 'http://127.0.0.1:8080/',
+        configuredMetadata: metadata,
+      });
+
+      component.backToSources();
+      const saved = coordinator().profiles()[0];
+      if (!saved) throw new Error('The saved libSQL profile is required.');
+      component.openSaved(saved);
+      fixture.detectChanges();
+      expect(component.identityType()).toBe('integer');
+      expect(component.identityColumn()).toBe('record_id');
+      expect(component.identityGuaranteed()).toBe(true);
+      expect(component.credentialPresence()).toEqual({});
+      expect(component.tested()).toBe(false);
+      expect(component.canTest()).toBe(false);
+
+      component.credentialChanged('username', 'reader');
+      component.credentialChanged('password', 'rotated-token');
+      await component.test();
+      expect(provider.state.testCalls.at(-1)).toMatchObject({
+        configuredMetadata: metadata,
+      });
+    });
+
+    it('leaves the PostgREST kind without a native storage-class control', async () => {
+      provider = controlledBrowserProvider({
+        id: 'supabase',
+        configuredMetadata: 'postgrest-known-relation',
+      });
+      await create([provider.factory]);
+      component.chooseProvider(component.entries[0]);
+      fixture.detectChanges();
+      expect(component.configuredProvider()).toBe(true);
+      expect(component.requiresIdentityType()).toBe(false);
+      expect(component.configuredSpec()?.identityTypes).toEqual([]);
+      expect(typeControl()).toBeNull();
+    });
+  });
+
   function coordinator(): BrowserProviderConnectionCoordinator {
     return TestBed.inject(BrowserProviderConnectionCoordinator);
   }

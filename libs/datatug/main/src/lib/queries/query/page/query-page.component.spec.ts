@@ -9751,7 +9751,9 @@ select (
     expect(component.resultTotalRows()).toBe(120_000);
     expect(component.visibleResultRows()).toHaveLength(1);
     await component.changeResultPage(1);
-    expect(fx.dispatchPageResponse).toHaveBeenCalledWith(1, 'affiliations');
+    // The primary recordset declares no separate name, so the runtime receives
+    // "the primary set" (no set id) rather than this page's local alias.
+    expect(fx.dispatchPageResponse).toHaveBeenCalledWith(1, undefined);
     expect(component.visibleResultRows()).toEqual([
       [{ type: 'integer', value: '101' }],
     ]);
@@ -9856,7 +9858,10 @@ select (
 
     await component.changeResultPage(1);
 
-    expect(fx.dispatchPageMetadataResponse).toHaveBeenCalledWith(1, 'affiliations');
+    expect(fx.dispatchPageMetadataResponse).toHaveBeenCalledWith(
+      1,
+      undefined,
+    );
     expect(fx.dispatchPageResponse).not.toHaveBeenCalled();
     expect(component.resultPageIndex()).toBe(1);
     expect(component.visibleResultRows()).toHaveLength(50);

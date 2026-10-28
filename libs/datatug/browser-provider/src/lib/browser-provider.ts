@@ -62,16 +62,83 @@ export type BrowserProviderCredentials = Readonly<Record<string, string>>;
  * browser page cannot prove uniqueness from a sample, and an empty read only
  * proves that no rows are visible to the supplied role.
  */
-export interface BrowserProviderConfiguredMetadata {
+export interface BrowserProviderConfiguredIdentity {
+  /** A bounded simple SQL identifier, and one of the selected columns. */
+  readonly column: string;
+  readonly unique: true;
+  readonly nonNull: true;
+  readonly source: 'user-guarantee';
+}
+
+/** SQLite/libSQL keeps a real storage class for every value, including keys. */
+export type BrowserProviderKeyType = 'text' | 'integer' | 'real';
+
+/**
+ * A configured PostgREST/Supabase relation. PostgREST reports the identity
+ * through JSON, which has one number type, so this kind has no storage class.
+ */
+export interface BrowserProviderPostgrestConfiguredMetadata {
   readonly kind: 'postgrest-known-relation';
-  readonly identity: {
-    /** A bounded simple SQL identifier, and one of the selected columns. */
-    readonly column: string;
-    readonly unique: true;
-    readonly nonNull: true;
-    readonly source: 'user-guarantee';
+  readonly identity: BrowserProviderConfiguredIdentity;
+}
+
+/**
+ * A configured native SQLite/libSQL relation. The owner also states the
+ * identity's native storage class, because libSQL returns text and numbers
+ * differently and a wrong class must be refused rather than coerced.
+ */
+export interface BrowserProviderLibsqlConfiguredMetadata {
+  readonly kind: 'libsql-known-relation';
+  readonly identity: BrowserProviderConfiguredIdentity & {
+    readonly type: BrowserProviderKeyType;
   };
 }
+
+export type BrowserProviderConfiguredMetadataKind =
+  | BrowserProviderPostgrestConfiguredMetadata['kind']
+  | BrowserProviderLibsqlConfiguredMetadata['kind'];
+
+export type BrowserProviderConfiguredMetadata =
+  | BrowserProviderPostgrestConfiguredMetadata
+  | BrowserProviderLibsqlConfiguredMetadata;
+
+/**
+ * How the generic connection form renders one configured-metadata kind. The
+ * form derives its controls from this descriptor instead of hard-coding a
+ * provider: a kind that needs a native key type gets a required type selector,
+ * a kind whose identity type is implied by its protocol gets none.
+ */
+export interface BrowserProviderConfiguredMetadataSpec {
+  readonly label: string;
+  /** Empty when the kind's protocol has no distinguishable identity classes. */
+  readonly identityTypes: readonly BrowserProviderKeyType[];
+  readonly identityTypeLabel: string;
+  readonly identityTypeHint: string;
+}
+
+const POSTGREST_CONFIGURED_SPEC: BrowserProviderConfiguredMetadataSpec =
+  Object.freeze({
+    label: 'Known table and identity',
+    identityTypes: Object.freeze([]),
+    identityTypeLabel: '',
+    identityTypeHint: '',
+  });
+
+const LIBSQL_CONFIGURED_SPEC: BrowserProviderConfiguredMetadataSpec =
+  Object.freeze({
+    label: 'Known table, identity and key type',
+    identityTypes: Object.freeze(['text', 'integer', 'real'] as const),
+    identityTypeLabel: 'Identity storage class',
+    identityTypeHint:
+      'SQLite keeps a native storage class for every value. State the one your identity column really stores; a sampled row is not proof.',
+  });
+
+export const BROWSER_PROVIDER_CONFIGURED_METADATA_SPECS: Readonly<
+  Record<BrowserProviderConfiguredMetadataKind, BrowserProviderConfiguredMetadataSpec>
+> = Object.freeze({
+  'postgrest-known-relation': POSTGREST_CONFIGURED_SPEC,
+  'libsql-known-relation': LIBSQL_CONFIGURED_SPEC,
+});
 
 export interface BrowserProviderConnectionRequest {
   readonly endpoint: string;
@@ -160,9 +227,10 @@ export interface BrowserProviderFactory {
    * The provider refuses OpenAPI/discovery metadata and instead requires one
    * known relation plus an owner-guaranteed identity contract before it reads.
    * Such a provider offers no Discover action; Test and Connect both read only
-   * that relation.
+   * that relation. The kind selects the exact identity shape and the form
+   * controls (`BROWSER_PROVIDER_CONFIGURED_METADATA_SPECS`).
    */
-  readonly configuredMetadata?: 'postgrest-known-relation';
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadataKind;
   testConnection(request: BrowserProviderConnectionRequest): Promise<void>;
   discover?(
     request: BrowserProviderConnectionRequest,

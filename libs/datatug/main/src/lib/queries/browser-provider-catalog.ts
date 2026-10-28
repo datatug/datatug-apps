@@ -1,7 +1,11 @@
 import { Injectable, inject } from '@angular/core';
 import type { BrowserProviderCapabilities } from './browser-provider-contract';
-import { BROWSER_PROVIDER_FACTORIES } from '@datatug/browser-provider';
 import {
+  BROWSER_PROVIDER_CONFIGURED_METADATA_SPECS,
+  BROWSER_PROVIDER_FACTORIES,
+} from '@datatug/browser-provider';
+import {
+  type BrowserProviderConfiguredMetadataKind,
   type BrowserProviderCredentialField,
   type BrowserProviderFactory,
   type BrowserProviderResourceMetadata,
@@ -24,9 +28,10 @@ export interface BrowserProviderCatalogEntry {
   /**
    * Present when Test/Connect need one known relation and an owner-guaranteed
    * identity. Such an entry offers no discovery action, so the form renders the
-   * known-relation controls instead of a "find databases" action.
+   * known-relation controls (derived from the kind's descriptor) instead of a
+   * "find databases" action.
    */
-  readonly configuredMetadata?: 'postgrest-known-relation';
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadataKind;
 }
 
 function validText(value: unknown, maximum: number): value is string {
@@ -101,7 +106,10 @@ function catalogEntry(factory: BrowserProviderFactory): BrowserProviderCatalogEn
     throw new Error('A browser provider advertises discovery without a discovery call.');
   if (
     factory.configuredMetadata !== undefined &&
-    factory.configuredMetadata !== 'postgrest-known-relation'
+    !Object.hasOwn(
+      BROWSER_PROVIDER_CONFIGURED_METADATA_SPECS,
+      factory.configuredMetadata,
+    )
   )
     throw new Error('A browser provider configured-metadata descriptor is invalid.');
   if (

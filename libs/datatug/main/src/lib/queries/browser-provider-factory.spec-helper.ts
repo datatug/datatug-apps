@@ -1,5 +1,6 @@
 import type {
   BrowserProviderCandidate,
+  BrowserProviderConfiguredMetadataKind,
   BrowserProviderConnectRequest,
   BrowserProviderConnectionRequest,
   BrowserProviderDiscoveredResource,
@@ -16,9 +17,9 @@ export interface ControlledBrowserProviderOptions {
   readonly resources?: readonly BrowserProviderDiscoveredResource[];
   /**
    * Registers the provider as requiring configured metadata (no discovery),
-   * exactly like the real configured Supabase provider.
+   * exactly like the real configured Supabase/libSQL providers.
    */
-  readonly configuredMetadata?: 'postgrest-known-relation';
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadataKind;
 }
 
 export interface ControlledBrowserProviderState {

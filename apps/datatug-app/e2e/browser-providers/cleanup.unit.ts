@@ -427,3 +427,86 @@ test('teardown fails on unreadable ownership and preserves the file', () => {
   );
   assert.equal(readFileSync(statePath, 'utf8'), before, 'unreadable ownership is never discarded');
 });
+
+test('the owned libSQL container is removed by exact id, its anonymous volume verified, and its key directory deleted', () => {
+  const { runtimeDir, statePath, state } = fixture();
+  const keyDir = join(runtimeDir, 'libsql-keys');
+  mkdirSync(keyDir);
+  const container = `${PROJECT}-libsql`;
+  const volume = 'a'.repeat(64);
+  const withLibsql: BrowserProviderFixtureState = {
+    ...state,
+    libsql: {
+      container,
+      containerId: 'libsql-container-id',
+      directUrl: 'http://127.0.0.1:54331',
+      proxyUrl: 'http://127.0.0.1:54332',
+      keyDir,
+      readerToken: 'run-only-libsql-reader',
+      expiredToken: 'run-only-libsql-expired',
+    },
+  };
+  writeFileSync(statePath, `${JSON.stringify(withLibsql, null, 2)}\n`, { mode: 0o600 });
+  const calls: string[][] = [];
+  const docker = (args: string[]): string => {
+    calls.push(args);
+    if (args[0] === 'ps' && args.includes(`name=^/${container}$`)) return 'libsql-container-id\n';
+    if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'libsql-container-id\n';
+    if (args[0] === 'inspect') return JSON.stringify([{ Type: 'volume', Name: volume }]);
+    if (args[0] === 'ps' && args.includes('id=libsql-container-id')) return '';
+    if (args[0] === 'volume' && args[1] === 'inspect')
+      throw Object.assign(new Error('no such volume'), { stderr: 'no such volume' });
+    return '';
+  };
+  const failures = cleanupOwned(
+    withLibsql,
+    dependencies(docker, {
+      remove: (path) => rmSync(path, { recursive: true, force: true }),
+      pause: () => undefined,
+    }),
+  );
+  assert.deepEqual(failures, []);
+  assert.ok(calls.some((args) => args[0] === 'rm' && args.includes('libsql-container-id')));
+  assert.equal(existsSync(keyDir), false, 'the public-key directory is removed');
+  assert.equal(existsSync(runtimeDir), false);
+  assert.equal(existsSync(statePath), false, 'verified removal deletes the retained state');
+  assert.ok(
+    calls.some((args) => args[0] === 'volume' && args[1] === 'inspect'),
+    'the recorded anonymous volume is verified gone',
+  );
+});
+
+test('a refused libSQL container removal retains the key directory and the ownership record', () => {
+  const { runtimeDir, statePath, state } = fixture();
+  const keyDir = join(runtimeDir, 'libsql-keys');
+  mkdirSync(keyDir);
+  const container = `${PROJECT}-libsql`;
+  const withLibsql: BrowserProviderFixtureState = {
+    ...state,
+    libsql: {
+      container,
+      containerId: 'libsql-container-id',
+      directUrl: 'http://127.0.0.1:54331',
+      proxyUrl: 'http://127.0.0.1:54332',
+      keyDir,
+      readerToken: 'run-only-libsql-reader',
+      expiredToken: 'run-only-libsql-expired',
+    },
+  };
+  const docker = (args: string[]): string => {
+    if (args[0] === 'ps' && args.includes(`name=^/${container}$`)) return 'libsql-container-id\n';
+    if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'libsql-container-id\n';
+    if (args[0] === 'rm')
+      throw Object.assign(new Error('daemon error'), { stderr: 'cannot remove container' });
+    return '';
+  };
+  const failures = cleanupOwned(
+    withLibsql,
+    dependencies(docker, {
+      remove: (path) => rmSync(path, { recursive: true, force: true }),
+    }),
+  );
+  assert.match(failures.join('\n'), /could not remove owned libSQL container/u);
+  assert.ok(existsSync(keyDir), 'the key directory survives while the container is not verified gone');
+  assert.ok(existsSync(statePath), 'the exact ownership record is retained for a retry');
+});

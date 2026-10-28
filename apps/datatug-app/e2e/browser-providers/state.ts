@@ -63,6 +63,24 @@ export interface SupabaseFixture {
   readonly emptyBearer: string;
 }
 
+/**
+ * The owned account-free libSQL server. `directUrl` is its exact Hrana origin,
+ * `proxyUrl` this lane's owned delay proxy in front of it, and the tokens are
+ * per-run ephemeral Ed25519 JWTs. Only the public key is ever written to disk
+ * (inside the private runtime directory) so the unprivileged container can
+ * verify tokens; the private key stays in the setup process's memory.
+ */
+export interface LibsqlFixture {
+  readonly container: string;
+  /** Recorded from `docker inspect` straight after the container was started. */
+  readonly containerId?: string;
+  readonly directUrl: string;
+  readonly proxyUrl: string;
+  readonly keyDir: string;
+  readonly readerToken: string;
+  readonly expiredToken: string;
+}
+
 export interface BrowserProviderFixtureState {
   readonly runId: string;
   readonly appOrigin: string;
@@ -90,6 +108,8 @@ export interface BrowserProviderFixtureState {
   };
   /** Present for runs that own the Kong/PostgREST Supabase fixture. */
   readonly supabase?: SupabaseFixture;
+  /** Present for runs that own the pinned libSQL server. */
+  readonly libsql?: LibsqlFixture;
   readonly proxies: readonly OwnedProcess[];
   readonly logs: readonly string[];
 }
