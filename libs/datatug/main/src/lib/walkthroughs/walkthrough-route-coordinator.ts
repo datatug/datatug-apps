@@ -4224,6 +4224,9 @@ export class WalkthroughRouteCoordinator {
 
   #dialogueMarkerView(
     step: WalkthroughChatwrightStep,
+    // The typed segment context stays part of this view: the Case UI markers
+    // that will read it are not rendered yet, so no marker uses it today.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     context: DialogueSegmentContext,
   ): WalkthroughDialogueMarkerView | undefined {
     if (step.type === 'chat.message') return undefined;

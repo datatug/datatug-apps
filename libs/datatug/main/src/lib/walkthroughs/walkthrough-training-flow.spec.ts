@@ -9,8 +9,6 @@ import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import type { IProjectRef } from '../core/project-context';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { githubProjectMatcher } from '../routes/github-project-routes';
-import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
-import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
 import {
   WalkthroughPageComponent,
