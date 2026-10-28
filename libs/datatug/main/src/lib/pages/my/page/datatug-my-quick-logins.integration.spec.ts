@@ -7,6 +7,7 @@ import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { provideRouter, RouterLink } from '@angular/router';
+import { IonInput } from '@ionic/angular';
 import {
   SneatApiAuthTokenBridge,
   SneatApiBaseUrl,
@@ -61,7 +62,12 @@ describe('My page shared Quick logins integration', () => {
         // Keep the production page template and complete shared auth tree.
         // Unrelated My-page widgets do not participate in this integration.
         set: {
-          imports: [FormsModule, RouterLink, UserAuthAccountsComponent],
+          imports: [
+            FormsModule,
+            RouterLink,
+            IonInput,
+            UserAuthAccountsComponent,
+          ],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
         },
       })
@@ -74,12 +80,14 @@ describe('My page shared Quick logins integration', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     http.verify();
     TestBed.resetTestingModule();
   });
 
   it('renders Telegram in shared Quick logins and disconnects through DataTug', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirm);
     const fixture = TestBed.createComponent(DatatugMyPageComponent);
     await fixture.whenStable();
     const status = http.expectOne(
