@@ -206,6 +206,9 @@ importers:
       '@capacitor/core':
         specifier: 8.5.3
         version: 8.5.3
+      '@chatwright/player-core':
+        specifier: file:vendor/chatwright/chatwright-player-core-0.1.0.tgz
+        version: file:vendor/chatwright/chatwright-player-core-0.1.0.tgz
       '@codemirror/autocomplete':
         specifier: 6.20.4
         version: 6.20.4
@@ -2188,6 +2191,11 @@ packages:
   '@capsizecss/unpack@4.0.1':
     resolution: {integrity: sha512-CuNiSqg7+e1cO/GjffyMOm5Tt2jUF9CWHHnvQ/UkqvtkGfHdgwEC0wpmq7fkN3gxwpRnrAN0WzO3vREKmNolMQ==}
     engines: {node: '>=18'}
+
+  '@chatwright/player-core@file:vendor/chatwright/chatwright-player-core-0.1.0.tgz':
+    resolution: {integrity: sha512-Ih0wujFgG5tGSV26znAnF4WOxnR+zP+AV0t92KlYKCPAs7Zw10xcnJiCZs8b3lWe0XkYzFrhFEi96Ct9j71vMg==, tarball: file:vendor/chatwright/chatwright-player-core-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=20.11'}
 
   '@clack/core@1.4.3':
     resolution: {integrity: sha512-/kr3UWNtdJfxZtPgDqUOmG2pvwlmcLGheex5yiZKdwbzZJxhV+HMNR9QNmyY5cGwTNV6LrR7Jtp+KjhUAP1qBQ==}
@@ -13511,6 +13519,8 @@ snapshots:
   '@capsizecss/unpack@4.0.1':
     dependencies:
       fontkitten: 1.0.3
+
+  '@chatwright/player-core@file:vendor/chatwright/chatwright-player-core-0.1.0.tgz': {}
 
   '@clack/core@1.4.3':
     dependencies:

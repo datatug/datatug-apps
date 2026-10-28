@@ -37,6 +37,9 @@
       "@datatug/product-profiles": [
         "./libs/datatug/product-profiles/src/public_api.ts"
       ],
+      "@datatug/product-profiles/tab-runtime": [
+        "./libs/datatug/product-profiles/src/tab-runtime/public_api.ts"
+      ],
       "@datatug/ag-grid": ["./libs/datatug/ag-grid/src/public_api.ts"],
       "@sneat/datatug-main/postmortem-shared": [
         "./libs/datatug/main/src/lib/postmortem/postmortem-shared.component.ts"

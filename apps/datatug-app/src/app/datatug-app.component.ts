@@ -1,17 +1,21 @@
-import { NgComponentOutlet } from '@angular/common';
 import {
   ApplicationRef,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   EnvironmentInjector,
+  InjectionToken,
   afterNextRender,
   computed,
   inject,
+  output,
   signal,
+  viewChild,
   effect,
-  Type,
+  type Type,
 } from '@angular/core';
+import { NgComponentOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map } from 'rxjs';
 import { isCheckoutShellAddress } from './checkout/checkout-privacy-state';
@@ -42,6 +46,129 @@ import { ResizableMenuDirective } from '@sneat/ui';
 import { PRODUCT_PROFILE } from '@datatug/product-profiles';
 import { PageToolbarAdoption } from './page-toolbar-adoption';
 
+/**
+ * Loads the lazily rendered session host. The dynamic import stays inside this
+ * factory (never the eager module closure); the token exists so a spec can
+ * exercise the rejected-import diagnostic without touching the real chunk.
+ */
+export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
+  () => Promise<Type<unknown>>
+>('WALKTHROUGH_SESSION_HOST_LOADER', {
+  providedIn: 'root',
+  factory: () => () =>
+    import('@sneat/datatug-main').then(
+      (module) => module.WalkthroughSessionHostComponent,
+    ),
+});
+
+/**
+ * The app root's only reference to the lazy walkthrough session host.
+ *
+ * `@sneat/datatug-main` is a lazily loaded library (its route table is imported
+ * on demand), so the eager app shell must not statically import it. This tiny
+ * slot is rendered inside the root's `@defer (on idle)` block; only then does
+ * it ask for the host component; the host binds the root session coordinator
+ * on the first real primary activation. It renders no UI and owns no
+ * walkthrough state.
+ */
+@Component({
+  selector: 'sneat-datatug-walkthrough-session-host-slot',
+  template: `
+    <div #dock class="walkthrough-dock">
+      @if (component(); as component) {
+        <ng-container *ngComponentOutlet="component" />
+      }
+    </div>
+  `,
+  /*
+   * The dock element is declared by THIS template, so its rule must carry this
+   * component's emulated scope: the same selector written in the app shell's
+   * stylesheet is scoped to the shell's own nodes and can never match this div.
+   *
+   * The one persistent walkthrough guide sits at the app edge. It is ordinary
+   * content at the edge of the app, not a fixed overlay: the shell insets the
+   * split pane's bottom by the measured dock height, so a page's own toolbar,
+   * editor and Run controls stay reachable, and no space is reserved while the
+   * guide is absent. `inset: auto 0 0` keeps the compact header's own top
+   * offset (including its safe area) untouched.
+   *
+   * The viewport bound is part of the dock contract, not decoration: an
+   * arbitrarily long dialogue/checklist must never grow the dock past 60% of
+   * the viewport and cover the routed page (the real Case blocker). The shell
+   * scrolls its own body inside this box; `overflow: hidden` means a future
+   * content regression clips at the bound instead of overlaying the page.
+   */
+  styles: `
+    .walkthrough-dock {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 50;
+      max-block-size: 60dvh;
+      overflow: hidden;
+    }
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [NgComponentOutlet],
+})
+export class WalkthroughSessionHostSlotComponent {
+  protected readonly component = signal<Type<unknown> | undefined>(undefined);
+  /**
+   * The measured height of the rendered guide, so the app's content area is
+   * inset by exactly what the shell occupies and by nothing when it is absent.
+   */
+  readonly dockHeightChange = output<number>();
+  private readonly dock = viewChild<ElementRef<HTMLElement>>('dock');
+  private observer: ResizeObserver | undefined;
+  private lastHeight = 0;
+  private readonly loadHost = inject(WALKTHROUGH_SESSION_HOST_LOADER);
+  private readonly errorLogger = inject(ErrorLogger);
+
+  public constructor() {
+    afterNextRender(() => {
+      const element = this.dock()?.nativeElement;
+      if (element === undefined) return;
+      if (typeof ResizeObserver === 'undefined') {
+        this.publishHeight(element.offsetHeight);
+        return;
+      }
+      this.observer = new ResizeObserver(() => {
+        const current = this.dock()?.nativeElement;
+        if (current !== undefined) this.publishHeight(current.offsetHeight);
+      });
+      this.observer.observe(element);
+      this.publishHeight(element.offsetHeight);
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.observer?.disconnect();
+      this.observer = undefined;
+    });
+    void this.loadHost()
+      .then((component) => this.component.set(component))
+      .catch((reason: unknown) => {
+        // A rejected chunk/barrel load silently degrades the whole persistent
+        // lifetime, so it is observable through the app's existing error
+        // logger. The diagnostic is bounded: no address, query, principal or
+        // user content, only the failure kind.
+        this.errorLogger.logError(
+          new Error(
+            `The walkthrough session runtime did not load (${
+              reason instanceof Error ? reason.name : 'unknown error'
+            }).`,
+          ),
+          'Walkthrough session runtime unavailable',
+          { report: false, feedback: false, show: false },
+        );
+      });
+  }
+
+  private publishHeight(height: number): void {
+    const rounded = Math.max(0, Math.ceil(height));
+    if (rounded === this.lastHeight) return;
+    this.lastHeight = rounded;
+    this.dockHeightChange.emit(rounded);
+  }
+}
+
 @Component({
   selector: 'sneat-datatug-root',
   templateUrl: 'datatug-app.component.html',
@@ -63,6 +190,7 @@ import { PageToolbarAdoption } from './page-toolbar-adoption';
     IonButton,
     RouterOutlet,
     RouterLink,
+    WalkthroughSessionHostSlotComponent,
   ],
 })
 export class DatatugAppComponent {
@@ -121,6 +249,8 @@ export class DatatugAppComponent {
   );
   private readonly menuController = inject(MenuController);
   private readonly errorLogger = inject(ErrorLogger);
+  /** The shell's measured height; zero when there is no admitted guide. */
+  protected readonly walkthroughDockHeight = signal(0);
 
   // Single source for the side-panel breakpoint: at or above it the split
   // pane reveals the panel, below it the shell renders its own compact
