@@ -65,6 +65,7 @@ import { LocalWorkspaceController } from './local-workspace-controller';
   templateUrl: './local-workspace.component.html',
   styleUrl: './local-workspace.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.ion-palette-dark]': '!homepage()' },
 })
 export class LocalWorkspaceComponent {
   private readonly injector = inject(Injector);

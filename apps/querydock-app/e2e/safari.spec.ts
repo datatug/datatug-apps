@@ -1,5 +1,39 @@
 import { test, expect } from '@playwright/test';
 
+for (const [route, dark] of [
+  ['/en/', false],
+  ['/sql/', true],
+] as const) {
+  test(`Safari: editor palette matches its workspace on ${route}`, async ({
+    page,
+  }) => {
+    await page.goto(route);
+    await expect(
+      page.getByRole('textbox', { name: 'Query', exact: true }),
+    ).toBeVisible();
+    const editors = page.locator('sneat-datatug-sql .cm-editor');
+    await expect(editors).toHaveCount(3);
+    for (const editor of await editors.all()) {
+      await expect(editor).toHaveCSS(
+        'background-color',
+        dark ? 'rgb(17, 24, 39)' : 'rgb(255, 255, 255)',
+      );
+      await expect(editor).toHaveCSS(
+        'color',
+        dark ? 'rgb(249, 250, 251)' : 'rgb(31, 41, 55)',
+      );
+      await expect(editor.locator('.cm-gutters')).toHaveCSS(
+        'background-color',
+        dark ? 'rgb(31, 41, 55)' : 'rgb(243, 244, 246)',
+      );
+      await expect(editor.locator('.sql-token-keyword').first()).toHaveCSS(
+        'color',
+        dark ? 'rgb(147, 197, 253)' : 'rgb(23, 79, 145)',
+      );
+    }
+  });
+}
+
 test('Safari: nested worker spawning stays denied while same-origin modules load', async ({
   page,
   context,
