@@ -279,20 +279,98 @@ test('Safari: query tabs survive reload, numeric links and history without execu
   await expect(page.locator('.result-summary')).toHaveCount(0);
 });
 
-test('Safari: footer Run reveals off-screen Results', async ({
+for (const route of ['/en/', '/sql/'])
+  test(`Safari: footer Run reveals completed result cells on ${route}`, async ({
+    page,
+    isMobile,
+  }) => {
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto(route);
+    await expect(
+      page.getByRole('textbox', { name: 'Query', exact: true }),
+    ).toBeVisible();
+    const results = page.locator('.results-card');
+    await expect(results).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+    await expect(results.locator('ion-item-divider').first()).toBeInViewport();
+    await expect(page.locator('.result-summary')).toContainText('2 rows', {
+      timeout: 65000,
+    });
+    const cell = page
+      .locator('.grid-pane .ag-cell')
+      .filter({ hasText: /^Aurora$/ })
+      .first();
+    await expect(cell).toBeInViewport();
+    await expect
+      .poll(() =>
+        cell.evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          const content = node.closest('ion-content')?.getBoundingClientRect();
+          const footer = document
+            .querySelector('ion-footer')
+            ?.getBoundingClientRect();
+          return (
+            !!content &&
+            !!footer &&
+            bounds.top >= content.top &&
+            bounds.bottom <= footer.top
+          );
+        }),
+      )
+      .toBe(true);
+  });
+
+test('Safari: completed footer Run respects deliberate query focus', async ({
   page,
+  context,
   isMobile,
 }) => {
   if (!isMobile) await page.setViewportSize({ width: 1280, height: 600 });
-  await page.goto('/en/');
-  await expect(
-    page.getByRole('textbox', { name: 'Query', exact: true }),
-  ).toBeVisible();
-  const results = page.locator('.results-card');
-  await expect(results).not.toBeInViewport();
-  await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
-  await expect(results.locator('ion-item-divider').first()).toBeInViewport();
-  await expect(page.locator('.result-summary')).toContainText('2 rows', {
-    timeout: 65000,
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let release!: () => void,
+    requested!: () => void,
+    held = false;
+  const gate = new Promise<void>((yes) => {
+    release = yes;
   });
+  const seen = new Promise<void>((yes) => {
+    requested = yes;
+  });
+  await context.route('**/*.wasm', async (route) => {
+    if (!held) {
+      held = true;
+      requested();
+      await gate;
+    }
+    await route.continue();
+  });
+  try {
+    await page.goto('/sql/');
+    const query = page.getByRole('textbox', { name: 'Query', exact: true });
+    await expect(query).toBeVisible();
+    await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+    await seen;
+    await expect(page.locator('.footer-run ion-spinner')).toBeVisible();
+    await query.click();
+    await expect(query).toBeFocused();
+    release();
+    await expect(page.locator('.result-summary')).toContainText('2 rows', {
+      timeout: 65000,
+    });
+    const cell = page
+      .locator('.grid-pane .ag-cell')
+      .filter({ hasText: /^Aurora$/ })
+      .first();
+    await expect(cell).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(query).toBeInViewport();
+    await expect(cell).not.toBeInViewport();
+  } finally {
+    release();
+  }
 });

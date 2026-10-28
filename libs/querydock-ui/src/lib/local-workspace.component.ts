@@ -11,6 +11,7 @@ import {
   inject,
   Injector,
   afterNextRender,
+  DestroyRef,
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
@@ -67,6 +68,7 @@ import { LocalWorkspaceController } from './local-workspace-controller';
 })
 export class LocalWorkspaceComponent {
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   readonly scrollViewport = viewChild<IonContent, ElementRef<HTMLElement>>(
     'scrollViewport',
     { read: ElementRef },
@@ -87,28 +89,99 @@ export class LocalWorkspaceComponent {
     )
       return;
     this.storageDetailsOpen.set(false);
+    const snapshot = c.snapshot();
     const completion = c.run();
+    const generation = c.workspace.executionGeneration;
+    let abandoned = false,
+      stopped = false,
+      reconcileCompletion = false;
+    const onIntent = (event: Event) => {
+      if (
+        event.type !== 'keydown' ||
+        [
+          'ArrowUp',
+          'ArrowDown',
+          'PageUp',
+          'PageDown',
+          'Home',
+          'End',
+          ' ',
+        ].includes((event as KeyboardEvent).key)
+      )
+        abandoned = true;
+    };
+    const intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      for (const event of intents)
+        document.removeEventListener(event, onIntent, true);
+      unregister?.();
+    };
+    for (const event of intents)
+      document.addEventListener(event, onIntent, {
+        capture: true,
+        passive: true,
+      });
+    const unregister = this.destroyRef.onDestroy(stop);
+    const current = () =>
+      !abandoned &&
+      !stopped &&
+      this.controller() === c &&
+      c.snapshot() === snapshot &&
+      c.workspace.executionGeneration === generation;
     afterNextRender(
       () => {
-        const card = this.resultsCard()?.nativeElement;
-        const viewport = this.scrollViewport()?.nativeElement;
-        if (!card || !viewport) return;
-        const pane = card.getBoundingClientRect(),
-          screen = viewport.getBoundingClientRect();
-        if (pane.top < screen.top || pane.bottom > screen.bottom) {
-          card.scrollIntoView({
-            block: 'start',
-            behavior:
-              typeof matchMedia === 'function' &&
-              matchMedia('(prefers-reduced-motion: reduce)').matches
-                ? 'auto'
-                : 'smooth',
-          });
-        }
+        if (!current()) return stop();
+        reconcileCompletion = this.revealResults() && !!c.workspace.running();
+        if (!reconcileCompletion) stop();
       },
       { injector: this.injector },
     );
-    await completion;
+    let callbackOwnsCleanup = false;
+    try {
+      await completion;
+      if (!current()) return;
+      const result = c.workspace.result(),
+        error = c.workspace.error();
+      if (!result && !error) return;
+      afterNextRender(
+        () => {
+          try {
+            if (
+              current() &&
+              reconcileCompletion &&
+              c.workspace.result() === result &&
+              c.workspace.error() === error
+            )
+              this.revealResults();
+          } finally {
+            stop();
+          }
+        },
+        { injector: this.injector },
+      );
+      callbackOwnsCleanup = true;
+    } finally {
+      if (!callbackOwnsCleanup) stop();
+    }
+  }
+  private revealResults(): boolean {
+    const card = this.resultsCard()?.nativeElement;
+    const viewport = this.scrollViewport()?.nativeElement;
+    if (!card || !viewport) return false;
+    const pane = card.getBoundingClientRect(),
+      screen = viewport.getBoundingClientRect();
+    if (pane.top >= screen.top && pane.bottom <= screen.bottom) return false;
+    card.scrollIntoView({
+      block: 'start',
+      behavior:
+        typeof matchMedia === 'function' &&
+        matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
+    });
+    return true;
   }
   readonly querydockActions = input(false);
   readonly accountLabel = input('Sign in');

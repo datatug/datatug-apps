@@ -35,6 +35,10 @@ export class QueryDockWorkspaceController {
   #generation = 0;
   #disposed = false;
   #restoreGeneration = 0;
+  /** Identity for UI effects that must stop when execution is replaced or cancelled. */
+  get executionGeneration(): number {
+    return this.#generation;
+  }
   constructor(
     repository: QueryDockDraftRepository,
     initial: QueryDockSnapshot,
