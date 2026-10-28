@@ -147,11 +147,17 @@
             [value]="identityColumn()" placeholder="Select a column"
             (ionChange)="identityColumnChanged($event.detail.value)"
             data-testid="browser-provider-identity">
-            @for (field of configuredFields(); track field) {
+            @for (field of configuredColumnsForSelect(); track field) {
               <ion-select-option [value]="field">{{ field }}</ion-select-option>
             }
           </ion-select>
         </ion-item>
+        @if (configuredFieldsProblem(); as problem) {
+          <ion-item lines="none">
+            <ion-label class="ion-text-wrap" color="danger" role="alert"
+              data-testid="browser-provider-configured-columns-error">{{ problem }}</ion-label>
+          </ion-item>
+        }
         @if (configuredFields().length && !configuredIdentitySelected()) {
           <ion-item lines="none">
             <ion-label class="ion-text-wrap" color="danger">

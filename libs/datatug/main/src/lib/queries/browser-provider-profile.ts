@@ -259,6 +259,13 @@ export function normalizeBrowserProviderConfiguredMetadata(
     throw new QueryDispatchError(
       'The configured browser provider table must match the selected resource.',
     );
+  // Configured mode has no schema/database selector and the factory builds the
+  // default PostgREST profile. Refuse the qualifier rather than persist it and
+  // silently test or connect to a different binding.
+  if (table.schema !== undefined || table.database !== undefined)
+    throw new QueryDispatchError(
+      'A configured browser provider reads the endpoint’s default PostgREST profile; remove the table’s schema or database qualifier.',
+    );
   if (table.fields.some((field) => !SQL_IDENTIFIER.test(field)))
     throw new QueryDispatchError(
       'Configured browser provider columns must be simple column names.',

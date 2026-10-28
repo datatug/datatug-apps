@@ -63,6 +63,9 @@ interface DiscoveredTable {
 }
 
 const MAX_FIELD = 128;
+const MAX_CONFIGURED_FIELDS = 256;
+/** The same simple identifier rule the profile and factory normalizers apply. */
+const CONFIGURED_COLUMN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
 
 function parseFields(raw: string): readonly string[] {
   const seen = new Set<string>();
@@ -74,6 +77,19 @@ function parseFields(raw: string): readonly string[] {
       seen.add(value);
       return true;
     });
+}
+
+/**
+ * Configured mode keeps every nonempty declaration, including a duplicate or an
+ * over-long name, so the form can report it instead of silently dropping the
+ * column and admitting partial metadata. The legacy `parseFields` above stays
+ * unchanged for document/manual providers.
+ */
+function declaredFields(raw: string): readonly string[] {
+  return raw
+    .split(/[,\n]/u)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
 }
 
 function manualSchema(tables: readonly ManualTable[]): TugQLSchema | undefined {
@@ -203,7 +219,41 @@ export class BrowserProviderConnectionDialogComponent
 
   readonly configuredFields = computed<readonly string[]>(() => {
     const table = this.manualTables()[0];
-    return table ? parseFields(table.fields) : [];
+    return table ? declaredFields(table.fields) : [];
+  });
+
+  /**
+   * The identity selector renders unique option values, while the full
+   * declaration above (including duplicates) is still validated and reported.
+   */
+  readonly configuredColumnsForSelect = computed<readonly string[]>(() => {
+    const seen = new Set<string>();
+    return this.configuredFields().filter((field) => {
+      if (seen.has(field)) return false;
+      seen.add(field);
+      return true;
+    });
+  });
+
+  /**
+   * Inline, on-touch feedback for a configured declaration this mode cannot
+   * admit. Test and Connect stay disabled rather than letting the coordinator
+   * silently accept the subset `parseFields` used to produce.
+   */
+  readonly configuredFieldsProblem = computed<string | undefined>(() => {
+    if (!this.configuredProvider()) return undefined;
+    const fields = this.configuredFields();
+    if (fields.length > MAX_CONFIGURED_FIELDS)
+      return `Select at most ${MAX_CONFIGURED_FIELDS} columns for one configured table. Nothing was removed from your list.`;
+    const seen = new Set<string>();
+    for (const [index, field] of fields.entries()) {
+      if (!CONFIGURED_COLUMN.test(field))
+        return `Column ${index + 1} is not a simple name of 1–64 letters, digits or underscores, starting with a letter or underscore. Nothing was removed from your list.`;
+      if (seen.has(field))
+        return `Column ${index + 1} repeats an earlier column. Remove the duplicate; nothing was removed from your list.`;
+      seen.add(field);
+    }
+    return undefined;
   });
 
   readonly configuredIdentitySelected = computed(() => {
@@ -257,6 +307,7 @@ export class BrowserProviderConnectionDialogComponent
       this.requiredCredentialsComplete() &&
       (!this.configuredProvider() ||
         (!!this.resource().trim() &&
+          !this.configuredFieldsProblem() &&
           this.configuredFields().length > 0 &&
           this.configuredIdentitySelected() &&
           !!this.configuredMetadata())) &&
@@ -273,6 +324,7 @@ export class BrowserProviderConnectionDialogComponent
       !!this.endpoint().trim() &&
       !!this.resource().trim() &&
       !!this.schema() &&
+      !this.configuredFieldsProblem() &&
       (!!this.configuredMetadata() || !this.configuredProvider()) &&
       this.requiredCredentialsComplete() &&
       !this.stage(),

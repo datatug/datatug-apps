@@ -806,6 +806,59 @@ describe('BrowserProviderConnectionDialogComponent', () => {
       expect(component.canTest()).toBe(false);
     });
 
+    it('keeps an invalid or duplicate configured column declaration and blocks Test and Connect without saving', async () => {
+      provider = configured();
+      await create([provider.factory]);
+      chooseConfigured(component);
+      component.identityGuaranteeChanged(true);
+      fixture.detectChanges();
+
+      const longColumn = `c_${'x'.repeat(127)}`;
+      const original = `id, ${longColumn}, title`;
+      component.manualTableFields(0, original);
+      fixture.detectChanges();
+
+      // The declaration the person typed is preserved: a long column is not
+      // silently removed and the partial remainder is not admitted.
+      expect(component.manualTables()[0]?.fields).toBe(original);
+      expect(component.canTest()).toBe(false);
+      expect(component.canConnect()).toBe(false);
+      expect(component.configuredFieldsProblem()).toMatch(/column 2|simple name/iu);
+      const errorElement = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="browser-provider-configured-columns-error"]',
+      );
+      expect(errorElement).not.toBeNull();
+      // The rendered label carries the message; this environment's custom
+      // element wrapper does not expose it through `textContent`.
+      expect(errorElement?.innerHTML).toMatch(/column 2|simple name/iu);
+
+      await component.test();
+      await component.connect();
+      expect(provider.state.testCalls).toHaveLength(0);
+      expect(provider.state.connectCalls).toHaveLength(0);
+      expect(
+        await TestBed.inject(DeviceBrowserProviderProfiles).list(scope()),
+      ).toEqual([]);
+
+      component.manualTableFields(0, 'id, title, title');
+      fixture.detectChanges();
+      expect(component.manualTables()[0]?.fields).toBe('id, title, title');
+      expect(component.canTest()).toBe(false);
+      expect(component.configuredFieldsProblem()).toMatch(/twice|duplicate/iu);
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="browser-provider-configured-columns-error"]',
+        )?.innerHTML,
+      ).toMatch(/twice|duplicate/iu);
+      await component.test();
+      await component.connect();
+      expect(provider.state.testCalls).toHaveLength(0);
+      expect(provider.state.connectCalls).toHaveLength(0);
+      expect(
+        await TestBed.inject(DeviceBrowserProviderProfiles).list(scope()),
+      ).toEqual([]);
+    });
+
     it('connects with the contract, then reopens non-secrets with fresh credentials and a reset Test', async () => {
       provider = configured();
       await create([provider.factory]);

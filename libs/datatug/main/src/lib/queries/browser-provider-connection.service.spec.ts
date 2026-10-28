@@ -1115,16 +1115,15 @@ describe('BrowserProviderConnectionCoordinator', () => {
         configuredMetadata: metadata,
       });
 
+      const testCallsBeforeConnect = provider.state.testCalls.length;
       const connection = expectDefined(
         await coordinator.connect(scope(), configuredDraft()),
         'connection',
       );
-      // Connect repeats the same contract in its preliminary Test and its own
-      // request; the saved profile keeps only the non-secret guarantee.
-      expect(provider.state.testCalls.at(-1)).toMatchObject({
-        resource: 'orders',
-        configuredMetadata: metadata,
-      });
+      // A normal configured Connect does not repeat the factory Test: its
+      // factory.connect performs the one validated bounded access read.
+      expect(provider.state.testCalls).toHaveLength(testCallsBeforeConnect);
+      expect(provider.state.connectCalls).toHaveLength(1);
       expect(provider.state.connectCalls.at(-1)).toMatchObject({
         resource: 'orders',
         configuredMetadata: metadata,
@@ -1143,14 +1142,59 @@ describe('BrowserProviderConnectionCoordinator', () => {
       expect(reopened.profile.id).toBe(saved.profile.id);
       expect(reopened.profile.createdAt).toBe(saved.profile.createdAt);
       expect(reopened.revision).toBe(saved.revision + 1);
-      expect(provider.state.testCalls[0]).toMatchObject({
-        resource: 'orders',
-        configuredMetadata: metadata,
-      });
+      expect(provider.state.testCalls).toHaveLength(0);
+      expect(provider.state.connectCalls).toHaveLength(1);
       expect(provider.state.connectCalls[0]).toMatchObject({
         resource: 'orders',
         configuredMetadata: metadata,
       });
+    });
+
+    it('lets the configured Connect read fail without a preliminary probe, saved profile or runtime', async () => {
+      const provider = configuredProvider();
+      const { coordinator, store } = await setup(provider, [provider.factory]);
+      provider.state.connectFailure = new BrowserProviderFailure(
+        'invalid',
+        'The configured table does not expose the “title” column.',
+      );
+
+      expect(
+        await coordinator.connect(scope(), configuredDraft()),
+      ).toBeUndefined();
+      expect(provider.state.testCalls).toHaveLength(0);
+      expect(provider.state.connectCalls).toHaveLength(1);
+      expect(coordinator.error()).toContain('“title”');
+      expect(coordinator.activeConnections()).toEqual([]);
+      expect(await store.list(scope())).toEqual([]);
+    });
+
+    it('refuses a qualified configured table in Test and Connect before any provider call', async () => {
+      const provider = configuredProvider();
+      const { coordinator, store } = await setup(provider, [provider.factory]);
+      for (const schema of [
+        { tables: [{ name: 'orders', schema: 'private', fields: ['id', 'title'] }] },
+        { tables: [{ name: 'orders', database: 'analytics', fields: ['id', 'title'] }] },
+      ]) {
+        expect(
+          await coordinator.testConnection(
+            scope(),
+            'supabase',
+            'https://project.supabase.co/rest/v1',
+            credentials(),
+            undefined,
+            { resource: 'orders', schema, configuredMetadata: metadata },
+          ),
+        ).toBe(false);
+        expect(
+          await coordinator.connect(scope(), configuredDraft({ schema })),
+        ).toBeUndefined();
+      }
+      expect(coordinator.error()).toMatch(
+        /default profile|schema or database|qualifier/iu,
+      );
+      expect(provider.state.testCalls).toHaveLength(0);
+      expect(provider.state.connectCalls).toHaveLength(0);
+      expect(await store.list(scope())).toEqual([]);
     });
 
     it('refuses a configured Test or Connect without the contract before any provider call', async () => {

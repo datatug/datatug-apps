@@ -52,6 +52,16 @@ interface AdapterRecord {
   readonly data?: unknown;
 }
 
+/** The allowlist and identity contract a page is projected through. */
+export interface BrowserProviderAdapterProjection {
+  readonly schema: TugQLSchema;
+  readonly identity: BrowserProviderRecordIdentity;
+  /** Absent means `null`, the accepted document-provider default. */
+  readonly missingFields?: 'null' | 'fail';
+}
+
+type AdapterTable = TugQLSchema['tables'][number];
+
 const own = (value: object, key: string): boolean => Object.hasOwn(value, key);
 
 /**
@@ -77,6 +87,28 @@ function nativeCell(value: unknown): unknown {
 }
 
 /**
+ * Applies the same strict projection to one page a caller already received.
+ *
+ * The configured Supabase provider reuses this for its single bounded access
+ * read, so a visible row that omits a selected column fails Test and Connect
+ * before success instead of only failing a later executor query. It adds no
+ * request: the page has already been read once.
+ */
+export function projectBrowserProviderAdapterPage(
+  page: unknown,
+  projection: BrowserProviderAdapterProjection,
+): QueryPage<Record<string, unknown>> {
+  const [table] = projection.schema.tables;
+  if (!table) throw invalidResult();
+  return projectAdapterPage(
+    page,
+    table,
+    projection.identity,
+    projection.missingFields,
+  );
+}
+
+/**
  * Converts a modern TS adapter page into the browser runtime's structural page
  * contract without losing the adapter's identity:
  *
@@ -93,6 +125,68 @@ function nativeCell(value: unknown): unknown {
  *
  * Cancellation, cursors and vendor query compilation stay in the adapter.
  */
+function projectAdapterPage(
+  page: unknown,
+  table: AdapterTable,
+  identity: BrowserProviderRecordIdentity,
+  missingFields: 'null' | 'fail' | undefined,
+): QueryPage<Record<string, unknown>> {
+  if (!page || typeof page !== 'object' || !Array.isArray((page as { records?: unknown }).records))
+    throw invalidResult();
+  const received = page as {
+    readonly records: readonly unknown[];
+    readonly nextCursor?: unknown;
+  };
+  const records = received.records.map((raw) => {
+    const record = raw as unknown as AdapterRecord;
+    const data = record.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw invalidResult();
+    const source = data as Readonly<Record<string, unknown>>;
+    const keyId = record.key?.id;
+    if (
+      identity.kind === 'key' &&
+      typeof keyId !== 'string' &&
+      typeof keyId !== 'number'
+    )
+      throw invalidResult();
+    const projected: [string, unknown][] = [];
+    for (const field of table.fields) {
+      if (field === identity.field && identity.kind === 'key') {
+        projected.push([field, keyId]);
+        continue;
+      }
+      if (!own(source, field)) {
+        if (missingFields === 'fail')
+          // A configured SQL relation must return every selected column;
+          // NULL is present (and passes), absence is a wrong contract.
+          throw invalidResult();
+        projected.push([field, null]);
+        continue;
+      }
+      projected.push([field, nativeCell(source[field])]);
+    }
+    // A key-owned identity must never disagree with the row body when a
+    // provider (or a future adapter) starts including it again.
+    if (
+      identity.kind === 'key' &&
+      own(source, identity.field) &&
+      source[identity.field] !== keyId
+    )
+      throw invalidResult();
+    // `Object.fromEntries` defines own properties, so a selected column
+    // literally named `__proto__` (or `constructor`) is kept as data
+    // instead of mutating the projection's prototype or being dropped.
+    return Object.freeze({ data: Object.freeze(Object.fromEntries(projected)) });
+  });
+  return Object.freeze({
+    records: Object.freeze(records),
+    ...(received.nextCursor !== undefined
+      ? { nextCursor: received.nextCursor }
+      : {}),
+  }) as QueryPage<Record<string, unknown>>;
+}
+
 export function browserProviderAdapterExecutor(
   options: BrowserProviderAdapterExecutorOptions,
 ): BrowserProviderQueryExecutor {
@@ -119,56 +213,12 @@ export function browserProviderAdapterExecutor(
       if (!table)
         throw unsupported('This browser provider query names a table outside its selected metadata.');
       const page = await options.source.queryWithSignal(query, signal);
-      if (!page || !Array.isArray(page.records))
-        throw invalidResult();
-      const records = page.records.map((raw) => {
-        const record = raw as unknown as AdapterRecord;
-        const data = record.data;
-        if (!data || typeof data !== 'object' || Array.isArray(data))
-          throw invalidResult();
-        const source = data as Readonly<Record<string, unknown>>;
-        const keyId = record.key?.id;
-        if (
-          options.identity.kind === 'key' &&
-          typeof keyId !== 'string' &&
-          typeof keyId !== 'number'
-        )
-          throw invalidResult();
-        const projected: [string, unknown][] = [];
-        for (const field of table.fields) {
-          if (field === options.identity.field && options.identity.kind === 'key') {
-            projected.push([field, keyId]);
-            continue;
-          }
-          if (!own(source, field)) {
-            if (options.missingFields === 'fail')
-              // A configured SQL relation must return every selected column;
-              // NULL is present (and passes), absence is a wrong contract.
-              throw invalidResult();
-            projected.push([field, null]);
-            continue;
-          }
-          projected.push([field, nativeCell(source[field])]);
-        }
-        // A key-owned identity must never disagree with the row body when a
-        // provider (or a future adapter) starts including it again.
-        if (
-          options.identity.kind === 'key' &&
-          own(source, options.identity.field) &&
-          source[options.identity.field] !== keyId
-        )
-          throw invalidResult();
-        // `Object.fromEntries` defines own properties, so a selected column
-        // literally named `__proto__` (or `constructor`) is kept as data
-        // instead of mutating the projection's prototype or being dropped.
-        return Object.freeze({ data: Object.freeze(Object.fromEntries(projected)) });
-      });
-      return Object.freeze({
-        records: Object.freeze(records),
-        ...(page.nextCursor !== undefined
-          ? { nextCursor: page.nextCursor }
-          : {}),
-      }) as QueryPage<Record<string, unknown>>;
+      return projectAdapterPage(
+        page,
+        table,
+        options.identity,
+        options.missingFields,
+      );
     },
     capabilities: options.capabilities,
     dispose: () => {

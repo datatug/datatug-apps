@@ -311,6 +311,88 @@ describe('device-local browser provider profiles', () => {
     ).toThrow(/not supported by this browser provider/iu);
   });
 
+  it('refuses schema or database qualifiers for a configured profile without losing them for legacy providers', async () => {
+    for (const qualifier of [
+      { schema: 'private' },
+      { database: 'analytics' },
+    ] as const) {
+      const definition = configuredDefinition({
+        schema: {
+          tables: [{ name: 'orders', fields: ['id', 'title'], ...qualifier }],
+        },
+      });
+      // The qualified table is refused rather than silently reduced to the
+      // default PostgREST table that the browser cannot actually address.
+      expect(() => normalizeBrowserProviderProfile(definition)).toThrow(
+        /default profile|schema or database|qualifier/iu,
+      );
+      const store = new DeviceBrowserProviderProfiles();
+      await expect(store.save(scope(), definition, 0)).rejects.toThrow(
+        /default profile|schema or database|qualifier/iu,
+      );
+      expect(await store.list(scope())).toEqual([]);
+    }
+
+    // A metadata-discovering provider keeps its qualifiers unchanged.
+    const legacy = normalizeBrowserProviderProfile(
+      profileDefinition({
+        providerId: 'postgrest',
+        schema: {
+          tables: [
+            {
+              name: 'orders',
+              schema: 'public',
+              database: 'analytics',
+              fields: ['id', 'total'],
+            },
+          ],
+        },
+      }),
+    );
+    expect(legacy.schema.tables[0]).toMatchObject({
+      schema: 'public',
+      database: 'analytics',
+    });
+  });
+
+  it('refuses to bind a qualified configured profile into a runtime and keeps a legacy qualifier', async () => {
+    const registry = new BrowserProviderRuntimeRegistry();
+    const normalized = normalizeBrowserProviderProfile(configuredDefinition());
+    const qualified = {
+      ...normalized,
+      schema: {
+        tables: [{ name: 'orders', schema: 'private', fields: ['id', 'title'] }],
+      },
+    };
+    expect(() =>
+      registry.register({
+        scope: scope(),
+        profile: qualified,
+        executor: { queryWithSignal: async () => ({ records: [] }) },
+      }),
+    ).toThrow(/default profile|schema or database|qualifier/iu);
+    expect(registry.candidates(scope())).toEqual([]);
+
+    const legacy = normalizeBrowserProviderProfile(
+      profileDefinition({
+        providerId: 'postgrest',
+        schema: {
+          tables: [{ name: 'orders', schema: 'public', fields: ['id', 'total'] }],
+        },
+      }),
+    );
+    const handle = registry.register({
+      scope: scope(),
+      profile: legacy,
+      executor: { queryWithSignal: async () => ({ records: [] }) },
+    });
+    expect(
+      registry.resolve(handle.selectionId, scope())?.profile.schema.tables[0]
+        ?.schema,
+    ).toBe('public');
+    await handle.dispose();
+  });
+
   it('keeps legacy metadata-discovered profiles compatible', () => {
     const normalized = normalizeBrowserProviderProfile(profileDefinition());
     expect(normalized.configuredMetadata).toBeUndefined();

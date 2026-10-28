@@ -579,18 +579,28 @@ export class BrowserProviderConnectionCoordinator {
       return disposal;
     };
     try {
-      await abortable(
-        factory.testConnection({
-          endpoint,
-          credentials,
-          signal: operation.controller.signal,
-          // Only a configured provider's Test receives the known relation; the
-          // metadata-discovering providers keep their endpoint + credentials
-          // Test contract unchanged.
-          ...(configuredMetadata ? { resource, schema, configuredMetadata } : {}),
-        }),
-        operation.controller.signal,
-      );
+      // A configured factory's contract is already normalized above and its
+      // `connect` performs the one validated bounded access read itself.
+      // Repeating the preliminary Test here would read the relation twice for
+      // one normal Connect. Every metadata-discovering/legacy provider keeps
+      // its preliminary Test unchanged.
+      const connectOwnsValidatedRead =
+        factory.configuredMetadata === 'postgrest-known-relation' &&
+        configuredMetadata !== undefined;
+      if (!connectOwnsValidatedRead) {
+        await abortable(
+          factory.testConnection({
+            endpoint,
+            credentials,
+            signal: operation.controller.signal,
+            // Only a configured provider's Test receives the known relation; the
+            // metadata-discovering providers keep their endpoint + credentials
+            // Test contract unchanged.
+            ...(configuredMetadata ? { resource, schema, configuredMetadata } : {}),
+          }),
+          operation.controller.signal,
+        );
+      }
       if (!this.isCurrent(operation)) return undefined;
       const creation = factory.connect({
         endpoint,

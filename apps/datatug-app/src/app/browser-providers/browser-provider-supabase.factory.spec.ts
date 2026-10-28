@@ -93,6 +93,14 @@ function supabaseHandler(options: {
 const gets = (server: { readonly requests: readonly FixtureRequest[] }) =>
   server.requests.filter((entry) => entry.method === 'GET');
 
+/** Real browser CORS preflights are allowed; every other request is not. */
+const nonPreflight = (server: { readonly requests: readonly FixtureRequest[] }) =>
+  server.requests.filter((entry) => entry.method !== 'OPTIONS');
+
+const expectNoRequests = (server: {
+  readonly requests: readonly FixtureRequest[];
+}) => expect(server.requests).toHaveLength(0);
+
 describe('configured Supabase production factory', () => {
   it('declares configured metadata and offers no discovery action or call', () => {
     expect(supabaseBrowserProviderFactory.id).toBe('supabase');
@@ -107,11 +115,20 @@ describe('configured Supabase production factory', () => {
   it('refuses missing or malformed configuration before any provider I/O', async () => {
     const server = await startFixtureServer(supabaseHandler());
     try {
+      // Fixture startup itself must never probe the provider.
+      expectNoRequests(server);
       const endpoint = `${server.origin}/rest/v1`;
-      const invalid = (overrides: Record<string, unknown>) =>
-        supabaseBrowserProviderFactory.testConnection(
+      const invalid = (overrides: Record<string, unknown>) => {
+        const attempt = supabaseBrowserProviderFactory.testConnection(
           configuredRequest(endpoint, overrides),
         );
+        // Check the zero-request invariant as soon as this case rejects, so a
+        // later case can never mask a request made by an earlier one.
+        return attempt.catch((error: unknown) => {
+          expectNoRequests(server);
+          throw error;
+        });
+      };
 
       await expect(invalid({ configuredMetadata: undefined })).rejects.toSatisfy(
         (error: unknown) =>
@@ -186,21 +203,24 @@ describe('configured Supabase production factory', () => {
         }),
       ).rejects.toMatchObject({ kind: 'invalid' });
 
-      expect(gets(server)).toHaveLength(0);
+      // No request of ANY method (including CORS OPTIONS) reached the fixture.
+      expectNoRequests(server);
     } finally {
       await server.close();
     }
   });
 
   it('refuses sb_secret_ and elevated service-role keys in either field before I/O', async () => {
-    const server = await startFixtureServer(supabaseHandler());
-    try {
-      const serviceRole = `header.${base64Url(JSON.stringify({ role: 'service_role' }))}.signature`;
-      for (const input of [
-        { apiKey: 'sb_secret_synthetic', bearer: 'user-token' },
-        { apiKey: 'sb_publishable_test_key', bearer: 'sb_secret_synthetic' },
-        { apiKey: serviceRole, bearer: 'user-token' },
-      ]) {
+    const serviceRole = `header.${base64Url(JSON.stringify({ role: 'service_role' }))}.signature`;
+    for (const input of [
+      { apiKey: 'sb_secret_synthetic', bearer: 'user-token' },
+      { apiKey: 'sb_publishable_test_key', bearer: 'sb_secret_synthetic' },
+      { apiKey: serviceRole, bearer: 'user-token' },
+    ]) {
+      // Each rejected key case owns a fresh fixture, whose startup does no probe.
+      const server = await startFixtureServer(supabaseHandler());
+      try {
+        expectNoRequests(server);
         await expect(
           supabaseBrowserProviderFactory.testConnection({
             ...configuredRequest(`${server.origin}/rest/v1`),
@@ -210,10 +230,11 @@ describe('configured Supabase production factory', () => {
           (error: unknown) =>
             error instanceof BrowserProviderFailure && error.kind === 'invalid',
         );
+        // No request of ANY method (including CORS OPTIONS) reached the fixture.
+        expectNoRequests(server);
+      } finally {
+        await server.close();
       }
-      expect(gets(server)).toHaveLength(0);
-    } finally {
-      await server.close();
     }
   });
 
@@ -236,6 +257,15 @@ describe('configured Supabase production factory', () => {
           (entry) => entry.path === '/rest/v1' || entry.path === '/rest/v1/',
         ),
       ).toHaveLength(0);
+      // A real CORS preflight may be present, but every other request must be
+      // the one bounded relation GET: no other method and no other path.
+      expect(nonPreflight(server)).toHaveLength(1);
+      expect(nonPreflight(server)).toEqual([
+        expect.objectContaining({
+          method: 'GET',
+          path: expect.stringMatching(/^\/rest\/v1\/orders\?/u),
+        }),
+      ]);
       expect(request?.headers['apikey']).toBe('sb_publishable_test_key');
       expect(request?.headers['authorization']).toBe('Bearer user-access-token');
     } finally {
@@ -255,6 +285,150 @@ describe('configured Supabase production factory', () => {
       expect(supabaseBrowserProviderInternals.safeMessages).not.toHaveProperty(
         'empty',
       );
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('fails Test and direct Connect when a visible row omits a selected non-identity column', async () => {
+    const server = await startFixtureServer(
+      supabaseHandler({ rows: [{ id: 7, amount: 1.5, nullable: null }] }),
+    );
+    try {
+      const endpoint = `${server.origin}/rest/v1`;
+      // `title` is selected but the nonempty row does not carry it: the same
+      // bounded read is validated, so Test cannot report success.
+      await expect(
+        supabaseBrowserProviderFactory.testConnection(
+          configuredRequest(endpoint),
+        ),
+      ).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof BrowserProviderFailure &&
+          error.kind === 'invalid' &&
+          /cannot use|selected column/iu.test(error.message),
+      );
+      expect(nonPreflight(server)).toHaveLength(1);
+
+      // Direct Connect validates its own read the same way and creates nothing.
+      await expect(
+        supabaseBrowserProviderFactory.connect(configuredRequest(endpoint)),
+      ).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof BrowserProviderFailure && error.kind === 'invalid',
+      );
+      expect(nonPreflight(server)).toHaveLength(2);
+      expect(
+        nonPreflight(server).every(
+          (entry) =>
+            entry.method === 'GET' &&
+            entry.path.startsWith('/rest/v1/orders?'),
+        ),
+      ).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('accepts a visible selected NULL and restores the key-owned identity', async () => {
+    const server = await startFixtureServer(
+      supabaseHandler({
+        rows: [{ id: 9, title: null, amount: null, nullable: null }],
+      }),
+    );
+    try {
+      const endpoint = `${server.origin}/rest/v1`;
+      await expect(
+        supabaseBrowserProviderFactory.testConnection(
+          configuredRequest(endpoint),
+        ),
+      ).resolves.toBeUndefined();
+
+      const candidate = await supabaseBrowserProviderFactory.connect(
+        configuredRequest(endpoint),
+      );
+      const page = await queryWithSignalOf(candidate.executor)(
+        {
+          source: { kind: 'collection', name: 'orders' },
+          filters: [],
+          orders: [],
+          limit: 25,
+        },
+        new AbortController().signal,
+      );
+      // NULL is present and stays a NULL; the identity comes from record.key.id.
+      expect(page.records[0]?.data).toEqual({
+        id: 9,
+        title: null,
+        amount: null,
+        nullable: null,
+      });
+      await candidate.dispose?.();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a schema or database qualifier on the configured table before any request', async () => {
+    const server = await startFixtureServer(supabaseHandler());
+    try {
+      expectNoRequests(server);
+      const endpoint = `${server.origin}/rest/v1`;
+      for (const qualified of [
+        { name: 'orders', schema: 'private', fields: ['id', 'title'] },
+        { name: 'orders', database: 'analytics', fields: ['id', 'title'] },
+      ]) {
+        const request = configuredRequest(endpoint, {
+          schema: { tables: [qualified] },
+        });
+        for (const call of [
+          () => supabaseBrowserProviderFactory.testConnection(request),
+          () => supabaseBrowserProviderFactory.connect(request),
+        ]) {
+          await expect(call()).rejects.toSatisfy(
+            (error: unknown) =>
+              error instanceof BrowserProviderFailure &&
+              error.kind === 'invalid' &&
+              /default PostgREST profile|schema or database|qualifier/iu.test(
+                error.message,
+              ),
+          );
+          expectNoRequests(server);
+        }
+      }
+      expectNoRequests(server);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses oversized or duplicate selected columns in direct Test and Connect before I/O', async () => {
+    const server = await startFixtureServer(supabaseHandler());
+    try {
+      expectNoRequests(server);
+      const endpoint = `${server.origin}/rest/v1`;
+      const oversized = [
+        'id',
+        ...Array.from({ length: 256 }, (_, index) => `c${index}`),
+      ];
+      for (const fields of [oversized, ['id', 'title', 'title']]) {
+        const request = configuredRequest(endpoint, {
+          schema: { tables: [{ name: 'orders', fields }] },
+        });
+        for (const call of [
+          () => supabaseBrowserProviderFactory.testConnection(request),
+          () => supabaseBrowserProviderFactory.connect(request),
+        ]) {
+          await expect(call()).rejects.toSatisfy(
+            (error: unknown) =>
+              error instanceof BrowserProviderFailure &&
+              error.kind === 'invalid' &&
+              /at most 256|declared twice|duplicate/iu.test(error.message),
+          );
+          expectNoRequests(server);
+        }
+      }
+      expectNoRequests(server);
     } finally {
       await server.close();
     }
@@ -355,6 +529,15 @@ describe('configured Supabase production factory', () => {
           entry.path.startsWith('/rest/v1/orders?'),
         ),
       ).toBe(true);
+      // Only the relation GET (plus an optional real CORS preflight) may exist.
+      expect(nonPreflight(server)).toHaveLength(2);
+      expect(
+        nonPreflight(server).every(
+          (entry) =>
+            entry.method === 'GET' &&
+            entry.path.startsWith('/rest/v1/orders?'),
+        ),
+      ).toBe(true);
 
       await candidate.dispose?.();
       await queryWithSignalOf(candidate.executor)(
@@ -417,23 +600,17 @@ describe('configured Supabase production factory', () => {
       ).not.toBe(7);
       await candidate.dispose?.();
 
-      const missing = await supabaseBrowserProviderFactory.connect(
-        configuredRequest(`${server.origin}/rest/v1`),
-      );
-      // `title` is selected but this row does not carry it: a configured SQL
-      // relation must fail instead of fabricating a NULL value.
-      await expect(
-        queryWithSignalOf(missing.executor)(
-          {
-            source: { kind: 'collection', name: 'orders' },
-            filters: [],
-            orders: [],
-            limit: 25,
-          },
-          new AbortController().signal,
-        ),
-      ).rejects.toBeInstanceOf(Error);
-      await missing.dispose?.();
+      const missing = await supabaseBrowserProviderFactory
+        .connect(configuredRequest(`${server.origin}/rest/v1`))
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      // `title` is selected but the visible row does not carry it: a configured
+      // SQL relation must fail its own Connect read instead of fabricating a
+      // NULL (and instead of only failing a later executor query).
+      expect(missing).toBeInstanceOf(BrowserProviderFailure);
+      expect((missing as BrowserProviderFailure).kind).toBe('invalid');
     } finally {
       await server.close();
     }

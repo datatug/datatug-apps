@@ -12,7 +12,7 @@ import {
   type BrowserProviderConnectionRequest,
   type BrowserProviderFactory,
 } from '@datatug/browser-provider';
-import { browserProviderAdapterExecutor } from './browser-provider-adapter-executor';
+import { browserProviderAdapterExecutor, projectBrowserProviderAdapterPage } from './browser-provider-adapter-executor';
 import {
   createPostgrestSession,
   postgrestCredentialHeaders,
@@ -24,6 +24,8 @@ const PROVIDER_ID = 'supabase';
 const MAX_QUERY_LIMIT = 1000;
 /** The adapter enforces the same simple-identifier rule. */
 const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
+/** Mirrors the profile normalizer's bound for this one selected table. */
+const MAX_FIELDS = 256;
 
 const SAFE_MESSAGES = {
   unauthorized:
@@ -44,6 +46,12 @@ const SAFE_MESSAGES = {
     'The guaranteed identity must be one selected column with a simple column name, marked UNIQUE and NOT NULL by the database owner.',
   invalidColumn:
     'Every selected Supabase column must be a simple column name.',
+  tooManyColumns:
+    'A configured Supabase table can select at most 256 columns.',
+  duplicateColumn:
+    'A selected Supabase column is declared twice. Remove the duplicate.',
+  qualifiedTable:
+    'This Supabase provider reads the endpoint’s default PostgREST profile. Remove the table’s schema or database qualifier, which this configured mode cannot address.',
   invalidMetadataSource:
     'The Supabase identity contract must be recorded as the database owner’s explicit guarantee, not as discovered or verified metadata.',
   unsafeIdentityRow:
@@ -131,6 +139,11 @@ export function supabaseConfiguredRelation(
   const declared = schema.tables[0];
   if (!declared || declared.name !== table)
     throw invalid(SAFE_MESSAGES.invalidTable);
+  // This mode has no schema or database selector and builds the adapter with
+  // the default PostgREST profile. A qualified declaration must be refused
+  // before I/O instead of testing the default table and then dropping it.
+  if (declared.schema !== undefined || declared.database !== undefined)
+    throw invalid(SAFE_MESSAGES.qualifiedTable);
   const rawFields: readonly unknown[] = Array.isArray(declared.fields)
     ? declared.fields
     : [];
@@ -143,6 +156,13 @@ export function supabaseConfiguredRelation(
     fields.some((field) => !SQL_IDENTIFIER.test(field))
   )
     throw invalid(SAFE_MESSAGES.invalidColumn);
+  if (fields.length > MAX_FIELDS)
+    throw invalid(SAFE_MESSAGES.tooManyColumns);
+  const seen = new Set<string>();
+  for (const field of fields) {
+    if (seen.has(field)) throw invalid(SAFE_MESSAGES.duplicateColumn);
+    seen.add(field);
+  }
   if (!fields.includes(column))
     throw invalid(SAFE_MESSAGES.invalidIdentity);
   // Preserve the person's selected column order exactly; the executor maps by
@@ -221,7 +241,7 @@ async function readConfiguredRelation(
     maxQueryLimit: MAX_QUERY_LIMIT,
   });
   try {
-    await session.database.queryWithSignal(
+    const page = await session.database.queryWithSignal(
       {
         source: { kind: 'collection', name: relation.table },
         filters: [],
@@ -231,6 +251,18 @@ async function readConfiguredRelation(
       signal,
     );
     abortIfNeeded(signal);
+    // The same strict projection the connected executor applies. A visible row
+    // that omits a selected non-identity column fails this read before Test or
+    // Connect reports success, and no second request is made. A present NULL
+    // passes, the key-owned identity is restored from record.key.id, and an
+    // empty page stays an honest access success.
+    projectBrowserProviderAdapterPage(page, {
+      schema: {
+        tables: [{ name: relation.table, fields: relation.fields }],
+      },
+      identity: { kind: 'key', field: relation.identity },
+      missingFields: 'fail',
+    });
   } catch (error) {
     throw configuredFailure(error, signal);
   } finally {
