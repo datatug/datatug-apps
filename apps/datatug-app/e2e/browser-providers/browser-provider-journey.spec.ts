@@ -20,7 +20,14 @@ interface ProviderCase {
   readonly queryMethod: 'GET' | 'POST';
   readonly identityColumn: string;
   readonly fractionColumn: string;
+  /**
+   * The fields this journey connects with, in the order the product dialog
+   * offers them (the fixture's discovery order minus `excludedField`). The
+   * saved profile must restore exactly this selection.
+   */
   readonly fields: readonly string[];
+  /** A field the fixture really discovers that the selection leaves out. */
+  readonly excludedField: string;
   readonly identityText: (sequence: number) => string;
   readonly fractionText: (sequence: number) => string;
   readonly badCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
@@ -37,7 +44,8 @@ const CASES: readonly ProviderCase[] = [
     queryMethod: 'POST',
     identityColumn: '_id',
     fractionColumn: 'score',
-    fields: ['_id', 'name', 'score', 'nullable', 'payload'],
+    fields: ['_id', 'name', 'nullable', 'payload', 'score'],
+    excludedField: '_rev',
     identityText: (sequence) => `order-${String(sequence).padStart(3, '0')}`,
     fractionText: (sequence) => String((sequence % 40) / 4),
     endpoint: (fixture) => fixture.couch.proxyUrl,
@@ -59,6 +67,7 @@ const CASES: readonly ProviderCase[] = [
     identityColumn: 'id',
     fractionColumn: 'amount',
     fields: ['id', 'title', 'amount', 'nullable', 'payload'],
+    excludedField: 'created_at',
     identityText: (sequence) => String(sequence),
     fractionText: (sequence) => String(sequence / 4),
     endpoint: (fixture) => fixture.postgrest.proxyUrl,
@@ -278,6 +287,28 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
   const table = page.locator('ion-checkbox').filter({ hasText: provider.resource });
   await expect(table).toBeVisible();
   await expect(table).toHaveJSProperty('checked', true);
+  // Discovery preselects every declared field. Leave one out through the same
+  // multi-select a person uses, so the saved profile carries a real selection
+  // (and cold reload can prove that selection round-trips) rather than a copy
+  // of whatever discovery happens to return.
+  await fields.click();
+  const popover = page.locator('ion-popover');
+  await expect(popover).toBeVisible();
+  const excluded = popover
+    .locator('ion-item')
+    .filter({
+      hasText: new RegExp(`^\\s*${escapeRegExp(provider.excludedField)}\\s*$`, 'u'),
+    })
+    .first();
+  await expect(excluded).toBeVisible();
+  await excluded.locator('ion-checkbox').click();
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  expect(
+    await fields.evaluate(
+      (element) => (element as unknown as { value: string[] }).value,
+    ),
+  ).toEqual(provider.fields);
 }
 
 async function connect(page: Page, provider: ProviderCase): Promise<void> {
