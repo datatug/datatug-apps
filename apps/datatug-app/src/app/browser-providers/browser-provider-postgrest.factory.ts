@@ -163,6 +163,11 @@ function createSession(
     idColumn: ID_COLUMN,
     maxQueryLimit: MAX_QUERY_LIMIT,
     headers: () => retained.current,
+    // The adapter keeps this reference and invokes it as a method
+    // (`this.#fetch(...)`). An unbound `window.fetch` then throws Chromium's
+    // "Illegal invocation" before any request leaves the page, so hand it a
+    // wrapper that always calls the real global fetch with the global `this`.
+    fetch: (input, init) => globalThis.fetch(input, init),
   });
   return {
     database,

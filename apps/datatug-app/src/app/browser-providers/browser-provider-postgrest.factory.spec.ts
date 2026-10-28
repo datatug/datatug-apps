@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BrowserProviderFailure } from '@datatug/browser-provider';
 import {
   postgrestBrowserProviderFactory,
@@ -176,6 +176,31 @@ describe('PostgREST production factory', () => {
       expect(discovery?.headers['apikey']).toBe('sb_publishable_test_key');
       expect(discovery?.headers['authorization']).toBe('Bearer user-access-token');
     } finally {
+      await server.close();
+    }
+  });
+
+  it('calls the global fetch with the global receiver a browser requires', async () => {
+    const server = await startFixtureServer(postgrestHandler());
+    const original = globalThis.fetch;
+    let calls = 0;
+    vi.stubGlobal('fetch', function (this: unknown, ...args: Parameters<typeof fetch>) {
+      calls += 1;
+      // Chromium throws "Illegal invocation" when window.fetch is invoked with
+      // a non-window receiver, exactly what an unbound stored reference does.
+      if (this !== globalThis)
+        throw new TypeError(
+          "Failed to execute 'fetch' on 'Window': Illegal invocation",
+        );
+      return original(...args);
+    });
+    try {
+      await postgrestBrowserProviderFactory.testConnection(
+        request(`${server.origin}/rest/v1`),
+      );
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
       await server.close();
     }
   });

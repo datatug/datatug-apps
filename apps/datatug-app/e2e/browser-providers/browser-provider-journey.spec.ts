@@ -90,9 +90,10 @@ function scratchProject(): string {
     );
     writeFileSync(
       join(queries, `${id}.query.tugql.yaml`),
-      `from: {name: ${table}}\ncolumns:\n${columns
-        .map((column) => `  - {field: ${column.name}}`)
-        .join('\n')}\nlimit: 250\n`,
+      // This runtime executes one source table: a `columns` list is only valid
+      // for a joined/aliased relation model, which the browser provider refuses
+      // by design. The declared recordset columns above still shape the grid.
+      `from: {name: ${table}}\nlimit: 250\n`,
     );
   };
   query('couch-orders', 'CouchDB orders', 'browser_provider_orders', [
@@ -123,16 +124,57 @@ function scratchProject(): string {
 }
 
 /**
- * The app's own account bootstrap (`/v0/users/init_user_record`) lives on the
- * local Sneat API origin, which this browser-provider lane does not run. Like
- * every other emulator-authenticated lane, answer that app endpoint only; the
- * database vendors (CouchDB, PostgREST) are still real and never mocked. The
- * calls are recorded so the journey can prove the normal bootstrap ran.
+ * The app's own account bootstrap (`POST /v0/users/init_user_record`) lives on
+ * the local Sneat API origin, which this browser-provider lane does not run.
+ * Like every other emulator-authenticated lane, answer exactly that endpoint;
+ * the database vendors (CouchDB, PostgREST) are still real and never mocked.
+ * The call is recorded so the journey can prove the normal bootstrap ran, and
+ * any other account API method or path fails visibly instead of returning 200.
  */
-async function allowAccountBootstrap(page: Page): Promise<void> {
-  await page.route('http://127.0.0.1:8090/v0/**', (route) =>
-    route.fulfill({ json: {} }),
+async function allowAccountBootstrap(
+  page: Page,
+): Promise<{ assertBootstrapRan: () => void }> {
+  const bootstrapCalls: string[] = [];
+  const unexpectedCalls: string[] = [];
+  // Registered first so the exact endpoint below takes precedence.
+  await page.route(/^http:\/\/127\.0\.0\.1:8090\/v0\//u, async (route) => {
+    const request = route.request();
+    unexpectedCalls.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    await route.fulfill({
+      status: 501,
+      json: { error: 'unexpected_account_api_call' },
+    });
+  });
+  await page.route(
+    /^http:\/\/127\.0\.0\.1:8090\/v0\/users\/init_user_record(?:\?.*)?$/u,
+    async (route) => {
+      const request = route.request();
+      if (request.method() !== 'POST') {
+        unexpectedCalls.push(
+          `${request.method()} ${new URL(request.url()).pathname}`,
+        );
+        await route.fulfill({
+          status: 405,
+          json: { error: 'init_user_record_requires_post' },
+        });
+        return;
+      }
+      bootstrapCalls.push(request.method());
+      await route.fulfill({ json: {} });
+    },
   );
+  return {
+    assertBootstrapRan: () => {
+      expect(
+        unexpectedCalls,
+        'the app called an account API this lane does not run',
+      ).toEqual([]);
+      expect(
+        bootstrapCalls.length,
+        'the normal account bootstrap must run',
+      ).toBeGreaterThanOrEqual(1);
+    },
+  };
 }
 
 /** Seeds the emulator user document the normal sign-in page waits for. */
@@ -429,6 +471,18 @@ function proxyLogPath(
   return proxy.log;
 }
 
+/** The exact path the native adapter uses for a query, not its base endpoint. */
+function nativeQueryPath(
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): string {
+  const base = new URL(provider.endpoint(fixture));
+  const prefix = base.pathname.replace(/\/+$/u, '');
+  return provider.id === 'couchdb'
+    ? `${prefix}/_find`
+    : `${prefix}/${provider.resource}`;
+}
+
 /** The provider request itself, not a health/test/discovery call. */
 function isNativeQueryRequest(
   url: string,
@@ -437,7 +491,10 @@ function isNativeQueryRequest(
 ): boolean {
   const expected = new URL(provider.endpoint(fixture));
   const actual = new URL(url);
-  return actual.origin === expected.origin && actual.pathname === expected.pathname;
+  return (
+    actual.origin === expected.origin &&
+    actual.pathname === nativeQueryPath(provider, fixture)
+  );
 }
 
 function waitForNativeQueryStart(
@@ -540,7 +597,10 @@ async function assertNativePage(
   ids: readonly string[],
 ): Promise<void> {
   const sequence = sequenceOf(provider, ids[0]);
-  const row = page.locator('.ag-center-cols-container .ag-row').first();
+  // AG Grid 36 renders one `.ag-row` per record, with the pinned, scrolling
+  // and right sections inside it (the old `.ag-center-cols-container` is gone),
+  // so this scope holds the identity, fraction, payload and NULL cells alike.
+  const row = page.locator('.ag-row[row-index="0"]');
   await expect(row.locator(`.ag-cell[col-id="${provider.identityColumn}"]`)).toHaveText(
     provider.identityText(sequence),
   );
@@ -580,8 +640,9 @@ async function journey(
     fixture.postgrest.apiKey,
   ];
 
-  await allowAccountBootstrap(page);
+  const bootstrap = await allowAccountBootstrap(page);
   await signUpAndSignIn(page);
+  bootstrap.assertBootstrapRan();
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
   await page.screenshot({ path: evidence('01-query-before-connect.png'), fullPage: true });
@@ -721,6 +782,7 @@ async function journey(
   await runToFirstPage(page);
 
   await assertNoSecrets(page, secrets, failureText);
+  bootstrap.assertBootstrapRan();
 }
 
 for (const provider of CASES) {
