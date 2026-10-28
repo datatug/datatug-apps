@@ -51,7 +51,7 @@ describe('MyPage', () => {
     expect(template).toContain(
       '<sneat-user-auth-accounts [showMessagingApps]="false" />',
     );
-    expect(template).toContain('<sneat-datatug-telegram-account />');
+    expect(template).not.toContain('sneat-datatug-telegram-account');
   });
 
   it('hides the hosted log route link until the server confirms access', () => {
