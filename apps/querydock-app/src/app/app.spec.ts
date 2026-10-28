@@ -3,6 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
+import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
+import { By } from '@angular/platform-browser';
 import { TestBed, DeferBlockBehavior } from '@angular/core/testing';
 import { AlertController } from '@ionic/angular';
 import { describe, expect, it, vi } from 'vitest';
@@ -123,6 +125,65 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it.each([
+    'complete',
+    'cancel',
+    'replace',
+    'edit',
+    'wheel',
+    'destroy',
+  ] as const)(
+    'reconciles completed Results growth only for the owned footer action (%s)',
+    async (action) => {
+      const { fixture, controller, run } = await mounted();
+      const pending = deferred<QueryDockRunResult>();
+      const reply = await run();
+      run.mockClear();
+      run.mockReturnValueOnce(pending.promise);
+      const content = fixture.nativeElement.querySelector(
+        'ion-content',
+      ) as HTMLElement;
+      const results = fixture.nativeElement.querySelector(
+        '.results-card',
+      ) as HTMLElement;
+      vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 56, 600, 544),
+      );
+      let bounds = new DOMRect(0, 900, 600, 180);
+      vi.spyOn(results, 'getBoundingClientRect').mockImplementation(
+        () => bounds,
+      );
+      const reveal = vi.fn(() => {
+        bounds = new DOMRect(0, 350, 600, 180);
+      });
+      Object.defineProperty(results, 'scrollIntoView', { value: reveal });
+      const view = fixture.debugElement.query(
+        By.directive(LocalWorkspaceComponent),
+      ).componentInstance as LocalWorkspaceComponent;
+      const actionDone = view.quickRun();
+      await fixture.whenStable();
+      expect(reveal).toHaveBeenCalledOnce();
+      bounds = new DOMRect(0, 350, 600, 500);
+      if (action === 'cancel') controller.cancel();
+      else if (action === 'replace') {
+        controller.cancel();
+        await controller.run();
+      } else if (action === 'edit')
+        controller.update((value) => ({ ...value, title: 'Another snapshot' }));
+      else if (action === 'wheel')
+        content.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      else if (action === 'destroy') fixture.destroy();
+      pending.resolve(reply);
+      await actionDone;
+      if (action === 'destroy') {
+        await Promise.resolve();
+        await Promise.resolve();
+      } else await fixture.whenStable();
+      expect(reveal).toHaveBeenCalledTimes(action === 'complete' ? 2 : 1);
+      expect(run).toHaveBeenCalledTimes(action === 'replace' ? 2 : 1);
+      if (action !== 'destroy') fixture.destroy();
+    },
+  );
   it.each([false, true])(
     'quick Run reveals Results only when outside the visible content (visible=%s)',
     async (visible) => {
