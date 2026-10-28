@@ -515,11 +515,11 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
 
     // Reload keeps this tab's pointer, mode, cursor and completed step.
     await page.reload();
+    await expect(activePage(page).getByTestId('query-body-text')).toBeVisible();
     await expect(shell).toBeVisible();
     await expect(position).toContainText('Step 2 of 2');
     await expect(heading).toHaveText(SECOND_STEP);
     await expect(status).toHaveAttribute('data-status', 'pending');
-    await expect(activePage(page).getByTestId('query-body-text')).toBeVisible();
     await screenshot(page, testInfo, '05-desktop-reload-kept-tab-state');
 
     // Back returns to the chapter address with the same admitted session.
