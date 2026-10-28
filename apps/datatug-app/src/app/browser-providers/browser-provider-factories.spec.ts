@@ -34,6 +34,16 @@ describe('production browser provider registration', () => {
       expect(factory.capabilities?.maxLimit).toBe(1000);
   });
 
+  it('registers metadata the catalog contract accepts (a >300-char summary rejects the whole provider)', () => {
+    for (const factory of productionBrowserProviderFactories) {
+      expect(factory.id).toMatch(/^[a-z][a-z0-9-]{0,39}$/u);
+      expect(factory.title.trim().length).toBeGreaterThan(0);
+      expect(factory.title.length).toBeLessThanOrEqual(120);
+      expect(factory.summary.trim().length).toBeGreaterThan(0);
+      expect(factory.summary.length).toBeLessThanOrEqual(300);
+    }
+  });
+
   it('is wired into the production application bootstrap, not left at the empty default', () => {
     const bootstrap = source('src/main-application.ts');
     expect(bootstrap).toMatch(

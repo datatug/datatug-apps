@@ -437,7 +437,7 @@ export const postgrestBrowserProviderFactory: BrowserProviderFactory = Object.fr
   id: PROVIDER_ID,
   title: 'PostgREST (Supabase configured path not yet delivered)',
   summary:
-    'Read exposed PostgREST tables in this browser. This is a PostgREST-only path: it uses the request role’s OpenAPI metadata and lists only relations whose metadata declares a readable field list and an id that is the only declared primary key. Self-hosted Supabase commonly denies that metadata to a publishable key; the dedicated Supabase configured-metadata path is explicitly undelivered, so this profile must not be presented as Supabase support. Use a publishable (anon) API key and the signed-in user token, never a service-role, sb_secret_ or admin key. Credentials stay in this page session.',
+    'Read exposed PostgREST tables. PostgREST-only: it uses the role’s OpenAPI metadata and offers relations with a readable field list and one declared id. The Supabase configured-metadata path is explicitly undelivered, not Supabase support. Use a publishable key and user token, never service keys.',
   credentials: Object.freeze([
     Object.freeze({
       id: 'apiKey',

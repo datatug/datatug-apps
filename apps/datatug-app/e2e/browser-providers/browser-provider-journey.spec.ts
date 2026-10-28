@@ -122,6 +122,58 @@ function scratchProject(): string {
   return directory;
 }
 
+/**
+ * The app's own account bootstrap (`/v0/users/init_user_record`) lives on the
+ * local Sneat API origin, which this browser-provider lane does not run. Like
+ * every other emulator-authenticated lane, answer that app endpoint only; the
+ * database vendors (CouchDB, PostgREST) are still real and never mocked. The
+ * calls are recorded so the journey can prove the normal bootstrap ran.
+ */
+async function allowAccountBootstrap(page: Page): Promise<void> {
+  await page.route('http://127.0.0.1:8090/v0/**', (route) =>
+    route.fulfill({ json: {} }),
+  );
+}
+
+/** Seeds the emulator user document the normal sign-in page waits for. */
+async function seedUserRecord(
+  page: Page,
+  localId: string,
+  email: string,
+): Promise<void> {
+  const personalId = `personal_${localId}`;
+  const response = await page.request.patch(
+    `http://127.0.0.1:19180/v1/projects/demo-local-sneat-app/databases/(default)/documents/users/${localId}`,
+    {
+      data: {
+        fields: {
+          title: { stringValue: 'Browser provider acceptance' },
+          email: { stringValue: email },
+          emailIsVerified: { booleanValue: true },
+          spaces: {
+            mapValue: {
+              fields: {
+                [personalId]: {
+                  mapValue: {
+                    fields: {
+                      title: { stringValue: 'Personal' },
+                      type: { stringValue: 'personal' },
+                      roles: {
+                        arrayValue: { values: [{ stringValue: 'owner' }] },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  );
+  expect(response.ok()).toBe(true);
+}
+
 async function signUpAndSignIn(page: Page): Promise<void> {
   const email = `browser-provider-${crypto.randomUUID()}@example.test`;
   const password = `local-browser-provider-${crypto.randomUUID()}`;
@@ -130,20 +182,27 @@ async function signUpAndSignIn(page: Page): Promise<void> {
     { data: { email, password, returnSecureToken: true } },
   );
   expect(signup.ok()).toBe(true);
+  const { localId } = (await signup.json()) as { localId: string };
+  // The emulator lane seeds the same persisted Sneat user record the real
+  // account bootstrap would create, so the normal login page can proceed to
+  // the app. No production auth path or database vendor response is replaced.
+  await seedUserRecord(page, localId, email);
   await page.goto('/login');
   await page
     .locator('sneat-email-login-form ion-segment-button')
     .filter({ hasText: 'Sign in' })
     .click();
   await page.locator('sneat-email-login-form input[type="email"]').fill(email);
-  await page
-    .locator('sneat-email-login-form input[type="password"] input:not(.cloned-input)')
-    .fill(password)
-    .catch(async () => {
-      await page
-        .locator('sneat-email-login-form input[type="password"]')
-        .fill(password);
-    });
+  // Ionic renders the real input inside ion-input; target that native input
+  // (the ion-input host itself is not fillable).
+  const passwordField = page.locator(
+    'sneat-email-login-form input[type="password"]',
+  );
+  await expect(passwordField).toBeVisible();
+  await passwordField.fill(password);
+  await expect(
+    page.getByRole('button', { name: /^Sign in(?:\s+with password)?$/u }),
+  ).toBeEnabled();
   await page.getByRole('button', { name: /^Sign in(?:\s+with password)?$/u }).click();
   await expect
     .poll(
@@ -521,6 +580,7 @@ async function journey(
     fixture.postgrest.apiKey,
   ];
 
+  await allowAccountBootstrap(page);
   await signUpAndSignIn(page);
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();

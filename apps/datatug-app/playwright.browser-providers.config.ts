@@ -58,6 +58,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: APP_ORIGIN,
+    actionTimeout: 20_000,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
