@@ -387,7 +387,25 @@ export class App extends LocalWorkspaceController {
     }
   }
   private writeQueryFragment(push = false, beforeQueryId?: string): void {
-    if (this.#authActive || !this.#queryRouteReady) return;
+    if (!this.#queryRouteReady) return;
+    if (this.#authActive) {
+      // Refresh local history ownership without exposing a fragment to the
+      // provider popup. Clones can retain exactly the same query IDs.
+      const prior =
+        history.state && typeof history.state === 'object' ? history.state : {};
+      history.replaceState(
+        {
+          ...prior,
+          querydockQuery: {
+            localId: this.workspace.drafts.workspace().activeFiddleId,
+            queryId: this.snapshot().activeQueryId,
+          },
+        },
+        '',
+        location.href,
+      );
+      return;
+    }
     if (
       !this.snapshot().queries.some(
         (query) => query.id === this.#defaultQueryId,
@@ -400,10 +418,15 @@ export class App extends LocalWorkspaceController {
         'q',
         this.snapshot().activeQueryId,
       );
-      if (hash === location.hash) return;
       const localId = this.workspace.drafts.workspace().activeFiddleId;
       const prior =
         history.state && typeof history.state === 'object' ? history.state : {};
+      if (
+        hash === location.hash &&
+        prior.querydockQuery?.localId === localId &&
+        prior.querydockQuery?.queryId === this.snapshot().activeQueryId
+      )
+        return;
       if (push && beforeQueryId)
         history.replaceState(
           { ...prior, querydockQuery: { localId, queryId: beforeQueryId } },

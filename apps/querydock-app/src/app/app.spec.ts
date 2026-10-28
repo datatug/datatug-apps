@@ -185,6 +185,20 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(location.hash).toBe('#keep=a%20b&q=count');
     fixture.destroy();
   });
+  it('keeps a cloned local snippet selected on reload when its query ID is unchanged', async () => {
+    history.replaceState(null, '', '/sql/');
+    const { component, controller, fixture } = await mounted();
+    component.selectQuery('count');
+    const originalId = controller.drafts.workspace().activeFiddleId;
+    component.cloneWorkspace();
+    const cloneId = controller.drafts.workspace().activeFiddleId;
+    expect(cloneId).not.toBe(originalId);
+    await controller.drafts.flush();
+    await component.openRoute();
+    expect(controller.drafts.workspace().activeFiddleId).toBe(cloneId);
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    fixture.destroy();
+  });
   it('keeps managed query URLs private through one pending login and rejects duplicate login requests', async () => {
     history.replaceState(null, '', '/sql/#q=count');
     const result = deferred<PublicationSession | null>();
@@ -201,6 +215,25 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(location.hash).toBe('#q=vessels');
     component.selectQuery('count');
     expect(location.hash).toBe('#q=count');
+    fixture.destroy();
+  });
+  it('refreshes clone ownership without changing the URL while a provider is pending', async () => {
+    history.replaceState(null, '', '/sql/#q=count');
+    const result = deferred<PublicationSession | null>();
+    const login = vi.fn(() => result.promise);
+    const { component, controller, fixture } = await mounted(login);
+    const pending = component.signInOnline();
+    await vi.waitFor(() => expect(login).toHaveBeenCalledOnce());
+    component.cloneWorkspace();
+    const cloneId = controller.drafts.workspace().activeFiddleId;
+    expect(location.hash).toBe('');
+    expect(history.state.querydockQuery.localId).toBe(cloneId);
+    await controller.drafts.flush();
+    result.resolve(null);
+    await pending;
+    await component.openRoute();
+    expect(controller.drafts.workspace().activeFiddleId).toBe(cloneId);
+    expect(controller.snapshot().activeQueryId).toBe('count');
     fixture.destroy();
   });
   async function publicDraft(
