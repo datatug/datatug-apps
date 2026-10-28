@@ -49,6 +49,20 @@ export interface ComposeOwnership {
   readonly env: Readonly<Record<string, string>>;
 }
 
+/**
+ * The Supabase-style gateway fixture. `directUrl` is the Kong proxy and
+ * `proxyUrl` is this lane's owned delay proxy in front of it; both already end
+ * at the `/rest/v1/` prefix Kong strips before forwarding to PostgREST.
+ */
+export interface SupabaseFixture {
+  readonly directUrl: string;
+  readonly proxyUrl: string;
+  readonly apiKey: string;
+  readonly bearer: string;
+  readonly expiredBearer: string;
+  readonly emptyBearer: string;
+}
+
 export interface BrowserProviderFixtureState {
   readonly runId: string;
   readonly appOrigin: string;
@@ -74,6 +88,8 @@ export interface BrowserProviderFixtureState {
     readonly expiredBearer: string;
     readonly apiKey: string;
   };
+  /** Present for runs that own the Kong/PostgREST Supabase fixture. */
+  readonly supabase?: SupabaseFixture;
   readonly proxies: readonly OwnedProcess[];
   readonly logs: readonly string[];
 }

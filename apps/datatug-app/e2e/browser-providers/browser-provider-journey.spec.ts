@@ -12,12 +12,20 @@ import { PROXY_DELAY_MS, readFixtureState, type BrowserProviderFixtureState } fr
 const PROJECT_BASE =
   '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
 
+function supabaseFixture(fixture: BrowserProviderFixtureState) {
+  if (!fixture.supabase)
+    throw new Error('The Supabase gateway fixture was not recorded by global setup.');
+  return fixture.supabase;
+}
+
 interface ProviderCase {
-  readonly id: 'couchdb' | 'postgrest';
+  readonly id: 'couchdb' | 'postgrest' | 'supabase';
   readonly queryId: string;
   readonly resource: string;
   readonly title: string;
   readonly queryMethod: 'GET' | 'POST';
+  /** Configured mode: known relation + selected columns + owner guarantee, no discovery. */
+  readonly configured?: boolean;
   readonly identityColumn: string;
   readonly fractionColumn: string;
   /**
@@ -80,6 +88,29 @@ const CASES: readonly ProviderCase[] = [
       bearer: fixture.postgrest.bearer,
     }),
   },
+  {
+    id: 'supabase',
+    queryId: 'browser-provider/supabase-records',
+    resource: 'browser_provider_records',
+    title: 'Supabase',
+    queryMethod: 'GET',
+    configured: true,
+    identityColumn: 'record_id',
+    fractionColumn: 'amount',
+    fields: ['record_id', 'title', 'amount', 'nullable', 'payload'],
+    excludedField: 'created_at',
+    identityText: (sequence) => String(sequence),
+    fractionText: (sequence) => String(sequence / 8),
+    endpoint: (fixture) => supabaseFixture(fixture).proxyUrl,
+    badCredential: (fixture) => ({
+      apiKey: supabaseFixture(fixture).apiKey,
+      bearer: supabaseFixture(fixture).expiredBearer,
+    }),
+    goodCredential: (fixture) => ({
+      apiKey: supabaseFixture(fixture).apiKey,
+      bearer: supabaseFixture(fixture).bearer,
+    }),
+  },
 ];
 
 function scratchProject(): string {
@@ -115,6 +146,13 @@ function scratchProject(): string {
   ]);
   query('pg-orders', 'PostgREST orders', 'orders', [
     { name: 'id', type: 'integer' },
+    { name: 'title', type: 'string' },
+    { name: 'amount', type: 'number' },
+    { name: 'nullable', type: 'string' },
+    { name: 'payload', type: 'string' },
+  ]);
+  query('supabase-records', 'Supabase records', 'browser_provider_records', [
+    { name: 'record_id', type: 'integer' },
     { name: 'title', type: 'string' },
     { name: 'amount', type: 'number' },
     { name: 'nullable', type: 'string' },
@@ -244,6 +282,148 @@ async function fillCredentials(
   for (const [field, value] of Object.entries(credentials)) {
     await fillInput(page, `browser-provider-credential-${field}`, value);
   }
+}
+
+/**
+ * Fills the configured-mode contract through the normal controls: the known
+ * relation, its selected columns in order, the identity selected from those
+ * columns, and the owner's explicit UNIQUE + NOT NULL guarantee. There is no
+ * discovery step and no second table control in this mode.
+ */
+async function configureKnownRelation(
+  page: Page,
+  provider: ProviderCase,
+): Promise<void> {
+  await expect(page.getByTestId('browser-provider-discover')).toHaveCount(0);
+  await fillInput(page, 'browser-provider-resource', provider.resource);
+  await fillInput(
+    page,
+    'browser-provider-configured-columns',
+    provider.fields.join(', '),
+  );
+  const identity = page.getByTestId('browser-provider-identity');
+  await identity.click();
+  const popover = page.locator('ion-popover.select-popover:visible');
+  await expect(popover).toHaveCount(1);
+  const option = popover
+    .locator('ion-item')
+    .filter({
+      hasText: new RegExp(`^\\s*${escapeRegExp(provider.identityColumn)}\\s*$`, 'u'),
+    })
+    .first();
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(popover).toBeHidden();
+  await expect(identity).toHaveJSProperty('value', provider.identityColumn);
+  const guarantee = page.getByTestId('browser-provider-identity-guarantee');
+  await guarantee.click();
+  await expect(guarantee).toHaveJSProperty('checked', true);
+  // Ionic paints the check from the host class, not from the property alone.
+  await expect(guarantee).toHaveClass(/checkbox-checked/u);
+}
+
+/** The saved non-secret contract that reopening and cold reload must restore. */
+async function expectConfiguredContractRestored(
+  page: Page,
+  provider: ProviderCase,
+): Promise<void> {
+  await expect(
+    page.getByTestId('browser-provider-resource').locator('input'),
+  ).toHaveValue(provider.resource);
+  await expect(
+    page
+      .getByTestId('browser-provider-configured-columns')
+      .locator('input:not(.cloned-input)'),
+  ).toHaveValue(provider.fields.join(', '));
+  await expect(
+    page.getByTestId('browser-provider-identity'),
+  ).toHaveJSProperty('value', provider.identityColumn);
+  await expect(
+    page.getByTestId('browser-provider-identity-guarantee'),
+  ).toHaveJSProperty('checked', true);
+  // A previous Test success is not part of the saved profile.
+  await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
+}
+
+interface ProviderTraffic {
+  readonly method: string;
+  readonly path: string;
+  readonly search: string;
+}
+
+/**
+ * Records every browser request that reaches the provider origin. It keeps only
+ * method and path, never headers, credentials or query values; the journey uses
+ * it to prove that only the named relation was addressed (no metadata root, no
+ * admin route, no Go query backend) and to count Connect's one read.
+ */
+function recordProviderTraffic(page: Page, endpoint: string): ProviderTraffic[] {
+  const origin = new URL(endpoint).origin;
+  const traffic: ProviderTraffic[] = [];
+  page.on('request', (request) => {
+    let url: URL;
+    try {
+      url = new URL(request.url());
+    } catch {
+      return;
+    }
+    if (url.origin !== origin) return;
+    traffic.push({
+      method: request.method(),
+      path: url.pathname,
+      search: url.search,
+    });
+  });
+  return traffic;
+}
+
+function isRelationRead(
+  entry: ProviderTraffic,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+  limit: string,
+): boolean {
+  if (entry.method !== 'GET') return false;
+  if (entry.path !== nativeQueryPath(provider, fixture)) return false;
+  return new URLSearchParams(entry.search).get('limit') === limit;
+}
+
+/**
+ * Connect in configured mode owns exactly one bounded relation read: the
+ * coordinator no longer repeats a preliminary Test. Count it against the real
+ * browser traffic after the explicit good Test the person already ran.
+ */
+async function connectWithSingleRelationRead(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+  traffic: readonly ProviderTraffic[],
+): Promise<void> {
+  const before = traffic.filter((entry) =>
+    isRelationRead(entry, provider, fixture, '1'),
+  ).length;
+  const read = page.waitForRequest(
+    (request) => {
+      if (request.method() !== 'GET') return false;
+      const url = new URL(request.url());
+      return (
+        url.origin === new URL(provider.endpoint(fixture)).origin &&
+        url.pathname === nativeQueryPath(provider, fixture) &&
+        url.searchParams.get('limit') === '1'
+      );
+    },
+    { timeout: 30_000 },
+  );
+  await page.getByTestId('browser-provider-connect').click();
+  await read;
+  await expect(page.getByTestId('browser-provider-active-source')).toBeVisible();
+  await expect(page.getByTestId('browser-provider-active-source')).toContainText(
+    provider.title,
+  );
+  const after = traffic.filter((entry) =>
+    isRelationRead(entry, provider, fixture, '1'),
+  ).length;
+  expect(after - before, 'Connect must issue exactly one bounded relation read').toBe(1);
 }
 
 async function expectBadCredentialFailure(
@@ -578,6 +758,184 @@ async function expectCancelledBeforeForward(
   );
 }
 
+/**
+ * Moves the grid's own horizontal scroll back to its first selected columns.
+ *
+ * AG Grid renders a cell only while its column is inside that scroll window
+ * (with a small buffer). Photographing a later column scrolls the real grid
+ * right; an earlier column then leaves the DOM, so asking for its cell finds
+ * nothing at all (`element(s) not found`, journey-4.log). Scrolling the real
+ * viewport back is what a person does with the grid's scrollbar: it renders the
+ * leading columns again, and never injects or fabricates a cell.
+ */
+async function showLeadingColumns(grid: Locator): Promise<void> {
+  await grid.evaluate((host) => {
+    for (const viewport of host.querySelectorAll<HTMLElement>(
+      '.ag-grid-viewport, .ag-body-horizontal-scroll-viewport',
+    ))
+      viewport.scrollLeft = 0;
+  });
+}
+
+/**
+ * Proves a cell intersects the grid's *rendered* viewport, not merely the page.
+ * The grid clips its scroll containers, so an element can exist in the page
+ * viewport while being scrolled outside the part of the grid a person sees.
+ * The value starts at the cell's left edge, so that edge must be inside the
+ * rendered window; a column wider than the window is captured as far as it
+ * renders, never claimed complete (the DOM assertion proves the full value).
+ * Polling waits for the real scroll position to be painted after
+ * {@link alignCellLeft}.
+ */
+async function expectRenderedInGrid(cell: Locator): Promise<void> {
+  const geometry = () =>
+    cell.evaluate((element) => {
+      const clip = element.closest('.ag-grid-viewport');
+      if (!clip) return null;
+      const viewport = clip.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      // Pinned-left cells are sticky over the scrolling area, so the visible
+      // window starts at their right edge, not at the viewport's left edge.
+      const pinned = element
+        .closest('.ag-row')
+        ?.querySelector('.ag-grid-pinned-left-cells')
+        ?.getBoundingClientRect();
+      const visibleLeft = Math.max(viewport.left, pinned?.right ?? viewport.left);
+      return {
+        startsInside: box.left >= visibleLeft - 1 && box.left < viewport.right - 1,
+        insideVertically:
+          box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1,
+      };
+    });
+  await expect
+    .poll(geometry, {
+      timeout: 5_000,
+      message:
+        'the photographed cell must be rendered inside the grid scroll viewport',
+    })
+    .toEqual({ startsInside: true, insideVertically: true });
+}
+
+/**
+ * Aligns a rendered cell's left edge just inside the grid's scroll viewport.
+ * `scrollIntoViewIfNeeded` may satisfy itself by showing a wide cell's right
+ * edge, which hides the start of the native value (journey-5.log showed the
+ * JSON beginning cut off). This scrolls the real grid so the value starts in
+ * view; it never changes the cell, its text or the data behind it.
+ */
+async function alignCellLeft(cell: Locator): Promise<void> {
+  await cell.evaluate((element) => {
+    const viewport = element.closest<HTMLElement>('.ag-grid-viewport');
+    if (!viewport) return;
+    const clip = viewport.getBoundingClientRect();
+    // Pinned-left cells stay over the scrolling area; a value aligned to the
+    // raw viewport edge would hide behind them.
+    const pinned = element
+      .closest('.ag-row')
+      ?.querySelector('.ag-grid-pinned-left-cells')
+      ?.getBoundingClientRect();
+    const visibleLeft = Math.max(clip.left, pinned?.right ?? clip.left);
+    const box = element.getBoundingClientRect();
+    viewport.scrollLeft += box.left - visibleLeft - 8;
+  });
+}
+
+/**
+ * Photographs one native value inside the real, rendered grid: scroll the cell
+ * into the grid's own viewport (both axes), align its value start, centre the
+ * grid in the page so the fixed app header and emulator banner cannot cover it,
+ * prove the cell really intersects the rendered viewport, then capture that same
+ * grid element. The screenshot is the actual grid a person sees, never a
+ * fabricated image or a substitute cell.
+ */
+async function photographGridValue(
+  page: Page,
+  row: Locator,
+  column: string,
+  path: string,
+): Promise<void> {
+  const grid = resultsGrid(page);
+  const cell = row.locator(`.ag-cell[col-id="${column}"]`);
+  await cell.scrollIntoViewIfNeeded();
+  await expect(cell).toBeVisible();
+  await alignCellLeft(cell);
+  await expectRenderedInGrid(cell);
+  const rendered = grid.locator('ag-grid-angular');
+  await rendered.evaluate((element) =>
+    element.scrollIntoView({ block: 'center', inline: 'nearest' }),
+  );
+  await expect(cell).toBeInViewport();
+  await rendered.screenshot({ path });
+}
+
+/**
+ * Photographs the native identity, fraction, JSON, NULL and empty values in the
+ * grid's own rendered viewport. Each value is proven visible before its capture;
+ * the DOM assertions in {@link assertNativePage} still prove the values that a
+ * narrow column cannot show in full (for example the whole JSON document).
+ */
+async function photographNativeValues(
+  page: Page,
+  provider: ProviderCase,
+  ids: readonly string[],
+  proof: NativePageProof,
+  evidence: (name: string) => string,
+): Promise<void> {
+  const { identityColumn, fractionColumn, payloadColumn, nullableColumn, row, sequence } =
+    proof;
+  // The grid starts at its leading columns, where the native identity and the
+  // real fraction are both rendered.
+  await expect(
+    row.locator(`.ag-cell[col-id="${fractionColumn}"]`),
+  ).toHaveText(provider.fractionText(sequence));
+  await photographGridValue(page, row, fractionColumn, evidence('04-native-row.png'));
+  await photographGridValue(page, row, payloadColumn, evidence('04-native-json.png'));
+  const nullSequence = ids
+    .map((id) => sequenceOf(provider, id))
+    .find((value) => value % 5 === 0);
+  if (nullSequence !== undefined) {
+    const nullRow = await nativeRow(
+      page,
+      identityColumn,
+      provider.identityText(nullSequence),
+    );
+    await expect(
+      nullRow.locator(`.ag-cell[col-id="${nullableColumn}"]`),
+    ).toHaveText('null');
+    await photographGridValue(
+      page,
+      nullRow,
+      nullableColumn,
+      evidence('04-native-null.png'),
+    );
+  }
+  const emptySequence = ids
+    .map((id) => sequenceOf(provider, id))
+    .find((value) => value % 7 === 0 && value % 5 !== 0);
+  if (emptySequence !== undefined) {
+    const emptyRow = await nativeRow(
+      page,
+      identityColumn,
+      provider.identityText(emptySequence),
+    );
+    await expect(
+      emptyRow.locator(`.ag-cell[col-id="${nullableColumn}"]`),
+    ).toHaveText('');
+    await photographGridValue(
+      page,
+      emptyRow,
+      nullableColumn,
+      evidence('04-native-empty.png'),
+    );
+  }
+}
+
+/** Real forwarded requests since an offset; never a fabricated or truncated reply. */
+function forwardedSince(log: string, offset: number): number {
+  return [...readFileSync(log, 'utf8').slice(offset).matchAll(/^forward GET /gmu)]
+    .length;
+}
+
 // ---- native values -------------------------------------------------------
 
 function sequenceOf(provider: ProviderCase, id: string): number {
@@ -642,6 +1000,13 @@ async function nativeRow(
   identity: string,
 ): Promise<Locator> {
   const grid = resultsGrid(page);
+  // A previous capture may have scrolled the grid to a later column, which
+  // removes the identity column's cells from the DOM. Restore the real scroll
+  // position first, then wait for the rendered identity cells to come back.
+  await showLeadingColumns(grid);
+  await expect(
+    grid.locator(`.ag-cell[col-id="${identityColumn}"]`).first(),
+  ).toBeVisible();
   // `has` must be a bare, relative locator: a locator built from `grid` would
   // carry the grid ancestor into the filter and demand a nested grid.
   const candidates = grid
@@ -654,7 +1019,18 @@ async function nativeRow(
     const text = (
       await row.locator(`.ag-cell[col-id="${identityColumn}"]`).innerText()
     ).trim();
-    if (text === identity) return row;
+    if (text !== identity) continue;
+    // Return the row by the grid's own row index. The identity cell is only
+    // rendered while its column is in the horizontal scroll window, so a
+    // locator filtered by it stops matching as soon as another column is
+    // photographed; the row's own `row-index` keeps the same real row (and its
+    // other cells) addressable across that scroll.
+    const rowIndex = await row.getAttribute('row-index');
+    if (!rowIndex || !/^\d+$/u.test(rowIndex))
+      throw new Error(
+        `The results row for identity ${JSON.stringify(identity)} has no row index.`,
+      );
+    return grid.locator(`.ag-row[row-index="${rowIndex}"]`);
   }
   throw new Error(
     `No results row shows identity ${JSON.stringify(identity)} in its native column.`,
@@ -668,12 +1044,25 @@ async function nativeRow(
  * read through the real `col-id` resolved from the column header, and the first
  * row is derived from the exported page itself, so it does not assume an order.
  */
+interface NativePageProof {
+  readonly identityColumn: string;
+  readonly fractionColumn: string;
+  readonly payloadColumn: string;
+  readonly nullableColumn: string;
+  readonly sequence: number;
+  readonly row: Locator;
+}
+
 async function assertNativePage(
   page: Page,
   provider: ProviderCase,
   ids: readonly string[],
-): Promise<void> {
+): Promise<NativePageProof> {
   const grid = resultsGrid(page);
+  // Header cells are virtualized by the same horizontal window as body cells.
+  // A previous page's photographs may have left the grid scrolled right, so
+  // restore its real leading position before resolving any column id.
+  await showLeadingColumns(grid);
   const identityColumn = await gridColumnId(page, provider.identityColumn);
   const fractionColumn = await gridColumnId(page, provider.fractionColumn);
   const payloadColumn = await gridColumnId(page, 'payload');
@@ -690,13 +1079,26 @@ async function assertNativePage(
   await expect(row.locator(`.ag-cell[col-id="${fractionColumn}"]`)).toHaveText(
     provider.fractionText(sequence),
   );
-  await expect(row.locator(`.ag-cell[col-id="${payloadColumn}"]`)).toContainText(
-    `"sequence":${sequence}`,
-  );
+  const payload = row.locator(`.ag-cell[col-id="${payloadColumn}"]`);
+  await expect(payload).toContainText(`"sequence":${sequence}`);
+  if (provider.id === 'supabase') {
+    // Native JSON is displayed as JSON, including a selected document's own
+    // `type: value` pair and its own `__proto__` key. No DALGO envelope is
+    // invented and the key is never reinterpreted as a prototype.
+    await expect(payload).toContainText('"type":"value"');
+    await expect(payload).toContainText(
+      `"__proto__":"own-proto-${sequence}"`,
+    );
+  }
   const nullable = row.locator(`.ag-cell[col-id="${nullableColumn}"]`);
   if (sequence % 5 === 0) {
     await expect(nullable).toHaveClass(/dt-rg-null/u);
     await expect(nullable).toHaveText('null');
+  } else if (provider.id === 'supabase' && sequence % 7 === 0) {
+    // The fixture really has empty text as well as NULL; an empty string must
+    // not be drawn as the grid's NULL.
+    await expect(nullable).toHaveText('');
+    await expect(nullable).not.toHaveClass(/dt-rg-null/u);
   } else {
     await expect(nullable).toHaveText(`note-${sequence}`);
     await expect(nullable).not.toHaveClass(/dt-rg-null/u);
@@ -708,6 +1110,31 @@ async function assertNativePage(
   );
   await expect(nullCells.first()).toBeVisible();
   await expect(nullCells.first()).toHaveText('null');
+  if (provider.id === 'supabase') {
+    const emptySequence = ids
+      .map((id) => sequenceOf(provider, id))
+      .find((value) => value % 7 === 0 && value % 5 !== 0);
+    if (emptySequence !== undefined) {
+      const emptyRow = await nativeRow(
+        page,
+        identityColumn,
+        provider.identityText(emptySequence),
+      );
+      const emptyCell = emptyRow.locator(
+        `.ag-cell[col-id="${nullableColumn}"]`,
+      );
+      await expect(emptyCell).toHaveText('');
+      await expect(emptyCell).not.toHaveClass(/dt-rg-null/u);
+    }
+  }
+  return {
+    identityColumn,
+    fractionColumn,
+    payloadColumn,
+    nullableColumn,
+    sequence,
+    row,
+  };
 }
 
 // ---- the journey ---------------------------------------------------------
@@ -723,7 +1150,15 @@ async function journey(
     fixture.postgrest.bearer,
     fixture.postgrest.expiredBearer,
     fixture.postgrest.apiKey,
+    ...(fixture.supabase
+      ? [
+          fixture.supabase.bearer,
+          fixture.supabase.expiredBearer,
+          fixture.supabase.emptyBearer,
+        ]
+      : []),
   ];
+  const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
 
   // This lane runs no Sneat API backend. The guard answers only the documented
   // project-metadata read (503: no project metadata exists here) and the
@@ -736,18 +1171,34 @@ async function journey(
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
   await page.screenshot({ path: evidence('01-query-before-connect.png'), fullPage: true });
 
-  // Configure -> bad credentials -> good credentials -> discover/select -> connect.
+  // Configure -> bad credentials -> good credentials -> (discover/select or the
+  // configured contract) -> connect. The configured Supabase mode never offers
+  // or calls discovery; its relationship and guarantee are entered up front.
   await openConnectionDialog(page);
   await chooseProvider(page, provider);
   await fillInput(page, 'browser-provider-endpoint', provider.endpoint(fixture));
+  if (provider.configured) {
+    await configureKnownRelation(page, provider);
+    // Ionic's checkmark has a short paint transition; the property and host
+    // class above are the assertion, this only settles the evidence frame.
+    await page.waitForTimeout(250);
+    await page.screenshot({
+      path: evidence('02-configured-guarantee.png'),
+      fullPage: true,
+    });
+  }
   await fillCredentials(page, provider.badCredential(fixture));
   const failureText = await expectBadCredentialFailure(page, provider, fixture);
   await expect(page.getByTestId('browser-provider-test-success')).toHaveCount(0);
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
-  await discoverResource(page, provider);
-  await page.screenshot({ path: evidence('02-discovered.png'), fullPage: true });
-  await connect(page, provider);
+  if (provider.configured) {
+    await connectWithSingleRelationRead(page, provider, fixture, traffic);
+  } else {
+    await discoverResource(page, provider);
+    await page.screenshot({ path: evidence('02-discovered.png'), fullPage: true });
+    await connect(page, provider);
+  }
   await page.screenshot({ path: evidence('03-connected.png'), fullPage: true });
 
   const log = proxyLogPath(fixture, provider);
@@ -767,10 +1218,23 @@ async function journey(
   // the cursor the session retained. `Next` is the editor's own paging
   // control, and the runtime refuses a page read that names a set it does not
   // serve, so a page here is always a real native request at a bounded limit.
+  const firstPageOffset = readFileSync(log, 'utf8').length;
   await runToFirstPage(page);
+  if (provider.id === 'supabase') {
+    // The real server cap is 37, so one logical 100-row page is three forwarded
+    // physical reads (37 + 37 + 37, keeping an 11-row cached tail). Nothing is
+    // fabricated or truncated by the delay proxy.
+    expect(
+      forwardedSince(log, firstPageOffset),
+      'the first logical page must be three real capped physical reads',
+    ).toBe(3);
+  }
   const firstIds = await exportIds(page);
   expect(firstIds).toHaveLength(100);
-  await assertNativePage(page, provider, firstIds);
+  const firstProof = await assertNativePage(page, provider, firstIds);
+  if (provider.id === 'supabase') {
+    await photographNativeValues(page, provider, firstIds, firstProof, evidence);
+  }
   const pageOffset = readFileSync(log, 'utf8').length;
   const nextStarted = await beginNextPage(page, provider, fixture);
   assertBoundedCursorRequest(nextStarted, provider, true);
@@ -778,22 +1242,42 @@ async function journey(
   await expectPage(page, /Rows 1.*100/u, 100);
   await assertNoRunFailure(page);
   await expectCancelledBeforeForward(page, provider, fixture, pageOffset);
+  await page.locator('[aria-label="Result pages"]').scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: evidence('06-next-page-cancelled.png'),
+    fullPage: false,
+  });
   // The accepted page survives the abort byte for byte.
   expect(await exportIds(page)).toEqual(firstIds);
 
   // Retry the cancelled page through `Next` with the retained cursor; no fresh
   // Run stands in for it.
+  const retryOffset = readFileSync(log, 'utf8').length;
   const retried = waitForNativeQueryStart(page, provider, fixture);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   assertBoundedCursorRequest(await retried, provider, true);
   await expectPage(page, /Rows 101.*200/u, 100);
+  if (provider.id === 'supabase') {
+    expect(
+      forwardedSince(log, retryOffset),
+      'the retried page must continue with three more real capped reads',
+    ).toBe(3);
+  }
   const pageTwo = await exportIds(page);
   await assertNativePage(page, provider, pageTwo);
+  const lastOffset = readFileSync(log, 'utf8').length;
   const lastStarted = waitForNativeQueryStart(page, provider, fixture);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   // The last transport page is still bounded, even though it carries 50 rows.
   assertBoundedCursorRequest(await lastStarted, provider, true);
   await expectPage(page, /Rows 201.*250.*of 250/u, 50);
+  if (provider.id === 'supabase') {
+    // The 7th physical response is the real 28-row tail (37*6 + 28 = 250).
+    expect(
+      forwardedSince(log, lastOffset),
+      'the final logical page must be one real 28-row capped read',
+    ).toBe(1);
+  }
   const pageThree = await exportIds(page);
   await assertNativePage(page, provider, pageThree);
   const allIds = [...firstIds, ...pageTwo, ...pageThree];
@@ -827,11 +1311,16 @@ async function journey(
         .locator('input:not(.cloned-input)'),
     ).toHaveValue('');
   }
-  await page.screenshot({ path: evidence('05-reopened-without-credentials.png'), fullPage: true });
+  if (provider.configured) await expectConfiguredContractRestored(page, provider);
+  await page.screenshot({ path: evidence('07-reopened-without-credentials.png'), fullPage: true });
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
-  await discoverResource(page, provider);
-  await connect(page, provider);
+  if (provider.configured) {
+    await connectWithSingleRelationRead(page, provider, fixture, traffic);
+  } else {
+    await discoverResource(page, provider);
+    await connect(page, provider);
+  }
   await runToFirstPage(page);
 
   // Cold reload: the signed-in identity and the non-secret profile survive,
@@ -870,15 +1359,56 @@ async function journey(
       inputs.map((input) => (input as HTMLInputElement).value),
     );
   expect(restoredInputs).toContain(provider.fields.join(', '));
-  await page.screenshot({ path: evidence('06-cold-reload-restored.png'), fullPage: true });
+  if (provider.configured) {
+    await expectConfiguredContractRestored(page, provider);
+    // The native IndexedDB profile holds the exact selected field order and the
+    // owner guarantee with its explicit `user-guarantee` source. This is the
+    // real browser store, not a fake-indexeddb unit double.
+    const stored = JSON.parse(await storedProfileText(page)) as {
+      readonly profile: {
+        readonly resource?: string;
+        readonly schema?: { readonly tables?: readonly { readonly fields?: readonly string[] }[] };
+        readonly configuredMetadata?: unknown;
+      };
+    }[];
+    const profile = stored.find(
+      (entry) => entry.profile.resource === provider.resource,
+    );
+    expect(profile, 'the saved Supabase profile must survive a cold reload').toBeDefined();
+    expect(profile?.profile.schema?.tables?.[0]?.fields).toEqual(provider.fields);
+    expect(profile?.profile.configuredMetadata).toEqual({
+      kind: 'postgrest-known-relation',
+      identity: {
+        column: provider.identityColumn,
+        unique: true,
+        nonNull: true,
+        source: 'user-guarantee',
+      },
+    });
+  }
+  await page.screenshot({ path: evidence('08-cold-reload-restored.png'), fullPage: true });
 
   // The normal path still works after the reload: re-enter credentials,
   // reconnect and query for real.
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
-  await discoverResource(page, provider);
-  await connect(page, provider);
+  if (provider.configured) {
+    await connectWithSingleRelationRead(page, provider, fixture, traffic);
+  } else {
+    await discoverResource(page, provider);
+    await connect(page, provider);
+  }
   await runToFirstPage(page);
+
+  // Only the named relation may be addressed on the provider origin. In
+  // particular the configured Supabase path never asks for the OpenAPI
+  // metadata root, an admin route or any Go query backend.
+  const expectedProviderPath = nativeQueryPath(provider, fixture);
+  for (const entry of traffic)
+    expect(
+      entry.path,
+      `${entry.method} ${entry.path} is not the selected relation`,
+    ).toBe(expectedProviderPath);
 
   await assertNoSecrets(page, secrets, failureText);
 

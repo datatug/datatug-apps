@@ -970,13 +970,17 @@ jobs:
           if-no-files-found: ignore
 
   # Real CouchDB 3.5 and PostgreSQL 17 + PostgREST 16.5 behind the production
-  # web UI's CouchDB/PostgREST provider journeys. The lane owns its Firebase
+  # web UI's CouchDB/PostgREST provider journeys, plus a Supabase-style Kong
+  # 3.9.3 gateway in front of a dedicated capped PostgREST 16.5 instance for
+  # the configured Supabase journey. Kong's admin listener is off; its metadata
+  # root refuses the public fixture key through real key-auth + ACL and the user
+  # bearer is verified by PostgREST. The lane owns its Firebase
   # Auth/Firestore emulator ports, app server, loopback-only Docker services and
   # delay proxies; its globalTeardown verifies those exact owned resources are
   # gone and fails the run if they are not. Nothing here prunes Docker state or
   # discards an ownership record. The target is cache:false, retries are 0 and
   # the job invokes it unconditionally in full mode rather than through
-  # `nx affected`, so green means both named real-service journeys really ran.
+  # `nx affected`, so green means all three named real-service journeys really ran.
   e2e-browser-providers:
     if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
     timeout-minutes: 60

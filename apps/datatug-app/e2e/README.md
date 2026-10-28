@@ -14,7 +14,7 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
-| `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports |
+| `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, including a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance |
 | `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
 | `demo-sqlite-adventureworks.yml` (own workflow, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
@@ -29,10 +29,15 @@ out of `needs`.
 
 The `e2e-browser-providers` job runs `datatug-app:e2e-browser-providers` unconditionally in full mode (not through
 `nx affected`), with Playwright retries 0. It requires Docker with Compose and Java for the Firestore emulator, and it
-owns its CouchDB container, Compose project/volume, loopback ports, delay proxies, emulator ports and app server. Its
-globalTeardown fails the run when any owned resource is not verified gone; CI adds no prune or delete of its own. A
-failed run uploads screenshots only: traces and `tmp/browser-providers` are never uploaded because they can carry the
-run's fixture credentials and raw proxy logs.
+owns its CouchDB container, Compose project/volume, loopback ports, delay proxies, emulator ports and app server. The
+same owned Compose project also runs a dedicated PostgREST 16.5 instance capped at 37 rows behind a DB-less
+Kong 3.9.3 gateway: Kong's real key-auth + ACL refuse the exact OpenAPI metadata root to the public fixture key, keep
+the user bearer for PostgREST to verify, and add exact-origin CORS. Kong is an optional Supabase gateway, not a claim
+about every hosted or default deployment. The three production-UI journeys (CouchDB, PostgREST and configured
+Supabase) prove the physical cap continuation, cancellation, reopen and cold-reload paths. Its globalTeardown fails the
+run when any owned resource is not verified gone; CI adds no prune or delete of its own. A failed run uploads
+screenshots only: traces and `tmp/browser-providers` are never uploaded because they can carry the run's fixture
+credentials and raw proxy logs.
 
 ### Keeping every lane off DemoDB and the public OpenVaultDB API: five layers
 

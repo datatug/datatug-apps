@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareGithubPins } from '../helpers/github-pins-setup';
 import { cleanupOwned } from './cleanup';
@@ -23,6 +24,16 @@ const COUCH_IMAGE =
   'apache/couchdb@sha256:d6bc2568f38d9f568afdc09cb33b871608db861201d885e34769878049da43f2';
 const COUCH_DATABASE = 'browser_provider_orders';
 const POSTGREST_API_KEY = 'sb_publishable_datatug_e2e_browser_provider';
+const SUPABASE_RELATION = 'browser_provider_records';
+/**
+ * The public fixture key the browser sends as `apikey`. It selects Kong's
+ * `anon` consumer (ACL group `anon`); it is deliberately not the user JWT and
+ * not any Supabase service/admin key. Only this public value appears in the
+ * generated Kong declarative file.
+ */
+const SUPABASE_PUBLIC_KEY = 'sb_publishable_datatug_e2e_kong_fixture';
+const SUPABASE_USER_SUB = 'fixture-user';
+const SUPABASE_EMPTY_SUB = 'nobody';
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -53,16 +64,96 @@ function base64Url(value: Buffer | string): string {
     .replace(/=+$/u, '');
 }
 
-function mintJwt(secret: string, role: string, expiresInSeconds: number): string {
+function mintJwt(
+  secret: string,
+  role: string,
+  expiresInSeconds: number,
+  sub?: string,
+): string {
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = base64Url(
-    JSON.stringify({ role, iat: now - 60, exp: now + expiresInSeconds }),
+    JSON.stringify({
+      role,
+      iat: now - 60,
+      exp: now + expiresInSeconds,
+      ...(sub === undefined ? {} : { sub }),
+    }),
   );
   const signature = base64Url(
     createHmac('sha256', secret).update(`${header}.${payload}`).digest(),
   );
   return `${header}.${payload}.${signature}`;
+}
+
+/**
+ * The minimal Supabase-style DB-less declarative gateway. It mirrors the
+ * official Supabase pattern (an exact expression route for the OpenAPI root
+ * restricted to the admin ACL group, and a prefix route for relations allowed
+ * to the anon consumer) without importing the full stack, its dummy keys or
+ * its request-termiination blocks. No request-transformer is installed, so the
+ * browser's user bearer reaches PostgREST unchanged and PostgREST verifies its
+ * signature, role and expiry.
+ */
+function kongDeclarativeConfig(origin: string): string {
+  // A single literal Kong origin is advertised unconditionally (Kong's
+  // one-entry shortcut). An anchored regex keeps the native plugin on its
+  // request-origin matching path, so another browser origin gets no ACAO at
+  // all instead of being handed this lane's origin.
+  const originPattern = `^${origin.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`;
+  const cors = `      - name: cors
+        config:
+          origins: [${JSON.stringify(originPattern)}]
+          methods: [GET, OPTIONS]
+          headers: [Accept, Authorization, Content-Type, apikey]
+          exposed_headers: [Content-Range]
+          credentials: false
+          max_age: 600`;
+  return `_format_version: '2.1'
+_transform: true
+consumers:
+  - username: anon
+    keyauth_credentials:
+      - key: ${JSON.stringify(SUPABASE_PUBLIC_KEY)}
+acls:
+  - consumer: anon
+    group: anon
+services:
+  # The exact metadata root is admin-only. A valid public anon key reaches the
+  # real key-auth + ACL plugins and is refused with 403 by Kong itself.
+  - name: supabase-rest-openapi
+    url: http://supabase-rest:3000/
+    routes:
+      - name: supabase-rest-openapi-root
+        strip_path: true
+        expression: 'http.path == "/rest/v1/"'
+    plugins:
+${cors}
+      - name: key-auth
+        config:
+          hide_credentials: false
+      - name: acl
+        config:
+          hide_groups_header: true
+          allow: [admin]
+  # Every relation request keeps the user bearer; PostgREST decides the role.
+  - name: supabase-rest
+    url: http://supabase-rest:3000/
+    routes:
+      - name: supabase-rest-all
+        strip_path: true
+        paths:
+          - /rest/v1/
+    plugins:
+${cors}
+      - name: key-auth
+        config:
+          hide_credentials: false
+      - name: acl
+        config:
+          hide_groups_header: true
+          allow: [anon]
+`;
 }
 
 /** Secrets this run must never print, in any message, on any path. */
@@ -99,6 +190,30 @@ function run(args: string[], env?: NodeJS.ProcessEnv): string {
       { cause: error },
     );
   }
+}
+
+/**
+ * Sends a request with headers Node's `fetch` may treat as forbidden (notably
+ * `Origin`, which a browser really sends). It never logs or retains a body.
+ */
+function rawRequest(
+  url: string,
+  method: string,
+  headers: Readonly<Record<string, string>>,
+): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string | string[] | undefined>> }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, { method, headers }, (response) => {
+      response.resume();
+      response.once('end', () =>
+        resolve({
+          status: response.statusCode ?? 0,
+          headers: response.headers,
+        }),
+      );
+    });
+    request.once('error', reject);
+    request.end();
+  });
 }
 
 async function couchAdmin(
@@ -166,8 +281,23 @@ async function setup(): Promise<void> {
   const runtime = runtimeDir();
   mkdirSync(runtime, { recursive: true });
 
-  const [couchPort, postgresPort, postgrestPort, couchProxyPort, postgrestProxyPort] =
-    await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()]);
+  const [
+    couchPort,
+    postgresPort,
+    postgrestPort,
+    kongPort,
+    couchProxyPort,
+    postgrestProxyPort,
+    supabaseProxyPort,
+  ] = await Promise.all([
+    freePort(),
+    freePort(),
+    freePort(),
+    freePort(),
+    freePort(),
+    freePort(),
+    freePort(),
+  ]);
 
   const adminPassword = `admin-${randomBytes(12).toString('hex')}`;
   const reader = `reader_${randomBytes(6).toString('hex')}`;
@@ -180,11 +310,24 @@ async function setup(): Promise<void> {
   const couchProxy = `http://127.0.0.1:${couchProxyPort}`;
   const postgrestDirect = `http://127.0.0.1:${postgrestPort}`;
   const postgrestProxy = `http://127.0.0.1:${postgrestProxyPort}`;
+  const kongDirect = `http://127.0.0.1:${kongPort}`;
+  const supabaseProxy = `http://127.0.0.1:${supabaseProxyPort}`;
+
+  // Generated before `compose up`, so a failed start still records the exact
+  // path and environment the teardown must interpolate. The file is world-
+  // readable only so the unprivileged Kong container can mount it; it carries
+  // the public fixture key and no signing secret or admin token.
+  const kongConfigPath = join(runtime, 'kong.yml');
+  writeFileSync(kongConfigPath, kongDeclarativeConfig(APP_ORIGIN), {
+    mode: 0o644,
+  });
 
   const composeConfig = join(__dirname, 'compose.yml');
   const composeEnv = Object.freeze({
     POSTGRES_PORT: String(postgresPort),
     POSTGREST_PORT: String(postgrestPort),
+    KONG_PROXY_PORT: String(kongPort),
+    KONG_CONFIG_FILE: kongConfigPath,
     BROWSER_PROVIDER_JWT_SECRET: jwtSecret,
     BROWSER_PROVIDER_CORS_ORIGIN: APP_ORIGIN,
   });
@@ -230,6 +373,14 @@ async function setup(): Promise<void> {
       bearer: '',
       expiredBearer: '',
       apiKey: POSTGREST_API_KEY,
+    },
+    supabase: {
+      directUrl: `${kongDirect}/rest/v1/`,
+      proxyUrl: `${supabaseProxy}/rest/v1/`,
+      apiKey: SUPABASE_PUBLIC_KEY,
+      bearer: '',
+      expiredBearer: '',
+      emptyBearer: '',
     },
     proxies: [],
     logs: [],
@@ -339,10 +490,20 @@ async function setup(): Promise<void> {
   run([...composeArgs, 'up', '-d'], composeEnv);
   const postgresId = run([...composeArgs, 'ps', '-q', 'postgres'], composeEnv).trim();
   const postgrestId = run([...composeArgs, 'ps', '-q', 'postgrest'], composeEnv).trim();
-  if (!postgresId || !postgrestId)
-    throw new Error('The owned Compose project did not start both fixture services.');
+  const supabaseRestId = run([...composeArgs, 'ps', '-q', 'supabase-rest'], composeEnv).trim();
+  const kongId = run([...composeArgs, 'ps', '-q', 'kong'], composeEnv).trim();
+  if (!postgresId || !postgrestId || !supabaseRestId || !kongId)
+    throw new Error('The owned Compose project did not start every fixture service.');
   assertLoopbackBindings('owned PostgreSQL', postgresId, '5432/tcp', postgresPort);
   assertLoopbackBindings('owned PostgREST', postgrestId, '3000/tcp', postgrestPort);
+  assertLoopbackBindings('owned Kong', kongId, '8000/tcp', kongPort);
+  // The Supabase REST instance is reachable only over the owned Compose
+  // network through Kong; it publishes no host port at all. Kong publishes only
+  // its proxy, never its admin listener.
+  if (Object.keys(portBindings(supabaseRestId)).length)
+    throw new Error('owned Supabase PostgREST must not publish a host port');
+  if (Object.keys(portBindings(kongId)).join(',') !== '8000/tcp')
+    throw new Error('owned Kong must publish only its loopback proxy port');
 
   await waitFor('PostgREST', 120_000, async () => {
     const response = await fetch(`${postgrestDirect}/`);
@@ -395,6 +556,237 @@ async function setup(): Promise<void> {
   ).json()) as unknown[];
   if (writeLeak.length)
     throw new Error('PostgREST accepted a reader write: the probe row is readable.');
+
+  // --- Supabase-style Kong gateway and capped PostgREST --------------------
+  const supabaseBearer = mintJwt(
+    jwtSecret,
+    'authenticated',
+    3600,
+    SUPABASE_USER_SUB,
+  );
+  const supabaseExpiredBearer = mintJwt(
+    jwtSecret,
+    'authenticated',
+    -3600,
+    SUPABASE_USER_SUB,
+  );
+  const supabaseEmptyBearer = mintJwt(
+    jwtSecret,
+    'authenticated',
+    3600,
+    SUPABASE_EMPTY_SUB,
+  );
+  for (const token of [
+    supabaseBearer,
+    supabaseExpiredBearer,
+    supabaseEmptyBearer,
+  ])
+    secrets.add(token);
+  persist({
+    ...state,
+    supabase: {
+      directUrl: `${kongDirect}/rest/v1/`,
+      proxyUrl: `${supabaseProxy}/rest/v1/`,
+      apiKey: SUPABASE_PUBLIC_KEY,
+      bearer: supabaseBearer,
+      expiredBearer: supabaseExpiredBearer,
+      emptyBearer: supabaseEmptyBearer,
+    },
+  });
+
+  const supabaseHeaders = (
+    token: string,
+  ): Readonly<Record<string, string>> => ({
+    apikey: SUPABASE_PUBLIC_KEY,
+    authorization: `Bearer ${token}`,
+  });
+  const supabaseRelation = `${kongDirect}/rest/v1/${SUPABASE_RELATION}`;
+
+  // Kong is ready when the exact metadata root answers 403 for the valid public
+  // key: that refusal is produced by the real key-auth + admin-only ACL route,
+  // not by a request-termination plugin or an injected body.
+  await waitFor('Supabase Kong metadata root', 120_000, async () => {
+    const response = await fetch(`${kongDirect}/rest/v1/`, {
+      headers: { apikey: SUPABASE_PUBLIC_KEY },
+    });
+    return response.status === 403;
+  });
+  const openApiRoot = await fetch(`${kongDirect}/rest/v1/`, {
+    headers: { apikey: SUPABASE_PUBLIC_KEY },
+  });
+  if (openApiRoot.status !== 403)
+    throw new Error(
+      `the configured Supabase metadata root exited HTTP ${openApiRoot.status} for the public key, want 403`,
+    );
+
+  await waitFor('Supabase Kong relation', 120_000, async () => {
+    const response = await fetch(
+      `${supabaseRelation}?select=record_id&limit=1`,
+      { headers: supabaseHeaders(supabaseBearer) },
+    );
+    return response.status === 200;
+  });
+
+  // The user JWT (not the public key alone) is what PostgREST verifies. The
+  // dedicated instance caps every response at 37 rows, which is the real
+  // short-page behavior the journey continues through.
+  const cappedPage = await fetch(
+    `${supabaseRelation}?select=record_id&order=record_id.asc&limit=100`,
+    { headers: supabaseHeaders(supabaseBearer) },
+  );
+  if (!cappedPage.ok)
+    throw new Error(
+      `the configured Supabase relation is not readable by the fixture user: HTTP ${cappedPage.status}`,
+    );
+  const cappedRows = (await cappedPage.json()) as { readonly record_id?: unknown }[];
+  if (cappedRows.length !== 37)
+    throw new Error(
+      `the Supabase PostgREST cap returned ${cappedRows.length} rows for limit 100, want the fixed server cap 37`,
+    );
+
+  const countRows = (where: string): string =>
+    run([
+      ...composeArgs,
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '-U',
+      'postgres',
+      '-d',
+      'appdb',
+      '-tAc',
+      `select count(*) from app.${SUPABASE_RELATION} where ${where}`,
+    ]).trim();
+  const visibleCount = countRows("owner_sub = 'fixture-user'");
+  const hiddenCount = countRows("owner_sub = 'other-user'");
+  if (visibleCount !== '250' || hiddenCount !== '20')
+    throw new Error(
+      `the Supabase seed has ${visibleCount} visible and ${hiddenCount} hidden rows, want 250 and 20`,
+    );
+  // The other owner's rows really exist, and the user token really cannot see
+  // them: this is RLS, not a table that happens to be short.
+  const hiddenVisible = (await (
+    await fetch(`${supabaseRelation}?select=record_id&record_id=eq.9001`, {
+      headers: supabaseHeaders(supabaseBearer),
+    })
+  ).json()) as unknown[];
+  if (hiddenVisible.length)
+    throw new Error('RLS leaked another owner’s Supabase row to the fixture user.');
+  const ownVisible = (await (
+    await fetch(`${supabaseRelation}?select=record_id&record_id=eq.1`, {
+      headers: supabaseHeaders(supabaseBearer),
+    })
+  ).json()) as unknown[];
+  if (ownVisible.length !== 1)
+    throw new Error('the fixture user cannot read its own seeded Supabase row.');
+
+  // A real empty RLS-visible result for another subject, not a fabricated [].
+  const emptyRead = await fetch(
+    `${supabaseRelation}?select=record_id&limit=10`,
+    { headers: supabaseHeaders(supabaseEmptyBearer) },
+  );
+  if (!emptyRead.ok)
+    throw new Error(
+      `the empty-subject Supabase read exited HTTP ${emptyRead.status}, want 200`,
+    );
+  const emptyRows = (await emptyRead.json()) as unknown[];
+  if (emptyRows.length)
+    throw new Error('the empty subject unexpectedly saw Supabase rows.');
+
+  // A real negative write by the least-privilege role, then a row-absence
+  // check so a 401/403 alone cannot hide a silent insert.
+  const supabaseWrite = await fetch(supabaseRelation, {
+    method: 'POST',
+    headers: {
+      ...supabaseHeaders(supabaseBearer),
+      'content-type': 'application/json',
+      prefer: 'return=minimal',
+    },
+    body: JSON.stringify({
+      record_id: 990001,
+      title: 'supabase write probe',
+      amount: 1,
+      nullable: null,
+      payload: { probe: true },
+      owner_sub: SUPABASE_USER_SUB,
+      created_at: new Date().toISOString(),
+    }),
+  });
+  if (supabaseWrite.status !== 401 && supabaseWrite.status !== 403)
+    throw new Error(
+      `Supabase user write probe exited HTTP ${supabaseWrite.status}, want 401 or 403`,
+    );
+  const supabaseWriteLeak = (await (
+    await fetch(`${supabaseRelation}?select=record_id&record_id=eq.990001`, {
+      headers: supabaseHeaders(supabaseBearer),
+    })
+  ).json()) as unknown[];
+  if (supabaseWriteLeak.length)
+    throw new Error('Supabase accepted a user write: the probe row is readable.');
+
+  // Bounded real negative relations: a native 400 for a missing selected
+  // column, and real duplicate/NULL/unsafe identity values the provider must
+  // refuse rather than round, coerce or drop.
+  const missingColumn = await fetch(
+    `${kongDirect}/rest/v1/negative_missing_column?select=record_id,absent_column&limit=1`,
+    { headers: supabaseHeaders(supabaseBearer) },
+  );
+  if (missingColumn.status !== 400)
+    throw new Error(
+      `the missing selected column probe exited HTTP ${missingColumn.status}, want 400`,
+    );
+  const duplicateRows = (await (
+    await fetch(
+      `${kongDirect}/rest/v1/negative_duplicate_identity?select=record_id&order=record_id.asc&limit=100`,
+      { headers: supabaseHeaders(supabaseBearer) },
+    )
+  ).json()) as { readonly record_id?: unknown }[];
+  if (
+    new Set(duplicateRows.map((row) => String(row.record_id))).size ===
+    duplicateRows.length
+  )
+    throw new Error('the duplicate-identity fixture did not return a real duplicate.');
+  const nullRows = (await (
+    await fetch(
+      `${kongDirect}/rest/v1/negative_null_identity?select=record_id&order=record_id.asc&limit=100`,
+      { headers: supabaseHeaders(supabaseBearer) },
+    )
+  ).json()) as { readonly record_id?: unknown }[];
+  if (!nullRows.some((row) => row.record_id === null))
+    throw new Error('the null-identity fixture did not return a real NULL identity.');
+  const unsafeResponse = await fetch(
+    `${kongDirect}/rest/v1/negative_unsafe_identity?select=record_id&order=record_id.asc&limit=100`,
+    { headers: supabaseHeaders(supabaseBearer) },
+  );
+  const unsafeText = await unsafeResponse.text();
+  if (!unsafeResponse.ok || !unsafeText.includes('9007199254740993'))
+    throw new Error(
+      'the unsafe-identity fixture did not return the real 2^53+1 identity.',
+    );
+
+  // Exact-origin native Kong CORS: the app origin is allowed, another origin
+  // is not. Nothing here disables browser policy or injects a response.
+  const supabasePreflight = await rawRequest(supabaseRelation, 'OPTIONS', {
+    origin: APP_ORIGIN,
+    'access-control-request-method': 'GET',
+    'access-control-request-headers': 'authorization,apikey',
+  });
+  const allowedOrigin = supabasePreflight.headers['access-control-allow-origin'];
+  if (allowedOrigin !== APP_ORIGIN)
+    throw new Error(
+      `Kong CORS does not allow ${APP_ORIGIN} (allow-origin ${JSON.stringify(allowedOrigin)})`,
+    );
+  const deniedPreflight = await rawRequest(supabaseRelation, 'OPTIONS', {
+    origin: 'http://127.0.0.1:19201',
+    'access-control-request-method': 'GET',
+    'access-control-request-headers': 'authorization,apikey',
+  });
+  const deniedOrigin = deniedPreflight.headers['access-control-allow-origin'];
+  if (deniedOrigin !== undefined)
+    throw new Error(
+      `Kong CORS authorized an origin that is not this lane’s app (allow-origin ${JSON.stringify(deniedOrigin)}, server ${JSON.stringify(deniedPreflight.headers['server'])}).`,
+    );
 
   // --- Exact-origin CORS, checked before a browser is opened ---------------
   const couchPreflight = await fetch(`${couchDirect}/${COUCH_DATABASE}/_find`, {
@@ -455,11 +847,19 @@ async function setup(): Promise<void> {
 
   const couchLog = join(runtime, 'couch-proxy.log');
   const postgrestLog = join(runtime, 'postgrest-proxy.log');
+  const supabaseLog = join(runtime, 'supabase-proxy.log');
   await startProxy(couchProxyPort, couchDirect, 'POST', '/_find$', couchLog);
   await startProxy(postgrestProxyPort, postgrestDirect, 'GET', '^/orders$', postgrestLog);
+  await startProxy(
+    supabaseProxyPort,
+    kongDirect,
+    'GET',
+    `^/rest/v1/${SUPABASE_RELATION}$`,
+    supabaseLog,
+  );
 
   process.stdout.write(
-    `browser-provider fixtures ready: CouchDB ${couchDirect}/${COUCH_DATABASE}, PostgREST ${postgrestDirect}, app ${APP_ORIGIN}\n`,
+    `browser-provider fixtures ready: CouchDB ${couchDirect}/${COUCH_DATABASE}, PostgREST ${postgrestDirect}, Supabase Kong ${kongDirect}, app ${APP_ORIGIN}\n`,
   );
 }
 

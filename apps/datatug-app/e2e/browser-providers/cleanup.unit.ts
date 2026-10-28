@@ -26,6 +26,8 @@ interface Fixture {
 function fixture(composeEnv: Record<string, string> = {
   POSTGRES_PORT: '54321',
   POSTGREST_PORT: '54322',
+  KONG_PROXY_PORT: '54330',
+  KONG_CONFIG_FILE: '/tmp/private-runtime/kong.yml',
   BROWSER_PROVIDER_JWT_SECRET: JWT_SECRET,
   BROWSER_PROVIDER_CORS_ORIGIN: 'http://127.0.0.1:19200',
 }): Fixture {
@@ -61,6 +63,14 @@ function fixture(composeEnv: Record<string, string> = {
       bearer: BEARER,
       expiredBearer: 'run-only-expired-bearer',
       apiKey: 'sb_publishable_test',
+    },
+    supabase: {
+      directUrl: 'http://127.0.0.1:54328/rest/v1/',
+      proxyUrl: 'http://127.0.0.1:54329/rest/v1/',
+      apiKey: 'sb_publishable_test_kong',
+      bearer: 'run-only-supabase-bearer',
+      expiredBearer: 'run-only-supabase-expired-bearer',
+      emptyBearer: 'run-only-supabase-empty-bearer',
     },
     proxies: [],
     logs: [],
@@ -133,6 +143,13 @@ test('a failed teardown retains exact ownership and a retry removes the run with
   assert.equal(retained.postgrest.compose.project, PROJECT);
   assert.equal(retained.postgrest.compose.env['BROWSER_PROVIDER_JWT_SECRET'], JWT_SECRET);
   assert.deepEqual(retained.postgrest.compose.configFiles, state.postgrest.compose.configFiles);
+  // The new Supabase gateway ownership is retained with the same exact record:
+  // its Kong proxy URL and user tokens are never silently dropped.
+  assert.deepEqual(retained.supabase, state.supabase);
+  assert.deepEqual(
+    retained.postgrest.compose.env['KONG_PROXY_PORT'],
+    state.postgrest.compose.env['KONG_PROXY_PORT'],
+  );
 
   // The retry uses the SAME recorded project, files, working directory and
   // environment; nothing is substituted.
