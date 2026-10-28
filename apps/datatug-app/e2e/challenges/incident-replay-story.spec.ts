@@ -613,9 +613,33 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     // real no-resubmit/no-regrade proof for the accepted revisit.
     await page.goto(chapterUrl('retry-evidence'));
     await expectShellChapter(page, 'retry-evidence');
-    await expect(status).toHaveAttribute('data-status', 'complete', {
-      timeout: 60_000,
-    });
+    // The restored chapter is a completed-mode view: every Guided step is
+    // completed and there is intentionally no active step, so the shell renders
+    // no step status at all. Prove that whole view instead of inventing one.
+    await expect(page.getByTestId('walkthrough-terminal')).toHaveText(
+      'All steps in this mode are completed.',
+    );
+    const chapterCard = page.getByTestId('walkthrough-chapter');
+    for (const stepTitle of [
+      'Investigate with the team, then debrief',
+      'Solve the pinned challenge',
+    ]) {
+      const stepItem = chapterCard.getByRole('listitem').filter({
+        has: page.getByRole('heading', {
+          level: 2,
+          name: stepTitle,
+          exact: true,
+        }),
+      });
+      await expect(stepItem).toHaveCount(1);
+      await expect(
+        stepItem.getByText('Completed', { exact: true }),
+      ).toBeVisible();
+    }
+    await expect(page.getByTestId('walkthrough-shell-next')).toHaveText(
+      'Next: Prove the root cause',
+    );
+    await expect(status).toHaveCount(0);
     await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeHidden();
     const workersAfterRevisit = await workerActivity(page);
     expect(workersAfterRevisit.workers).toBe(0);
