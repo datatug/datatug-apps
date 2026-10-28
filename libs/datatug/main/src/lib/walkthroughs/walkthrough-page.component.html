@@ -345,6 +345,22 @@
           </ion-card-content>
         </ion-card>
 
+        @if (state.trainingSummary(); as summary) {
+          <ion-card data-testid="walkthrough-training-summary">
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h2>{{ summary.solvedLabel }}</h2>
+                <p>{{ summary.checkpointLabel }}</p>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              <p>{{ summary.assistanceLabel }}</p>
+              <p class="walkthrough-step-note">{{ summary.revisionLabel }}</p>
+              <p>{{ summary.completionLabel }}</p>
+            </ion-card-content>
+          </ion-card>
+        }
+
         @if (state.resume(); as resume) {
           <ion-card data-testid="walkthrough-resume">
             <ion-item-divider color="light">

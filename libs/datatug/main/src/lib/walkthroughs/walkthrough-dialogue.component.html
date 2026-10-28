@@ -51,7 +51,16 @@
               <span class="context-badge">Fictional context · supplied</span>
             }
           </p>
-          <p class="text">{{ item.text }}</p>
+          <p
+            class="text"
+            [attr.data-typing]="typingFor(item) ? 'true' : null"
+            [attr.data-transition]="
+              typingFor(item) ? view().typing?.transition : null
+            "
+          >
+            <span class="visually-hidden">{{ item.text }}</span>
+            <span aria-hidden="true">{{ visibleText(item) }}</span>
+          </p>
           @if (item.attachmentIds.length > 0) {
             <p class="attachments">
               Attachments:
@@ -140,6 +149,25 @@
             [attr.data-testid]="'walkthrough-dialogue-speed-' + speed"
           >
             {{ speed }}×
+          </option>
+        }
+      </select>
+    </label>
+
+    <label class="typing">
+      Typing
+      <select
+        data-testid="walkthrough-dialogue-typing"
+        [disabled]="!view().canSeek"
+        (change)="setTypingPreset($event)"
+      >
+        @for (preset of typingPresets; track preset.value) {
+          <option
+            [value]="preset.value"
+            [selected]="view().typingPreset === preset.value"
+            [attr.data-testid]="'walkthrough-dialogue-typing-' + preset.value"
+          >
+            {{ preset.label }}
           </option>
         }
       </select>

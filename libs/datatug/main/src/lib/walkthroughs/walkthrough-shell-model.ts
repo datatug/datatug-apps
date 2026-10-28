@@ -41,6 +41,29 @@ export interface WalkthroughShellChecklistRow {
   readonly current: boolean;
 }
 
+/**
+ * Genuine training progress composed by the parent from accepted completions
+ * and completed steps only. It never counts Watch, seek, skip or acknowledgement
+ * as learner credit.
+ */
+export interface WalkthroughTrainingCompletionView {
+  readonly solvedLabel: string;
+  readonly checkpointLabel: string;
+  readonly assistanceLabel: string;
+  readonly revisionLabel: string;
+  readonly completionLabel: string;
+  readonly complete: boolean;
+  /** Earlier chapters with unfinished or skipped work, as real guide links. */
+  readonly incomplete: readonly {
+    readonly chapterId: string;
+    readonly title: string;
+    readonly href: string;
+    readonly statusLabel: string;
+  }[];
+  /** True on the final declared chapter, where the end offer belongs. */
+  readonly endOffer: boolean;
+}
+
 /** A parent-composed busy/refusal notice, rendered as plain text. */
 export interface WalkthroughShellNotice {
   readonly text: string;
@@ -91,6 +114,8 @@ export interface WalkthroughShellView {
   readonly focusRequest?: number;
   /** Parent-composed polite announcement, for example a completion from a signal. */
   readonly announcement?: string;
+  /** `/2` genuine progress and, on the final chapter, the end offer. */
+  readonly completion?: WalkthroughTrainingCompletionView;
   /**
    * The admitted scripted-dialogue segment of the current step, when it is a
    * `/2` dialogue step. Absent for `/1` and for every non-dialogue step, so the
@@ -114,4 +139,5 @@ export type WalkthroughShellCommand =
   | { readonly kind: 'explore' }
   | { readonly kind: 'exit' }
   | { readonly kind: 'copy-link' }
-  | { readonly kind: 'select-step'; readonly stepId: string };
+  | { readonly kind: 'select-step'; readonly stepId: string }
+  | { readonly kind: 'open-chapter'; readonly chapterId: string };

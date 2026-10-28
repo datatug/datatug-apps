@@ -15,7 +15,11 @@ import {
 } from './walkthrough-page.component';
 import { WalkthroughReadinessService } from './walkthrough-readiness.service';
 import { WALKTHROUGH_TAB_STORE } from './walkthrough-route-coordinator';
-import { WalkthroughStateStore } from './walkthrough-state';
+import {
+  WalkthroughStateStore,
+  type WalkthroughTrainingPins,
+  type WalkthroughTrainingState,
+} from './walkthrough-state';
 import {
   WALKTHROUGH_TRAINING_COPY,
 } from './walkthrough-training-copy';
@@ -568,6 +572,48 @@ describe('guided /2 training runtime', () => {
     harness.detectChanges();
   }
 
+  function pins(commit = COMMIT_A): WalkthroughTrainingPins {
+    return {
+      contentPin: { kind: 'git', commit },
+      declarationSha256: fixture.bundle.declarationSha256,
+      narrativeSha256: fixture.bundle.narrativeSha256,
+      trainingPackageSha256: fixture.bundle.trainingPackageSha256,
+    };
+  }
+
+  function acceptedSolve(
+    assisted: boolean | undefined,
+    attemptId: string,
+  ): WalkthroughTrainingState['completions'][number] {
+    return {
+      chapterId: 'intro',
+      challengeStepId: 'solve',
+      challengeId: 'retry-query',
+      challengeRevision: '1',
+      checkpointId: 'result',
+      attemptId,
+      submissionGeneration: '1',
+      outcome: 'passed',
+      complete: true,
+      ...(assisted === undefined ? {} : { assisted }),
+    };
+  }
+
+  function trainingRecord(
+    completions: WalkthroughTrainingState['completions'],
+    commit = COMMIT_A,
+  ): WalkthroughTrainingState {
+    return {
+      namespace: 'datatug-walkthrough/2',
+      version: 1,
+      declaringProject: PROJECT,
+      walkthroughId: 'replay',
+      pins: pins(commit),
+      authorityGeneration: '1',
+      completions,
+    };
+  }
+
   it('detects /2, loads the training source and never treats it as /1', async () => {
     await open('intro');
     expect(read).toHaveBeenCalled();
@@ -875,6 +921,116 @@ describe('guided /2 training runtime', () => {
     expect(solveStep(state)?.status).toBe('pending');
   });
 
+  it('never turns a finished Watch into Play validation', async () => {
+    const { harness, state } = await open('intro');
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    const firstIndex = state.dialogue()?.firstIndex ?? 0;
+    const lastIndex = state.dialogue()?.lastIndex ?? 0;
+
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: true });
+    state.runDialogueCommand({ kind: 'mode', mode: 'watch' });
+    state.runDialogueCommand({ kind: 'seek', index: firstIndex });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.status).toBe('ended');
+    });
+    // Watch showed the labelled reference outcome and credited nothing.
+    expect(solveStep(state)?.status).toBe('pending');
+    expect(discussionStep(state)?.status).toBe('pending');
+
+    // Switching back to Play and replaying from the start must stop at the
+    // unresolved mapped checkpoint, without any native validation.
+    state.runDialogueCommand({ kind: 'mode', mode: 'play' });
+    state.runDialogueCommand({ kind: 'seek', index: firstIndex });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.waiting).toBe(true);
+    });
+    expect(state.dialogue()?.cursor).toBe(firstIndex);
+    expect(state.dialogue()?.wait?.stepId).toBe('solve');
+    expect(solveStep(state)?.status).toBe('pending');
+    expect(discussionStep(state)?.status).toBe('pending');
+
+    // Seeking past the checkpoint inside Play is a preview: the next Play tick
+    // still clamps to the unresolved barrier instead of completing.
+    state.runDialogueCommand({ kind: 'seek', index: lastIndex });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.waiting).toBe(true);
+    });
+    expect(state.dialogue()?.cursor).toBe(firstIndex);
+    expect(discussionStep(state)?.status).toBe('pending');
+  });
+
+  it('stops a mid-Watch switch to Play at the unresolved checkpoint', async () => {
+    const { harness, state } = await open('intro');
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    const firstIndex = state.dialogue()?.firstIndex ?? 0;
+
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: true });
+    state.runDialogueCommand({ kind: 'mode', mode: 'watch' });
+    state.runDialogueCommand({ kind: 'seek', index: firstIndex });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(
+        state
+          .dialogue()
+          ?.items.some(
+            (item) =>
+              item.kind === 'message' &&
+              item.text === 'Chapter one context line.',
+          ),
+      ).toBe(true);
+    });
+
+    // The real native attempt arrives while the reference view is playing. It
+    // must survive the Play lifetime rebuild instead of being discarded.
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-after-watch',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-after-watch',
+    });
+
+    // The reference projection is past the barrier; Play must re-open it.
+    state.runDialogueCommand({ kind: 'mode', mode: 'play' });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.waiting).toBe(true);
+    });
+    expect(state.dialogue()?.cursor).toBe(firstIndex);
+    expect(solveStep(state)?.status).toBe('pending');
+    expect(discussionStep(state)?.status).toBe('pending');
+
+    // A genuine accepted native pass still resumes this exact wait.
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-after-watch',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-after-watch',
+      outcome: 'passed',
+      complete: true,
+      assisted: false,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.status).toBe('ended');
+    });
+    expect(solveStep(state)?.status).toBe('complete');
+    expect(discussionStep(state)?.status).toBe('complete');
+  });
+
   it('pauses without advancing, and explicit Next alone changes chapters', async () => {
     const { harness, state } = await open('intro');
     state.runShellCommand({ kind: 'next' });
@@ -957,6 +1113,9 @@ describe('guided /2 training runtime', () => {
     state.runShellCommand({ kind: 'next' });
     await settle(harness);
     expect(state.cursorStepId()).toBe('follow-discussion');
+    // A dialogue step's authored `none` target is presented here; it is not a
+    // missing page and must not raise the generic notice.
+    expect(state.shellView()?.notice).toBeNull();
     const dialogue = state.dialogue();
     expect(dialogue?.segmentId).toBe('follow-talk');
     const messages = dialogue?.items.filter((item) => item.kind === 'message') ?? [];
@@ -1040,6 +1199,8 @@ describe('guided /2 training runtime', () => {
       expect(state.phase()).toBe('ready');
     });
     expect(solveStep(state)?.status).toBe('pending');
+    expect(state.trainingSummary()?.solvedChallengeChapters).toBe(0);
+    expect(state.trainingSummary()?.assistance).toBe('none');
     // The previous narrative position belongs to the old pin: any re-admitted
     // dialogue starts at its declared beginning with no settled transcript.
     expect(
@@ -1105,6 +1266,295 @@ describe('guided /2 training runtime', () => {
       expect(state.phase()).toBe('ready');
     });
     expect(solveStep(state)?.status).toBe('pending');
+  });
+
+  it('defaults reduced motion from the operating system when nothing is stored', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+      })),
+    );
+    try {
+      const { state } = await open('intro');
+      expect(state.reducedMotion()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('paces the authored typing rate and shows settled text when seeking', async () => {
+    const { harness, state } = await open('intro');
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-typing',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-typing',
+    });
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-typing',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-typing',
+      outcome: 'passed',
+      complete: true,
+      assisted: false,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(solveStep(state)?.status).toBe('complete');
+    });
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    // This proof is about motion; an explicit choice also pins the OS default.
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: false });
+    await settle(harness);
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.typing).toBeDefined();
+    });
+    const message = state
+      .dialogue()
+      ?.items.find(
+        (item) =>
+          item.kind === 'message' &&
+          item.text === 'Chapter one context line.',
+      );
+    const typing = state.dialogue()?.typing;
+    expect(message).toBeDefined();
+    const characters = Array.from(
+      message?.kind === 'message' ? message.text : '',
+    ).length;
+    expect(typing?.characterCount).toBe(characters);
+    // The authored default preset is natural · 30 cps at the 1× speed stop.
+    expect(typing?.durationMs).toBe(Math.ceil((characters * 1000) / 30));
+    expect(state.dialogue()?.typingPreset).toBe('authored');
+
+    // Pause freezes the same transient reveal; the settled content is intact.
+    state.runDialogueCommand({ kind: 'pause' });
+    expect(state.dialogue()?.status).toBe('paused');
+    expect(state.dialogue()?.typing?.itemId).toBe(typing?.itemId);
+    expect(
+      state
+        .dialogue()
+        ?.items.some(
+          (item) =>
+            item.kind === 'message' &&
+            item.text === 'Chapter one context line.',
+        ),
+    ).toBe(true);
+
+    // A seek is a direct reconstruction: no animation, full settled text.
+    state.runDialogueCommand({
+      kind: 'seek',
+      index: (state.dialogue()?.firstIndex ?? 0) + 1,
+    });
+    await settle(harness);
+    expect(state.dialogue()?.typing).toBeUndefined();
+    expect(
+      state
+        .dialogue()
+        ?.items.find(
+          (item) =>
+            item.kind === 'message' &&
+            item.text === 'Chapter one context line.',
+        ),
+    ).toBeDefined();
+  });
+
+  it('keeps the typing preset as a private presentation preference', async () => {
+    const { harness, state } = await open('intro');
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    expect(state.typingPreset()).toBe('authored');
+    state.runDialogueCommand({ kind: 'typing', preset: 'fast' });
+    await settle(harness);
+    expect(state.typingPreset()).toBe('fast');
+
+    const opened = store.openTraining({
+      declaringProject: PROJECT,
+      walkthroughId: 'replay',
+      pins: pins(),
+    });
+    expect(opened.state.presentation?.typingPreset).toBe('fast');
+
+    await state.load();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    expect(state.typingPreset()).toBe('fast');
+  });
+
+  it('reports zero genuine progress on a mid-story entry and offers earlier chapters', async () => {
+    const { harness, state } = await open('follow');
+    const summary = state.trainingSummary();
+    expect(summary).toBeDefined();
+    expect(summary?.solvedChallengeChapters).toBe(0);
+    expect(summary?.challengeChapterCount).toBe(1);
+    expect(summary?.acceptedCheckpoints).toBe(0);
+    expect(summary?.mappedCheckpoints).toBe(1);
+    expect(summary?.assistance).toBe('none');
+    expect(summary?.storyComplete).toBe(false);
+    expect(summary?.completionLabel).toContain('0 of 1 challenge chapters solved');
+    expect(summary?.incompleteEarlier.map((row) => row.chapterId)).toEqual([
+      'intro',
+    ]);
+    const completion = state.shellView()?.completion;
+    expect(completion?.endOffer).toBe(true);
+    expect(completion?.complete).toBe(false);
+    expect(completion?.incomplete[0]?.href).toContain(
+      '/walkthrough/replay/intro',
+    );
+    await settle(harness);
+  });
+
+  it('never counts a skipped step as a solved challenge chapter', async () => {
+    const { harness, state } = await open('intro');
+    state.runShellCommand({ kind: 'skip' });
+    await settle(harness);
+    expect(solveStep(state)?.status).toBe('skipped');
+    expect(discussionStep(state)?.status).toBe('pending');
+    const summary = state.trainingSummary();
+    expect(summary?.solvedChallengeChapters).toBe(0);
+    expect(summary?.acceptedCheckpoints).toBe(0);
+    expect(summary?.assistance).toBe('none');
+    expect(summary?.storyComplete).toBe(false);
+    expect(summary?.completionLabel).toContain('Progress only');
+  });
+
+  it('counts only genuine accepted native passes and retains their assistance', async () => {
+    const { harness, state } = await open('intro');
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: true });
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-summary',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-summary',
+    });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.waiting).toBe(true);
+    });
+    // A preview seek before the pass adds nothing; Play clamps back to the
+    // still-unresolved checkpoint.
+    state.runDialogueCommand({
+      kind: 'seek',
+      index: state.dialogue()?.lastIndex ?? 0,
+    });
+    expect(state.trainingSummary()?.solvedChallengeChapters).toBe(0);
+    expect(state.trainingSummary()?.assistance).toBe('none');
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.waiting).toBe(true);
+    });
+
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-summary',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-summary',
+      outcome: 'passed',
+      complete: true,
+      assisted: true,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.status).toBe('ended');
+    });
+    const summary = state.trainingSummary();
+    expect(summary?.solvedChallengeChapters).toBe(1);
+    expect(summary?.acceptedCheckpoints).toBe(1);
+    expect(summary?.completionCount).toBe(1);
+    expect(summary?.assistance).toBe('assisted');
+    expect(summary?.assistedCompletions).toBe(1);
+    expect(summary?.storyComplete).toBe(false);
+    expect(summary?.assistanceLabel).toContain('Assisted');
+
+    // The bounded private `/2` record carries the genuine assistance metadata.
+    const opened = store.openTraining({
+      declaringProject: PROJECT,
+      walkthroughId: 'replay',
+      pins: pins(),
+    });
+    expect(opened.state.completions).toHaveLength(1);
+    expect(opened.state.completions[0]?.assisted).toBe(true);
+
+    await state.load();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    expect(state.trainingSummary()?.solvedChallengeChapters).toBe(1);
+    expect(state.trainingSummary()?.assistance).toBe('assisted');
+
+    // Replay story resets presentation and the /1 cursor but keeps the accepted
+    // attempt evidence, so the summary still counts exactly one genuine pass.
+    await state.restart();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    expect(state.trainingSummary()?.solvedChallengeChapters).toBe(1);
+    expect(state.trainingSummary()?.assistance).toBe('assisted');
+  });
+
+  it('labels a legacy accepted record with missing assistance as unknown', async () => {
+    store.writeTraining(trainingRecord([acceptedSolve(undefined, 'legacy-1')]));
+    const { harness, state } = await open('intro');
+    const summary = state.trainingSummary();
+    expect(summary?.solvedChallengeChapters).toBe(1);
+    expect(summary?.assistance).toBe('unknown');
+    expect(summary?.unknownAssistedCompletions).toBe(1);
+    expect(summary?.assistanceLabel).toContain('unknown assistance');
+    expect(summary?.assistanceLabel).not.toContain('Unassisted');
+    // A legacy record without presentation preferences keeps the authored pace.
+    expect(state.typingPreset()).toBe('authored');
+    await settle(harness);
+  });
+
+  it('claims the story complete only when every declared step and checkpoint is accepted', async () => {
+    const allSteps = fixture.bundle.declaration.chapters.flatMap((chapter) =>
+      chapter.steps.map((step) => step.id),
+    );
+    const progress = store.openProgress({
+      declaringProject: PROJECT,
+      walkthroughId: 'replay',
+      revision: fixture.bundle.declaration.revision,
+      stepIds: allSteps,
+    });
+    const write = progress.applyBatch(progress.batchBaseline.token, {
+      completed: allSteps,
+      captures: [],
+    });
+    expect(write.applied).toBe(true);
+    store.writeTraining(trainingRecord([acceptedSolve(false, 'accepted-all')]));
+
+    const { harness, state } = await open('follow');
+    const summary = state.trainingSummary();
+    expect(summary?.solvedChallengeChapters).toBe(1);
+    expect(summary?.acceptedCheckpoints).toBe(1);
+    expect(summary?.assistance).toBe('unassisted');
+    expect(summary?.storyComplete).toBe(true);
+    expect(summary?.completionLabel).toContain('Story complete');
+    const completion = state.shellView()?.completion;
+    expect(completion?.complete).toBe(true);
+    expect(completion?.incomplete).toEqual([]);
+    await settle(harness);
   });
 
   async function openCaseFromGuide(): Promise<{

@@ -60,6 +60,7 @@ import {
   type WalkthroughTrainingPresentationMode,
   type WalkthroughTrainingSpeed,
   type WalkthroughTrainingState,
+  type WalkthroughTrainingTypingPreset,
 } from './walkthrough-state';
 import {
   evaluateWalkthroughCondition,
@@ -84,6 +85,7 @@ import type {
   WalkthroughShellCommand,
   WalkthroughShellNotice,
   WalkthroughShellView,
+  WalkthroughTrainingCompletionView,
 } from './walkthrough-shell-model';
 import {
   walkthroughTargetName,
@@ -131,6 +133,10 @@ import {
 import type { WalkthroughTrainingSourceReady } from './walkthrough-training-source-loader';
 import { sha256Hex } from './walkthrough-digest';
 import {
+  buildWalkthroughTrainingSummary,
+  type WalkthroughTrainingSummary,
+} from './walkthrough-training-summary';
+import {
   matchWalkthroughCheckpointEnvelope,
   matchWalkthroughRetainedCompletion,
 } from './walkthrough-envelope';
@@ -139,7 +145,10 @@ import type {
   WalkthroughCheckpointEnvelope,
   WalkthroughCompletionRecord,
 } from './walkthrough-envelope';
-import type { WalkthroughProjectAuthority } from './walkthrough-source';
+import {
+  equalContentPin,
+  type WalkthroughProjectAuthority,
+} from './walkthrough-source';
 import type {
   WalkthroughChatwrightPresentation,
   WalkthroughChatwrightStep,
@@ -230,6 +239,8 @@ interface RetainedTrainingCompletion {
   readonly record: WalkthroughCompletionRecord;
   readonly attemptId: string;
   readonly submissionGeneration: string;
+  /** Absent for a record written before assistance was retained. */
+  readonly assisted?: boolean;
 }
 
 interface DialogueSegmentContext {
@@ -238,6 +249,18 @@ interface DialogueSegmentContext {
   readonly segment: WalkthroughChatwrightPresentation['segments'][number];
   readonly firstIndex: number;
   readonly lastIndex: number;
+}
+
+/**
+ * The one message currently revealing itself in this dialogue. It is a
+ * presentation-only transient: the settled transcript, the catalogue text and
+ * every identity stay untouched.
+ */
+interface DialogueTypingReveal {
+  readonly itemId: string;
+  readonly durationMs: number;
+  readonly transition: 'none' | 'fade';
+  readonly characterCount: number;
 }
 
 function opaqueProjectEqual(
@@ -691,6 +714,53 @@ export class WalkthroughRouteCoordinator {
     undefined,
   );
   /**
+   * Genuine learner progress of this `/2` story: accepted scoped native
+   * completions and completed declared steps only. `undefined` for `/1`.
+   */
+  readonly trainingSummary = computed<WalkthroughTrainingSummary | undefined>(
+    () => {
+      // Read the revision so a progress or completion write re-evaluates this
+      // view even though its owners are intentionally not signals.
+      this.#summaryRevision();
+      const training = this.training();
+      const declaration = this.declaration();
+      const progress = this.#progress;
+      const pins = this.#trainingPins;
+      if (
+        training === undefined ||
+        declaration === undefined ||
+        progress === undefined ||
+        pins === undefined
+      ) {
+        return undefined;
+      }
+      return buildWalkthroughTrainingSummary({
+        declaration,
+        progress: progress.progress,
+        completions: this.#retainedCompletions.map((completion) => ({
+          chapterId: completion.record.chapterId,
+          challengeStepId: completion.record.challengeStepId,
+          checkpointId: completion.record.checkpointId,
+          outcome: 'passed' as const,
+          complete: true as const,
+          ...(completion.assisted === undefined
+            ? {}
+            : { assisted: completion.assisted }),
+          contentPin: completion.record.contentPin,
+          declarationSha256: completion.record.declarationSha256,
+          narrativeSha256: completion.record.narrativeSha256,
+          trainingPackageSha256: completion.record.trainingPackageSha256,
+        })),
+        pins,
+        currentChapterId: this.chapterId(),
+        contentCommit: this.#trainingCommit ?? '',
+        packageRevision: training.packageRevision,
+        chapterHref: (chapterId) => this.chapterHref(chapterId, this.mode()),
+      });
+    },
+  );
+  readonly #summaryRevision = signal(0);
+  /**
    * The supplied fictional Case selected by the `?case=` chapter query, or
    * `undefined` when the chapter guide is showing. The selection is untrusted
    * navigation input: it is validated against the admitted package and the
@@ -707,6 +777,8 @@ export class WalkthroughRouteCoordinator {
   readonly presentationMode = signal<WalkthroughTrainingPresentationMode>('play');
   readonly presentationSpeed = signal<WalkthroughTrainingSpeed>(1);
   readonly reducedMotion = signal(false);
+  /** The visitor's typing-rate choice; presentation only. */
+  readonly typingPreset = signal<WalkthroughTrainingTypingPreset>('authored');
   /** The current principal, `user:<uid>` or the anonymous identity. */
   readonly identity = signal(WALKTHROUGH_ANONYMOUS_IDENTITY);
   /** The chapter this one continues from, when the declaration still has it. */
@@ -797,6 +869,7 @@ export class WalkthroughRouteCoordinator {
       target?.kind === 'board' &&
       target.tutorial === true &&
       route?.kind === 'href';
+    const completion = this.#completionView();
     return {
       chapter: { title: chapter.title, why: chapter.why },
       step:
@@ -835,8 +908,35 @@ export class WalkthroughRouteCoordinator {
       focusRequest: this.#shellFocusRequest(),
       announcement: this.#shellAnnouncement(),
       ...(this.dialogue() === undefined ? {} : { dialogue: this.dialogue() }),
+      ...(completion === undefined ? {} : { completion }),
     };
   });
+
+  /** The narrow `/2` progress/end-offer view, or nothing for `/1`. */
+  #completionView(): WalkthroughTrainingCompletionView | undefined {
+    const summary = this.trainingSummary();
+    const declaration = this.declaration();
+    if (summary === undefined || declaration === undefined) return undefined;
+    const final = declaration.chapters[declaration.chapters.length - 1];
+    return {
+      solvedLabel: summary.solvedLabel,
+      checkpointLabel: summary.checkpointLabel,
+      assistanceLabel: summary.assistanceLabel,
+      revisionLabel: summary.revisionLabel,
+      completionLabel: summary.completionLabel,
+      complete: summary.storyComplete,
+      incomplete: summary.incompleteEarlier.map((chapter) => ({
+        chapterId: chapter.chapterId,
+        title: chapter.title,
+        href: chapter.href,
+        statusLabel:
+          chapter.status === 'skipped'
+            ? 'Skipped earlier steps'
+            : 'Not completed',
+      })),
+      endOffer: final !== undefined && this.chapterId() === final.id,
+    };
+  }
 
   readonly #shellFocusRequest = signal(0);
   readonly #shellAnnouncement = signal('');
@@ -917,6 +1017,7 @@ export class WalkthroughRouteCoordinator {
   #presentationGeneration = 0;
   #playTimer?: ReturnType<typeof setTimeout>;
   #playing = false;
+  #typingReveal?: DialogueTypingReveal;
   readonly #dialogueAnnouncement = signal('');
   #activeWait?: WalkthroughActiveWait;
   #nativeAttempt?: ChallengeNativeAttemptContext;
@@ -1217,6 +1318,9 @@ export class WalkthroughRouteCoordinator {
         return;
       case 'select-step':
         this.#selectExploreStep(command.stepId);
+        return;
+      case 'open-chapter':
+        this.openChapter(command.chapterId, this.mode());
         return;
     }
   }
@@ -1707,6 +1811,10 @@ export class WalkthroughRouteCoordinator {
       };
     }
     if (route?.kind === 'none') {
+      // A scripted-dialogue step is presented by this guide itself; its
+      // authored target is deliberately empty, so there is no missing page to
+      // report on every automatic narrative transition.
+      if (step.kind === 'scripted-dialogue') return null;
       return { text: 'This step has no page to open.', tone: 'info' };
     }
     return null;
@@ -3008,6 +3116,10 @@ export class WalkthroughRouteCoordinator {
       : preferred;
   }
 
+  #bumpSummary(): void {
+    this.#summaryRevision.update((revision) => revision + 1);
+  }
+
   #openProgress(
     declaring: IProjectRef,
     walkthroughId: string,
@@ -3025,6 +3137,7 @@ export class WalkthroughRouteCoordinator {
       });
       this.#progress = progress;
       this.#mergeWarning(progress.openResult.warning);
+      this.#bumpSummary();
       return progress;
     } catch {
       this.#fail({
@@ -3072,6 +3185,7 @@ export class WalkthroughRouteCoordinator {
         needsNewer: step.support === 'needs-newer',
       })),
     );
+    this.#bumpSummary();
     this.#syncDialogueWithCursor();
   }
 
@@ -3282,6 +3396,11 @@ export class WalkthroughRouteCoordinator {
           Math.max(context.firstIndex, command.index),
         );
         this.#pauseDialogue('');
+        // A seek is a direct reconstruction: the settled text is shown, never
+        // a partially typed animation. It revokes the transport ticket, so the
+        // wait that was bound to that ticket no longer exists.
+        this.#typingReveal = undefined;
+        this.#activeWait = undefined;
         const state = transport.seek(index);
         this.#transportState = state;
         this.#dialogueAnnouncement.set(
@@ -3301,9 +3420,16 @@ export class WalkthroughRouteCoordinator {
             ? 'Watch shows labelled reference outcomes and grants no learner credit.'
             : 'Play waits for a genuine challenge validation at each checkpoint.',
         );
-        // Watch may pass a barrier as a labelled reference presentation.
-        if (command.mode === 'watch' && this.#transportState?.wait) {
-          this.#releaseTicketAsReference();
+        if (command.mode === 'watch') {
+          // Watch may pass a barrier as a labelled reference presentation.
+          if (this.#transportState?.wait) this.#releaseTicketAsReference();
+        } else {
+          // Reference playback releases barriers inside one transport lifetime.
+          // Returning to Play must not inherit those releases, or a watched
+          // outcome would silently count as learner validation. A fresh
+          // lifetime keeps the accepted-attempt evidence but re-opens every
+          // unresolved mapped checkpoint.
+          this.#restartPlaybackLifetime();
         }
         this.#persistPresentation();
         this.#refreshDialogue();
@@ -3312,13 +3438,24 @@ export class WalkthroughRouteCoordinator {
       case 'speed': {
         if (command.speed === this.presentationSpeed()) return;
         this.presentationSpeed.set(command.speed);
+        this.#typingReveal = undefined;
         void this.#reprojectPresentation();
         this.#persistPresentation();
+        return;
+      }
+      case 'typing': {
+        if (command.preset === this.typingPreset()) return;
+        this.typingPreset.set(command.preset);
+        this.#typingReveal = undefined;
+        void this.#reprojectPresentation();
+        this.#persistPresentation();
+        this.#refreshDialogue();
         return;
       }
       case 'reduced-motion': {
         if (command.enabled === this.reducedMotion()) return;
         this.reducedMotion.set(command.enabled);
+        this.#typingReveal = undefined;
         void this.#reprojectPresentation();
         this.#persistPresentation();
         return;
@@ -3497,6 +3634,7 @@ export class WalkthroughRouteCoordinator {
         },
         attemptId: validation.attemptId,
         submissionGeneration: String(validation.submissionGeneration),
+        assisted: validation.assisted,
       },
     ].slice(-32);
     this.#persistTraining();
@@ -3568,7 +3706,11 @@ export class WalkthroughRouteCoordinator {
       },
       attemptId: completion.attemptId,
       submissionGeneration: completion.submissionGeneration,
+      ...(completion.assisted === undefined
+        ? {}
+        : { assisted: completion.assisted }),
     }));
+    this.#bumpSummary();
     const pendingAttempt = this.#pendingNativeAttempt;
     if (
       pendingAttempt !== undefined &&
@@ -3581,7 +3723,12 @@ export class WalkthroughRouteCoordinator {
     this.#persistedPresentation = opened.state.presentation;
     this.presentationMode.set(opened.state.presentation?.mode ?? 'play');
     this.presentationSpeed.set(opened.state.presentation?.speed ?? 1);
-    this.reducedMotion.set(opened.state.presentation?.reducedMotion ?? false);
+    this.reducedMotion.set(
+      opened.state.presentation?.reducedMotion ?? this.#prefersReducedMotion(),
+    );
+    this.typingPreset.set(
+      opened.state.presentation?.typingPreset ?? 'authored',
+    );
 
     // A migrated declaration revision, a discarded pin set or a challenge step
     // completed without its accepted attempt evidence cannot keep `/2` credit.
@@ -3628,10 +3775,7 @@ export class WalkthroughRouteCoordinator {
     const projection = adapter.projectWalkthroughChatwrightPresentation(
       training.training,
       training.narrative,
-      {
-        speed: this.presentationSpeed(),
-        reducedMotion: this.reducedMotion(),
-      },
+      this.#presentationOptions(),
     );
     this.#projection = projection;
     if (this.#transport === undefined) {
@@ -3643,12 +3787,39 @@ export class WalkthroughRouteCoordinator {
     }
   }
 
+  /** The projection options this tab currently owns; never authored content. */
+  #presentationOptions(): {
+    readonly speed: WalkthroughTrainingSpeed;
+    readonly reducedMotion: boolean;
+    readonly typingPreset?: 'natural' | 'fast' | 'deliberate';
+  } {
+    const typing = this.typingPreset();
+    return {
+      speed: this.presentationSpeed(),
+      reducedMotion: this.reducedMotion(),
+      ...(typing === 'authored' ? {} : { typingPreset: typing }),
+    };
+  }
+
+  /** The OS default for motion; an explicit stored choice still wins. */
+  #prefersReducedMotion(): boolean {
+    try {
+      return (
+        globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ===
+        true
+      );
+    } catch {
+      return false;
+    }
+  }
+
   /** Rebuilds the pure projection with new presentation options, keeping transport. */
   async #reprojectPresentation(): Promise<void> {
     const training = this.training();
     if (training === undefined) return;
     const speed = this.presentationSpeed();
     const reducedMotion = this.reducedMotion();
+    const typingPreset = this.typingPreset();
     if (this.#adapterModule === undefined) {
       this.#adapterModule = await import('./walkthrough-chatwright-adapter');
     }
@@ -3657,7 +3828,8 @@ export class WalkthroughRouteCoordinator {
     }
     if (
       speed !== this.presentationSpeed() ||
-      reducedMotion !== this.reducedMotion()
+      reducedMotion !== this.reducedMotion() ||
+      typingPreset !== this.typingPreset()
     ) {
       // A newer choice arrived while the lazy modules loaded; its own request
       // owns the resulting projection.
@@ -3666,7 +3838,7 @@ export class WalkthroughRouteCoordinator {
     const projection = this.#adapterModule.projectWalkthroughChatwrightPresentation(
       training.training,
       training.narrative,
-      { speed, reducedMotion },
+      this.#presentationOptions(),
     );
     if (
       this.#transport !== undefined &&
@@ -3727,6 +3899,7 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.#resetDialoguePlayback();
+    this.#typingReveal = undefined;
     this.#dialogueSegment = {
       chapter,
       step,
@@ -3745,6 +3918,7 @@ export class WalkthroughRouteCoordinator {
       saved.cursor >= segment.timelineStartIndex &&
       saved.cursor <= segment.timelineEndIndex
     ) {
+      // A restored position is a direct reconstruction, never an animation.
       this.#transportState = this.#transport.seek(saved.cursor);
     } else {
       this.#transportState = this.#transport.state;
@@ -3756,6 +3930,7 @@ export class WalkthroughRouteCoordinator {
 
   #leaveDialogue(): void {
     this.#resetDialoguePlayback();
+    this.#typingReveal = undefined;
     this.#transport?.reset();
     this.#transportState = this.#transport?.state;
     this.#dialogueSegment = undefined;
@@ -3771,6 +3946,33 @@ export class WalkthroughRouteCoordinator {
       clearTimeout(this.#playTimer);
       this.#playTimer = undefined;
     }
+  }
+
+  /**
+   * Rebuilds this dialogue's playback lifetime while preserving everything
+   * that is genuinely the learner's: accepted-attempt evidence, the native
+   * attempt context and the presentation position. `reset()` revokes the live
+   * ticket and clears the barrier releases of reference playback, so returning
+   * to Play re-opens every mapped checkpoint that has no accepted receipt.
+   */
+  #restartPlaybackLifetime(): void {
+    const transport = this.#transport;
+    const context = this.#currentDialogueSegment();
+    if (transport === undefined || context === undefined) return;
+    const state = this.#transportState;
+    const cursor =
+      state === undefined
+        ? context.firstIndex
+        : Math.min(
+            context.lastIndex,
+            Math.max(context.firstIndex, state.cursor),
+          );
+    this.#pauseDialogue('');
+    this.#activeWait = undefined;
+    this.#typingReveal = undefined;
+    transport.reset();
+    transport.enterSegment(context.segment.id);
+    this.#transportState = transport.seek(cursor);
   }
 
   #pauseDialogue(announcement: string): void {
@@ -3802,14 +4004,41 @@ export class WalkthroughRouteCoordinator {
     if (!this.#playing || this.#transport === undefined) return;
     const generation = ++this.#presentationGeneration;
     if (this.#playTimer !== undefined) clearTimeout(this.#playTimer);
+    // Each authored delay/typing/pause field is already bounded by the format
+    // (and remains finite). The composed step wait must not be capped at the
+    // per-field maximum, or a valid long typing duration would be cut short.
+    const wait = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
     this.#playTimer = setTimeout(
       () => {
         this.#playTimer = undefined;
         if (generation !== this.#presentationGeneration) return;
         this.#dialogueTick();
       },
-      Math.max(0, Math.min(10_000, delayMs)),
+      wait,
     );
+  }
+
+  /**
+   * Marks the message the forward tick just landed on as typing. Everything
+   * here is presentation only; the settled transcript stays authoritative.
+   */
+  #beginTypingAt(cursor: number): void {
+    const step = this.#projection?.steps[cursor];
+    if (
+      step === undefined ||
+      step.type !== 'chat.message' ||
+      this.reducedMotion() ||
+      step.presentation.typingDurationMs <= 0
+    ) {
+      this.#typingReveal = undefined;
+      return;
+    }
+    this.#typingReveal = {
+      itemId: `${step.eventId}:${String(cursor)}`,
+      durationMs: step.presentation.typingDurationMs,
+      transition: step.presentation.transition,
+      characterCount: Array.from(step.text).length,
+    };
   }
 
   #dialogueTick(): void {
@@ -3820,6 +4049,8 @@ export class WalkthroughRouteCoordinator {
     }
     const state = transport.advance();
     this.#transportState = state;
+    if (state.status === 'running') this.#beginTypingAt(state.cursor);
+    else this.#typingReveal = undefined;
     this.#refreshDialogue();
     if (state.status === 'waiting') {
       if (this.presentationMode() === 'watch') {
@@ -4202,6 +4433,7 @@ export class WalkthroughRouteCoordinator {
         record,
         attemptId: validation.attemptId,
         submissionGeneration: String(validation.submissionGeneration),
+        assisted: validation.assisted,
       },
     ].slice(-32);
     this.#persistTraining();
@@ -4223,6 +4455,17 @@ export class WalkthroughRouteCoordinator {
 
   #completeDialogueStep(context: DialogueSegmentContext): void {
     if (this.presentationMode() !== 'play') return;
+    // Defence in depth for every reference/preview path: a dialogue segment
+    // that declares a mapped challenge checkpoint may only be credited from an
+    // accepted native completion for that exact checkpoint. Reaching the end
+    // of the segment is never itself evidence.
+    if (this.#hasUnresolvedMappedCheckpoint(context)) {
+      this.#dialogueAnnouncement.set(
+        'This dialogue still waits for a validated pass at its challenge checkpoint.',
+      );
+      this.#refreshDialogue();
+      return;
+    }
     const current = this.#admittedContext();
     if (current === undefined) return;
     const write = current.progress.applyBatch(current.baseline.token, {
@@ -4237,6 +4480,67 @@ export class WalkthroughRouteCoordinator {
       this.#dialogueAnnouncement.set('Dialogue already complete.');
     }
     this.#refreshDialogue();
+  }
+
+  /**
+   * True when this segment declares a challenge checkpoint that has no accepted
+   * native completion under this exact source pin. Watch releases, preview seeks
+   * and animation timing are not evidence; only the retained receipt is.
+   */
+  #hasUnresolvedMappedCheckpoint(context: DialogueSegmentContext): boolean {
+    const projection = this.#projection;
+    const pins = this.#trainingPins;
+    if (projection === undefined) return false;
+    if (pins === undefined) return true;
+    for (const step of projection.steps) {
+      if (
+        step.timelineIndex < context.firstIndex ||
+        step.timelineIndex > context.lastIndex
+      ) {
+        continue;
+      }
+      if (
+        step.type !== 'challenge.await_validation' ||
+        step.marker.kind !== 'challenge.await_validation' ||
+        step.chapterId !== context.chapter.id
+      ) {
+        continue;
+      }
+      const marker = step.marker;
+      const owner = this.#declaredChallengeStep(marker.stepId);
+      if (owner === undefined) return true;
+      const accepted = this.#retainedCompletions.some(
+        (completion) =>
+          completion.record.challengeStepId === owner.step.id &&
+          completion.record.checkpointId === marker.checkpointId &&
+          completion.record.outcome === 'passed' &&
+          completion.record.complete &&
+          (completion.record.chapterId === owner.chapter.id ||
+            completion.record.chapterId === context.chapter.id) &&
+          completion.record.declarationSha256 === pins.declarationSha256 &&
+          completion.record.narrativeSha256 === pins.narrativeSha256 &&
+          completion.record.trainingPackageSha256 ===
+            pins.trainingPackageSha256 &&
+          equalContentPin(completion.record.contentPin, pins.contentPin),
+      );
+      if (!accepted) return true;
+    }
+    return false;
+  }
+
+  #declaredChallengeStep(
+    stepId: string,
+  ): { readonly chapter: WalkthroughChapter; readonly step: WalkthroughStep } | undefined {
+    for (const chapter of this.declaration()?.chapters ?? []) {
+      const step = chapter.steps.find(
+        (candidate) =>
+          candidate.id === stepId &&
+          candidate.kind === 'challenge' &&
+          candidate.target.kind === 'challenge',
+      );
+      if (step !== undefined) return { chapter, step };
+    }
+    return undefined;
   }
 
   #refreshDialogue(): void {
@@ -4305,6 +4609,15 @@ export class WalkthroughRouteCoordinator {
       marker !== undefined;
     const waitStep =
       marker === undefined ? undefined : this.#challengeStepById(marker.stepId);
+    const reveal = this.#typingReveal;
+    const typing =
+      reveal !== undefined &&
+      state.status !== 'waiting' &&
+      state.status !== 'segment-end' &&
+      state.status !== 'ended' &&
+      items.some((item) => item.id === reveal.itemId)
+        ? reveal
+        : undefined;
     this.dialogue.set({
       chapterId: context.chapter.id,
       stepId: context.step.id,
@@ -4319,6 +4632,8 @@ export class WalkthroughRouteCoordinator {
             : 'paused',
       speed: this.presentationSpeed(),
       reducedMotion: this.reducedMotion(),
+      typingPreset: this.typingPreset(),
+      ...(typing === undefined ? {} : { typing }),
       firstIndex: first,
       lastIndex: last,
       cursor,
@@ -4440,6 +4755,7 @@ export class WalkthroughRouteCoordinator {
       mode: this.presentationMode(),
       speed: this.presentationSpeed(),
       reducedMotion: this.reducedMotion(),
+      typingPreset: this.typingPreset(),
     };
     this.#persistTraining();
   }
@@ -4459,6 +4775,9 @@ export class WalkthroughRouteCoordinator {
         submissionGeneration: completion.submissionGeneration,
         outcome: 'passed' as const,
         complete: true as const,
+        ...(completion.assisted === undefined
+          ? {}
+          : { assisted: completion.assisted }),
       }));
     const state: WalkthroughTrainingState = {
       namespace: 'datatug-walkthrough/2',
@@ -4487,6 +4806,7 @@ export class WalkthroughRouteCoordinator {
     this.#resetTrainingSurface();
     this.#retainedCompletions = [];
     this.#persistedPresentation = undefined;
+    this.#bumpSummary();
     if (declaring !== undefined && walkthroughId !== '') {
       const cleared = this.#store.clearTraining(declaring, walkthroughId);
       this.#mergeWarning(cleared.warning);
@@ -4496,6 +4816,7 @@ export class WalkthroughRouteCoordinator {
   /** Disposes this load's presentation resources but keeps tab storage intact. */
   #resetTrainingSurface(): void {
     this.#resetDialoguePlayback();
+    this.#typingReveal = undefined;
     this.#transport?.dispose();
     this.#transport = undefined;
     this.#transportState = undefined;

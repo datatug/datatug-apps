@@ -119,6 +119,7 @@ function coordinatorDouble(overrides: Record<string, unknown> = {}) {
     resolvedProject: signal(REF),
     storageWarning: signal<string | undefined>(undefined),
     resume: signal(undefined),
+    trainingSummary: signal(undefined),
     identity: signal('anonymous'),
     prerequisiteChapter: signal<WalkthroughChapter | undefined>(undefined),
     terminal: signal(undefined),
@@ -229,6 +230,45 @@ describe('WalkthroughPageComponent', () => {
     expect(
       fixture.nativeElement.querySelector('[data-testid="walkthrough-index"]'),
     ).toBeTruthy();
+  });
+
+  it('renders the genuine /2 progress summary on the index', async () => {
+    const declaration = {
+      schema: 'datatug-walkthrough/2',
+      id: 'tour',
+      version: '1',
+      title: 'Guided tour',
+      summary: '',
+      chapters: [],
+      finish: { kind: 'index' as const },
+      revision: 'b'.repeat(64),
+    };
+    const state = coordinatorDouble({
+      declaration: signal<WalkthroughDeclaration | undefined>(declaration),
+      trainingSummary: signal({
+        solvedLabel: '2 of 6 challenge chapters solved',
+        checkpointLabel: '2 of 6 mapped checkpoints accepted',
+        assistanceLabel:
+          'Assisted · 1 of 2 accepted validations declared help',
+        revisionLabel: 'Story abcdef123456 · package revision 4 · content 1234567',
+        completionLabel:
+          'Progress only · 2 of 6 challenge chapters solved. Nothing here claims a pass that was not accepted.',
+        storyComplete: false,
+      }),
+    });
+    const fixture = await render(state);
+    const card = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="walkthrough-training-summary"]',
+    );
+    expect(card).not.toBeNull();
+    // The divider's label is its own light DOM; read the rendered markup so a
+    // header-only value is asserted too.
+    const markup = (card as HTMLElement).innerHTML;
+    expect(markup).toContain('2 of 6 challenge chapters solved');
+    expect(markup).toContain('2 of 6 mapped checkpoints accepted');
+    expect(markup).toContain('Assisted');
+    expect(markup).toContain('package revision 4');
+    expect(markup).toContain('Nothing here claims a pass');
   });
 
   it('renders the chapter mode, next step and readiness-blocked steps', async () => {
