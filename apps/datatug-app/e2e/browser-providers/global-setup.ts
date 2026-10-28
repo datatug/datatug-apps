@@ -505,11 +505,6 @@ async function setup(): Promise<void> {
   if (Object.keys(portBindings(kongId)).join(',') !== '8000/tcp')
     throw new Error('owned Kong must publish only its loopback proxy port');
 
-  await waitFor('PostgREST', 120_000, async () => {
-    const response = await fetch(`${postgrestDirect}/`);
-    return response.headers.get('server')?.startsWith('postgrest/16.5') === true;
-  });
-
   const bearer = mintJwt(jwtSecret, 'app_reader', 3600);
   const expiredBearer = mintJwt(jwtSecret, 'app_reader', -3600);
   secrets.add(bearer);
@@ -517,6 +512,20 @@ async function setup(): Promise<void> {
   persist({
     ...state,
     postgrest: { ...state.postgrest, bearer, expiredBearer },
+  });
+  // PostgREST answers the root with its version before its database pool and
+  // schema cache can serve a relation; a first relation read in that window is
+  // a real 503 (observed setup failure 2026-10-28). Wait for the exact read
+  // this fixture depends on, still bounded and still fatal after the bound.
+  await waitFor('PostgREST seeded relation', 120_000, async () => {
+    const root = await fetch(`${postgrestDirect}/`);
+    if (root.headers.get('server')?.startsWith('postgrest/16.5') !== true)
+      return false;
+    const response = await fetch(
+      `${postgrestDirect}/orders?select=id&limit=1`,
+      { headers: { authorization: `Bearer ${bearer}`, apikey: POSTGREST_API_KEY } },
+    );
+    return response.ok;
   });
   const ordersProbe = await fetch(`${postgrestDirect}/orders?select=id&limit=1`, {
     headers: { authorization: `Bearer ${bearer}`, apikey: POSTGREST_API_KEY },
