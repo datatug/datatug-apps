@@ -48,6 +48,7 @@ function coordinatorStub() {
     structuredSelections: signal({}),
     checkQuerySelections: signal({}),
     checkExpectations: signal({}),
+    trainingAuthoredCheck: signal(false),
     sqlDrafts: signal<Record<string, string>>({}),
     selectedSqlPartId: signal<string | undefined>(undefined),
     announcement: signal<string | undefined>(undefined),
@@ -66,6 +67,7 @@ function coordinatorStub() {
     setCheckQuery: vi.fn(),
     setCheckExpectation: vi.fn(),
     selectSqlPart: vi.fn(),
+    selectCheckPart: vi.fn(),
     referenceFor: vi.fn(() => 'DELETE FROM customers;'),
   };
 }
@@ -401,6 +403,63 @@ describe('ChallengeGuidedPanelComponent', () => {
     expect(coordinator.setCheckExpectation).toHaveBeenCalledWith('check-part', {
       expected: { type: 'integer', value: '2' },
     });
+  });
+
+  it('renders the /2 declared binding and edits the learner Check draft, never a saved selector', async () => {
+    const { fixture, coordinator } = create();
+    const base = manifest();
+    const withCheck = {
+      ...base,
+      parts: [
+        {
+          id: 'check-part',
+          title: 'Check it',
+          required: true,
+          answerKind: 'check-definition',
+          checkDefinition: {
+            queryIds: ['query-a'],
+            expectation: {
+              id: 'oracle',
+              scope: 'set',
+              kind: 'row-count',
+              severity: 'critical',
+              expected: { type: 'integer', value: '0' },
+            },
+            cases: [],
+          },
+        },
+      ],
+    } as unknown as ChallengeManifest;
+    coordinator.manifest.set(withCheck);
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.started.set(true);
+    coordinator.editorLocked.set(false);
+    coordinator.canSolve.set(true);
+    coordinator.trainingAuthoredCheck.set(true);
+    coordinator.selectedSqlPartId.set('check-part');
+    coordinator.sqlDrafts.set({ 'check-part': 'SELECT order_id FROM payments;' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const binding = element.querySelector(
+      '[data-testid="challenge-check-binding-check-part"]',
+    );
+    expect(binding?.textContent).toContain('query-a');
+    expect(binding?.textContent).toContain('saved body is not used');
+    expect(
+      element.querySelector('[data-testid="challenge-check-query-check-part"]'),
+    ).toBeNull();
+    const edit = element.querySelector(
+      '[data-testid="challenge-edit-check-check-part"]',
+    ) as HTMLButtonElement;
+    expect(edit).not.toBeNull();
+    edit.click();
+    expect(coordinator.selectCheckPart).toHaveBeenCalledWith('check-part');
+    expect(
+      element.querySelector('[data-testid="challenge-sql-draft"]')
+        ?.textContent,
+    ).toBe('SELECT order_id FROM payments;');
   });
 
   it('masks its owned evidence popover synchronously and dismisses only that overlay on pause', async () => {
