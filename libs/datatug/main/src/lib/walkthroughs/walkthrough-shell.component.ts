@@ -15,7 +15,14 @@ import {
   viewChild,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
-import { IonButton, IonSpinner } from '@ionic/angular';
+import {
+  IonButton,
+  IonCard,
+  IonCardContent,
+  IonItemDivider,
+  IonLabel,
+  IonSpinner,
+} from '@ionic/angular';
 import type { WalkthroughStepStatus } from './walkthrough-route-coordinator';
 import type {
   WalkthroughShellCommand,
@@ -47,7 +54,15 @@ const IONIC_OVERLAY_SELECTOR =
   templateUrl: './walkthrough-shell.component.html',
   styleUrls: ['./walkthrough-shell.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonSpinner, WalkthroughDialogueComponent],
+  imports: [
+    IonButton,
+    IonCard,
+    IonCardContent,
+    IonItemDivider,
+    IonLabel,
+    IonSpinner,
+    WalkthroughDialogueComponent,
+  ],
 })
 export class WalkthroughShellComponent {
   readonly view = input.required<WalkthroughShellView>();
@@ -216,6 +231,25 @@ export class WalkthroughShellComponent {
 
   protected selectStep(stepId: string): void {
     this.emit({ kind: 'select-step', stepId });
+  }
+
+  /**
+   * The progress card's earlier-chapter link keeps its canonical href; a plain
+   * left click stays an in-app chapter change through the parent runtime.
+   */
+  protected openChapter(event: MouseEvent, chapterId: string): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    this.emit({ kind: 'open-chapter', chapterId });
   }
 
   protected dialogue(command: WalkthroughDialogueCommand): void {

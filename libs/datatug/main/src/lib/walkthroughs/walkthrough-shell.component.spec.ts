@@ -4,6 +4,7 @@ import type {
   WalkthroughShellCommand,
   WalkthroughShellStep,
   WalkthroughShellView,
+  WalkthroughTrainingCompletionView,
 } from './walkthrough-shell-model';
 import { WalkthroughShellComponent } from './walkthrough-shell.component';
 
@@ -51,6 +52,31 @@ function view(
     acknowledgeEligible: false,
     focusRequest: 0,
     announcement: '',
+    ...overrides,
+  };
+}
+
+function completion(
+  overrides: Partial<WalkthroughTrainingCompletionView> = {},
+): WalkthroughTrainingCompletionView {
+  return {
+    solvedLabel: '1 of 2 challenge chapters solved',
+    checkpointLabel: '1 of 2 mapped checkpoints accepted',
+    assistanceLabel: 'Unassisted · every accepted validation was unaided',
+    revisionLabel:
+      'Story abcdef123456 · package revision 3 · content d6c7f7e',
+    completionLabel:
+      'Progress only · 1 of 2 challenge chapters solved. Nothing here claims a pass that was not accepted.',
+    complete: false,
+    endOffer: true,
+    incomplete: [
+      {
+        chapterId: 'intro',
+        title: 'Intro chapter',
+        href: '/project/github.com/datatug/demo/datatug/-/walkthrough/tour/intro?mode=guided',
+        statusLabel: 'Not completed',
+      },
+    ],
     ...overrides,
   };
 }
@@ -139,6 +165,7 @@ describe('WalkthroughShellComponent', () => {
           status: 'paused',
           speed: 1,
           reducedMotion: false,
+          typingPreset: 'authored',
           firstIndex: 0,
           lastIndex: 1,
           cursor: 0,
@@ -217,6 +244,16 @@ describe('WalkthroughShellComponent', () => {
       { kind: 'skip' },
       { kind: 'exit' },
     ]);
+  });
+
+  it('names a training Case target action Show Case without changing its command', () => {
+    render(view({ showTargetLabel: 'Show Case' }));
+    expect(text('walkthrough-shell-show-target')).toBe('Show Case');
+    click('walkthrough-shell-show-target');
+    expect(commands).toEqual([{ kind: 'show-target' }]);
+
+    render(view());
+    expect(text('walkthrough-shell-show-target')).toBe('Show me');
   });
 
   it('swaps Skip for Next on completion without emitting anything itself', () => {
@@ -640,6 +677,60 @@ describe('WalkthroughShellComponent', () => {
     } finally {
       overlay.remove();
     }
+  });
+
+  it('renders genuine progress and maps the end offer to real actions', () => {
+    render(view({ completion: completion() }));
+    expect(text('walkthrough-training-progress-heading')).toBe(
+      'Your training progress',
+    );
+    expect(text('walkthrough-training-progress-checkpoints')).toContain(
+      '1 of 2 mapped checkpoints accepted',
+    );
+    expect(text('walkthrough-training-progress-assistance')).toContain(
+      'Unassisted',
+    );
+    expect(text('walkthrough-training-progress-revision')).toContain(
+      'content d6c7f7e',
+    );
+    expect(text('walkthrough-training-progress-statement')).toContain(
+      'Nothing here claims a pass',
+    );
+
+    const link = control(
+      'walkthrough-training-incomplete-intro',
+    ) as HTMLAnchorElement;
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toContain('/walkthrough/tour/intro');
+    link.click();
+    fixture.detectChanges();
+    expect(commands).toContainEqual({
+      kind: 'open-chapter',
+      chapterId: 'intro',
+    });
+
+    click('walkthrough-training-replay');
+    expect(commands).toContainEqual({ kind: 'restart' });
+    click('walkthrough-training-finish');
+    expect(commands).toContainEqual({ kind: 'exit' });
+
+    // Full completion wording only when every genuine pass is accepted.
+    render(
+      view({
+        completion: completion({
+          complete: true,
+          solvedLabel: '2 of 2 challenge chapters solved',
+          completionLabel:
+            'Story complete — every declared step and mapped checkpoint is accepted.',
+          incomplete: [],
+        }),
+      }),
+    );
+    expect(text('walkthrough-training-progress-heading')).toBe('Story complete');
+    expect(text('walkthrough-training-progress-statement')).toContain(
+      'Story complete',
+    );
+    expect(maybe('walkthrough-training-no-incomplete')).not.toBeNull();
   });
 
   it('shows the parent busy and refusal notices as text', () => {

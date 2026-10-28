@@ -857,6 +857,49 @@ describe('walkthrough Chatwright presentation adapter', () => {
     });
   });
 
+  it('lets an explicit typing preset override the authored rate without changing content', () => {
+    const admitted = admit(richFixture());
+    const normal = project(admitted);
+    const explain = required(chatStep(normal, 'explain'), 'explain step');
+
+    const fast = project(admitted, { typingPreset: 'fast' });
+    const fastExplain = required(chatStep(fast, 'explain'), 'fast explain');
+    expect(fastExplain.text).toBe(explain.text);
+    expect(fastExplain.presentation.typingSpeedPreset).toBe('fast');
+    expect(fastExplain.presentation.typingCharsPerSecond).toBe(80);
+    expect(fastExplain.presentation.typingDurationMs).toBe(
+      Math.ceil((Array.from(fastExplain.text).length * 1000) / 80),
+    );
+    // An authored numeric rate is overridden too; only the pace changes.
+    const fastContext = required(
+      chatStep(fast, 'context-explain'),
+      'fast context',
+    );
+    expect(fastContext.presentation.typingSpeedPreset).toBe('fast');
+    expect(fastContext.presentation.typingCharsPerSecond).toBe(80);
+    expect(fastContext.presentation.typingDurationMs).toBe(
+      Math.ceil((Array.from(fastContext.text).length * 1000) / 80),
+    );
+
+    const deliberate = project(admitted, { typingPreset: 'deliberate' });
+    const deliberateExplain = required(
+      chatStep(deliberate, 'explain'),
+      'deliberate explain',
+    );
+    expect(deliberateExplain.presentation.typingCharsPerSecond).toBe(15);
+    expect(deliberateExplain.presentation.typingDurationMs).toBe(
+      Math.ceil((Array.from(deliberateExplain.text).length * 1000) / 15),
+    );
+
+    const reduced = project(admitted, {
+      typingPreset: 'fast',
+      reducedMotion: true,
+    });
+    expect(
+      required(chatStep(reduced, 'explain'), 'reduced explain').presentation,
+    ).toMatchObject({ typingDurationMs: 0, transition: 'none' });
+  });
+
   it('is deterministic for the same pins and locale, and retained projection survives input mutation', () => {
     const admitted = admit(richFixture());
     const first = project(admitted);

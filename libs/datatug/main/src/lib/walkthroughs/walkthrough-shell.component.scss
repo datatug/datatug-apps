@@ -194,6 +194,48 @@ ion-button.ion-focused {
   gap: 0.5rem;
 }
 
+.completion-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-block-start: 0.75rem;
+}
+
+.completion-offer h4 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.completion-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.completion-links li {
+  overflow-wrap: anywhere;
+}
+
+.completion-offer a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ion-color-primary-shade, #1f5fbf);
+}
+
+.completion-offer a:focus-visible {
+  outline: 3px solid var(--ion-color-primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.completion-status {
+  margin-inline-start: 0.5rem;
+  color: var(--ion-color-medium, #6c737f);
+  font-size: 0.8125rem;
+}
+
 .notice {
   margin: 0;
   padding: 0.5rem 0.75rem;

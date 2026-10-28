@@ -124,13 +124,106 @@
             (dialogueCommand)="dialogue($event)"
           />
         }
+
+        @if (view().completion; as completion) {
+          <ion-card
+            data-testid="walkthrough-training-progress"
+            [attr.data-complete]="completion.complete ? 'true' : null"
+          >
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h3 data-testid="walkthrough-training-progress-heading">
+                  {{
+                    completion.complete
+                      ? 'Story complete'
+                      : 'Your training progress'
+                  }}
+                </h3>
+                <p>{{ completion.solvedLabel }}</p>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              <p data-testid="walkthrough-training-progress-checkpoints">
+                {{ completion.checkpointLabel }}
+              </p>
+              <p data-testid="walkthrough-training-progress-assistance">
+                {{ completion.assistanceLabel }}
+              </p>
+              <p
+                class="eyebrow"
+                data-testid="walkthrough-training-progress-revision"
+              >
+                {{ completion.revisionLabel }}
+              </p>
+              <p data-testid="walkthrough-training-progress-statement">
+                {{ completion.completionLabel }}
+              </p>
+
+              @if (completion.endOffer) {
+                <section
+                  class="completion-offer"
+                  aria-label="Finish or replay the story"
+                  data-testid="walkthrough-training-end-offer"
+                >
+                  @if (completion.incomplete.length > 0) {
+                    <h4>Earlier chapters to finish</h4>
+                    <ul class="completion-links">
+                      @for (chapter of completion.incomplete; track chapter.chapterId) {
+                        <li>
+                          <a
+                            [href]="chapter.href"
+                            (click)="openChapter($event, chapter.chapterId)"
+                            [attr.data-testid]="
+                              'walkthrough-training-incomplete-' +
+                              chapter.chapterId
+                            "
+                            >{{ chapter.title }}</a
+                          >
+                          <span class="completion-status">{{
+                            chapter.statusLabel
+                          }}</span>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p data-testid="walkthrough-training-no-incomplete">
+                      Every earlier chapter is complete.
+                    </p>
+                  }
+                  <div class="controls">
+                    <ion-button
+                      fill="outline"
+                      data-testid="walkthrough-training-replay"
+                      [disabled]="view().busy"
+                      (click)="restart()"
+                      >Replay story</ion-button
+                    >
+                    <ion-button
+                      fill="outline"
+                      data-testid="walkthrough-training-finish"
+                      (click)="exit()"
+                      >Finish</ion-button
+                    >
+                  </div>
+                  <p class="note">
+                    Replay story keeps the accepted attempt evidence of this
+                    tab. Resetting learner attempts stays a separate action.
+                  </p>
+                </section>
+              }
+            </ion-card-content>
+          </ion-card>
+        }
+
         @if (view().mode === 'guided') {
-          <p class="eyebrow">
-            Chapter: {{ view().chapter.title }}
-            @if (view().step; as step) {
-              · Step {{ step.ordinal }} of {{ step.total }}
-            }
-          </p>
+          @if (!view().dialogue) {
+            <p class="eyebrow">
+              Chapter: {{ view().chapter.title }}
+              @if (view().step; as step) {
+                · Step {{ step.ordinal }} of {{ step.total }}
+              }
+            </p>
+          }
           <h2
             #heading
             class="heading"
@@ -186,7 +279,7 @@
               data-testid="walkthrough-shell-show-target"
               [disabled]="view().busy"
               (click)="showTarget()"
-              >Show me</ion-button
+              >{{ view().showTargetLabel ?? 'Show me' }}</ion-button
             >
             <ion-button
               fill="outline"
@@ -247,7 +340,7 @@
               data-testid="walkthrough-shell-show-target"
               [disabled]="view().busy"
               (click)="showTarget()"
-              >Show me</ion-button
+              >{{ view().showTargetLabel ?? 'Show me' }}</ion-button
             >
             <ion-button
               fill="clear"

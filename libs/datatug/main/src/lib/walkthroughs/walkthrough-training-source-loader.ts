@@ -53,6 +53,7 @@ import {
   PACKAGE_SCHEMA_V1,
   PackageChecker,
   parsePackageRoot,
+  type AdmittedTrainingPackage,
   type PackageIssue,
   type PackageRoot,
 } from './walkthrough-package-contract';
@@ -146,6 +147,12 @@ export interface WalkthroughTrainingSourceReady {
   readonly training: WalkthroughAdmittedTraining;
   /** Sidecar, catalogues and every resolved Check/proposal/presentation binding. */
   readonly narrative: import('./walkthrough-closure').WalkthroughAdmittedNarrative;
+  /**
+   * The existing typed admitted package, retained for the read-only chapter/Case
+   * presentation only. It is the already admitted projection, never a reparsed
+   * `packageProjection`, a registry entry or a second scoped DTO.
+   */
+  readonly admittedPackage: AdmittedTrainingPackage;
   /** The deterministic typed package projection; never raw fixture bytes. */
   readonly packageProjection: unknown;
 }
@@ -1260,6 +1267,7 @@ async function runTrainingRead(
     narrativeTextBytes: narrativeAdmission.narrative.textBytes,
     training: bundle,
     narrative: narrativeAdmission.narrative,
+    admittedPackage: pkg,
     packageProjection: projectTrainingPackage(pkg),
   };
 }

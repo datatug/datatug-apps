@@ -16,6 +16,7 @@ function view(
     status: 'paused',
     speed: 1,
     reducedMotion: false,
+    typingPreset: 'authored',
     firstIndex: 0,
     lastIndex: 3,
     cursor: 1,
@@ -183,6 +184,102 @@ describe('WalkthroughDialogueComponent', () => {
     fixture.detectChanges();
     expect(commands).toContainEqual({ kind: 'seek', index: 3 });
     expect(commands).toContainEqual({ kind: 'seek', index: 0 });
+  });
+
+  it('offers the typing presets as an explicit presentation intent', async () => {
+    const { fixture, element, commands } = await render(view());
+    const select = element.querySelector<HTMLSelectElement>(
+      '[data-testid="walkthrough-dialogue-typing"]',
+    );
+    expect(select).not.toBeNull();
+    expect(select?.options.length).toBe(4);
+    if (select !== null) {
+      select.value = 'deliberate';
+      select.dispatchEvent(new Event('change'));
+    }
+    fixture.detectChanges();
+    expect(commands).toContainEqual({ kind: 'typing', preset: 'deliberate' });
+  });
+
+  it('reveals the active message progressively, freezes on pause and settles on seek', async () => {
+    const { fixture, element } = await render(view());
+    const full = 'The current explanation.';
+    const typingView = (
+      status: 'playing' | 'paused' | 'ended',
+      typing = true,
+    ): WalkthroughDialogueView =>
+      view({
+        status,
+        typing: typing
+          ? {
+              itemId: 'line:1',
+              durationMs: 2000,
+              characterCount: Array.from(full).length,
+              transition: 'fade',
+            }
+          : undefined,
+      });
+    const message = (): HTMLElement | null =>
+      element.querySelector<HTMLElement>(
+        '[data-testid="walkthrough-dialogue-message-line:1"]',
+      );
+    const visible = (): string =>
+      message()?.querySelector<HTMLElement>('.text span[aria-hidden="true"]')
+        ?.textContent ?? '';
+
+    vi.useFakeTimers();
+    try {
+      fixture.componentRef.setInput('view', typingView('playing'));
+      fixture.detectChanges();
+      expect(visible()).toBe('');
+      expect(message()?.querySelector('.text')?.getAttribute('data-transition')).toBe(
+        'fade',
+      );
+      // The accessible text is complete from the first frame.
+      expect(message()?.textContent).toContain(full);
+
+      vi.advanceTimersByTime(200);
+      fixture.detectChanges();
+      const partial = visible();
+      expect(partial.length).toBeGreaterThan(0);
+      expect(partial.length).toBeLessThan(full.length);
+      expect(full.startsWith(partial)).toBe(true);
+
+      fixture.componentRef.setInput('view', typingView('paused'));
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+      const frozen = visible();
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+      expect(visible()).toBe(frozen);
+
+      fixture.componentRef.setInput('view', typingView('playing'));
+      fixture.detectChanges();
+      vi.advanceTimersByTime(400);
+      fixture.detectChanges();
+      expect(visible().length).toBeGreaterThan(frozen.length);
+      expect(full.startsWith(visible())).toBe(true);
+
+      // A seek or any settled reconstruction shows the complete text at once.
+      fixture.componentRef.setInput('view', typingView('ended', false));
+      fixture.detectChanges();
+      expect(visible()).toBe(full);
+
+      // Destroy cancels the one component timer.
+      fixture.componentRef.setInput('view', typingView('playing'));
+      fixture.detectChanges();
+      vi.advanceTimersByTime(100);
+      fixture.detectChanges();
+      const pending = vi.getTimerCount();
+      expect(pending).toBeGreaterThan(0);
+      fixture.destroy();
+      expect(vi.getTimerCount()).toBeLessThan(pending);
+    } finally {
+      fixture.destroy();
+      vi.useRealTimers();
+      TestBed.resetTestingModule();
+    }
   });
 
   it('supports keyboard play and stepping without stealing focus', async () => {

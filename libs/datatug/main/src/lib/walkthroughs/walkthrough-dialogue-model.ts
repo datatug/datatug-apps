@@ -1,6 +1,7 @@
 import type {
   WalkthroughTrainingPresentationMode,
   WalkthroughTrainingSpeed,
+  WalkthroughTrainingTypingPreset,
 } from './walkthrough-state';
 
 /**
@@ -61,6 +62,19 @@ export interface WalkthroughDialogueView {
   readonly status: WalkthroughDialogueStatus;
   readonly speed: WalkthroughTrainingSpeed;
   readonly reducedMotion: boolean;
+  readonly typingPreset: WalkthroughTrainingTypingPreset;
+  /**
+   * The one message currently revealing itself during continuous forward
+   * playback. Absent for a seek, a direct reconstruction, reduced motion or a
+   * settled transcript, so those always show the complete text immediately.
+   * The component never writes this back into content or state.
+   */
+  readonly typing?: {
+    readonly itemId: string;
+    readonly durationMs: number;
+    readonly characterCount: number;
+    readonly transition: 'none' | 'fade';
+  };
   /** Inclusive segment range, 0-based; both are -1 for an empty segment. */
   readonly firstIndex: number;
   readonly lastIndex: number;
@@ -89,6 +103,10 @@ export type WalkthroughDialogueCommand =
   | { readonly kind: 'mode'; readonly mode: WalkthroughTrainingPresentationMode }
   | { readonly kind: 'speed'; readonly speed: WalkthroughTrainingSpeed }
   | { readonly kind: 'reduced-motion'; readonly enabled: boolean }
+  | {
+      readonly kind: 'typing';
+      readonly preset: WalkthroughTrainingTypingPreset;
+    }
   | {
       readonly kind: 'open-challenge';
       readonly stepId: string;

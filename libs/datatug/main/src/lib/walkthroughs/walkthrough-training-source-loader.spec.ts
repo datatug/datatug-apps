@@ -59,6 +59,11 @@ interface FixtureOptions {
   readonly extraEvents?: readonly Record<string, unknown>[];
   /** The first step target; defaults to a plain query step. */
   readonly stepKind?: 'standard' | 'challenge' | 'training-case';
+  /** The Case ID a training-case step declares. */
+  readonly caseId?: string;
+  readonly cases?: readonly Record<string, unknown>[];
+  readonly incidents?: readonly Record<string, unknown>[];
+  readonly fictionalActors?: readonly Record<string, unknown>[];
 }
 
 interface TrainingFixture {
@@ -155,10 +160,10 @@ function buildFixture(options: FixtureOptions = {}): TrainingFixture {
       sha256: sha256Hex(asset.content),
       bytes: asset.declaredBytes ?? asset.content.byteLength,
     })),
-    fictionalActors: [],
+    fictionalActors: options.fictionalActors ?? [],
     sources: [],
-    cases: [],
-    incidents: [],
+    cases: options.cases ?? [],
+    incidents: options.incidents ?? [],
     checks: [],
     queries: [],
     challenges: [],
@@ -198,7 +203,7 @@ function buildFixture(options: FixtureOptions = {}): TrainingFixture {
             why: 'Work the training case.',
             target: {
               kind: 'training-case',
-              manifestCaseId: 'missing-case',
+              manifestCaseId: options.caseId ?? 'missing-case',
               trainingPackage: packageReference,
             },
             done: { kind: 'acknowledged' },
@@ -276,6 +281,21 @@ function tamper(bytes: Uint8Array): Uint8Array {
   const copy = new Uint8Array(bytes);
   copy[0] = (copy[0] ?? 0) ^ 1;
   return copy;
+}
+
+/** True when a retained value still holds a raw byte buffer anywhere. */
+function containsBytes(value: unknown, seen = new Set<unknown>()): boolean {
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) return true;
+  if (typeof value !== 'object' || value === null) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some((item) => containsBytes(item, seen));
+  if (value instanceof Map) {
+    return [...value.entries()].some(
+      ([key, item]) => containsBytes(key, seen) || containsBytes(item, seen),
+    );
+  }
+  return Object.values(value).some((item) => containsBytes(item, seen));
 }
 
 function info(overrides: Partial<IGithubReadInfo> = {}): IGithubReadInfo {
@@ -411,6 +431,112 @@ describe('WalkthroughSourceReaderService training source read', () => {
     expect(assetRequests.length).toBeGreaterThan(0);
     expect(assetRequests.every((request) => request.cache === 'no-store')).toBe(true);
     expect(readInfo).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the existing typed admitted package for the Case view and no raw fixture bytes', async () => {
+    const records = encode({
+      columns: [
+        { name: 'attempt', type: 'integer' },
+        { name: 'ok', type: 'boolean' },
+        { name: 'note', type: 'null' },
+      ],
+      rows: [
+        [
+          { type: 'integer', value: '9007199254740993' },
+          { type: 'boolean', value: true },
+          { type: 'null', value: null },
+        ],
+      ],
+    });
+    const log = encoder.encode(
+      '{"id":"line-1","at":"2026-01-02T03:04:05Z","actorId":"guide","kind":"order-seen","message":"First retry."}\n',
+    );
+    const fixture = buildFixture({
+      stepKind: 'training-case',
+      caseId: 'retry-case',
+      fictionalActors: [{ id: 'guide', name: 'Guide' }],
+      assets: [
+        textAsset(1),
+        {
+          id: 'orders-records',
+          kind: 'evidence-records',
+          mediaType: 'application/json',
+          path: 'training/orders.json',
+          content: records,
+        },
+        {
+          id: 'ops-log',
+          kind: 'evidence-log',
+          mediaType: 'application/x-ndjson',
+          path: 'training/ops.ndjson',
+          content: log,
+        },
+      ],
+      incidents: [
+        {
+          id: 'retry-incident',
+          title: 'Retry storm',
+          description: 'Fictional retry storm.',
+          status: 'investigating',
+          evidenceIds: ['ops-log'],
+        },
+      ],
+      cases: [
+        {
+          id: 'retry-case',
+          title: 'Retry case',
+          status: 'active',
+          context: {},
+          incidentIds: ['retry-incident'],
+          evidenceIds: ['evidence-1', 'orders-records', 'ops-log'],
+          findings: [
+            {
+              id: 'first-finding',
+              text: 'Retries cluster by status.',
+              status: 'hypothesis',
+              evidenceRefs: ['orders-records'],
+            },
+          ],
+          timeline: [
+            {
+              id: 'log-seen',
+              at: '2026-01-02T03:04:05Z',
+              actorId: 'guide',
+              type: 'evidence-revealed',
+              ref: { kind: 'evidence', id: 'ops-log' },
+            },
+          ],
+        },
+      ],
+    });
+    serve(fixture);
+
+    const result = await service().readTraining({
+      project: PROJECT,
+      walkthroughId: 'demo',
+    });
+
+    expect(result.kind).toBe('ready');
+    if (result.kind !== 'ready') return;
+    expect(result.training.cases).toEqual(['retry-case']);
+    expect(result.admittedPackage.id).toBe('training-demo');
+    expect(result.admittedPackage.cases.map((item) => item.id)).toEqual([
+      'retry-case',
+    ]);
+    expect(
+      result.admittedPackage.assets.find(
+        (asset) => asset.id === 'orders-records',
+      )?.records?.rows[0]?.[0],
+    ).toMatchObject({ type: 'integer', str: '9007199254740993' });
+    expect(
+      result.admittedPackage.assets.find((asset) => asset.id === 'ops-log')
+        ?.log?.[0],
+    ).toMatchObject({ actorId: 'guide', message: 'First retry.' });
+    expect(result.packageProjection).toMatchObject({
+      id: 'training-demo',
+      revision: '1',
+    });
+    expect(containsBytes(result.admittedPackage)).toBe(false);
   });
 
   it('refuses a /1 declaration instead of silently reading it as /2', async () => {

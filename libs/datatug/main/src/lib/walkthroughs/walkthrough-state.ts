@@ -102,6 +102,22 @@ export const WALKTHROUGH_TRAINING_STATE_PIN_MISMATCH_WARNING =
 
 export type WalkthroughTrainingPresentationMode = 'play' | 'watch';
 export type WalkthroughTrainingSpeed = 0.5 | 1 | 2 | 4;
+/**
+ * The visitor's typing-rate choice. `authored` keeps each event's declared
+ * preset; the others override the characters-per-second rate for this tab only.
+ * It is a presentation preference and never changes content or completion.
+ */
+export type WalkthroughTrainingTypingPreset =
+  | 'authored'
+  | 'natural'
+  | 'fast'
+  | 'deliberate';
+export const WALKTHROUGH_TRAINING_TYPING_PRESETS = Object.freeze([
+  'authored',
+  'natural',
+  'fast',
+  'deliberate',
+] as const);
 
 /** One exact immutable input identity this tab record belongs to. */
 export interface WalkthroughTrainingPins {
@@ -128,6 +144,11 @@ export interface WalkthroughTrainingCompletion {
   readonly submissionGeneration: string;
   readonly outcome: 'passed';
   readonly complete: true;
+  /**
+   * Whether the accepted native attempt declared assistance. Absent on records
+   * written before this field existed; those stay `unknown`, never `false`.
+   */
+  readonly assisted?: boolean;
 }
 
 /** Where this dialogue segment was left, and the visitor's presentation choices. */
@@ -142,6 +163,8 @@ export interface WalkthroughTrainingPresentation {
   readonly mode: WalkthroughTrainingPresentationMode;
   readonly speed: WalkthroughTrainingSpeed;
   readonly reducedMotion: boolean;
+  /** Absent on older records, which keep the authored typing preset. */
+  readonly typingPreset?: WalkthroughTrainingTypingPreset;
 }
 
 export interface WalkthroughTrainingState {
@@ -1056,6 +1079,7 @@ const TRAINING_PRESENTATION_FIELDS = new Set([
   'mode',
   'speed',
   'reducedMotion',
+  'typingPreset',
 ]);
 const TRAINING_COMPLETION_FIELDS = new Set([
   'chapterId',
@@ -1067,7 +1091,11 @@ const TRAINING_COMPLETION_FIELDS = new Set([
   'submissionGeneration',
   'outcome',
   'complete',
+  'assisted',
 ]);
+const TRAINING_TYPING_PRESETS = new Set<WalkthroughTrainingTypingPreset>(
+  WALKTHROUGH_TRAINING_TYPING_PRESETS,
+);
 const TRAINING_POSITIVE_INTEGER = /^(0|[1-9][0-9]*)$/u;
 const TRAINING_SPEEDS = new Set([0.5, 1, 2, 4]);
 
@@ -1202,6 +1230,15 @@ function parseTrainingPresentation(
   const mode = value['mode'];
   const speed = value['speed'];
   const reducedMotion = value['reducedMotion'];
+  const rawTypingPreset: unknown = value['typingPreset'];
+  const typingPreset =
+    rawTypingPreset === undefined ||
+    (typeof rawTypingPreset === 'string' &&
+      TRAINING_TYPING_PRESETS.has(
+        rawTypingPreset as WalkthroughTrainingTypingPreset,
+      ))
+      ? (rawTypingPreset as WalkthroughTrainingTypingPreset | undefined)
+      : undefined;
   if (
     !chapterId ||
     !ID_PATTERN.test(chapterId) ||
@@ -1215,7 +1252,8 @@ function parseTrainingPresentation(
     (mode !== 'play' && mode !== 'watch') ||
     typeof speed !== 'number' ||
     !TRAINING_SPEEDS.has(speed) ||
-    typeof reducedMotion !== 'boolean'
+    typeof reducedMotion !== 'boolean' ||
+    (rawTypingPreset !== undefined && typingPreset === undefined)
   ) {
     return undefined;
   }
@@ -1239,6 +1277,7 @@ function parseTrainingPresentation(
     mode,
     speed: speed as WalkthroughTrainingSpeed,
     reducedMotion,
+    ...(typingPreset === undefined ? {} : { typingPreset }),
   };
 }
 
@@ -1263,6 +1302,10 @@ function parseTrainingCompletion(
   const challengeRevision = value['challengeRevision'];
   const attemptId = value['attemptId'];
   const submissionGeneration = value['submissionGeneration'];
+  const assisted: unknown = value['assisted'];
+  if (assisted !== undefined && typeof assisted !== 'boolean') {
+    return undefined;
+  }
   if (
     !chapterId ||
     !ID_PATTERN.test(chapterId) ||
@@ -1293,6 +1336,7 @@ function parseTrainingCompletion(
     submissionGeneration,
     outcome: 'passed',
     complete: true,
+    ...(assisted === undefined ? {} : { assisted }),
   };
 }
 

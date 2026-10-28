@@ -90,11 +90,22 @@ export type WalkthroughChatwrightEventType =
   | 'branch'
   | 'checkpoint';
 
+/**
+ * A visitor-selected typing override. `undefined` keeps each event's authored
+ * preset; an explicit preset replaces the rate for every typed message.
+ */
+export type WalkthroughChatwrightTypingPresetOverride =
+  | 'natural'
+  | 'fast'
+  | 'deliberate';
+
 export interface WalkthroughChatwrightPresentationOptions {
   /** Global speed stop; one of 0.5, 1, 2, 4. Defaults to 1. */
   readonly speed?: WalkthroughChatwrightSpeed;
   /** Disables typing and transition motion; content stays identical. */
   readonly reducedMotion?: boolean;
+  /** Replaces the authored typing preset; absent keeps it. */
+  readonly typingPreset?: WalkthroughChatwrightTypingPresetOverride;
 }
 
 export interface WalkthroughChatwrightActor {
@@ -376,6 +387,7 @@ export function projectWalkthroughChatwrightPresentation(
 ): WalkthroughChatwrightPresentation {
   const speed = resolveSpeed(options.speed);
   const reducedMotion = options.reducedMotion ?? false;
+  const typingPreset = options.typingPreset;
 
   const chapters = training.declaration.chapters;
   const chapterIds = chapters.map((chapter) => chapter.id);
@@ -642,6 +654,7 @@ export function projectWalkthroughChatwrightPresentation(
         normalIndexBySegmentEvent,
         speed,
         reducedMotion,
+        typingPreset,
       ),
     );
   }
@@ -866,6 +879,7 @@ function buildStep(
   normalIndexBySegmentEvent: ReadonlyMap<string, number>,
   speed: WalkthroughChatwrightSpeed,
   reducedMotion: boolean,
+  typingPreset: WalkthroughChatwrightTypingPresetOverride | undefined,
 ): WalkthroughChatwrightStep {
   const type = knownEventType(draft.event.type);
   const base = {
@@ -927,6 +941,7 @@ function buildStep(
         message.text,
         speed,
         reducedMotion,
+        typingPreset,
       ),
     });
   }
@@ -940,6 +955,7 @@ function buildStep(
       null,
       speed,
       reducedMotion,
+      typingPreset,
     ),
   });
 }
@@ -1160,8 +1176,9 @@ function resolveTiming(
   text: string | null,
   speed: WalkthroughChatwrightSpeed,
   reducedMotion: boolean,
+  typingPreset: WalkthroughChatwrightTypingPresetOverride | undefined,
 ): WalkthroughChatwrightTiming {
-  const preset = presentation?.typingSpeedPreset ?? 'natural';
+  const preset = typingPreset ?? presentation?.typingSpeedPreset ?? 'natural';
   const charsPerSecond =
     preset === ''
       ? (presentation?.typingCharsPerSecond ?? 0)

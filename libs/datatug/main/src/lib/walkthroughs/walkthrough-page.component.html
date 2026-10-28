@@ -149,7 +149,13 @@
             <ion-card data-testid="walkthrough-chapter">
               <ion-item-divider color="light">
                 <ion-label class="ion-text-wrap">
-                  <h1>{{ chapter.title }}</h1>
+                  <h1
+                    #chapterHeading
+                    tabindex="-1"
+                    data-testid="walkthrough-chapter-heading"
+                  >
+                    {{ chapter.title }}
+                  </h1>
                   <p>{{ chapter.why }}</p>
                 </ion-label>
               </ion-item-divider>
@@ -213,6 +219,21 @@
                         >
                           {{ stepStatusLabel(row) }}
                         </p>
+                        @if (caseHref(row); as caseLink) {
+                          <p class="walkthrough-step-note">
+                            <a
+                              [href]="caseLink"
+                              (click)="openInApp($event, caseLink)"
+                              [attr.data-testid]="
+                                'walkthrough-case-link-' + row.step.id
+                              "
+                              [attr.aria-label]="
+                                'Show Case: ' + row.step.title
+                              "
+                              >Show Case</a
+                            >
+                          </p>
+                        }
                       </ion-label>
                     </ion-item>
                   }
@@ -264,6 +285,31 @@
                 >
               </sneat-datatug-notice-card>
             }
+
+            @if (state.caseRefusal(); as refusal) {
+              <sneat-datatug-notice-card
+                cardTitle="Training Case unavailable"
+                tone="danger"
+                icon="alert-circle-outline"
+                testId="training-case-refusal"
+              >
+                <p role="alert">{{ caseRefusalMessage(refusal) }}</p>
+                <a
+                  noticeActions
+                  [href]="state.caseGuideHref()"
+                  (click)="openInApp($event, state.caseGuideHref())"
+                  >Back to guide</a
+                >
+                <a noticeActions [routerLink]="state.indexHref()"
+                  >Walkthrough index</a
+                >
+              </sneat-datatug-notice-card>
+            } @else if (state.caseView(); as caseView) {
+              <sneat-datatug-walkthrough-training-case
+                [view]="caseView"
+                [guideHref]="state.caseGuideHref()"
+              />
+            }
           }
           @default {
             <sneat-datatug-notice-card
@@ -298,6 +344,22 @@
             </p>
           </ion-card-content>
         </ion-card>
+
+        @if (state.trainingSummary(); as summary) {
+          <ion-card data-testid="walkthrough-training-summary">
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h2>{{ summary.solvedLabel }}</h2>
+                <p>{{ summary.checkpointLabel }}</p>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              <p>{{ summary.assistanceLabel }}</p>
+              <p class="walkthrough-step-note">{{ summary.revisionLabel }}</p>
+              <p>{{ summary.completionLabel }}</p>
+            </ion-card-content>
+          </ion-card>
+        }
 
         @if (state.resume(); as resume) {
           <ion-card data-testid="walkthrough-resume">

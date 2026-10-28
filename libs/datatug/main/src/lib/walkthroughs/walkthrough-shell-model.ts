@@ -41,6 +41,29 @@ export interface WalkthroughShellChecklistRow {
   readonly current: boolean;
 }
 
+/**
+ * Genuine training progress composed by the parent from accepted completions
+ * and completed steps only. It never counts Watch, seek, skip or acknowledgement
+ * as learner credit.
+ */
+export interface WalkthroughTrainingCompletionView {
+  readonly solvedLabel: string;
+  readonly checkpointLabel: string;
+  readonly assistanceLabel: string;
+  readonly revisionLabel: string;
+  readonly completionLabel: string;
+  readonly complete: boolean;
+  /** Earlier chapters with unfinished or skipped work, as real guide links. */
+  readonly incomplete: readonly {
+    readonly chapterId: string;
+    readonly title: string;
+    readonly href: string;
+    readonly statusLabel: string;
+  }[];
+  /** True on the final declared chapter, where the end offer belongs. */
+  readonly endOffer: boolean;
+}
+
 /** A parent-composed busy/refusal notice, rendered as plain text. */
 export interface WalkthroughShellNotice {
   readonly text: string;
@@ -62,6 +85,12 @@ export interface WalkthroughShellView {
   readonly mode: WalkthroughMode;
   /** True only while the current step is an admitted board-action step. */
   readonly boardAction: boolean;
+  /**
+   * The complete visible label of the target action when the current step's
+   * admitted target has a more specific real name (for example `Show Case`).
+   * Absent keeps the ordinary `Show me`.
+   */
+  readonly showTargetLabel?: string;
   readonly checklist: readonly WalkthroughShellChecklistRow[];
   readonly busy: boolean;
   readonly notice?: WalkthroughShellNotice | null;
@@ -85,6 +114,8 @@ export interface WalkthroughShellView {
   readonly focusRequest?: number;
   /** Parent-composed polite announcement, for example a completion from a signal. */
   readonly announcement?: string;
+  /** `/2` genuine progress and, on the final chapter, the end offer. */
+  readonly completion?: WalkthroughTrainingCompletionView;
   /**
    * The admitted scripted-dialogue segment of the current step, when it is a
    * `/2` dialogue step. Absent for `/1` and for every non-dialogue step, so the
@@ -108,4 +139,5 @@ export type WalkthroughShellCommand =
   | { readonly kind: 'explore' }
   | { readonly kind: 'exit' }
   | { readonly kind: 'copy-link' }
-  | { readonly kind: 'select-step'; readonly stepId: string };
+  | { readonly kind: 'select-step'; readonly stepId: string }
+  | { readonly kind: 'open-chapter'; readonly chapterId: string };
