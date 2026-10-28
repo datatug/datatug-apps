@@ -9,8 +9,6 @@ import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 import type { IProjectRef } from '../core/project-context';
 import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { githubProjectMatcher } from '../routes/github-project-routes';
-import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
-import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { GITHUB_AUTHORITY_CHANGED_EVENT } from '../services/repo/github/github-user-token';
 import {
   WalkthroughPageComponent,
@@ -513,6 +511,91 @@ describe('guided /2 training runtime', () => {
     harness.detectChanges();
   }
 
+  function indexUrl(): string {
+    return projectPageHref(PROJECT, ['walkthrough', 'replay']);
+  }
+
+  /** Navigates this harness to the walkthrough index and returns its state. */
+  async function openIndex(
+    harness: RouterTestingHarness,
+  ): Promise<WalkthroughPageComponent['state']> {
+    await harness.navigateByUrl(indexUrl());
+    await harness.fixture.whenStable();
+    const page = harness.fixture.debugElement.query(
+      By.directive(WalkthroughPageComponent),
+    )?.componentInstance as WalkthroughPageComponent | undefined;
+    if (page === undefined) throw new Error('walkthrough page not rendered');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(page.state.phase()).toBe('ready');
+    });
+    return page.state;
+  }
+
+  function introRow(state: WalkthroughPageComponent['state']) {
+    return state
+      .chapters()
+      .find((candidate) => candidate.chapter.id === 'intro');
+  }
+
+  /**
+   * Completes the intro challenge and then lets its scripted dialogue run to
+   * the end: both intro step rows are genuinely complete under the current
+   * pins, which is the credit a changed pin must not carry over.
+   */
+  async function completeIntroDialogue(
+    harness: RouterTestingHarness,
+    state: WalkthroughPageComponent['state'],
+  ): Promise<void> {
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-shared-pins',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-shared-pins',
+    });
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-shared-pins',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-shared-pins',
+      outcome: 'passed',
+      complete: true,
+      assisted: false,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(solveStep(state)?.status).toBe('complete');
+    });
+    state.acceptChallengeAttemptContext(undefined);
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: true });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.status).toBe('ended');
+    });
+    expect(discussionStep(state)?.status).toBe('complete');
+  }
+
+  /** Re-reads the identical declaration bytes at a different content pin. */
+  function flipToCommitB(): void {
+    read.mockImplementation(async () => ({
+      kind: 'read',
+      declaringProject: PROJECT,
+      path: DECLARATION_PATH,
+      bytes: fixture.declaration,
+      commit: COMMIT_B,
+      host: 'raw.githubusercontent.com',
+      byteLength: fixture.declaration.byteLength,
+    }));
+    readTraining.mockImplementation(async () => fixture.result(COMMIT_B));
+  }
+
   it('detects /2, loads the training source and never treats it as /1', async () => {
     await open('intro');
     expect(read).toHaveBeenCalled();
@@ -992,6 +1075,123 @@ describe('guided /2 training runtime', () => {
         .dialogue()
         ?.items.some((item) => item.kind === 'message') ?? false,
     ).toBe(false);
+  });
+
+  it('invalidates a completed dialogue step when the content pin changes', async () => {
+    const { harness, state } = await open('intro');
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-dialogue-pin',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-dialogue-pin',
+    });
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-dialogue-pin',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-dialogue-pin',
+      outcome: 'passed',
+      complete: true,
+      assisted: false,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(solveStep(state)?.status).toBe('complete');
+    });
+    state.acceptChallengeAttemptContext(undefined);
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: true });
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.status).toBe('ended');
+    });
+    expect(discussionStep(state)?.status).toBe('complete');
+
+    // Only the content pin changes: every authored step ID stays identical.
+    read.mockImplementation(async () => ({
+      kind: 'read',
+      declaringProject: PROJECT,
+      path: DECLARATION_PATH,
+      bytes: fixture.declaration,
+      commit: COMMIT_B,
+      host: 'raw.githubusercontent.com',
+      byteLength: fixture.declaration.byteLength,
+    }));
+    readTraining.mockImplementation(async () => fixture.result(COMMIT_B));
+    await state.load();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    // A same-ID dialogue completion from the old pin is not newer narration's
+    // finished state.
+    expect(solveStep(state)?.status).toBe('pending');
+    expect(discussionStep(state)?.status).toBe('pending');
+  });
+
+  it('restores genuine /2 chapter credit on the index under identical pins', async () => {
+    const { harness, state } = await open('intro');
+    await completeIntroDialogue(harness, state);
+
+    const indexState = await openIndex(harness);
+    expect(introRow(indexState)).toMatchObject({
+      status: 'complete',
+      completedStepCount: 2,
+    });
+  });
+
+  it('does not restore dialogue credit on the index when the content pin changes', async () => {
+    const { harness, state } = await open('intro');
+    await completeIntroDialogue(harness, state);
+
+    // Only the content pin changes: every authored step ID stays identical and
+    // the `/2` session record is still present.
+    flipToCommitB();
+    const indexState = await openIndex(harness);
+    // The index renders chapter rows without opening a training session, so
+    // the progress record itself must belong to the current pins.
+    expect(introRow(indexState)).toMatchObject({
+      status: 'not-started',
+      completedStepCount: 0,
+    });
+  });
+
+  it('does not restore dialogue credit on the index when the /2 session record is absent', async () => {
+    const { harness, state } = await open('intro');
+    await completeIntroDialogue(harness, state);
+    // The session and progress are separate bounded records: an evicted,
+    // never-written or too-large session record must not unlock old credit.
+    store.clearTraining(PROJECT, 'replay');
+
+    flipToCommitB();
+    const indexState = await openIndex(harness);
+    expect(introRow(indexState)).toMatchObject({
+      status: 'not-started',
+      completedStepCount: 0,
+    });
+  });
+
+  it('does not restore dialogue credit in the chapter when the /2 session record is absent', async () => {
+    const { harness, state } = await open('intro');
+    await completeIntroDialogue(harness, state);
+    store.clearTraining(PROJECT, 'replay');
+
+    flipToCommitB();
+    await state.load();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.phase()).toBe('ready');
+    });
+    // A fresh training session must not leave the old pin's completed
+    // dialogue step or skips in the older progress record.
+    expect(solveStep(state)?.status).toBe('pending');
+    expect(discussionStep(state)?.status).toBe('pending');
   });
 
   it('clears private presentation and challenge credit on an authority change', async () => {

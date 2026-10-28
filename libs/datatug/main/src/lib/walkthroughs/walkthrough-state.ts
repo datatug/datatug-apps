@@ -27,9 +27,17 @@ import {
 import type { IProjectRef } from '../core/project-context';
 import { isValidProjectRef } from '../core/project-context';
 import type { WalkthroughScalar } from './walkthrough-contract';
+import { sha256Hex } from './walkthrough-digest';
 
 export const WALKTHROUGH_STATE_NAMESPACE = 'datatug-walkthrough/1';
 export const WALKTHROUGH_STATE_VERSION = 1;
+
+/**
+ * The authored format whose progress is being admitted. `/1` keeps its exact
+ * record identity and same-ID migration; `/2` uses a distinct record kind in
+ * the bounded `/2` tab namespace and never migrates old credit.
+ */
+export type WalkthroughProgressFormat = '1' | '2';
 
 /** Tab-wide active pointer key. */
 export const WALKTHROUGH_ACTIVE_POINTER_KEY = JSON.stringify([
@@ -80,6 +88,11 @@ export const WALKTHROUGH_STATE_REJECTED_WARNING =
  */
 export const WALKTHROUGH_TRAINING_STATE_NAMESPACE = 'datatug-walkthrough/2';
 export const WALKTHROUGH_TRAINING_STATE_VERSION = 1;
+
+export type WalkthroughProgressNamespace =
+  | typeof WALKTHROUGH_STATE_NAMESPACE
+  | typeof WALKTHROUGH_TRAINING_STATE_NAMESPACE;
+
 export const WALKTHROUGH_TRAINING_STATE_MAX_BYTES = 16 * 1024;
 export const WALKTHROUGH_TRAINING_STATE_MAX_COMPLETIONS = 32;
 export const WALKTHROUGH_TRAINING_ATTEMPT_ID_PATTERN =
@@ -250,11 +263,15 @@ export type WalkthroughCapture =
     };
 
 export interface WalkthroughProgress {
-  readonly namespace: typeof WALKTHROUGH_STATE_NAMESPACE;
+  readonly namespace: WalkthroughProgressNamespace;
   readonly version: typeof WALKTHROUGH_STATE_VERSION;
   readonly declaringProject: IProjectRef;
   readonly walkthroughId: string;
-  /** SHA-256 of the declaration bytes this record was last reconciled with. */
+  /**
+   * `/1`: SHA-256 of the declaration bytes this record was last reconciled
+   * with. `/2`: the private digest of the exact four training pins this record
+   * belongs to, so the record itself carries the identity that invalidates it.
+   */
   readonly revision: string;
   /** Current step ID, or null only when no declared step remains unconsumed. */
   readonly cursor: string | null;
@@ -328,16 +345,27 @@ export type WalkthroughPointerRead =
 export interface WalkthroughProgressOpenInput {
   readonly declaringProject: IProjectRef;
   readonly walkthroughId: string;
-  /** SHA-256 of the exact current declaration bytes. */
+  /** SHA-256 of the exact current declaration bytes (`/1` record identity). */
   readonly revision: string;
   /** Ordered step IDs of the declaration (or the chapter being opened). */
   readonly stepIds: readonly string[];
+  /** Authored format that owns this admission; `/1` when omitted. */
+  readonly format?: WalkthroughProgressFormat;
+  /**
+   * Exact training pins the `/2` record belongs to. Required for `/2` and
+   * refused for `/1`: the `/2` record is self-pinned, so the same declaration
+   * bytes under a different content, narrative or package pin cannot restore
+   * older credit even when the separate `/2` session record is absent.
+   */
+  readonly pins?: WalkthroughTrainingPins;
 }
 
 export type WalkthroughProgressOpenStatus =
   | 'fresh'
   | 'restored'
   | 'migrated'
+  /** `/2` pin/declaration change: old same-ID credit is dropped, not migrated. */
+  | 'discarded'
   | 'rejected';
 
 export interface WalkthroughProgressOpenResult {
@@ -356,6 +384,8 @@ export interface WalkthroughProgressOpenResult {
 export interface WalkthroughRestartInput {
   readonly declaringProject: IProjectRef;
   readonly walkthroughId: string;
+  /** Authored format whose progress this reset clears; `/1` when omitted. */
+  readonly format?: WalkthroughProgressFormat;
   /** Boards named by this walkthrough's board-action steps. */
   readonly boardIds?: readonly string[];
   /** The caller's explicit board-session reset, in this tab only. */
@@ -462,17 +492,31 @@ function projectKey(project: IProjectRef): readonly unknown[] {
   ];
 }
 
-/** Storage key of one progress record: namespace, exact project, walkthrough. */
+/**
+ * Storage key of one progress record: namespace, exact project, walkthrough.
+ * `/1` keeps its exact key. `/2` uses a distinct `progress` record kind in the
+ * bounded `/2` tab namespace, separate from its `session` record.
+ */
 export function walkthroughProgressKey(
   declaringProject: IProjectRef,
   walkthroughId: string,
+  format: WalkthroughProgressFormat = '1',
 ): string {
-  return JSON.stringify([
-    WALKTHROUGH_STATE_NAMESPACE,
-    'progress',
-    projectKey(declaringProject),
-    walkthroughId,
-  ]);
+  return JSON.stringify(
+    format === '2'
+      ? [
+          WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+          'progress',
+          projectKey(declaringProject),
+          walkthroughId,
+        ]
+      : [
+          WALKTHROUGH_STATE_NAMESPACE,
+          'progress',
+          projectKey(declaringProject),
+          walkthroughId,
+        ],
+  );
 }
 
 function hasUnpairedSurrogate(value: string): boolean {
@@ -797,6 +841,7 @@ function firstUnconsumed(
 function parseProgress(
   raw: string,
   input: WalkthroughProgressOpenInput,
+  format: WalkthroughProgressFormat,
 ): WalkthroughProgress | undefined {
   let value: unknown;
   try {
@@ -804,11 +849,19 @@ function parseProgress(
   } catch {
     return undefined;
   }
+  const namespace =
+    format === '2'
+      ? WALKTHROUGH_TRAINING_STATE_NAMESPACE
+      : WALKTHROUGH_STATE_NAMESPACE;
+  const version =
+    format === '2'
+      ? WALKTHROUGH_TRAINING_STATE_VERSION
+      : WALKTHROUGH_STATE_VERSION;
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, PROGRESS_FIELDS) ||
-    value['namespace'] !== WALKTHROUGH_STATE_NAMESPACE ||
-    value['version'] !== WALKTHROUGH_STATE_VERSION
+    value['namespace'] !== namespace ||
+    value['version'] !== version
   )
     return undefined;
   const declaringProject = parseProject(value['declaringProject']);
@@ -863,8 +916,8 @@ function parseProgress(
     eventKeys.push(item);
   }
   return {
-    namespace: WALKTHROUGH_STATE_NAMESPACE,
-    version: WALKTHROUGH_STATE_VERSION,
+    namespace,
+    version,
     declaringProject,
     walkthroughId: input.walkthroughId,
     revision,
@@ -922,6 +975,9 @@ function assertOpenInput(input: WalkthroughProgressOpenInput): void {
     !sameProject(project, input.declaringProject) ||
     !ID_PATTERN.test(input.walkthroughId) ||
     !REVISION_PATTERN.test(input.revision) ||
+    (input.format !== undefined &&
+      input.format !== '1' &&
+      input.format !== '2') ||
     !Array.isArray(input.stepIds) ||
     input.stepIds.length > WALKTHROUGH_STATE_MAX_STEP_IDS
   )
@@ -937,9 +993,16 @@ function assertOpenInput(input: WalkthroughProgressOpenInput): void {
 function freshProgress(
   input: WalkthroughProgressOpenInput,
 ): WalkthroughProgress {
+  const format = input.format ?? '1';
   return {
-    namespace: WALKTHROUGH_STATE_NAMESPACE,
-    version: WALKTHROUGH_STATE_VERSION,
+    namespace:
+      format === '2'
+        ? WALKTHROUGH_TRAINING_STATE_NAMESPACE
+        : WALKTHROUGH_STATE_NAMESPACE,
+    version:
+      format === '2'
+        ? WALKTHROUGH_TRAINING_STATE_VERSION
+        : WALKTHROUGH_STATE_VERSION,
     declaringProject: cloneProject(input.declaringProject),
     walkthroughId: input.walkthroughId,
     revision: input.revision,
@@ -1025,6 +1088,46 @@ function trainingPinsEqual(
     : left.contentPin.kind === 'digest' &&
         right.contentPin.kind === 'digest' &&
         left.contentPin.sha256 === right.contentPin.sha256;
+}
+
+/**
+ * Canonical bytes of the four validated training pins. Only those pin values
+ * (a kind label, a git commit or digest, and the three owner-produced SHA-256
+ * strings) are encoded here. No authored declaration, narrative or package
+ * byte is re-read or re-encoded, and the raw SHA-256 fields keep their exact
+ * owner values in the `/2` session record.
+ */
+function trainingPinsIdentityBytes(pins: WalkthroughTrainingPins): Uint8Array {
+  const contentPin =
+    pins.contentPin.kind === 'git'
+      ? `git:${pins.contentPin.commit}`
+      : `digest:${pins.contentPin.sha256}`;
+  const canonical = [
+    WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+    'progress-identity',
+    '1',
+    contentPin,
+    pins.declarationSha256,
+    pins.narrativeSha256,
+    pins.trainingPackageSha256,
+  ].join('\u0000');
+  // Every component is validated ASCII, so one char is exactly one byte.
+  const bytes = new Uint8Array(canonical.length);
+  for (let index = 0; index < canonical.length; index += 1) {
+    bytes[index] = canonical.charCodeAt(index);
+  }
+  return bytes;
+}
+
+/**
+ * Private identity of one `/2` progress record: the digest of its exact four
+ * validated training pins. Storing it in the record's existing `revision`
+ * field makes `/2` progress self-pinned, so changed pins discard older credit
+ * on every open path even when the separate `/2` session record is absent,
+ * evicted or too large. `/1` keeps the plain declaration revision.
+ */
+function trainingProgressRevision(pins: WalkthroughTrainingPins): string {
+  return sha256Hex(trainingPinsIdentityBytes(pins));
 }
 
 function parseTrainingContentPin(
@@ -1419,6 +1522,33 @@ export class WalkthroughStateStore {
     };
   }
 
+  /**
+   * Clears exactly this walkthrough's `/2` progress record for this tab. It is
+   * separate from `clearTraining` so a story reset can clear the narrative
+   * position while retaining accepted-attempt evidence.
+   */
+  clearTrainingProgress(
+    declaringProject: IProjectRef,
+    walkthroughId: string,
+  ): WalkthroughStateWriteResult {
+    const project = parseProject(declaringProject);
+    if (
+      !project ||
+      !sameProject(project, declaringProject) ||
+      !ID_PATTERN.test(walkthroughId)
+    ) {
+      return { applied: false, persisted: false, reason: 'invalid' };
+    }
+    const key = walkthroughProgressKey(project, walkthroughId, '2');
+    const removed = this.#training.remove(key);
+    this.#training.invalidateGeneration(key);
+    return {
+      applied: removed.removed,
+      persisted: removed.persisted,
+      ...(removed.warning === undefined ? {} : { warning: removed.warning }),
+    };
+  }
+
   readActivePointer(): WalkthroughPointerRead {
     const read = this.#storage.read(WALKTHROUGH_ACTIVE_POINTER_KEY);
     if (!read.found) {
@@ -1487,22 +1617,45 @@ export class WalkthroughStateStore {
   openProgress(
     input: WalkthroughProgressOpenInput,
   ): WalkthroughProgressStore {
-    assertOpenInput(input);
+    const format = input.format ?? '1';
+    // `/2` progress is self-pinned: its stored `revision` is the digest of the
+    // exact four validated training pins, never the bare declaration revision.
+    // A changed pin therefore discards old credit here, independently of the
+    // separate `/2` session record. `/1` keeps its exact revision, key and
+    // same-ID migration.
+    const pins = format === '2' ? parseTrainingPins(input.pins) : undefined;
+    if (format === '2' && pins === undefined) {
+      throw new Error('Invalid walkthrough progress identity.');
+    }
+    if (format === '1' && input.pins !== undefined) {
+      throw new Error('Invalid walkthrough progress identity.');
+    }
+    const normalized: WalkthroughProgressOpenInput = {
+      declaringProject: input.declaringProject,
+      walkthroughId: input.walkthroughId,
+      revision:
+        pins === undefined ? input.revision : trainingProgressRevision(pins),
+      stepIds: input.stepIds,
+      format,
+    };
+    assertOpenInput(normalized);
+    const storage = format === '2' ? this.#training : this.#storage;
     const key = walkthroughProgressKey(
-      input.declaringProject,
-      input.walkthroughId,
+      normalized.declaringProject,
+      normalized.walkthroughId,
+      format,
     );
-    const read = this.#storage.read(key);
-    const stepIds = [...input.stepIds];
+    const read = storage.read(key);
+    const stepIds = [...normalized.stepIds];
     const stepSet = new Set(stepIds);
     if (read.oversized) {
-      this.#storage.remove(key);
-      this.#storage.invalidateGeneration(key);
+      storage.remove(key);
+      storage.invalidateGeneration(key);
       return WalkthroughProgressStore.fromFresh(
-        this.#storage,
+        storage,
         key,
-        input,
-        this.#storage.acquireGeneration(key),
+        normalized,
+        storage.acquireGeneration(key),
         {
           status: 'rejected',
           discardedCaptures: 0,
@@ -1514,10 +1667,10 @@ export class WalkthroughStateStore {
     }
     if (!read.found || read.value === undefined) {
       return WalkthroughProgressStore.fromFresh(
-        this.#storage,
+        storage,
         key,
-        input,
-        this.#storage.acquireGeneration(key),
+        normalized,
+        storage.acquireGeneration(key),
         {
           status: 'fresh',
           discardedCaptures: 0,
@@ -1529,8 +1682,9 @@ export class WalkthroughStateStore {
         },
       );
     }
-    const parsed = parseProgress(read.value, input);
-    const revisionChanged = parsed !== undefined && parsed.revision !== input.revision;
+    const parsed = parseProgress(read.value, normalized, format);
+    const revisionChanged =
+      parsed !== undefined && parsed.revision !== normalized.revision;
     const invalidForSameRevision =
       parsed !== undefined &&
       !revisionChanged &&
@@ -1538,19 +1692,41 @@ export class WalkthroughStateStore {
         parsed.skipped.some((stepId) => !stepSet.has(stepId)) ||
         (parsed.cursor !== null && !stepSet.has(parsed.cursor)));
     if (!parsed || invalidForSameRevision) {
-      this.#storage.remove(key);
-      this.#storage.invalidateGeneration(key);
+      storage.remove(key);
+      storage.invalidateGeneration(key);
       return WalkthroughProgressStore.fromFresh(
-        this.#storage,
+        storage,
         key,
-        input,
-        this.#storage.acquireGeneration(key),
+        normalized,
+        storage.acquireGeneration(key),
         {
           status: 'rejected',
           discardedCaptures: 0,
           discardedStepIds: [],
           persisted: false,
           warning: WALKTHROUGH_STATE_REJECTED_WARNING,
+        },
+      );
+    }
+
+    if (format === '2' && revisionChanged) {
+      // `/2` never migrates same-ID credit from older bytes: a changed
+      // declaration or training pin invalidates step/checkpoint completion and
+      // the narrative position instead of resuming it under newer content.
+      storage.remove(key);
+      storage.invalidateGeneration(key);
+      return WalkthroughProgressStore.fromFresh(
+        storage,
+        key,
+        normalized,
+        storage.acquireGeneration(key),
+        {
+          status: 'discarded',
+          discardedCaptures: parsed.captures.length,
+          discardedStepIds: [
+            ...new Set([...parsed.completed, ...parsed.skipped]),
+          ].sort(),
+          persisted: false,
         },
       );
     }
@@ -1584,7 +1760,7 @@ export class WalkthroughStateStore {
         : parsed.cursor;
     const next: WalkthroughProgress = {
       ...parsed,
-      revision: input.revision,
+      revision: normalized.revision,
       cursor,
       completed,
       skipped,
@@ -1595,20 +1771,20 @@ export class WalkthroughStateStore {
     let persisted = read.warning === undefined;
     let warning = read.warning;
     if (revisionChanged || JSON.stringify(parsed) !== rawNext) {
-      const write = this.#storage.write(key, rawNext);
+      const write = storage.write(key, rawNext);
       persisted = write.persisted;
       warning = write.warning ?? warning;
     }
     if (revisionChanged) {
       // Even a refused migration write must not leave an older declaration
       // revision writable through a handle opened before the change.
-      this.#storage.invalidateGeneration(key);
+      storage.invalidateGeneration(key);
     }
     return WalkthroughProgressStore.fromOpen(
-      this.#storage,
+      storage,
       key,
-      input,
-      this.#storage.acquireGeneration(key),
+      normalized,
+      storage.acquireGeneration(key),
       next,
       {
         status: revisionChanged ? 'migrated' : 'restored',
@@ -1631,14 +1807,19 @@ export class WalkthroughStateStore {
       throw new Error('Invalid walkthrough restart identity.');
     if (!ID_PATTERN.test(input.walkthroughId))
       throw new Error('Invalid walkthrough restart identity.');
+    const format = input.format ?? '1';
+    if (format !== '1' && format !== '2')
+      throw new Error('Invalid walkthrough restart identity.');
     const progressKey = walkthroughProgressKey(
       input.declaringProject,
       input.walkthroughId,
+      format,
     );
-    const progress = this.#storage.remove(progressKey);
+    const progressStore = format === '2' ? this.#training : this.#storage;
+    const progress = progressStore.remove(progressKey);
     // The owner reset is authoritative for every live handle even when the
     // durable removal itself was denied or refused.
-    this.#storage.invalidateGeneration(progressKey);
+    progressStore.invalidateGeneration(progressKey);
     let pointerRemoved = false;
     let pointerPersisted = true;
     let warning =
@@ -1732,6 +1913,7 @@ export class WalkthroughProgressStore {
       walkthroughId: input.walkthroughId,
       revision: input.revision,
       stepIds: [...input.stepIds],
+      format: input.format ?? '1',
     };
     this.#stepIds = [...input.stepIds];
     this.#generation = generation;
@@ -2031,8 +2213,7 @@ export class WalkthroughProgressStore {
       captures,
     };
     if (
-      utf8ByteLength(JSON.stringify(next)) >
-      WALKTHROUGH_STATE_MAX_PROGRESS_BYTES
+      utf8ByteLength(JSON.stringify(next)) > this.#store.limits.maxValueBytes
     )
       return { applied: false, persisted: false, reason: 'too-large' };
     if (!stillCurrent()) return { applied: false, persisted: false, reason: 'stale' };
@@ -2045,7 +2226,7 @@ export class WalkthroughProgressStore {
 
   #commit(next: WalkthroughProgress): WalkthroughStateWriteResult {
     const raw = JSON.stringify(next);
-    if (utf8ByteLength(raw) > WALKTHROUGH_STATE_MAX_PROGRESS_BYTES)
+    if (utf8ByteLength(raw) > this.#store.limits.maxValueBytes)
       return { applied: false, persisted: false, reason: 'too-large' };
     const write = this.#store.writeIfGeneration(
       this.#key,
