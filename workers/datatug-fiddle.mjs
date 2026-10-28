@@ -25,7 +25,9 @@ export default {
           'Fiddle route not found. Open /fiddle/import to import a JSON file.',
           { status: 404 },
         );
-      url.pathname = '/index.html';
+      // Request the canonical root asset. Cloudflare redirects /index.html to /
+      // under the production HTML handling, which would discard the fiddle route.
+      url.pathname = '/';
       url.search = '';
     }
     // Assets binding has SPA fallback for the main app; engine misses must remain 404.

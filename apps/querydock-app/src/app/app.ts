@@ -114,11 +114,12 @@ export class App extends LocalWorkspaceController {
   #session: PublicationSession | null = null;
   #publicRead = 0;
   #publicReadController: AbortController | undefined;
-  readonly #curatedLocal = signal<
+  readonly #linkedLocal = signal<
     | {
         address: string;
         localId: string;
         snapshot: string;
+        kind: 'example' | 'public';
       }
     | undefined
   >(undefined);
@@ -194,7 +195,7 @@ export class App extends LocalWorkspaceController {
       });
     });
     effect(() => {
-      const imported = this.#curatedLocal();
+      const imported = this.#linkedLocal();
       const snapshot = this.snapshot();
       const localId = this.workspace.drafts.workspace().activeFiddleId;
       const saved = this.workspace.drafts.status().phase === 'saved';
@@ -204,7 +205,7 @@ export class App extends LocalWorkspaceController {
         !this.hasParameterError();
       if (!imported) return;
       if (location.href !== imported.address) {
-        untracked(() => this.#curatedLocal.set(undefined));
+        untracked(() => this.#linkedLocal.set(undefined));
         return;
       }
       if (
@@ -214,12 +215,16 @@ export class App extends LocalWorkspaceController {
           exportSnapshot(snapshot) === imported.snapshot)
       )
         return;
-      // The immutable address names the original example. Once a changed local
-      // copy is durable, reload must restore that copy rather than reimport it.
+      // The source address names the published query or original example. Once
+      // a changed local copy is durable, reload must restore that local copy.
       untracked(() => {
         history.replaceState(null, '', '/sql/');
-        this.#curatedLocal.set(undefined);
-        this.publicNotice.set('');
+        this.#linkedLocal.set(undefined);
+        if (
+          imported.kind === 'example' ||
+          this.publicNotice() !== this.p('forked')
+        )
+          this.publicNotice.set('');
         this.applyLocalRoute();
       });
     });
@@ -619,7 +624,7 @@ export class App extends LocalWorkspaceController {
       return;
     }
     this.curatedError.set(false);
-    this.#curatedLocal.set(undefined);
+    this.#linkedLocal.set(undefined);
     const generation = ++this.#publicRead;
     this.#publicReadController?.abort();
     const controller = (this.#publicReadController = new AbortController());
@@ -661,10 +666,11 @@ export class App extends LocalWorkspaceController {
         if (portable)
           history.replaceState(null, '', location.pathname + location.search);
         else
-          this.#curatedLocal.set({
+          this.#linkedLocal.set({
             address,
             localId: importedId,
             snapshot: exportSnapshot(snapshot),
+            kind: 'example',
           });
         this.publicNotice.set(
           portable
@@ -719,7 +725,10 @@ export class App extends LocalWorkspaceController {
     this.#publicReadController?.abort();
     const controller = (this.#publicReadController = new AbortController());
     const localId = this.workspace.drafts.workspace().activeFiddleId,
-      before = exportSnapshot(this.snapshot());
+      before = exportSnapshot(this.snapshot()),
+      address = location.href;
+    const previousLink = this.#linkedLocal();
+    this.#linkedLocal.set(undefined);
     try {
       await this.publication.initialize();
       const saved = await readPublication(
@@ -730,6 +739,7 @@ export class App extends LocalWorkspaceController {
       );
       if (
         generation !== this.#publicRead ||
+        address !== location.href ||
         !this.workspace.ready() ||
         this.workspace.validationError() ||
         this.hasParameterError() ||
@@ -766,12 +776,24 @@ export class App extends LocalWorkspaceController {
         } else created = drafts.createFiddle(saved.snapshot);
       });
       this.resetTransitionBuffers();
+      // Remember the verified source even if persistence fails. The effect
+      // changes its address only after the current complete draft is saved.
+      this.#linkedLocal.set({
+        address,
+        localId: created,
+        snapshot: savedJson,
+        kind: 'public',
+      });
       if (!existing) await this.publication.setSource(created, saved.receipt);
+      await this.workspace.drafts.flush();
+      if (generation !== this.#publicRead || address !== location.href) return;
       this.publicNotice.set(
         `${this.p('source')}: ${saved.receipt.id}/${saved.receipt.revision}`,
       );
     } catch (error) {
-      if (generation !== this.#publicRead) return;
+      if (generation !== this.#publicRead || address !== location.href) return;
+      if (!this.#linkedLocal() && previousLink?.address === address)
+        this.#linkedLocal.set(previousLink);
       if (error instanceof PublicationApiError && error.status === 404)
         this.publication.markUnavailable(id);
       let unchanged = false;
