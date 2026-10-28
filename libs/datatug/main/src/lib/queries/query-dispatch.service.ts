@@ -285,6 +285,9 @@ export class QueryDispatchService {
           if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
           return provider.getPageWithMetadata(index, resultSet);
         },
+        abortPage: () => {
+          provider?.abortPage();
+        },
       } : {}),
       ...(providerReady ? {} : {
         continueSource: async (sourceId, limit, offset) => {

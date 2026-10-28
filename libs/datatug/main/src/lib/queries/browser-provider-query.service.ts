@@ -51,6 +51,12 @@ export interface BrowserProviderExecutionSession {
   readonly result: Promise<FederatedQueryResult>;
   getPage(index: number, resultSet?: string): Promise<TypedValue[][]>;
   getPageWithMetadata(index: number, resultSet?: string): Promise<QueryResultPage>;
+  /**
+   * Aborts only the later-page request that is in flight. The session keeps the
+   * provider cursor it already retained, so the same page can be retried
+   * without running the query again.
+   */
+  abortPage(): void;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -408,6 +414,8 @@ export class BrowserProviderQueryService {
     let stop: PagingStop | undefined;
     let exhausted = false;
     let nextCursor: QueryCursor | undefined;
+    /** The later-page request that can be aborted alone, without closing the session. */
+    let pageController: AbortController | undefined;
     let columns: readonly ResultColumn[] | undefined;
     let columnNames: ReadonlySet<string> | undefined;
 
@@ -488,9 +496,13 @@ export class BrowserProviderQueryService {
       return abortError();
     };
 
-    const invoke = async (query: BrowserProviderStructuredQuery): Promise<ReturnType<typeof readPage>> => {
+    const invoke = async (
+      query: BrowserProviderStructuredQuery,
+      attempt: AbortSignal,
+    ): Promise<ReturnType<typeof readPage>> => {
       if (terminal) throw cancelled ? abortError() : closedError();
       if (signal.aborted) throw failure();
+      if (attempt.aborted) throw abortError();
       if (!dispatched) {
         dispatched = true;
         request.onDispatched?.();
@@ -502,18 +514,21 @@ export class BrowserProviderQueryService {
       try {
         // Call through the adapter object: real CouchDB/PostgREST classes keep
         // transport state in private fields, so a detached function loses `this`.
-        pending = executor.queryWithSignal(query, signal);
+        pending = executor.queryWithSignal(query, attempt);
       } catch (error) {
         if (signal.aborted) throw failure();
         if (error instanceof QueryDispatchError) throw error;
         throw new QueryDispatchError('The browser provider query could not start. Check the connection and credentials.');
       }
       try {
-        return readPage(await callWithAbort(pending, signal, failure));
+        return readPage(await callWithAbort(pending, attempt, failure));
       } catch (error) {
         if (request.signal?.aborted || controller.signal.aborted || lifetime?.aborted)
           throw abortError();
         if (deadline?.aborted) throw deadlineError(prepared.limits);
+        // A later page cancelled through the editor is an abort, never a
+        // provider failure: the cursor it used is still the session's to retry.
+        if (attempt.aborted) throw abortError();
         if (error instanceof QueryDispatchError) throw error;
         // Adapter errors may embed request details; never surface or log them raw.
         throw new QueryDispatchError('The browser provider query failed. Check the connection and credentials, then retry.');
@@ -523,7 +538,10 @@ export class BrowserProviderQueryService {
     /**
      * Fetches one provider page and appends every admitted row to the query's
      * accumulated row list. Provider pages may be any size; logical UI paging
-     * below slices this one ordered list.
+     * below slices this one ordered list. The attempt controller lets a single
+     * page read be cancelled and retried without closing the session: an
+     * aborted attempt never advances the cursor, and it is still charged to the
+     * page budget.
      */
     const fetchPage = async (cursor: QueryCursor | undefined): Promise<void> => {
       if (pageRequests >= prepared.limits.maxPages) {
@@ -534,7 +552,17 @@ export class BrowserProviderQueryService {
       const query = cursor
         ? Object.freeze({ ...prepared.providerQuery, startAfter: cursor })
         : prepared.providerQuery;
-      const page = await invoke(query);
+      const attemptController = new AbortController();
+      pageController = attemptController;
+      let page: ReturnType<typeof readPage>;
+      try {
+        page = await invoke(
+          query,
+          AbortSignal.any([signal, attemptController.signal]),
+        );
+      } finally {
+        if (pageController === attemptController) pageController = undefined;
+      }
       if (cursor && page.nextCursor && cursorEquals(cursor, page.nextCursor))
         throw new QueryDispatchError('The browser provider returned a repeated continuation cursor.');
       ensureColumns(page.records);
@@ -808,6 +836,11 @@ export class BrowserProviderQueryService {
         if (terminal) throw closedFailure();
         rethrowIfAborted();
         return pageResult(index, index === 0 ? (firstPage ?? []) : await loadPage(index));
+      },
+      abortPage: () => {
+        // Only this attempt's transport is cancelled; the retained cursor and
+        // the session's budgets stay exactly where the aborted attempt left them.
+        pageController?.abort();
       },
       cancel: async () => {
         close(true);

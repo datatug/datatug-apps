@@ -120,6 +120,11 @@ export interface QueryExecutionSession {
   getPage?(index: number, resultSet?: string, localResult?: LocalResultRef): Promise<TypedValue[][]>;
   /** Additive atomic page read; runtime sessions that can describe continuation truthfully implement it. */
   getPageWithMetadata?(index: number, resultSet?: string, localResult?: LocalResultRef): Promise<QueryResultPage>;
+  /**
+   * Aborts only the later-page read in flight. The session and the provider
+   * cursor it retained stay usable, so the same page can be retried.
+   */
+  abortPage?(): void;
   continueSource?(sourceId: string, limit: number, offset: number): Promise<FederatedQueryResult>;
   associateLocalResult?(projectRef: IProjectRef, queryId: string, result: LocalResultRef): Promise<void>;
 }

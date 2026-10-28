@@ -209,6 +209,94 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
+  it('aborts one later page request and retries the same page on the retained cursor', async () => {
+    const limits: (number | undefined)[] = [];
+    const cursors: number[] = [];
+    let laterAttempts = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query, signal) => {
+        limits.push(query.limit);
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        cursors.push(from);
+        if (from > 0) {
+          laterAttempts++;
+          if (laterAttempts === 1) {
+            // The first later-page attempt only ever answers by aborting.
+            return new Promise<BrowserProviderQueryPage>((_resolve, reject) => {
+              signal.addEventListener(
+                'abort',
+                () => reject(Object.assign(new Error('cancelled'), { name: 'AbortError' })),
+                { once: true },
+              );
+            });
+          }
+        }
+        return page(
+          namedRows(from, from === 200 ? 50 : 100),
+          from + 100 < 250 ? [from + 100] : undefined,
+        );
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(250) }),
+      plan(binding(executor)),
+    );
+    const result = await session.result;
+    expect(result.recordset.rows).toHaveLength(100);
+
+    const moving = session.getPage(1);
+    await vi.waitFor(() => expect(laterAttempts).toBe(1));
+    session.abortPage();
+    await expect(moving).rejects.toMatchObject({ name: 'AbortError' });
+
+    // The same session retries the same page with the cursor the aborted
+    // attempt never advanced, and still reads page three afterwards.
+    expect(numberedPage(await session.getPage(1))).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(numberedPage(await session.getPage(2))).toEqual(
+      Array.from({ length: 50 }, (_, index) => 200 + index),
+    );
+    expect(cursors).toEqual([0, 100, 100, 200]);
+    expect(limits).toEqual([100, 100, 100, 100]);
+    expect(result.hasMore).toBe(true);
+    await session.dispose();
+  });
+
+  it('charges an aborted later page to the page budget instead of making the attempt free', async () => {
+    let laterAttempts = 0;
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: async (query, signal) => {
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        if (from === 0) return page(namedRows(0, 100), [100]);
+        laterAttempts++;
+        return new Promise<BrowserProviderQueryPage>((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('cancelled'), { name: 'AbortError' })),
+            { once: true },
+          );
+        });
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(250) }),
+      plan(binding(executor)),
+      { maxPages: 2 },
+    );
+    await session.result;
+    const moving = session.getPage(1);
+    await vi.waitFor(() => expect(laterAttempts).toBe(1));
+    session.abortPage();
+    await expect(moving).rejects.toMatchObject({ name: 'AbortError' });
+    // Request one fetched the first page; the aborted attempt is request two,
+    // so the two-page budget is spent even though only one page was admitted.
+    await expect(session.getPage(1)).rejects.toThrow(/page budget/iu);
+    await session.dispose();
+  });
+
   it('calls queryWithSignal through the adapter so private transport state survives', async () => {
     class CouchLikeExecutor {
       readonly #label: string;

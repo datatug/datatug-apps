@@ -467,6 +467,43 @@ async function beginRun(
   return started;
 }
 
+/** Starts the next logical page and returns the real provider request it makes. */
+async function beginNextPage(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): Promise<Request> {
+  const started = waitForNativeQueryStart(page, provider, fixture);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  return started;
+}
+
+/**
+ * The non-secret wire shape of one native page request: the provider is asked
+ * for exactly one bounded page, and a later page carries the cursor the
+ * previous response handed back. Headers, credentials and row bodies are never
+ * read or logged here.
+ */
+function assertBoundedCursorRequest(
+  request: Request,
+  provider: ProviderCase,
+  cursor: boolean,
+): void {
+  if (provider.id === 'couchdb') {
+    const body = (request.postDataJSON() ?? {}) as {
+      readonly limit?: unknown;
+      readonly bookmark?: unknown;
+    };
+    expect(body.limit).toBe(100);
+    if (cursor) expect(typeof body.bookmark).toBe('string');
+    else expect(body.bookmark).toBeUndefined();
+    return;
+  }
+  const url = new URL(request.url());
+  expect(url.searchParams.get('limit')).toBe('100');
+  expect(url.searchParams.has('or')).toBe(cursor);
+}
+
 /**
  * Cancels the request the browser actually started, through the normal editor
  * control, and requires the browser to report that same request aborted. It
@@ -686,40 +723,47 @@ async function journey(
   // browser must abort that exact native request, and the proxy must never
   // forward the cancelled call.
   const runStarted = await beginRun(page, provider, fixture);
+  assertBoundedCursorRequest(runStarted, provider, false);
   const runOffset = readFileSync(log, 'utf8').length;
   await cancelNativeRequest(page, runStarted);
   await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
   await assertNoRunFailure(page);
   await expectCancelledBeforeForward(page, provider, fixture, runOffset);
 
-  // First page, then a later actual fetch must abort without corrupting the
-  // page already shown. A new Run is that later fetch: the provider returns all
-  // 250 rows in one request and the grid pages them locally, so `Next` is not a
-  // provider call and cannot stand in for one.
+  // First page, then cancel a real Next-page provider request and retry it on
+  // the cursor the session retained. `Next` is the editor's own paging
+  // control, and the runtime refuses a page read that names a set it does not
+  // serve, so a page here is always a real native request at a bounded limit.
   await runToFirstPage(page);
   const firstIds = await exportIds(page);
   expect(firstIds).toHaveLength(100);
   await assertNativePage(page, provider, firstIds);
-  const laterOffset = readFileSync(log, 'utf8').length;
-  const laterStarted = await beginRun(page, provider, fixture);
-  await cancelNativeRequest(page, laterStarted);
+  const pageOffset = readFileSync(log, 'utf8').length;
+  const nextStarted = await beginNextPage(page, provider, fixture);
+  assertBoundedCursorRequest(nextStarted, provider, true);
+  await cancelNativeRequest(page, nextStarted);
   await expectPage(page, /Rows 1.*100/u, 100);
   await assertNoRunFailure(page);
-  await expectCancelledBeforeForward(page, provider, fixture, laterOffset);
+  await expectCancelledBeforeForward(page, provider, fixture, pageOffset);
+  // The accepted page survives the abort byte for byte.
+  expect(await exportIds(page)).toEqual(firstIds);
 
-  // A fresh run proves every page, with no duplicate and no silent cap.
-  await runToFirstPage(page);
-  const pageOne = await exportIds(page);
-  await assertNativePage(page, provider, pageOne);
+  // Retry the cancelled page through `Next` with the retained cursor; no fresh
+  // Run stands in for it.
+  const retried = waitForNativeQueryStart(page, provider, fixture);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
+  assertBoundedCursorRequest(await retried, provider, true);
   await expectPage(page, /Rows 101.*200/u, 100);
   const pageTwo = await exportIds(page);
   await assertNativePage(page, provider, pageTwo);
+  const lastStarted = waitForNativeQueryStart(page, provider, fixture);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
+  // The last transport page is still bounded, even though it carries 50 rows.
+  assertBoundedCursorRequest(await lastStarted, provider, true);
   await expectPage(page, /Rows 201.*250.*of 250/u, 50);
   const pageThree = await exportIds(page);
   await assertNativePage(page, provider, pageThree);
-  const allIds = [...pageOne, ...pageTwo, ...pageThree];
+  const allIds = [...firstIds, ...pageTwo, ...pageThree];
   expect(new Set(allIds).size).toBe(250);
   expect(allIds).toHaveLength(250);
   await page.screenshot({ path: evidence('04-last-page.png'), fullPage: true });

@@ -1659,10 +1659,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   /**
    * Stops the running browser-provider query without disconnecting its
    * runtime. The shared session aborts the provider request; the runtime stays
-   * available for the next query on the same connection. The same control
-   * cancels a later provider page read, whose request can outlive the first
-   * result's `running` indicator: the session is aborted, its settlement is
-   * fenced and the rows the user already accepted stay readable.
+   * available for the next query on the same connection.
+   *
+   * A later provider page read is cancelled on its own: only the request in
+   * flight is aborted, while the session keeps the provider cursor it already
+   * retained. Next can then retry the same page with that cursor instead of
+   * running the whole query again. The rows the user already accepted stay
+   * readable, and the cancelled attempt stays charged to the session budgets.
    */
   public cancelBrowserProviderQuery(): void {
     if (!this.browserProviderConnection()) return;
@@ -1675,6 +1678,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       ++this.resultPageRequestGeneration;
       this.resultPageLoading.set(false);
       this.resultPageRows.set(this.acceptedResultPageRows);
+      const session = this.activeDispatchSession;
+      if (session?.abortPage) {
+        session.abortPage();
+        // The session now holds a retryable cursor, not a running query.
+        if (!this.running()) return;
+      }
     }
     this.stopFederatedRun();
     // Settle the run indicator now; the aborted session's own settlement is
@@ -11582,14 +11591,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           : cachedRows;
     const requestGeneration = ++this.resultPageRequestGeneration;
     const selection = this.historySelection,
-      set = this.relatedResultSet();
+      related = this.relatedResultSet(),
+      // `affiliations` is this page's id for the result's primary recordset,
+      // which declares no separate name here. A runtime that only serves the
+      // recordset the saved query declares must receive "the primary set"
+      // (no set id), never that page-local alias.
+      set = related === 'affiliations' ? undefined : related;
     this.acceptedResultPageRows = previousRows;
     this.resultPageRows.set([]);
     this.resultPageLoading.set(true);
     const pageRequestCurrent = (): boolean =>
       requestGeneration === this.resultPageRequestGeneration &&
       selection === this.historySelection &&
-      set === this.relatedResultSet() &&
+      related === this.relatedResultSet() &&
       this.runResult() === result;
     try {
       const historicalRef = this.selectedHistoricalResult();

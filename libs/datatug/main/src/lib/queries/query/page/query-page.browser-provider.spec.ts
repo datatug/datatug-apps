@@ -8,6 +8,9 @@ import { AgentContextService, SemanticApiService } from '@sneat/datatug-semantic
 import { RandomIdService } from '@sneat/random';
 import { BehaviorSubject, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TypedValue } from '@sneat/datatug-semantic';
+import type { QueryResultPage } from '../../query-dispatch';
+import type { FederatedQueryResult } from '../../federated-query.service';
 import { QueryPageComponent } from './query-page.component';
 import queryPageTemplate from './query-page.component.html?raw';
 import type { IProjectContext } from '../../../nav/nav-models';
@@ -532,6 +535,84 @@ describe('QueryPageComponent — browser provider dialog lifecycle', () => {
     });
     expect(coordinator().isOwnerCurrent(ownerB)).toBe(false);
     expect(coordinator().activeConnections()).toEqual([]);
+  });
+
+  it('pages Next as the primary recordset, keeps the session on a cancelled page and retries it', async () => {
+    const typedRows = (from: number, count: number): TypedValue[][] =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer', value: String(from + offset) },
+      ]);
+    const first = typedRows(1, 100);
+    const second = typedRows(101, 100);
+    const result = {
+      recordset: {
+        columns: [{ name: 'id', type: 'integer' }],
+        rows: first,
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      hasMore: true,
+      provenance: {
+        source: 'Browser provider test-db',
+        collection: 'products',
+        mode: 'live',
+        observedAt: '2026-10-28T00:00:00.000Z',
+      },
+    } as unknown as FederatedQueryResult;
+    component.browserProviderConnection.set({
+      selectionId: 'provider-page-read',
+    } as unknown as BrowserProviderConnection);
+    component.runResult.set(result);
+    component['resultPageRows'].set(first);
+    component.resultPageIndex.set(0);
+
+    const moving = deferred<QueryResultPage>();
+    let pageReads = 0;
+    const session = {
+      result: Promise.resolve(result),
+      getPage: vi.fn(),
+      getPageWithMetadata: vi.fn(() => {
+        pageReads++;
+        return pageReads === 1
+          ? moving.promise
+          : Promise.resolve({
+              rows: second,
+              hasMore: true,
+              truncated: false,
+              limitations: [],
+            } satisfies QueryResultPage);
+      }),
+      abortPage: vi.fn(() =>
+        moving.reject(Object.assign(new Error('cancelled'), { name: 'AbortError' })),
+      ),
+      cancel: vi.fn(async () => undefined),
+      dispose: vi.fn(async () => undefined),
+    };
+    component['activeDispatchSession'] = session;
+
+    const firstRead = component.changeResultPage(1);
+    await vi.waitFor(() =>
+      expect(session.getPageWithMetadata).toHaveBeenCalledTimes(1),
+    );
+    // The page's own `affiliations` alias is not a recordset the runtime
+    // declares; the primary recordset is requested as such.
+    expect(session.getPageWithMetadata.mock.calls[0]).toEqual([1, undefined]);
+
+    component.cancelBrowserProviderQuery();
+    expect(session.abortPage).toHaveBeenCalledOnce();
+    // A page cancel aborts the request, not the session that holds the cursor.
+    expect(session.cancel).not.toHaveBeenCalled();
+    expect(component.resultPageLoading()).toBe(false);
+    expect(component['resultPageRows']()).toEqual(first);
+    await firstRead;
+    expect(component.runError()).toBeUndefined();
+
+    await component.changeResultPage(1);
+    expect(session.getPageWithMetadata.mock.calls[1]).toEqual([1, undefined]);
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component['resultPageRows']()).toEqual(second);
+    expect(component.resultPageLoading()).toBe(false);
   });
 
   it('clears an old principal runtime on logout even when no query page is active', async () => {
