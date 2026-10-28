@@ -5,6 +5,9 @@ import {
   input,
   output,
   signal,
+  computed,
+  viewChild,
+  ElementRef,
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
@@ -84,6 +87,26 @@ export class LocalWorkspaceComponent {
     this.mobileOpen.set(false);
   }
   readonly focused = signal(false);
+  readonly storageDetailsOpen = signal(false);
+  readonly storageSummary =
+    viewChild<ElementRef<HTMLButtonElement>>('storageSummary');
+  closeStorageDetails(): void {
+    this.storageDetailsOpen.set(false);
+    this.storageSummary()?.nativeElement.focus();
+  }
+  readonly storageLabel = computed(() => {
+    const c = this.controller();
+    if (!c.workspace.ready()) return c.t('loading');
+    if (
+      c.workspace.drafts.status().phase === 'error' ||
+      c.workspace.validationError() ||
+      c.hasParameterError()
+    )
+      return c.locale() === 'ru' ? 'Не сохранено' : 'Not saved';
+    if (c.workspace.drafts.status().phase === 'saving')
+      return c.locale() === 'ru' ? 'Сохранение…' : 'Saving…';
+    return c.locale() === 'ru' ? 'Только в браузере' : 'Local only';
+  });
   readonly homeRequested = output<void>();
   readonly examplesRequested = output<void>();
   readonly cloneRequested = output<void>();
@@ -96,6 +119,11 @@ export class LocalWorkspaceComponent {
   @HostListener('document:keydown', ['$event']) onKey(
     event: KeyboardEvent,
   ): void {
+    if (event.key === 'Escape' && this.storageDetailsOpen()) {
+      this.closeStorageDetails();
+      event.preventDefault();
+      return;
+    }
     this.controller().onKey(event);
   }
 }

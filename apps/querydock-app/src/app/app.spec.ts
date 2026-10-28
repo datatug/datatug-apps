@@ -123,6 +123,119 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it('selects a query on local load and preserves other fragment bytes through tab changes and history', async () => {
+    history.replaceState(null, '', '/sql/#keep=a%20b&q=count');
+    const { component, controller, fixture, run } = await mounted();
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    component.selectQuery('vessels');
+    expect(location.hash).toBe('#keep=a%20b&q=vessels');
+    history.replaceState(null, '', '/sql/#keep=a%20b&q=2');
+    component.onRouteChange();
+    component.onQueryHashChange();
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('keeps invalid raw parameter buffers when a hash navigation requests another query', async () => {
+    history.replaceState(null, '', '/sql/');
+    const { component, controller, fixture } = await mounted();
+    component.parameterBuffers.set({ minimum: 'invalid raw value' });
+    component.parameterErrors.set({ minimum: 'Invalid number' });
+    history.replaceState(null, '', '/sql/#keep=1&q=count');
+    component.onQueryHashChange();
+    expect(controller.snapshot().activeQueryId).toBe('vessels');
+    expect(component.parameterBuffers()).toEqual({
+      minimum: 'invalid raw value',
+    });
+    expect(location.hash).toBe('#keep=1&q=vessels');
+    fixture.destroy();
+  });
+  it('removes only a durably saved query-only view fragment before opening authentication', async () => {
+    history.replaceState(null, '', '/sql/#q=count');
+    const login = vi.fn(async () => {
+      expect(location.hash).toBe('');
+      return null;
+    });
+    const { component, controller, fixture } = await mounted(login);
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    await component.signInOnline();
+    expect(login).toHaveBeenCalledOnce();
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    expect(location.hash).toBe('#q=count');
+    fixture.destroy();
+  });
+  it('keeps the URL on failed transitions and reconciles imported and deleted snippets', async () => {
+    history.replaceState(null, '', '/sql/#keep=a%20b&q=count');
+    const { component, controller, fixture } = await mounted();
+    component.parameterBuffers.set({ minimum: 'invalid' });
+    component.parameterErrors.set({ minimum: 'Invalid number' });
+    component.createQuery();
+    component.createFiddle();
+    expect(location.hash).toBe('#keep=a%20b&q=count');
+    component.parameterBuffers.set({});
+    component.parameterErrors.set({});
+    await component.importFile(
+      fileEvent(exportSnapshot(SAMPLE_SNAPSHOT)),
+      'snapshot',
+    );
+    expect(controller.snapshot().activeQueryId).toBe('vessels');
+    expect(location.hash).toBe('#keep=a%20b&q=vessels');
+    await component.deleteQuery();
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    expect(location.hash).toBe('#keep=a%20b&q=count');
+    fixture.destroy();
+  });
+  it('keeps a cloned local snippet selected on reload when its query ID is unchanged', async () => {
+    history.replaceState(null, '', '/sql/');
+    const { component, controller, fixture } = await mounted();
+    component.selectQuery('count');
+    const originalId = controller.drafts.workspace().activeFiddleId;
+    component.cloneWorkspace();
+    const cloneId = controller.drafts.workspace().activeFiddleId;
+    expect(cloneId).not.toBe(originalId);
+    await controller.drafts.flush();
+    await component.openRoute();
+    expect(controller.drafts.workspace().activeFiddleId).toBe(cloneId);
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    fixture.destroy();
+  });
+  it('keeps managed query URLs private through one pending login and rejects duplicate login requests', async () => {
+    history.replaceState(null, '', '/sql/#q=count');
+    const result = deferred<PublicationSession | null>();
+    const login = vi.fn(() => result.promise);
+    const { component, fixture } = await mounted(login);
+    const pending = component.signInOnline();
+    await vi.waitFor(() => expect(login).toHaveBeenCalledOnce());
+    await component.signInOnline();
+    expect(login).toHaveBeenCalledOnce();
+    component.selectQuery('vessels');
+    expect(location.hash).toBe('');
+    result.resolve(null);
+    await pending;
+    expect(location.hash).toBe('#q=vessels');
+    component.selectQuery('count');
+    expect(location.hash).toBe('#q=count');
+    fixture.destroy();
+  });
+  it('refreshes clone ownership without changing the URL while a provider is pending', async () => {
+    history.replaceState(null, '', '/sql/#q=count');
+    const result = deferred<PublicationSession | null>();
+    const login = vi.fn(() => result.promise);
+    const { component, controller, fixture } = await mounted(login);
+    const pending = component.signInOnline();
+    await vi.waitFor(() => expect(login).toHaveBeenCalledOnce());
+    component.cloneWorkspace();
+    const cloneId = controller.drafts.workspace().activeFiddleId;
+    expect(location.hash).toBe('');
+    expect(history.state.querydockQuery.localId).toBe(cloneId);
+    await controller.drafts.flush();
+    result.resolve(null);
+    await pending;
+    await component.openRoute();
+    expect(controller.drafts.workspace().activeFiddleId).toBe(cloneId);
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    fixture.destroy();
+  });
   async function publicDraft(
     beforeOpen?: (result: Awaited<ReturnType<typeof mounted>>) => void,
     pinned = true,
@@ -150,6 +263,90 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(result.controller.snapshot()).toEqual(snapshot);
     return { ...result, snapshot, path };
   }
+
+  it('keeps a pinned source through query-only selection, reloads that query, and still detaches real edits', async () => {
+    const { fixture, component, controller, path, run } = await publicDraft();
+    component.selectQuery('count');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe(path);
+    expect(location.hash).toBe('#q=count');
+    const count = controller.drafts.workspace().drafts.length;
+    await component.openRoute();
+    await fixture.whenStable();
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    expect(controller.drafts.workspace().drafts.length).toBe(count);
+    component.setQuery('SELECT 7 AS edited_count;');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    expect(location.hash).toBe('#q=count');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('applies the latest query view after a pending public read without switching the previous draft', async () => {
+    history.replaceState(null, '', '/sql/');
+    const { fixture, component, controller, run } = await mounted();
+    const snapshot = { ...SAMPLE_SNAPSHOT, title: 'Delayed public source' };
+    const digest = await snapshotDigest(snapshot);
+    const response = deferred<Response>();
+    const fetch = vi.fn(() => response.promise);
+    vi.stubGlobal('fetch', fetch);
+    history.replaceState(null, '', '/sql/abcdefghijklmnop/1#q=vessels');
+    const pending = component.openRoute();
+    history.replaceState(null, '', '/sql/abcdefghijklmnop/1#keep=1&q=count');
+    component.onRouteChange();
+    component.onQueryHashChange();
+    expect(controller.snapshot().activeQueryId).toBe('vessels');
+    response.resolve(
+      new Response(
+        JSON.stringify({
+          id: 'abcdefghijklmnop',
+          revision: 1,
+          digest,
+          snapshot,
+        }),
+        { headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await pending;
+    expect(controller.snapshot()).toEqual({
+      ...snapshot,
+      activeQueryId: 'count',
+    });
+    expect(location.pathname).toBe('/sql/abcdefghijklmnop/1');
+    expect(location.hash).toBe('#keep=1&q=count');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+  it('resolves a pinned source again when Back traverses from detached edits', async () => {
+    const { fixture, component, controller, path, snapshot, run } =
+      await publicDraft();
+    component.selectQuery('count');
+    component.setQuery('SELECT 7 AS detached_edit;');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    const editedId = controller.drafts.workspace().activeFiddleId;
+    const editedState = history.state;
+    history.replaceState(null, '', path + '#q=vessels');
+    component.onRouteChange();
+    await vi.waitFor(() => expect(controller.snapshot()).toEqual(snapshot));
+    expect(location.pathname).toBe(path);
+    expect(
+      controller.drafts
+        .workspace()
+        .drafts.find((draft) => draft.id === editedId)
+        ?.snapshot.queries.find((query) => query.id === 'count')?.sql,
+    ).toBe('SELECT 7 AS detached_edit;');
+    history.replaceState(editedState, '', '/sql/#q=count');
+    component.onRouteChange();
+    expect(controller.drafts.workspace().activeFiddleId).toBe(editedId);
+    expect(controller.query().sql).toBe('SELECT 7 AS detached_edit;');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
 
   it('keeps an unchanged public revision URL and detaches only after an edited draft is durable', async () => {
     const { fixture, component, controller, repository, run } =
@@ -564,6 +761,24 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(run).not.toHaveBeenCalled();
     fixture.destroy();
   });
+  it('applies a portable query view only to its imported snippet and removes only s after saving', async () => {
+    const { fixture, component, controller, run } = await mounted();
+    const snapshot = { ...SAMPLE_SNAPSHOT, title: 'Portable selected query' };
+    const fragment =
+      '#keep=a%20b&s=' +
+      gzipSync(exportSnapshot(snapshot)).toString('base64url') +
+      '&q=count&flag';
+    history.replaceState(null, '', '/sql/' + fragment);
+    await component.openRoute();
+    expect(controller.snapshot()).toEqual({
+      ...snapshot,
+      activeQueryId: 'count',
+    });
+    expect(controller.drafts.status().phase).toBe('saved');
+    expect(location.hash).toBe('#keep=a%20b&q=count&flag');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
   it('rejects malformed portable links without changing drafts or the recovery link', async () => {
     const { fixture, component, controller, run } = await mounted();
     const before = controller.drafts.workspace();
@@ -613,7 +828,7 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { fixture, component, controller } = await mounted();
     expect(controller.snapshot().engine).toBe('postgres');
     expect(
-      fixture.nativeElement.querySelector('ion-header').textContent,
+      fixture.nativeElement.querySelector('.run-card').textContent,
     ).toContain('Run');
     expect(fixture.debugElement.children.length).toBeGreaterThan(0);
     expect(

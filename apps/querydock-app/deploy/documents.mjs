@@ -22,8 +22,9 @@ export function localizedDocument(html, locale, kind = 'home', engine = '') {
         ? 'Полные примеры SQL с вымышленными данными.'
         : 'Complete SQL examples with fictional data.'
       : ru
-        ? 'Место для вашего следующего запроса.'
-        : 'Give your next query a place to dock.';
+        ? 'Место для вашего запроса.'
+        : 'Give your query a place to dock.';
+  const content = `<section><h2>${ru ? 'Выберите движок' : 'Choose your engine'}</h2><p>PostgreSQL · SQLite · DuckDB</p><nav aria-label="${ru ? 'Руководства по SQL' : 'SQL engine guides'}">${['postgres', 'sqlite', 'duckdb'].map((name) => `<a href="/${locale}/sql/${name}/">${name === 'postgres' ? 'PostgreSQL' : name === 'sqlite' ? 'SQLite' : 'DuckDB'}</a>`).join(' · ')}</nav></section><section><h2>${ru ? 'Гавань для экспериментов. Буксир для большого пути.' : 'A dock for experiments. A tug for the bigger journey.'}</h2><p>${ru ? 'QueryDock — SQL-песочница семейства DataTug. Когда вашим идеям нужно больше.' : 'QueryDock is a focused SQL playground, and part of the DataTug family — for when your ideas need to go further.'}</p><a href="https://datatug.app">DataTug</a></section>`;
   return html
     .replace(/<html\b[^>]*>/i, `<html lang="${locale}">`)
     .replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`)
@@ -35,6 +36,6 @@ export function localizedDocument(html, locale, kind = 'home', engine = '') {
     )
     .replace(
       /<querydock-root>[\s\S]*?<\/querydock-root>/i,
-      `<querydock-root><main><h1>${title}</h1><p>${intro}</p><p>${description}</p><a href="/${locale}/examples/">${ru ? 'Смотреть примеры' : 'See examples'}</a></main></querydock-root><noscript><p>${ru ? 'Для редактора нужен JavaScript. Ваши локальные черновики сохраняются в этом браузере.' : 'The editor requires JavaScript. Your local drafts stay in this browser.'}</p><a href="/${locale}/sql/sqlite/">${ru ? 'Руководство по SQL' : 'SQL guide'}</a> · <a href="/${locale}/privacy/">${ru ? 'Конфиденциальность' : 'Privacy'}</a></noscript>`,
+      `<querydock-root><main><h1>${title}</h1><p>${intro}</p><p>${description}</p><a href="/${locale}/examples/">${ru ? 'Смотреть примеры' : 'See examples'}</a>${content}</main></querydock-root><noscript><p>${ru ? 'Для редактора нужен JavaScript. Ваши локальные черновики сохраняются в этом браузере.' : 'The editor requires JavaScript. Your local drafts stay in this browser.'}</p><a href="/${locale}/sql/sqlite/">${ru ? 'Руководство по SQL' : 'SQL guide'}</a> · <a href="/${locale}/privacy/">${ru ? 'Конфиденциальность' : 'Privacy'}</a></noscript>`,
     );
 }

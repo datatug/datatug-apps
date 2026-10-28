@@ -25,7 +25,7 @@ export function createHandler(scriptHashes = []) {
         ? embed
           ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'`
           : `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com${analyticsScript} ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:${analyticsConnect}; frame-src 'self' https://auth.sneat.co; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${analyticsConnect}; worker-src 'self'; object-src 'none'; base-uri 'self'`
-        : "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'none'",
+        : "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'",
     );
     headers.set('Referrer-Policy', 'no-referrer');
     headers.set('X-Content-Type-Options', 'nosniff');

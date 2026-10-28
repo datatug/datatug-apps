@@ -137,36 +137,8 @@
                 : 'Focus'
           }}</ion-button>
         }
-        <ion-button
-          [disabled]="
-            !c.workspace.ready() ||
-            !!c.workspace.running() ||
-            !!c.workspace.validationError() ||
-            c.hasParameterError()
-          "
-          (click)="c.run()"
-          color="primary"
-          fill="solid"
-          >{{ c.t('run') }} <span class="shortcut">⌘/Ctrl ↵</span></ion-button
-        >
-        <ion-button
-          [disabled]="!c.workspace.running()"
-          (click)="c.cancelRun()"
-          >{{ c.t('cancel') }}</ion-button
-        >
       </ion-buttons>
     </ion-toolbar>
-    @if (c.workspace.running()) {
-      <ion-toolbar color="light"
-        ><p class="state engine-status" role="status" aria-live="polite">
-          <ion-spinner name="dots" aria-hidden="true" />{{
-            c.workspace.phase() === 'initializing'
-              ? c.engineLoadingText()
-              : c.t('running')
-          }}
-        </p></ion-toolbar
-      >
-    }
   </ion-header>
   <ion-content>
     <main class="workspace-shell">
@@ -183,8 +155,8 @@
             <h1>
               {{
                 c.locale() === 'ru'
-                  ? 'Место для вашего следующего запроса.'
-                  : 'Give your next query a place to dock.'
+                  ? 'Место для вашего запроса.'
+                  : 'Give your query a place to dock.'
               }}
             </h1>
             <p>
@@ -780,6 +752,50 @@
               </ion-card-content>
             </ion-card>
           </div>
+          <ion-card
+            class="run-card"
+            role="region"
+            [attr.aria-label]="
+              c.locale() === 'ru' ? 'Выполнение запроса' : 'Run query'
+            "
+          >
+            <ion-item-divider color="light"
+              ><ion-label>{{
+                c.locale() === 'ru' ? 'Выполнение запроса' : 'Run query'
+              }}</ion-label></ion-item-divider
+            >
+            <ion-card-content>
+              <div class="run-actions">
+                <ion-button
+                  [disabled]="
+                    !c.workspace.ready() ||
+                    !!c.workspace.running() ||
+                    !!c.workspace.validationError() ||
+                    c.hasParameterError()
+                  "
+                  (click)="c.run()"
+                  color="primary"
+                  fill="solid"
+                  >{{ c.t('run') }}
+                  <span class="shortcut">⌘/Ctrl ↵</span></ion-button
+                >
+                <ion-button
+                  [disabled]="!c.workspace.running()"
+                  (click)="c.cancelRun()"
+                  >{{ c.t('cancel') }}</ion-button
+                >
+              </div>
+              @if (c.workspace.running()) {
+                <p class="state engine-status" role="status" aria-live="polite">
+                  <ion-spinner name="dots" aria-hidden="true" />{{
+                    c.workspace.phase() === 'initializing'
+                      ? c.engineLoadingText()
+                      : c.t('running')
+                  }}
+                </p>
+              }
+            </ion-card-content>
+          </ion-card>
           <ion-card class="results-card">
             <ion-item-divider color="light"
               ><ion-label>{{ c.t('results') }}</ion-label
@@ -1024,34 +1040,80 @@
       }
     </main>
   </ion-content>
-  <ion-footer
-    ><div class="save-footer">
-      <span
-        role="status"
+  <ion-footer>
+    <div class="save-footer">
+      <button
+        type="button"
+        #storageSummary
+        class="storage-summary"
+        [attr.aria-label]="storageLabel()"
         [class.error]="
           c.workspace.drafts.status().phase === 'error' ||
           !!c.workspace.validationError() ||
           c.hasParameterError()
         "
-        >{{ c.saveLabel() }}</span
-      ><span>{{ c.t('notice') }}</span>
-      @if (c.workspace.drafts.status().phase === 'error') {
-        <details>
-          <summary>{{ c.t('rawError') }}</summary>
-          {{ c.workspace.drafts.status().message }}
-        </details>
+        [attr.aria-expanded]="storageDetailsOpen()"
+        aria-controls="querydock-storage-details"
+        [title]="c.saveLabel() + '. ' + c.t('notice')"
+        (click)="storageDetailsOpen.set(!storageDetailsOpen())"
+      >
+        <span aria-hidden="true">ⓘ</span>
+        <span role="status">{{ storageLabel() }}</span>
+      </button>
+      <section
+        id="querydock-storage-details"
+        class="storage-details"
+        tabindex="-1"
+        [hidden]="!storageDetailsOpen()"
+      >
+        <p>{{ c.saveLabel() }}</p>
+        <p>{{ c.t('notice') }}</p>
+        @if (c.workspace.drafts.status().phase === 'error') {
+          <details>
+            <summary>{{ c.t('rawError') }}</summary>
+            {{ c.workspace.drafts.status().message }}
+          </details>
+          <ion-button
+            size="small"
+            fill="clear"
+            (click)="c.workspace.drafts.retrySave()"
+            >{{ c.t('retry') }}</ion-button
+          >
+          <ion-button size="small" fill="clear" (click)="c.reload()">{{
+            c.t('reload')
+          }}</ion-button>
+        }
+        <ion-button size="small" fill="clear" (click)="c.exportRecovery()">{{
+          c.t('recovery')
+        }}</ion-button>
         <ion-button
           size="small"
           fill="clear"
-          (click)="c.workspace.drafts.retrySave()"
-          >{{ c.t('retry') }}</ion-button
-        ><ion-button size="small" fill="clear" (click)="c.reload()">{{
-          c.t('reload')
-        }}</ion-button>
-      }
-      <ion-button size="small" fill="clear" (click)="c.exportRecovery()">{{
-        c.t('recovery')
-      }}</ion-button>
-    </div></ion-footer
-  >
+          [attr.aria-label]="
+            c.locale() === 'ru'
+              ? 'Закрыть сведения о хранении'
+              : 'Close storage details'
+          "
+          (click)="closeStorageDetails()"
+          >{{ c.locale() === 'ru' ? 'Закрыть' : 'Close' }}</ion-button
+        >
+      </section>
+      <ion-button
+        class="footer-run"
+        size="small"
+        [attr.aria-label]="
+          c.locale() === 'ru' ? 'Быстро выполнить' : 'Quick Run'
+        "
+        [disabled]="
+          !c.workspace.ready() ||
+          !!c.workspace.running() ||
+          !!c.workspace.validationError() ||
+          c.hasParameterError()
+        "
+        (click)="c.run()"
+        fill="solid"
+        >{{ c.t('run') }}</ion-button
+      >
+    </div>
+  </ion-footer>
 </ion-app>

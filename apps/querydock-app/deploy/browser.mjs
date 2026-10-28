@@ -2,7 +2,9 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { localWorker } from './local.mjs';
-const worker = localWorker('dist/apps/querydock-deploy');
+import { safariFixturePackage } from './safari-fixtures.mjs';
+let fixtures;
+let worker;
 let child;
 let stopped = false;
 const stop = () => {
@@ -12,6 +14,10 @@ const stop = () => {
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 try {
+  fixtures = await safariFixturePackage('dist/apps/querydock-deploy');
+  if (stopped)
+    throw new Error('Browser runner interrupted during fixture preparation');
+  worker = localWorker(fixtures.directory);
   const origin = (await worker.ready).origin;
   if (stopped)
     throw new Error('Browser runner interrupted during initialization');
@@ -26,7 +32,7 @@ try {
       '-c',
       'apps/querydock-app/playwright.config.ts',
       '--grep',
-      'real bindings|DuckDB CDN|engine loading|publishing:|Worker CSP|Worker PostgreSQL empty setup|homepage:|analytics:|portable:|curated:',
+      'real bindings|DuckDB CDN|engine loading|publishing:|Worker CSP|Worker PostgreSQL empty setup|homepage:|analytics:|portable:|curated:|Safari:',
       ...process.argv.slice(2),
       '--workers=1',
     ],
@@ -49,6 +55,10 @@ try {
 } finally {
   process.removeListener('SIGINT', stop);
   process.removeListener('SIGTERM', stop);
-  await worker.dispose();
+  try {
+    await worker?.dispose();
+  } finally {
+    await fixtures?.dispose();
+  }
   console.log(`QueryDock deploy browser workerd closed pid=${process.pid}`);
 }

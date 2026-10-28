@@ -10,9 +10,15 @@ export async function openQueryDockLogin(
 ): Promise<PublicationSession | null> {
   assertSafeAuthLocation(language);
   const modals = injector.get(ModalController);
+  let popupSettled = Promise.resolve();
   const modal = await modals.create({
     component: QueryDockLoginComponent,
-    componentProps: { language },
+    componentProps: {
+      language,
+      onPopupStarted: (pending: Promise<void>) => {
+        popupSettled = pending;
+      },
+    },
     backdropDismiss: false,
     htmlAttributes: {
       'aria-label':
@@ -21,5 +27,8 @@ export async function openQueryDockLogin(
   });
   await modal.present();
   const result = await modal.onDidDismiss<PublicationSession>();
+  // Cancellation closes the dialog immediately. Keep the URL privacy fence
+  // until Firebase's separately owned provider popup has also settled.
+  await popupSettled;
   return result.role === 'signed-in' ? (result.data ?? null) : null;
 }

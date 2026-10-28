@@ -82,7 +82,8 @@ for (const engine of Object.keys(versions) as (keyof typeof versions)[]) {
       await expect(page.locator('.state[role=status]')).toContainText(
         ru ? `Загрузка движка ${name}` : `Loading ${name} engine`,
       );
-      await expect(page.locator('ion-header .engine-status')).toBeInViewport();
+      await page.locator('.run-card .engine-status').scrollIntoViewIfNeeded();
+      await expect(page.locator('.run-card .engine-status')).toBeInViewport();
       const image = testInfo.outputPath(
         `loading-${engine}-${ru ? 'ru-mobile' : 'en-desktop'}.png`,
       );
