@@ -161,6 +161,7 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     await component.signInOnline();
     expect(login).toHaveBeenCalledOnce();
     expect(controller.snapshot().activeQueryId).toBe('count');
+    expect(location.hash).toBe('#q=count');
     fixture.destroy();
   });
   it('keeps the URL on failed transitions and reconciles imported and deleted snippets', async () => {
@@ -197,6 +198,7 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(location.hash).toBe('');
     result.resolve(null);
     await pending;
+    expect(location.hash).toBe('#q=vessels');
     component.selectQuery('count');
     expect(location.hash).toBe('#q=count');
     fixture.destroy();

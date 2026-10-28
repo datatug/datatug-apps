@@ -492,6 +492,10 @@ export class App extends LocalWorkspaceController {
           ? 'Вход уже открыт.'
           : 'Sign-in is already open.',
       );
+    const authSource = sourceAddress(location.href);
+    const authLocalId = this.workspace.drafts.workspace().activeFiddleId;
+    const authQueryId = this.snapshot().activeQueryId;
+    let removedQuery = false;
     this.#authActive = true;
     try {
       const q = fragmentValues(location.hash, 'q');
@@ -514,10 +518,17 @@ export class App extends LocalWorkspaceController {
         if (this.workspace.drafts.status().phase !== 'saved')
           throw new Error(this.t('unsaved'));
         history.replaceState(null, '', location.pathname + location.search);
+        removedQuery = true;
       }
       return await this.#login(this.locale());
     } finally {
       this.#authActive = false;
+      if (
+        (removedQuery || this.snapshot().activeQueryId !== authQueryId) &&
+        sourceAddress(location.href) === authSource &&
+        this.workspace.drafts.workspace().activeFiddleId === authLocalId
+      )
+        this.writeQueryFragment();
     }
   }
   private applyLocalRoute(): void {
