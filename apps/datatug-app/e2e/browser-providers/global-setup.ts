@@ -35,6 +35,13 @@ const SUPABASE_PUBLIC_KEY = 'sb_publishable_datatug_e2e_kong_fixture';
 const SUPABASE_USER_SUB = 'fixture-user';
 const SUPABASE_EMPTY_SUB = 'nobody';
 
+/**
+ * One finite bound for a setup probe that talks to the owned loopback
+ * fixtures. It is deliberately far below Playwright's global timeout so a
+ * stalled gateway fails setup and reaches exact-owned cleanup promptly.
+ */
+const RAW_REQUEST_DEADLINE_MS = 10_000;
+
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -195,23 +202,58 @@ function run(args: string[], env?: NodeJS.ProcessEnv): string {
 /**
  * Sends a request with headers Node's `fetch` may treat as forbidden (notably
  * `Origin`, which a browser really sends). It never logs or retains a body.
+ *
+ * The whole exchange — connect, status line, headers and body — has one finite
+ * deadline. A response that stalls, aborts or closes before its declared body
+ * is complete rejects the promise at that moment (or at the deadline) instead
+ * of leaving global setup hanging past Playwright's own timeout. The promise
+ * settles exactly once, so the caller's exact-owned cleanup always runs.
  */
-function rawRequest(
+export function rawRequest(
   url: string,
   method: string,
   headers: Readonly<Record<string, string>>,
+  deadlineMs: number = RAW_REQUEST_DEADLINE_MS,
 ): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string | string[] | undefined>> }> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout: { timer?: NodeJS.Timeout } = {};
+    const settle = (complete: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timeout.timer) clearTimeout(timeout.timer);
+      complete();
+    };
+    const failed = (reason: string): Error =>
+      new Error(`providers request did not complete: ${reason}`);
     const request = httpRequest(url, { method, headers }, (response) => {
-      response.resume();
       response.once('end', () =>
-        resolve({
-          status: response.statusCode ?? 0,
-          headers: response.headers,
-        }),
+        settle(() =>
+          resolve({
+            status: response.statusCode ?? 0,
+            headers: response.headers,
+          }),
+        ),
       );
+      // `aborted` covers a truncated body; `close` covers a socket that went
+      // away without ever delivering the declared bytes.
+      response.once('aborted', () =>
+        settle(() => reject(failed('the response was aborted'))),
+      );
+      response.once('error', (error) => settle(() => reject(error)));
+      response.once('close', () => {
+        if (!response.complete)
+          settle(() => reject(failed('the response closed before it was complete')));
+      });
+      response.resume();
     });
-    request.once('error', reject);
+    timeout.timer = setTimeout(() => {
+      settle(() => reject(failed(`no complete response within ${deadlineMs}ms`)));
+      // Release the socket and any pending body read; the settled guard above
+      // absorbs the error this destroy may raise.
+      request.destroy();
+    }, deadlineMs);
+    request.once('error', (error) => settle(() => reject(error)));
     request.end();
   });
 }

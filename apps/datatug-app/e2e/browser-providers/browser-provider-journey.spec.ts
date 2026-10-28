@@ -912,6 +912,39 @@ async function expectRenderedInGrid(cell: Locator): Promise<void> {
 }
 
 /**
+ * Proves a cell is wholly inside the grid's rendered viewport (both axes), so a
+ * right-aligned value such as a fraction is readable and not clipped. Polling
+ * waits for the real scroll position to be painted.
+ */
+async function expectWholeCellInGrid(cell: Locator): Promise<void> {
+  const geometry = () =>
+    cell.evaluate((element) => {
+      const clip = element.closest('.ag-grid-viewport');
+      if (!clip) return null;
+      const viewport = clip.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      const pinned = element
+        .closest('.ag-row')
+        ?.querySelector('.ag-grid-pinned-left-cells')
+        ?.getBoundingClientRect();
+      const visibleLeft = Math.max(viewport.left, pinned?.right ?? viewport.left);
+      return {
+        inside:
+          box.left >= visibleLeft - 1 &&
+          box.right <= viewport.right + 1 &&
+          box.top >= viewport.top - 1 &&
+          box.bottom <= viewport.bottom + 1,
+      };
+    });
+  await expect
+    .poll(geometry, {
+      timeout: 5_000,
+      message: 'the photographed cell must be wholly inside the grid viewport',
+    })
+    .toEqual({ inside: true });
+}
+
+/**
  * Aligns a rendered cell's left edge just inside the grid's scroll viewport.
  * `scrollIntoViewIfNeeded` may satisfy itself by showing a wide cell's right
  * edge, which hides the start of the native value (journey-5.log showed the
@@ -937,24 +970,33 @@ async function alignCellLeft(cell: Locator): Promise<void> {
 
 /**
  * Photographs one native value inside the real, rendered grid: scroll the cell
- * into the grid's own viewport (both axes), align its value start, centre the
- * grid in the page so the fixed app header and emulator banner cannot cover it,
- * prove the cell really intersects the rendered viewport, then capture that same
- * grid element. The screenshot is the actual grid a person sees, never a
- * fabricated image or a substitute cell.
+ * into the grid's own viewport (both axes), optionally align its value start,
+ * centre the grid in the page so the fixed app header and emulator banner
+ * cannot cover it, prove the cell really intersects the rendered viewport, then
+ * capture that same grid element. The screenshot is the actual grid a person
+ * sees, never a fabricated image or a substitute cell.
+ *
+ * `fit: 'whole'` keeps the leading columns in place instead of pulling the cell
+ * to the left edge, so a right-aligned fraction stays readable beside the row
+ * identity.
  */
 async function photographGridValue(
   page: Page,
   row: Locator,
   column: string,
   path: string,
+  fit: 'start' | 'whole' = 'start',
 ): Promise<void> {
   const grid = resultsGrid(page);
   const cell = row.locator(`.ag-cell[col-id="${column}"]`);
+  if (fit === 'whole') await showLeadingColumns(grid);
   await cell.scrollIntoViewIfNeeded();
   await expect(cell).toBeVisible();
-  await alignCellLeft(cell);
-  await expectRenderedInGrid(cell);
+  if (fit === 'whole') await expectWholeCellInGrid(cell);
+  else {
+    await alignCellLeft(cell);
+    await expectRenderedInGrid(cell);
+  }
   const rendered = grid.locator('ag-grid-angular');
   await rendered.evaluate((element) =>
     element.scrollIntoView({ block: 'center', inline: 'nearest' }),
@@ -978,12 +1020,25 @@ async function photographNativeValues(
 ): Promise<void> {
   const { identityColumn, fractionColumn, payloadColumn, nullableColumn, row, sequence } =
     proof;
+  // The results pane keeps a details column beside the grid. Collapsing it with
+  // the product's own toggle widens the grid so the native identity, title and
+  // fraction are visible in one frame; it changes no data or query.
+  const currentRow = page.getByTestId('author-current-row-toggle');
+  await expect(currentRow).toHaveAttribute('aria-expanded', 'true');
+  await currentRow.click();
+  await expect(page.locator('sneat-author-current-row')).toHaveCount(0);
   // The grid starts at its leading columns, where the native identity and the
   // real fraction are both rendered.
   await expect(
     row.locator(`.ag-cell[col-id="${fractionColumn}"]`),
   ).toHaveText(provider.fractionText(sequence));
-  await photographGridValue(page, row, fractionColumn, evidence('04-native-row.png'));
+  await photographGridValue(
+    page,
+    row,
+    fractionColumn,
+    evidence('04-native-row.png'),
+    'whole',
+  );
   await photographGridValue(page, row, payloadColumn, evidence('04-native-json.png'));
   const nullSequence = ids
     .map((id) => sequenceOf(provider, id))
@@ -1247,6 +1302,7 @@ async function journey(
     fixture.postgrest.apiKey,
     ...(fixture.supabase
       ? [
+          fixture.supabase.apiKey,
           fixture.supabase.bearer,
           fixture.supabase.expiredBearer,
           fixture.supabase.emptyBearer,
@@ -1388,6 +1444,11 @@ async function journey(
   const allIds = [...firstIds, ...pageTwo, ...pageThree];
   expect(new Set(allIds).size).toBe(250);
   expect(allIds).toHaveLength(250);
+  // Bring the rendered grid into the page's scroll area so the last page's
+  // native identities are visible in the evidence frame, not below the fold.
+  await resultsGrid(page).evaluate((element) =>
+    element.scrollIntoView({ block: 'center', inline: 'nearest' }),
+  );
   await page.screenshot({ path: evidence('04-last-page.png'), fullPage: true });
 
   // Disconnect clears the connection and the displayed result.
@@ -1506,15 +1567,18 @@ async function journey(
   }
   await runToFirstPage(page);
 
-  // Only the named relation may be addressed on the provider origin. In
-  // particular the configured Supabase path never asks for the OpenAPI
-  // metadata root, an admin route or any Go query backend.
-  const expectedProviderPath = nativeQueryPath(provider, fixture);
-  for (const entry of traffic)
-    expect(
-      entry.path,
-      `${entry.method} ${entry.path} is not the selected relation`,
-    ).toBe(expectedProviderPath);
+  // The configured Supabase path must never read the OpenAPI metadata root, an
+  // admin route or any Go query backend: every request it makes is the one named
+  // relation. The metadata-driven CouchDB and PostgREST providers legitimately
+  // discover their resources, so this guarantee is about configured mode.
+  if (provider.configured) {
+    const expectedProviderPath = nativeQueryPath(provider, fixture);
+    for (const entry of traffic)
+      expect(
+        entry.path,
+        `${entry.method} ${entry.path} is not the selected relation`,
+      ).toBe(expectedProviderPath);
+  }
 
   await assertNoSecrets(page, secrets, failureText);
 
@@ -1638,6 +1702,8 @@ test('Supabase: configured relations refuse a missing column, a duplicate, a NUL
     ]);
     const localApi = await guardLocalApi(page);
     await signUpAndSignIn(page);
+    const credentials = provider.goodCredential(fixture);
+    const secrets = Object.values(credentials);
     for (const refusal of SUPABASE_REFUSALS) {
       const relation: ProviderCase = {
         ...provider,
@@ -1662,6 +1728,10 @@ test('Supabase: configured relations refuse a missing column, a duplicate, a NUL
         const error = page.getByTestId('browser-provider-error');
         await expect(error).toBeVisible();
         await expect(error).toContainText(refusal.message);
+        const refusalText = await error.innerText();
+        for (const secret of secrets)
+          expect(refusalText).not.toContain(secret);
+        await assertNoSecrets(page, secrets, refusalText);
         await expect(
           page.getByTestId('browser-provider-test-success'),
         ).toHaveCount(0);
@@ -1709,8 +1779,10 @@ test('Supabase: configured relations refuse a missing column, a duplicate, a NUL
       await expect(
         page.locator('sneat-datatug-results-grid .ag-cell[col-id^="result_"]'),
       ).toHaveCount(0);
-      for (const secret of Object.values(provider.goodCredential(fixture)))
+      const failureText = await failure.innerText();
+      for (const secret of secrets)
         await expect(failure).not.toContainText(secret);
+      await assertNoSecrets(page, secrets, failureText);
       await page.screenshot({
         path: testInfo.outputPath(
           `09-refused-${refusal.queryId.split('/')[1]}.png`,
@@ -1745,6 +1817,10 @@ test('Supabase: a role with no visible rows reads an honest empty result', async
     ]);
     const localApi = await guardLocalApi(page);
     await signUpAndSignIn(page);
+    const credentials = {
+      apiKey: supabase.apiKey,
+      bearer: supabase.emptyBearer,
+    };
     const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
     await page.goto(queryUrl(provider.queryId));
     await expect(page.getByTestId('browser-provider-source')).toBeVisible();
@@ -1753,10 +1829,7 @@ test('Supabase: a role with no visible rows reads an honest empty result', async
     await fillInput(page, 'browser-provider-endpoint', provider.endpoint(fixture));
     await configureKnownRelation(page, provider);
     // A real signed user whose RLS policies expose no row at all.
-    await fillCredentials(page, {
-      apiKey: supabase.apiKey,
-      bearer: supabase.emptyBearer,
-    });
+    await fillCredentials(page, credentials);
     // An empty visible page is an honest access success, not an error.
     await testGoodCredentials(page);
     await connectWithSingleRelationRead(page, provider, fixture, traffic);
@@ -1777,6 +1850,9 @@ test('Supabase: a role with no visible rows reads an honest empty result', async
       path: testInfo.outputPath('10-honest-empty-result.png'),
       fullPage: true,
     });
+    // The real empty page retains no credential, including the public fixture
+    // key the browser had to send.
+    await assertNoSecrets(page, Object.values(credentials), '');
     expect(
       localApi.unexpected(),
       'unexpected traffic left the page for the unowned local API origin',
