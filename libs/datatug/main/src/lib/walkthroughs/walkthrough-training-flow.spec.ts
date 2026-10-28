@@ -14,7 +14,7 @@ import {
   WalkthroughPageComponent,
 } from './walkthrough-page.component';
 import { WalkthroughReadinessService } from './walkthrough-readiness.service';
-import { WALKTHROUGH_TAB_STORE } from './walkthrough-route-coordinator';
+import { WALKTHROUGH_TAB_STORE, WalkthroughRouteCoordinator } from './walkthrough-route-coordinator';
 import {
   WalkthroughStateStore,
   type WalkthroughTrainingPins,
@@ -713,6 +713,69 @@ describe('guided /2 training runtime', () => {
       walkthroughId: 'replay',
       project: PROJECT,
     });
+  });
+
+  it('a cold training target waits for the retained admission before declaring its exact challenge bytes', async () => {
+    // Establish the real `/2` session and the tab pointer a reload keeps.
+    const established = await open('intro');
+    expect(established.state.training()).toBeDefined();
+    expect(store.readActivePointer().status).toBe('found');
+
+    // A cold reload constructs a fresh root owner over the same tab store; its
+    // training admission has not started yet when the challenge page asks.
+    TestBed.resetTestingModule();
+    configureTestBed();
+    const cold = TestBed.inject(WalkthroughRouteCoordinator);
+    const pin = {
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+    } as const;
+    expect(cold.declaredChallengeAssets(PROJECT, pin)).toBeUndefined();
+    let settled = false;
+    const pending = cold.declaredChallengeAssetsFor(
+      PROJECT,
+      pin,
+      new AbortController().signal,
+    );
+    void pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    // The persistent owner re-admits the pointer's chapter; only that settled
+    // admission may answer the waiting challenge open. This fixture's challenge
+    // step declares no package asset map, so the honest answer is "no training
+    // bytes": the ordinary canonical challenge path stays available.
+    await cold.load({
+      project: PROJECT,
+      walkthroughId: 'replay',
+      chapterId: 'intro',
+      mode: 'guided',
+    });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('fences a cold training target wait when the challenge open is aborted', async () => {
+    await open('intro');
+    expect(store.readActivePointer().status).toBe('found');
+    TestBed.resetTestingModule();
+    configureTestBed();
+    const cold = TestBed.inject(WalkthroughRouteCoordinator);
+    const controller = new AbortController();
+    const pending = cold.declaredChallengeAssetsFor(
+      PROJECT,
+      { challengeId: 'retry-query', revision: 1, commit: COMMIT_A },
+      controller.signal,
+    );
+    controller.abort();
+    await expect(pending).rejects.toThrow('cancelled');
   });
 
   it('keeps /1 declarations on the ordinary path without reading a package', async () => {

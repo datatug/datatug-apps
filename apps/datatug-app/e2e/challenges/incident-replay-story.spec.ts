@@ -711,10 +711,10 @@ test.describe('published Phantom Orders mobile and motion', () => {
       page.locator('[data-testid^="walkthrough-dialogue-message-"]').first(),
     ).toBeVisible({ timeout: 30_000 });
     await dialogue.press('Space');
-    const pausedCursor = await page
-      .getByTestId('walkthrough-dialogue')
-      .getAttribute('data-status');
-    expect(pausedCursor).toBe('paused');
+    // The command updates the coordinator's zoneless signals; the attribute is
+    // painted on the next change-detection pass, so await the state instead of
+    // reading a stale attribute synchronously after the key event.
+    await expect(dialogue).toHaveAttribute('data-status', 'paused');
 
     // A real resume proof, not just a pause: while paused the revealed prefix
     // and the narrative must not advance, and no wait may appear early. Only

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { PopoverController } from '@ionic/angular';
@@ -116,14 +117,20 @@ class FakeHost implements ChallengeQueryHost {
   > = [];
   public readonly validations: ChallengeNativeValidation[] = [];
   public declaredAssets?: ChallengeDeclaredAssets;
+  public declaredAssetsDeferred?: Promise<
+    ChallengeDeclaredAssets | undefined
+  >;
   public onAttemptContext(context: ChallengeNativeAttemptContext | undefined): void {
     this.attemptContexts.push(context);
   }
   public onValidatedAttempt(validation: ChallengeNativeValidation): void {
     this.validations.push(validation);
   }
-  public declaredChallengeAssets(): ChallengeDeclaredAssets | undefined {
-    return this.declaredAssets;
+  public declaredChallengeAssets():
+    | ChallengeDeclaredAssets
+    | undefined
+    | Promise<ChallengeDeclaredAssets | undefined> {
+    return this.declaredAssetsDeferred ?? this.declaredAssets;
   }
   public setEditorSql(sql: string): void {
     this.sql = sql;
@@ -333,6 +340,10 @@ function configure(
     readonly panel?: boolean;
     /** A native training owner's package-declared challenge bytes. */
     readonly declaredAssets?: ChallengeDeclaredAssets;
+    /** A cold training owner answer that settles only after its admission. */
+    readonly declaredAssetsDeferred?: Promise<
+      ChallengeDeclaredAssets | undefined
+    >;
     /** The saved-query reader's answer for an ordinary (non-training) Check. */
     readonly getQuery?: () => unknown;
   } = {},
@@ -384,6 +395,7 @@ function configure(
   const coordinator = TestBed.inject(ChallengePageCoordinator);
   const host = new FakeHost();
   host.declaredAssets = options.declaredAssets;
+  host.declaredAssetsDeferred = options.declaredAssetsDeferred;
   expect(coordinator.establish()).toBe(true);
   coordinator.attachHost(host);
   coordinator.setIdentity('anonymous');
@@ -505,6 +517,96 @@ describe('ChallengePageCoordinator', () => {
     while (gates.length > 0) gates.shift()?.();
     await shared;
     expect(coordinator.phase()).toBe('ready');
+  });
+
+  it('waits for the native owner declared bytes and never reads a canonical challenge folder first', async () => {
+    const manifestBytes = readPublicManifestBytes();
+    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as {
+      fixtureSuite: { fixtures: readonly { id: string }[] };
+    };
+    const fixtureBytes = readPublicFixtures();
+    const sha256 = (bytes: Uint8Array): string =>
+      createHash('sha256').update(bytes).digest('hex');
+    const declared: ChallengeDeclaredAssets = {
+      manifest: {
+        path: 'training/challenge.json',
+        sha256: sha256(manifestBytes),
+        bytes: manifestBytes.byteLength,
+      },
+      fixtures: manifest.fixtureSuite.fixtures.map((fixture) => {
+        const bytes = fixtureBytes[fixture.id];
+        if (bytes === undefined)
+          throw new Error(`fixture ${fixture.id} is missing`);
+        return {
+          fixtureId: fixture.id,
+          asset: {
+            path: `training/${fixture.id}.db`,
+            sha256: sha256(bytes),
+            bytes: bytes.byteLength,
+          },
+        };
+      }),
+    };
+    const declaredFiles = new Map<string, Uint8Array>([
+      [declared.manifest.path, manifestBytes],
+      ...declared.fixtures.map(
+        (fixture) =>
+          [fixture.asset.path, fixtureBytes[fixture.fixtureId] as Uint8Array] as const,
+      ),
+    ]);
+    const reader = binaryReader('off');
+    reader.read.mockImplementation(async (request: { readonly path: string }) => {
+      const bytes = declaredFiles.get(request.path);
+      if (bytes === undefined)
+        throw new Error(`unexpected challenge asset read: ${request.path}`);
+      return {
+        bytes: bytes.slice(),
+        source: {
+          host: 'raw.githubusercontent.com',
+          identity: 'anonymous',
+          org: 'datatug',
+          repo: 'datatug-demo-project',
+          folder: 'demo-project-1',
+          path: request.path,
+          repositoryPath: `demo-project-1/${request.path}`,
+          commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+          bytes: bytes.byteLength,
+          fromMirror: false,
+        },
+      };
+    });
+
+    let admit!: (assets: ChallengeDeclaredAssets) => void;
+    const admitted = new Promise<ChallengeDeclaredAssets>((resolve) => {
+      admit = resolve;
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new InProcessChallengeWorker(),
+      }),
+      { reader, declaredAssetsDeferred: admitted },
+    );
+    // configure already asked for the admitted context; the cold training
+    // owner's answer is still pending, so no pinned byte may be read yet.
+    expect(coordinator.phase()).toBe('loading');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reader.read).not.toHaveBeenCalled();
+
+    admit(declared);
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'), {
+      timeout: 5_000,
+    });
+    const paths = reader.read.mock.calls.map(([request]) => request.path);
+    expect(paths).toContain(declared.manifest.path);
+    expect(
+      paths.some((path) =>
+        path.startsWith(
+          `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/`,
+        ),
+      ),
+    ).toBe(false);
   });
 
   it('opens afresh after a genuine identity invalidation, fencing the old read', async () => {

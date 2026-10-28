@@ -139,12 +139,19 @@ export interface ChallengeQueryHost {
    * Optional: the exact package-declared manifest/fixture paths this page's
    * challenge route is admitted with, from the native training owner. When it
    * answers, those bytes are the only ones read; otherwise the ordinary
-   * canonical project path is used.
+   * canonical project path is used. A cold training target may answer only
+   * after the root walkthrough owner re-admits its package, so the answer may
+   * be a promise; the caller fences that await with its own open generation and
+   * abort signal.
    */
   declaredChallengeAssets?(
     ref: IProjectRef,
     pin: ChallengeRoutePin,
-  ): ChallengeDeclaredAssets | undefined;
+    signal?: AbortSignal,
+  ):
+    | ChallengeDeclaredAssets
+    | undefined
+    | Promise<ChallengeDeclaredAssets | undefined>;
 }
 
 export interface ChallengePartFeedback {
@@ -647,9 +654,13 @@ export class ChallengePageCoordinator {
     });
   }
 
-  /** Binds the page's matched child route before `establish()`. */
+  /**
+   * Binds the page's matched child route before `establish()`. Ionic caches a
+   * routed page per URL, so a later page instance may bind the same coordinator
+   * after it is installed; the newest live page's route is always the authority
+   * (the coordinator itself is route-scoped and shared by those page instances).
+   */
   public bindRoute(route: ActivatedRoute): void {
-    if (this.#installed) return;
     this.#route = route;
   }
 
@@ -674,6 +685,17 @@ export class ChallengePageCoordinator {
     this.#host = host;
     if (this.#attempt !== undefined && this.active())
       host.setEditorSql(this.#attempt.editorSql);
+  }
+
+  /**
+   * Whether this page is the coordinator's current native owner. Ionic keeps
+   * previously routed query pages cached (hidden); only the visible page may
+   * drive editor installation, leave/re-enter suspension or teardown. A cached
+   * page's late lifecycle event must never overwrite or suspend the active
+   * page's challenge context.
+   */
+  public ownsHost(host: ChallengeQueryHost): boolean {
+    return this.#host === host;
   }
   public setIdentity(identity: string): void {
     if (identity === this.identity()) return;
@@ -803,9 +825,20 @@ export class ChallengePageCoordinator {
     const { ref, pin, controller, generation } = options;
     try {
       const source = challengeGithubSource(ref, pin.commit);
-      const declaredAssets = copyDeclaredAssets(
-        this.#host?.declaredChallengeAssets?.(ref, pin),
+      // A cold training target may be opened before the persistent walkthrough
+      // owner has re-admitted its package; that owner answers through this
+      // promise only for its exact declared pin. The await is fenced by the
+      // open's own generation and controller, so a superseded/left context
+      // never starts a read.
+      const declared = this.#host?.declaredChallengeAssets?.(
+        ref,
+        pin,
+        controller.signal,
       );
+      const declaredAssets = copyDeclaredAssets(
+        declared instanceof Promise ? await declared : declared,
+      );
+      if (generation !== this.#generation || controller.signal.aborted) return;
       const assets = githubChallengeAssetReader({
         reader: this.#binary,
         projectRef: source,

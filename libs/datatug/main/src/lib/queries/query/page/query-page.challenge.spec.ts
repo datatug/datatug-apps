@@ -35,13 +35,13 @@ import {
 import {
   CHALLENGE_RUNTIME,
   ChallengePageCoordinator,
+  type ChallengeQueryHost,
 } from '../../../challenges/challenge-page-coordinator';
 import { GithubProjectBinaryReaderService } from '../../../services/repo/github/github-project-binary-reader.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { ChallengeRuntime } from '../../../challenges/challenge-runtime';
 import { InProcessChallengeWorker } from '../../../challenges/challenge-runtime.spec-helper';
 import {
-  CHALLENGE_PUBLIC_CHALLENGE_ID,
   readPublicFixtures,
   readPublicManifestBytes,
 } from '../../../challenges/challenge-parity.spec-helper';
@@ -64,6 +64,7 @@ function challengeRoute() {
     paramMap: of(
       convertToParamMap({ challengeId: 'delete-duplicates', revision: '1' }),
     ),
+    fragment: of(null),
     snapshot: {
       data: { challenge: true },
       paramMap: convertToParamMap({
@@ -72,6 +73,43 @@ function challengeRoute() {
       }),
       queryParamMap: convertToParamMap({ commit: COMMIT }),
       params: {},
+    },
+  };
+}
+
+/**
+ * A routed challenge address whose path parameters really change while the
+ * query string (the exact commit) stays the same — the chapter-transition shape
+ * an Ionic-cached query page sees.
+ */
+function mutableChallengeRoute() {
+  const paramMap = new BehaviorSubject(
+    convertToParamMap({ challengeId: 'delete-duplicates', revision: '1' }),
+  );
+  const queryParamMap = new BehaviorSubject(
+    convertToParamMap({ commit: COMMIT }),
+  );
+  const snapshot = {
+    data: { challenge: true },
+    paramMap: paramMap.value,
+    queryParamMap: queryParamMap.value,
+    params: {},
+  };
+  return {
+    route: {
+      data: { challenge: true },
+      paramMap: paramMap.asObservable(),
+      queryParamMap: queryParamMap.asObservable(),
+      fragment: of(null),
+      snapshot,
+    },
+    goRevision(revision: number): void {
+      const next = convertToParamMap({
+        challengeId: 'delete-duplicates',
+        revision: String(revision),
+      });
+      snapshot.paramMap = next;
+      paramMap.next(next);
     },
   };
 }
@@ -130,7 +168,7 @@ function challengeReader(options: { readonly twoSqlParts?: boolean } = {}) {
   const fixtures = readPublicFixtures();
   const parsedManifest = JSON.parse(
     new TextDecoder().decode(readPublicManifestBytes()),
-  ) as { timing: string; parts: unknown[] };
+  ) as { challengeId: string; revision: number; timing: string; parts: unknown[] };
   parsedManifest.timing = 'off';
   if (options.twoSqlParts) {
     const first = parsedManifest.parts[0] as Record<string, unknown>;
@@ -139,11 +177,21 @@ function challengeReader(options: { readonly twoSqlParts?: boolean } = {}) {
       { ...first, id: 'delete-duplicates-again', title: 'Second SQL part' },
     ];
   }
-  const manifest = new TextEncoder().encode(JSON.stringify(parsedManifest));
+  const manifestFor = (challengeId: string, revision: number): Uint8Array =>
+    new TextEncoder().encode(
+      JSON.stringify({ ...parsedManifest, challengeId, revision }),
+    );
   return {
     read: vi.fn(async (request: { readonly path: string }) => {
-      if (request.path === `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`)
-        return { bytes: manifest.slice() };
+      const manifestPath =
+        /^challenges\/([^/]+)\/(\d+)\.json$/u.exec(request.path);
+      if (manifestPath !== null)
+        return {
+          bytes: manifestFor(
+            manifestPath[1] as string,
+            Number(manifestPath[2]),
+          ).slice(),
+        };
       const match =
         /^challenges\/[^/]+\/fixtures\/([^/]+)\.db$/u.exec(request.path);
       const fixture = match ? fixtures[match[1]] : undefined;
@@ -160,6 +208,7 @@ describe('QueryPageComponent guided challenge adapter', () => {
       readonly twoSqlParts?: boolean;
       readonly keepStorage?: boolean;
       readonly logger?: ReturnType<typeof mockErrorLogger>;
+      readonly route?: unknown;
     } = {},
   ): Promise<QueryPageComponent> {
     if (!options.keepStorage) sessionStorage.clear();
@@ -192,7 +241,7 @@ describe('QueryPageComponent guided challenge adapter', () => {
             setCurrentEnvironment: vi.fn(),
           },
         },
-        { provide: ActivatedRoute, useValue: challengeRoute() },
+        { provide: ActivatedRoute, useValue: options.route ?? challengeRoute() },
         {
           provide: Router,
           useValue: {
@@ -539,5 +588,58 @@ describe('QueryPageComponent guided challenge adapter', () => {
     expect(editor.closeQuery).toHaveBeenCalled();
     component.ionViewWillEnter();
     expect(editor.newQuery).toHaveBeenCalled();
+  });
+
+  it('re-reads the matched challenge pin when the path parameters change on the same route', async () => {
+    const mutable = mutableChallengeRoute();
+    const component = await create({ route: mutable.route });
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    expect(component.challengeActive()).toBe(true);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.pin()?.revision).toBe(1);
+
+    // A chapter transition changes only `/challenge/:id/v/:revision`; the exact
+    // commit in the query string stays identical, so a query-param-only
+    // subscription can never see this transition.
+    mutable.goRevision(2);
+
+    await vi.waitFor(() => expect(coordinator.pin()?.revision).toBe(2));
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.manifest()?.revision).toBe(2);
+    expect(coordinator.editorId()).toContain('/v/2/');
+  });
+
+  it('keeps the active page owned when a previously cached page leaves', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+
+    // Ionic mounts the next page (same route-scoped coordinator) and only then
+    // tears down the cached previous page. That late leave must not suspend the
+    // context the new page now owns.
+    const nextPageHost: ChallengeQueryHost = {
+      setEditorSql: vi.fn(),
+      readEditorSql: () => '',
+      showResult: vi.fn(),
+      clearResult: vi.fn(),
+      setRunError: vi.fn(),
+      setRunning: vi.fn(),
+      confirmReset: () => true,
+      relinquishEditor: vi.fn(),
+    };
+    coordinator.attachHost(nextPageHost);
+    component.ionViewWillLeave();
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.active()).toBe(true);
+
+    // A real re-entry makes this page the visible owner again, so its own leave
+    // still suspends and disposes the attempt context.
+    component.ionViewWillEnter();
+    component.ionViewWillLeave();
+    expect(coordinator.phase()).toBe('idle');
   });
 });

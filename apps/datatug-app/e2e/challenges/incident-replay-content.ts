@@ -294,9 +294,12 @@ export async function fillChapterAnswers(
   };
   const sqlPartId = sqlPartIds[chapterId];
   const editSql = challengeControl(page, `challenge-edit-sql-${sqlPartId}`);
-  if ((await editSql.count()) > 0) {
-    await editSql.click();
-  }
+  // Wait for this chapter's own authored part instead of inferring readiness
+  // from a count: after a chapter transition the previously cached panel can
+  // still be the visible one for a frame, and typing into its completed,
+  // still-mounted editor would silently retain nothing.
+  await expect(editSql).toBeVisible({ timeout: 45_000 });
+  await editSql.click();
   await setSql(page, CHAPTER_SQL[chapterId]);
 
   if (options.structured !== false) {

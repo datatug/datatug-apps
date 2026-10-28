@@ -997,6 +997,17 @@ export class WalkthroughRouteCoordinator {
   /** The address of the newest admitted load and the fence epoch it belongs to. */
   #admittedKey = '';
   #admittedEpoch = -1;
+  /**
+   * The one admission load in flight. A cold training challenge target waits on
+   * this (never a sleep or a second cache) before it may open its declared
+   * package assets.
+   */
+  #admission?: Promise<void>;
+  /** Identifies the newest admission so an older finalizer never clears it. */
+  #admissionToken = 0;
+  /** Monotonic settle counter and waiters for admissions that settle later. */
+  #admissionSettled = 0;
+  #admissionWaiters = new Set<(settled: number) => void>();
   /** The exact addressed (not resolved) chapter of the newest admission. */
   #admittedAddress?: WalkthroughSessionAddress;
   /**
@@ -1568,12 +1579,59 @@ export class WalkthroughRouteCoordinator {
     this.#controller?.abort();
     const controller = new AbortController();
     this.#controller = controller;
-    return this.#load(generation, controller, bound).catch(() => {
-      if (generation === this.#generation && !controller.signal.aborted) {
-        this.#fail({
-          kind: 'unexpected',
-          message: 'This walkthrough could not be opened.',
-        });
+    const token = ++this.#admissionToken;
+    const admission = this.#load(generation, controller, bound)
+      .catch(() => {
+        if (generation === this.#generation && !controller.signal.aborted) {
+          this.#fail({
+            kind: 'unexpected',
+            message: 'This walkthrough could not be opened.',
+          });
+        }
+      })
+      .finally(() => {
+        if (this.#admissionToken === token) this.#admission = undefined;
+        this.#notifyAdmissionSettled();
+      });
+    this.#admission = admission;
+    return admission;
+  }
+
+  /** Wakes every cold-target waiter exactly once per settled admission. */
+  #notifyAdmissionSettled(): void {
+    ++this.#admissionSettled;
+    const waiters = [...this.#admissionWaiters];
+    this.#admissionWaiters.clear();
+    for (const waiter of waiters) waiter(this.#admissionSettled);
+  }
+
+  /**
+   * Waits for the next admission progress when no load is currently in flight:
+   * either the one started now or the next one the persistent host begins. The
+   * caller's abort signal and this owner's destroy state both fence the wait.
+   */
+  #awaitAdmissionProgress(signal: AbortSignal | undefined): Promise<void> {
+    const inFlight = this.#admission;
+    if (inFlight !== undefined) {
+      return inFlight.catch(() => undefined);
+    }
+    if (this.#destroyed) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const finish = (): void => {
+        if (signal !== undefined) signal.removeEventListener('abort', abort);
+        resolve();
+      };
+      const abort = (): void => {
+        this.#admissionWaiters.delete(finish);
+        reject(new Error('Opening this challenge was cancelled.'));
+      };
+      this.#admissionWaiters.add(finish);
+      if (signal !== undefined) {
+        if (signal.aborted) {
+          abort();
+          return;
+        }
+        signal.addEventListener('abort', abort, { once: true });
       }
     });
   }
@@ -1696,6 +1754,10 @@ export class WalkthroughRouteCoordinator {
     this.#fence();
     this.#resetSurface();
     this.phase.set('idle');
+    // The training claim this tab held is gone; wake a cold target waiting on
+    // it so it can fall back honestly instead of waiting for an admission that
+    // will never start.
+    this.#notifyAdmissionSettled();
     // A rejected pointer's own warning survives the surface reset that keeps
     // no private presentation around it.
     this.#mergeWarning(warning);
@@ -2810,6 +2872,9 @@ export class WalkthroughRouteCoordinator {
     this.#suspended = true;
     this.#fence();
     this.#resetSurface();
+    // Wake any cold challenge target still waiting on this owner's admission;
+    // its loop observes the destroyed state and refuses instead of hanging.
+    this.#notifyAdmissionSettled();
     this.#authSubscription?.unsubscribe();
     this.#authSubscription = undefined;
     this.#activitySubscription?.unsubscribe();
@@ -3670,6 +3735,87 @@ export class WalkthroughRouteCoordinator {
       },
       fixtures,
     };
+  }
+
+  /**
+   * The cold-open form of {@link declaredChallengeAssets}: a challenge target
+   * may be opened before this persistent owner has finished re-admitting the
+   * training package from the tab pointer. This waits for that existing
+   * admission (never a second cache, storage write or fixed sleep), then answers
+   * only for the exact same declaring project, commit and declared revision.
+   *
+   * A pointer to this visible project is the training claim. When the admission
+   * settles without an admitted `/2` package, an ordinary `/1` pointer (or a
+   * different walkthrough) genuinely has no training context for this challenge,
+   * so the caller's ordinary canonical path is kept. A failed, gated or
+   * pin-mismatched training claim throws instead: those bytes must never be
+   * replaced by the canonical challenge folder.
+   */
+  public async declaredChallengeAssetsFor(
+    ref: IProjectRef,
+    pin: ChallengeRoutePin,
+    signal?: AbortSignal,
+  ): Promise<ChallengeDeclaredAssets | undefined> {
+    for (;;) {
+      const assets = this.declaredChallengeAssets(ref, pin);
+      if (assets !== undefined) return assets;
+      if (this.#destroyed || signal?.aborted) {
+        throw new Error('Opening this challenge was cancelled.');
+      }
+      if (!this.#pointerClaimsProject(ref)) return undefined;
+      if (this.training() !== undefined) {
+        if (this.#trainingDeclaresChallenge(pin)) {
+          // The package declares this challenge identity, but not for the
+          // exact requested pin/project: never fall through to canonical bytes.
+          throw new Error(
+            'The admitted training package does not declare these exact challenge bytes for this project and pin.',
+          );
+        }
+        // The same project's pointer names a walkthrough that does not declare
+        // this challenge: this is a genuinely standalone challenge target.
+        return undefined;
+      }
+      if (this.phase() !== 'loading' && this.#admission === undefined) {
+        const failure = this.failure();
+        if (failure !== undefined) {
+          throw new Error(
+            'message' in failure
+              ? failure.message
+              : 'The training package for this challenge could not be admitted.',
+          );
+        }
+        const access = this.access();
+        if (access !== undefined && access.kind !== 'allowed') {
+          throw new Error(
+            'This training session is not admitted for this tab, so its challenge bytes cannot be opened.',
+          );
+        }
+        return undefined;
+      }
+      await this.#awaitAdmissionProgress(signal);
+    }
+  }
+
+  /** A tab pointer names this exact visible project as its training session. */
+  #pointerClaimsProject(ref: IProjectRef): boolean {
+    const read = this.#store.readActivePointer();
+    return (
+      read.status === 'found' &&
+      equalProjectRef(read.pointer.resolvedProject, ref)
+    );
+  }
+
+  /** The admitted package declares package bytes for this challenge id/revision. */
+  #trainingDeclaresChallenge(pin: ChallengeRoutePin): boolean {
+    const training = this.training();
+    if (training === undefined) return false;
+    const revision = String(pin.revision);
+    return training.training.challengeSteps.some(
+      (step) =>
+        step.challengeId === pin.challengeId &&
+        step.revision === revision &&
+        step.assets !== undefined,
+    );
   }
 
   /**

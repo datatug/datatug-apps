@@ -21,7 +21,10 @@ import { RetainedRunIntent } from '../../../evidence/run-intent';
 import { useNativeRunLifetime } from '../../../evidence/native-run-lifetime';
 import { DemoTableDraftService } from '../../demo-table-draft.service';
 import { isSavedPublicChartQueryId } from '../../public-data/public-chart-query';
-import { ChallengePageCoordinator } from '../../../challenges/challenge-page-coordinator';
+import {
+  ChallengePageCoordinator,
+  type ChallengeQueryHost,
+} from '../../../challenges/challenge-page-coordinator';
 import { ChallengeGuidedPanelComponent } from '../../../challenges/challenge-guided-panel.component';
 import { WalkthroughRouteCoordinator } from '../../../walkthroughs/walkthrough-route-coordinator';
 import { queryContextScope } from '../../../session-context/session-query-scope';
@@ -1028,6 +1031,42 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly challengeEditorLocked = computed(
     () => this.challengeCoordinator?.editorLocked() === true,
   );
+  /**
+   * This page instance's own native-owner identity. Ionic caches routed pages,
+   * so the route-scoped coordinator can be shared by more than one query page;
+   * only the page that actually owns the coordinator may install the editor or
+   * drive leave/re-enter/teardown.
+   */
+  private readonly challengeHost: ChallengeQueryHost = {
+    setEditorSql: (sql) => this.setChallengeEditorSql(sql),
+    readEditorSql: () => this.readChallengeEditorSql(),
+    showResult: (result) => this.showAttemptResult(result),
+    clearResult: () => {
+      this.setDisplayedResult(undefined);
+      this.committedRun.set(undefined);
+    },
+    setRunError: (message) => this.runError.set(message),
+    setRunning: (running) => this.running.set(running),
+    confirmReset: () =>
+      confirm(
+        'Reset this challenge attempt? Your edits, helpful hints and exploration changes will be lost. Previous completed attempts stay in this tab’s history.',
+      ),
+    relinquishEditor: () => this.relinquishChallengeEditor(),
+    onAttemptContext: (context) =>
+      this.walkthroughCoordinator()?.acceptChallengeAttemptContext(context),
+    onValidatedAttempt: (validation) =>
+      this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
+    declaredChallengeAssets: (ref, pin, signal) =>
+      this.walkthroughCoordinator()?.declaredChallengeAssetsFor(
+        ref,
+        pin,
+        signal,
+      ),
+  };
+  /** True while this page is the coordinator's current native owner. */
+  private challengeOwnsHost(): boolean {
+    return this.challengeCoordinator?.ownsHost(this.challengeHost) === true;
+  }
   private challengeDraftSql = '';
   private readonly contextSessionId = toSignal(
     this.route.paramMap.pipe(map((params) => params.get('sessionId') ?? '')),
@@ -4091,7 +4130,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     ++this.activityVisit;
     this.routeLoadedVisible = false;
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
-    this.challengeCoordinator?.leave();
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.leave();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
     this.fencePublicSqlHandoff();
@@ -6907,28 +6946,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     challenge?.bindRoute(this.route);
     if (challenge?.establish()) {
       this.installChallengeEditor();
-      challenge.attachHost({
-        setEditorSql: (sql) => this.setChallengeEditorSql(sql),
-        readEditorSql: () => this.readChallengeEditorSql(),
-        showResult: (result) => this.showAttemptResult(result),
-        clearResult: () => {
-          this.setDisplayedResult(undefined);
-          this.committedRun.set(undefined);
-        },
-        setRunError: (message) => this.runError.set(message),
-        setRunning: (running) => this.running.set(running),
-        confirmReset: () =>
-          confirm(
-            'Reset this challenge attempt? Your edits, helpful hints and exploration changes will be lost. Previous completed attempts stay in this tab’s history.',
-          ),
-        relinquishEditor: () => this.relinquishChallengeEditor(),
-        onAttemptContext: (context) =>
-          this.walkthroughCoordinator()?.acceptChallengeAttemptContext(context),
-        onValidatedAttempt: (validation) =>
-          this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
-        declaredChallengeAssets: (ref, pin) =>
-          this.walkthroughCoordinator()?.declaredChallengeAssets(ref, pin),
-      });
+      challenge.attachHost(this.challengeHost);
       challenge.setIdentity(
         this.authUserId() ? `user:${this.authUserId()}` : 'anonymous',
       );
@@ -7416,7 +7434,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   ionViewWillEnter(): void {
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
-    this.challengeCoordinator?.reenter();
+    const challenge = this.challengeCoordinator;
+    if (challenge) {
+      // This page is the one actually becoming visible (Ionic may have kept a
+      // previously routed page cached), so it re-claims the shared coordinator
+      // and re-reads the now-current matched route before reopening.
+      challenge.attachHost(this.challengeHost);
+      challenge.bindRoute(this.route);
+      challenge.syncFromRoute();
+      challenge.reenter();
+    }
     this.authorViewActive = true;
     this.routeLoadedVisible = true;
     // A genuine re-entry is a new visible visit: metadata that settled while
@@ -7746,7 +7773,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   ngOnDestroy(): void {
     ++this.activityVisit;
     this.routeLoadedVisible = false;
-    this.challengeCoordinator?.destroy();
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.destroy();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
     this.demoDraftCancelled.next();
@@ -7872,7 +7899,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       .pipe(takeUntil(this.destroyed))
       .subscribe((currentProject) => {
         if (!currentProject) {
-          this.challengeCoordinator?.setProject(undefined);
+          if (this.challengeOwnsHost())
+            this.challengeCoordinator?.setProject(undefined);
           if (this.project) {
             this.comparisonAccessProjectRef = undefined;
             this.comparisonProjectAccess.set(undefined);
@@ -7906,7 +7934,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.invalidateHistoryScope();
         const previousRef = this.project?.ref;
         this.project = currentProject;
-        this.challengeCoordinator?.setProject(currentProject.ref);
+        if (this.challengeOwnsHost())
+          this.challengeCoordinator?.setProject(currentProject.ref);
         this.backTarget.update((n) => n + 1);
         this.updateResultTitle();
         this.refreshHostedProject(currentProject.ref, previousRef);
@@ -8293,6 +8322,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private trackQueryParams(): void {
+    // A challenge's identity is in the PATH (`/challenge/:challengeId/v/:revision`),
+    // not only in the query string. A chapter transition changes those params
+    // while the route (and a cached page) is reused, so the pin must be re-read
+    // here; otherwise the guide advances while the mounted page keeps the
+    // previous chapter's manifest, draft and pin.
+    this.route.paramMap
+      .pipe(takeUntil(this.destroyed))
+      .subscribe(() => {
+        if (!this.challengeContext() || !this.challengeOwnsHost()) return;
+        this.challengeCoordinator?.bindRoute(this.route);
+        this.challengeCoordinator?.syncFromRoute();
+        this.installChallengeEditor();
+      });
     combineLatest([this.route.queryParamMap, this.route.fragment ?? of(this.route.snapshot.fragment ?? null)])
       .pipe(takeUntil(this.destroyed)).subscribe({
       next: ([queryParams, fragment]) => {
@@ -8304,6 +8346,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.fencePublicSqlHandoff();
         }
         if (challengeRoute || this.challengeActive()) {
+          if (!this.challengeOwnsHost()) return;
           // A challenge identity comes only from its explicit route data,
           // challenge/revision params and exact commit. `q`/`queryType`/
           // `connection` and a legacy `sql`/`run` fragment are ignored while it
@@ -8536,7 +8579,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   private onProjRefChanged = (ref: IProjectRef) => {
     this.captureGithubVisit(ref);
-    this.challengeCoordinator?.setProject(ref);
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.setProject(ref);
     this.comparisonRouteProjectRef = ref;
     const prevProject = this.project;
     if (prevProject && !equalProjectRef(prevProject.ref, ref)) {
