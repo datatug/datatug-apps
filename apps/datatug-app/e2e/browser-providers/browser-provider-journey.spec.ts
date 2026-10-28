@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Page, Request } from '@playwright/test';
+import type { Locator, Page, Request } from '@playwright/test';
+import { guardLocalApi } from './account-api-guard';
 import { PROXY_DELAY_MS, readFixtureState, type BrowserProviderFixtureState } from './state';
 
 const PROJECT_BASE =
@@ -121,31 +122,6 @@ function scratchProject(): string {
     { cwd: directory },
   );
   return directory;
-}
-
-/**
- * The app's own account bootstrap (`POST /v0/users/init_user_record`) lives on
- * the local Sneat API origin, which this browser-provider lane does not run.
- * The emulator lane seeds the persisted user record directly, so the normal
- * sign-in makes no bootstrap call; only that exact endpoint is answered here,
- * and only for POST. Every other account method or path is left alone, so it
- * fails visibly against the absent local API instead of getting a silent 200.
- * The database vendors are still real and untouched.
- */
-async function answerAccountBootstrap(page: Page): Promise<void> {
-  await page.route(
-    /^http:\/\/127\.0\.0\.1:8090\/v0\/users\/init_user_record(?:\?.*)?$/u,
-    async (route) => {
-      if (route.request().method() !== 'POST') {
-        await route.fulfill({
-          status: 405,
-          json: { error: 'init_user_record_requires_post' },
-        });
-        return;
-      }
-      await route.fulfill({ json: {} });
-    },
-  );
 }
 
 /** Seeds the emulator user document the normal sign-in page waits for. */
@@ -556,36 +532,106 @@ function sequenceOf(provider: ProviderCase, id: string): number {
   return sequence;
 }
 
+/** The one results grid the query page draws. */
+function resultsGrid(page: Page): Locator {
+  return page.locator('sneat-datatug-results-grid').first();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+/**
+ * Resolves the AG Grid `col-id` of a recordset field from its header name.
+ *
+ * DataTug derives each column's internal id from the recordset position
+ * (`c0`, `c1`, ...) and keeps the native field name only in the header:
+ * `results-grid-columns.ts` sets `colId`, `field: colId` and
+ * `headerName: column.name`. A native field name such as `_id` is therefore not
+ * a `col-id`, and asking for `.ag-cell[col-id="_id"]` finds nothing
+ * (journey-3.log:126/165). This is the established selector of the results-grid
+ * E2E (agent-links/results-grid.spec.ts:190-210): find the header cell by its
+ * exact header name, read the real `col-id`, then locate cells by that id.
+ */
+async function gridColumnId(page: Page, name: string): Promise<string> {
+  const colId = await resultsGrid(page)
+    .locator('.ag-header-cell')
+    .filter({
+      has: page.locator('[data-testid="header-name"]', {
+        hasText: new RegExp(`^${escapeRegExp(name)}$`, 'u'),
+      }),
+    })
+    .first()
+    .getAttribute('col-id');
+  if (!colId)
+    throw new Error(
+      `The results grid shows no header ${JSON.stringify(name)}; its column cannot be resolved.`,
+    );
+  return colId;
+}
+
+/**
+ * The body row whose identity cell holds exactly `identity`, matched inside the
+ * real results grid on the resolved identity `col-id`. Matching by the identity
+ * cell also keeps the pinned-left section's row (selection and `#` only) from
+ * ever standing in for the common row that carries the native values.
+ */
+async function nativeRow(
+  page: Page,
+  identityColumn: string,
+  identity: string,
+): Promise<Locator> {
+  const grid = resultsGrid(page);
+  const candidates = grid
+    .locator('.ag-row')
+    .filter({ has: grid.locator(`.ag-cell[col-id="${identityColumn}"]`) });
+  await expect(candidates.first()).toBeVisible();
+  const count = await candidates.count();
+  for (let index = 0; index < count; index += 1) {
+    const row = candidates.nth(index);
+    const text = (
+      await row.locator(`.ag-cell[col-id="${identityColumn}"]`).innerText()
+    ).trim();
+    if (text === identity) return row;
+  }
+  throw new Error(
+    `No results row shows identity ${JSON.stringify(identity)} in its native column.`,
+  );
+}
+
 /**
  * Proves the grid holds the provider's native values on this page: the row
  * identity, a real fraction, a native JSON object, and an actually NULL cell
- * (drawn as the grid's dimmed `null`, never an empty string). The first row is
- * derived from the exported page itself, so it does not assume an ordering.
+ * (drawn as the grid's dimmed `null`, never an empty string). Every value is
+ * read through the real `col-id` resolved from the column header, and the first
+ * row is derived from the exported page itself, so it does not assume an order.
  */
 async function assertNativePage(
   page: Page,
   provider: ProviderCase,
   ids: readonly string[],
 ): Promise<void> {
+  const grid = resultsGrid(page);
+  const identityColumn = await gridColumnId(page, provider.identityColumn);
+  const fractionColumn = await gridColumnId(page, provider.fractionColumn);
+  const payloadColumn = await gridColumnId(page, 'payload');
+  const nullableColumn = await gridColumnId(page, 'nullable');
   const sequence = sequenceOf(provider, ids[0]);
-  // AG Grid 36 renders one `.ag-row` per record with the pinned, scrolling and
-  // right sections inside it (the old `.ag-center-cols-container` is gone), so
-  // scope to the row that actually carries the identity cell rather than a
-  // pinned-section duplicate.
-  const row = page
-    .locator('.ag-row')
-    .filter({ has: page.locator(`.ag-cell[col-id="${provider.identityColumn}"]`) })
-    .first();
-  await expect(row.locator(`.ag-cell[col-id="${provider.identityColumn}"]`)).toHaveText(
+  const row = await nativeRow(
+    page,
+    identityColumn,
     provider.identityText(sequence),
   );
-  await expect(row.locator(`.ag-cell[col-id="${provider.fractionColumn}"]`)).toHaveText(
+  await expect(row.locator(`.ag-cell[col-id="${identityColumn}"]`)).toHaveText(
+    provider.identityText(sequence),
+  );
+  await expect(row.locator(`.ag-cell[col-id="${fractionColumn}"]`)).toHaveText(
     provider.fractionText(sequence),
   );
-  await expect(row.locator('.ag-cell[col-id="payload"]')).toContainText(
+  await expect(row.locator(`.ag-cell[col-id="${payloadColumn}"]`)).toContainText(
     `"sequence":${sequence}`,
   );
-  const nullable = row.locator('.ag-cell[col-id="nullable"]');
+  const nullable = row.locator(`.ag-cell[col-id="${nullableColumn}"]`);
   if (sequence % 5 === 0) {
     await expect(nullable).toHaveClass(/dt-rg-null/u);
     await expect(nullable).toHaveText('null');
@@ -593,9 +639,11 @@ async function assertNativePage(
     await expect(nullable).toHaveText(`note-${sequence}`);
     await expect(nullable).not.toHaveClass(/dt-rg-null/u);
   }
-  // Every page contains real NULLs; the grid must draw one as a NULL, and it
-  // must be a cell of the native `nullable` column.
-  const nullCells = page.locator('.ag-cell[col-id="nullable"].dt-rg-null');
+  // Every page contains real NULLs; the grid must draw one as a NULL in the
+  // native `nullable` column, not as an empty string or a fabricated value.
+  const nullCells = grid.locator(
+    `.ag-cell[col-id="${nullableColumn}"].dt-rg-null`,
+  );
   await expect(nullCells.first()).toBeVisible();
   await expect(nullCells.first()).toHaveText('null');
 }
@@ -615,7 +663,12 @@ async function journey(
     fixture.postgrest.apiKey,
   ];
 
-  await answerAccountBootstrap(page);
+  // This lane runs no Sneat API backend. The guard answers only the documented
+  // project-metadata read (503: no project metadata exists here) and the
+  // optional exact account bootstrap, and records plus refuses everything else
+  // instead of letting it reach the shared loopback port. The seeded user means
+  // the normal sign-in makes no bootstrap call; this journey never requires one.
+  const localApi = await guardLocalApi(page);
   await signUpAndSignIn(page);
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
@@ -756,6 +809,15 @@ async function journey(
   await runToFirstPage(page);
 
   await assertNoSecrets(page, secrets, failureText);
+
+  // The only traffic this lane may send to the unowned local API origin is the
+  // documented metadata read (answered 503) and, if the app ever makes it, the
+  // exact optional bootstrap. Anything else was recorded and refused, never
+  // answered as data and never allowed to reach a shared backend.
+  expect(
+    localApi.unexpected(),
+    'unexpected traffic left the page for the unowned local API origin',
+  ).toEqual([]);
 }
 
 for (const provider of CASES) {
