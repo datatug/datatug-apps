@@ -57,6 +57,12 @@ function streamResponse(chunks: Uint8Array[], init?: ResponseInit) {
   return { state, response: new Response(body, init) };
 }
 
+/** Model the filtered response headers a browser exposes for a cross-origin (CORS) request. */
+function asCorsResponse(response: Response): Response {
+  Object.defineProperty(response, 'type', { value: 'cors' });
+  return response;
+}
+
 /** A body that never closes on its own: only the read deadline or the caller can end it. */
 function hangingResponse() {
   const state = { cancelled: false };
@@ -149,7 +155,9 @@ function sequenceFetch(answers: Array<Uint8Array | Response>) {
       throw new TypeError('Failed to fetch');
     }
     calls.push({ url, init });
-    return answer instanceof Response ? answer : new Response(answer as BodyInit);
+    return answer instanceof Response
+      ? answer
+      : new Response(answer as BodyInit);
   };
   return { calls, fetchFn };
 }
@@ -301,6 +309,94 @@ describe('GithubProjectBinaryReaderService', () => {
       'too-large',
     );
     expect(state.readerRequested).toBe(false);
+  });
+
+  it('accepts decoded bytes that fit even when the gzip wire length is larger', async () => {
+    // Response.body models Fetch's decoded stream; Content-Length still describes the gzip wire octets.
+    const decoded = new Uint8Array(92).fill(0x2a);
+    const { state, response } = streamResponse([decoded], {
+      headers: { 'content-length': '104', 'content-encoding': 'gzip' },
+    });
+    asCorsResponse(response);
+
+    const outcome = await githubGetBinary(
+      fixedFetch(response).fetchFn,
+      `https://raw.githubusercontent.com/org/repo/${SHA_A}/a.bin`,
+      { maxBytes: 92 },
+    );
+
+    expect(outcome).toEqual({ kind: 'ok', bytes: decoded });
+    expect(state.readerRequested).toBe(true);
+  });
+
+  it('accepts decoded bytes when a CORS response hides Content-Encoding', async () => {
+    const decoded = new Uint8Array(92).fill(0x2a);
+    const { state, response } = streamResponse([decoded], {
+      headers: { 'content-length': '104' },
+    });
+    asCorsResponse(response);
+
+    const outcome = await githubGetBinary(
+      fixedFetch(response).fetchFn,
+      `https://raw.githubusercontent.com/org/repo/${SHA_A}/a.bin`,
+      { maxBytes: 92 },
+    );
+
+    expect(outcome).toEqual({ kind: 'ok', bytes: decoded });
+    expect(state.readerRequested).toBe(true);
+  });
+
+  it('streams and cancels an encoded response whose decoded bytes overflow', async () => {
+    const decoded = new Uint8Array(93).fill(0x2a);
+    const { state, response } = streamResponse([decoded, new Uint8Array([1])], {
+      headers: { 'content-length': '104', 'content-encoding': 'gzip' },
+    });
+    asCorsResponse(response);
+
+    expect(
+      await githubGetBinary(
+        fixedFetch(response).fetchFn,
+        `https://raw.githubusercontent.com/org/repo/${SHA_A}/a.bin`,
+        { maxBytes: 92 },
+      ),
+    ).toEqual({ kind: 'too-large', limitBytes: 92 });
+    expect(state.readerRequested).toBe(true);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it('streams and cancels an ambiguous CORS response whose decoded bytes overflow', async () => {
+    const decoded = new Uint8Array(93).fill(0x2a);
+    const { state, response } = streamResponse([decoded, new Uint8Array([1])], {
+      headers: { 'content-length': '104' },
+    });
+    asCorsResponse(response);
+
+    expect(
+      await githubGetBinary(
+        fixedFetch(response).fetchFn,
+        `https://raw.githubusercontent.com/org/repo/${SHA_A}/a.bin`,
+        { maxBytes: 92 },
+      ),
+    ).toEqual({ kind: 'too-large', limitBytes: 92 });
+    expect(state.readerRequested).toBe(true);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it('streams and cancels a compression expansion even when encoded length fits', async () => {
+    const decoded = new Uint8Array(93).fill(0x2a);
+    const { state, response } = streamResponse([decoded, new Uint8Array([1])], {
+      headers: { 'content-length': '10', 'content-encoding': 'gzip' },
+    });
+
+    expect(
+      await githubGetBinary(
+        fixedFetch(response).fetchFn,
+        `https://raw.githubusercontent.com/org/repo/${SHA_A}/a.bin`,
+        { maxBytes: 92 },
+      ),
+    ).toEqual({ kind: 'too-large', limitBytes: 92 });
+    expect(state.readerRequested).toBe(true);
+    expect(state.cancelled).toBe(true);
   });
 
   it('counts the streamed bytes even when the header lies, and cancels the transfer', async () => {

@@ -176,7 +176,15 @@ export async function githubGetBinary(
           detail: `invalid Content-Length: ${JSON.stringify(declared)}`,
         };
       }
-      if (Number(text) > options.maxBytes) {
+      const encoding =
+        response.headers.get('content-encoding')?.trim().toLowerCase() ?? null;
+      // Content-Length counts transfer octets, before Fetch removes Content-Encoding. It is a decoded-byte bound only
+      // when the headers prove identity. CORS exposes Content-Length by default but may hide Content-Encoding, so an
+      // absent encoding on response.type === 'cors' is ambiguous; the streamed count below must decide.
+      const lengthCountsDecodedBytes =
+        encoding === 'identity' ||
+        (encoding === null && response.type !== 'cors');
+      if (lengthCountsDecodedBytes && Number(text) > options.maxBytes) {
         cancelBody(response);
         return { kind: 'too-large', limitBytes: options.maxBytes };
       }
