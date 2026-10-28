@@ -14,6 +14,7 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
+| `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports |
 | `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
 | `demo-sqlite-adventureworks.yml` (own workflow, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
@@ -25,6 +26,13 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
 skipped by an `if:` does not gate anything even if it is a required check; that is why the live-host lanes are kept
 out of `needs`.
+
+The `e2e-browser-providers` job runs `datatug-app:e2e-browser-providers` unconditionally in full mode (not through
+`nx affected`), with Playwright retries 0. It requires Docker with Compose and Java for the Firestore emulator, and it
+owns its CouchDB container, Compose project/volume, loopback ports, delay proxies, emulator ports and app server. Its
+globalTeardown fails the run when any owned resource is not verified gone; CI adds no prune or delete of its own. A
+failed run uploads screenshots only: traces and `tmp/browser-providers` are never uploaded because they can carry the
+run's fixture credentials and raw proxy logs.
 
 ### Keeping every lane off DemoDB and the public OpenVaultDB API: five layers
 
