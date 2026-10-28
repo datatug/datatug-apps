@@ -539,6 +539,26 @@ describe('training package native parity helpers', () => {
     }
   });
 
+  it('unwraps nested escaped JSON credentials like Core and keeps placeholders', () => {
+    let credential = '{"password": "secret"}';
+    let placeholder = '{"api_key": "{token}"}';
+    for (let depth = 1; depth <= 4; depth += 1) {
+      credential = JSON.stringify(credential);
+      placeholder = JSON.stringify(placeholder);
+      expect(embedsCredential(credential), `credential depth ${depth}`).toBe(
+        true,
+      );
+      expect(embedsCredential(placeholder), `placeholder depth ${depth}`).toBe(
+        false,
+      );
+    }
+    // A two-backslash run before each quote is the case where Core's second
+    // replacement also acts on the first replacement's output; both the
+    // credential and the placeholder keep their Core verdict.
+    expect(embedsCredential('\\\\"password\\\\": \\\\"secret\\\\"')).toBe(true);
+    expect(embedsCredential('\\\\"api_key\\\\": \\\\"{token}\\\\"')).toBe(false);
+  });
+
   it('rejects credential material in a hydrated query title and text', () => {
     const query = {
       id: 'queries/retry',

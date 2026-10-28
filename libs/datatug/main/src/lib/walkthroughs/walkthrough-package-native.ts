@@ -1046,11 +1046,48 @@ function jsonCredentialReasonPass(value: string): boolean {
   return false;
 }
 
+/**
+ * One unescape step of Core `jsonCredentialReason`
+ * (`pkg/datatug/query_credentials.go`). Core deliberately applies two
+ * replacements per pass, in this order:
+ *
+ * - `strings.ReplaceAll(value, "\\\\", "\\")` collapses each backslash run
+ *   to `ceil(run / 2)` backslashes;
+ * - `strings.ReplaceAll(result, "\\\"", "\"")` then also consumes the
+ *   backslash the first replacement left directly before a quote, so a
+ *   two-backslash run before a quote becomes a bare quote in one pass.
+ *
+ * That composed two-stage result is the oracle contract, so reproduce it in
+ * a single left-to-right scan: one replacement whose output is fed to a
+ * second is exactly the double unescape CodeQL `js/double-escaping`
+ * reports, and a one-level JSON unescape would not match Core pass for
+ * pass. A single scan never feeds its own output back in.
+ */
+function unescapeJsonLayer(value: string): string {
+  let output = '';
+  for (let index = 0; index < value.length; ) {
+    const char = value[index] ?? '';
+    if (char !== '\\') {
+      output += char;
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (end < value.length && value[end] === '\\') end += 1;
+    // Core's first replacement keeps ceil(run / 2) backslashes; its second
+    // replacement then drops the one that ends up directly before a quote.
+    const kept = Math.ceil((end - index) / 2) - (value[end] === '"' ? 1 : 0);
+    output += '\\'.repeat(Math.max(0, kept));
+    index = end;
+  }
+  return output;
+}
+
 function jsonCredentialReason(value: string): boolean {
   let current = value;
   for (let pass = 0; pass < 32; pass += 1) {
     if (jsonCredentialReasonPass(current)) return true;
-    const unescaped = current.replaceAll('\\\\', '\\').replaceAll('\\"', '"');
+    const unescaped = unescapeJsonLayer(current);
     if (unescaped === current) break;
     current = unescaped;
   }
