@@ -103,6 +103,11 @@ test('Safari: execution card follows Query and compact footer exposes details an
   expect(order[1]).toContain('run-card');
   expect(order[2]).toContain('results-card');
   const footer = page.locator('.save-footer');
+  expect(
+    await footer.evaluate((node) =>
+      parseFloat(getComputedStyle(node).paddingTop),
+    ),
+  ).toBeGreaterThanOrEqual(4);
   const box = await footer.boundingBox();
   expect(box?.height).toBeLessThanOrEqual(60);
   await expect(
@@ -272,4 +277,22 @@ test('Safari: query tabs survive reload, numeric links and history without execu
   await expect(selected).toHaveAttribute('data-draft-id', cloneId ?? '');
   expect(workers).toBe(0);
   await expect(page.locator('.result-summary')).toHaveCount(0);
+});
+
+test('Safari: footer Run reveals off-screen Results', async ({
+  page,
+  isMobile,
+}) => {
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 600 });
+  await page.goto('/en/');
+  await expect(
+    page.getByRole('textbox', { name: 'Query', exact: true }),
+  ).toBeVisible();
+  const results = page.locator('.results-card');
+  await expect(results).not.toBeInViewport();
+  await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+  await expect(results.locator('ion-item-divider').first()).toBeInViewport();
+  await expect(page.locator('.result-summary')).toContainText('2 rows', {
+    timeout: 65000,
+  });
 });
