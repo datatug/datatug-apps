@@ -8,6 +8,9 @@ import {
   computed,
   viewChild,
   ElementRef,
+  inject,
+  Injector,
+  afterNextRender,
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
@@ -63,6 +66,50 @@ import { LocalWorkspaceController } from './local-workspace-controller';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LocalWorkspaceComponent {
+  private readonly injector = inject(Injector);
+  readonly scrollViewport = viewChild<IonContent, ElementRef<HTMLElement>>(
+    'scrollViewport',
+    { read: ElementRef },
+  );
+  readonly resultsCard = viewChild<IonCard, ElementRef<HTMLElement>>(
+    'resultsCard',
+    {
+      read: ElementRef,
+    },
+  );
+  async quickRun(): Promise<void> {
+    const c = this.controller();
+    if (
+      !c.workspace.ready() ||
+      c.workspace.running() ||
+      c.workspace.validationError() ||
+      c.hasParameterError()
+    )
+      return;
+    this.storageDetailsOpen.set(false);
+    const completion = c.run();
+    afterNextRender(
+      () => {
+        const card = this.resultsCard()?.nativeElement;
+        const viewport = this.scrollViewport()?.nativeElement;
+        if (!card || !viewport) return;
+        const pane = card.getBoundingClientRect(),
+          screen = viewport.getBoundingClientRect();
+        if (pane.top < screen.top || pane.bottom > screen.bottom) {
+          card.scrollIntoView({
+            block: 'start',
+            behavior:
+              typeof matchMedia === 'function' &&
+              matchMedia('(prefers-reduced-motion: reduce)').matches
+                ? 'auto'
+                : 'smooth',
+          });
+        }
+      },
+      { injector: this.injector },
+    );
+    await completion;
+  }
   readonly querydockActions = input(false);
   readonly accountLabel = input('Sign in');
   readonly accountRequested = output<void>();

@@ -72,7 +72,7 @@ export class QueryDockPublicationCoordinator {
     private readonly repository: PublicationMetadataRepository,
     private readonly ports: Ports,
   ) {
-    this.#fetch = ports.fetch ?? fetch;
+    this.#fetch = (ports.fetch ?? globalThis.fetch).bind(globalThis);
     this.#hash = ports.digest ?? snapshotDigest;
   }
   initialize(): Promise<void> {

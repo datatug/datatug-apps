@@ -123,6 +123,33 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it.each([false, true])(
+    'quick Run reveals Results only when outside the visible content (visible=%s)',
+    async (visible) => {
+      const { fixture, run } = await mounted();
+      const content = fixture.nativeElement.querySelector(
+        'ion-content',
+      ) as HTMLElement;
+      const results = fixture.nativeElement.querySelector(
+        '.results-card',
+      ) as HTMLElement;
+      vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 56, 600, 544),
+      );
+      vi.spyOn(results, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, visible ? 80 : 900, 600, 300),
+      );
+      const reveal = vi.fn();
+      Object.defineProperty(results, 'scrollIntoView', { value: reveal });
+      (
+        fixture.nativeElement.querySelector('.footer-run') as HTMLElement
+      ).click();
+      await fixture.whenStable();
+      expect(run).toHaveBeenCalledOnce();
+      expect(reveal).toHaveBeenCalledTimes(visible ? 0 : 1);
+      fixture.destroy();
+    },
+  );
   it('selects a query on local load and preserves other fragment bytes through tab changes and history', async () => {
     history.replaceState(null, '', '/sql/#keep=a%20b&q=count');
     const { component, controller, fixture, run } = await mounted();

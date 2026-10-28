@@ -19,7 +19,7 @@ import { DetectiveClientService } from '../../../detective/detective-client.serv
 import { QueryDispatchService } from '../../query-dispatch.service';
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
 import { QueryType, type ITextQueryRequest } from '../../../models/definition/query-def';
-import { ChallengePageCoordinator } from '../../../challenges/challenge-page-coordinator';
+import { ChallengePageCoordinator, type ChallengeQueryHost } from '../../../challenges/challenge-page-coordinator';
 import { publicHandoffConnection } from '../../public-sql-handoff.spec-helper';
 import { agentContextStub, createDispatchFixtures, detectiveClientStub, githubProjectActivityStub, queryDispatchTestStub } from './query-page.spec-helper';
 
@@ -235,12 +235,16 @@ describe('public SQL handoff in the existing editor', () => {
   });
 
   function challengeCoordinatorStub(phase: 'loading' | 'error' | 'ready') {
+    let attachedHost: ChallengeQueryHost | undefined;
     return {
       active: () => true,
       phase: () => phase,
       establish: () => true,
       bindRoute: vi.fn(),
-      attachHost: vi.fn(),
+      attachHost: vi.fn((host: ChallengeQueryHost) => {
+        attachedHost = host;
+      }),
+      ownsHost: vi.fn((host: ChallengeQueryHost) => attachedHost === host),
       setIdentity: vi.fn(),
       setProject: vi.fn(),
       syncFromRoute: vi.fn(),

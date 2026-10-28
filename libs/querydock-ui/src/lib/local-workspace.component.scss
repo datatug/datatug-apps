@@ -246,15 +246,18 @@ sneat-datatug-sql {
   align-items: center;
   gap: 0.5rem;
 }
+.results-card {
+  scroll-margin-top: 2.5rem;
+}
 .save-footer {
   display: flex;
   flex-wrap: nowrap;
   justify-content: space-between;
   align-items: center;
   position: relative;
-  height: 44px;
+  min-height: 56px;
   gap: 0.75rem;
-  padding: 0 0.75rem;
+  padding: 6px 0.75rem;
   background: #173e49;
   color: #f4f8f1;
   border-top: 1px solid #0c2c39;
@@ -305,6 +308,11 @@ sneat-datatug-sql {
   min-height: 44px;
   height: 44px;
   margin: 0;
+}
+.footer-run ion-spinner {
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 0.4rem;
 }
 .save-footer details {
   max-width: 100%;
