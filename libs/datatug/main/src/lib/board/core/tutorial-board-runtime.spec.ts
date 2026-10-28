@@ -143,14 +143,16 @@ describe('session widget admission', () => {
 
   it('resets tampered v3 storage and keeps history getter mutations outside the admitted session', async () => {
     const { session } = await setup();
-    let stored = '';
+    // Key-faithful storage: the shared helper also writes a namespace metadata
+    // record, so a single-string fake would tamper with the wrong key.
+    const values = new Map<string, string>();
     const storage = {
-      getItem: () => stored,
-      setItem: (_key: string, value: string) => {
-        stored = value;
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
       },
-      removeItem: () => {
-        stored = '';
+      removeItem: (key: string) => {
+        values.delete(key);
       },
     };
     const original = await TutorialBoardSession.open(
@@ -159,15 +161,19 @@ describe('session widget admission', () => {
       storage,
     );
     for (const action of session.history.actions) original.dispatch(action);
+    const stored = storage.getItem(original.storageKey);
+    if (stored === null) throw new Error('Missing stored board session');
     const log = JSON.parse(stored);
     log.actions[1][3].queryId = 'attacker/query';
-    stored = JSON.stringify(log);
+    storage.setItem(original.storageKey, JSON.stringify(log));
     const restored = await TutorialBoardSession.open(
       canonical,
       'scope',
       storage,
     );
     expect(restored.board.rows?.[0].cards).toHaveLength(0);
+    // The tampered board record itself was rejected and reset on reopen.
+    expect(storage.getItem(original.storageKey)).toBeNull();
     const history = original.history;
     (history.actions as unknown[]).push({
       type: 'set-tab-query',

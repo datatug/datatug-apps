@@ -53,6 +53,30 @@ ion-app.compact-header-mode > ion-split-pane {
   );
 }
 
+/*
+ * The guide's own docking rule lives with its owner
+ * (WalkthroughSessionHostSlotComponent's styles): this shell's emulated scope
+ * cannot reach a div declared by that component's template. What stays here is
+ * the shell's half of the contract — the split pane's bottom is inset by the
+ * measured shell height, so a page's own toolbar, editor and Run controls stay
+ * reachable, and no space is reserved while the guide is absent. `height: auto`
+ * with the inherited `top`/new `bottom` keeps the compact header's existing top
+ * offset (including its safe area) intact.
+ */
+ion-app.walkthrough-docked > ion-split-pane {
+  bottom: var(--datatug-walkthrough-dock-height, 0px);
+  height: auto;
+}
+
+ion-app.compact-header-mode:has(
+    ion-router-outlet > .ion-page:not(.ion-page-hidden) ion-header:not(.home-header)
+  ).walkthrough-docked
+  > ion-split-pane {
+  top: 0;
+  bottom: var(--datatug-walkthrough-dock-height, 0px);
+  height: auto;
+}
+
 // Same grayish toolbar family as the side-panel header, so the compact
 // header and the panel read as one chrome rather than unrelated blocks.
 // Ionic sizes the toolbar and applies its safe-area padding, just as it does
