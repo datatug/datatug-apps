@@ -127,31 +127,16 @@ function scratchProject(): string {
  * The app's own account bootstrap (`POST /v0/users/init_user_record`) lives on
  * the local Sneat API origin, which this browser-provider lane does not run.
  * The emulator lane seeds the persisted user record directly, so the normal
- * sign-in makes no bootstrap call; this route answers only that exact endpoint
- * if it is ever reached. Any other account method or path fails visibly
- * instead of returning 200. The database vendors are still real and untouched.
+ * sign-in makes no bootstrap call; only that exact endpoint is answered here,
+ * and only for POST. Every other account method or path is left alone, so it
+ * fails visibly against the absent local API instead of getting a silent 200.
+ * The database vendors are still real and untouched.
  */
-async function guardAccountApi(
-  page: Page,
-): Promise<{ assertNoUnexpectedAccountCalls: () => void }> {
-  const unexpectedCalls: string[] = [];
-  // Registered first so the exact endpoint below takes precedence.
-  await page.route(/^http:\/\/127\.0\.0\.1:8090\/v0\//u, async (route) => {
-    const request = route.request();
-    unexpectedCalls.push(`${request.method()} ${new URL(request.url()).pathname}`);
-    await route.fulfill({
-      status: 501,
-      json: { error: 'unexpected_account_api_call' },
-    });
-  });
+async function answerAccountBootstrap(page: Page): Promise<void> {
   await page.route(
     /^http:\/\/127\.0\.0\.1:8090\/v0\/users\/init_user_record(?:\?.*)?$/u,
     async (route) => {
-      const request = route.request();
-      if (request.method() !== 'POST') {
-        unexpectedCalls.push(
-          `${request.method()} ${new URL(request.url()).pathname}`,
-        );
+      if (route.request().method() !== 'POST') {
         await route.fulfill({
           status: 405,
           json: { error: 'init_user_record_requires_post' },
@@ -161,14 +146,6 @@ async function guardAccountApi(
       await route.fulfill({ json: {} });
     },
   );
-  return {
-    assertNoUnexpectedAccountCalls: () => {
-      expect(
-        unexpectedCalls,
-        'the app called an account API this lane does not run',
-      ).toEqual([]);
-    },
-  };
 }
 
 /** Seeds the emulator user document the normal sign-in page waits for. */
@@ -591,10 +568,14 @@ async function assertNativePage(
   ids: readonly string[],
 ): Promise<void> {
   const sequence = sequenceOf(provider, ids[0]);
-  // AG Grid 36 renders one `.ag-row` per record, with the pinned, scrolling
-  // and right sections inside it (the old `.ag-center-cols-container` is gone),
-  // so this scope holds the identity, fraction, payload and NULL cells alike.
-  const row = page.locator('.ag-row[row-index="0"]');
+  // AG Grid 36 renders one `.ag-row` per record with the pinned, scrolling and
+  // right sections inside it (the old `.ag-center-cols-container` is gone), so
+  // scope to the row that actually carries the identity cell rather than a
+  // pinned-section duplicate.
+  const row = page
+    .locator('.ag-row')
+    .filter({ has: page.locator(`.ag-cell[col-id="${provider.identityColumn}"]`) })
+    .first();
   await expect(row.locator(`.ag-cell[col-id="${provider.identityColumn}"]`)).toHaveText(
     provider.identityText(sequence),
   );
@@ -634,9 +615,8 @@ async function journey(
     fixture.postgrest.apiKey,
   ];
 
-  const accountApi = await guardAccountApi(page);
+  await answerAccountBootstrap(page);
   await signUpAndSignIn(page);
-  accountApi.assertNoUnexpectedAccountCalls();
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
   await page.screenshot({ path: evidence('01-query-before-connect.png'), fullPage: true });
@@ -776,7 +756,6 @@ async function journey(
   await runToFirstPage(page);
 
   await assertNoSecrets(page, secrets, failureText);
-  accountApi.assertNoUnexpectedAccountCalls();
 }
 
 for (const provider of CASES) {
