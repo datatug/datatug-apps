@@ -582,9 +582,11 @@ async function nativeRow(
   identity: string,
 ): Promise<Locator> {
   const grid = resultsGrid(page);
+  // `has` must be a bare, relative locator: a locator built from `grid` would
+  // carry the grid ancestor into the filter and demand a nested grid.
   const candidates = grid
     .locator('.ag-row')
-    .filter({ has: grid.locator(`.ag-cell[col-id="${identityColumn}"]`) });
+    .filter({ has: page.locator(`.ag-cell[col-id="${identityColumn}"]`) });
   await expect(candidates.first()).toBeVisible();
   const count = await candidates.count();
   for (let index = 0; index < count; index += 1) {
