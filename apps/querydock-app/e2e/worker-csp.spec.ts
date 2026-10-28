@@ -192,6 +192,11 @@ test('Worker CSP: real Firebase GAPI/helper bootstrap preserves buffers without 
   const popup = await popupPromise;
   // SDK opens a popup only after its real GAPI iframe manager initialization and helper ping complete.
   await expect.poll(() => popupStops).toBeGreaterThan(0);
+  // The route counter advances before fulfill commits the new popup document.
+  // Closing during that navigation can leave Chromium's close command pending.
+  await expect(
+    popup.getByText('Account exchange intentionally stopped.', { exact: true }),
+  ).toBeVisible();
   if (!popup.isClosed()) await popup.close();
   await expect(modal.getByRole('alert')).toContainText(
     'Sign-in cancelled or unavailable',
