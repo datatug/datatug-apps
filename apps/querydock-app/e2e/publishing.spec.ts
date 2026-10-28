@@ -192,6 +192,68 @@ function canonical(value: unknown): string {
     );
   return JSON.stringify(value);
 }
+test('publishing: an edited public Clone survives reload as the active complete local draft', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Owned test origin required');
+  const requests = await observe(context, baseURL);
+  const digest = createHash('sha256').update(canonical(snapshot)).digest('hex');
+  await context.route(`**/api/querydock/fiddles/${id}/revisions/2`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'Cache-Control': 'no-store, must-revalidate' },
+      body: JSON.stringify({ id, revision: 2, digest, snapshot }),
+    }),
+  );
+  await page.goto(`/sql/${id}/2`);
+  const query = page.getByRole('textbox', { name: 'Query', exact: true });
+  await expect(query).toHaveText(snapshot.queries[0].sql);
+  await page.getByRole('button', { name: 'Clone', exact: true }).click();
+  await expect(
+    page.getByText('Created a local fork. No online write was performed.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const changedSql = 'SELECT :minimum AS durable_clone;';
+  await query.fill(changedSql);
+  await expect(page).toHaveURL(`${baseURL}/sql/`);
+  await page.reload();
+  await expect(query).toHaveText(changedSql);
+  const files = page.locator('.file-options');
+  if ((await files.getAttribute('open')) === null)
+    await files.locator('summary').click();
+  const next = page.waitForEvent('download');
+  await page
+    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .click();
+  const stream = await (await next).createReadStream();
+  if (!stream) throw new Error('Missing complete local snapshot download');
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  expect(JSON.parse(Buffer.concat(chunks).toString('utf8'))).toEqual({
+    ...snapshot,
+    queries: [{ ...snapshot.queries[0], sql: changedSql }],
+  });
+  await expect(page.locator('.result-summary')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Run(?:\s|$)/ }).click();
+  await expect(page.locator('.result-summary')).toContainText('1 rows', {
+    timeout: 65000,
+  });
+  await expect(
+    page
+      .locator('sneat-datatug-results-grid .ag-cell[col-id="c0"]')
+      .filter({ hasText: /^1$/ }),
+  ).toBeVisible();
+  expect(
+    requests.filter(
+      (request) =>
+        request.url.includes('/api/querydock/') && request.method !== 'GET',
+    ),
+  ).toEqual([]);
+});
 test('publishing: signed-out pinned read, exact Share and local Fork never write online', async ({
   page,
   context,
