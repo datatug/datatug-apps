@@ -17,7 +17,7 @@ import {
   type ChallengeQueryHost,
 } from './challenge-page-coordinator';
 import { ChallengeGuidedPanelComponent } from './challenge-guided-panel.component';
-import { ChallengeRuntime } from './challenge-runtime';
+import { ChallengeRuntime, type ChallengeWorkerLike } from './challenge-runtime';
 import {
   CHALLENGE_ATTEMPT_MEMORY_WARNING,
   ChallengeAttemptStore,
@@ -53,6 +53,28 @@ const PROJECT_REF = {
   projectId: PROJECT_ID,
   branch: 'main',
 };
+
+/**
+ * A real in-process engine whose replies land after `delayMs`, so a grading
+ * reply can be interleaved with an editor write that runs while it is pending.
+ */
+class DelayedEngineChallengeWorker implements ChallengeWorkerLike {
+  public onmessage: ChallengeWorkerLike['onmessage'] = null;
+  public onerror: ChallengeWorkerLike['onerror'] = null;
+  readonly #inner = new InProcessChallengeWorker();
+  public constructor(private readonly delayMs: number) {
+    this.#inner.onmessage = (event) => {
+      setTimeout(() => this.onmessage?.(event), this.delayMs);
+    };
+    this.#inner.onerror = (event) => this.onerror?.(event);
+  }
+  public postMessage(message: unknown): void {
+    this.#inner.postMessage(message);
+  }
+  public terminate(): void {
+    this.#inner.terminate();
+  }
+}
 
 class ControlledStorage implements Storage {
   public denyRemove = false;
@@ -961,6 +983,95 @@ describe('ChallengePageCoordinator', () => {
         .attemptsHistory()
         .some((attempt) => attempt.attemptId === replacement.attemptId),
     ).toBe(true);
+    expect(context.coordinator.notice()).toContain('attempt changed while grading');
+  });
+
+  it('never records a stale grading into an attempt adopted by a mid-grading editor write', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new DelayedEngineChallengeWorker(60),
+      }),
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    context.coordinator.updateEditorSql(reference ?? '');
+    context.host.sql = reference ?? '';
+    const validationsBefore = context.host.validations.length;
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: context.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const now = Date.now();
+    const replacement = {
+      attemptId: 'attempt-replacement-mid-grading',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: '',
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const submitted = context.coordinator.submit();
+    await vi.waitFor(() => expect(context.coordinator.submitting()).toBe(true));
+    // A second cached page replaces the active attempt while grading runs.
+    expect(
+      store.startAttempt(
+        'anonymous',
+        pins,
+        store.open('anonymous', pins).lease,
+        replacement,
+      ).applied,
+    ).toBe(true);
+    // The first page is still editable while grading: its keystroke goes
+    // through the now-stale lease and adopts the replacement before the reply.
+    context.coordinator.updateEditorSql('SELECT 999 AS stale_keystroke;');
+    expect(context.coordinator.completed()).toBe(false);
+    await submitted;
+
+    const stored = store
+      .open('anonymous', pins)
+      .state?.attempts.find(
+        (attempt) => attempt.attemptId === replacement.attemptId,
+      );
+    expect(
+      stored,
+      'the replacement attempt must stay exactly as its owner wrote it',
+    ).toEqual(replacement);
+    expect(stored?.completed).toBe(false);
+    expect(
+      context.host.validations.length,
+      'a grading that belongs to another attempt must not be published',
+    ).toBe(validationsBefore);
+    expect(
+      context.host.validations.some(
+        (validation) => validation.attemptId === replacement.attemptId,
+      ),
+    ).toBe(false);
+    expect(
+      context.coordinator
+        .attemptsHistory()
+        .find((attempt) => attempt.attemptId === replacement.attemptId)
+        ?.completed,
+    ).toBe(false);
+    expect(context.coordinator.completed()).toBe(false);
+    expect(context.coordinator.submission()).toBeUndefined();
     expect(context.coordinator.notice()).toContain('attempt changed while grading');
   });
 

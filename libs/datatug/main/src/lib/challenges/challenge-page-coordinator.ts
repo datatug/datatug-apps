@@ -1006,6 +1006,21 @@ export class ChallengePageCoordinator {
     try {
       const result = await service.submit(bundle, this.#answers(bundle.manifest));
       if (generation !== this.#generation) return;
+      if (this.#attempt?.attemptId !== submittedAttemptId) {
+        // The page adopted a different store-owned attempt while grading ran
+        // (for example a stale editor write after another page replaced it).
+        // This result belongs to the captured attempt only: never apply it to
+        // the adopted one, record it under that one or publish it.
+        const pins = this.#pins;
+        if (pins !== undefined) this.#adoptStoredAttempt(pins);
+        this.announcement.set(
+          'Grading finished for an attempt that is no longer shown.',
+        );
+        this.notice.set(
+          'The attempt changed while grading, so this result was not recorded for it. The store-owned attempt is shown instead.',
+        );
+        return;
+      }
       this.submission.set(result);
       this.completed.update((value) => value || result.complete);
       if (!result.complete) {
@@ -1017,7 +1032,9 @@ export class ChallengePageCoordinator {
         finished = true;
       }
       this.#syncTimer();
-      const persisted = this.#persistAttempt();
+      // The write is fenced to the exact attempt that was graded, so a stale
+      // lease can never write this result into a replacement attempt.
+      const persisted = this.#persistAttempt(submittedAttemptId);
       const published = persisted && submittedAttemptId !== undefined;
       if (published && submittedAttemptId !== undefined) {
         this.#publishValidation(
@@ -1695,12 +1712,22 @@ export class ChallengePageCoordinator {
     this.#editorSql = selected === undefined ? '' : (drafts.get(selected) ?? '');
   }
 
-  #persistAttempt(): boolean {
+  #persistAttempt(expectedAttemptId?: string): boolean {
     const state = this.#state;
     const pins = this.#pins;
     const attempt = this.#attempt;
     if (state === undefined || pins === undefined || attempt === undefined)
       return false;
+    if (
+      expectedAttemptId !== undefined &&
+      attempt.attemptId !== expectedAttemptId
+    ) {
+      // A grading result may only ever be recorded under the exact attempt
+      // that ran. The page adopted another store-owned attempt meanwhile, so
+      // refuse before building or writing anything and show the store's one.
+      this.#adoptStoredAttempt(pins);
+      return false;
+    }
     const updated: ChallengeAttemptRecord = {
       ...attempt,
       ...(this.mode() === undefined ? {} : { mode: this.mode() }),
