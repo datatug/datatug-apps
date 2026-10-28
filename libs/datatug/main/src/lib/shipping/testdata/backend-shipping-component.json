@@ -1,0 +1,38 @@
+{
+  "provenance": {
+    "module": "github.com/datatug/backend@v0.59.0",
+    "artifact": "template4datatug/assets/shipping-component-v1.json"
+  },
+  "current": {
+    "available": {
+      "componentId": "shipping-investigation",
+      "version": 1,
+      "digest": "be0e32a305f233a14568d815b23fe8bc735ab270a0854cc1f7d05a8251bdc248",
+      "sourceCommit": "f97d71ea1b16e4494f4b57e42c5dbc43234930b9"
+    },
+    "exists": false
+  },
+  "installation": {
+    "componentId": "shipping-investigation",
+    "version": 1,
+    "digest": "be0e32a305f233a14568d815b23fe8bc735ab270a0854cc1f7d05a8251bdc248",
+    "sourceCommit": "f97d71ea1b16e4494f4b57e42c5dbc43234930b9",
+    "actorId": "fixture-actor",
+    "operationId": "component-contract",
+    "installedAt": "2026-10-28T00:00:00Z",
+    "queryIds": [
+      "shipping/assignment-outcome",
+      "shipping/current-route",
+      "shipping/events",
+      "shipping/events-comparison",
+      "shipping/historical-route",
+      "shipping/partner-enabled",
+      "shipping/readiness",
+      "shipping/request-receipt",
+      "shipping/timings"
+    ],
+    "checkIds": ["shipping-request-received"],
+    "entityIds": ["Order", "ShippingRequest"],
+    "boardIds": ["shipping"]
+  }
+}
