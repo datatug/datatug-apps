@@ -71,6 +71,9 @@ addIcons({ lockClosedOutline });
   templateUrl: 'queries-tab.component.html',
   styles: [
     `
+      .folder-filter ion-input { flex: 1 1 12rem; min-width: 0; }
+      .folder-filter .query-type-chips { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
+      .folder-filter .query-type-chips ::ng-deep .chips { flex-wrap: nowrap; }
       .queries-read-only {
         display: inline-flex;
         align-items: center;
@@ -491,6 +494,8 @@ export class QueriesTabComponent {
     this.router
       .navigate([], {
         queryParams: { [name]: value },
+        queryParamsHandling: 'merge',
+        preserveFragment: true,
         replaceUrl: true,
       })
       .catch(

@@ -1,0 +1,1 @@
+{"id":"none","name":"NOT EXISTS","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName\nFROM Customer AS c\nWHERE NOT EXISTS (\n SELECT 1 FROM Invoice AS i WHERE i.CustomerId = c.CustomerId\n)\nORDER BY c.CustomerId;"}

@@ -1,0 +1,135 @@
+diff --git a/lib/selection/Selection.d.ts b/lib/selection/Selection.d.ts
+index aca1eccd47b88e26c8e63e3cb9d68b09099295cf..efc2f48120d0c7f6b5519506b1fd64adde0a8762 100644
+--- a/lib/selection/Selection.d.ts
++++ b/lib/selection/Selection.d.ts
+@@ -1,3 +1,4 @@
++import * as PropertySymbol from '../PropertySymbol.js';
+ import type Document from '../nodes/document/Document.js';
+ import type Node from '../nodes/node/Node.js';
+ import type Range from '../range/Range.js';
+@@ -11,6 +12,7 @@ import type Range from '../range/Range.js';
+  * https://developer.mozilla.org/en-US/docs/Web/API/Selection.
+  */
+ export default class Selection {
++    [PropertySymbol.abort](): void;
+     #private;
+     /**
+      * Constructor.
+diff --git a/lib/selection/Selection.js b/lib/selection/Selection.js
+index 6cacb40bd0056aa6c1ad95e9aa24ae7ce399a637..1704b44762afaec55a24cbe05edc201e8a5732c8 100644
+--- a/lib/selection/Selection.js
++++ b/lib/selection/Selection.js
+@@ -1,3 +1,5 @@
++import { setTimeout, clearTimeout } from 'node:timers';
++import WindowBrowserContext from '../window/WindowBrowserContext.js';
+ import Event from '../event/Event.js';
+ import * as PropertySymbol from '../PropertySymbol.js';
+ import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
+@@ -18,6 +20,7 @@ export default class Selection {
+     #ownerDocument;
+     #range = null;
+     #direction = SelectionDirectionEnum.directionless;
++    #pendingSelectionChange = null;
+     /**
+      * Constructor.
+      *
+@@ -439,8 +442,39 @@ export default class Selection {
+             range === null ? SelectionDirectionEnum.directionless : SelectionDirectionEnum.forwards;
+         if (oldRange !== this.#range) {
+             // https://w3c.github.io/selection-api/#selectionchange-event
+-            this.#ownerDocument.dispatchEvent(new Event('selectionchange'));
++            this.#scheduleSelectionChange();
+         }
+     }
++    /** Cancel only this selection's queued notification. */
++    [PropertySymbol.abort]() {
++        const pending = this.#pendingSelectionChange;
++        if (!pending) return;
++        this.#pendingSelectionChange = null;
++        if (pending.timer !== null) clearTimeout(pending.timer);
++        if (pending.id !== null) pending.manager?.endTask(pending.id);
++    }
++
++    #scheduleSelectionChange() {
++        const window = this.#ownerDocument.defaultView;
++        if (this.#pendingSelectionChange || !window || window.closed) return;
++        const manager = new WindowBrowserContext(window).getAsyncTaskManager();
++        const pending = { id: null, timer: null, manager };
++        this.#pendingSelectionChange = pending;
++        try {
++            pending.id = manager?.startTask(() => this[PropertySymbol.abort]()) ?? null;
++            pending.timer = setTimeout(() => {
++                if (this.#pendingSelectionChange !== pending) return;
++                this.#pendingSelectionChange = null;
++                if (pending.id !== null) manager?.endTask(pending.id);
++                if (!window.closed && this.#ownerDocument[PropertySymbol.selection] === this) {
++                    this.#ownerDocument.dispatchEvent(new Event('selectionchange'));
++                }
++            }, 0);
++        } catch (error) {
++            this[PropertySymbol.abort]();
++            throw error;
++        }
++    }
++
+ }
+ //# sourceMappingURL=Selection.js.map
+\ No newline at end of file
+diff --git a/src/selection/Selection.ts b/src/selection/Selection.ts
+index a1d890b073a393bfbf258383c272ae95184b23fd..eb0caf39597de33620d3d9526563effcff9afb55 100644
+--- a/src/selection/Selection.ts
++++ b/src/selection/Selection.ts
+@@ -1,3 +1,5 @@
++import { setTimeout, clearTimeout } from 'node:timers';
++import WindowBrowserContext from '../window/WindowBrowserContext.js';
+ import Event from '../event/Event.js';
+ import * as PropertySymbol from '../PropertySymbol.js';
+ import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
+@@ -22,6 +24,7 @@ export default class Selection {
+ 	readonly #ownerDocument: Document;
+ 	#range: Range | null = null;
+ 	#direction: SelectionDirectionEnum = SelectionDirectionEnum.directionless;
++	#pendingSelectionChange: { id: number | null; timer: ReturnType<typeof setTimeout> | null; manager: ReturnType<WindowBrowserContext["getAsyncTaskManager"]> } | null = null;
+ 
+ 	/**
+ 	 * Constructor.
+@@ -550,7 +553,38 @@ export default class Selection {
+ 
+ 		if (oldRange !== this.#range) {
+ 			// https://w3c.github.io/selection-api/#selectionchange-event
+-			this.#ownerDocument.dispatchEvent(new Event('selectionchange'));
++			this.#scheduleSelectionChange();
+ 		}
+ 	}
++    /** Cancel only this selection's queued notification. */
++    public [PropertySymbol.abort](): void {
++        const pending = this.#pendingSelectionChange;
++        if (!pending) return;
++        this.#pendingSelectionChange = null;
++        if (pending.timer !== null) clearTimeout(pending.timer);
++        if (pending.id !== null) pending.manager?.endTask(pending.id);
++    }
++
++    #scheduleSelectionChange(): void {
++        const window = this.#ownerDocument.defaultView;
++        if (this.#pendingSelectionChange || !window || window.closed) return;
++        const manager = new WindowBrowserContext(window).getAsyncTaskManager();
++        const pending: { id: number | null; timer: ReturnType<typeof setTimeout> | null; manager: typeof manager } = { id: null, timer: null, manager };
++        this.#pendingSelectionChange = pending;
++        try {
++            pending.id = manager?.startTask(() => this[PropertySymbol.abort]()) ?? null;
++            pending.timer = setTimeout(() => {
++                if (this.#pendingSelectionChange !== pending) return;
++                this.#pendingSelectionChange = null;
++                if (pending.id !== null) manager?.endTask(pending.id);
++                if (!window.closed && this.#ownerDocument[PropertySymbol.selection] === this) {
++                    this.#ownerDocument.dispatchEvent(new Event('selectionchange'));
++                }
++            }, 0);
++        } catch (error) {
++            this[PropertySymbol.abort]();
++            throw error;
++        }
++    }
++
+ }

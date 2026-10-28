@@ -7,6 +7,7 @@ import {
   computed,
   effect,
   inject,
+  Injector,
   input,
   signal,
 } from '@angular/core';
@@ -27,6 +28,8 @@ import {
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { QueriesService } from '../../../queries/queries.service';
+import { QueriesUiService } from '../../../queries/queries-ui.service';
+import { ErrorLogger, type IErrorLogger } from '@sneat/core';
 import { QueryListItemComponent } from '../../../components/query-list-item/query-list-item.component';
 import { QueryTextPreviewService } from '../../../components/query-list-item/query-text-preview.service';
 import { queryTypeLabel } from '../../../components/query-type-icon/query-type-icon.component';
@@ -141,6 +144,7 @@ function previewQueries(
       [sortOptions]="sortOptions"
       [hideSort]="state() !== 'ready'"
       [syncUrl]="syncUrl()"
+      [sortAsSelect]="!linkToPage()"
       [(filter)]="filter"
       [(sort)]="sortOrder"
       [(direction)]="sortDirection"
@@ -165,16 +169,12 @@ function previewQueries(
           >
         </ion-list>
       }
-      @if (state() === 'ready') {
-        @if (typeChips() && typeItems().length > 1) {
-          <sneat-datatug-selectable-chips
-            class="type-chips"
-            groupLabel="Query type"
-            [items]="typeItems()"
-            [(selected)]="selectedTypes"
-          />
+      <ion-button listActions size="small" fill="outline" [hidden]="!linkToPage()" [disabled]="!ref()" (click)="newQuery()">+ Add</ion-button>
+      <div listHeader>
+        @if (state() === 'ready' && typeChips() && typeItems().length > 1) {
+          <sneat-datatug-selectable-chips class="type-chips" groupLabel="Query type" [items]="typeItems()" [(selected)]="selectedTypes" />
         }
-      }
+      </div>
       @if (state() === 'ready') {
         <ion-list listRows>
           @for (query of queries(); track query.id) {
@@ -217,9 +217,8 @@ function previewQueries(
   `,
   styles: [
     `
-      .type-chips {
-        padding: 4px 12px 0;
-      }
+      [listHeader]:empty { display: none; }
+      .type-chips { padding: 0; }
       .query-limit {
         display: flex;
         flex-wrap: wrap;
@@ -259,6 +258,11 @@ export class ProjectQueriesPreviewComponent implements OnDestroy {
     });
   }
   private readonly queriesService = inject(QueriesService);
+  private readonly injector = inject(Injector);
+  protected newQuery(): void {
+    const ref = this.ref();
+    if (ref) this.injector.get(QueriesUiService).openNewQuery(ref).catch(this.injector.get<IErrorLogger>(ErrorLogger).logErrorHandler('Failed to open new query'));
+  }
   private readonly router = inject(Router);
   private readonly textPreviews = inject(QueryTextPreviewService);
   private load?: Subscription;

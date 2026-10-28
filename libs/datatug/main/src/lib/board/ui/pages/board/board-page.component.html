@@ -24,19 +24,16 @@
     <ion-grid>
       <ion-row>
         <ion-col size="12" class="ion-padding-start">
-          <h1 tabindex="-1" data-board-page-heading>
-            {{ projBoard()?.title || 'Board' }}
-          </h1>
-          <div class="board-header-actions">
+          <div class="board-title-line">
+            <h1 tabindex="-1" data-board-page-heading>{{ projBoard()?.title || 'Board' }}</h1>
             @if (boardDef() && !tutorialActive() && canSaveFavorite()) {
-              <ion-button fill="outline" (click)="toggleFavorite()">
-                {{
-                  choicesForBoard().favorite
-                    ? 'Remove from favorites'
-                    : 'Add to favorites'
-                }}
+              <ion-button fill="clear" (click)="toggleFavorite()" [disabled]="favoriteBusy()"
+                [attr.aria-label]="choicesForBoard().favorite ? 'Remove from favorites' : 'Add to favorites'">
+                <ion-icon slot="icon-only" [name]="choicesForBoard().favorite ? 'star' : 'star-outline'" />
               </ion-button>
             }
+          </div>
+          <div class="board-header-actions">
             @if (tutorialAvailable() && !tutorialActive()) {
               <button
                 type="button"
@@ -56,12 +53,18 @@
             }
           </div>
           @if (boardDef() && !tutorialActive() && canSaveFavorite()) {
-            <p>Favorites are saved in this browser.</p>
-            @if (favoriteError()) {
-              <p role="alert">{{ favoriteError() }}</p>
+            @if (choicesForBoard().favorite) {
+              <p>{{ accountFavorites() ? 'Saved to your account.' : 'Favorites are saved in this browser.' }}</p>
+            }
+            @if (favoriteState()?.status === 'loading') { <p role="status">Loading your favorites…</p> }
+            @if (favoriteProblem()) {
+              <p role="alert">{{ favoriteProblem() }}</p>
+              @if (favoriteState()?.status === 'error') {
+                <ion-button fill="clear" size="small" (click)="retryFavorites()">Retry favorites</ion-button>
+              }
             }
           } @else if (boardDef() && !tutorialActive()) {
-            <p>Favorites are unavailable for local agent projects.</p>
+            <p>Favorites are unavailable for this project connection.</p>
           }
         </ion-col>
       </ion-row>

@@ -9,9 +9,22 @@ test('project sidebar offers active queries and a working saved-query path at wi
   for (const width of [1440, 900, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(project);
+    const projectPage = page.locator(
+      'sneat-datatug-project:not(.ion-page-hidden)',
+    );
+    await expect(
+      projectPage.getByRole('heading', {
+        name: 'DataTug Demo Project',
+        exact: true,
+      }),
+    ).toBeVisible();
     const menu = page.locator('sneat-datatug-project-menu');
     if (width < 992) {
-      await page.locator('ion-menu-button.app-level-menu-button:visible').click();
+      // The shell menu yields to this page's adopted toolbar after navigation.
+      // Target its accessible control instead of retaining the outgoing shell.
+      await projectPage
+        .getByRole('button', { name: 'Open navigation menu', exact: true })
+        .click();
     }
     await expect(menu).toBeVisible();
     await expect(

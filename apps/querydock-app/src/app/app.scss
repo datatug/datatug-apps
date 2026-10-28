@@ -1,0 +1,24 @@
+:host {
+  display: block;
+}
+.button-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.publication-panel {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0;
+  border-block: 1px solid var(--ion-color-light);
+  overflow-wrap: anywhere;
+}
+.handoff-recovery {
+  padding: 12px;
+  border: 1px solid #b28526;
+  border-radius: 5px;
+}
+.handoff-recovery a {
+  margin-left: 12px;
+  color: #176866;
+}

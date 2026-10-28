@@ -1,0 +1,167 @@
+{
+  "name": "querydock-app",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "prefix": "querydock",
+  "sourceRoot": "apps/querydock-app/src",
+  "tags": ["scope:querydock", "type:app"],
+  "targets": {
+    "build": {
+      "executor": "@angular/build:application",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "outputPath": "dist/apps/querydock-app",
+        "browser": "apps/querydock-app/src/main.ts",
+        "tsConfig": "apps/querydock-app/tsconfig.app.json",
+        "inlineStyleLanguage": "scss",
+        "assets": [
+          {
+            "glob": "**/*",
+            "input": "apps/querydock-app/public"
+          },
+          {
+            "glob": "sqlite3.wasm",
+            "input": "node_modules/@sqlite.org/sqlite-wasm/dist",
+            "output": "."
+          },
+          {
+            "glob": "**/*",
+            "input": "dist/querydock-engine-assets",
+            "output": "."
+          }
+        ],
+        "styles": ["apps/querydock-app/src/styles.scss"],
+        "index": "apps/querydock-app/src/index.html",
+        "deployUrl": "/_querydock/",
+        "baseHref": "/sql/",
+        "polyfills": []
+      },
+      "configurations": {
+        "production": {
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "500kb",
+              "maximumError": "1mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "8kb"
+            }
+          ],
+          "outputHashing": "all"
+        },
+        "development": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true
+        }
+      },
+      "dependsOn": ["prepare-engines"]
+    },
+    "serve": {
+      "continuous": true,
+      "readyWhen": {
+        "signal": true
+      },
+      "executor": "@angular/build:dev-server",
+      "defaultConfiguration": "development",
+      "configurations": {
+        "production": {
+          "buildTarget": "querydock-app:build:production"
+        },
+        "development": {
+          "buildTarget": "querydock-app:build:development"
+        }
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --project apps/querydock-app/tsconfig.app.json --noEmit"
+      }
+    },
+    "prepare-engines": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/querydock-engine-assets"],
+      "options": {
+        "command": "node libs/querydock/src/lib/analytics/prepare-assets.mjs dist/querydock-engine-assets"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "vitest run --config apps/querydock-app/vite.config.mts"
+      }
+    },
+    "e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/e2e/run.mjs"
+      }
+    },
+    "typecheck-e2e": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc -p apps/querydock-app/tsconfig.e2e.json"
+      }
+    },
+    "package-deploy": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "outputs": ["{workspaceRoot}/dist/apps/querydock-deploy"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/package.mjs"
+      }
+    },
+    "test-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test apps/querydock-app/deploy/package.test.mjs apps/querydock-app/deploy/worker.test.mjs"
+      },
+      "dependsOn": ["package-deploy"]
+    },
+    "e2e-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["package-deploy", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/browser.mjs"
+      }
+    },
+    "typecheck-deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node apps/querydock-app/deploy/typecheck.mjs"
+      }
+    },
+    "e2e-embed": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["package-deploy", "typecheck-e2e"],
+      "options": {
+        "command": "node apps/querydock-app/deploy/embed-browser.mjs"
+      }
+    },
+    "e2e-handoff": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        "package-deploy",
+        "typecheck-e2e",
+        {
+          "projects": ["datatug-app"],
+          "target": "build"
+        }
+      ],
+      "options": {
+        "command": "node apps/querydock-app/deploy/handoff-browser.mjs"
+      }
+    }
+  }
+}

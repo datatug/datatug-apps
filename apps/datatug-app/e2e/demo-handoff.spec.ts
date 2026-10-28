@@ -1625,9 +1625,9 @@ test.describe('a question on a project address that is not a hand-off address is
       await expect
         .poll(() => url().searchParams.get('x'))
         .toBe(path.endsWith('/queries') ? '1' : null);
-      // The queries page and hand-off capture clear the fragment; the old root alias also
-      // redirects to the shared project without carrying the fragment forward.
-      await expect.poll(() => url().hash).toBe('');
+      // Queries preserves ordinary fragments now that folder view uses the hash.
+      // Hand-off capture and the old root redirect still clear their fragments.
+      await expect.poll(() => url().hash).toBe(path.endsWith('/queries') ? '#frag' : '');
       expect(page.url()).not.toContain(MARKER);
       await expectDiagnosticsWithoutOptionalTracking(page, external);
       const leaked = external.filter((request) =>

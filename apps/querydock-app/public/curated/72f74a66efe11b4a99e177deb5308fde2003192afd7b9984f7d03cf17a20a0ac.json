@@ -1,0 +1,1 @@
+{"id":"window-ex2","name":"Intermediate solution","parameters":{},"sql":"SELECT InvoiceId, CustomerId, Total,\n ROUND(SUM(Total) OVER (\n PARTITION BY CustomerId ORDER BY InvoiceDate, InvoiceId\n ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n ), 2) AS RunningTotal\nFROM Invoice ORDER BY CustomerId, InvoiceDate, InvoiceId;"}

@@ -1,0 +1,1 @@
+{"id":"filter-having","name":"HAVING: filter groups","parameters":{},"sql":"SELECT CustomerId, COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice\nGROUP BY CustomerId\nHAVING CustomerId <= 3\nORDER BY CustomerId;"}

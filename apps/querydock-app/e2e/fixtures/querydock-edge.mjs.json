@@ -1,0 +1,6 @@
+{
+  "source": "datatug/querydock-run/worker.mjs",
+  "base": "6e3d0b3949d1153131cfd8f1e5d6201db9efd642",
+  "change": "Reviewed tool homepage, clean localized engine entries and canonical aliases; byte-identical owning source",
+  "sha256": "5464317713a854947c08a83907a3fdcd512503553b86a628bd5c0feec460986b"
+}

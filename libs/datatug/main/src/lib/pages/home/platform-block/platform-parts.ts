@@ -39,7 +39,7 @@ export const PLATFORM_PARTS: readonly PlatformPart[] = [
   },
   {
     id: 'agent',
-    name: 'Integrate with your AI agent',
+    name: 'AI Agents',
     line: 'Today, Claude Code can use DataTug CLI skills. An MCP server and an embedded MCP web app for interactive views in agent conversations are planned.',
     icon: 'sparkles-outline',
     href: 'https://datatug.ai/skills/',

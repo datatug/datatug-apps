@@ -9,10 +9,10 @@ import { docData, docSnapshots } from './firestore-observables';
 
 /**
  * Collection the DataTug cloud backend writes projects to
- * (`datatug_projects/{projectID}` — see `datatug/backend`'s
+ * (`ext/datatug/projects/{projectID}` — see `datatug/backend`'s
  * `models4datatug.ProjectsCollection`).
  */
-export const FIRESTORE_PROJECTS_COLLECTION = 'datatug_projects';
+export const FIRESTORE_PROJECTS_COLLECTION = 'ext/datatug/projects';
 
 // `providedIn: 'root'` — needed so `DatatugStoreServiceFactory` (also
 // root-provided) can resolve this dependency regardless of which route
@@ -97,7 +97,7 @@ export class DatatugStoreFirestoreService implements IDatatugStoreService {
     if (path && !path.startsWith('/')) {
       return throwError(() => 'path should start with a "/", got: ' + path);
     }
-    path = `datatug_projects/${projectId}${path || ''}`;
+    path = `${FIRESTORE_PROJECTS_COLLECTION}/${projectId}${path || ''}`;
     const d = doc(this.db, path);
 
     return docSnapshots(d).pipe(

@@ -5,6 +5,7 @@ import '@analogjs/vitest-angular/setup-serializers';
 import { setupTestBed } from '@analogjs/vitest-angular/setup-testbed';
 import { getTestBed } from '@angular/core/testing';
 import { restoreStorageSpies } from './storage-spies';
+import { PropertySymbol } from 'happy-dom';
 
 export function setupAngularTestingEnvironment() {
   // setupTestBed initialises the test environment once per process, behind a global flag. When spec files share
@@ -43,7 +44,9 @@ export function setupGlobalMocks() {
           } catch {
             // If URL is completely invalid, fall back to localhost with the path
             // This handles cases where Ionic/Stencil tries to load assets in tests
-            const fallbackUrl = url.startsWith('/') ? `http://localhost${url}` : 'http://localhost/';
+            const fallbackUrl = url.startsWith('/')
+              ? `http://localhost${url}`
+              : 'http://localhost/';
             super(fallbackUrl);
           }
         }
@@ -284,6 +287,10 @@ export function resetSharedGlobals() {
   window.localStorage?.clear();
   window.sessionStorage?.clear();
   document.body.innerHTML = '';
+  // Native selection notifications outlive fake JS timers; do not leak across files.
+  const selection = (document as any)[PropertySymbol.selection];
+  selection?.removeAllRanges();
+  selection?.[PropertySymbol.abort]();
 }
 
 export function setupBaseTestEnvironment() {

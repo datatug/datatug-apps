@@ -104,7 +104,7 @@ test('overview query sorting uses persisted creation dates and native Ionic tabs
   const preview = page.locator('sneat-datatug-project-queries-preview');
   const rows = preview.locator('sneat-datatug-query-list-item h3');
   await expect(rows).not.toHaveCount(0);
-  await expect(page.locator('.overview-tabs ion-badge')).toHaveText(String(await rows.count()));
+  await expect(page.locator('.overview-tabs ion-badge')).toHaveCount(0);
   await expect(preview.locator('ion-card-title')).toHaveCount(0);
   await expect(preview).not.toContainText('Reusable requests');
   await expect(rows.nth(0)).toHaveText('Artists with albums');
@@ -121,4 +121,53 @@ test('overview query sorting uses persisted creation dates and native Ionic tabs
   // Last title of the demo-browser pin (its dated currency-rate query, datatug-demo-project#77).
   await expect(rows.first()).toHaveText("USD amount in the customer's currency on a date");
   await expect(preview.locator('ion-segment-button ion-icon')).toHaveCount(2);
+});
+
+test('overview tabs restore their URL fragment and follow browser history', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${PROJECT_URL}?branch=main#tab=databases`);
+  const tabs = page.getByRole('tablist', { name: 'Project overview sections' });
+  await expect(tabs).toBeVisible(coldLoad);
+  await expect(tabs).toHaveJSProperty('value', 'databases');
+  await expect(page.locator('.overview-environments')).toBeHidden();
+  await tabs.locator('ion-segment-button[value="entities"]').click();
+  await expect(page).toHaveURL(/\?branch=main#tab=entities$/);
+  await page.reload();
+  await expect(tabs).toHaveJSProperty('value', 'entities', coldLoad);
+  await tabs.locator('ion-segment-button[value="boards"]').click();
+  await page.goBack();
+  await expect(tabs).toHaveJSProperty('value', 'entities');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.locator('.overview-environments')).toBeVisible();
+});
+
+test('queries page keeps folder view in the fragment and starts a draft query', async ({ page }) => {
+  await page.goto(`${PROJECT_URL}/-/queries?branch=main#view=folders`);
+  await expect(page.getByTestId('queries-by-folder')).toBeVisible(coldLoad);
+  await expect(page.getByTestId('project-challenges')).toHaveCount(0);
+  await page.locator('.queries-view ion-segment-button[value="all"]').click();
+  await expect(page).toHaveURL(/\?branch=main$/);
+  const queryPanel = page.getByTestId('overview-queries-panel');
+  await expect(queryPanel.locator('ion-select')).toBeVisible();
+  await expect(queryPanel.locator('ion-item-divider [aria-label="Query type"]')).toBeVisible();
+  await page.locator('.queries-view ion-segment-button[value="folders"]').click();
+  await expect(page).toHaveURL(/\?branch=main#view=folders$/);
+  await page.reload();
+  await expect(page.getByTestId('queries-by-folder')).toBeVisible(coldLoad);
+  await page.getByTestId('queries-by-folder').getByText('albums', { exact: true }).click();
+  await expect(page).toHaveURL(/folder=albums.*#view=folders$/);
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click();
+  await expect(page.getByText('Select type of query to be created')).toBeVisible();
+  await page.getByRole('button', { name: 'SQL', exact: true }).click();
+  await expect(page).toHaveURL(/\/query\//);
+});
+
+test('overview query Add opens the query type picker', async ({ page }) => {
+  await page.goto(`${PROJECT_URL}#tab=queries`);
+  const panel = page.getByTestId('overview-queries-panel');
+  await expect(panel).toBeVisible(coldLoad);
+  await panel.getByRole('button', { name: '+ Add' }).click();
+  await expect(page.getByText('Select type of query to be created')).toBeVisible();
 });

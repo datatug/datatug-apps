@@ -1,7 +1,9 @@
 overrides:
+  # CodeMirror facets are module singletons: basicSetup and editor wrappers must share this view.
+  '@codemirror/view': 6.43.15
   # Security overrides: transitive deps whose parent has no fixed release yet.
   # Dependabot #62 (high), #61 #63 #64 #69 #70: nx 23.x and 24.0.0 pin undici 7.29.0 exactly.
-  'nx>undici': 7.30.1
+  'nx>undici': 8.12.3
   # Dependabot #97 (high), #95: @firebase/firestore (latest 4.19.0) pins @grpc/grpc-js ~1.9.0.
   '@firebase/firestore>@grpc/grpc-js': ^1.14.6
   # Dependabot #6: @dalgo/core (dal-go/dalgo-js@99165e9) pins yaml 2.8.2 exactly (runtime,
@@ -39,25 +41,53 @@ allowBuilds:
   unrs-resolver: true
   workerd: true
 minimumReleaseAgeExclude:
-  - '@sneat/api@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/app-auth@0.27.37 || 0.27.41'
-  - '@sneat/auth-core@0.5.0 || 0.26.4 || 0.27.30 || 0.27.37 || 0.27.41'
-  - '@sneat/auth-models@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/auth-ui@0.5.0 || 0.26.4 || 0.27.20 || 0.27.30 || 0.27.31 || 0.27.33 || 0.27.34 || 0.27.35 || 0.27.36 || 0.27.37 || 0.27.39 || 0.27.40 || 0.27.41'
-  - '@sneat/components@0.5.0 || 0.26.4 || 0.27.23 || 0.27.31 || 0.27.32 || 0.27.37 || 0.27.41'
-  - '@sneat/core@0.5.0 || 0.26.4 || 0.27.23 || 0.27.37 || 0.27.41'
-  - '@sneat/data@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/datagrid@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/dto@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/grid@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/logging@0.5.0 || 0.26.4 || 0.27.25 || 0.27.37 || 0.27.41'
-  - '@sneat/space-models@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/space-services@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/ui@0.5.0 || 0.26.4 || 0.27.27 || 0.27.37 || 0.27.41'
+  - '@sneat/api@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/app-auth@0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/auth-core@0.5.0 || 0.26.4 || 0.27.30 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/auth-models@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/auth-ui@0.5.0 || 0.26.4 || 0.27.20 || 0.27.30 || 0.27.31 || 0.27.33 || 0.27.34 || 0.27.35 || 0.27.36 || 0.27.37 || 0.27.39 || 0.27.40 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/components@0.5.0 || 0.26.4 || 0.27.23 || 0.27.31 || 0.27.32 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/core@0.5.0 || 0.26.4 || 0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/data@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/datagrid@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/dto@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/grid@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/logging@0.5.0 || 0.26.4 || 0.27.25 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/space-models@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/space-services@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/ui@0.5.0 || 0.26.4 || 0.27.27 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@ingitdb/client-github@0.1.2'
   - '@sneat/api-public@0.26.4 || 0.27.37 || 0.27.41'
-  - '@sneat/core-public@0.26.4 || 0.27.23 || 0.27.37 || 0.27.41'
+  - '@sneat/core-public@0.26.4 || 0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/extension-contactus-contract@0.12.5'
-  - '@sneat/build-info@0.27.23 || 0.27.37 || 0.27.41'
+  - '@sneat/build-info@0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@dalgo/core@0.1.0 || 0.7.1 || 0.7.2 || 0.7.3 || 0.7.4'
   - '@dalgo/indexeddb@0.1.0'
+  - '@nx/angular@24.0.2'
+  - '@nx/devkit@24.0.2'
+  - '@nx/eslint-plugin@24.0.2'
+  - '@nx/eslint@24.0.2'
+  - '@nx/js@24.0.2'
+  - '@nx/nx-darwin-arm64@24.0.2'
+  - '@nx/nx-darwin-x64@24.0.2'
+  - '@nx/nx-freebsd-x64@24.0.2'
+  - '@nx/nx-linux-arm-gnueabihf@24.0.2'
+  - '@nx/nx-linux-arm64-gnu@24.0.2'
+  - '@nx/nx-linux-arm64-musl@24.0.2'
+  - '@nx/nx-linux-x64-gnu@24.0.2'
+  - '@nx/nx-linux-x64-musl@24.0.2'
+  - '@nx/nx-win32-arm64-msvc@24.0.2'
+  - '@nx/nx-win32-x64-msvc@24.0.2'
+  - '@nx/vite@24.0.2'
+  - '@nx/vitest@24.0.2'
+  - '@nx/workspace@24.0.2'
+  - '@posthog/browser-common@0.9.12'
+  - '@posthog/core@1.61.1'
+  - '@posthog/types@1.417.0'
+  - axios@1.21.0
+  - miniflare@5.20261023.1-beta
+  - nx@24.0.2
+  - posthog-js@1.440.0
+  - wrangler@4.154.0
+patchedDependencies:
+  happy-dom@21.0.4: patches/happy-dom@21.0.4.patch

@@ -22,6 +22,7 @@ import {
 import { DatatugServicesStoreModule } from '../../../services/repo/datatug-services-store.module';
 import { ThemeSwitcherComponent } from '../../../services/theme/theme-switcher.component';
 import { HostedCloudLogsAccessService } from '../cloud-logs/hosted-cloud-logs-access.service';
+import { DatatugTelegramAccountComponent } from './datatug-telegram-account.component';
 
 @Component({
   selector: 'sneat-datatug-my',
@@ -32,6 +33,7 @@ import { HostedCloudLogsAccessService } from '../cloud-logs/hosted-cloud-logs-ac
     SubscriptionRecoveryComponent,
     ThemeSwitcherComponent,
     UserAuthAccountsComponent,
+    DatatugTelegramAccountComponent,
     DatatugServicesStoreModule,
     IonHeader,
     IonToolbar,

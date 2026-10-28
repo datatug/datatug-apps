@@ -28,8 +28,8 @@ jobs:
       # must pass before the reusable workflow publishes this landing worker.
       build-command: pnpm exec nx run incidentius-landing:test && pnpm exec nx run incidentius-landing:lint
       wrangler-config: landings/incidentius/wrangler.jsonc
-      node-version: '24'
-      pnpm-version: '11.26.0'
+      node-version: '24.22.1'
+      pnpm-version: '12.15.0'
       cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       smoke-command: node landings/incidentius/scripts/post-deploy-smoke.mjs
     secrets:

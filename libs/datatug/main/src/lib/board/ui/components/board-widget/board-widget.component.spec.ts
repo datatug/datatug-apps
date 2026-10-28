@@ -1367,6 +1367,33 @@ describe('BoardWidgetComponent', () => {
     expect(run).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
+  it('remembers a saved-query chart run and displays its choice after reopening', async () => {
+    configureShowcase();
+    fixture.componentRef.setInput('boardId', 'chart-board');
+    fixture.componentRef.setInput('readBoardForRun', () => of({
+      id: 'chart-board', title: 'Chart board',
+      rows: [{ cards: [{ id: 'countries', widget: countryWidget }] }],
+    }));
+    run.mockResolvedValue(countryResult());
+    fixture.detectChanges();
+    await fixture.componentInstance.run();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.choices.read(
+      fixture.componentInstance.projectRef(), 'chart-board',
+    ).selectedQueryId).toBe(publicQueryId);
+    expect(fixture.nativeElement.textContent).toContain(
+      'Last selected from this board in this browser',
+    );
+    fixture.componentRef.setInput('widgetDef', { name: 'text', data: { text: 'Other' } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Last selected from this board');
+    fixture.componentRef.setInput('widgetDef', countryWidget);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Last selected from this board in this browser');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('dispatches saved SQL with the selected browser target', async () => {
     configureShowcase();
     fixture.componentRef.setInput('boardContext', {

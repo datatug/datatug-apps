@@ -1,3 +1,4 @@
+import { DatatugHeaderAuthComponent } from '../../menu/datatug-header-auth.component';
 import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -10,7 +11,7 @@ import {
   IonContent,
   IonGrid,
   IonHeader,
-  IonItem,
+  IonItemDivider,
   IonLabel,
   IonMenuButton,
   IonRow,
@@ -45,8 +46,9 @@ import { DetectiveDemoStarterComponent } from '../../detective/detective-demo-st
     PlatformBlockComponent,
     DetectiveDemoStarterComponent,
     ThemeSwitcherComponent,
+    DatatugHeaderAuthComponent,
     IonHeader,
-    IonItem,
+    IonItemDivider,
     IonLabel,
     IonToolbar,
     IonTitle,

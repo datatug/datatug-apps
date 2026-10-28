@@ -92,19 +92,17 @@ describe('HomePage header & footer (UX brief §1/§2/§14)', () => {
     ).toBeNull();
   });
 
-  it('renders Sign in in the app header when not authenticated', () => {
-    const fixture = configure('notAuthenticated');
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="home-sign-in"]'),
-    ).toBeTruthy();
-  });
-
-  it('does not render Sign in when authenticated', () => {
-    const fixture = configure('authenticated');
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="home-sign-in"]'),
-    ).toBeNull();
-  });
+  it.each(['notAuthenticated', 'authenticated'] as const)(
+    'uses the shared account entry for %s',
+    (status) => {
+      const fixture = configure(status);
+      expect(
+        fixture.nativeElement.querySelector(
+          'ion-buttons[slot="end"] sneat-datatug-header-auth',
+        ),
+      ).toBeTruthy();
+    },
+  );
 
   it('places the profile-conditional DALgo badge beside the app-version row', () => {
     const fixture = configure(undefined);
@@ -153,7 +151,9 @@ describe('HomePage composition', () => {
     );
     expect(hero.querySelector('ion-item[color="light"]')).toBeNull();
     const image = hero.querySelector('img.hero-visual');
-    expect(image?.getAttribute('src')).toBe('assets/home/hero-data-panorama.webp');
+    expect(image?.getAttribute('src')).toBe(
+      'assets/home/hero-data-panorama.webp',
+    );
     expect(image?.getAttribute('alt')).toContain('tugboat');
     expect(hero.querySelector('ion-list')).toBeNull();
   });

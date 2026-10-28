@@ -15,7 +15,7 @@
     <ion-label color="medium">{{ notice }}</ion-label>
   </ion-item>
 } @else {
-  <ion-item lines="none">
+  <ion-item class="folder-filter" lines="none">
     <ion-input
       [disabled]="!currentFolder"
       placeholder="Filter"
@@ -25,7 +25,6 @@
       [value]="filter"
       (ionInput)="filter = $any($event).detail.value ?? ''; applyFilter()"
     />
-  </ion-item>
   <sneat-datatug-selectable-chips
     class="query-type-chips"
     groupLabel="Query type"
@@ -33,6 +32,7 @@
     [selected]="selectedTypes"
     (selectedChange)="setSelectedTypes($event)"
   />
+  </ion-item>
   @if (!isFiltering() && currentFolder.folders) {
     <ion-item-divider>
       @if (!parentFolders.length) {

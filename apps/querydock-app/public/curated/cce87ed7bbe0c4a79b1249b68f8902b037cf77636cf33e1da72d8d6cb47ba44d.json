@@ -1,0 +1,1 @@
+{"id":"filter-where","name":"WHERE: filter input rows","parameters":{},"sql":"SELECT CustomerId, COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice\nWHERE CustomerId <= 3\nGROUP BY CustomerId\nORDER BY CustomerId;"}

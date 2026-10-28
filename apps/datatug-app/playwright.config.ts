@@ -103,7 +103,8 @@ export default defineConfig({
   // env var of its own — it reuses this one and navigates to a URL that
   // names its own agent's host:port.
   webServer: {
-    command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort}`,
+    // Acceptance does not edit templates; avoid template-HMR bootstrap requests.
+    command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort} --hmr=false`,
     url: `http://localhost:${e2ePort}`,
     reuseExistingServer: !process.env.CI,
     env: demodbServerEnv,

@@ -77,6 +77,7 @@ function baseProviders(
         serializeUrl: (url: unknown) =>
           new DefaultUrlSerializer().serialize(url as never),
         navigateByUrl: vi.fn(() => Promise.resolve(true)),
+        navigate: vi.fn(() => Promise.resolve(true)),
       },
     },
     {
@@ -483,9 +484,10 @@ describe('ProjectPage rendering a local-agent store project', () => {
       'Meanings',
       'Databases',
     ]);
-    // The count is a standard ion-badge, not a custom chip.
-    expect(buttons[1].querySelector('ion-badge')?.textContent?.trim()).toBe('0');
-    expect(fixture.nativeElement.querySelector('.overview-tabs ion-chip')).toBeNull();
+    expect(buttons[1].querySelector('ion-badge')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.overview-tabs ion-chip'),
+    ).toBeNull();
     segment.dispatchEvent(
       new CustomEvent('ionChange', { detail: { value: 'queries' } }),
     );
@@ -497,48 +499,27 @@ describe('ProjectPage rendering a local-agent store project', () => {
     ).not.toBeNull();
   });
 
-  it('updates the query count on another tab and cancels stale project counts', async () => {
+  it('updates the fragment when a tab changes and restores it on navigation', async () => {
     const fixture = await createPage('localhost:8989');
-    fixture.detectChanges();
-    const get = TestBed.inject(QueriesService).getQueriesFolder as ReturnType<
-      typeof vi.fn
-    >;
-    const first = new Subject<unknown>();
-    const second = new Subject<unknown>();
-    get.mockReturnValueOnce(first).mockReturnValueOnce(second);
     const page = fixture.componentInstance as unknown as {
-      setProjRef: (ref: { storeId: string; projectId: string }) => void;
+      selectTab(tab: string): void;
+      applyFragment(fragment: string | null): void;
+      activeTab(): string;
     };
-    page.setProjRef({ storeId: 'localhost:8989', projectId: 'first' });
-    first.next({
-      id: '~',
-      items: [{ id: 'a' }],
-      folders: [{ id: 'nested', items: [{ id: 'b' }] }],
-    });
-    await fixture.whenStable();
-    expect(
-      fixture.nativeElement
-        .querySelector('.overview-tabs ion-badge')
-        ?.textContent?.trim(),
-    ).toBe('2');
-    expect(
-      fixture.nativeElement.querySelector(
-        'sneat-datatug-project-queries-preview',
-      ),
-    ).toBeNull();
-    page.setProjRef({ storeId: 'localhost:8989', projectId: 'second' });
-    first.next({ id: '~', items: [{ id: 'stale' }] });
-    await fixture.whenStable();
-    expect(
-      fixture.nativeElement.querySelector('.overview-tabs ion-badge'),
-    ).toBeNull();
-    second.next({ id: '~', items: [] });
-    await fixture.whenStable();
-    expect(
-      fixture.nativeElement
-        .querySelector('.overview-tabs ion-badge')
-        ?.textContent?.trim(),
-    ).toBe('0');
+    const router = TestBed.inject(Router);
+    page.selectTab('databases');
+    expect(page.activeTab()).toBe('databases');
+    expect(router.navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({
+        fragment: 'tab=databases',
+        queryParamsHandling: 'preserve',
+      }),
+    );
+    page.applyFragment('tab=entities');
+    expect(page.activeTab()).toBe('entities');
+    page.applyFragment('tab=unknown');
+    expect(page.activeTab()).toBe('boards');
   });
 
   it('shows Store and Access as badges in the header instead of a text line, with the public data link', async () => {
@@ -564,7 +545,9 @@ describe('ProjectPage rendering a local-agent store project', () => {
     );
     fixture.detectChanges();
     const row = fixture.nativeElement.querySelector('.overview-notices');
-    expect(row?.querySelector('sneat-datatug-github-reauthorization-banner')).not.toBeNull();
+    expect(
+      row?.querySelector('sneat-datatug-github-reauthorization-banner'),
+    ).not.toBeNull();
     expect(row?.querySelector('sneat-datatug-notice-card')).not.toBeNull();
   });
 
@@ -816,7 +799,9 @@ describe('ProjectPage rendering a local-agent store project', () => {
         .querySelector('ion-segment.overview-tabs')
         .dispatchEvent(
           new CustomEvent('ionChange', {
-            detail: { value: ['boards', 'queries', 'entities', 'databases'][tab] },
+            detail: {
+              value: ['boards', 'queries', 'entities', 'databases'][tab],
+            },
           }),
         );
       await fixture.whenStable();

@@ -1,3 +1,5 @@
+import { ProjectItemCreationService } from '../../../services/project/project-item-creation.service';
+import { IonButton } from '@ionic/angular';
 import {
   Component,
   Input,
@@ -28,7 +30,7 @@ interface ServerLink {
 @Component({
   selector: 'sneat-datatug-project-database-servers-preview',
   standalone: true,
-  imports: [ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
+  imports: [IonButton,ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
   template: `
     <sneat-datatug-list-card
       cardTitle="Database connections"
@@ -38,6 +40,7 @@ interface ServerLink {
       [filterable]="state() === 'ready' && servers().length > 0"
       [(filter)]="filter"
     >
+      <ion-button listActions size="small" fill="outline" (click)="addDatabase()">+ Add</ion-button>
       @if (state() === 'loading') {
         <ion-list>
           <ion-item
@@ -96,6 +99,9 @@ interface ServerLink {
   `,
 })
 export class ProjectDatabaseServersPreviewComponent implements OnDestroy {
+  private readonly creation = inject(ProjectItemCreationService);
+  private itemProjectRef?: IProjectRef;
+  addDatabase(): void { void this.creation.open(this.itemProjectRef, 'database'); }
   private readonly service = inject(DbServerService);
   private load?: Subscription;
   protected readonly state = signal<'loading' | 'ready' | 'error'>('loading');
@@ -111,6 +117,7 @@ export class ProjectDatabaseServersPreviewComponent implements OnDestroy {
   protected readonly serversHref = signal<string | undefined>(undefined);
 
   @Input() set projectRef(ref: IProjectRef | undefined) {
+    this.itemProjectRef = ref;
     this.load?.unsubscribe();
     this.servers.set([]);
     this.filter.set('');

@@ -1,0 +1,1 @@
+{"id":"aggregate-overall","name":"One summary for all invoices","parameters":{},"sql":"SELECT COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS Revenue,\n       ROUND(AVG(Total), 2) AS AverageInvoice\nFROM Invoice;"}

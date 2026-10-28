@@ -402,8 +402,13 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   private tutorialSession?: TutorialBoardSession;
   private tutorialGeneration = 0;
   readonly favoriteError = signal<string | undefined>(undefined);
+  readonly accountFavorites = computed(() => !!this.choices.favorites.actor());
+  readonly favoriteState = computed(() => this.choices.favorites.state(this.projectRef()));
+  readonly favoriteBusy = computed(() => this.accountFavorites() && (this.favoriteState()?.status !== 'ready' || !!this.favoriteState()?.saving));
+  readonly favoriteProblem = computed(() => this.favoriteError() || this.favoriteState()?.error);
+  retryFavorites(): void { this.choices.favorites.load(this.projectRef(), true); }
   readonly canSaveFavorite = computed(() =>
-    this.choices.canPersist(this.projectRef()),
+    !!this.choices.actor() && this.choices.canPersist(this.projectRef()) && (!this.accountFavorites() || this.choices.favorites.supported(this.projectRef())),
   );
   readonly choicesForBoard = computed(() =>
     this.choices.read(this.projectRef(), this.boardId() || undefined),
@@ -464,7 +469,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
   readonly readBoardForRun: BoardReadForRun = (ref, id) =>
     this.assets.board(ref, id);
 
-  toggleFavorite(): void {
+  async toggleFavorite(): Promise<void> {
     const ref = this.projectRef();
     const id = this.boardId();
     if (
@@ -472,8 +477,12 @@ export class BoardPageComponent implements OnInit, OnDestroy {
       id &&
       this.boardDef() &&
       !this.tutorialActive() &&
-      this.canSaveFavorite()
+      this.canSaveFavorite() && !this.favoriteBusy()
     ) {
+      if (this.accountFavorites()) {
+        await this.choices.favorites.set(ref, 'board', id, !this.choicesForBoard().favorite);
+        return;
+      }
       this.favoriteError.set(
         this.choices.setFavorite(ref, id, !this.choicesForBoard().favorite)
           ? undefined
@@ -572,6 +581,7 @@ export class BoardPageComponent implements OnInit, OnDestroy {
           // A same-UID token replacement must also invalidate pending work.
           this.credentialGeneration.update((n) => n + 1);
         });
+    effect(() => { this.choices.favorites.actor(); this.choices.favorites.load(this.projectRef()); });
     effect(() => {
       const ref = this.projectRef();
       const local = isLocalProjectRef(ref);

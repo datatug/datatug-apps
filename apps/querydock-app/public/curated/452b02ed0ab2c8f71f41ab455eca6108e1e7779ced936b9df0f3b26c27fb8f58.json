@@ -1,0 +1,1 @@
+{"id":"distinct","name":"JOIN with DISTINCT","parameters":{},"sql":"SELECT DISTINCT c.CustomerId, c.FirstName\nFROM Customer AS c\nJOIN Invoice AS i ON i.CustomerId = c.CustomerId\nORDER BY c.CustomerId;"}

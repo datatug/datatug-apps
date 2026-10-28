@@ -1,0 +1,332 @@
+:host {
+  display: block;
+  color: var(--ion-text-color);
+  --ion-background-color: #0b111b;
+  --ion-text-color: #e6edf5;
+  --ion-card-background: #0f1724;
+  --ion-item-background: #0f1724;
+  --ion-toolbar-background: #0f1724;
+  --ion-color-light: #192537;
+  --ion-color-light-rgb: 25, 37, 55;
+  --ion-color-light-contrast: #e6edf5;
+  --ion-color-primary: #ff9a4d;
+  --ion-color-primary-rgb: 255, 154, 77;
+  --ion-color-primary-contrast: #201207;
+  --ion-color-primary-shade: #e68944;
+  --ion-color-primary-tint: #ffa45f;
+}
+ion-toolbar {
+  --background: #0f1724;
+  --color: #e6edf5;
+}
+.brand-mark,
+.brand-suffix {
+  color: var(--ion-color-primary);
+}
+.brand-mark {
+  margin-right: 0.4rem;
+}
+.shortcut {
+  margin-left: 0.4rem;
+  font-size: 0.7rem;
+}
+.workspace-shell {
+  max-width: 110rem;
+  margin: auto;
+  padding: 0.75rem;
+}
+.workspace-controls,
+.button-row,
+.format-buttons,
+.csv-controls,
+.chart-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.workspace-controls > ion-item {
+  flex: 1 1 13rem;
+  min-width: 0;
+}
+.workspace-controls > .button-row {
+  flex: 1 1 auto;
+}
+.title-field {
+  max-width: 48rem;
+}
+.import-export {
+  margin: 0.5rem 0;
+}
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr);
+  gap: 0.65rem;
+  align-items: start;
+}
+.editor-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 0.65rem;
+  align-items: start;
+}
+.workbench > *,
+.editor-columns > *,
+.schema-seed,
+.editor-workspace,
+ion-card,
+ion-card-content {
+  min-width: 0;
+}
+ion-card {
+  margin: 0 0 0.65rem;
+  box-shadow: none;
+  border: 1px solid #263347;
+  border-radius: 0.5rem;
+}
+ion-item-divider {
+  --padding-start: 0.8rem;
+  flex-wrap: wrap;
+}
+ion-item-divider ion-label {
+  white-space: normal;
+}
+ion-item-divider small {
+  display: inline-block;
+  margin-left: 0.4rem;
+  color: var(--local-workspace-muted-color, #bdcadc);
+}
+.editor-content {
+  padding: 0.5rem;
+}
+sneat-datatug-sql {
+  display: block;
+  min-width: 0;
+  max-height: 30rem;
+  overflow: auto;
+}
+.schema-rail details {
+  margin-bottom: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.schema-rail summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.schema-rail ul {
+  padding-left: 1rem;
+  margin: 0.4rem 0;
+}
+.schema-rail li {
+  margin: 0.4rem 0;
+}
+.schema-rail small {
+  color: var(--local-workspace-muted-color, #b6c4d7);
+}
+.privacy {
+  margin-top: 1.5rem;
+  color: var(--local-workspace-muted-color, #b6c4d7);
+  line-height: 1.5;
+}
+.privacy strong {
+  color: #8fe0a6;
+}
+.query-tabs {
+  display: flex;
+  max-width: 100%;
+  overflow: auto;
+  padding-bottom: 0.25rem;
+}
+.query-tabs ion-button {
+  flex: 0 0 auto;
+}
+.parameters {
+  margin-top: 0.75rem;
+}
+.parameters h2 {
+  font-size: 0.9rem;
+  margin: 0.5rem;
+}
+.parameter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  border-top: 1px solid #263347;
+}
+.parameter-row > strong {
+  flex: 0 1 6rem;
+  overflow-wrap: anywhere;
+}
+.parameter-row ion-item {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.parameter-row .error {
+  flex-basis: 100%;
+}
+.state {
+  color: var(--local-workspace-muted-color, #bdcadc);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  line-height: 1.5;
+}
+.error {
+  color: var(--local-workspace-error-color, #ffabb2);
+  overflow-wrap: anywhere;
+}
+.warning {
+  color: var(--local-workspace-warning-color, #ffd27f);
+}
+.hint {
+  color: var(--local-workspace-muted-color, #bdcadc);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  padding: 0 0.4rem;
+}
+.result-summary {
+  font-size: 0.85rem;
+}
+.column-types {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  color: var(--local-workspace-muted-color, #bdcadc);
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+}
+.grid-pane {
+  height: 24rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  background: white;
+  color: #1f2937;
+}
+.chart-fields > ion-item {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.category-bars {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+}
+.category-bars li {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) minmax(3rem, 3fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.35rem;
+}
+.category-bars li > span:first-child {
+  overflow-wrap: anywhere;
+}
+.bar-track {
+  height: 1rem;
+  background: #263347;
+}
+.bar-track > span {
+  display: block;
+  height: 100%;
+  background: #7cc4ff;
+}
+.plan-output,
+.message {
+  overflow: auto;
+  max-width: 100%;
+  max-height: 30rem;
+  white-space: pre;
+  font-size: 0.85rem;
+}
+.save-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0.8rem;
+  background: #0f1724;
+  border-top: 1px solid #263347;
+  font-size: 0.75rem;
+}
+.save-footer > span:nth-child(2) {
+  flex: 1 1 24rem;
+  color: var(--local-workspace-muted-color, #bdcadc);
+}
+.save-footer details {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .schema-rail details {
+    display: inline-block;
+    vertical-align: top;
+    margin-right: 1rem;
+  }
+  .privacy {
+    margin-top: 0.75rem;
+  }
+}
+@media (max-width: 700px) {
+  .workspace-shell {
+    padding: 0.4rem;
+  }
+  .editor-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-controls {
+    align-items: stretch;
+  }
+  .workspace-controls > ion-item {
+    flex-basis: 100%;
+  }
+  ion-title {
+    font-size: 1rem;
+    padding-inline: 0.5rem;
+  }
+  .shortcut {
+    display: none;
+  }
+  ion-toolbar ion-button {
+    font-size: 0.7rem;
+  }
+  .save-footer {
+    max-height: 10rem;
+    overflow: auto;
+  }
+  .grid-pane {
+    height: 20rem;
+  }
+  .schema-rail details {
+    display: block;
+  }
+}
+
+ion-segment-button {
+  --color: var(--local-workspace-muted-color, #bdcadc);
+  --color-checked: #ff9a4d;
+}
+
+.publication-panel {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0;
+  border-block: 1px solid var(--ion-color-light);
+  overflow-wrap: anywhere;
+}
+
+.engine-status {
+  margin: 0.35rem 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+.engine-status ion-spinner {
+  width: 1.2rem;
+  height: 1.2rem;
+}

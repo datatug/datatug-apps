@@ -1,3 +1,4 @@
+import { NgComponentOutlet } from '@angular/common';
 import {
   ApplicationRef,
   ChangeDetectionStrategy,
@@ -12,6 +13,7 @@ import {
   output,
   signal,
   viewChild,
+  effect,
   type Type,
 } from '@angular/core';
 import { NgComponentOutlet } from '@angular/common';
@@ -167,6 +169,7 @@ export class WalkthroughSessionHostSlotComponent {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     IonApp,
+    NgComponentOutlet,
     IonSplitPane,
     IonMenu,
     ResizableMenuDirective,
@@ -184,6 +187,18 @@ export class WalkthroughSessionHostSlotComponent {
   ],
 })
 export class DatatugAppComponent {
+  protected readonly headerAuth = signal<Type<unknown> | undefined>(undefined);
+  private readonly loadHeaderAuth = effect(() => {
+    if (this.compactHeader() && !this.headerAuth()) {
+      void import('@sneat/datatug-main')
+        .then(({ DatatugHeaderAuthComponent }) =>
+          this.headerAuth.set(DatatugHeaderAuthComponent),
+        )
+        .catch((error) =>
+          this.errorLogger.logError(error, 'Failed to load account header'),
+        );
+    }
+  });
   private readonly router = inject(Router);
   protected readonly checkout = toSignal(
     this.router.events.pipe(

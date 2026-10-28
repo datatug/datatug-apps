@@ -1,0 +1,1 @@
+{"id":"filter-population","name":"Count the population before aggregation","parameters":{},"sql":"SELECT COUNT(*) AS AllInvoices, COUNT(DISTINCT CustomerId) AS AllCustomers,\n       COUNT(CASE WHEN CustomerId <= 3 THEN 1 END) AS EligibleInvoices,\n       COUNT(DISTINCT CASE WHEN CustomerId <= 3 THEN CustomerId END) AS EligibleCustomers\nFROM Invoice;"}
