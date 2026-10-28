@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { PopoverController } from '@ionic/angular';
 import { provideIonicAngular } from '@ionic/angular/provide';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CHALLENGE_RUNTIME,
@@ -162,9 +163,12 @@ function manifestBytes(timing?: 'off' | 'optional' | 'required'): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(manifest));
 }
 
-function binaryReader(timing?: 'off' | 'optional' | 'required') {
+function binaryReader(
+  timing?: 'off' | 'optional' | 'required',
+  manifestOverride?: Uint8Array,
+) {
   const fixtures = readPublicFixtures();
-  const manifest = manifestBytes(timing);
+  const manifest = manifestOverride ?? manifestBytes(timing);
   return {
     read: vi.fn(async (request: { readonly path: string }) => {
       if (request.path === `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`)
@@ -224,6 +228,100 @@ function binaryAsset(bytes: Uint8Array, path: string) {
   };
 }
 
+const AUTHORED_CHECK_EXPECTATION = {
+  id: 'no-duplicates',
+  scope: 'set',
+  kind: 'row-count',
+  severity: 'critical',
+  expected: { type: 'integer', value: '0' },
+} as const;
+const AUTHORED_CHECK_QUERY_ID = 'queries/prevention';
+const AUTHORED_CHECK_SQL =
+  'SELECT email FROM customers GROUP BY email HAVING COUNT(*) > 1;';
+
+/**
+ * The public delete-duplicates manifest with one Check-definition part whose
+ * cases use three of its already-pinned fixtures: `basic` and `multi-group`
+ * really contain duplicate groups (expected fail) and `no-duplicates` does not
+ * (expected pass). No fixture byte or pin changes.
+ */
+function checkManifestBytes(): Uint8Array {
+  const manifest = JSON.parse(
+    new TextDecoder().decode(readPublicManifestBytes()),
+  ) as Record<string, unknown>;
+  manifest['allowedOperation'] = 'read';
+  manifest['parts'] = [
+    {
+      id: 'check',
+      title: 'Duplicate-charge Check',
+      required: true,
+      answerKind: 'check-definition',
+      checkDefinition: {
+        queryIds: [AUTHORED_CHECK_QUERY_ID],
+        expectation: AUTHORED_CHECK_EXPECTATION,
+        cases: [
+          { fixture: 'basic', expectedOutcome: 'fail' },
+          { fixture: 'multi-group', expectedOutcome: 'fail' },
+          { fixture: 'no-duplicates', expectedOutcome: 'pass' },
+        ],
+      },
+    },
+  ];
+  manifest['referenceSolutions'] = [
+    {
+      partId: 'check',
+      answer: {
+        checkDefinition: {
+          queryId: AUTHORED_CHECK_QUERY_ID,
+          expectation: AUTHORED_CHECK_EXPECTATION,
+        },
+      },
+    },
+  ];
+  return new TextEncoder().encode(JSON.stringify(manifest));
+}
+
+/** A native training owner's declared bytes for {@link checkManifestBytes}. */
+async function declaredCheckAssets(
+  manifest: Uint8Array = checkManifestBytes(),
+): Promise<{
+  readonly assets: ChallengeDeclaredAssets;
+  readonly reader: {
+    readonly read: ReturnType<typeof vi.fn>;
+  };
+}> {
+  const fixtures = readPublicFixtures();
+  const assets: ChallengeDeclaredAssets = {
+    manifest: {
+      path: 'training/check-challenge.json',
+      sha256: await sha256Hex(manifest),
+      bytes: manifest.byteLength,
+    },
+    fixtures: await Promise.all(
+      Object.entries(fixtures).map(async ([fixtureId, bytes]) => ({
+        fixtureId,
+        asset: {
+          path: `training/fixtures/${fixtureId}.db`,
+          sha256: await sha256Hex(bytes),
+          bytes: bytes.byteLength,
+        },
+      })),
+    ),
+  };
+  const reader = {
+    read: vi.fn(async (request: { readonly path: string }) => {
+      if (request.path === assets.manifest.path) {
+        return binaryAsset(manifest, request.path);
+      }
+      const match = /^training\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+      const bytes = match === null ? undefined : fixtures[match[1]];
+      if (bytes === undefined) throw new Error(`undeclared path ${request.path}`);
+      return binaryAsset(bytes, request.path);
+    }),
+  };
+  return { assets, reader };
+}
+
 function configure(
   timing?: 'off' | 'optional' | 'required',
   commit = CHALLENGE_PUBLIC_PROJECT_COMMIT,
@@ -237,6 +335,8 @@ function configure(
     readonly panel?: boolean;
     /** A native training owner's package-declared challenge bytes. */
     readonly declaredAssets?: ChallengeDeclaredAssets;
+    /** The saved-query reader's answer for an ordinary (non-training) Check. */
+    readonly getQuery?: () => unknown;
   } = {},
 ): {
   readonly coordinator: ChallengePageCoordinator;
@@ -275,7 +375,7 @@ function configure(
       { provide: GithubProjectBinaryReaderService, useValue: reader },
       {
         provide: GithubProjectReaderService,
-        useValue: { getQuery: vi.fn() },
+        useValue: { getQuery: options.getQuery ?? vi.fn() },
       },
       {
         provide: CHALLENGE_RUNTIME,
@@ -667,6 +767,205 @@ describe('ChallengePageCoordinator', () => {
         path.startsWith(`challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/fixtures/`),
       ),
     ).toBe(false);
+  });
+
+  it('grades the /2 Check from the learner draft, never the pinned saved body', async () => {
+    const manifest = checkManifestBytes();
+    const declared = await declaredCheckAssets(manifest);
+    const getQuery = vi.fn(() =>
+      of({
+        id: AUTHORED_CHECK_QUERY_ID,
+        type: 'SQL',
+        text: AUTHORED_CHECK_SQL,
+      }),
+    );
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets, getQuery },
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    expect(context.coordinator.trainingAuthoredCheck()).toBe(true);
+    context.coordinator.continueUntimed();
+    context.coordinator.setCheckExpectation(
+      'check',
+      AUTHORED_CHECK_EXPECTATION,
+    );
+
+    const checkOutcome = () =>
+      context.coordinator
+        .submission()
+        ?.parts.find((part) => part.partId === 'check');
+
+    // The saved reference body is correct, but with no authored draft the Check
+    // has no SQL. It must not read that saved body and must not pass.
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(false);
+    expect(checkOutcome()?.outcome).not.toBe('pass');
+    expect(checkOutcome()?.problem).toBe('observation-missing');
+    expect(getQuery).not.toHaveBeenCalled();
+
+    // A wrong authored draft fails even while the saved body stays correct.
+    context.coordinator.selectCheckPart('check');
+    context.coordinator.updateEditorSql('SELECT email FROM customers WHERE 1=0;');
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(false);
+    expect(checkOutcome()?.outcome).toBe('fail');
+    expect(getQuery).not.toHaveBeenCalled();
+
+    // An oversize draft is refused by the existing SQL guard and never passes.
+    context.coordinator.updateEditorSql('x'.repeat(64 * 1024 + 1));
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(false);
+    expect(checkOutcome()?.outcome).not.toBe('pass');
+    expect(checkOutcome()?.message).toContain('exceeds the SQL limit');
+
+    // The saved body is now wrong; only the correct authored draft can pass.
+    getQuery.mockReturnValue(
+      of({
+        id: AUTHORED_CHECK_QUERY_ID,
+        type: 'SQL',
+        text: 'SELECT email FROM customers WHERE 1=0;',
+      }),
+    );
+    context.coordinator.updateEditorSql(AUTHORED_CHECK_SQL);
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(checkOutcome()?.outcome).toBe('pass');
+    expect(getQuery).not.toHaveBeenCalled();
+
+    // The retained draft survives a reload with compatible store validation.
+    TestBed.resetTestingModule();
+    const second = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      {
+        keepStorage: true,
+        reader: declared.reader,
+        declaredAssets: declared.assets,
+        getQuery,
+      },
+    );
+    await second.coordinator.ensureOpen();
+    expect(second.coordinator.trainingAuthoredCheck()).toBe(true);
+    expect(second.coordinator.sqlDrafts()['check']).toBe(AUTHORED_CHECK_SQL);
+    expect(second.host.sql).toBe(AUTHORED_CHECK_SQL);
+  });
+
+  it('submits the exact editor snapshot, not a later edit', async () => {
+    const declared = await declaredCheckAssets();
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.continueUntimed();
+    context.coordinator.setCheckExpectation(
+      'check',
+      AUTHORED_CHECK_EXPECTATION,
+    );
+    context.coordinator.selectCheckPart('check');
+    context.coordinator.updateEditorSql(AUTHORED_CHECK_SQL);
+    const pending = context.coordinator.submit();
+    context.coordinator.updateEditorSql('SELECT email FROM customers WHERE 1=0;');
+    await pending;
+    expect(context.coordinator.completed()).toBe(true);
+    expect(
+      context.coordinator
+        .submission()
+        ?.parts.find((part) => part.partId === 'check')?.outcome,
+    ).toBe('pass');
+    expect(context.coordinator.sqlDrafts()['check']).toBe(
+      'SELECT email FROM customers WHERE 1=0;',
+    );
+  });
+
+  it('keeps ordinary saved-query Check grading outside a /2 training session', async () => {
+    const manifest = checkManifestBytes();
+    const getQuery = vi.fn(() =>
+      of({
+        id: AUTHORED_CHECK_QUERY_ID,
+        type: 'SQL',
+        text: AUTHORED_CHECK_SQL,
+      }),
+    );
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: binaryReader(undefined, manifest), getQuery },
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.trainingAuthoredCheck()).toBe(false);
+    context.coordinator.continueUntimed();
+    context.coordinator.setCheckQuery('check', AUTHORED_CHECK_QUERY_ID);
+    context.coordinator.setCheckExpectation(
+      'check',
+      AUTHORED_CHECK_EXPECTATION,
+    );
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(
+      context.coordinator
+        .submission()
+        ?.parts.find((part) => part.partId === 'check')?.outcome,
+    ).toBe('pass');
+    expect(getQuery).toHaveBeenCalledWith(
+      expect.any(String),
+      AUTHORED_CHECK_QUERY_ID,
+    );
+  });
+
+  it('retains independent SQL and Check drafts in the one editor', async () => {
+    const manifest = JSON.parse(
+      new TextDecoder().decode(readPublicManifestBytes()),
+    ) as Record<string, unknown>;
+    manifest['parts'] = [
+      ...(manifest['parts'] as readonly unknown[]),
+      {
+        id: 'check',
+        title: 'Duplicate-charge Check',
+        required: false,
+        answerKind: 'check-definition',
+        checkDefinition: {
+          queryIds: [AUTHORED_CHECK_QUERY_ID],
+          expectation: AUTHORED_CHECK_EXPECTATION,
+          cases: [{ fixture: 'basic', expectedOutcome: 'fail' }],
+        },
+      },
+    ];
+    const bytes = new TextEncoder().encode(JSON.stringify(manifest));
+    const declared = await declaredCheckAssets(bytes);
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.continueUntimed();
+
+    context.coordinator.selectCheckPart('check');
+    context.host.sql = 'SELECT email FROM customers;';
+    context.coordinator.updateEditorSql(context.host.sql);
+    context.coordinator.selectSqlPart('delete-duplicates');
+    context.host.sql = 'DELETE FROM customers;';
+    context.coordinator.updateEditorSql(context.host.sql);
+    expect(context.coordinator.sqlDrafts()['delete-duplicates']).toBe(
+      'DELETE FROM customers;',
+    );
+    context.coordinator.selectCheckPart('check');
+    expect(context.coordinator.trainingAuthoredCheck()).toBe(true);
+    expect(context.host.sql).toBe('SELECT email FROM customers;');
+    expect(context.coordinator.sqlDrafts()).toMatchObject({
+      check: 'SELECT email FROM customers;',
+      'delete-duplicates': 'DELETE FROM customers;',
+    });
   });
 
   it('refuses declared bytes that do not match the owner pin', async () => {

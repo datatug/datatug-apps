@@ -505,6 +505,13 @@ export class ChallengePageCoordinator {
   readonly checkExpectations = signal<
     Readonly<Record<string, ChallengeValidator>>
   >({});
+  /**
+   * True only when the native training owner admitted this route with
+   * package-declared challenge bytes. In that `/2` session a Check part grades
+   * the learner's own editor draft; the declared saved-query id is a binding,
+   * never the executable body.
+   */
+  readonly trainingAuthoredCheck = signal(false);
   /** The one shared editor's retained per-SQL-part drafts. */
   readonly sqlDrafts = signal<Readonly<Record<string, string>>>({});
   readonly selectedSqlPartId = signal<string | undefined>(undefined);
@@ -595,8 +602,16 @@ export class ChallengePageCoordinator {
   #installed = false;
   /** Monotonic per-page submission generation reported to an external waiter. */
   #submissionGeneration = 0;
-  /** The retained drafts of the one shared editor, one per SQL part. */
+  /** The retained drafts of the one shared editor, one per editable answer part. */
   #sqlDraftByPart = new Map<string, string>();
+  /**
+   * The exact editor-draft snapshot one in-flight submission was built from.
+   * A Check resolution reads only this map, so an edit made after Submit (or
+   * another part's text) can never decide the submitted Check.
+   */
+  #submissionDrafts?: ReadonlyMap<string, string>;
+  /** Set from the already-validated owner handoff; never from a URL or flag. */
+  #trainingAuthoredCheck = false;
   /** In-memory only: first-release persistence keeps no solve duration. */
   readonly #solveMillis = new Map<string, number>();
 
@@ -802,7 +817,11 @@ export class ChallengePageCoordinator {
       const service = new ChallengeExecutionService({
         assets,
         checkQueries: (queryId, options) =>
-          this.#resolveCheckQuery(queryId, options?.signal),
+          this.#resolveCheckQuery(
+            queryId,
+            options?.signal,
+            options?.partId,
+          ),
         runtime: this.#runtime,
       });
       const bundle = await service.open({
@@ -815,6 +834,7 @@ export class ChallengePageCoordinator {
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#service = service;
       this.#bundle = bundle;
+      this.#setTrainingAuthoredCheck(declaredAssets !== undefined);
       this.manifest.set(bundle.manifest);
       this.definitionDigest.set(bundle.definitionDigest);
       this.#restoreAttempt(bundle);
@@ -827,6 +847,7 @@ export class ChallengePageCoordinator {
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#bundle = undefined;
       this.#service = undefined;
+      this.#setTrainingAuthoredCheck(false);
       this.phase.set('error');
       this.error.set(recoverableMessage(error));
     }
@@ -993,6 +1014,10 @@ export class ChallengePageCoordinator {
     // make the store adopt a different active attempt below; the finished
     // grading must then stay attributed to the attempt that actually ran.
     const submittedAttemptId = this.#attempt?.attemptId;
+    // One immutable draft snapshot decides this submission's SQL and Check
+    // bodies. A later edit or another part's retained text cannot change it.
+    const drafts = new Map(this.#sqlDraftByPart);
+    this.#submissionDrafts = drafts;
     this.submitting.set(true);
     this.notice.set(undefined);
     this.#host?.setRunError(undefined);
@@ -1004,7 +1029,7 @@ export class ChallengePageCoordinator {
     this.announcement.set('Grading the attempt…');
     let finished = false;
     try {
-      const result = await service.submit(bundle, this.#answers(bundle.manifest));
+      const result = await service.submit(bundle, this.#answers(bundle.manifest, drafts));
       if (generation !== this.#generation) return;
       if (this.#attempt?.attemptId !== submittedAttemptId) {
         // The page adopted a different store-owned attempt while grading ran
@@ -1092,6 +1117,7 @@ export class ChallengePageCoordinator {
         );
       }
     } finally {
+      if (this.#submissionDrafts === drafts) this.#submissionDrafts = undefined;
       if (generation === this.#generation) {
         this.submitting.set(false);
         if (!finished) this.#endQuery();
@@ -1152,14 +1178,38 @@ export class ChallengePageCoordinator {
 
   /** Selects which SQL part the one shared editor is showing; drafts are retained. */
   public selectSqlPart(partId: string): void {
+    this.#selectDraftPart(partId, 'sql');
+  }
+
+  /**
+   * Selects a Check-definition part in that same editor during an admitted `/2`
+   * training challenge. The editor is loaded from this part's own retained
+   * draft only; a saved query's body is never preloaded.
+   */
+  public selectCheckPart(partId: string): void {
+    if (!this.trainingAuthoredCheck()) return;
+    this.#selectDraftPart(partId, 'check-definition');
+  }
+
+  #selectDraftPart(
+    partId: string,
+    answerKind: 'sql' | 'check-definition',
+  ): void {
     if (!this.canSolve()) return;
     const parts = this.manifest()?.parts ?? [];
-    if (!parts.some((part) => part.id === partId && part.answerKind === 'sql'))
+    if (
+      !parts.some(
+        (part) => part.id === partId && part.answerKind === answerKind,
+      )
+    )
       return;
     if (this.selectedSqlPartId() === partId) return;
     const current = this.selectedSqlPartId();
     if (current !== undefined) {
-      this.#sqlDraftByPart.set(current, this.#host?.readEditorSql() ?? this.#editorSql);
+      this.#sqlDraftByPart.set(
+        current,
+        this.#host?.readEditorSql() ?? this.#editorSql,
+      );
     }
     this.selectedSqlPartId.set(partId);
     this.#editorSql = this.#sqlDraftByPart.get(partId) ?? '';
@@ -1347,12 +1397,30 @@ export class ChallengePageCoordinator {
     );
   }
 
-  #answers(manifest: ChallengeManifest): readonly ChallengePartAnswer[] {
+  #answers(
+    manifest: ChallengeManifest,
+    drafts: ReadonlyMap<string, string> = this.#sqlDraftByPart,
+  ): readonly ChallengePartAnswer[] {
+    const checkQueries: Record<string, string> = {
+      ...this.checkQuerySelections(),
+    };
+    if (this.#trainingAuthoredCheck) {
+      // The declared saved-query id is the Check's honest binding. In a `/2`
+      // training challenge its saved body is never the executable answer, so
+      // the binding is fixed to the first declared id when the learner has not
+      // chosen one. The SQL still comes only from this part's editor draft.
+      for (const part of manifest.parts) {
+        if (part.answerKind !== 'check-definition') continue;
+        if ((checkQueries[part.id] ?? '') !== '') continue;
+        const declared = part.checkDefinition?.queryIds[0];
+        if (declared !== undefined) checkQueries[part.id] = declared;
+      }
+    }
     return challengePartAnswers(
       manifest,
-      Object.fromEntries(this.#sqlDraftByPart),
+      Object.fromEntries(drafts),
       this.structuredSelections(),
-      this.checkQuerySelections(),
+      checkQueries,
       this.checkExpectations(),
     );
   }
@@ -1360,7 +1428,16 @@ export class ChallengePageCoordinator {
   async #resolveCheckQuery(
     queryId: string,
     signal: AbortSignal | undefined,
+    partId: string | undefined,
   ): Promise<string | undefined> {
+    if (this.#trainingAuthoredCheck) {
+      // A `/2` training Check grades the learner's disposable editor draft for
+      // exactly this part. No saved query is read and no other part's text can
+      // stand in. An empty draft resolves to no SQL, which never passes.
+      if (partId === undefined) return undefined;
+      if (signal?.aborted) return undefined;
+      return this.#submissionDrafts?.get(partId);
+    }
     const ref = this.#projectRef;
     const pin = this.pin();
     if (ref === undefined || pin === undefined || queryId === '') return undefined;
@@ -1484,6 +1561,11 @@ export class ChallengePageCoordinator {
     // attempt context advances the next generation an external waiter binds, so
     // the next genuine submit can match without weakening stale-reply fencing.
     this.#publishAttemptContext();
+  }
+
+  #setTrainingAuthoredCheck(value: boolean): void {
+    this.#trainingAuthoredCheck = value;
+    this.trainingAuthoredCheck.set(value);
   }
 
   #setPin(pin: ChallengeRoutePin): void {
@@ -1660,7 +1742,12 @@ export class ChallengePageCoordinator {
     this.frozenSolveMillis.set(undefined);
     this.#initSqlDrafts(
       attempt,
-      this.manifest()?.parts.filter((part) => part.answerKind === 'sql') ?? [],
+      this.manifest()?.parts.filter(
+        (part) =>
+          part.answerKind === 'sql' ||
+          (this.#trainingAuthoredCheck &&
+            part.answerKind === 'check-definition'),
+      ) ?? [],
     );
     if (attempt.completed) {
       // A completed result never restarts its clock, not even after a reload.
@@ -1923,6 +2010,8 @@ export class ChallengePageCoordinator {
     this.selectedSqlPartId.set(undefined);
     this.announcement.set(undefined);
     this.#sqlDraftByPart = new Map();
+    this.#submissionDrafts = undefined;
+    this.#setTrainingAuthoredCheck(false);
     this.#editorSql = '';
     this.#host?.onAttemptContext?.(undefined);
   }
@@ -1946,6 +2035,8 @@ export class ChallengePageCoordinator {
     // A genuine context/authority invalidation makes any in-flight open belong
     // to a different admitted context, so a later ensureOpen must not join it.
     ++this.#contextEpoch;
+    this.#submissionDrafts = undefined;
+    this.#setTrainingAuthoredCheck(false);
     this.#abortLoad();
     this.#service?.cancel();
     this.#service = undefined;
@@ -1966,6 +2057,11 @@ export class ChallengePageCoordinator {
     this.#attempt = undefined;
     this.#pins = undefined;
     this.#editorSql = '';
+    this.#sqlDraftByPart = new Map();
+    this.#submissionDrafts = undefined;
+    this.sqlDrafts.set({});
+    this.selectedSqlPartId.set(undefined);
+    this.#setTrainingAuthoredCheck(false);
     this.manifest.set(undefined);
     this.definitionDigest.set(undefined);
     this.submission.set(undefined);

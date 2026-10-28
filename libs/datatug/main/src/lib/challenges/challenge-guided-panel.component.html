@@ -183,6 +183,40 @@
             }
           }
           @if (part.answerKind === 'check-definition') {
+            @if (challenge.trainingAuthoredCheck()) {
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p [attr.data-testid]="'challenge-check-binding-' + part.id">
+                    Declared training query binding: <strong>{{ declaredCheckBinding(part) }}</strong>.
+                    Its saved body is not used; this Check grades the query you author in the editor.
+                  </p>
+                </ion-label>
+                <ion-button
+                  slot="end"
+                  fill="outline"
+                  size="small"
+                  [color]="checkPartSelected(part.id) ? 'primary' : 'medium'"
+                  [attr.data-testid]="'challenge-edit-check-' + part.id"
+                  [disabled]="!challenge.canSolve() || challenge.submitting()"
+                  (click)="selectCheckPart(part.id)">
+                  {{ checkPartSelected(part.id) ? 'Editing Check query' : 'Edit Check query' }}
+                </ion-button>
+              </ion-item>
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p>Write this Check query in the SQL editor below, then Submit. Run only explores the disposable fixture and never awards credit.</p>
+                </ion-label>
+              </ion-item>
+              @if (checkPartSelected(part.id) && checkDraft(part.id)) {
+                <ion-item lines="none">
+                  <ion-label class="ion-text-wrap"><p data-testid="challenge-sql-draft">{{ checkDraft(part.id) }}</p></ion-label>
+                </ion-item>
+              } @else if (checkPartSelected(part.id)) {
+                <ion-item lines="none">
+                  <ion-label class="ion-text-wrap"><p data-testid="challenge-check-draft-empty" role="status">The Check query draft is empty; grading will refuse it.</p></ion-label>
+                </ion-item>
+              }
+            } @else {
             <ion-item>
               <ion-select
                 label="Saved training query"
@@ -190,6 +224,7 @@
                 interface="popover" [interfaceOptions]="overlayOptions"
                 [value]="checkValue(part)"
                 [disabled]="!challenge.canSolve() || challenge.submitting()"
+                [attr.data-testid]="'challenge-check-query-' + part.id"
                 aria-label="Saved training query"
                 (ionChange)="selectCheck(part, $event)">
                 <ion-select-option value="">Choose a saved query</ion-select-option>
@@ -198,6 +233,7 @@
                 }
               </ion-select>
             </ion-item>
+            }
             <ion-item>
               <ion-select
                 label="Check scope"

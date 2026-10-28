@@ -167,6 +167,12 @@ export function challengeAssetReaderFromProjectFiles(
 
 export interface ChallengeCheckQueryResolverOptions {
   readonly signal?: AbortSignal;
+  /**
+   * The Check-definition part this resolution belongs to. It exists only so a
+   * page that keeps independent per-part editor drafts can return the exact
+   * draft of this part; a saved-query resolver may ignore it.
+   */
+  readonly partId?: string;
 }
 
 export type ChallengeCheckQueryResolver = (
@@ -585,6 +591,7 @@ export class ChallengeExecutionService {
     queryId: string,
     deadline: number,
     generation: number,
+    partId: string,
   ): Promise<CheckQueryResolution> {
     if (this.#checkQueries === undefined) return {};
     if (this.#generation !== generation) return { abort: 'cancelled' };
@@ -602,7 +609,10 @@ export class ChallengeExecutionService {
               'The challenge submission was cancelled while resolving a saved query.',
             );
           }
-          return this.#checkQueries?.(queryId, { signal: controller.signal });
+          return this.#checkQueries?.(queryId, {
+            signal: controller.signal,
+            partId,
+          });
         }),
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
@@ -767,6 +777,7 @@ export class ChallengeExecutionService {
         answer.queryId,
         deadline,
         generation,
+        part.id,
       );
       if (resolution.abort !== undefined) {
         return {
@@ -782,7 +793,7 @@ export class ChallengeExecutionService {
           outcome: 'unknown',
           executionStatus: 'error',
           problem: ChallengeGradeProblem.observationMissing,
-          message: `saved query "${answer.queryId}" is unavailable`,
+          message: `the Check query "${answer.queryId}" has no SQL to execute`,
           cases: [],
         };
         precomputed.set(part.id, checkGraded(part, result));
@@ -798,7 +809,7 @@ export class ChallengeExecutionService {
           outcome: 'unknown',
           executionStatus: 'error',
           problem: ChallengeGradeProblem.executionError,
-          message: `saved query "${answer.queryId}" exceeds the SQL limit`,
+          message: `the Check query "${answer.queryId}" exceeds the SQL limit`,
           cases: [],
         };
         precomputed.set(part.id, checkGraded(part, result));
