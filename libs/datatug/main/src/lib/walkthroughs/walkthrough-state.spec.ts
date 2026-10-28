@@ -21,10 +21,18 @@ import {
   type WalkthroughProgressBatch,
   type WalkthroughProgressFormat,
   type WalkthroughStateWriteResult,
+  type WalkthroughTrainingPins,
 } from './walkthrough-state';
 
 const REVISION_A = 'a'.repeat(64);
 const REVISION_B = 'b'.repeat(64);
+const REVISION_C = 'c'.repeat(64);
+const PINS: WalkthroughTrainingPins = {
+  contentPin: { kind: 'git', commit: 'a'.repeat(40) },
+  declarationSha256: REVISION_A,
+  narrativeSha256: REVISION_B,
+  trainingPackageSha256: REVISION_C,
+};
 const declaring: IProjectRef = {
   storeId: 'github',
   projectId: 'demo-project',
@@ -723,6 +731,9 @@ describe('WalkthroughStateStore /1 and /2 progress isolation', () => {
     format: WalkthroughProgressFormat,
     revision = REVISION_A,
     stepIds: readonly string[] = ['a', 'b', 'c'],
+    pins: WalkthroughTrainingPins | undefined = format === '2'
+      ? PINS
+      : undefined,
   ) {
     return state.openProgress({
       declaringProject: declaring,
@@ -730,6 +741,7 @@ describe('WalkthroughStateStore /1 and /2 progress isolation', () => {
       revision,
       stepIds,
       format,
+      ...(pins === undefined ? {} : { pins }),
     });
   }
 
@@ -795,7 +807,7 @@ describe('WalkthroughStateStore /1 and /2 progress isolation', () => {
     ).toBe(true);
   });
 
-  it('discards /2 same-ID completion and position on a revision change', () => {
+  it('discards /2 same-ID completion and position on a training pin change', () => {
     const storage = new MemoryStorage();
     const state = store(storage);
     const first = openFormat(state, '2');
@@ -805,8 +817,27 @@ describe('WalkthroughStateStore /1 and /2 progress isolation', () => {
     first.setCapture(
       scalar('customer', { kind: 'string', value: 'BOTTM' }),
     );
+    // The record itself carries the private pin identity, not the bare
+    // declaration revision, so it can reject older content without the `/2`
+    // session record.
+    const stored = JSON.parse(
+      storage.values.get(walkthroughProgressKey(declaring, 'tour', '2')) ?? '{}',
+    ) as { revision?: string };
+    expect(stored.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(stored.revision).not.toBe(REVISION_A);
 
-    const changed = openFormat(state, '2', REVISION_B, ['a', 'b', 'c']);
+    // Only the content pin changes: the declaration bytes and revision do not.
+    const changedPins: WalkthroughTrainingPins = {
+      ...PINS,
+      contentPin: { kind: 'git', commit: 'b'.repeat(40) },
+    };
+    const changed = openFormat(
+      state,
+      '2',
+      REVISION_A,
+      ['a', 'b', 'c'],
+      changedPins,
+    );
     expect(changed.openResult).toMatchObject({
       status: 'discarded',
       discardedCaptures: 1,
@@ -815,15 +846,72 @@ describe('WalkthroughStateStore /1 and /2 progress isolation', () => {
     });
     expect(changed.progress).toMatchObject({
       namespace: 'datatug-walkthrough/2',
-      revision: REVISION_B,
       cursor: 'a',
       completed: [],
       skipped: [],
       captures: [],
       emittedEventKeys: [],
     });
-    // The old bytes' record is gone: the new revision starts genuinely fresh.
-    expect(openFormat(state, '2', REVISION_B).openResult.status).toBe('fresh');
+    // The old pins' record is gone: the new pins start genuinely fresh.
+    expect(
+      openFormat(state, '2', REVISION_A, ['a', 'b', 'c'], changedPins)
+        .openResult.status,
+    ).toBe('fresh');
+  });
+
+  it('never restores an older /2 record that carries no pin identity', () => {
+    const storage = new MemoryStorage();
+    const state = store(storage);
+    // Exactly what a record written before `/2` became self-pinned looks like:
+    // the plain declaration revision with old same-ID credit.
+    storage.values.set(
+      walkthroughProgressKey(declaring, 'tour', '2'),
+      JSON.stringify({
+        namespace: 'datatug-walkthrough/2',
+        version: 1,
+        declaringProject: declaring,
+        walkthroughId: 'tour',
+        revision: REVISION_A,
+        cursor: 'b',
+        completed: ['a'],
+        skipped: [],
+        captures: [],
+        emittedEventKeys: [],
+      }),
+    );
+    const opened = openFormat(state, '2');
+    expect(opened.openResult).toMatchObject({
+      status: 'discarded',
+      discardedStepIds: ['a'],
+      persisted: false,
+    });
+    expect(opened.progress).toMatchObject({ completed: [], cursor: 'a' });
+    expect(
+      storage.values.has(walkthroughProgressKey(declaring, 'tour', '2')),
+    ).toBe(false);
+  });
+
+  it('refuses /2 progress without its pins and pins on /1', () => {
+    const state = store();
+    expect(() =>
+      state.openProgress({
+        declaringProject: declaring,
+        walkthroughId: 'tour',
+        revision: REVISION_A,
+        stepIds: ['a', 'b', 'c'],
+        format: '2',
+      }),
+    ).toThrow('Invalid walkthrough progress identity.');
+    expect(() =>
+      state.openProgress({
+        declaringProject: declaring,
+        walkthroughId: 'tour',
+        revision: REVISION_A,
+        stepIds: ['a', 'b', 'c'],
+        format: '1',
+        pins: PINS,
+      }),
+    ).toThrow('Invalid walkthrough progress identity.');
   });
 
   it('restores genuine /2 progress under identical pins and keeps the fallback explicit', () => {

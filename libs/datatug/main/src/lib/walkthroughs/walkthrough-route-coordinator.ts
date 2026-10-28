@@ -2327,7 +2327,7 @@ export class WalkthroughRouteCoordinator {
     this.#resolved = snapshotProject(resolved);
     this.resolvedProject.set(this.#resolved);
 
-    const progress = this.#openProgress(
+    let progress = this.#openProgress(
       declaring,
       rawId,
       declaration,
@@ -2338,8 +2338,14 @@ export class WalkthroughRouteCoordinator {
     if (progress === undefined) return;
 
     if (trainingReady !== undefined) {
-      await this.#openTrainingSession(trainingReady, declaration, progress);
+      const openedProgress = await this.#openTrainingSession(
+        trainingReady,
+        declaration,
+        progress,
+      );
       if (!alive()) return;
+      if (openedProgress === undefined) return;
+      progress = openedProgress;
     }
 
     // An internal `?step=` continuation from sign-in is admitted only against
@@ -2887,6 +2893,9 @@ export class WalkthroughRouteCoordinator {
     format: WalkthroughProgressFormat = '1',
   ): WalkthroughProgressStore | undefined {
     try {
+      // `/2` progress is opened against the same four pins as the `/2` session,
+      // so the record itself rejects older content on every open path.
+      const training = format === '2' ? this.training() : undefined;
       const progress = this.#store.openProgress({
         declaringProject: declaring,
         walkthroughId,
@@ -2895,6 +2904,9 @@ export class WalkthroughRouteCoordinator {
         // another chapter's retained progress.
         stepIds,
         format,
+        ...(training === undefined
+          ? {}
+          : { pins: this.#pinsFor(training) }),
       });
       this.#progress = progress;
       this.#mergeWarning(progress.openResult.warning);
@@ -2906,6 +2918,16 @@ export class WalkthroughRouteCoordinator {
       });
       return undefined;
     }
+  }
+
+  /** The exact four immutable pins a `/2` load is admitted under. */
+  #pinsFor(training: WalkthroughTrainingSourceReady): WalkthroughTrainingPins {
+    return {
+      contentPin: training.training.contentPin,
+      declarationSha256: training.training.declarationSha256,
+      narrativeSha256: training.training.narrativeSha256,
+      trainingPackageSha256: training.training.trainingPackageSha256,
+    };
   }
 
   /**
@@ -3383,18 +3405,17 @@ export class WalkthroughRouteCoordinator {
    * other pin is discarded and no challenge-step completion from the previous
    * pins survives; a restored record only provides presentation position and
    * its own already-consumed attempt evidence.
+   *
+   * Returns the progress handle this load must render from. It is normally the
+   * one passed in, but a refused restart reopens it, and an honest failure
+   * returns `undefined` after the failure surface has already been set.
    */
   async #openTrainingSession(
     training: WalkthroughTrainingSourceReady,
     declaration: WalkthroughDeclaration,
     progress: WalkthroughProgressStore,
-  ): Promise<void> {
-    const pins: WalkthroughTrainingPins = {
-      contentPin: training.training.contentPin,
-      declarationSha256: training.training.declarationSha256,
-      narrativeSha256: training.training.narrativeSha256,
-      trainingPackageSha256: training.training.trainingPackageSha256,
-    };
+  ): Promise<WalkthroughProgressStore | undefined> {
+    const pins: WalkthroughTrainingPins = this.#pinsFor(training);
     this.#trainingPins = pins;
     this.#trainingCommit = training.commit;
     let opened: ReturnType<WalkthroughStateStore['openTraining']>;
@@ -3471,6 +3492,33 @@ export class WalkthroughRouteCoordinator {
       this.#retainedCompletions = [];
       this.#persistedPresentation = undefined;
       this.#persistTraining();
+      if (!write.applied) {
+        // The restart was refused (a superseded generation, a full tab budget
+        // or an over-size record), so this handle can still hold the older
+        // credit it was meant to drop. Never render it: reopen through the same
+        // owner path, and treat a restore that brings credit back as an honest
+        // failure rather than a stale completed step. A memory-fallback write
+        // is `applied` and is not a failure.
+        const reopened = this.#openProgress(
+          training.declaringProject,
+          training.walkthroughId,
+          declaration,
+          declaration.chapters.flatMap((chapter) =>
+            chapter.steps.map((step) => step.id),
+          ),
+          '2',
+        );
+        if (reopened === undefined) return undefined;
+        if (reopened.openResult.status === 'restored') {
+          this.#fail({
+            kind: 'unexpected',
+            message:
+              'This tab could not clear the earlier training progress, so this chapter was not opened. Reload to try again.',
+          });
+          return undefined;
+        }
+        progress = reopened;
+      }
     } else {
       // A challenge step completed without its accepted attempt evidence cannot
       // keep `/2` credit even when the pins are unchanged.
@@ -3493,6 +3541,7 @@ export class WalkthroughRouteCoordinator {
       }
     }
     await this.#loadPresentationModules(training);
+    return progress;
   }
 
   /** Loads the real adapter/player modules only on the `/2` path. */

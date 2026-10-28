@@ -27,6 +27,7 @@ import {
 import type { IProjectRef } from '../core/project-context';
 import { isValidProjectRef } from '../core/project-context';
 import type { WalkthroughScalar } from './walkthrough-contract';
+import { sha256Hex } from './walkthrough-digest';
 
 export const WALKTHROUGH_STATE_NAMESPACE = 'datatug-walkthrough/1';
 export const WALKTHROUGH_STATE_VERSION = 1;
@@ -266,7 +267,11 @@ export interface WalkthroughProgress {
   readonly version: typeof WALKTHROUGH_STATE_VERSION;
   readonly declaringProject: IProjectRef;
   readonly walkthroughId: string;
-  /** SHA-256 of the declaration bytes this record was last reconciled with. */
+  /**
+   * `/1`: SHA-256 of the declaration bytes this record was last reconciled
+   * with. `/2`: the private digest of the exact four training pins this record
+   * belongs to, so the record itself carries the identity that invalidates it.
+   */
   readonly revision: string;
   /** Current step ID, or null only when no declared step remains unconsumed. */
   readonly cursor: string | null;
@@ -340,12 +345,19 @@ export type WalkthroughPointerRead =
 export interface WalkthroughProgressOpenInput {
   readonly declaringProject: IProjectRef;
   readonly walkthroughId: string;
-  /** SHA-256 of the exact current declaration bytes. */
+  /** SHA-256 of the exact current declaration bytes (`/1` record identity). */
   readonly revision: string;
   /** Ordered step IDs of the declaration (or the chapter being opened). */
   readonly stepIds: readonly string[];
   /** Authored format that owns this admission; `/1` when omitted. */
   readonly format?: WalkthroughProgressFormat;
+  /**
+   * Exact training pins the `/2` record belongs to. Required for `/2` and
+   * refused for `/1`: the `/2` record is self-pinned, so the same declaration
+   * bytes under a different content, narrative or package pin cannot restore
+   * older credit even when the separate `/2` session record is absent.
+   */
+  readonly pins?: WalkthroughTrainingPins;
 }
 
 export type WalkthroughProgressOpenStatus =
@@ -1078,6 +1090,46 @@ function trainingPinsEqual(
         left.contentPin.sha256 === right.contentPin.sha256;
 }
 
+/**
+ * Canonical bytes of the four validated training pins. Only those pin values
+ * (a kind label, a git commit or digest, and the three owner-produced SHA-256
+ * strings) are encoded here. No authored declaration, narrative or package
+ * byte is re-read or re-encoded, and the raw SHA-256 fields keep their exact
+ * owner values in the `/2` session record.
+ */
+function trainingPinsIdentityBytes(pins: WalkthroughTrainingPins): Uint8Array {
+  const contentPin =
+    pins.contentPin.kind === 'git'
+      ? `git:${pins.contentPin.commit}`
+      : `digest:${pins.contentPin.sha256}`;
+  const canonical = [
+    WALKTHROUGH_TRAINING_STATE_NAMESPACE,
+    'progress-identity',
+    '1',
+    contentPin,
+    pins.declarationSha256,
+    pins.narrativeSha256,
+    pins.trainingPackageSha256,
+  ].join('\u0000');
+  // Every component is validated ASCII, so one char is exactly one byte.
+  const bytes = new Uint8Array(canonical.length);
+  for (let index = 0; index < canonical.length; index += 1) {
+    bytes[index] = canonical.charCodeAt(index);
+  }
+  return bytes;
+}
+
+/**
+ * Private identity of one `/2` progress record: the digest of its exact four
+ * validated training pins. Storing it in the record's existing `revision`
+ * field makes `/2` progress self-pinned, so changed pins discard older credit
+ * on every open path even when the separate `/2` session record is absent,
+ * evicted or too large. `/1` keeps the plain declaration revision.
+ */
+function trainingProgressRevision(pins: WalkthroughTrainingPins): string {
+  return sha256Hex(trainingPinsIdentityBytes(pins));
+}
+
 function parseTrainingContentPin(
   value: unknown,
 ): WalkthroughTrainingPins['contentPin'] | undefined {
@@ -1566,10 +1618,23 @@ export class WalkthroughStateStore {
     input: WalkthroughProgressOpenInput,
   ): WalkthroughProgressStore {
     const format = input.format ?? '1';
+    // `/2` progress is self-pinned: its stored `revision` is the digest of the
+    // exact four validated training pins, never the bare declaration revision.
+    // A changed pin therefore discards old credit here, independently of the
+    // separate `/2` session record. `/1` keeps its exact revision, key and
+    // same-ID migration.
+    const pins = format === '2' ? parseTrainingPins(input.pins) : undefined;
+    if (format === '2' && pins === undefined) {
+      throw new Error('Invalid walkthrough progress identity.');
+    }
+    if (format === '1' && input.pins !== undefined) {
+      throw new Error('Invalid walkthrough progress identity.');
+    }
     const normalized: WalkthroughProgressOpenInput = {
       declaringProject: input.declaringProject,
       walkthroughId: input.walkthroughId,
-      revision: input.revision,
+      revision:
+        pins === undefined ? input.revision : trainingProgressRevision(pins),
       stepIds: input.stepIds,
       format,
     };
