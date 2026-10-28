@@ -661,6 +661,29 @@ describe('QueryPageComponent guided challenge adapter', () => {
     expect(reader.read).toHaveBeenCalled();
   });
 
+  it('re-publishes its own project when a cached page becomes the active owner again', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    const pageProject = { ref: PROJECT_REF };
+    (component as unknown as { project?: unknown }).project = pageProject;
+    const otherHost: ChallengeQueryHost = {
+      setEditorSql: vi.fn(),
+      readEditorSql: () => '',
+      showResult: vi.fn(),
+      clearResult: vi.fn(),
+      setRunError: vi.fn(),
+      setRunning: vi.fn(),
+      confirmReset: () => true,
+      relinquishEditor: vi.fn(),
+    };
+    coordinator.attachHost(otherHost);
+    const setProject = vi.spyOn(coordinator, 'setProject');
+
+    component.ionViewWillEnter();
+
+    expect(setProject).toHaveBeenCalledWith(PROJECT_REF);
+  });
+
   it('keeps the active page owned when a previously cached page leaves', async () => {
     const component = await create();
     const coordinator = TestBed.inject(ChallengePageCoordinator);

@@ -7442,6 +7442,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       // and re-reads the now-current matched route before reopening.
       challenge.attachHost(this.challengeHost);
       challenge.bindRoute(this.route);
+      // A hidden cached page's project subscription is fenced so it can never
+      // overwrite the active page's context. Re-assert this page's own project
+      // as it becomes visible again; otherwise the coordinator can keep
+      // another page's project while this route's challenge pin is current.
+      challenge.setProject(this.project?.ref);
       challenge.syncFromRoute();
       challenge.reenter();
     }
