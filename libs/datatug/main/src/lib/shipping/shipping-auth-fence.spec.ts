@@ -41,7 +41,7 @@ describe('Shipping initial native authentication fence', () => {
                   componentId: 'shipping-investigation',
                   version: 1,
                   digest: 'a'.repeat(64),
-                  sourceCommit: 'cb841345e88d01229857b2bdb51cc07f4ef4bec7',
+                  sourceCommit: 'f97d71ea1b16e4494f4b57e42c5dbc43234930b9',
                 },
                 exists: false,
               }),

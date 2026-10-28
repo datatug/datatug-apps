@@ -36,7 +36,18 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 1000 }], ['mo
       // Unrelated auto charts may show their normal network error; this is a held-result layout check.
       await context.route('https://*.demodb.dev/**', route => route.abort());
       await context.route(url => url.origin === localOrigin && url.pathname.startsWith('/__datatug_public_ovdb/demodb/'), route => route.abort());
-      await page.goto('/project/github.com/datatug/datatug-demo-project/demo-project-1/-/board/showcase');
+      // Start presentation assertions after the pinned board has loaded, rather
+      // than spending their five-second budget on Angular's lazy bootstrap.
+      const [boardResponse] = await Promise.all([
+        page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === 'GET'
+            && url.origin === 'https://raw.githubusercontent.com'
+            && /^\/datatug\/datatug-demo-project\/[a-f0-9]{40}\/demo-project-1\/boards\/showcase\/board\.json$/.test(url.pathname);
+        }),
+        page.goto('/project/github.com/datatug/datatug-demo-project/demo-project-1/-/board/showcase'),
+      ]);
+      expect(boardResponse.status()).toBe(200);
       const inspector = page.locator('ion-card').filter({ hasText: 'Inspect saved query results' }).first();
       await expect(inspector).toBeVisible();
       await expect.poll(() => inspector.locator('xpath=../..').evaluate(el => el.clientWidth / (el.parentElement?.clientWidth ?? 1))).toBeGreaterThan(0.98);
