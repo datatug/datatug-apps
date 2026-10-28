@@ -8,16 +8,12 @@ import { join } from 'node:path';
 import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 import { activePage } from './journey/helpers/active-page';
+import { drainRoutes } from './helpers/drain-routes';
 
 // Stop producers before removing routes; draining with wait keeps real request
 // errors visible and lets the guard account for every in-flight request before
 // its automatic fixture summarizes this test's counters.
-test.afterEach(async ({ context }) => {
-  const pages = context.pages();
-  await Promise.all(pages.map((page) => page.goto('about:blank')));
-  await Promise.all(pages.map((page) => page.unrouteAll({ behavior: 'wait' })));
-  await context.unrouteAll({ behavior: 'wait' });
-});
+test.afterEach(async ({ context }) => drainRoutes(context));
 
 /**
  * S136 (founder ruling 2026-09-11: "Not a single page is loading from side
