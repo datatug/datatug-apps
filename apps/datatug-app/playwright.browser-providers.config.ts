@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { APP_ORIGIN } from './e2e/browser-providers/state';
 
@@ -9,6 +10,30 @@ import { APP_ORIGIN } from './e2e/browser-providers/state';
  * shared local-stack port and no third-party host.
  */
 const port = new URL(APP_ORIGIN).port;
+
+/**
+ * The Firestore emulator needs a real Java runtime. `/usr/bin/java` is a stub
+ * on a machine without one, so prefer an explicit JAVA_HOME or Homebrew's
+ * OpenJDK 21 (the same prerequisite the checkout lane documents).
+ */
+const javaHome =
+  process.env['JAVA_HOME'] ||
+  (existsSync('/opt/homebrew/opt/openjdk@21/bin/java')
+    ? '/opt/homebrew/opt/openjdk@21'
+    : undefined);
+/** webServer.env is a plain string map; never hand it undefined entries. */
+const inheritedEnv: Record<string, string> = Object.fromEntries(
+  Object.entries(process.env).filter(
+    (entry): entry is [string, string] => entry[1] !== undefined,
+  ),
+);
+const emulatorEnv: Record<string, string> = javaHome
+  ? {
+      ...inheritedEnv,
+      JAVA_HOME: javaHome,
+      PATH: `${javaHome}/bin:${process.env['PATH'] ?? ''}`,
+    }
+  : inheritedEnv;
 
 export default defineConfig({
   testDir: './e2e/browser-providers',
@@ -44,6 +69,7 @@ export default defineConfig({
       url: 'http://127.0.0.1:19180',
       reuseExistingServer: false,
       timeout: 120_000,
+      env: emulatorEnv,
       gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 10_000 },
     },
     {

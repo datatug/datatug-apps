@@ -1,23 +1,27 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareGithubPins } from '../helpers/github-pins-setup';
 import { cleanupOwned } from './cleanup';
+import { startOwnedProxy } from './fixture-process';
 import {
   APP_ORIGIN,
+  OWNED_PREFIX,
+  PROXY_DELAY_MS,
   freePort,
   readFixtureState,
   runtimeDir,
   statePath,
+  writeFixtureState,
   type BrowserProviderFixtureState,
+  type ComposeOwnership,
 } from './state';
 
 const COUCH_IMAGE =
   'apache/couchdb@sha256:d6bc2568f38d9f568afdc09cb33b871608db861201d885e34769878049da43f2';
 const COUCH_DATABASE = 'browser_provider_orders';
 const POSTGREST_API_KEY = 'sb_publishable_datatug_e2e_browser_provider';
-const DELAY_MS = 1200;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,12 +64,40 @@ function mintJwt(secret: string, role: string, expiresInSeconds: number): string
   return `${header}.${payload}.${signature}`;
 }
 
+/** Secrets this run must never print, in any message, on any path. */
+const secrets = new Set<string>();
+
+function scrub(text: string): string {
+  let sanitized = text;
+  for (const secret of secrets)
+    if (secret) sanitized = sanitized.split(secret).join('[redacted]');
+  return sanitized;
+}
+
 function run(args: string[], env?: NodeJS.ProcessEnv): string {
-  return execFileSync('docker', args, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...env },
-  });
+  try {
+    return execFileSync('docker', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ...env },
+    });
+  } catch (error) {
+    // Never rethrow execFileSync's message: it contains the full command line,
+    // and `docker run` carries a container password in it.
+    const failure = error as { stderr?: Buffer | string };
+    const stderr = (
+      typeof failure.stderr === 'string'
+        ? failure.stderr
+        : (failure.stderr?.toString?.() ?? '')
+    ).trim();
+    throw new Error(
+      scrub(stderr || `docker ${args[0] ?? ''} exited unsuccessfully`)
+        .split('\n')
+        .slice(0, 3)
+        .join(' '),
+      { cause: error },
+    );
+  }
 }
 
 async function couchAdmin(
@@ -85,45 +117,53 @@ async function couchAdmin(
   });
 }
 
-async function startProxy(
-  port: number,
-  target: string,
-  method: string,
-  pathPattern: string,
-  log: string,
-): Promise<{ pid: number; log: string }> {
-  const fd = openSync(log, 'a');
-  const child = spawn(
-    process.execPath,
-    [
-      join(__dirname, 'delay-proxy.mjs'),
-      String(port),
-      target,
-      String(DELAY_MS),
-      method,
-      pathPattern,
-    ],
-    { stdio: ['ignore', fd, fd] },
-  );
-  if (!child.pid) throw new Error('The owned delay proxy did not start.');
-  await waitFor(`delay proxy on ${port}`, 10_000, async () => {
-    const response = await fetch(`http://127.0.0.1:${port}/__health`);
-    return response.ok;
-  });
-  return { pid: child.pid, log };
+interface PortBinding {
+  readonly HostIp?: string;
+  readonly HostPort?: string;
+}
+
+function portBindings(container: string): Record<string, readonly PortBinding[]> {
+  const raw = run([
+    'inspect',
+    '--format',
+    '{{json .HostConfig.PortBindings}}',
+    container,
+  ]).trim();
+  return JSON.parse(raw || '{}') as Record<string, readonly PortBinding[]>;
+}
+
+/**
+ * Proves the host publish really is loopback-only: a comment in compose.yml is
+ * not evidence, the daemon's own PortBindings is.
+ */
+function assertLoopbackBindings(
+  what: string,
+  container: string,
+  containerPort: string,
+  hostPort: number,
+): void {
+  const entries = portBindings(container)[containerPort] ?? [];
+  if (entries.length !== 1)
+    throw new Error(
+      `${what} must publish exactly one host port for ${containerPort}, saw ${entries.length}`,
+    );
+  const [binding] = entries;
+  if (binding.HostIp !== '127.0.0.1' || binding.HostPort !== String(hostPort))
+    throw new Error(
+      `${what} binds ${binding.HostIp ?? '*'}:${binding.HostPort ?? '?'}, want 127.0.0.1:${hostPort}`,
+    );
 }
 
 async function setup(): Promise<void> {
   prepareGithubPins();
+  if (new URL(APP_ORIGIN).hostname !== '127.0.0.1')
+    throw new Error(`${APP_ORIGIN} is not this lane's owned loopback app origin.`);
   const runId = `${Date.now()}-${process.pid}`;
-  const owned = `datatug-browser-provider-${runId}`;
+  const owned = `${OWNED_PREFIX}${runId}`;
   const couchContainer = owned;
   const composeProject = owned;
   const runtime = runtimeDir();
   mkdirSync(runtime, { recursive: true });
-
-  // This lane's app/emulator ports are its own (see playwright config); the
-  // Playwright webServer owns them and fails rather than reusing another owner.
 
   const [couchPort, postgresPort, postgrestPort, couchProxyPort, postgrestProxyPort] =
     await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()]);
@@ -132,15 +172,47 @@ async function setup(): Promise<void> {
   const reader = `reader_${randomBytes(6).toString('hex')}`;
   const readerPassword = `reader-${randomBytes(12).toString('hex')}`;
   const jwtSecret = randomBytes(32).toString('hex');
+  for (const secret of [adminPassword, readerPassword, jwtSecret])
+    secrets.add(secret);
 
   const couchDirect = `http://127.0.0.1:${couchPort}`;
   const couchProxy = `http://127.0.0.1:${couchProxyPort}`;
   const postgrestDirect = `http://127.0.0.1:${postgrestPort}`;
   const postgrestProxy = `http://127.0.0.1:${postgrestProxyPort}`;
 
-  const state: BrowserProviderFixtureState = {
+  const composeConfig = join(__dirname, 'compose.yml');
+  const composeEnv = Object.freeze({
+    POSTGRES_PORT: String(postgresPort),
+    POSTGREST_PORT: String(postgrestPort),
+    BROWSER_PROVIDER_JWT_SECRET: jwtSecret,
+    BROWSER_PROVIDER_CORS_ORIGIN: APP_ORIGIN,
+  });
+  const compose: ComposeOwnership = Object.freeze({
+    project: composeProject,
+    configFiles: Object.freeze([composeConfig]),
+    workingDir: __dirname,
+    env: composeEnv,
+  });
+  const composeArgs = [
+    'compose',
+    '--project-name',
+    composeProject,
+    '--file',
+    composeConfig,
+    '--project-directory',
+    __dirname,
+  ];
+
+  /**
+   * The initial record already holds the exact Compose invocation, so even a
+   * failure during `up` leaves enough to retry `down` with the same
+   * interpolation values.
+   */
+  let state: BrowserProviderFixtureState = {
     runId,
     appOrigin: APP_ORIGIN,
+    runtimeDir: runtime,
+    statePath: statePath(),
     couch: {
       container: couchContainer,
       adminPassword,
@@ -151,7 +223,7 @@ async function setup(): Promise<void> {
       proxyUrl: `${couchProxy}/${COUCH_DATABASE}`,
     },
     postgrest: {
-      composeProject,
+      compose,
       directUrl: `${postgrestDirect}/`,
       proxyUrl: `${postgrestProxy}/`,
       bearer: '',
@@ -161,40 +233,37 @@ async function setup(): Promise<void> {
     proxies: [],
     logs: [],
   };
-  writeFileSync(statePath(), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-
-  const fail = (message: string): never => {
-    const cleanupFailures = cleanupOwned(state);
-    throw new Error(
-      cleanupFailures.length
-        ? `${message}\nOwned fixture cleanup also failed: ${cleanupFailures.join('; ')}`
-        : message,
-    );
+  const persist = (next: BrowserProviderFixtureState): void => {
+    state = next;
+    writeFixtureState(next);
   };
+  persist(state);
 
   try {
     run(['version', '--format', '{{.Server.Version}}']);
     run(['compose', 'version']);
   } catch {
-    fail('Docker with Compose is required by the browser-provider acceptance lane.');
+    throw new Error('Docker with Compose is required by the browser-provider acceptance lane.');
   }
 
   // --- CouchDB 3.5.3 -------------------------------------------------------
-  try {
-    run([
-      'run', '-d', '--name', couchContainer,
-      '-e', 'COUCHDB_USER=admin',
-      '-e', `COUCHDB_PASSWORD=${adminPassword}`,
-      '-p', `127.0.0.1:${couchPort}:5984`,
-      COUCH_IMAGE,
-    ]);
-  } catch (error) {
-    fail(`could not start the owned CouchDB fixture: ${(error as Error).message}`);
-  }
+  run([
+    'run', '-d', '--name', couchContainer,
+    '-e', 'COUCHDB_USER=admin',
+    '-e', `COUCHDB_PASSWORD=${adminPassword}`,
+    '-p', `127.0.0.1:${couchPort}:5984`,
+    COUCH_IMAGE,
+  ]);
+  // Record the exact container identity before awaiting readiness, so teardown
+  // can verify it later even if this setup dies right here.
+  const couchContainerId = run(['inspect', '--format', '{{.Id}}', couchContainer]).trim();
+  persist({ ...state, couch: { ...state.couch, containerId: couchContainerId } });
+  assertLoopbackBindings('owned CouchDB', couchContainerId, '5984/tcp', couchPort);
+
   await waitFor('CouchDB _up', 120_000, async () => {
     const response = await fetch(`${couchDirect}/_up`);
     return response.ok;
-  }).catch((error) => fail(String(error)));
+  });
 
   await couchAdmin(couchDirect, adminPassword, 'PUT', '/_users').catch(() => undefined);
   await couchAdmin(couchDirect, adminPassword, 'PUT', `/_users/org.couchdb.user:${reader}`, {
@@ -261,41 +330,70 @@ async function setup(): Promise<void> {
     body: '{"probe":true}',
   });
   if (couchWriterProbe.status !== 403)
-    fail(`CouchDB reader write probe exited HTTP ${couchWriterProbe.status}, want 403`);
+    throw new Error(
+      `CouchDB reader write probe exited HTTP ${couchWriterProbe.status}, want 403`,
+    );
 
   // --- PostgreSQL 17 + PostgREST 16.5 -------------------------------------
-  try {
-    run(
-      [
-        'compose', '-p', composeProject, '-f', join(__dirname, 'compose.yml'),
-        'up', '-d',
-      ],
-      {
-        POSTGRES_PORT: String(postgresPort),
-        POSTGREST_PORT: String(postgrestPort),
-        BROWSER_PROVIDER_JWT_SECRET: jwtSecret,
-        BROWSER_PROVIDER_CORS_ORIGIN: APP_ORIGIN,
-      },
-    );
-  } catch (error) {
-    fail(`could not start the owned PostgreSQL/PostgREST fixture: ${(error as Error).message}`);
-  }
+  run([...composeArgs, 'up', '-d'], composeEnv);
+  const postgresId = run([...composeArgs, 'ps', '-q', 'postgres'], composeEnv).trim();
+  const postgrestId = run([...composeArgs, 'ps', '-q', 'postgrest'], composeEnv).trim();
+  if (!postgresId || !postgrestId)
+    throw new Error('The owned Compose project did not start both fixture services.');
+  assertLoopbackBindings('owned PostgreSQL', postgresId, '5432/tcp', postgresPort);
+  assertLoopbackBindings('owned PostgREST', postgrestId, '3000/tcp', postgrestPort);
+
   await waitFor('PostgREST', 120_000, async () => {
     const response = await fetch(`${postgrestDirect}/`);
     return response.headers.get('server')?.startsWith('postgrest/16.5') === true;
-  }).catch((error) => fail(String(error)));
+  });
 
   const bearer = mintJwt(jwtSecret, 'app_reader', 3600);
   const expiredBearer = mintJwt(jwtSecret, 'app_reader', -3600);
-  const stateWithToken: BrowserProviderFixtureState = {
+  secrets.add(bearer);
+  secrets.add(expiredBearer);
+  persist({
     ...state,
     postgrest: { ...state.postgrest, bearer, expiredBearer },
-  };
+  });
   const ordersProbe = await fetch(`${postgrestDirect}/orders?select=id&limit=1`, {
     headers: { authorization: `Bearer ${bearer}`, apikey: POSTGREST_API_KEY },
   });
   if (!ordersProbe.ok)
-    fail(`the seeded PostgREST relation is not readable by app_reader: HTTP ${ordersProbe.status}`);
+    throw new Error(
+      `the seeded PostgREST relation is not readable by app_reader: HTTP ${ordersProbe.status}`,
+    );
+
+  // A real negative write: the grants and RLS in seed.sql are only a claim
+  // until the reader role is actually refused by PostgREST.
+  const writeProbe = await fetch(`${postgrestDirect}/orders`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${bearer}`,
+      apikey: POSTGREST_API_KEY,
+      'content-type': 'application/json',
+      prefer: 'return=minimal',
+    },
+    body: JSON.stringify({
+      id: 900001,
+      title: 'browser-provider write probe',
+      amount: 1,
+      nullable: null,
+      payload: { probe: true },
+      created_at: new Date().toISOString(),
+    }),
+  });
+  if (writeProbe.status !== 401 && writeProbe.status !== 403)
+    throw new Error(
+      `PostgREST reader write probe exited HTTP ${writeProbe.status}, want 401 or 403`,
+    );
+  const writeLeak = (await (
+    await fetch(`${postgrestDirect}/orders?id=eq.900001&select=id`, {
+      headers: { authorization: `Bearer ${bearer}`, apikey: POSTGREST_API_KEY },
+    })
+  ).json()) as unknown[];
+  if (writeLeak.length)
+    throw new Error('PostgREST accepted a reader write: the probe row is readable.');
 
   // --- Exact-origin CORS, checked before a browser is opened ---------------
   const couchPreflight = await fetch(`${couchDirect}/${COUCH_DATABASE}/_find`, {
@@ -307,7 +405,7 @@ async function setup(): Promise<void> {
     },
   });
   if (couchPreflight.headers.get('access-control-allow-origin') !== APP_ORIGIN)
-    fail(`CouchDB CORS does not allow ${APP_ORIGIN}`);
+    throw new Error(`CouchDB CORS does not allow ${APP_ORIGIN}`);
   const postgrestPreflight = await fetch(`${postgrestDirect}/orders`, {
     method: 'OPTIONS',
     headers: {
@@ -317,27 +415,58 @@ async function setup(): Promise<void> {
     },
   });
   if (postgrestPreflight.headers.get('access-control-allow-origin') !== APP_ORIGIN)
-    fail(`PostgREST CORS does not allow ${APP_ORIGIN}`);
+    throw new Error(`PostgREST CORS does not allow ${APP_ORIGIN}`);
 
   // --- Owned delay proxies: real vendor bytes, bounded delay ----------------
+  const startProxy = (
+    port: number,
+    target: string,
+    method: string,
+    pathPattern: string,
+    log: string,
+  ) =>
+    startOwnedProxy(
+      {
+        script: join(__dirname, 'delay-proxy.mjs'),
+        port,
+        target,
+        delayMs: PROXY_DELAY_MS,
+        method,
+        pathPattern,
+        log,
+        token: `${owned}-proxy-${port}`,
+      },
+      {
+        spawned: (proxy) =>
+          persist({
+            ...state,
+            proxies: [...state.proxies, proxy],
+            logs: [...state.logs, log],
+          }),
+        stopped: (proxy) =>
+          persist({
+            ...state,
+            proxies: state.proxies.filter((ownedProxy) => ownedProxy.pid !== proxy.pid),
+            logs: state.logs.filter((ownedLog) => ownedLog !== proxy.log),
+          }),
+      },
+    );
+
   const couchLog = join(runtime, 'couch-proxy.log');
   const postgrestLog = join(runtime, 'postgrest-proxy.log');
-  const proxies = [
-    await startProxy(couchProxyPort, couchDirect, 'POST', '/_find$', couchLog),
-    await startProxy(postgrestProxyPort, postgrestDirect, 'GET', '^/orders$', postgrestLog),
-  ];
-  const finalState: BrowserProviderFixtureState = {
-    ...stateWithToken,
-    proxies,
-    logs: [couchLog, postgrestLog],
-  };
-  writeFileSync(statePath(), `${JSON.stringify(finalState, null, 2)}\n`, { mode: 0o600 });
+  await startProxy(couchProxyPort, couchDirect, 'POST', '/_find$', couchLog);
+  await startProxy(postgrestProxyPort, postgrestDirect, 'GET', '^/orders$', postgrestLog);
+
   process.stdout.write(
     `browser-provider fixtures ready: CouchDB ${couchDirect}/${COUCH_DATABASE}, PostgREST ${postgrestDirect}, app ${APP_ORIGIN}\n`,
   );
 }
 
-/** Cleans this run's own resources when setup fails before Playwright's teardown. */
+/**
+ * Cleans this run's own resources when setup fails before Playwright's
+ * teardown. Cleanup never discards a partial removal: the exact ownership
+ * record survives so the next attempt can retry with the same environment.
+ */
 export default async function globalSetup(): Promise<void> {
   try {
     await setup();
@@ -350,9 +479,11 @@ export default async function globalSetup(): Promise<void> {
     }
     const cleanupFailures = cleanupOwned(state);
     throw new Error(
-      cleanupFailures.length
-        ? `${(error as Error).message}\nOwned fixture cleanup also failed: ${cleanupFailures.join('; ')}`
-        : (error as Error).message,
+      scrub(
+        cleanupFailures.length
+          ? `${(error as Error).message}\nOwned fixture cleanup also failed: ${cleanupFailures.join('; ')}`
+          : (error as Error).message,
+      ),
       { cause: error },
     );
   }

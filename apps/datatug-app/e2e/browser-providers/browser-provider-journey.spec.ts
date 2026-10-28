@@ -5,8 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
-import { readFixtureState, type BrowserProviderFixtureState } from './state';
+import type { Page, Request } from '@playwright/test';
+import { PROXY_DELAY_MS, readFixtureState, type BrowserProviderFixtureState } from './state';
 
 const PROJECT_BASE =
   '/project/github.com/datatug/datatug-demo-project/demo-project-1/-';
@@ -16,6 +16,12 @@ interface ProviderCase {
   readonly queryId: string;
   readonly resource: string;
   readonly title: string;
+  readonly queryMethod: 'GET' | 'POST';
+  readonly identityColumn: string;
+  readonly fractionColumn: string;
+  readonly fields: readonly string[];
+  readonly identityText: (sequence: number) => string;
+  readonly fractionText: (sequence: number) => string;
   readonly badCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
   readonly goodCredential: (fixture: BrowserProviderFixtureState) => Record<string, string>;
   readonly endpoint: (fixture: BrowserProviderFixtureState) => string;
@@ -27,6 +33,12 @@ const CASES: readonly ProviderCase[] = [
     queryId: 'browser-provider/couch-orders',
     resource: 'browser_provider_orders',
     title: 'CouchDB',
+    queryMethod: 'POST',
+    identityColumn: '_id',
+    fractionColumn: 'score',
+    fields: ['_id', 'name', 'score', 'nullable', 'payload'],
+    identityText: (sequence) => `order-${String(sequence).padStart(3, '0')}`,
+    fractionText: (sequence) => String((sequence % 40) / 4),
     endpoint: (fixture) => fixture.couch.proxyUrl,
     badCredential: (fixture) => ({
       username: fixture.couch.user,
@@ -42,6 +54,12 @@ const CASES: readonly ProviderCase[] = [
     queryId: 'browser-provider/pg-orders',
     resource: 'orders',
     title: 'PostgREST',
+    queryMethod: 'GET',
+    identityColumn: 'id',
+    fractionColumn: 'amount',
+    fields: ['id', 'title', 'amount', 'nullable', 'payload'],
+    identityText: (sequence) => String(sequence),
+    fractionText: (sequence) => String(sequence / 4),
     endpoint: (fixture) => fixture.postgrest.proxyUrl,
     badCredential: (fixture) => ({
       apiKey: fixture.postgrest.apiKey,
@@ -104,7 +122,7 @@ function scratchProject(): string {
   return directory;
 }
 
-async function signUpAndSignIn(page: Page): Promise<string> {
+async function signUpAndSignIn(page: Page): Promise<void> {
   const email = `browser-provider-${crypto.randomUUID()}@example.test`;
   const password = `local-browser-provider-${crypto.randomUUID()}`;
   const signup = await page.request.post(
@@ -139,7 +157,6 @@ async function signUpAndSignIn(page: Page): Promise<string> {
       { timeout: 20_000 },
     )
     .toBe(true);
-  return email;
 }
 
 function queryUrl(id: string): string {
@@ -339,6 +356,158 @@ async function assertNoSecrets(
       expect(text, `${where} must not retain a credential`).not.toContain(secret);
 }
 
+// ---- cancellation proof --------------------------------------------------
+
+/** The recorded log of the owned proxy this provider queries through. */
+function proxyLogPath(
+  fixture: BrowserProviderFixtureState,
+  provider: ProviderCase,
+): string {
+  const port = Number(new URL(provider.endpoint(fixture)).port);
+  const proxy = fixture.proxies.find((candidate) => candidate.port === port);
+  if (!proxy)
+    throw new Error(`No owned delay proxy is recorded for ${provider.title}.`);
+  return proxy.log;
+}
+
+/** The provider request itself, not a health/test/discovery call. */
+function isNativeQueryRequest(
+  url: string,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): boolean {
+  const expected = new URL(provider.endpoint(fixture));
+  const actual = new URL(url);
+  return actual.origin === expected.origin && actual.pathname === expected.pathname;
+}
+
+function waitForNativeQueryStart(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): Promise<Request> {
+  return page.waitForRequest(
+    (request) =>
+      request.method() === provider.queryMethod &&
+      isNativeQueryRequest(request.url(), provider, fixture),
+    { timeout: 30_000 },
+  );
+}
+
+async function beginRun(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): Promise<Request> {
+  const started = waitForNativeQueryStart(page, provider, fixture);
+  await page.getByTestId('workspace-run').click();
+  return started;
+}
+
+async function beginNextPage(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): Promise<Request> {
+  const started = waitForNativeQueryStart(page, provider, fixture);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  return started;
+}
+
+/**
+ * Cancels the request the browser actually started, through the normal editor
+ * control, and requires the browser to report that same request aborted. It
+ * never substitutes a mocked result.
+ */
+async function cancelNativeRequest(page: Page, request: Request): Promise<void> {
+  const aborted = page.waitForEvent('requestfailed', {
+    predicate: (failed: Request) =>
+      failed.method() === request.method() && failed.url() === request.url(),
+    timeout: 30_000,
+  });
+  const cancel = page.getByTestId('browser-provider-cancel');
+  await expect(cancel).toBeVisible();
+  await cancel.click();
+  const failure = await aborted;
+  expect(failure.failure()?.errorText ?? '').toMatch(/ABORT|CANCEL|NS_BINDING/iu);
+  await expect(cancel).toHaveCount(0);
+}
+
+/**
+ * Over the full proxy hold delay, a cancelled request must never be forwarded
+ * and no result may appear. The proxy's own scoped event lines are the
+ * evidence; the delay window is the point, not a workaround for a missing
+ * signal.
+ */
+async function expectCancelledBeforeForward(
+  page: Page,
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+  offset: number,
+): Promise<void> {
+  await page.waitForTimeout(PROXY_DELAY_MS + 800);
+  const appended = readFileSync(proxyLogPath(fixture, provider), 'utf8').slice(offset);
+  expect(appended).toMatch(
+    new RegExp(`cancel-before-forward ${provider.queryMethod} `, 'u'),
+  );
+  expect(appended).not.toMatch(
+    new RegExp(`^forward ${provider.queryMethod} `, 'mu'),
+  );
+}
+
+// ---- native values -------------------------------------------------------
+
+function sequenceOf(provider: ProviderCase, id: string): number {
+  if (provider.id === 'couchdb') {
+    const match = /^order-(\d+)$/u.exec(id);
+    if (!match) throw new Error(`Unexpected CouchDB identity ${JSON.stringify(id)}`);
+    return Number(match[1]);
+  }
+  const sequence = Number(id);
+  if (!Number.isInteger(sequence) || sequence <= 0)
+    throw new Error(`Unexpected PostgREST identity ${JSON.stringify(id)}`);
+  return sequence;
+}
+
+/**
+ * Proves the grid holds the provider's native values on this page: the row
+ * identity, a real fraction, a native JSON object, and an actually NULL cell
+ * (drawn as the grid's dimmed `null`, never an empty string). The first row is
+ * derived from the exported page itself, so it does not assume an ordering.
+ */
+async function assertNativePage(
+  page: Page,
+  provider: ProviderCase,
+  ids: readonly string[],
+): Promise<void> {
+  const sequence = sequenceOf(provider, ids[0]);
+  const row = page.locator('.ag-center-cols-container .ag-row').first();
+  await expect(row.locator(`.ag-cell[col-id="${provider.identityColumn}"]`)).toHaveText(
+    provider.identityText(sequence),
+  );
+  await expect(row.locator(`.ag-cell[col-id="${provider.fractionColumn}"]`)).toHaveText(
+    provider.fractionText(sequence),
+  );
+  await expect(row.locator('.ag-cell[col-id="payload"]')).toContainText(
+    `"sequence":${sequence}`,
+  );
+  const nullable = row.locator('.ag-cell[col-id="nullable"]');
+  if (sequence % 5 === 0) {
+    await expect(nullable).toHaveClass(/dt-rg-null/u);
+    await expect(nullable).toHaveText('null');
+  } else {
+    await expect(nullable).toHaveText(`note-${sequence}`);
+    await expect(nullable).not.toHaveClass(/dt-rg-null/u);
+  }
+  // Every page contains real NULLs; the grid must draw one as a NULL, and it
+  // must be a cell of the native `nullable` column.
+  const nullCells = page.locator('.ag-cell[col-id="nullable"].dt-rg-null');
+  await expect(nullCells.first()).toBeVisible();
+  await expect(nullCells.first()).toHaveText('null');
+}
+
+// ---- the journey ---------------------------------------------------------
+
 async function journey(
   page: Page,
   provider: ProviderCase,
@@ -371,42 +540,42 @@ async function journey(
   await connect(page, provider);
   await page.screenshot({ path: evidence('03-connected.png'), fullPage: true });
 
-  // Cancel the first execute while the provider request is in flight.
-  await page.getByTestId('workspace-run').click();
-  const cancel = page.getByTestId('browser-provider-cancel');
-  await expect(cancel).toBeVisible();
-  await cancel.click();
-  await expect(cancel).toHaveCount(0);
+  const log = proxyLogPath(fixture, provider);
+
+  // Cancel the first execute while the provider request is in flight. The
+  // browser must abort that exact native request, and the proxy must never
+  // forward the cancelled call.
+  const runStarted = await beginRun(page, provider, fixture);
+  const runOffset = readFileSync(log, 'utf8').length;
+  await cancelNativeRequest(page, runStarted);
   await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
   await assertNoRunFailure(page);
+  await expectCancelledBeforeForward(page, provider, fixture, runOffset);
 
   // First page, then cancel a later-page request without corrupting it.
   await runToFirstPage(page);
   const firstIds = await exportIds(page);
   expect(firstIds).toHaveLength(100);
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(cancel).toBeVisible();
-  await cancel.click();
-  await expect(cancel).toHaveCount(0);
+  await assertNativePage(page, provider, firstIds);
+  const pageOffset = readFileSync(log, 'utf8').length;
+  const nextStarted = await beginNextPage(page, provider, fixture);
+  await cancelNativeRequest(page, nextStarted);
   await expectPage(page, /Rows 1.*100/u, 100);
   await assertNoRunFailure(page);
+  await expectCancelledBeforeForward(page, provider, fixture, pageOffset);
 
   // A fresh run proves every page, with no duplicate and no silent cap.
   await runToFirstPage(page);
-  // Native data on the first page: identity, a real fraction, a NULL and a JSON object.
-  const firstRow = page.locator('.ag-center-cols-container .ag-row').first();
-  await expect(firstRow).toContainText(
-    provider.id === 'couchdb' ? 'order-001' : 'Order 1',
-  );
-  await expect(firstRow).toContainText('0.25');
-  await expect(firstRow).toContainText('"sequence":1');
   const pageOne = await exportIds(page);
+  await assertNativePage(page, provider, pageOne);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expectPage(page, /Rows 101.*200/u, 100);
   const pageTwo = await exportIds(page);
+  await assertNativePage(page, provider, pageTwo);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expectPage(page, /Rows 201.*250.*of 250/u, 50);
   const pageThree = await exportIds(page);
+  await assertNativePage(page, provider, pageThree);
   const allIds = [...pageOne, ...pageTwo, ...pageThree];
   expect(new Set(allIds).size).toBe(250);
   expect(allIds).toHaveLength(250);
@@ -439,6 +608,52 @@ async function journey(
     ).toHaveValue('');
   }
   await page.screenshot({ path: evidence('05-reopened-without-credentials.png'), fullPage: true });
+  await fillCredentials(page, provider.goodCredential(fixture));
+  await testGoodCredentials(page);
+  await discoverResource(page, provider);
+  await connect(page, provider);
+  await runToFirstPage(page);
+
+  // Cold reload: the signed-in identity and the non-secret profile survive,
+  // while the page-memory provider connection and its credentials do not.
+  await page.reload();
+  await expect(page).not.toHaveURL(/\/login/u);
+  await expect(page.getByTestId('browser-provider-source')).toBeVisible();
+  await expect(page.getByTestId('browser-provider-active-source')).toHaveCount(0);
+  await openConnectionDialog(page);
+  const reloaded = page
+    .locator('[data-testid^="browser-provider-profile-"]')
+    .first();
+  await expect(reloaded).toBeVisible();
+  await expect(reloaded).toContainText(provider.resource);
+  await expect(reloaded).toContainText(provider.endpoint(fixture));
+  await reloaded.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.getByTestId('browser-provider-form')).toBeVisible();
+  await expect(page.getByText(/Saved settings restored/u)).toBeVisible();
+  await expect(
+    page.getByTestId('browser-provider-endpoint').locator('input'),
+  ).toHaveValue(provider.endpoint(fixture));
+  await expect(
+    page.getByTestId('browser-provider-resource').locator('input'),
+  ).toHaveValue(provider.resource);
+  for (const field of Object.keys(provider.goodCredential(fixture))) {
+    await expect(
+      page
+        .getByTestId(`browser-provider-credential-${field}`)
+        .locator('input:not(.cloned-input)'),
+    ).toHaveValue('');
+  }
+  // The selected fields were saved with the profile and are restored as-is.
+  const restoredInputs = await page
+    .locator('section[data-testid="browser-provider-form"] ion-input input')
+    .evaluateAll((inputs) =>
+      inputs.map((input) => (input as HTMLInputElement).value),
+    );
+  expect(restoredInputs).toContain(provider.fields.join(', '));
+  await page.screenshot({ path: evidence('06-cold-reload-restored.png'), fullPage: true });
+
+  // The normal path still works after the reload: re-enter credentials,
+  // reconnect and query for real.
   await fillCredentials(page, provider.goodCredential(fixture));
   await testGoodCredentials(page);
   await discoverResource(page, provider);

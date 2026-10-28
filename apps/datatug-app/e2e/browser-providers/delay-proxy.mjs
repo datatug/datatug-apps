@@ -7,18 +7,39 @@
  * and path is held for a bounded delay so the browser has an in-flight request
  * to cancel. CORS preflight (OPTIONS) is never delayed.
  *
- * argv: listenPort targetOrigin delayMs matchMethod pathRegExp
+ * Cancellation is handled from the moment a request arrives: close/abort
+ * listeners are installed BEFORE the hold, the hold timer is cleared, and a
+ * request whose client went away is never forwarded at all. It therefore
+ * cannot produce a vendor result after the browser cancelled the request.
+ *
+ * argv: listenPort targetOrigin delayMs matchMethod pathRegExp --owner <token>
+ * (the owner token is only an identity marker for teardown; it is never used
+ * to route or alter traffic).
  */
 import { createServer, request as httpRequest } from 'node:http';
 
-const [port, target, delayMs, matchMethod, pathRegExp] = process.argv.slice(2);
+const [, , port, target, delayMs, matchMethod, pathRegExp] = process.argv;
+const ownerAt = process.argv.indexOf('--owner');
+const owner = ownerAt > 0 ? process.argv[ownerAt + 1] : '';
 if (!port || !target) {
-  console.error('usage: delay-proxy.mjs <port> <targetOrigin> <delayMs> <method> <pathRegex>');
+  console.error('usage: delay-proxy.mjs <port> <targetOrigin> <delayMs> <method> <pathRegex> [--owner <token>]');
   process.exit(2);
 }
 const targetUrl = new URL(target);
 const pattern = pathRegExp ? new RegExp(pathRegExp) : undefined;
 const delay = Number(delayMs || 0);
+
+/** Scoped, non-secret event line: the cancellation check reads these instead of a mock. */
+function record(event, method, url) {
+  const path = (() => {
+    try {
+      return new URL(url || '/', 'http://proxy.invalid').pathname;
+    } catch {
+      return String(url);
+    }
+  })();
+  process.stdout.write(`${event} ${method} ${path} owner=${owner || 'none'}\n`);
+}
 
 const server = createServer((request, response) => {
   if (request.url === '/__health') {
@@ -30,8 +51,43 @@ const server = createServer((request, response) => {
   const delayed =
     !!pattern && request.method === matchMethod && pattern.test(pathname);
 
+  let upstream;
+  let timer;
+  let cancelled = false;
+
+  const cancel = (reason) => {
+    if (cancelled) return;
+    cancelled = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (upstream) {
+      upstream.destroy();
+      upstream = undefined;
+    }
+    if (!response.writableEnded) {
+      record(`${reason}-before-forward`, request.method || '?', request.url);
+      try {
+        response.destroy();
+      } catch {
+        // The socket is already gone; nothing to close.
+      }
+    }
+  };
+
+  // Installed before the hold: a browser abort during the delay must cancel
+  // the timer, never let a cancelled request through afterwards.
+  request.on('aborted', () => cancel('cancel'));
+  request.on('error', () => cancel('cancel'));
+  response.on('close', () => {
+    if (!response.writableEnded) cancel('cancel');
+  });
+
   const forward = () => {
-    const upstream = httpRequest(
+    timer = undefined;
+    if (cancelled) return;
+    const outgoing = httpRequest(
       {
         hostname: targetUrl.hostname,
         port: targetUrl.port,
@@ -43,6 +99,11 @@ const server = createServer((request, response) => {
         },
       },
       (upstreamResponse) => {
+        if (cancelled) {
+          upstreamResponse.destroy();
+          return;
+        }
+        record('forward', request.method || '?', request.url);
         response.writeHead(
           upstreamResponse.statusCode || 502,
           upstreamResponse.headers,
@@ -50,19 +111,16 @@ const server = createServer((request, response) => {
         upstreamResponse.pipe(response);
       },
     );
-    upstream.on('error', (error) => {
+    upstream = outgoing;
+    outgoing.on('error', (error) => {
       if (!response.headersSent)
         response.writeHead(502, { 'content-type': 'text/plain' });
       if (!response.writableEnded) response.end(`proxy upstream error: ${error.message}`);
     });
-    request.on('aborted', () => upstream.destroy());
-    response.on('close', () => {
-      if (!response.writableEnded) upstream.destroy();
-    });
-    request.pipe(upstream);
+    request.pipe(outgoing);
   };
 
-  if (delayed) setTimeout(forward, delay);
+  if (delayed) timer = setTimeout(forward, delay);
   else forward();
 });
 
@@ -72,7 +130,7 @@ server.on('error', (error) => {
 });
 server.listen(Number(port), '127.0.0.1', () => {
   process.stdout.write(
-    `delay proxy listening on ${port} -> ${target} (delay ${delay}ms for ${matchMethod} ${pathRegExp})\n`,
+    `delay proxy listening on 127.0.0.1:${port} -> ${target} (delay ${delay}ms for ${matchMethod} ${pathRegExp})\n`,
   );
 });
 
