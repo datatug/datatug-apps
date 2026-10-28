@@ -1,0 +1,266 @@
+<ion-card class="training-case" data-testid="training-case-view">
+  <ion-item-divider color="light">
+    <ion-label class="ion-text-wrap">
+      <h2
+        #caseHeading
+        id="training-case-title"
+        tabindex="-1"
+        data-testid="training-case-title"
+      >
+        {{ view().title }}
+      </h2>
+      <p class="case-id">
+        Supplied fictional training case · <code>{{ view().id }}</code>
+      </p>
+    </ion-label>
+    <a
+      slot="end"
+      class="case-guide-link"
+      [href]="guideHref()"
+      (click)="openGuide($event)"
+      data-testid="training-case-back"
+      >Back to guide</a
+    >
+  </ion-item-divider>
+
+  <ion-card-content>
+    <p class="fiction-note" data-testid="training-case-fiction-note">
+      This Case, its Incident, findings, timeline and evidence are fictional
+      training content supplied with the walkthrough. They are not production
+      records, and viewing them does not complete a step or grant learner credit.
+    </p>
+
+    <p class="case-status">
+      Supplied Case status: <strong>{{ view().status }}</strong>
+    </p>
+
+    @if (!view().hasLinkedContent) {
+      <p class="case-empty" role="status" data-testid="training-case-empty">
+        This supplied Case has no linked Incident, finding, timeline entry,
+        context or evidence.
+      </p>
+    }
+
+    @if (view().context.length > 0) {
+      <section class="case-section" aria-labelledby="training-case-context">
+        <h3 id="training-case-context">Supplied Case context</h3>
+        <div
+          class="case-table-scroll"
+          tabindex="0"
+          role="region"
+          aria-label="Supplied Case context values"
+        >
+          <table class="case-table">
+            <caption>
+              Typed context supplied with this fictional Case
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Value</th>
+                <th scope="col">Type</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (entry of view().context; track entry.name) {
+                <tr>
+                  <th scope="row">{{ entry.name }}</th>
+                  <td>{{ entry.text }}</td>
+                  <td><code>{{ entry.type }}</code></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    <section class="case-section" aria-labelledby="training-case-incidents">
+      <h3 id="training-case-incidents">Linked Incident</h3>
+      @for (incident of view().incidents; track incident.id) {
+        @if (incident.available) {
+          <div class="case-block">
+            <h4>{{ incident.title }}</h4>
+            <p>{{ incident.description }}</p>
+            <p class="case-meta">
+              Supplied Incident status: <strong>{{ incident.status }}</strong> ·
+              <code>{{ incident.id }}</code>
+            </p>
+          </div>
+        } @else {
+          <p class="case-unavailable" role="status">
+            The linked Incident <code>{{ incident.id }}</code> is not supplied
+            by the admitted package.
+          </p>
+        }
+      } @empty {
+        <p class="case-empty">No linked Incident is supplied with this Case.</p>
+      }
+    </section>
+
+    <section class="case-section" aria-labelledby="training-case-findings">
+      <h3 id="training-case-findings">Supplied fictional findings</h3>
+      <p class="case-note" data-testid="training-case-findings-note">
+        These findings are supplied with the Case. They are not findings you
+        accepted, and viewing them grants no credit.
+      </p>
+      @for (finding of view().findings; track finding.id) {
+        <div class="case-block" data-testid="training-case-finding">
+          <p class="case-finding-text">{{ finding.text }}</p>
+          <p class="case-meta">
+            Supplied status: <strong>{{ finding.status }}</strong> ·
+            <code>{{ finding.id }}</code>
+          </p>
+          @if (finding.evidenceRefs.length > 0) {
+            <p class="case-meta">Linked evidence:</p>
+            <ul class="case-inline-list">
+              @for (evidenceId of finding.evidenceRefs; track evidenceId) {
+                <li>
+                  <code>{{ evidenceId }}</code>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      } @empty {
+        <p class="case-empty">No finding is supplied with this Case.</p>
+      }
+    </section>
+
+    <section class="case-section" aria-labelledby="training-case-timeline">
+      <h3 id="training-case-timeline">Case timeline</h3>
+      <ol class="case-timeline">
+        @for (entry of view().timeline; track entry.id) {
+          <li>
+            <p>
+              <time [attr.datetime]="entry.at">{{ entry.at }}</time> UTC ·
+              {{ entry.actorName }}
+            </p>
+            <p class="case-meta">
+              {{ entry.typeLabel }} · {{ entry.refLabel }}
+              <code>{{ entry.refId }}</code>
+            </p>
+          </li>
+        } @empty {
+          <li class="case-empty">
+            No timeline entry is supplied with this Case.
+          </li>
+        }
+      </ol>
+    </section>
+
+    <section class="case-section" aria-labelledby="training-case-evidence">
+      <h3 id="training-case-evidence">Linked evidence</h3>
+      <p class="case-note">
+        Only evidence linked by this Case, its Incident or its findings is
+        listed. Supplied query bodies, reference solutions, manifests and fixture
+        binaries are not evidence here.
+      </p>
+      @for (evidence of view().evidence; track evidence.id) {
+        <section
+          class="case-evidence"
+          [attr.aria-labelledby]="'training-case-evidence-' + evidence.id"
+        >
+          <h4 [id]="'training-case-evidence-' + evidence.id">
+            {{ evidence.label }} <code>{{ evidence.id }}</code>
+          </h4>
+          @switch (evidence.kind) {
+            @case ('text') {
+              @if (evidence.text === '') {
+                <p class="case-empty">This supplied text evidence is empty.</p>
+              } @else {
+                <pre class="case-text">{{ evidence.text }}</pre>
+              }
+            }
+            @case ('records') {
+              <div
+                class="case-table-scroll"
+                tabindex="0"
+                role="region"
+                [attr.aria-label]="'Supplied recordset ' + evidence.id"
+              >
+                <table class="case-table">
+                  <caption>
+                    Supplied fictional recordset <code>{{ evidence.id }}</code>
+                  </caption>
+                  <thead>
+                    <tr>
+                      @for (column of evidence.columns; track column.name) {
+                        <th scope="col">
+                          {{ column.name }}
+                          <span class="case-type">{{ column.type }}</span>
+                        </th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of evidence.rows; track $index) {
+                      <tr>
+                        @for (cell of row; track $index) {
+                          <td [class.case-null]="cell.isNull">
+                            {{ cell.text }}
+                          </td>
+                        }
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td [attr.colspan]="evidence.columns.length">
+                          This supplied recordset has no rows.
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+            @case ('log') {
+              <div
+                class="case-table-scroll"
+                tabindex="0"
+                role="region"
+                [attr.aria-label]="'Supplied log ' + evidence.id"
+              >
+                <table class="case-table">
+                  <caption>
+                    Supplied fictional log <code>{{ evidence.id }}</code>
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Time (UTC)</th>
+                      <th scope="col">Actor</th>
+                      <th scope="col">Kind</th>
+                      <th scope="col">Message</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (entry of evidence.log; track entry.id) {
+                      <tr>
+                        <td>
+                          <time [attr.datetime]="entry.at">{{ entry.at }}</time>
+                        </td>
+                        <td>{{ entry.actorName }}</td>
+                        <td>{{ entry.kind }}</td>
+                        <td>{{ entry.message }}</td>
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td colspan="4">This supplied log has no entries.</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+            @default {
+              <p class="case-unavailable" role="status">
+                {{ evidence.unavailableReason }}
+              </p>
+            }
+          }
+        </section>
+      } @empty {
+        <p class="case-empty">No evidence is linked to this Case.</p>
+      }
+    </section>
+  </ion-card-content>
+</ion-card>

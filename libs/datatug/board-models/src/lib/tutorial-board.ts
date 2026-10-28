@@ -1,3 +1,4 @@
+import { BoundedTabStore } from '@datatug/product-profiles/tab-runtime';
 import { editChartSources, seedChartSources } from './chart-source-edit';
 import {
   validChartSpec,
@@ -94,6 +95,7 @@ const MAX_ROWS = 100;
 const MAX_CARDS = 200;
 const MAX_ACTIONS = 256;
 const MAX_SAVED_BYTES = 16_384;
+const BOARD_STORAGE_NAMESPACE = 'datatug-board-tutorial/1';
 
 type EncodedAction = readonly [number, number, number, number];
 type EncodedEdit = readonly [
@@ -955,6 +957,28 @@ function parseSaved(
   }
 }
 
+/**
+ * A private in-memory port owned by one factory call. The accepted legacy
+ * contract is that omitting storage yields a fresh, independent memory-only
+ * session: sharing the store's process-wide no-port realm made later calls
+ * restore an earlier live session's history. A per-call port lets the same
+ * bounded store (limits, codec and failure policy included) back that session
+ * without a second implementation, and both the port and its realm are
+ * collectible once the session is.
+ */
+function ephemeralTabStorage(): TutorialStorage {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    },
+  };
+}
+
 /** The only mutable state is an action cursor and a bounded browser-session log. */
 export class TutorialBoardSession {
   private actions: BoardSessionAction[];
@@ -968,7 +992,7 @@ export class TutorialBoardSession {
     readonly canonical: Board,
     readonly revision: string,
     readonly storageKey: string,
-    private readonly storage: TutorialStorage | undefined,
+    private readonly tabStore: BoundedTabStore,
     saved?: RestoredSession,
   ) {
     this.actions = [...(saved?.actions ?? [])];
@@ -997,21 +1021,23 @@ export class TutorialBoardSession {
       scope,
       snapshot.id,
     ]);
-    let raw: string | null = null;
-    try {
-      raw = storage?.getItem(key) ?? null;
-    } catch {
-      /* Session storage can be disabled. */
-    }
+    const tabStore = new BoundedTabStore(storage ?? ephemeralTabStorage(), {
+      namespace: BOARD_STORAGE_NAMESPACE,
+      limits: { maxValueBytes: MAX_SAVED_BYTES },
+    });
+    const read = tabStore.read(key);
+    const raw = read.value ?? null;
     const saved = parseSaved(raw, revision, snapshot);
-    if (raw && !saved) {
-      try {
-        storage?.removeItem(key);
-      } catch {
-        /* Continue with an empty working board. */
-      }
+    if ((raw || read.oversized) && !saved) {
+      tabStore.remove(key);
     }
-    return new TutorialBoardSession(snapshot, revision, key, storage, saved);
+    return new TutorialBoardSession(
+      snapshot,
+      revision,
+      key,
+      tabStore,
+      saved,
+    );
   }
 
   /** Browser entry point: storage expires with the tab's session; unavailable storage falls back to memory. */
@@ -1097,11 +1123,7 @@ export class TutorialBoardSession {
     const json = JSON.stringify(state);
     if (byteLength(json) > MAX_SAVED_BYTES)
       throw new Error('Tutorial session exceeds its storage bound.');
-    try {
-      this.storage?.setItem(this.storageKey, json);
-    } catch {
-      /* Keep working in memory. */
-    }
+    this.tabStore.write(this.storageKey, json);
   }
 
   private nextCanonicalAction(): BoardAction | undefined {

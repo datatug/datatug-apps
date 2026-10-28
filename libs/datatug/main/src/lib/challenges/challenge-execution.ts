@@ -34,6 +34,7 @@ import {
   type ChallengeSqlPartResult,
   type ChallengeStructuredResult,
 } from './challenge-grade';
+import { sha256Hex } from './challenge-fixture-pin';
 import { CHALLENGE_LIMITS, CHALLENGE_MANIFEST_LIMITS } from './challenge-limits';
 import {
   CHALLENGE_SUPPORTED_ENGINE,
@@ -78,6 +79,35 @@ export interface ChallengeDefinitionPin {
   readonly projectPin: ChallengeProjectPin;
   readonly challengeId: string;
   readonly revision: number;
+  /**
+   * Exact project-relative bytes an admitted `/2` training package declares for
+   * this challenge, supplied only by the native training owner. When present the
+   * canonical `challenges/...` paths are never read: every read is one of these
+   * declared paths and its bytes must equal the declared length and SHA-256.
+   */
+  readonly declaredAssets?: ChallengeDeclaredAssets;
+}
+
+/** One exact project-relative immutable asset pin (the declaration's rules). */
+export interface ChallengeAssetPin {
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+export interface ChallengeDeclaredFixture {
+  readonly fixtureId: string;
+  readonly asset: ChallengeAssetPin;
+}
+
+/**
+ * The package-declared manifest and fixture bytes of one admitted challenge.
+ * This is a narrow owner handoff, not a caller address: the native package
+ * admission has already verified these bytes and their closure.
+ */
+export interface ChallengeDeclaredAssets {
+  readonly manifest: ChallengeAssetPin;
+  readonly fixtures: readonly ChallengeDeclaredFixture[];
 }
 
 /** Closed immutable project identity: a Git commit or a content digest. */
@@ -137,6 +167,12 @@ export function challengeAssetReaderFromProjectFiles(
 
 export interface ChallengeCheckQueryResolverOptions {
   readonly signal?: AbortSignal;
+  /**
+   * The Check-definition part this resolution belongs to. It exists only so a
+   * page that keeps independent per-part editor drafts can return the exact
+   * draft of this part; a saved-query resolver may ignore it.
+   */
+  readonly partId?: string;
 }
 
 export type ChallengeCheckQueryResolver = (
@@ -274,7 +310,10 @@ export class ChallengeExecutionService {
     pin: ChallengeDefinitionPin,
   ): Promise<OpenedChallengeBundle> {
     const projectPin = validateDefinitionPin(pin);
-    const manifestPath = challengeAssetPath(pin.challengeId, pin.revision);
+    const declared = validateDeclaredAssets(pin);
+    const manifestPath =
+      declared?.manifest.path ??
+      challengeAssetPath(pin.challengeId, pin.revision);
     const routePath = challengeGuidedRouteSuffix(
       pin.challengeId,
       pin.revision,
@@ -298,6 +337,15 @@ export class ChallengeExecutionService {
         'the pinned challenge definition is unavailable',
       );
     }
+    if (declared !== undefined) {
+      const mismatch = await declaredBytesMismatch(
+        declared.manifest,
+        manifestBytes,
+      );
+      if (mismatch !== undefined) {
+        return refuseChallenge('definition_pin_mismatch', 'manifest', mismatch);
+      }
+    }
     const manifest = loadChallengeManifest(manifestBytes);
     if (
       manifest.challengeId !== pin.challengeId ||
@@ -309,12 +357,24 @@ export class ChallengeExecutionService {
         `definition is ${manifest.challengeId}@${String(manifest.revision)}, requested ${pin.challengeId}@${String(pin.revision)}`,
       );
     }
+    if (
+      declared !== undefined &&
+      !declaredFixtureIdsEqual(declared, manifest)
+    ) {
+      return refuseChallenge(
+        'fixture_unknown',
+        'fixtures',
+        'the declared fixture map does not equal the manifest fixture suite',
+      );
+    }
     const fixtures: Record<string, Uint8Array> = {};
     for (const fixture of manifest.fixtureSuite.fixtures) {
-      const assetPath = challengeFixtureAssetPath(
-        pin.challengeId,
-        fixture.id,
+      const declaredFixture = declared?.fixtures.find(
+        (entry) => entry.fixtureId === fixture.id,
       );
+      const assetPath =
+        declaredFixture?.asset.path ??
+        challengeFixtureAssetPath(pin.challengeId, fixture.id);
       const bytes = await this.#readAsset({
         ...base,
         kind: 'fixture',
@@ -327,6 +387,19 @@ export class ChallengeExecutionService {
           `fixtures.${fixture.id}`,
           'pinned fixture bytes are unavailable',
         );
+      }
+      if (declaredFixture !== undefined) {
+        const mismatch = await declaredBytesMismatch(
+          declaredFixture.asset,
+          bytes,
+        );
+        if (mismatch !== undefined) {
+          return refuseChallenge(
+            'fixture_hash',
+            `fixtures.${fixture.id}`,
+            mismatch,
+          );
+        }
       }
       fixtures[fixture.id] = bytes;
     }
@@ -518,6 +591,7 @@ export class ChallengeExecutionService {
     queryId: string,
     deadline: number,
     generation: number,
+    partId: string,
   ): Promise<CheckQueryResolution> {
     if (this.#checkQueries === undefined) return {};
     if (this.#generation !== generation) return { abort: 'cancelled' };
@@ -535,7 +609,10 @@ export class ChallengeExecutionService {
               'The challenge submission was cancelled while resolving a saved query.',
             );
           }
-          return this.#checkQueries?.(queryId, { signal: controller.signal });
+          return this.#checkQueries?.(queryId, {
+            signal: controller.signal,
+            partId,
+          });
         }),
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
@@ -700,6 +777,7 @@ export class ChallengeExecutionService {
         answer.queryId,
         deadline,
         generation,
+        part.id,
       );
       if (resolution.abort !== undefined) {
         return {
@@ -715,7 +793,7 @@ export class ChallengeExecutionService {
           outcome: 'unknown',
           executionStatus: 'error',
           problem: ChallengeGradeProblem.observationMissing,
-          message: `saved query "${answer.queryId}" is unavailable`,
+          message: `the Check query "${answer.queryId}" has no SQL to execute`,
           cases: [],
         };
         precomputed.set(part.id, checkGraded(part, result));
@@ -731,7 +809,7 @@ export class ChallengeExecutionService {
           outcome: 'unknown',
           executionStatus: 'error',
           problem: ChallengeGradeProblem.executionError,
-          message: `saved query "${answer.queryId}" exceeds the SQL limit`,
+          message: `the Check query "${answer.queryId}" exceeds the SQL limit`,
           cases: [],
         };
         precomputed.set(part.id, checkGraded(part, result));
@@ -874,6 +952,157 @@ function validateDefinitionPin(pin: ChallengeDefinitionPin): ChallengeProjectPin
     );
   }
   return projectPin;
+}
+
+const DECLARED_ASSET_DIGEST = /^[a-f0-9]{64}$/u;
+
+/**
+ * Validates a native owner's declared package paths before any read. It
+ * snapshots the values so a later mutation cannot retarget the open, and it
+ * refuses traversal, schemes, query/fragment fragments, duplicate fixture IDs
+ * and non-canonical pins.
+ */
+function validateDeclaredAssets(
+  pin: ChallengeDefinitionPin,
+): ChallengeDeclaredAssets | undefined {
+  const source = pin.declaredAssets;
+  if (source === undefined) return undefined;
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) {
+    return refuseChallenge(
+      'definition_pin_mismatch',
+      'declaredAssets',
+      'declared challenge assets must be an object',
+    );
+  }
+  const manifest = validateDeclaredAssetPin(
+    source.manifest,
+    'declaredAssets.manifest',
+  );
+  if (!Array.isArray(source.fixtures)) {
+    return refuseChallenge(
+      'definition_pin_mismatch',
+      'declaredAssets.fixtures',
+      'declared challenge fixtures must be an array',
+    );
+  }
+  const seen = new Set<string>();
+  const fixtures: ChallengeDeclaredFixture[] = [];
+  for (const [index, entry] of source.fixtures.entries()) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return refuseChallenge(
+        'definition_pin_mismatch',
+        `declaredAssets.fixtures.${String(index)}`,
+        'a declared fixture must be an object',
+      );
+    }
+    const fixtureId = (entry as { readonly fixtureId?: unknown }).fixtureId;
+    if (typeof fixtureId !== 'string' || !isValidChallengeId(fixtureId)) {
+      return refuseChallenge(
+        'invalid_manifest',
+        `declaredAssets.fixtures.${String(index)}.fixtureId`,
+        'an invalid fixture id was declared',
+      );
+    }
+    if (seen.has(fixtureId)) {
+      return refuseChallenge(
+        'fixture_unknown',
+        `declaredAssets.fixtures.${String(index)}.fixtureId`,
+        'a fixture id is declared more than once',
+      );
+    }
+    seen.add(fixtureId);
+    fixtures.push({
+      fixtureId,
+      asset: validateDeclaredAssetPin(
+        (entry as { readonly asset?: unknown }).asset,
+        `declaredAssets.fixtures.${String(index)}.asset`,
+      ),
+    });
+  }
+  return { manifest, fixtures };
+}
+
+function validateDeclaredAssetPin(
+  source: unknown,
+  path: string,
+): ChallengeAssetPin {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) {
+    return refuseChallenge(
+      'definition_pin_mismatch',
+      path,
+      'a declared asset pin must be an object',
+    );
+  }
+  const value = source as Record<string, unknown>;
+  const keys = Object.keys(value).sort();
+  const assetPath = value['path'];
+  const sha256 = value['sha256'];
+  const bytes = value['bytes'];
+  if (
+    keys.length !== 3 ||
+    keys[0] !== 'bytes' ||
+    keys[1] !== 'path' ||
+    keys[2] !== 'sha256' ||
+    !validDeclaredAssetPath(assetPath) ||
+    typeof sha256 !== 'string' ||
+    !DECLARED_ASSET_DIGEST.test(sha256) ||
+    !Number.isSafeInteger(bytes) ||
+    (bytes as number) < 0
+  ) {
+    return refuseChallenge(
+      'definition_pin_mismatch',
+      path,
+      'a declared asset needs an exact project-relative path, SHA-256 and byte length',
+    );
+  }
+  return { path: assetPath, sha256, bytes: bytes as number };
+}
+
+function validDeclaredAssetPath(path: unknown): path is string {
+  if (typeof path !== 'string' || path === '' || path !== path.trim()) {
+    return false;
+  }
+  if (
+    path.startsWith('/') ||
+    path.includes('\\') ||
+    path.includes('?') ||
+    path.includes('#') ||
+    path.includes(':') ||
+    path.includes('%')
+  ) {
+    return false;
+  }
+  return path
+    .split('/')
+    .every(
+      (segment) =>
+        segment !== '' && segment !== '.' && segment !== '..',
+    );
+}
+
+async function declaredBytesMismatch(
+  pin: ChallengeAssetPin,
+  bytes: Uint8Array,
+): Promise<string | undefined> {
+  if (bytes.byteLength !== pin.bytes) {
+    return `the declared asset ${pin.path} declares ${String(pin.bytes)} bytes but the read returned ${String(bytes.byteLength)}`;
+  }
+  const observed = await sha256Hex(bytes);
+  return observed === pin.sha256
+    ? undefined
+    : `the declared asset ${pin.path} SHA-256 differs from its pin`;
+}
+
+function declaredFixtureIdsEqual(
+  declared: ChallengeDeclaredAssets,
+  manifest: ChallengeManifest,
+): boolean {
+  const expected = manifest.fixtureSuite.fixtures.map((fixture) => fixture.id);
+  if (declared.fixtures.length !== expected.length) return false;
+  const declaredIds = new Set(
+    declared.fixtures.map((fixture) => fixture.fixtureId),
+  );
+  return expected.every((id) => declaredIds.has(id));
 }
 
 function validateProjectPin(pin: unknown): ChallengeProjectPin {

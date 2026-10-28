@@ -169,6 +169,23 @@ export class ChallengeGuidedPanelComponent {
     return this.challenge.checkQuerySelections()[part.id] ?? '';
   }
 
+  /** The declared saved-query id a `/2` training Check is bound to. */
+  protected declaredCheckBinding(part: ChallengePart): string {
+    return part.checkDefinition?.queryIds[0] ?? 'none';
+  }
+
+  protected checkPartSelected(partId: string): boolean {
+    return this.challenge.selectedSqlPartId() === partId;
+  }
+
+  protected selectCheckPart(partId: string): void {
+    this.challenge.selectCheckPart(partId);
+  }
+
+  protected checkDraft(partId: string): string {
+    return this.challenge.sqlDrafts()[partId] ?? '';
+  }
+
   protected sqlPartSelected(partId: string): boolean {
     return this.challenge.selectedSqlPartId() === partId;
   }

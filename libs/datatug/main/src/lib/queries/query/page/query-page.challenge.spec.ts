@@ -35,16 +35,20 @@ import {
 import {
   CHALLENGE_RUNTIME,
   ChallengePageCoordinator,
+  type ChallengeQueryHost,
 } from '../../../challenges/challenge-page-coordinator';
 import { GithubProjectBinaryReaderService } from '../../../services/repo/github/github-project-binary-reader.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { ChallengeRuntime } from '../../../challenges/challenge-runtime';
 import { InProcessChallengeWorker } from '../../../challenges/challenge-runtime.spec-helper';
 import {
-  CHALLENGE_PUBLIC_CHALLENGE_ID,
   readPublicFixtures,
   readPublicManifestBytes,
 } from '../../../challenges/challenge-parity.spec-helper';
+import { WalkthroughRouteCoordinator } from '../../../walkthroughs/walkthrough-route-coordinator';
+import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
+import { ProductActivityService } from '../../../services/product-activity.service';
+import { QueryType } from '../../../models/definition/query-def';
 
 const fx = createDispatchFixtures();
 const COMMIT = 'a'.repeat(40);
@@ -61,6 +65,7 @@ function challengeRoute() {
     paramMap: of(
       convertToParamMap({ challengeId: 'delete-duplicates', revision: '1' }),
     ),
+    fragment: of(null),
     snapshot: {
       data: { challenge: true },
       paramMap: convertToParamMap({
@@ -69,6 +74,43 @@ function challengeRoute() {
       }),
       queryParamMap: convertToParamMap({ commit: COMMIT }),
       params: {},
+    },
+  };
+}
+
+/**
+ * A routed challenge address whose path parameters really change while the
+ * query string (the exact commit) stays the same — the chapter-transition shape
+ * an Ionic-cached query page sees.
+ */
+function mutableChallengeRoute() {
+  const paramMap = new BehaviorSubject(
+    convertToParamMap({ challengeId: 'delete-duplicates', revision: '1' }),
+  );
+  const queryParamMap = new BehaviorSubject(
+    convertToParamMap({ commit: COMMIT }),
+  );
+  const snapshot = {
+    data: { challenge: true },
+    paramMap: paramMap.value,
+    queryParamMap: queryParamMap.value,
+    params: {},
+  };
+  return {
+    route: {
+      data: { challenge: true },
+      paramMap: paramMap.asObservable(),
+      queryParamMap: queryParamMap.asObservable(),
+      fragment: of(null),
+      snapshot,
+    },
+    goRevision(revision: number): void {
+      const next = convertToParamMap({
+        challengeId: 'delete-duplicates',
+        revision: String(revision),
+      });
+      snapshot.paramMap = next;
+      paramMap.next(next);
     },
   };
 }
@@ -127,7 +169,7 @@ function challengeReader(options: { readonly twoSqlParts?: boolean } = {}) {
   const fixtures = readPublicFixtures();
   const parsedManifest = JSON.parse(
     new TextDecoder().decode(readPublicManifestBytes()),
-  ) as { timing: string; parts: unknown[] };
+  ) as { challengeId: string; revision: number; timing: string; parts: unknown[] };
   parsedManifest.timing = 'off';
   if (options.twoSqlParts) {
     const first = parsedManifest.parts[0] as Record<string, unknown>;
@@ -136,11 +178,21 @@ function challengeReader(options: { readonly twoSqlParts?: boolean } = {}) {
       { ...first, id: 'delete-duplicates-again', title: 'Second SQL part' },
     ];
   }
-  const manifest = new TextEncoder().encode(JSON.stringify(parsedManifest));
+  const manifestFor = (challengeId: string, revision: number): Uint8Array =>
+    new TextEncoder().encode(
+      JSON.stringify({ ...parsedManifest, challengeId, revision }),
+    );
   return {
     read: vi.fn(async (request: { readonly path: string }) => {
-      if (request.path === `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`)
-        return { bytes: manifest.slice() };
+      const manifestPath =
+        /^challenges\/([^/]+)\/(\d+)\.json$/u.exec(request.path);
+      if (manifestPath !== null)
+        return {
+          bytes: manifestFor(
+            manifestPath[1] as string,
+            Number(manifestPath[2]),
+          ).slice(),
+        };
       const match =
         /^challenges\/[^/]+\/fixtures\/([^/]+)\.db$/u.exec(request.path);
       const fixture = match ? fixtures[match[1]] : undefined;
@@ -157,6 +209,8 @@ describe('QueryPageComponent guided challenge adapter', () => {
       readonly twoSqlParts?: boolean;
       readonly keepStorage?: boolean;
       readonly logger?: ReturnType<typeof mockErrorLogger>;
+      readonly route?: unknown;
+      readonly walkthrough?: unknown;
     } = {},
   ): Promise<QueryPageComponent> {
     if (!options.keepStorage) sessionStorage.clear();
@@ -189,7 +243,7 @@ describe('QueryPageComponent guided challenge adapter', () => {
             setCurrentEnvironment: vi.fn(),
           },
         },
-        { provide: ActivatedRoute, useValue: challengeRoute() },
+        { provide: ActivatedRoute, useValue: options.route ?? challengeRoute() },
         {
           provide: Router,
           useValue: {
@@ -239,6 +293,14 @@ describe('QueryPageComponent guided challenge adapter', () => {
             createWorker: () => new InProcessChallengeWorker(),
           }),
         },
+        ...(options.walkthrough === undefined
+          ? []
+          : [
+              {
+                provide: WalkthroughRouteCoordinator,
+                useValue: options.walkthrough,
+              },
+            ]),
       ],
     })
       .overrideComponent(QueryPageComponent, {
@@ -443,6 +505,55 @@ describe('QueryPageComponent guided challenge adapter', () => {
     component.publicSqlHandoffLoading.set(false);
   });
 
+  it('never publishes an ordinary query.completed fact from guided training Run', async () => {
+    const component = await create();
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) =>
+      seen.push(activity),
+    );
+    const run = vi.spyOn(
+      TestBed.inject(ChallengePageCoordinator),
+      'runExploration',
+    );
+
+    component.runQuery();
+
+    expect(run).toHaveBeenCalledWith('');
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
+  });
+
+  it('never publishes a route.loaded fact from the guided training editor', async () => {
+    const component = await create();
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) =>
+      seen.push(activity),
+    );
+    const editor = TestBed.inject(QueryEditorStateService) as unknown as {
+      newQuery(state: IQueryState): void;
+    };
+    editor.newQuery({
+      id: 'training-query',
+      queryType: QueryType.SQL,
+      request: { queryType: QueryType.SQL, text: 'SELECT 1' },
+      def: {
+        id: 'training-query',
+        title: 'Training',
+        request: { queryType: QueryType.SQL, text: 'SELECT 1' },
+      },
+      isNew: false,
+      isLoading: false,
+    } as IQueryState);
+
+    component.ionViewWillEnter();
+    component.ionViewDidEnter();
+
+    expect(component.challengeActive()).toBe(true);
+    expect(seen.filter((activity) => activity.signal === 'route.loaded')).toEqual(
+      [],
+    );
+  });
+
   it('proves direct Save, branch, runtime and environment handlers cannot write or select production targets', async () => {
     const component = await create();
     const editor = TestBed.inject(QueryEditorStateService);
@@ -487,5 +598,121 @@ describe('QueryPageComponent guided challenge adapter', () => {
     expect(editor.closeQuery).toHaveBeenCalled();
     component.ionViewWillEnter();
     expect(editor.newQuery).toHaveBeenCalled();
+  });
+
+  it('re-reads the matched challenge pin when the path parameters change on the same route', async () => {
+    const mutable = mutableChallengeRoute();
+    const component = await create({ route: mutable.route });
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    expect(component.challengeActive()).toBe(true);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.pin()?.revision).toBe(1);
+
+    // A chapter transition changes only `/challenge/:id/v/:revision`; the exact
+    // commit in the query string stays identical, so a query-param-only
+    // subscription can never see this transition.
+    mutable.goRevision(2);
+
+    await vi.waitFor(() => expect(coordinator.pin()?.revision).toBe(2));
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(coordinator.manifest()?.revision).toBe(2);
+    expect(coordinator.editorId()).toContain('/v/2/');
+  });
+
+  it('awaits the one walkthrough admission for this page route before reading canonical bytes', async () => {
+    const route = challengeRoute();
+    let settle!: () => void;
+    const admitted = new Promise<undefined>((resolve) => {
+      settle = () => resolve(undefined);
+    });
+    const owner = {
+      declaredChallengeAssetsForRoute: vi.fn(() => admitted),
+      acceptChallengeAttemptContext: vi.fn(),
+      acceptChallengeValidation: vi.fn(),
+    };
+    const reader = challengeReader();
+    const component = await create({ route, reader, walkthrough: owner });
+    expect(component.challengeActive()).toBe(true);
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    const opening = coordinator.ensureOpen();
+    await Promise.resolve();
+
+    // The page's own matched route is handed to the one existing walkthrough
+    // owner; no canonical pinned manifest may be read before that admission
+    // settles.
+    expect(owner.declaredChallengeAssetsForRoute).toHaveBeenCalledWith(
+      route,
+      PROJECT_REF,
+      {
+        challengeId: 'delete-duplicates',
+        revision: 1,
+        commit: COMMIT,
+      },
+      expect.any(AbortSignal),
+    );
+    expect(reader.read).not.toHaveBeenCalled();
+
+    settle();
+    await opening;
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(reader.read).toHaveBeenCalled();
+  });
+
+  it('re-publishes its own project when a cached page becomes the active owner again', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    const pageProject = { ref: PROJECT_REF };
+    (component as unknown as { project?: unknown }).project = pageProject;
+    const otherHost: ChallengeQueryHost = {
+      setEditorSql: vi.fn(),
+      readEditorSql: () => '',
+      showResult: vi.fn(),
+      clearResult: vi.fn(),
+      setRunError: vi.fn(),
+      setRunning: vi.fn(),
+      confirmReset: () => true,
+      relinquishEditor: vi.fn(),
+    };
+    coordinator.attachHost(otherHost);
+    const setProject = vi.spyOn(coordinator, 'setProject');
+
+    component.ionViewWillEnter();
+
+    expect(setProject).toHaveBeenCalledWith(PROJECT_REF);
+  });
+
+  it('keeps the active page owned when a previously cached page leaves', async () => {
+    const component = await create();
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    await coordinator.ensureOpen();
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+
+    // Ionic mounts the next page (same route-scoped coordinator) and only then
+    // tears down the cached previous page. That late leave must not suspend the
+    // context the new page now owns.
+    const nextPageHost: ChallengeQueryHost = {
+      setEditorSql: vi.fn(),
+      readEditorSql: () => '',
+      showResult: vi.fn(),
+      clearResult: vi.fn(),
+      setRunError: vi.fn(),
+      setRunning: vi.fn(),
+      confirmReset: () => true,
+      relinquishEditor: vi.fn(),
+    };
+    coordinator.attachHost(nextPageHost);
+    component.ionViewWillLeave();
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.active()).toBe(true);
+
+    // A real re-entry makes this page the visible owner again, so its own leave
+    // still suspends and disposes the attempt context.
+    component.ionViewWillEnter();
+    component.ionViewWillLeave();
+    expect(coordinator.phase()).toBe('idle');
   });
 });
