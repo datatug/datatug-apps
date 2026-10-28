@@ -2,6 +2,8 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { installFakeGithub } from '../helpers/fake-github';
 import {
   attachJson,
+  challengeControl,
+  challengePanel,
   chooseMultiSelect,
   chooseSelect,
   installTransportAudit,
@@ -155,7 +157,9 @@ async function playDialogueToWait(page: Page): Promise<void> {
 
 async function openWaitingChallenge(page: Page): Promise<void> {
   await page.getByTestId('walkthrough-dialogue-wait-open').click();
-  await expect(page.getByTestId('challenge-guided-panel')).toBeVisible({
+  // The chapter route can leave the previous query page cached (hidden) behind the active one,
+  // so the panel is the one visible panel, never "any panel with this test id".
+  await expect(challengePanel(page)).toBeVisible({
     timeout: 45_000,
   });
   await waitChallengeReady(page);
@@ -207,18 +211,18 @@ async function exercisePreventionCheckNegatives(
   // The real declared parts: the `affected-orders` SQL answer and the `check`
   // Check-definition answer. A synthetic fixture can never stand in for them.
   await expect(
-    page.getByTestId('challenge-edit-sql-affected-orders'),
+    challengeControl(page, 'challenge-edit-sql-affected-orders'),
   ).toBeVisible();
   await fillChapterAnswers(page, 'prevention');
   await fillPreventionCheckExpectation(page);
 
-  const binding = page.getByTestId('challenge-check-binding-check');
+  const binding = challengeControl(page, 'challenge-check-binding-check');
   await expect(binding).toBeVisible();
   await expect(binding).toContainText('prevention');
   await expect(binding).toContainText(/saved body is not used/iu);
-  await expect(page.getByTestId('challenge-check-query-check')).toHaveCount(0);
+  await expect(challengeControl(page, 'challenge-check-query-check')).toHaveCount(0);
 
-  const feedback = page.getByTestId('challenge-feedback');
+  const feedback = challengeControl(page, 'challenge-feedback');
   const wait = page.getByTestId('walkthrough-dialogue-wait');
   const status = page.getByTestId('walkthrough-shell-step-status');
 
@@ -229,8 +233,10 @@ async function exercisePreventionCheckNegatives(
   await expect(wait).toBeVisible();
   await expect(status).toHaveAttribute('data-status', 'pending');
 
-  await page.getByTestId('challenge-edit-check-check').click();
-  await expect(page.getByTestId('challenge-check-draft-empty')).toBeVisible();
+  await challengeControl(page, 'challenge-edit-check-check').click();
+  await expect(
+    challengeControl(page, 'challenge-check-draft-empty'),
+  ).toBeVisible();
   expect((await readEditorText(page)).trim()).toBe('');
 
   // A query that can never see the broken base fixture cannot be a prevention
@@ -313,9 +319,9 @@ async function runChapter(
     // The authored Check passes only when the native worker observes the real
     // broken→fail, repaired→pass and mutated→fail matrix.
     await expect(
-      page.getByTestId('challenge-outcome-check').locator('ion-badge'),
+      challengeControl(page, 'challenge-outcome-check').locator('ion-badge'),
     ).toHaveText('pass');
-    const feedback = page.getByTestId('challenge-feedback');
+    const feedback = challengeControl(page, 'challenge-feedback');
     for (const fixtureId of ['base', 'repaired', 'mutated'] as const) {
       await expect(feedback).toContainText(`(${fixtureId}) · pass`);
     }
@@ -760,12 +766,12 @@ test.describe('published Phantom Orders mobile and motion', () => {
     });
     await expect(page.locator('[data-typing="true"]')).toHaveCount(0);
     await openWaitingChallenge(page);
-    await expect(page.getByTestId('challenge-guided-panel')).toBeVisible();
+    await expect(challengePanel(page)).toBeVisible();
     await expect(page.getByTestId('walkthrough-shell')).toBeVisible();
     await setSql(page, 'SELECT 1;');
-    await expect(page.getByTestId('challenge-sql-draft')).toContainText(
-      'SELECT 1',
-    );
+    await expect(
+      challengeControl(page, 'challenge-sql-draft'),
+    ).toContainText('SELECT 1');
     await screenshot(
       testInfo,
       page,

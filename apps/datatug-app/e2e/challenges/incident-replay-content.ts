@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { readGithubPins } from '../helpers/github-pins';
 import {
+  challengeControl,
   chooseMultiSelect,
   chooseSelect,
   labelledSelect,
@@ -254,20 +255,20 @@ export async function fillPreventionCheckExpectation(page: Page): Promise<void> 
   const part = 'check';
   await chooseSelect(
     page,
-    page.getByTestId(`challenge-check-scope-${part}`).getByRole('button'),
+    challengeControl(page, `challenge-check-scope-${part}`).getByRole('button'),
     'set',
   );
   await chooseSelect(
     page,
-    page.getByTestId(`challenge-check-kind-${part}`).getByRole('button'),
+    challengeControl(page, `challenge-check-kind-${part}`).getByRole('button'),
     'row-count',
   );
   await chooseSelect(
     page,
-    page.getByTestId(`challenge-check-severity-${part}`).getByRole('button'),
+    challengeControl(page, `challenge-check-severity-${part}`).getByRole('button'),
     'error',
   );
-  await page.getByTestId(`challenge-check-count-${part}`).fill('0');
+  await challengeControl(page, `challenge-check-count-${part}`).fill('0');
 }
 
 /**
@@ -292,7 +293,7 @@ export async function fillChapterAnswers(
     prevention: 'affected-orders',
   };
   const sqlPartId = sqlPartIds[chapterId];
-  const editSql = page.getByTestId(`challenge-edit-sql-${sqlPartId}`);
+  const editSql = challengeControl(page, `challenge-edit-sql-${sqlPartId}`);
   if ((await editSql.count()) > 0) {
     await editSql.click();
   }
@@ -318,21 +319,21 @@ export async function fillChapterAnswers(
 
   if (options.check === true) {
     await fillPreventionCheckExpectation(page);
-    await page.getByTestId('challenge-edit-check-check').click();
+    await challengeControl(page, 'challenge-edit-check-check').click();
     await setSql(page, PREVENTION_CHECK_SQL);
   }
 }
 
 export async function submitAndExpectIncomplete(page: Page): Promise<void> {
   await submit(page);
-  await expect(page.getByTestId('challenge-feedback')).toContainText(
-    'Attempt incomplete',
-  );
+  await expect(
+    challengeControl(page, 'challenge-feedback'),
+  ).toContainText('Attempt incomplete');
 }
 
 export async function submitAndExpectComplete(page: Page): Promise<void> {
   await submit(page);
-  await expect(page.getByTestId('challenge-feedback')).toContainText(
-    'Attempt complete',
-  );
+  await expect(
+    challengeControl(page, 'challenge-feedback'),
+  ).toContainText('Attempt complete');
 }
