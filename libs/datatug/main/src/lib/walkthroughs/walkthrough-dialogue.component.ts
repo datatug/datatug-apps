@@ -3,10 +3,12 @@ import {
   Component,
   computed,
   effect,
+  inject,
   input,
   output,
   signal,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { IonButton } from '@ionic/angular';
 import type {
   WalkthroughDialogueCommand,
@@ -56,6 +58,8 @@ const TYPING_FRAME_MS = 40;
 export class WalkthroughDialogueComponent {
   readonly view = input.required<WalkthroughDialogueView>();
   readonly dialogueCommand = output<WalkthroughDialogueCommand>();
+
+  private readonly router = inject(Router);
 
   protected readonly speeds = SPEEDS;
   protected readonly typingPresets = TYPING_PRESETS;
@@ -236,6 +240,26 @@ export class WalkthroughDialogueComponent {
 
   protected openChallenge(stepId: string): void {
     this.emit({ kind: 'open-challenge', stepId });
+  }
+
+  /**
+   * The Case link keeps its guarded canonical href; a plain left click stays
+   * in-app, exactly like the guide's existing Show Case link. A modified click
+   * is left to the browser.
+   */
+  protected openCase(event: MouseEvent, href: string): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void this.router.navigateByUrl(href);
   }
 
   /**

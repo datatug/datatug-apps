@@ -15,6 +15,7 @@ import type {
   WalkthroughStep,
 } from './walkthrough-contract';
 import type {
+  WalkthroughMode,
   WalkthroughProgress,
   WalkthroughTrainingPins,
 } from './walkthrough-state';
@@ -54,7 +55,11 @@ export interface WalkthroughTrainingSummary {
   readonly challengeChapterCount: number;
   readonly acceptedCheckpoints: number;
   readonly mappedCheckpoints: number;
-  /** True only when every declared step and every mapped checkpoint is accepted. */
+  /**
+   * True only when every step eligible in the active mode and every mapped
+   * checkpoint is accepted. A step declared for the other mode is not required
+   * here, and is never reported as completed on its behalf.
+   */
   readonly storyComplete: boolean;
   readonly assistance: WalkthroughTrainingAssistance;
   readonly assistedCompletions: number;
@@ -74,6 +79,8 @@ export interface WalkthroughTrainingSummaryInput {
   readonly progress: WalkthroughProgress;
   readonly completions: readonly WalkthroughTrainingScopedCompletion[];
   readonly pins: WalkthroughTrainingPins;
+  /** The active Guided/Explore mode whose declared steps are required. */
+  readonly mode: WalkthroughMode;
   readonly currentChapterId: string;
   readonly contentCommit: string;
   readonly packageRevision: string;
@@ -138,11 +145,14 @@ function hasAcceptedCompletion(
 function chapterComplete(
   chapter: WalkthroughChapter,
   progress: WalkthroughProgress,
+  mode: WalkthroughMode,
 ): boolean {
-  // Vacuously complete: a chapter that declares no step has nothing unfinished.
-  return chapter.steps.every((step) =>
-    progress.completed.includes(step.id),
-  );
+  // Vacuously complete: a chapter that declares no step for this mode has
+  // nothing unfinished in it. A step declared only for the other mode is not
+  // required, and is never counted as completed.
+  return chapter.steps
+    .filter((step) => step.modes.includes(mode))
+    .every((step) => progress.completed.includes(step.id));
 }
 
 function revisionLabel(input: WalkthroughTrainingSummaryInput): string {
@@ -197,7 +207,7 @@ export function buildWalkthroughTrainingSummary(
           : 'unassisted';
 
   const allStepsComplete = input.declaration.chapters.every((chapter) =>
-    chapterComplete(chapter, input.progress),
+    chapterComplete(chapter, input.progress, input.mode),
   );
   const storyComplete =
     challengeChapters.length > 0 &&
@@ -215,10 +225,12 @@ export function buildWalkthroughTrainingSummary(
     const unsolved = checkpoints.some(
       (checkpoint) => !hasAcceptedCompletion(completions, checkpoint),
     );
-    const incomplete = !chapterComplete(chapter, input.progress);
+    const incomplete = !chapterComplete(chapter, input.progress, input.mode);
     if (!unsolved && !incomplete) continue;
-    const skipped = chapter.steps.some((step) =>
-      input.progress.skipped.includes(step.id),
+    const skipped = chapter.steps.some(
+      (step) =>
+        step.modes.includes(input.mode) &&
+        input.progress.skipped.includes(step.id),
     );
     incompleteEarlier.push({
       chapterId: chapter.id,
@@ -242,7 +254,7 @@ export function buildWalkthroughTrainingSummary(
           : 'Unassisted · every accepted validation was unaided';
 
   const completionLabel = storyComplete
-    ? 'Story complete — every declared step and mapped checkpoint is accepted.'
+    ? 'Story complete — every step available in this mode and mapped checkpoint is accepted.'
     : `Progress only · ${String(solvedChallengeChapters)} of ${String(
         challengeChapters.length,
       )} challenge chapters solved. Nothing here claims a pass that was not accepted.`;

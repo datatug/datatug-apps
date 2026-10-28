@@ -1,5 +1,8 @@
 import { Injectable } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   GITHUB_FETCH,
@@ -16,6 +19,11 @@ import {
   resolveWalkthroughStoryEntry,
   type WalkthroughStoryEntryQuery,
 } from './walkthrough-story-entry.service';
+import {
+  PHANTOM_ORDERS_CHAPTER_IDS,
+  WALKTHROUGH_STORY_REGISTRY_ENTRIES,
+} from './walkthrough-story-registry';
+import { parseWalkthroughTrainingDeclaration } from './walkthrough-declaration';
 import {
   CANONICAL_CHAPTER_URL,
   CHAPTER_ID,
@@ -529,16 +537,212 @@ describe('walkthrough story entry: exact historical bytes and public proof', () 
 });
 
 describe('walkthrough story entry: production registry', () => {
-  it('is empty, so every alias is honestly unavailable without a request', async () => {
-    const transport = storyTransport();
+  const fixtureRoot = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'fixtures',
+    'phantom-orders-37eb',
+  );
+  const declaration = new Uint8Array(
+    readFileSync(join(fixtureRoot, 'walkthrough.json')),
+  );
+  const commit = '37eb65c4b529574104b94dbad3ca7bd5f3592697';
+  const projectUrl = `/project/github.com/${ORG}/${REPO}/${FOLDER}?ref=${commit}`;
+  const rawUrl = `https://raw.githubusercontent.com/${ORG}/${REPO}/${commit}/${FOLDER}/walkthroughs/phantom-orders/walkthrough.json`;
+  const metadataUrl = `https://api.github.com/repos/${ORG}/${REPO}`;
+
+  function exactTransport(
+    answers: {
+      readonly metadata?: () => Response;
+      readonly declaration?: () => Response;
+    } = {},
+  ): StoryTransport {
+    const requests: StoryTransport['requests'] = [];
+    const fetch = async (url: string, init: RequestInit): Promise<Response> => {
+      requests.push({ url, init });
+      if (url === metadataUrl) {
+        return answers.metadata
+          ? answers.metadata()
+          : metadataResponse();
+      }
+      if (url === rawUrl) {
+        return answers.declaration
+          ? answers.declaration()
+          : new Response(declaration.slice(), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    };
+    return { fetch, requests };
+  }
+
+  it('bundles the exact Phantom Orders revision with its immutable pins', () => {
+    const parsed = parseWalkthroughStoryRegistryEntries(
+      WALKTHROUGH_STORY_REGISTRY_ENTRIES,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.entries).toEqual([
+      {
+        storyId: 'phantom-orders',
+        revision: '1',
+        projectUrl,
+        walkthroughId: 'phantom-orders',
+        contentPin: { kind: 'git', commit },
+        declarationSha256:
+          '86f29de725a5999412cc1196267695720a2f41445fda0ad5498fad4567a4d599',
+      },
+    ]);
+    expect(Object.keys(parsed.entries[0] ?? {}).sort()).toEqual([
+      'contentPin',
+      'declarationSha256',
+      'projectUrl',
+      'revision',
+      'storyId',
+      'walkthroughId',
+    ]);
+    expect(sha256Bytes(declaration)).toBe(
+      parsed.entries[0]?.declarationSha256,
+    );
+    expect(declaration.byteLength).toBe(14256);
+
+    const declared = parseWalkthroughTrainingDeclaration(
+      'phantom-orders',
+      declaration,
+    );
+    expect(declared.accepted).toBe(true);
+    expect(declared.definition?.chapters.map((chapter) => chapter.id)).toEqual([
+      ...PHANTOM_ORDERS_CHAPTER_IDS,
+    ]);
+  });
+
+  it('resolves all six public chapter aliases at the exact pin with anonymous transport', async () => {
+    const transport = exactTransport();
     TestBed.configureTestingModule({
       providers: [{ provide: GITHUB_FETCH, useValue: transport.fetch }],
     });
     const service = TestBed.inject(WalkthroughStoryEntryService);
 
-    const result = await service.load(query());
+    for (const chapterId of PHANTOM_ORDERS_CHAPTER_IDS) {
+      const result = await service.load({
+        storyId: 'phantom-orders',
+        revision: '1',
+        chapterId,
+      });
+      expect(result.kind).toBe('ready');
+      if (result.kind !== 'ready') continue;
+      expect(result.route).toEqual({
+        storyId: 'phantom-orders',
+        revision: '1',
+        projectUrl,
+        walkthroughId: 'phantom-orders',
+        chapterId,
+        contentPin: { kind: 'git', commit },
+        declarationSha256:
+          '86f29de725a5999412cc1196267695720a2f41445fda0ad5498fad4567a4d599',
+      });
+      expect(result.href).toBe(
+        `/project/github.com/${ORG}/${REPO}/${FOLDER}/-/walkthrough/phantom-orders/${chapterId}?ref=${commit}`,
+      );
+    }
+    expect(transport.requests.map((request) => request.url)).toEqual(
+      [...PHANTOM_ORDERS_CHAPTER_IDS].flatMap(() => [metadataUrl, rawUrl]),
+    );
+    expectAnonymousTransport(transport);
 
-    expect(result).toMatchObject({ kind: 'unavailable', reason: 'unknown-story' });
+    // The only initial modes are the existing Guided/Explore choices; there is
+    // no address flag that makes the story public.
+    expect(safeWalkthroughStoryInitialMode('guided')).toBe('guided');
+    expect(safeWalkthroughStoryInitialMode('explore')).toBe('explore');
+    expect(safeWalkthroughStoryInitialMode('public')).toBeUndefined();
+    expect(safeWalkthroughStoryInitialMode('url')).toBeUndefined();
+  });
+
+  it('keeps an unknown story or revision unavailable without a request', async () => {
+    const transport = exactTransport();
+    TestBed.configureTestingModule({
+      providers: [{ provide: GITHUB_FETCH, useValue: transport.fetch }],
+    });
+    const service = TestBed.inject(WalkthroughStoryEntryService);
+
+    await expect(
+      service.load({ storyId: 'unknown-story', revision: '1', chapterId: 'prevention' }),
+    ).resolves.toMatchObject({ kind: 'unavailable', reason: 'unknown-story' });
+    await expect(
+      service.load({
+        storyId: 'phantom-orders',
+        revision: '2',
+        chapterId: 'prevention',
+      }),
+    ).resolves.toMatchObject({ kind: 'unavailable', reason: 'unknown-story' });
     expect(transport.requests).toEqual([]);
+  });
+
+  it('keeps an undeclared chapter unavailable after the exact public reads', async () => {
+    const transport = exactTransport();
+    TestBed.configureTestingModule({
+      providers: [{ provide: GITHUB_FETCH, useValue: transport.fetch }],
+    });
+    const result = await TestBed.inject(WalkthroughStoryEntryService).load({
+      storyId: 'phantom-orders',
+      revision: '1',
+      chapterId: 'not-a-chapter',
+    });
+    expect(result).toMatchObject({
+      kind: 'unavailable',
+      reason: 'chapter-not-declared',
+    });
+    expect(transport.requests.map((request) => request.url)).toEqual([
+      metadataUrl,
+      rawUrl,
+    ]);
+    expectAnonymousTransport(transport);
+  });
+
+  it('requires public metadata and the exact declaration digest', async () => {
+    const privateTransport = exactTransport({
+      metadata: () =>
+        new Response(JSON.stringify({ private: true }), { status: 200 }),
+    });
+    TestBed.configureTestingModule({
+      providers: [{ provide: GITHUB_FETCH, useValue: privateTransport.fetch }],
+    });
+    await expect(
+      TestBed.inject(WalkthroughStoryEntryService).load({
+        storyId: 'phantom-orders',
+        revision: '1',
+        chapterId: 'prevention',
+      }),
+    ).resolves.toMatchObject({
+      kind: 'unavailable',
+      reason: 'project-not-public',
+    });
+    expect(privateTransport.requests.map((request) => request.url)).toEqual([
+      metadataUrl,
+    ]);
+
+    TestBed.resetTestingModule();
+    const wrongDigest = exactTransport({
+      declaration: () =>
+        new Response(
+          new TextEncoder().encode(`${new TextDecoder().decode(declaration)} `),
+          { status: 200 },
+        ),
+    });
+    TestBed.configureTestingModule({
+      providers: [{ provide: GITHUB_FETCH, useValue: wrongDigest.fetch }],
+    });
+    await expect(
+      TestBed.inject(WalkthroughStoryEntryService).load({
+        storyId: 'phantom-orders',
+        revision: '1',
+        chapterId: 'prevention',
+      }),
+    ).resolves.toMatchObject({
+      kind: 'unavailable',
+      reason: 'declaration-mismatch',
+    });
+    expect(wrongDigest.requests.map((request) => request.url)).toEqual([
+      metadataUrl,
+      rawUrl,
+    ]);
   });
 });

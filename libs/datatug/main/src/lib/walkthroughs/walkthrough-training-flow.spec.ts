@@ -121,7 +121,7 @@ function buildFixture(): FlowFixture {
         id: 'follow-talk',
         chapterId: 'follow',
         stepId: 'follow-discussion',
-        eventIds: ['follow-await', 'follow-line'],
+        eventIds: ['follow-await', 'follow-case-open', 'follow-line'],
         prerequisiteContextEventIds: ['intro-line'],
       },
     ],
@@ -158,6 +158,12 @@ function buildFixture(): FlowFixture {
         chapterId: 'follow',
         type: 'challenge.await_validation',
         payload: { stepId: 'solve', checkpointId: 'result' },
+      },
+      {
+        id: 'follow-case-open',
+        chapterId: 'follow',
+        type: 'detective.open',
+        payload: { manifestCaseId: 'retry-case' },
       },
       {
         id: 'follow-line',
@@ -1193,6 +1199,62 @@ describe('guided /2 training runtime', () => {
     expect(discussionStep(state)?.status).toBe('pending');
   });
 
+  it('offers the current chapter Case from a Guided detective marker and keeps the same guide', async () => {
+    const { harness, state } = await open('follow');
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runDialogueCommand({
+      kind: 'seek',
+      index: state.dialogue()?.lastIndex ?? 0,
+    });
+    await settle(harness);
+
+    const marker = state.dialogue()?.items.find(
+      (item) => item.kind === 'marker' && item.action?.kind === 'view-case',
+    );
+    expect(marker).toBeDefined();
+    if (
+      marker === undefined ||
+      marker.kind !== 'marker' ||
+      marker.action?.kind !== 'view-case'
+    ) {
+      return;
+    }
+    const caseLink = marker.action;
+    expect(caseLink.stepId).toBe('follow-case');
+    expect(caseLink.href).toContain('/walkthrough/replay/follow');
+    expect(caseLink.href).toContain('case=retry-case');
+    const cursorBefore = state.dialogue()?.cursor;
+
+    await harness.navigateByUrl(caseLink.href);
+    await harness.fixture.whenStable();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.caseView()?.id).toBe('retry-case');
+    });
+    // Opening the Case is presentation only: it neither completes the Case
+    // step nor moves the dialogue that was waiting in the guide.
+    expect(state.dialogue()?.cursor).toBe(cursorBefore);
+    expect(state.dialogue()?.segmentId).toBe('follow-talk');
+    expect(
+      state.steps().find((row) => row.step.id === 'follow-case')?.status,
+    ).toBe('pending');
+
+    // The panel's real Back to guide address closes the Case and returns to the
+    // same waiting guide.
+    await harness.navigateByUrl(state.caseGuideHref());
+    await harness.fixture.whenStable();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.caseView()).toBeUndefined();
+    });
+    expect(state.dialogue()?.segmentId).toBe('follow-talk');
+    expect(state.dialogue()?.cursor).toBe(cursorBefore);
+    expect(
+      state.steps().find((row) => row.step.id === 'follow-case')?.status,
+    ).toBe('pending');
+  });
+
   it('shows only declared prerequisite context on direct entry and keeps the earlier chapter not started', async () => {
     const { harness, state } = await open('follow');
     state.runShellCommand({ kind: 'next' });
@@ -1570,6 +1632,74 @@ describe('guided /2 training runtime', () => {
     ).toBeDefined();
   });
 
+  it('honours the remaining step delay on pause/resume and presentation reprojection', async () => {
+    const { harness, state } = await open('intro');
+    state.acceptChallengeAttemptContext({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-pause-remainder',
+      nextSubmissionGeneration: 1,
+      definitionDigest: 'digest-pause-remainder',
+    });
+    state.acceptChallengeValidation({
+      challengeId: 'retry-query',
+      revision: 1,
+      commit: COMMIT_A,
+      attemptId: 'attempt-pause-remainder',
+      submissionGeneration: 1,
+      definitionDigest: 'digest-pause-remainder',
+      outcome: 'passed',
+      complete: true,
+      assisted: false,
+    });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(solveStep(state)?.status).toBe('complete');
+    });
+    state.runShellCommand({ kind: 'next' });
+    await settle(harness);
+    state.runDialogueCommand({ kind: 'reduced-motion', enabled: false });
+    await settle(harness);
+
+    // Let the real driver land on a typed message first; from then on the
+    // coordinator's driver, not the component's reveal timer, owns the
+    // interval. A controlled clock proves pause/resume and a speed change do
+    // not skip the authored typing/pause time.
+    state.runDialogueCommand({ kind: 'play' });
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(state.dialogue()?.typing).toBeDefined();
+    });
+    const typing = state.dialogue()?.typing;
+    const typingCursor = state.dialogue()?.cursor;
+
+    state.runDialogueCommand({ kind: 'pause' });
+    expect(state.dialogue()?.status).toBe('paused');
+
+    vi.useFakeTimers();
+    try {
+      state.runDialogueCommand({ kind: 'play' });
+      await vi.advanceTimersByTimeAsync(80);
+      harness.detectChanges();
+      expect(state.dialogue()?.cursor).toBe(typingCursor);
+      expect(state.dialogue()?.typing?.itemId).toBe(typing?.itemId);
+
+      // Reprojection replaces the timing fields; it must wait the recomputed
+      // current step, never advance on its own.
+      state.runDialogueCommand({ kind: 'speed', speed: 2 });
+      await vi.advanceTimersByTimeAsync(0);
+      harness.detectChanges();
+      expect(state.dialogue()?.cursor).toBe(typingCursor);
+
+      await vi.advanceTimersByTimeAsync(5000);
+      harness.detectChanges();
+      expect(state.dialogue()?.cursor).not.toBe(typingCursor);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the typing preset as a private presentation preference', async () => {
     const { harness, state } = await open('intro');
     state.runShellCommand({ kind: 'next' });
@@ -1733,11 +1863,15 @@ describe('guided /2 training runtime', () => {
     const allSteps = fixture.bundle.declaration.chapters.flatMap((chapter) =>
       chapter.steps.map((step) => step.id),
     );
+    // `/2` progress is self-pinned: the exact four training pins are the record
+    // identity, so this fixture's genuine progress must be written under them.
     const progress = store.openProgress({
       declaringProject: PROJECT,
       walkthroughId: 'replay',
       revision: fixture.bundle.declaration.revision,
       stepIds: allSteps,
+      format: '2',
+      pins: pins(),
     });
     const write = progress.applyBatch(progress.batchBaseline.token, {
       completed: allSteps,

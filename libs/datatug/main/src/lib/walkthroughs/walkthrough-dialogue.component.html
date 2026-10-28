@@ -80,14 +80,24 @@
             <span class="marker-detail">{{ item.detail }}</span>
           }
           @if (item.action; as action) {
-            <button
-              type="button"
-              class="marker-action"
-              data-testid="walkthrough-dialogue-open-challenge"
-              (click)="openChallenge(action.stepId)"
-            >
-              {{ action.label }}
-            </button>
+            @if (action.kind === 'open-challenge') {
+              <button
+                type="button"
+                class="marker-action"
+                data-testid="walkthrough-dialogue-open-challenge"
+                (click)="openChallenge(action.stepId)"
+              >
+                {{ action.label }}
+              </button>
+            } @else {
+              <a
+                class="marker-action"
+                data-testid="walkthrough-dialogue-view-case"
+                [href]="action.href"
+                (click)="openCase($event, action.href)"
+                >{{ action.label }}</a
+              >
+            }
           }
         </li>
       }

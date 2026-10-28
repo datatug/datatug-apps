@@ -1777,9 +1777,11 @@ export class ChallengePageCoordinator {
     const known = new Set(sqlParts.map((part) => part.id));
     const drafts = new Map<string, string>();
     if (attempt.sqlDrafts === undefined) {
-      // A legacy record had one editor text for the first SQL part only.
-      const first = sqlParts[0]?.id;
-      if (first !== undefined) drafts.set(first, attempt.editorSql);
+      // A legacy record had one editor text for the first SQL part only. A
+      // Check-definition part is never an SQL answer, so it cannot inherit that
+      // text even when it is declared first.
+      const firstSql = sqlParts.find((part) => part.answerKind === 'sql')?.id;
+      if (firstSql !== undefined) drafts.set(firstSql, attempt.editorSql);
     } else {
       for (const [partId, text] of Object.entries(attempt.sqlDrafts)) {
         // A part no longer declared is ignored rather than shown under another
@@ -1789,10 +1791,14 @@ export class ChallengePageCoordinator {
         }
       }
     }
-    const first = sqlParts[0]?.id;
+    const firstSql = sqlParts.find((part) => part.answerKind === 'sql')?.id;
     const requested = attempt.activeSqlPartId;
     const selected =
-      requested !== undefined && drafts.has(requested) ? requested : first;
+      requested !== undefined && drafts.has(requested)
+        ? requested
+        : attempt.sqlDrafts === undefined && firstSql !== undefined
+          ? firstSql
+          : sqlParts[0]?.id;
     this.#sqlDraftByPart = drafts;
     this.selectedSqlPartId.set(selected);
     this.sqlDrafts.set(Object.fromEntries(drafts));

@@ -755,6 +755,7 @@ export class WalkthroughRouteCoordinator {
           trainingPackageSha256: completion.record.trainingPackageSha256,
         })),
         pins,
+        mode: this.mode(),
         currentChapterId: this.chapterId(),
         contentCommit: this.#trainingCommit ?? '',
         packageRevision: training.packageRevision,
@@ -1019,6 +1020,10 @@ export class WalkthroughRouteCoordinator {
   #dialogueStepId = '';
   #presentationGeneration = 0;
   #playTimer?: ReturnType<typeof setTimeout>;
+  /** Deadline of the timer scheduled for the current step, when playing. */
+  #playDeadlineAt?: number;
+  /** The current step's unelapsed delay captured by a pause. */
+  #remainingStepMs?: number;
   #playing = false;
   #typingReveal?: DialogueTypingReveal;
   readonly #dialogueAnnouncement = signal('');
@@ -3435,6 +3440,8 @@ export class WalkthroughRouteCoordinator {
           Math.max(context.firstIndex, command.index),
         );
         this.#pauseDialogue('');
+        // The captured remainder belongs to the old position, not this seek.
+        this.#remainingStepMs = undefined;
         // A seek is a direct reconstruction: the settled text is shown, never
         // a partially typed animation. It revokes the transport ticket, so the
         // wait that was bound to that ticket no longer exists.
@@ -3987,7 +3994,16 @@ export class WalkthroughRouteCoordinator {
     }
     this.#projection = projection;
     const wasPlaying = this.#playing;
+    const hadStepRemainder =
+      this.#playing || this.#remainingStepMs !== undefined;
+    const cursor = this.#transportState?.cursor;
     this.#pauseDialogue('');
+    if (hadStepRemainder && cursor !== undefined) {
+      // A reprojection replaces timing fields, so the old remainder is not a
+      // valid duration. Resume with the current step's recomputed delay: the
+      // change must never advance the cursor on its own.
+      this.#remainingStepMs = Math.max(0, this.#dialogueStepDelay(cursor));
+    }
     this.#refreshDialogue();
     if (wasPlaying) this.#playDialogue();
   }
@@ -4084,6 +4100,8 @@ export class WalkthroughRouteCoordinator {
       clearTimeout(this.#playTimer);
       this.#playTimer = undefined;
     }
+    this.#playDeadlineAt = undefined;
+    this.#remainingStepMs = undefined;
   }
 
   /**
@@ -4106,6 +4124,9 @@ export class WalkthroughRouteCoordinator {
             Math.max(context.firstIndex, state.cursor),
           );
     this.#pauseDialogue('');
+    // The lifetime restart seeks to the same cursor: it is a direct
+    // reconstruction, never a continuation of the paused step's remainder.
+    this.#remainingStepMs = undefined;
     this.#activeWait = undefined;
     this.#typingReveal = undefined;
     transport.reset();
@@ -4115,7 +4136,14 @@ export class WalkthroughRouteCoordinator {
 
   #pauseDialogue(announcement: string): void {
     const wasPlaying = this.#playing;
+    // A pause freezes the current step where it actually is: the unelapsed
+    // authored delay (including typing and pause) survives until resume.
+    const remaining =
+      wasPlaying && this.#playDeadlineAt !== undefined
+        ? Math.max(0, this.#playDeadlineAt - Date.now())
+        : undefined;
     this.#resetDialoguePlayback();
+    if (remaining !== undefined) this.#remainingStepMs = remaining;
     if (announcement !== '') this.#dialogueAnnouncement.set(announcement);
     if (wasPlaying) this.#refreshDialogue();
   }
@@ -4135,7 +4163,12 @@ export class WalkthroughRouteCoordinator {
         : 'Playing the dialogue.',
     );
     this.#refreshDialogue();
-    this.#scheduleDialogueStep(0);
+    // Resuming after a pause waits out the rest of the current step; a speed,
+    // typing-preset or reduced-motion change also reprojects through here and
+    // must not silently advance the cursor.
+    const remaining = this.#remainingStepMs;
+    this.#remainingStepMs = undefined;
+    this.#scheduleDialogueStep(remaining ?? 0);
   }
 
   #scheduleDialogueStep(delayMs: number): void {
@@ -4146,9 +4179,12 @@ export class WalkthroughRouteCoordinator {
     // (and remains finite). The composed step wait must not be capped at the
     // per-field maximum, or a valid long typing duration would be cut short.
     const wait = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
+    this.#playDeadlineAt = Date.now() + wait;
     this.#playTimer = setTimeout(
       () => {
         this.#playTimer = undefined;
+        this.#playDeadlineAt = undefined;
+        this.#remainingStepMs = undefined;
         if (generation !== this.#presentationGeneration) return;
         this.#dialogueTick();
       },
@@ -4853,12 +4889,34 @@ export class WalkthroughRouteCoordinator {
               : 'Run it in the pinned challenge when the challenge step asks for a Check.',
         };
       case 'detective.create':
-      case 'detective.open':
+      case 'detective.open': {
+        // Reuse the current chapter's declared training-case step and its
+        // normal, guarded Case address. The Case step itself may be declared for
+        // Explore only, but its admitted target is still the one this chapter
+        // shows in Guided; nothing is selected from another chapter or package.
+        const caseStep = this.chapter()?.steps.find(
+          (candidate) =>
+            candidate.target.kind === 'training-case' &&
+            candidate.target.manifestCaseId === marker.manifestCaseId,
+        );
+        const href =
+          caseStep === undefined ? '' : this.caseHrefForStep(caseStep);
         return {
           ...base,
           label: `Training case: ${marker.manifestCaseId}${contextSuffix}`,
           detail: 'Fictional training projection; no Work record is created.',
+          ...(caseStep === undefined || href === ''
+            ? {}
+            : {
+                action: {
+                  kind: 'view-case' as const,
+                  stepId: caseStep.id,
+                  href,
+                  label: 'View the Case',
+                },
+              }),
         };
+      }
       case 'postmortem.recommend':
         return {
           ...base,

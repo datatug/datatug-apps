@@ -273,7 +273,7 @@ describe('WalkthroughStoryEntryComponent', () => {
     expect(routerOf().url).toBe('/other');
   });
 
-  it('keeps the production-empty registry honestly unavailable', async () => {
+  it('keeps a narrowed empty registry honestly unavailable', async () => {
     testRegistry = Object.freeze([]);
     const transport = storyTransport();
     const { harness, page } = await open(transport, aliasUrl());

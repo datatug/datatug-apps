@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { WalkthroughDialogueComponent } from './walkthrough-dialogue.component';
 import type {
   WalkthroughDialogueCommand,
@@ -62,6 +63,7 @@ describe('WalkthroughDialogueComponent', () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [WalkthroughDialogueComponent],
+      providers: [provideRouter([])],
     });
     const fixture = TestBed.createComponent(WalkthroughDialogueComponent);
     fixture.componentRef.setInput('view', input);
@@ -113,6 +115,35 @@ describe('WalkthroughDialogueComponent', () => {
     button?.click();
     fixture.detectChanges();
     expect(commands).toEqual([{ kind: 'open-challenge', stepId: 'solve' }]);
+  });
+
+  it('renders the admitted Case as a real guarded link, not a command', async () => {
+    const { element, commands } = await render(
+      view({
+        items: [
+          {
+            kind: 'marker',
+            id: 'detective:0',
+            timelineIndex: 0,
+            label: 'Training case: retry-case',
+            detail: 'Fictional training projection; no Work record is created.',
+            action: {
+              kind: 'view-case',
+              stepId: 'follow-case',
+              href: '/project/github.com/demo/demo/demo-project-1/-/walkthrough/replay/follow?ref=abc&mode=guided&case=retry-case',
+              label: 'View the Case',
+            },
+          },
+        ],
+      }),
+    );
+    const link = element.querySelector<HTMLAnchorElement>(
+      '[data-testid="walkthrough-dialogue-view-case"]',
+    );
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute('href')).toContain('case=retry-case');
+    expect(link?.textContent).toContain('View the Case');
+    expect(commands).toEqual([]);
   });
 
   it('offers play, pause, speed and reduced motion as explicit intents', async () => {

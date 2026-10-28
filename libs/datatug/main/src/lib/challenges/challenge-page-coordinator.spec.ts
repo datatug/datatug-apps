@@ -286,9 +286,7 @@ async function declaredCheckAssets(
   manifest: Uint8Array = checkManifestBytes(),
 ): Promise<{
   readonly assets: ChallengeDeclaredAssets;
-  readonly reader: {
-    readonly read: ReturnType<typeof vi.fn>;
-  };
+  readonly reader: ReturnType<typeof binaryReader>;
 }> {
   const fixtures = readPublicFixtures();
   const assets: ChallengeDeclaredAssets = {
@@ -965,6 +963,107 @@ describe('ChallengePageCoordinator', () => {
     expect(context.coordinator.sqlDrafts()).toMatchObject({
       check: 'SELECT email FROM customers;',
       'delete-duplicates': 'DELETE FROM customers;',
+    });
+  });
+
+  it('migrates a legacy single-editor draft to the first SQL part, never a Check part', async () => {
+    const base = JSON.parse(
+      new TextDecoder().decode(readPublicManifestBytes()),
+    ) as Record<string, unknown>;
+    const checkPart = {
+      id: 'check',
+      title: 'Duplicate-charge Check',
+      required: false,
+      answerKind: 'check-definition',
+      checkDefinition: {
+        queryIds: [AUTHORED_CHECK_QUERY_ID],
+        expectation: AUTHORED_CHECK_EXPECTATION,
+        cases: [{ fixture: 'basic', expectedOutcome: 'fail' }],
+      },
+    };
+    base['allowedOperation'] = 'read';
+    // The Check is declared before any SQL part: a legacy editor text must not
+    // migrate into it just because it is first in the extended list.
+    base['parts'] = [checkPart, ...((base['parts'] as readonly unknown[]) ?? [])];
+    base['referenceSolutions'] = [
+      ...((base['referenceSolutions'] as readonly unknown[]) ?? []),
+      {
+        partId: 'check',
+        answer: {
+          checkDefinition: {
+            queryId: AUTHORED_CHECK_QUERY_ID,
+            expectation: AUTHORED_CHECK_EXPECTATION,
+          },
+        },
+      },
+    ];
+    const manifest = new TextEncoder().encode(JSON.stringify(base));
+    const declared = await declaredCheckAssets(manifest);
+    const first = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets },
+    );
+    await first.coordinator.ensureOpen();
+    expect(first.coordinator.trainingAuthoredCheck()).toBe(true);
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: first.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const now = Date.now();
+    const legacyEditorSql = 'SELECT email FROM customers WHERE 1=0;';
+    const legacy = {
+      attemptId: 'attempt-legacy-check-first',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: legacyEditorSql,
+      // No sqlDrafts: this is the exact legacy single-editor shape.
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    expect(
+      store.startAttempt(
+        'anonymous',
+        pins,
+        store.open('anonymous', pins).lease,
+        legacy,
+      ).applied,
+    ).toBe(true);
+
+    TestBed.resetTestingModule();
+    const second = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      {
+        keepStorage: true,
+        reader: declared.reader,
+        declaredAssets: declared.assets,
+      },
+    );
+    await second.coordinator.ensureOpen();
+    expect(second.coordinator.phase()).toBe('ready');
+    expect(second.coordinator.sqlDrafts()['check']).toBeUndefined();
+    expect(second.coordinator.sqlDrafts()['delete-duplicates']).toBe(
+      legacyEditorSql,
+    );
+    expect(second.coordinator.selectedSqlPartId()).toBe('delete-duplicates');
+    expect(second.host.sql).toBe(legacyEditorSql);
+    expect(second.coordinator.sqlDrafts()).toEqual({
+      'delete-duplicates': legacyEditorSql,
     });
   });
 

@@ -42,12 +42,23 @@ export interface WalkthroughDialogueMarkerView {
   /** Human label of the declared event, for example "Evidence revealed". */
   readonly label: string;
   readonly detail?: string;
-  /** Only an explicit visitor action may open the pinned native target. */
-  readonly action?: {
-    readonly kind: 'open-challenge';
-    readonly stepId: string;
-    readonly label: string;
-  };
+  /**
+   * Only an explicit visitor action may open the pinned native target or the
+   * current chapter's supplied Case.
+   */
+  readonly action?:
+    | {
+        readonly kind: 'open-challenge';
+        readonly stepId: string;
+        readonly label: string;
+      }
+    | {
+        readonly kind: 'view-case';
+        readonly stepId: string;
+        /** The already admitted chapter Case address, or a guarded real href. */
+        readonly href: string;
+        readonly label: string;
+      };
 }
 
 export type WalkthroughDialogueItem =
