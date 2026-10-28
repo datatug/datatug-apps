@@ -126,15 +126,14 @@ function scratchProject(): string {
 /**
  * The app's own account bootstrap (`POST /v0/users/init_user_record`) lives on
  * the local Sneat API origin, which this browser-provider lane does not run.
- * Like every other emulator-authenticated lane, answer exactly that endpoint;
- * the database vendors (CouchDB, PostgREST) are still real and never mocked.
- * The call is recorded so the journey can prove the normal bootstrap ran, and
- * any other account API method or path fails visibly instead of returning 200.
+ * The emulator lane seeds the persisted user record directly, so the normal
+ * sign-in makes no bootstrap call; this route answers only that exact endpoint
+ * if it is ever reached. Any other account method or path fails visibly
+ * instead of returning 200. The database vendors are still real and untouched.
  */
-async function allowAccountBootstrap(
+async function guardAccountApi(
   page: Page,
-): Promise<{ assertBootstrapRan: () => void }> {
-  const bootstrapCalls: string[] = [];
+): Promise<{ assertNoUnexpectedAccountCalls: () => void }> {
   const unexpectedCalls: string[] = [];
   // Registered first so the exact endpoint below takes precedence.
   await page.route(/^http:\/\/127\.0\.0\.1:8090\/v0\//u, async (route) => {
@@ -159,20 +158,15 @@ async function allowAccountBootstrap(
         });
         return;
       }
-      bootstrapCalls.push(request.method());
       await route.fulfill({ json: {} });
     },
   );
   return {
-    assertBootstrapRan: () => {
+    assertNoUnexpectedAccountCalls: () => {
       expect(
         unexpectedCalls,
         'the app called an account API this lane does not run',
       ).toEqual([]);
-      expect(
-        bootstrapCalls.length,
-        'the normal account bootstrap must run',
-      ).toBeGreaterThanOrEqual(1);
     },
   };
 }
@@ -640,9 +634,9 @@ async function journey(
     fixture.postgrest.apiKey,
   ];
 
-  const bootstrap = await allowAccountBootstrap(page);
+  const accountApi = await guardAccountApi(page);
   await signUpAndSignIn(page);
-  bootstrap.assertBootstrapRan();
+  accountApi.assertNoUnexpectedAccountCalls();
   await page.goto(queryUrl(provider.queryId));
   await expect(page.getByTestId('browser-provider-source')).toBeVisible();
   await page.screenshot({ path: evidence('01-query-before-connect.png'), fullPage: true });
@@ -782,7 +776,7 @@ async function journey(
   await runToFirstPage(page);
 
   await assertNoSecrets(page, secrets, failureText);
-  bootstrap.assertBootstrapRan();
+  accountApi.assertNoUnexpectedAccountCalls();
 }
 
 for (const provider of CASES) {
