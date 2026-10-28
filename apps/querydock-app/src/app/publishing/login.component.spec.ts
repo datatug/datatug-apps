@@ -96,12 +96,20 @@ describe('lazy Firebase-only login presentation', () => {
       }),
     );
     const { component, fixture, dismiss } = await mounted();
+    let settled = false;
+    component.onPopupStarted = (pending) => {
+      void pending.then(() => {
+        settled = true;
+      });
+    };
     component.select('google.com');
     await component.cancel();
+    expect(settled).toBe(false);
     const user = { uid: 'owner', isAnonymous: false, getIdToken: sdk.token };
     sdk.auth.currentUser = user;
     finish({ user });
     await fixture.whenStable();
+    expect(settled).toBe(true);
     expect(dismiss).toHaveBeenCalledExactlyOnceWith(null, 'cancel');
     expect(sdk.token).not.toHaveBeenCalled();
   });

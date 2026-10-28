@@ -11,12 +11,24 @@ export default defineConfig({
       ? ['**/handoff.spec.ts']
       : []),
     ...(!process.env['QUERYDOCK_WORKER_PREVIEW']
-      ? ['**/worker-csp.spec.ts', '**/homepage.spec.ts', '**/analytics.spec.ts']
+      ? [
+          '**/worker-csp.spec.ts',
+          '**/homepage.spec.ts',
+          '**/analytics.spec.ts',
+          '**/safari.spec.ts',
+        ]
       : []),
     ...(!process.env['QUERYDOCK_EMBED_PARENT'] ? ['**/embed.spec.ts'] : []),
   ],
   workers: 1,
-  projects: [{ name: 'chromium' }],
+  projects: [
+    { name: 'chromium' },
+    {
+      name: 'webkit-mobile',
+      testMatch: 'safari.spec.ts',
+      use: { ...devices['iPhone 13'] },
+    },
+  ],
   fullyParallel: false,
   retries: 0,
   timeout: 120_000,

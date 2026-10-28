@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 const CDN =
@@ -220,9 +220,16 @@ async function run(page: Page, engine: Engine) {
   );
   await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
 }
-async function downloadText(page: Page, button: string) {
+async function downloadText(
+  page: Page,
+  button: string,
+  within: Page | Locator = page,
+) {
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: button, exact: true }).first().click();
+  await within
+    .getByRole('button', { name: button, exact: true })
+    .first()
+    .click();
   const stream = await (await pending).createReadStream();
   if (!stream) throw new Error('Download stream unavailable.');
   const chunks = [];
@@ -620,11 +627,19 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     .getByRole('textbox', { name: 'Fiddle title', exact: true })
     .fill('Unsaved private harbour');
   await expect(page.locator('ion-footer')).toContainText('Not saved');
+  await page.locator('.storage-summary').click();
+  await expect(page.locator('.storage-details')).toContainText(
+    'Browser cleanup and private browsing may remove drafts.',
+  );
   await expect(
     page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
   ).toHaveValue('Unsaved private harbour');
   const recovery = JSON.parse(
-    await downloadText(page, 'Download all drafts / recovery'),
+    await downloadText(
+      page,
+      'Download all drafts / recovery',
+      page.locator('.storage-details'),
+    ),
   );
   expect(JSON.stringify(recovery)).toContain('Unsaved private harbour');
   await page.evaluate(() =>
@@ -632,7 +647,10 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
       window as unknown as { __restoreQueryDockStorage: () => void }
     ).__restoreQueryDockStorage(),
   );
-  await page.getByRole('button', { name: 'Retry save', exact: true }).click();
+  await page
+    .locator('.storage-details')
+    .getByRole('button', { name: 'Retry save', exact: true })
+    .click();
   await expect(page.locator('ion-footer')).toContainText(
     'Saved only in this browser',
   );
@@ -716,17 +734,15 @@ for (const failure of ['missing', 'corrupt'] as const) {
     );
     await open(page);
     await importSnapshot(page, snapshot('duckdb'));
-    await page
-      .context()
-      .addCookies([
-        {
-          name: 'cdn_private_marker',
-          value: 'must_not_send',
-          url: CDN,
-          secure: true,
-          sameSite: 'None',
-        },
-      ]);
+    await page.context().addCookies([
+      {
+        name: 'cdn_private_marker',
+        value: 'must_not_send',
+        url: CDN,
+        secure: true,
+        sameSite: 'None',
+      },
+    ]);
     await page.evaluate(() =>
       history.replaceState(
         {},
