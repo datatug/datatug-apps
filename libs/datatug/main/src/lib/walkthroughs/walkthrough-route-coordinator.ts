@@ -936,7 +936,9 @@ export class WalkthroughRouteCoordinator {
         statusLabel:
           chapter.status === 'skipped'
             ? 'Skipped earlier steps'
-            : 'Not completed',
+            : chapter.status === 'not-started'
+              ? 'Not started'
+              : 'Not completed',
       })),
       endOffer: final !== undefined && this.chapterId() === final.id,
     };

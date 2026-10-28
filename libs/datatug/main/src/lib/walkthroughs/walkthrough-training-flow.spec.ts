@@ -1744,6 +1744,7 @@ describe('guided /2 training runtime', () => {
     expect(completion?.incomplete[0]?.href).toContain(
       '/walkthrough/replay/intro',
     );
+    expect(completion?.incomplete[0]?.statusLabel).toBe('Not started');
     await settle(harness);
   });
 

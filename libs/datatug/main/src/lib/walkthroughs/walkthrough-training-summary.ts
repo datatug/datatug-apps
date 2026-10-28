@@ -47,7 +47,7 @@ export interface WalkthroughTrainingIncompleteChapter {
   readonly chapterId: string;
   readonly title: string;
   readonly href: string;
-  readonly status: 'skipped' | 'incomplete';
+  readonly status: 'not-started' | 'skipped' | 'incomplete';
 }
 
 export interface WalkthroughTrainingSummary {
@@ -70,7 +70,10 @@ export interface WalkthroughTrainingSummary {
   readonly assistanceLabel: string;
   readonly revisionLabel: string;
   readonly completionLabel: string;
-  /** Earlier chapters with an unfinished or skipped step; never the current one. */
+  /**
+   * Earlier chapters with an unfinished, skipped or not-started required step;
+   * never the current one.
+   */
   readonly incompleteEarlier: readonly WalkthroughTrainingIncompleteChapter[];
 }
 
@@ -227,16 +230,35 @@ export function buildWalkthroughTrainingSummary(
     );
     const incomplete = !chapterComplete(chapter, input.progress, input.mode);
     if (!unsolved && !incomplete) continue;
-    const skipped = chapter.steps.some(
+    const requiredSteps = chapter.steps.filter((step) =>
+      step.modes.includes(input.mode),
+    );
+    const skipped = requiredSteps.some((step) =>
+      input.progress.skipped.includes(step.id),
+    );
+    // Nothing in this chapter was started in the active mode and no mapped
+    // checkpoint was accepted: the visitor entered at a later chapter and never
+    // touched it. A completed step without a receipt is still only partially
+    // started, never "not started".
+    const started = requiredSteps.some(
       (step) =>
-        step.modes.includes(input.mode) &&
+        input.progress.completed.includes(step.id) ||
         input.progress.skipped.includes(step.id),
     );
+    const status =
+      skipped
+        ? 'skipped'
+        : !started &&
+            !checkpoints.some((checkpoint) =>
+              hasAcceptedCompletion(completions, checkpoint),
+            )
+          ? 'not-started'
+          : 'incomplete';
     incompleteEarlier.push({
       chapterId: chapter.id,
       title: chapter.title,
       href: input.chapterHref(chapter.id),
-      status: skipped ? 'skipped' : 'incomplete',
+      status,
     });
   }
 

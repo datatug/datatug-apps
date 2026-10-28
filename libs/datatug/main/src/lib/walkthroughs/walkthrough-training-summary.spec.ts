@@ -149,22 +149,29 @@ function summary(
   mode: 'guided' | 'explore',
   options: {
     readonly omit?: readonly string[];
+    readonly skip?: readonly string[];
     readonly omitCompletion?: string;
+    readonly omitCompletions?: readonly string[];
+    readonly currentChapterId?: string;
   } = {},
 ) {
+  const base = progress(mode, options.omit);
+  const skipped = options.skip ?? [];
   return buildWalkthroughTrainingSummary({
     declaration: declaration(),
-    progress: progress(mode, options.omit),
-    completions:
-      options.omitCompletion === undefined
-        ? completions()
-        : completions().filter(
-            (completion) =>
-              completion.challengeStepId !== options.omitCompletion,
-          ),
+    progress: {
+      ...base,
+      completed: base.completed.filter((id) => !skipped.includes(id)),
+      skipped: [...skipped],
+    },
+    completions: completions().filter(
+      (completion) =>
+        completion.challengeStepId !== options.omitCompletion &&
+        !(options.omitCompletions ?? []).includes(completion.challengeStepId),
+    ),
     pins: PINS,
     mode,
-    currentChapterId: 'prevention',
+    currentChapterId: options.currentChapterId ?? 'prevention',
     contentCommit: 'a'.repeat(40),
     packageRevision: '1',
     chapterHref: (chapterId) => `/walkthrough/phantom-orders/${chapterId}`,
@@ -225,6 +232,76 @@ describe('walkthrough training summary: mode-aware completion', () => {
     expect(result.storyComplete).toBe(false);
     expect(result.incompleteEarlier.map((row) => row.chapterId)).toEqual([
       'retry-evidence',
+    ]);
+    expect(result.incompleteEarlier[0]?.status).toBe('incomplete');
+  });
+
+  it('reports earlier chapters the visitor never started as not started', () => {
+    const untouched = [
+      'duplicate-payments',
+      'payment-impact',
+      'failure-window',
+    ] as const;
+    const result = summary('guided', {
+      omit: untouched.flatMap((chapterId) => [
+        `${chapterId}-debrief`,
+        `${chapterId}-challenge`,
+      ]),
+      omitCompletions: untouched.map((chapterId) => `${chapterId}-challenge`),
+      currentChapterId: 'retry-evidence',
+    });
+
+    // A fresh direct Case 4 entry leaves chapters 1-3 genuinely untouched while
+    // the three chapters it did complete still count honestly.
+    expect(result.solvedChallengeChapters).toBe(3);
+    expect(result.challengeChapterCount).toBe(6);
+    expect(result.storyComplete).toBe(false);
+    expect(
+      result.incompleteEarlier.map((row) => ({
+        chapterId: row.chapterId,
+        status: row.status,
+      })),
+    ).toEqual([
+      { chapterId: 'duplicate-payments', status: 'not-started' },
+      { chapterId: 'payment-impact', status: 'not-started' },
+      { chapterId: 'failure-window', status: 'not-started' },
+    ]);
+    // The direct chapter itself is never offered as an earlier incomplete one.
+    expect(result.incompleteEarlier.map((row) => row.chapterId)).not.toContain(
+      'retry-evidence',
+    );
+  });
+
+  it('keeps a partially started chapter not completed, never not started', () => {
+    const result = summary('guided', {
+      omit: ['failure-window-challenge'],
+      omitCompletions: ['failure-window-challenge'],
+    });
+
+    expect(result.incompleteEarlier).toEqual([
+      {
+        chapterId: 'failure-window',
+        title: 'failure-window',
+        href: '/walkthrough/phantom-orders/failure-window',
+        status: 'incomplete',
+      },
+    ]);
+  });
+
+  it('labels an earlier chapter with a skipped required step as skipped', () => {
+    const result = summary('guided', {
+      skip: ['failure-window-debrief'],
+      omit: ['failure-window-challenge'],
+      omitCompletions: ['failure-window-challenge'],
+    });
+
+    expect(result.incompleteEarlier).toEqual([
+      {
+        chapterId: 'failure-window',
+        title: 'failure-window',
+        href: '/walkthrough/phantom-orders/failure-window',
+        status: 'skipped',
+      },
     ]);
   });
 

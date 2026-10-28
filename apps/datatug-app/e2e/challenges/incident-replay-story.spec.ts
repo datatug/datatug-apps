@@ -20,8 +20,12 @@ import {
   INCIDENT_REPLAY_COMMIT,
   INCIDENT_REPLAY_FOLDER,
   INCIDENT_REPLAY_WALKTHROUGH_ID,
+  PREVENTION_ALWAYS_EMPTY_SQL,
+  PREVENTION_CHECK_SQL,
+  PREVENTION_SINGLE_ORDER_SQL,
   caseEvidenceIds,
   fillChapterAnswers,
+  fillPreventionCheckExpectation,
   incidentReplayPin,
   submitAndExpectComplete,
   submitAndExpectIncomplete,
@@ -177,6 +181,75 @@ async function viewCurrentCase(
 }
 
 /**
+ * The actual 37eb prevention Check matrix, all through the real UI and worker.
+ * The correct saved reference body and a complete expectation still fail with
+ * no authored Check draft; an always-empty query and an order-1002-only query
+ * fail their declared fixture cases. The caller then authors the exact Check
+ * SQL and must pass broken→fail, repaired→pass and mutated→fail.
+ */
+async function exercisePreventionCheckNegatives(
+  page: Page,
+  testInfo: TestInfo,
+): Promise<void> {
+  // The real declared parts: the `affected-orders` SQL answer and the `check`
+  // Check-definition answer. A synthetic fixture can never stand in for them.
+  await expect(
+    page.getByTestId('challenge-edit-sql-affected-orders'),
+  ).toBeVisible();
+  await fillChapterAnswers(page, 'prevention');
+  await fillPreventionCheckExpectation(page);
+
+  const binding = page.getByTestId('challenge-check-binding-check');
+  await expect(binding).toBeVisible();
+  await expect(binding).toContainText('prevention');
+  await expect(binding).toContainText(/saved body is not used/iu);
+  await expect(page.getByTestId('challenge-check-query-check')).toHaveCount(0);
+
+  const feedback = page.getByTestId('challenge-feedback');
+  const wait = page.getByTestId('walkthrough-dialogue-wait');
+  const status = page.getByTestId('walkthrough-shell-step-status');
+
+  // Correct SQL, citations and expectation, but no authored Check draft. The
+  // bound saved reference body is correct and still cannot pass on its behalf.
+  await submitAndExpectIncomplete(page);
+  await expect(feedback).toContainText('has no SQL to execute');
+  await expect(wait).toBeVisible();
+  await expect(status).toHaveAttribute('data-status', 'pending');
+
+  await page.getByTestId('challenge-edit-check-check').click();
+  await expect(page.getByTestId('challenge-check-draft-empty')).toBeVisible();
+  expect((await readEditorText(page)).trim()).toBe('');
+
+  // A query that can never see the broken base fixture cannot be a prevention
+  // Check.
+  await setSql(page, PREVENTION_ALWAYS_EMPTY_SQL);
+  await submitAndExpectIncomplete(page);
+  await expect(feedback).toContainText(
+    'fixture "base" expected fail, observed pass',
+  );
+  await expect(wait).toBeVisible();
+  await expect(status).toHaveAttribute('data-status', 'pending');
+
+  // A query that only names order 1002 cannot detect the different affected
+  // order in the mutated fixture, which must still fail.
+  await setSql(page, PREVENTION_SINGLE_ORDER_SQL);
+  await submitAndExpectIncomplete(page);
+  await expect(feedback).toContainText(
+    'fixture "mutated" expected fail, observed pass',
+  );
+  await expect(wait).toBeVisible();
+  await expect(status).toHaveAttribute('data-status', 'pending');
+
+  await screenshot(
+    testInfo,
+    page,
+    '08-prevention-check-negatives',
+    'The actual 37eb prevention Check rejects the correct saved reference body without an authored draft, an always-empty query and an order-1002-only query',
+    'Observed three incomplete attempts on the real worker with the Check step still pending',
+  );
+}
+
+/**
  * Completes the current chapter's dialogue and challenge through the real UI,
  * then advances with the guide's Next control. No direct URL jump is used to
  * move between chapters.
@@ -187,6 +260,9 @@ async function runChapter(
   options: {
     readonly wrongFirst?: boolean;
     readonly inspectCase?: boolean;
+    readonly check?: boolean;
+    readonly structured?: boolean;
+    readonly beforeAnswers?: (page: Page) => Promise<void>;
     readonly testInfo?: TestInfo;
   } = {},
 ): Promise<void> {
@@ -203,8 +279,34 @@ async function runChapter(
     await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeVisible();
   }
 
-  await fillChapterAnswers(page, chapterId);
+  if (options.beforeAnswers !== undefined) {
+    await options.beforeAnswers(page);
+  }
+
+  await fillChapterAnswers(page, chapterId, {
+    check: options.check === true,
+    ...(options.structured === undefined
+      ? {}
+      : { structured: options.structured }),
+  });
+  if (chapterId === 'prevention' && options.check === true) {
+    // The Check draft is the learner-authored SQL, not the saved reference.
+    expect((await readEditorText(page)).trim()).toBe(
+      PREVENTION_CHECK_SQL.trim(),
+    );
+  }
   await submitAndExpectComplete(page);
+  if (chapterId === 'prevention' && options.check === true) {
+    // The authored Check passes only when the native worker observes the real
+    // broken→fail, repaired→pass and mutated→fail matrix.
+    await expect(
+      page.getByTestId('challenge-outcome-check').locator('ion-badge'),
+    ).toHaveText('pass');
+    const feedback = page.getByTestId('challenge-feedback');
+    for (const fixtureId of ['base', 'repaired', 'mutated'] as const) {
+      await expect(feedback).toContainText(`(${fixtureId}) · pass`);
+    }
+  }
   await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeHidden({
     timeout: 60_000,
   });
@@ -250,6 +352,16 @@ test.describe('published Phantom Orders replay', () => {
       await runChapter(page, chapterId, {
         wrongFirst: index === 0,
         inspectCase: index === 0,
+        check: chapterId === 'prevention',
+        ...(chapterId === 'prevention'
+          ? {
+              // The negative matrix above already authored the real citations;
+              // re-opening the multi-select would toggle them off.
+              structured: false,
+              beforeAnswers: (current: Page) =>
+                exercisePreventionCheckNegatives(current, testInfo),
+            }
+          : {}),
         testInfo,
       });
     }
@@ -275,7 +387,14 @@ test.describe('published Phantom Orders replay', () => {
     );
     await expect(assistance).toContainText(/accepted validation/u);
     await expect(assistance).not.toContainText('unknown assistance');
-    await expect(progress).toContainText('Nothing here claims a pass that was not accepted');
+    const statement = page.getByTestId(
+      'walkthrough-training-progress-statement',
+    );
+    await expect(statement).toContainText('Story complete');
+    await expect(statement).toContainText(
+      'every step available in this mode and mapped checkpoint is accepted',
+    );
+    await expect(statement).not.toContainText('Progress only');
     await expect(page.getByTestId('walkthrough-training-no-incomplete')).toBeVisible();
     await expect(page.getByTestId('walkthrough-training-replay')).toBeEnabled();
     await expect(page.getByTestId('walkthrough-training-finish')).toBeEnabled();
@@ -294,7 +413,9 @@ test.describe('published Phantom Orders replay', () => {
     expect(audit.blockedAuthBootstrap).toEqual([]);
     const workers = await workerActivity(page);
     expect(workers.workers).toBeGreaterThan(0);
-    expect(workers.replies).toBeGreaterThan(0);
+    // Six authored chapter submissions were graded by the native worker; a
+    // rendering-only summary can never produce these reply counts.
+    expect(workers.replies).toBeGreaterThanOrEqual(6);
     expect(workers.memoryBytes.some((bytes) => bytes > 0)).toBe(true);
 
     attachJson(testInfo, 'incident-replay-six-case', {
@@ -384,12 +505,24 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     await page.getByTestId('walkthrough-shell-next').click();
 
     await runChapter(page, 'root-cause');
-    await runChapter(page, 'prevention');
+    await runChapter(page, 'prevention', { check: true });
 
     const progress = page.getByTestId('walkthrough-training-progress');
     await expect(progress).toBeVisible({ timeout: 90_000 });
     await expect(progress).not.toHaveAttribute('data-complete', 'true');
     await expect(progress).toContainText('3 of 6 challenge chapters solved');
+    await expect(
+      page.getByTestId('walkthrough-training-progress-checkpoints'),
+    ).toContainText('3 of 6 mapped checkpoints accepted');
+    // The partial branch keeps its honesty caveat: a later direct entry never
+    // claims the chapters it did not visit.
+    const statement = page.getByTestId(
+      'walkthrough-training-progress-statement',
+    );
+    await expect(statement).toContainText('Progress only');
+    await expect(statement).toContainText(
+      'Nothing here claims a pass that was not accepted',
+    );
     const offer = page.getByTestId('walkthrough-training-end-offer');
     await expect(offer).toBeVisible({ timeout: 60_000 });
     for (const chapterId of [
@@ -557,6 +690,27 @@ test.describe('published Phantom Orders mobile and motion', () => {
       .getByTestId('walkthrough-dialogue')
       .getAttribute('data-status');
     expect(pausedCursor).toBe('paused');
+
+    // A real resume proof, not just a pause: while paused the revealed prefix
+    // and the narrative must not advance, and no wait may appear early. Only
+    // the later Play resumes the remaining authored delay to its expected wait.
+    const messages = page.locator(
+      '[data-testid^="walkthrough-dialogue-message-"]',
+    );
+    const visiblePrefixes = () =>
+      page
+        .locator(
+          '[data-testid^="walkthrough-dialogue-message-"] [aria-hidden="true"]',
+        )
+        .allTextContents();
+    const pausedMessageCount = await messages.count();
+    const pausedPrefixes = await visiblePrefixes();
+    await page.waitForTimeout(600);
+    await expect(dialogue).toHaveAttribute('data-status', 'paused');
+    expect(await messages.count()).toBe(pausedMessageCount);
+    expect(await visiblePrefixes()).toEqual(pausedPrefixes);
+    await expect(page.getByTestId('walkthrough-dialogue-wait')).toHaveCount(0);
+
     await page.getByTestId('walkthrough-dialogue-reduced-motion').check();
     await expect(page.locator('[data-typing="true"]')).toHaveCount(0);
     await page.getByTestId('walkthrough-dialogue-reduced-motion').uncheck();
@@ -577,11 +731,15 @@ test.describe('published Phantom Orders mobile and motion', () => {
     await page.getByTestId('training-case-back').press('Enter');
     await expect(page.getByTestId('walkthrough-dialogue')).toBeVisible();
 
-    // The native editor and the guide remain usable together at 375px.
+    // The native editor and the guide remain usable together at 375px. Play is
+    // the real resume of the paused dialogue above: the still-hidden wait then
+    // advances only after the remaining delay, never before it.
+    await expect(page.getByTestId('walkthrough-dialogue-wait')).toHaveCount(0);
     await page.getByTestId('walkthrough-dialogue-play').click();
     await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeVisible({
       timeout: 60_000,
     });
+    await expect(page.locator('[data-typing="true"]')).toHaveCount(0);
     await openWaitingChallenge(page);
     await expect(page.getByTestId('challenge-guided-panel')).toBeVisible();
     await expect(page.getByTestId('walkthrough-shell')).toBeVisible();

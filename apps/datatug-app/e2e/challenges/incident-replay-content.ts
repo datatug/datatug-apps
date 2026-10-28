@@ -247,6 +247,30 @@ const STRUCTURED: Readonly<
 };
 
 /**
+ * Authors the real 37eb prevention Check expectation (`check` part) through
+ * its own UI controls. It never fills the disposable Check draft.
+ */
+export async function fillPreventionCheckExpectation(page: Page): Promise<void> {
+  const part = 'check';
+  await chooseSelect(
+    page,
+    page.getByTestId(`challenge-check-scope-${part}`).getByRole('button'),
+    'set',
+  );
+  await chooseSelect(
+    page,
+    page.getByTestId(`challenge-check-kind-${part}`).getByRole('button'),
+    'row-count',
+  );
+  await chooseSelect(
+    page,
+    page.getByTestId(`challenge-check-severity-${part}`).getByRole('button'),
+    'error',
+  );
+  await page.getByTestId(`challenge-check-count-${part}`).fill('0');
+}
+
+/**
  * Fills one chapter's real challenge through its own controls. SQL parts use
  * the authored reference example as learner input; structured answers select
  * the declared options by their visible labels. Nothing is injected.
@@ -293,24 +317,8 @@ export async function fillChapterAnswers(
   }
 
   if (options.check === true) {
-    const part = 'check';
-    await chooseSelect(
-      page,
-      page.getByTestId(`challenge-check-scope-${part}`).getByRole('button'),
-      'set',
-    );
-    await chooseSelect(
-      page,
-      page.getByTestId(`challenge-check-kind-${part}`).getByRole('button'),
-      'row-count',
-    );
-    await chooseSelect(
-      page,
-      page.getByTestId(`challenge-check-severity-${part}`).getByRole('button'),
-      'error',
-    );
-    await page.getByTestId(`challenge-check-count-${part}`).fill('0');
-    await page.getByTestId(`challenge-edit-check-${part}`).click();
+    await fillPreventionCheckExpectation(page);
+    await page.getByTestId('challenge-edit-check-check').click();
     await setSql(page, PREVENTION_CHECK_SQL);
   }
 }
