@@ -83,6 +83,72 @@ export function readFixtureState(): BrowserProviderFixtureState {
 }
 
 /**
+ * The outcome of looking for retained ownership. Only `absent` means there is
+ * nothing to clean: a file that exists but cannot be parsed, read or understood
+ * must fail closed. Failure reasons never carry file bytes, because the state
+ * file holds per-run credentials.
+ */
+export type FixtureStateSnapshot =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreadable'; readonly code: string | undefined }
+  | { readonly kind: 'invalid'; readonly reason: 'json' | 'schema' }
+  | { readonly kind: 'owned'; readonly state: BrowserProviderFixtureState };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Minimal shape the cleanup path depends on; never rejects extra fields. */
+function isOwnershipShape(value: unknown): value is BrowserProviderFixtureState {
+  if (!isRecord(value)) return false;
+  const couch = value['couch'];
+  const postgrest = value['postgrest'];
+  const compose = isRecord(postgrest) ? postgrest['compose'] : undefined;
+  return (
+    typeof value['runId'] === 'string' &&
+    typeof value['runtimeDir'] === 'string' &&
+    typeof value['statePath'] === 'string' &&
+    isRecord(couch) &&
+    typeof couch['container'] === 'string' &&
+    isRecord(postgrest) &&
+    isRecord(compose) &&
+    typeof compose['project'] === 'string' &&
+    typeof compose['workingDir'] === 'string' &&
+    Array.isArray(compose['configFiles']) &&
+    isRecord(compose['env']) &&
+    Array.isArray(value['proxies'])
+  );
+}
+
+/**
+ * Reads retained ownership without ever treating an unreadable file as empty.
+ * `readFileSync` failures are classified: ENOENT alone means absent; every
+ * other code (EACCES, EISDIR, EIO, ...) is unreadable. Invalid JSON or a record
+ * that cannot describe a Compose project is invalid. The parse error is not
+ * surfaced because V8 quotes the offending bytes, which may be credentials.
+ */
+export function loadFixtureState(
+  path: string = statePath(),
+): FixtureStateSnapshot {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { kind: 'absent' } : { kind: 'unreadable', code };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { kind: 'invalid', reason: 'json' };
+  }
+  return isOwnershipShape(parsed)
+    ? { kind: 'owned', state: parsed }
+    : { kind: 'invalid', reason: 'schema' };
+}
+
+/**
  * Persists ownership, including the private Compose environment, with owner-only
  * permissions. Callers persist after every spawn, before awaiting readiness, so
  * a failure in the middle of setup still leaves an exact, retryable record.

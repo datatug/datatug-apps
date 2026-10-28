@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cleanupOwned, stopOwnedProxy, type CleanupDependencies } from './cleanup.ts';
-import type { BrowserProviderFixtureState, ComposeOwnership, OwnedProcess } from './state.ts';
+import { teardownOwnedFixture } from './global-teardown.ts';
+import { assertNoRetainedOwnership } from './ownership.ts';
+import {
+  loadFixtureState,
+  type BrowserProviderFixtureState,
+  type ComposeOwnership,
+  type OwnedProcess,
+} from './state.ts';
 
 const PROJECT = 'datatug-browser-provider-1793000000000-4242';
 const JWT_SECRET = 'run-only-jwt-secret-that-must-never-be-logged';
@@ -191,4 +198,215 @@ test('a proxy is stopped only when the live PID still carries this run token', (
   );
   assert.deepEqual(stopped, []);
   assert.deepEqual(signals, ['SIGTERM']);
+});
+
+test('a next run refuses to start while a failed cleanup still owns the previous run', () => {
+  const { runtimeDir, statePath, state } = fixture();
+  const retainedState: BrowserProviderFixtureState = {
+    ...state,
+    proxies: [proxy()],
+  };
+  writeFileSync(statePath, `${JSON.stringify(retainedState, null, 2)}\n`, {
+    mode: 0o600,
+  });
+
+  let started = false;
+  assert.throws(
+    () => {
+      assertNoRetainedOwnership({
+        path: statePath,
+        load: loadFixtureState,
+        // The previous run's Compose project survived, so reconciliation fails.
+        cleanup: () => [`owned Compose project ${PROJECT} still has containers: abc`],
+      });
+      started = true;
+    },
+    (error: Error) => {
+      assert.match(error.message, new RegExp(statePath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'));
+      assert.match(error.message, /Refusing to start a new run/u);
+      assert.equal(error.message.includes(JWT_SECRET), false, 'no run secret in the refusal');
+      assert.equal(error.message.includes(BEARER), false, 'no bearer token in the refusal');
+      return true;
+    },
+  );
+  assert.equal(started, false, 'no new run starts before the old ownership is reconciled');
+
+  // The exact old per-run environment and proxy identity are still recoverable.
+  const retained = JSON.parse(readFileSync(statePath, 'utf8')) as BrowserProviderFixtureState;
+  assert.equal(retained.postgrest.compose.env['BROWSER_PROVIDER_JWT_SECRET'], JWT_SECRET);
+  assert.equal(retained.postgrest.compose.project, PROJECT);
+  assert.deepEqual(retained.proxies, [proxy()]);
+  assert.ok(existsSync(runtimeDir));
+});
+
+test('the ownership gate refuses a malformed prior record instead of overwriting it', () => {
+  const { statePath } = fixture();
+  const raw = '{"runId": "truncated"';
+  writeFileSync(statePath, raw);
+
+  assert.throws(
+    () =>
+      assertNoRetainedOwnership({
+        path: statePath,
+        load: loadFixtureState,
+        cleanup: () => {
+          throw new Error('cleanup must not run for an unreadable record');
+        },
+      }),
+    /not a valid ownership record \(json\)/u,
+  );
+  assert.equal(readFileSync(statePath, 'utf8'), raw, 'the prior file is preserved');
+});
+
+test('the ownership gate proceeds only after that exact old run is fully removed', () => {
+  const { runtimeDir, statePath } = fixture();
+  let reconciled: BrowserProviderFixtureState | undefined;
+  assert.doesNotThrow(() =>
+    assertNoRetainedOwnership({
+      path: statePath,
+      load: loadFixtureState,
+      cleanup: (old) => {
+        reconciled = old;
+        rmSync(runtimeDir, { recursive: true, force: true });
+        return [];
+      },
+    }),
+  );
+  assert.equal(reconciled?.postgrest.compose.project, PROJECT);
+  assert.equal(reconciled?.postgrest.compose.env['BROWSER_PROVIDER_JWT_SECRET'], JWT_SECRET);
+  assert.equal(existsSync(statePath), false, 'a reconciled record is gone before the new run starts');
+});
+
+function composeWithVolume(
+  volume: string,
+  inspectMounts: () => string,
+): { readonly docker: CleanupDependencies['docker']; readonly calls: string[][] } {
+  const calls: string[][] = [];
+  const docker = (args: string[]): string => {
+    calls.push(args);
+    if (args[0] === 'compose' && args.includes('ps')) return 'compose-container-1';
+    if (args[0] === 'inspect' && args.includes('{{json .Mounts}}')) return inspectMounts();
+    if (args[0] === 'volume' && args[1] === 'inspect') return '';
+    return volume;
+  };
+  return { docker, calls };
+}
+
+test('an unknown docker error inspecting an owned volume fails cleanup and retains ownership', () => {
+  const { runtimeDir, statePath, state } = fixture();
+  const daemon = Object.assign(new Error('docker volume inspect failed'), {
+    stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock',
+  });
+  const docker: CleanupDependencies['docker'] = (args) => {
+    if (args[0] === 'compose' && args.includes('ps')) return 'compose-container-1';
+    if (args[0] === 'inspect' && args.includes('{{json .Mounts}}'))
+      return JSON.stringify([{ Type: 'volume', Name: 'datatug-browser-provider-volume' }]);
+    if (args[0] === 'volume' && args[1] === 'inspect') throw daemon;
+    return '';
+  };
+  let removed: string | undefined;
+  const failures = cleanupOwned(
+    state,
+    dependencies(docker, {
+      remove: (path) => {
+        removed = path;
+      },
+    }),
+  );
+
+  assert.match(failures.join('\n'), /could not verify owned volume datatug-browser-provider-volume is gone/u);
+  assert.equal(removed, undefined, 'state is not discarded when absence is unproven');
+  assert.ok(existsSync(statePath));
+  assert.ok(existsSync(runtimeDir));
+});
+
+test('an unknown docker error inspecting owned container mounts fails cleanup', () => {
+  const { statePath, state } = fixture();
+  const { docker } = composeWithVolume('', () => {
+    throw Object.assign(new Error('permission denied'), {
+      stderr: 'permission denied while trying to connect to the Docker daemon',
+    });
+  });
+  const failures = cleanupOwned(state, dependencies(docker));
+  assert.match(failures.join('\n'), /could not inspect volumes of owned container compose-container-1/u);
+  assert.ok(existsSync(statePath));
+});
+
+test('docker not-found is authoritative volume absence and lets cleanup finish', () => {
+  const { runtimeDir, statePath, state } = fixture();
+  const docker: CleanupDependencies['docker'] = (args) => {
+    if (args[0] === 'compose' && args.includes('ps')) return 'compose-container-1';
+    if (args[0] === 'inspect' && args.includes('{{json .Mounts}}'))
+      return JSON.stringify([{ Type: 'volume', Name: 'datatug-browser-provider-volume' }]);
+    if (args[0] === 'volume' && args[1] === 'inspect')
+      throw Object.assign(new Error('no such volume'), {
+        stderr: 'Error: No such volume: datatug-browser-provider-volume',
+      });
+    return '';
+  };
+  let removed: string | undefined;
+  const failures = cleanupOwned(
+    state,
+    dependencies(docker, {
+      remove: (path) => {
+        removed = path;
+      },
+    }),
+  );
+
+  assert.deepEqual(failures, []);
+  assert.equal(removed, runtimeDir, 'verified absence deletes the retained state');
+  assert.ok(existsSync(statePath), 'the test double does not actually delete the file');
+});
+
+test('teardown ignores only an absent state file', () => {
+  let cleaned = false;
+  teardownOwnedFixture({
+    path: join(tmpdir(), `datatug-browser-provider-absent-${process.pid}.json`),
+    load: loadFixtureState,
+    cleanup: () => {
+      cleaned = true;
+      return [];
+    },
+  });
+  assert.equal(cleaned, false);
+});
+
+test('teardown fails on malformed ownership and preserves the file', () => {
+  const { statePath } = fixture();
+  for (const [raw, reason] of [
+    ['{"runId": "truncated"', 'json'],
+    ['{"runId":"x"}', 'schema'],
+  ] as const) {
+    writeFileSync(statePath, raw);
+    assert.throws(
+      () =>
+        teardownOwnedFixture({
+          path: statePath,
+          load: loadFixtureState,
+          cleanup: () => {
+            throw new Error('cleanup must not run for a malformed record');
+          },
+        }),
+      new RegExp(`not a valid ownership record \\(${reason}\\)`, 'u'),
+    );
+    assert.equal(readFileSync(statePath, 'utf8'), raw, 'malformed ownership is never discarded');
+  }
+});
+
+test('teardown fails on unreadable ownership and preserves the file', () => {
+  const { statePath } = fixture();
+  const before = readFileSync(statePath, 'utf8');
+  assert.throws(
+    () =>
+      teardownOwnedFixture({
+        path: statePath,
+        load: () => ({ kind: 'unreadable', code: 'EACCES' }),
+        cleanup: () => {
+          throw new Error('cleanup must not run for an unreadable record');
+        },
+      }),
+    /cannot be read \(EACCES\).*preserved for recovery/u,
+  );
+  assert.equal(readFileSync(statePath, 'utf8'), before, 'unreadable ownership is never discarded');
 });

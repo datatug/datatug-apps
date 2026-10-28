@@ -88,10 +88,31 @@ function invocation(compose: ComposeOwnership): DockerInvocation {
   return { cwd: compose.workingDir, env: { ...process.env, ...compose.env } };
 }
 
+/**
+ * Docker's explicit "this object does not exist" answer. Anything else — a
+ * stopped daemon, a permission error, an unknown response — is NOT proof of
+ * absence and must fail cleanup instead of discarding ownership.
+ */
+function isDockerNotFound(error: unknown): boolean {
+  const failure = error as { stderr?: Buffer | string; message?: string };
+  const text = (
+    typeof failure?.stderr === 'string'
+      ? failure.stderr
+      : (failure?.stderr?.toString?.() ?? failure?.message ?? '')
+  ).toLowerCase();
+  return (
+    text.includes('no such object') ||
+    text.includes('no such container') ||
+    text.includes('no such volume') ||
+    text.includes('no such network')
+  );
+}
+
 /** Compose volumes attached to the containers this run still owns. */
 function attachedVolumes(
   docker: CleanupDependencies['docker'],
   containerIds: readonly string[],
+  failures: string[],
 ): string[] {
   const volumes: string[] = [];
   for (const id of containerIds) {
@@ -101,8 +122,14 @@ function attachedVolumes(
       ) as { readonly Type?: string; readonly Name?: string }[];
       for (const mount of mounts)
         if (mount.Type === 'volume' && mount.Name) volumes.push(mount.Name);
-    } catch {
-      // The container is already gone; there is nothing it could still hold.
+    } catch (error) {
+      // Only Docker's explicit not-found is proof the container (and any
+      // volume it held) is gone. A daemon/permission/unknown error leaves the
+      // volume's fate unproven, so it must be reported and state retained.
+      if (!isDockerNotFound(error))
+        failures.push(
+          `could not inspect volumes of owned container ${id}: ${safeMessage(error)}`,
+        );
     }
   }
   return volumes;
@@ -117,8 +144,13 @@ function verifyVolumesGone(
     try {
       docker(['volume', 'inspect', volume]);
       failures.push(`owned volume ${volume} still exists`);
-    } catch {
-      // Expected: `down -v` / `rm -v` removed it.
+    } catch (error) {
+      // Explicit not-found is authoritative absence. Every other error means
+      // absence was not proven, so cleanup fails and keeps the ownership.
+      if (!isDockerNotFound(error))
+        failures.push(
+          `could not verify owned volume ${volume} is gone: ${safeMessage(error)}`,
+        );
     }
   }
 }
@@ -209,7 +241,7 @@ function removeCompose(
       `could not list owned Compose project ${compose.project}: ${scrubCompose(safeMessage(error), compose)}`,
     );
   }
-  const volumes = attachedVolumes(deps.docker, containers);
+  const volumes = attachedVolumes(deps.docker, containers, failures);
   try {
     deps.docker([...args, 'down', '-v', '--remove-orphans'], options);
   } catch (error) {
@@ -302,7 +334,7 @@ function removeCouch(
     );
     return;
   }
-  const volumes = attachedVolumes(deps.docker, [containerId]);
+  const volumes = attachedVolumes(deps.docker, [containerId], failures);
   try {
     deps.docker(['rm', '-f', '-v', containerId]);
   } catch (error) {

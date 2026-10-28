@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { prepareGithubPins } from '../helpers/github-pins-setup';
 import { cleanupOwned } from './cleanup';
 import { startOwnedProxy } from './fixture-process';
+import { assertNoRetainedOwnership } from './ownership';
 import {
   APP_ORIGIN,
   OWNED_PREFIX,
@@ -468,6 +469,9 @@ async function setup(): Promise<void> {
  * record survives so the next attempt can retry with the same environment.
  */
 export default async function globalSetup(): Promise<void> {
+  // Gate first: never write a fresh state file (or start a port, container or
+  // proxy) while a previous run's ownership is still retained or unreadable.
+  assertNoRetainedOwnership();
   try {
     await setup();
   } catch (error) {
