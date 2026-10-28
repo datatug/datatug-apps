@@ -506,7 +506,9 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     );
     const status = page.getByTestId('walkthrough-shell-step-status');
     await expect(status).toHaveAttribute('data-status', 'pending');
-    expect(await readEditorText(page)).toContain('retry_events');
+    // The persisted editor text is restored byte-for-byte before anything is
+    // refilled: not merely a draft that still mentions the table.
+    expect(await readEditorText(page)).toBe(draftBefore);
 
     // Resuming Play restores the unresolved barrier: the next checkpoint still
     // waits for a validated pass and is never auto-played on reload.
@@ -537,6 +539,14 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     await expect(status).toHaveAttribute('data-status', 'pending');
     await page.getByTestId('walkthrough-dialogue-end').click();
     await expect(status).toHaveAttribute('data-status', 'pending');
+
+    // Typed structured answers are session memory only: the approved
+    // challenge-execution contract persists bounded ids/pins, editor text,
+    // assistance and completion, not evidence selections. The SQL draft and the
+    // paused narrative survived the reload above, but the selects were cleared,
+    // so the learner re-enters them through the same real controls before the
+    // retry passes. No fixture, grade or part requirement changes here.
+    await fillChapterAnswers(page, 'retry-evidence');
 
     await submitAndExpectComplete(page);
     await advanceCompletedChapter(page, {
@@ -588,7 +598,10 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     );
 
     // An accepted revisit resumes genuine evidence and starts no new worker.
-    const workersBeforeRevisit = await workerActivity(page);
+    // The canonical chapter URL is a hard document navigation: the probe's
+    // `window` state is re-created with the fresh document, so the count read
+    // here is that document's own workers, not a cumulative one. Zero is the
+    // real no-resubmit/no-regrade proof for the accepted revisit.
     await page.goto(chapterUrl('retry-evidence'));
     await expectShellChapter(page, 'retry-evidence');
     await expect(status).toHaveAttribute('data-status', 'complete', {
@@ -596,7 +609,7 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     });
     await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeHidden();
     const workersAfterRevisit = await workerActivity(page);
-    expect(workersAfterRevisit.workers).toBe(workersBeforeRevisit.workers);
+    expect(workersAfterRevisit.workers).toBe(0);
 
     const decoded = decodeRequests(audit.requests);
     assertPinnedGithubTransport(decoded);
