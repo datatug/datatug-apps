@@ -1,0 +1,413 @@
+<section
+  class="shell"
+  role="region"
+  data-testid="walkthrough-shell"
+  [attr.aria-label]="landmarkLabel()"
+  [attr.data-mode]="view().mode"
+  [attr.data-board-action]="view().boardAction ? 'true' : null"
+  (keydown.escape)="collapseOnEscape($event)"
+>
+  <div class="bar">
+    <p class="position" data-testid="walkthrough-shell-position">
+      <span class="position-chapter">{{ view().chapter.title }}</span>
+      @if (view().step; as step) {
+        <span class="position-step">
+          · Step {{ step.ordinal }} of {{ step.total }}</span
+        >
+        @if (!view().boardAction) {
+          <span class="position-status" [attr.data-status]="step.status"
+            >· {{ stepStatusLabel(step.status) }}</span
+          >
+        }
+      }
+    </p>
+
+    @if (!view().boardAction) {
+      <button
+        #collapseToggle
+        type="button"
+        class="disclosure bar-disclosure"
+        data-testid="walkthrough-shell-disclosure"
+        [attr.aria-expanded]="!collapsed()"
+        [attr.aria-controls]="collapsed() ? null : 'walkthrough-shell-body'"
+        (click)="toggleCollapsed()"
+      >
+        Details
+      </button>
+
+      @if (view().mode === 'guided') {
+        @if (acknowledgeEligible()) {
+          <ion-button
+            color="primary"
+            data-testid="walkthrough-shell-acknowledge"
+            [disabled]="view().busy"
+            (click)="acknowledge()"
+            >Got it</ion-button
+          >
+        } @else if (advance() === 'skip') {
+          <ion-button
+            fill="outline"
+            data-testid="walkthrough-shell-skip"
+            [disabled]="view().busy"
+            (click)="skip()"
+            >Skip step</ion-button
+          >
+        } @else {
+          <ion-button
+            color="primary"
+            class="advance"
+            data-testid="walkthrough-shell-next"
+            [disabled]="view().busy || !view().canNext"
+            (click)="next()"
+            ><span class="advance-label">{{ advanceLabel() }}</span></ion-button
+          >
+        }
+      } @else {
+        <ion-button
+          color="primary"
+          class="advance"
+          data-testid="walkthrough-shell-next"
+          [disabled]="view().busy || !view().canNext"
+          (click)="next()"
+          ><span class="advance-label">{{ advanceLabel() }}</span></ion-button
+        >
+      }
+    }
+
+    <ion-button
+      fill="outline"
+      color="medium"
+      class="exit"
+      data-testid="walkthrough-shell-exit"
+      (click)="exit()"
+      >Exit</ion-button
+    >
+  </div>
+
+  @if (!view().boardAction) {
+    @if (view().busy) {
+      <p class="busy" role="status" data-testid="walkthrough-shell-busy">
+        <ion-spinner name="dots" aria-hidden="true" />
+        Working…
+      </p>
+    }
+
+    <span
+      class="live"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="walkthrough-shell-announcement"
+      >{{ view().announcement }}</span
+    >
+
+    @if (view().notice; as notice) {
+      <p
+        class="notice"
+        data-testid="walkthrough-shell-notice"
+        [attr.data-tone]="notice.tone"
+        [attr.role]="notice.tone === 'danger' ? 'alert' : 'status'"
+      >
+        {{ notice.text }}
+      </p>
+    }
+
+    @if (!collapsed()) {
+      <div
+        class="body"
+        id="walkthrough-shell-body"
+        data-testid="walkthrough-shell-body"
+      >
+        @if (view().dialogue; as dialogueView) {
+          <sneat-datatug-walkthrough-dialogue
+            [view]="dialogueView"
+            (dialogueCommand)="dialogue($event)"
+          />
+        }
+
+        @if (view().completion; as completion) {
+          <ion-card
+            data-testid="walkthrough-training-progress"
+            [attr.data-complete]="completion.complete ? 'true' : null"
+          >
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h3 data-testid="walkthrough-training-progress-heading">
+                  {{
+                    completion.complete
+                      ? 'Story complete'
+                      : 'Your training progress'
+                  }}
+                </h3>
+                <p>{{ completion.solvedLabel }}</p>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              <p data-testid="walkthrough-training-progress-checkpoints">
+                {{ completion.checkpointLabel }}
+              </p>
+              <p data-testid="walkthrough-training-progress-assistance">
+                {{ completion.assistanceLabel }}
+              </p>
+              <p
+                class="eyebrow"
+                data-testid="walkthrough-training-progress-revision"
+              >
+                {{ completion.revisionLabel }}
+              </p>
+              <p data-testid="walkthrough-training-progress-statement">
+                {{ completion.completionLabel }}
+              </p>
+
+              @if (completion.endOffer) {
+                <section
+                  class="completion-offer"
+                  aria-label="Finish or replay the story"
+                  data-testid="walkthrough-training-end-offer"
+                >
+                  @if (completion.incomplete.length > 0) {
+                    <h4>Earlier chapters to finish</h4>
+                    <ul class="completion-links">
+                      @for (chapter of completion.incomplete; track chapter.chapterId) {
+                        <li>
+                          <a
+                            [href]="chapter.href"
+                            (click)="openChapter($event, chapter.chapterId)"
+                            [attr.data-testid]="
+                              'walkthrough-training-incomplete-' +
+                              chapter.chapterId
+                            "
+                            >{{ chapter.title }}</a
+                          >
+                          <span class="completion-status">{{
+                            chapter.statusLabel
+                          }}</span>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p data-testid="walkthrough-training-no-incomplete">
+                      Every earlier chapter is complete.
+                    </p>
+                  }
+                  <div class="controls">
+                    <ion-button
+                      fill="outline"
+                      data-testid="walkthrough-training-replay"
+                      [disabled]="view().busy"
+                      (click)="restart()"
+                      >Replay story</ion-button
+                    >
+                    <ion-button
+                      fill="outline"
+                      data-testid="walkthrough-training-finish"
+                      (click)="exit()"
+                      >Finish</ion-button
+                    >
+                  </div>
+                  <p class="note">
+                    Replay story keeps the accepted attempt evidence of this
+                    tab. Resetting learner attempts stays a separate action.
+                  </p>
+                </section>
+              }
+            </ion-card-content>
+          </ion-card>
+        }
+
+        @if (view().mode === 'guided') {
+          @if (!view().dialogue) {
+            <p class="eyebrow">
+              Chapter: {{ view().chapter.title }}
+              @if (view().step; as step) {
+                · Step {{ step.ordinal }} of {{ step.total }}
+              }
+            </p>
+          }
+          <h2
+            #heading
+            class="heading"
+            tabindex="-1"
+            data-testid="walkthrough-shell-heading"
+          >
+            {{ view().step?.title ?? view().chapter.title }}
+          </h2>
+          <p class="why">{{ view().step?.why ?? view().chapter.why }}</p>
+
+          @if (view().step; as step) {
+            <p
+              class="status"
+              data-testid="walkthrough-shell-step-status"
+              [attr.data-status]="step.status"
+            >
+              Status: {{ stepStatusLabel(step.status) }}
+            </p>
+          }
+
+          @if (view().step?.hint; as hint) {
+            <button
+              type="button"
+              class="disclosure"
+              data-testid="walkthrough-shell-hint-toggle"
+              [attr.aria-expanded]="hintOpen()"
+              [attr.aria-controls]="
+                hintOpen() ? 'walkthrough-shell-hint' : null
+              "
+              (click)="toggleHint()"
+            >
+              {{ hintOpen() ? 'Hide hint' : 'Show hint' }}
+            </button>
+            @if (hintOpen()) {
+              <p
+                class="hint"
+                id="walkthrough-shell-hint"
+                data-testid="walkthrough-shell-hint"
+              >
+                {{ hint }}
+              </p>
+            }
+          }
+
+          <p class="note" data-testid="walkthrough-shell-previous-note">
+            Previous revisits the earlier step and moves the walkthrough there.
+            It does not undo anything you did in the project.
+          </p>
+
+          <div class="controls">
+            <ion-button
+              fill="outline"
+              data-testid="walkthrough-shell-show-target"
+              [disabled]="view().busy"
+              (click)="showTarget()"
+              >{{ view().showTargetLabel ?? 'Show me' }}</ion-button
+            >
+            <ion-button
+              fill="outline"
+              data-testid="walkthrough-shell-previous"
+              [disabled]="view().busy || !view().canPrevious"
+              (click)="previous()"
+              >Previous</ion-button
+            >
+            <ion-button
+              fill="clear"
+              data-testid="walkthrough-shell-restart"
+              [disabled]="view().busy"
+              (click)="restart()"
+              >Restart</ion-button
+            >
+            @if (acknowledgeEligible()) {
+              <ion-button
+                fill="clear"
+                data-testid="walkthrough-shell-skip"
+                [disabled]="view().busy"
+                (click)="skip()"
+                >Skip step</ion-button
+              >
+            }
+            <ion-button
+              fill="clear"
+              data-testid="walkthrough-shell-explore"
+              [disabled]="view().busy"
+              (click)="explore()"
+              >Explore freely</ion-button
+            >
+          </div>
+        } @else {
+          <h2
+            #heading
+            class="heading"
+            tabindex="-1"
+            data-testid="walkthrough-shell-heading"
+          >
+            {{ view().chapter.title }}
+          </h2>
+          <p class="why">{{ view().chapter.why }}</p>
+
+          @if (view().step; as step) {
+            <p
+              class="current-step"
+              data-testid="walkthrough-shell-current-step"
+            >
+              Current step: <strong>{{ step.title }}</strong> · Step
+              {{ step.ordinal }} of {{ step.total }} ·
+              {{ stepStatusLabel(step.status) }}
+            </p>
+          }
+
+          <div class="controls">
+            <ion-button
+              fill="outline"
+              data-testid="walkthrough-shell-show-target"
+              [disabled]="view().busy"
+              (click)="showTarget()"
+              >{{ view().showTargetLabel ?? 'Show me' }}</ion-button
+            >
+            <ion-button
+              fill="clear"
+              data-testid="walkthrough-shell-copy-link"
+              [disabled]="view().busy"
+              (click)="copyLink()"
+              >Copy link</ion-button
+            >
+            @if (acknowledgeEligible()) {
+              <ion-button
+                fill="outline"
+                data-testid="walkthrough-shell-acknowledge"
+                [disabled]="view().busy"
+                (click)="acknowledge()"
+                >Got it</ion-button
+              >
+            }
+          </div>
+
+          <button
+            type="button"
+            class="disclosure"
+            data-testid="walkthrough-shell-checklist-toggle"
+            [attr.aria-expanded]="checklistOpen()"
+            [attr.aria-controls]="
+              checklistOpen() ? 'walkthrough-shell-checklist' : null
+            "
+            (click)="toggleChecklist()"
+          >
+            {{
+              checklistOpen()
+                ? 'Hide steps'
+                : 'Show steps (' + view().checklist.length + ')'
+            }}
+          </button>
+
+          @if (checklistOpen()) {
+            <ul
+              class="checklist"
+              id="walkthrough-shell-checklist"
+              data-testid="walkthrough-shell-checklist"
+            >
+              @for (row of view().checklist; track row.id) {
+                <li>
+                  <button
+                    type="button"
+                    class="checklist-row"
+                    [attr.data-step-id]="row.id"
+                    [attr.aria-current]="row.current ? 'step' : null"
+                    [disabled]="view().busy"
+                    (click)="selectStep(row.id)"
+                  >
+                    <span class="checklist-title">{{ row.title }}</span>
+                    <span
+                      class="checklist-status"
+                      [attr.data-status]="row.status"
+                      >{{ stepStatusLabel(row.status) }}</span
+                    >
+                  </button>
+                </li>
+              } @empty {
+                <li class="checklist-empty">No steps available.</li>
+              }
+            </ul>
+          }
+        }
+      </div>
+    }
+  }
+</section>

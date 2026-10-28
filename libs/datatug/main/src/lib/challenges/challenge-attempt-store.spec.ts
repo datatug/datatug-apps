@@ -52,8 +52,9 @@ function start(
 function requireLease(
   lease: ChallengeAttemptLease | undefined,
 ): ChallengeAttemptLease {
-  expect(lease).toBeDefined();
-  if (!lease) throw new Error('Expected a lease from the preceding attempt write.');
+  if (lease === undefined) {
+    throw new Error('expected the challenge attempt store to issue a lease');
+  }
   return lease;
 }
 

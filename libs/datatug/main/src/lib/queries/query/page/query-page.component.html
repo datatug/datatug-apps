@@ -1177,7 +1177,8 @@
                       [attr.aria-describedby]="parameterDetailsPrefix + '-hint-' + $index" [required]="!!parameter.isRequired"
                       [inputmode]="nativeParameterInputKind(parameter)" [value]="nativeParameterValue(parameter.id)"
                       [disabled]="running() || queryState.isSaving"
-                      (ionInput)="setNativeParameterInput(parameter, $event.detail.value)" />
+                      (ionInput)="setNativeParameterInput(parameter, $event.detail.value, false)"
+                      (ionChange)="setNativeParameterInput(parameter, $event.detail.value)" />
                   }
                 } @else {
                   <ion-label class="ion-text-wrap">{{ parameter.title || parameter.id }}</ion-label>

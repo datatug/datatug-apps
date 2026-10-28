@@ -12,9 +12,12 @@ import {
   type IGithubBinaryAssetRequest,
 } from '../services/repo/github/github-project-binary-reader.service';
 import type {
+  ChallengeAssetPin,
   ChallengeAssetReader,
   ChallengeAssetRequest,
+  ChallengeDeclaredAssets,
 } from './challenge-execution';
+import { sha256Hex } from './challenge-fixture-pin';
 
 /**
  * The Apps adapter from the Core coordinator's generic project-file port to
@@ -60,6 +63,13 @@ export interface GithubChallengeAssetReaderOptions {
   readonly signal: AbortSignal;
   /** A generation function used to fence a late answer of a previous load. */
   readonly generation?: () => number;
+  /**
+   * An admitted `/2` training package's exact manifest/fixture paths. When
+   * present, only these paths may be read and their bytes must equal the
+   * declared length and SHA-256; the canonical `challenges/...` paths are never
+   * accepted as a fallback.
+   */
+  readonly declaredAssets?: ChallengeDeclaredAssets;
 }
 
 const GITHUB_STORE_IDS = new Set(['github', 'github.com']);
@@ -163,6 +173,25 @@ export function challengeGithubSource(
   });
 }
 
+/** The declared pin for exactly this request, or undefined (never a look-alike). */
+function declaredPinFor(
+  request: ChallengeAssetRequest,
+  declared: ChallengeDeclaredAssets | undefined,
+): ChallengeAssetPin | undefined {
+  if (declared === undefined) return undefined;
+  if (request.kind === 'manifest') {
+    return request.assetPath === declared.manifest.path
+      ? declared.manifest
+      : undefined;
+  }
+  const fixture = declared.fixtures.find(
+    (entry) =>
+      entry.fixtureId === request.fixtureId &&
+      entry.asset.path === request.assetPath,
+  );
+  return fixture?.asset;
+}
+
 export function githubChallengeAssetReader(
   options: GithubChallengeAssetReaderOptions,
 ): ChallengeAssetReader {
@@ -210,7 +239,17 @@ export function githubChallengeAssetReader(
           );
         }
       }
-      if (!request.assetPath.startsWith(`challenges/${request.challengeId}/`)) {
+      const declaredPin = declaredPinFor(request, options.declaredAssets);
+      if (options.declaredAssets !== undefined) {
+        if (declaredPin === undefined) {
+          throw new ChallengeGuidedAssetError(
+            'asset-unavailable',
+            'The challenge asset path is not declared by the admitted training package.',
+          );
+        }
+      } else if (
+        !request.assetPath.startsWith(`challenges/${request.challengeId}/`)
+      ) {
         throw new ChallengeGuidedAssetError(
           'asset-unavailable',
           'The challenge asset path is outside its declaring project asset folder.',
@@ -233,6 +272,18 @@ export function githubChallengeAssetReader(
             'cancelled',
             'The challenge asset load was cancelled.',
           );
+        }
+        if (declaredPin !== undefined) {
+          const observed =
+            asset.bytes.byteLength === declaredPin.bytes
+              ? await sha256Hex(asset.bytes)
+              : '';
+          if (observed !== declaredPin.sha256) {
+            throw new ChallengeGuidedAssetError(
+              'project-pin-mismatch',
+              `The declared challenge asset ${declaredPin.path} does not match its length and SHA-256.`,
+            );
+          }
         }
         return asset.bytes;
       } catch (error) {

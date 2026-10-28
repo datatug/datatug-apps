@@ -29,6 +29,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -109,6 +110,13 @@ import { PageContentComponent } from '../components/page-content/page-content.co
 import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
 import { shieldCheckmarkOutline } from 'ionicons/icons';
 import { summarizeCheck } from './check-summary';
+import { ProductActivityService } from '../services/product-activity.service';
+import { activityProjectFromRef } from '../services/product-activity-projection';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
 
@@ -193,6 +201,18 @@ export class ChecksPageComponent {
   private readonly document = inject(DOCUMENT);
   protected readonly scope = useDetectivePageContext();
   private readonly destroyRef = inject(DestroyRef);
+  private readonly productActivity = inject(ProductActivityService);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  /**
+   * A publication-only fence, not an auth owner: a same-UID credential
+   * replacement invalidates work started before it.
+   */
+  private readonly credentialGeneration = signal(0);
+  /** The exact pageIdentity whose load settled the data now shown. */
+  private readonly admittedStateIdentity = signal<string | undefined>(undefined);
+  private readonly publicationVisit = signal(0);
+  private readonly publicationVisible = signal(true);
+  private enteredOnce = false;
   private runLifetime = new AbortController();
   private readonly nativeRunLifetime = useNativeRunLifetime();
   private readonly evidenceInjector = inject(Injector);
@@ -203,6 +223,35 @@ export class ChecksPageComponent {
   protected readonly retainedPending = signal(false);
   protected readonly retainedReviewed = signal(false);
   constructor() {
+    const invalidateCredential = (): void => {
+      // The actual no-detail GitHub authority event: a replaced/forgotten/
+      // refused credential invalidates pending and admitted publications even
+      // while the Firebase uid stays the same.
+      this.credentialGeneration.update((n) => n + 1);
+    };
+    globalThis.addEventListener?.(
+      GITHUB_SIGNED_OUT_EVENT,
+      invalidateCredential,
+    );
+    globalThis.addEventListener?.(
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+      invalidateCredential,
+    );
+    this.destroyRef.onDestroy(() => {
+      globalThis.removeEventListener?.(
+        GITHUB_SIGNED_OUT_EVENT,
+        invalidateCredential,
+      );
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        invalidateCredential,
+      );
+    });
+    if (this.auth)
+      this.auth.authState.pipe(takeUntilDestroyed()).subscribe(() => {
+        // A same-UID token replacement must also invalidate pending work.
+        this.credentialGeneration.update((n) => n + 1);
+      });
     this.nativeRunLifetime.changes$
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.invalidateHeldRun());
@@ -336,6 +385,15 @@ export class ChecksPageComponent {
       ? JSON.stringify([scope, this.checkId(), this.queryId(), this.caseId()])
       : undefined;
   });
+  /** The exact page identity plus the credential generation that admitted it. */
+  private admittedPageKey(identity: string | undefined): string | undefined {
+    return identity === undefined
+      ? undefined
+      : JSON.stringify([
+          identity,
+          untracked(() => this.credentialGeneration()),
+        ]);
+  }
   private activeScopeIdentity = '';
   private draftScopeIdentity = '';
   private validatorDraftScopeIdentity = '';
@@ -345,6 +403,7 @@ export class ChecksPageComponent {
     const identity = this.pageIdentity() || '';
     if (identity === this.activeScopeIdentity) return;
     this.activeScopeIdentity = identity;
+    this.admittedStateIdentity.set(undefined);
     this.draftScopeIdentity = '';
     this.validatorDraftScopeIdentity = '';
     this.queryValidatorDraftScopeIdentity = '';
@@ -369,6 +428,41 @@ export class ChecksPageComponent {
     this.error.set('');
     this.message.set('');
   });
+  private lastRouteLoadedKey: string | undefined;
+  /** A matching Check route has settled for the current project scope and visible visit. */
+  private readonly publishRouteLoaded = effect(() => {
+    const check = this.current();
+    const identity = this.pageIdentity();
+    const visible = this.publicationVisible();
+    const visit = this.publicationVisit();
+    if (!check || !identity || !visible) return;
+    // The data shown must be the data this exact identity and credential admitted.
+    if (this.admittedPageKey(identity) !== this.admittedStateIdentity()) return;
+    const project = activityProjectFromRef(this.scope.ref());
+    if (!project) return;
+    const key = JSON.stringify([identity, check.id, visit]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project,
+      routeKind: 'check',
+      assetIds: [check.id],
+    });
+  });
+
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
+    this.enteredOnce = true;
+    this.publicationVisible.set(true);
+  }
+
+  ionViewWillLeave(): void {
+    // A cached page can be hidden without being destroyed: no pending read or
+    // run may publish into that hidden visit.
+    this.publicationVisible.set(false);
+    this.publicationVisit.update((n) => n + 1);
+  }
   private isCurrentScope(identity: string | undefined): boolean {
     return !!identity && identity === this.pageIdentity();
   }
@@ -526,10 +620,15 @@ export class ChecksPageComponent {
     this.error.set('');
     if (!context) return;
     this.loading.set(true);
+    // Capture the full admission before the native read is dispatched. The
+    // response may only be admitted under this exact identity and credential;
+    // a later credential change must never restamp the old response.
+    const admittedKey = this.admittedPageKey(identity);
     const subscription = this.client.state(context).subscribe({
       next: (state) => {
         if (!this.isCurrentScope(identity)) return;
         this.state.set(state);
+        this.admittedStateIdentity.set(admittedKey);
         if (context.kind === 'cloud') {
           this.availableEnvironments.set(
             (state.environments || []).map((id) => ({ id, title: id })),
@@ -1393,6 +1492,8 @@ export class ChecksPageComponent {
   protected async run(): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
+    const credentialGeneration = this.credentialGeneration();
+    const publicationVisit = this.publicationVisit();
     const check = this.current();
     if (this.nativeSessionId()) {
       this.error.set(
@@ -1609,6 +1710,15 @@ export class ChecksPageComponent {
         response.run.outcome,
       );
       this.focusRunResult();
+      // Publication is strictly additive: every ordinary receipt effect above
+      // has already completed under the original native guards.
+      this.publishCheckCompleted(
+        admittedRun,
+        identity,
+        credentialGeneration,
+        environment,
+        publicationVisit,
+      );
     } catch (error) {
       this.retainedIntent.rejectConflict(error);
       if (this.retainedIntent.hasPending) this.retainedPending.set(true);
@@ -1628,6 +1738,62 @@ export class ChecksPageComponent {
     } finally {
       if (this.isCurrentScope(identity)) this.busy.set(false);
     }
+  }
+  /**
+   * The additive publication fence for one run: leaving (even when the cached
+   * page is re-entered before the run finishes) or changing authority stops the
+   * new fact permanently. Native run/execution and receipt ownership are
+   * untouched and use the original guards above.
+   */
+  private isRunPublicationCurrent(
+    identity: string | undefined,
+    credentialGeneration: number,
+    environment: string,
+    publicationVisit: number,
+  ): boolean {
+    return (
+      !this.destroyRef.destroyed &&
+      this.publicationVisible() &&
+      this.publicationVisit() === publicationVisit &&
+      this.credentialGeneration() === credentialGeneration &&
+      this.isCurrentScope(identity) &&
+      environment === this.environment()
+    );
+  }
+
+  /**
+   * Publishes the actual admitted run's own Check ID and outcome. The complete
+   * publication fence is additive only: it can withhold this new fact, never
+   * the ordinary run/action/receipt work that already completed. A pending/
+   * error/unknown outcome, a validator result or a requested-but-not-admitted
+   * version is never a completion.
+   */
+  private publishCheckCompleted(
+    run: CheckRun,
+    identity: string | undefined,
+    credentialGeneration: number,
+    environment: string,
+    publicationVisit: number,
+  ): void {
+    if (
+      !this.isRunPublicationCurrent(
+        identity,
+        credentialGeneration,
+        environment,
+        publicationVisit,
+      )
+    )
+      return;
+    if (run.executionStatus !== 'completed') return;
+    if (run.outcome !== 'pass' && run.outcome !== 'fail') return;
+    const project = activityProjectFromRef(this.scope.ref());
+    if (!project || !run.checkId) return;
+    this.productActivity.publish({
+      signal: 'check.completed',
+      project,
+      checkId: run.checkId,
+      outcome: run.outcome,
+    });
   }
   protected viewRun(run: CheckRun): void {
     this.selectedRun.set(run);
