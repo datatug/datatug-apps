@@ -6,22 +6,26 @@
 @if (examplesView()) {
 <main class="examples-page">
   <header>
-    <querydock-website-consent
-      presentation="settings"
-      [analytics]="websiteAnalytics"
-      [locale]="locale()"
-    />
     <a
       [href]="'/' + locale() + '/'"
       (click)="$event.preventDefault(); navigateLocal(false)"
       >← QueryDock</a
     >
-    <div>
-      <ion-button fill="clear" (click)="navigateLocal(true, 'en')"
-        >EN</ion-button
-      ><ion-button fill="clear" (click)="navigateLocal(true, 'ru')"
-        >RU</ion-button
+    <div class="examples-actions">
+      <querydock-website-consent
+        presentation="settings"
+        [analytics]="websiteAnalytics"
+        [locale]="locale()"
+      />
+      <nav
+        [attr.aria-label]="locale() === 'ru' ? 'Язык интерфейса' : 'Interface language'"
       >
+        <ion-button fill="clear" (click)="navigateLocal(true, 'en')"
+          >EN</ion-button
+        ><ion-button fill="clear" (click)="navigateLocal(true, 'ru')"
+          >RU</ion-button
+        >
+      </nav>
     </div>
   </header>
   <h1>{{ locale() === 'ru' ? 'Примеры SQL' : 'SQL examples' }}</h1>

@@ -8,6 +8,7 @@ const { Miniflare, convertV4MiniflareOptions } = createRequire(
 /** Owner: calling test/runner. Always await dispose() in finally, including signals. */
 export function localWorker(directory) {
   const options = convertV4MiniflareOptions({
+    modulesRoot: resolve(directory),
     modules: [
       { type: 'ESModule', path: resolve(directory, 'worker.mjs') },
       { type: 'ESModule', path: resolve(directory, 'serve.mjs') },

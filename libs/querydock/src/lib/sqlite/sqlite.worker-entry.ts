@@ -1,7 +1,9 @@
 import { serveQueryDockWorker } from '../worker-server';
 import type { QueryDockWorkerScope } from '../worker-protocol';
 import { createQueryDockSqliteAdapter } from './sqlite-adapter';
+import { sealNestedWorkers } from '../analytics/worker-network';
 /** Only this dedicated entry starts listening. It never initializes OPFS or a file database. */
+sealNestedWorkers(globalThis);
 serveQueryDockWorker(
   globalThis as unknown as QueryDockWorkerScope,
   async (engine, version) => {

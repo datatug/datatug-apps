@@ -192,6 +192,63 @@ function canonical(value: unknown): string {
     );
   return JSON.stringify(value);
 }
+test('publishing: Back restores immutable source after a tab edit and Forward restores the edited local snippet', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Owned test origin required');
+  const requests = await observe(context, baseURL);
+  const source = {
+    ...snapshot,
+    queries: [
+      ...snapshot.queries,
+      {
+        id: 'two',
+        name: 'Two',
+        sql: 'SELECT 2 AS original_two;',
+        parameters: {},
+      },
+    ],
+  };
+  const digest = createHash('sha256').update(canonical(source)).digest('hex');
+  await context.route(`**/api/querydock/fiddles/${id}/revisions/2`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'Cache-Control': 'no-store, must-revalidate' },
+      body: JSON.stringify({ id, revision: 2, digest, snapshot: source }),
+    }),
+  );
+  await page.goto(`/sql/${id}/2`);
+  const query = page.getByRole('textbox', { name: 'Query', exact: true });
+  await expect(query).toHaveText(source.queries[0].sql);
+  await page
+    .locator('.query-tabs')
+    .getByRole('button', { name: 'Two', exact: true })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/sql/${id}/2#q=two$`));
+  await query.fill('SELECT 7 AS edited_two;');
+  await expect(page).toHaveURL(/\/sql\/#q=two$/);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/sql/${id}/2$`));
+  await expect(query).toHaveText(source.queries[0].sql);
+  await expect(
+    page
+      .locator('.query-tabs')
+      .getByRole('button', { name: 'One', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.goForward();
+  await expect(page).toHaveURL(/\/sql\/#q=two$/);
+  await expect(query).toHaveText('SELECT 7 AS edited_two;');
+  await expect(
+    page
+      .locator('.query-tabs')
+      .getByRole('button', { name: 'Two', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.result-summary')).toHaveCount(0);
+  expect(requests.every((request) => request.method === 'GET')).toBe(true);
+});
 test('publishing: an edited public Clone survives reload as the active complete local draft', async ({
   page,
   context,
@@ -284,7 +341,7 @@ test('publishing: signed-out pinned read, exact Share and local Fork never write
     .locator('ion-select-option');
   const initialCount = await drafts.count();
   await expect(page.locator('ion-footer [role=status]')).toContainText(
-    'Saved only in this browser',
+    'Local only',
   );
   await page.reload();
   await expect(page.locator('.title-field input')).toHaveValue(snapshot.title);

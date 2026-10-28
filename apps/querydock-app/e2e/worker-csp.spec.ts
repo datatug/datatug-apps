@@ -259,7 +259,7 @@ test('Worker CSP: real Firebase GAPI/helper bootstrap preserves buffers without 
     baseURL + '/_querydock/engines/duckdb/1.33.1-dev57.0/duckdb-blocking.mjs',
   );
   expect(worker.headers()['content-security-policy']).toBe(
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'none'",
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'",
   );
   const evidence = testInfo.outputPath('firebase-csp-bootstrap.json');
   await writeFile(

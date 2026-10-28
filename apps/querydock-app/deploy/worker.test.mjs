@@ -43,7 +43,7 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
     );
     assert.equal(
       workerAsset.headers.get('content-security-policy'),
-      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'none'",
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'",
     );
     const head = await fetch(origin + asset, { method: 'HEAD' });
     assert.equal(head.status, 200);
@@ -121,6 +121,12 @@ test('localized homepage, examples and deliberate engine entries have exact serv
         assert.ok(html.includes('hreflang="ru"'));
         assert.match(html, /<noscript>/);
         assert.match(html, /<querydock-root><main><h1>/);
+        assert.match(html, /PostgreSQL · SQLite · DuckDB/);
+        assert.match(html, /href="https:\/\/datatug.app"/);
+        for (const engine of ['postgres', 'sqlite', 'duckdb'])
+          assert.ok(html.includes(`href="/${locale}/sql/${engine}/"`));
+        assert.doesNotMatch(html, /name="robots"[^>]*noindex/);
+        assert.equal(response.headers.get('x-robots-tag'), null);
         assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
       }
     }

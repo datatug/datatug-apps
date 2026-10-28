@@ -62,9 +62,9 @@ test('homepage: complete examples, independent Clone, history, privacy and real 
     'color',
     'rgb(82, 106, 107)',
   );
-  await expect(page.locator('.save-footer > span:nth-child(2)')).toHaveCSS(
+  await expect(page.locator('.storage-summary')).toHaveCSS(
     'color',
-    'rgb(82, 106, 107)',
+    'rgb(244, 248, 241)',
   );
   await expect(page.locator('.home-hero small')).toHaveCSS(
     'color',
@@ -120,12 +120,15 @@ test('homepage: complete examples, independent Clone, history, privacy and real 
   await expect(page.locator('.message.error')).toHaveCount(0);
   for (const text of ['Bristol', '205', 'Portsmouth', '140'])
     await expect(page.locator('.grid-pane')).toContainText(text);
+  // The dedicated Run card adds a row; results remain reachable below it.
+  await page.locator('.grid-pane').scrollIntoViewIfNeeded();
   const lastRow = await page
     .locator('.grid-pane [role="gridcell"]')
     .filter({ hasText: 'Portsmouth' })
     .boundingBox();
   expect(lastRow, 'real second result row is rendered').not.toBeNull();
-  if (lastRow === null) throw new Error('The second result row was not rendered');
+  if (lastRow === null)
+    throw new Error('The second result row was not rendered');
   expect(
     lastRow.y + lastRow.height,
     'both result rows are above the desktop footer',

@@ -1,3 +1,11 @@
+import {
+  fragmentValues,
+  withFragmentValue,
+  queryFromFragment,
+  sourceAddress,
+  incomingSnapshotFragment,
+  queryContentFingerprint,
+} from './query-fragment';
 import { WebsiteAnalytics } from './website-analytics/website-analytics';
 import { WebsiteConsentComponent } from './website-analytics/website-consent.component';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
@@ -112,6 +120,10 @@ export class App extends LocalWorkspaceController {
   readonly #login = inject(QUERYDOCK_LOGIN);
   readonly #publicationRepository = inject(QUERYDOCK_PUBLICATION_REPOSITORY);
   #session: PublicationSession | null = null;
+  #queryRouteReady = false;
+  #querySource = sourceAddress(location.href);
+  #defaultQueryId = '';
+  #authActive = false;
   #publicRead = 0;
   #publicReadController: AbortController | undefined;
   readonly #linkedLocal = signal<
@@ -143,7 +155,7 @@ export class App extends LocalWorkspaceController {
       }),
       session: () => this.#session,
       login: async () => {
-        this.#session = await this.#login(this.locale());
+        this.#session = await this.loginWithSafeQueryAddress();
         this.signedIn.set(!!this.#session);
         return this.#session;
       },
@@ -204,7 +216,7 @@ export class App extends LocalWorkspaceController {
         !this.workspace.validationError() &&
         !this.hasParameterError();
       if (!imported) return;
-      if (location.href !== imported.address) {
+      if (sourceAddress(location.href) !== sourceAddress(imported.address)) {
         untracked(() => this.#linkedLocal.set(undefined));
         return;
       }
@@ -212,13 +224,21 @@ export class App extends LocalWorkspaceController {
         !saved ||
         !valid ||
         (localId === imported.localId &&
-          exportSnapshot(snapshot) === imported.snapshot)
+          queryContentFingerprint(snapshot) ===
+            queryContentFingerprint(imported.snapshot))
       )
         return;
       // The source address names the published query or original example. Once
       // a changed local copy is durable, reload must restore that local copy.
       untracked(() => {
-        history.replaceState(null, '', '/sql/');
+        history.replaceState(
+          {
+            querydockQuery: { localId, queryId: this.snapshot().activeQueryId },
+          },
+          '',
+          '/sql/' + location.hash,
+        );
+        this.#querySource = sourceAddress(location.href);
         this.#linkedLocal.set(undefined);
         if (
           imported.kind === 'example' ||
@@ -305,11 +325,200 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:popstate')
   onRouteChange(): void {
+    if (sourceAddress(location.href) === this.#querySource) {
+      this.applyLocalRoute();
+      if (this.#queryRouteReady) this.applyQueryFragment();
+      return;
+    }
+    this.#queryRouteReady = false;
+    this.#querySource = sourceAddress(location.href);
     this.#publicRead++;
     this.#publicReadController?.abort();
     this.#handoffGeneration++;
     this.#handoffController?.abort();
     this.applyLocalRoute();
+    // History can return to an immutable source after local edits detached
+    // its address. Resolve that source before applying its query selector.
+    void this.openRoute();
+  }
+  @HostListener('window:hashchange')
+  onQueryHashChange(): void {
+    if (
+      sourceAddress(location.href) === this.#querySource &&
+      this.#queryRouteReady
+    )
+      this.applyQueryFragment();
+  }
+  private acceptQueryRoute(defaultId = this.snapshot().activeQueryId): void {
+    this.#querySource = sourceAddress(location.href);
+    this.#queryRouteReady = true;
+    this.#defaultQueryId = defaultId;
+    this.applyQueryFragment();
+  }
+  private applyQueryFragment(): void {
+    if (this.#authActive) return;
+    try {
+      const state = history.state?.querydockQuery;
+      const historic =
+        state?.localId === this.workspace.drafts.workspace().activeFiddleId &&
+        this.snapshot().queries.some((query) => query.id === state.queryId)
+          ? state.queryId
+          : this.#defaultQueryId;
+      const requested =
+        queryFromFragment(location.hash, this.snapshot()) ??
+        (!fragmentValues(location.hash, 'q').length ? historic : undefined);
+      if (!requested || requested === this.snapshot().activeQueryId) return;
+      const before = this.snapshot().activeQueryId;
+      super.selectQuery(requested);
+      if (this.snapshot().activeQueryId === before)
+        history.replaceState(
+          null,
+          '',
+          location.pathname +
+            location.search +
+            withFragmentValue(location.hash, 'q', before),
+        );
+    } catch {
+      this.actionError.set(
+        this.locale() === 'ru'
+          ? 'Недопустимый фрагмент ссылки. Текущий запрос сохранён.'
+          : 'Invalid URL fragment. The current query is preserved.',
+      );
+    }
+  }
+  private writeQueryFragment(push = false, beforeQueryId?: string): void {
+    if (this.#authActive || !this.#queryRouteReady) return;
+    if (
+      !this.snapshot().queries.some(
+        (query) => query.id === this.#defaultQueryId,
+      )
+    )
+      this.#defaultQueryId = this.snapshot().activeQueryId;
+    try {
+      const hash = withFragmentValue(
+        location.hash,
+        'q',
+        this.snapshot().activeQueryId,
+      );
+      if (hash === location.hash) return;
+      const localId = this.workspace.drafts.workspace().activeFiddleId;
+      const prior =
+        history.state && typeof history.state === 'object' ? history.state : {};
+      if (push && beforeQueryId)
+        history.replaceState(
+          { ...prior, querydockQuery: { localId, queryId: beforeQueryId } },
+          '',
+          location.href,
+        );
+      history[push ? 'pushState' : 'replaceState'](
+        {
+          ...prior,
+          querydockQuery: { localId, queryId: this.snapshot().activeQueryId },
+        },
+        '',
+        location.pathname + location.search + hash,
+      );
+      this.applyLocalRoute();
+    } catch {
+      this.actionError.set(
+        this.locale() === 'ru'
+          ? 'Фрагмент ссылки слишком велик. Запрос сохранён локально.'
+          : 'URL fragment is too large. Your query remains local.',
+      );
+    }
+  }
+  override selectQuery(id: string): void {
+    const before = this.snapshot().activeQueryId;
+    super.selectQuery(id);
+    if (before !== this.snapshot().activeQueryId)
+      this.writeQueryFragment(true, before);
+  }
+  override createQuery(): void {
+    const before = this.querySelectionKey();
+    super.createQuery();
+    this.reconcileQuerySelection(before);
+  }
+  override duplicateQuery(): void {
+    const before = this.querySelectionKey();
+    super.duplicateQuery();
+    this.reconcileQuerySelection(before);
+  }
+  override async deleteQuery(): Promise<void> {
+    const before = this.querySelectionKey();
+    await super.deleteQuery();
+    this.reconcileQuerySelection(before);
+  }
+  override createFiddle(): void {
+    const before = this.querySelectionKey();
+    super.createFiddle();
+    this.reconcileQuerySelection(before);
+  }
+  override duplicateFiddle(): void {
+    const before = this.querySelectionKey();
+    super.duplicateFiddle();
+    this.reconcileQuerySelection(before);
+  }
+  override selectFiddle(id: string): void {
+    const before = this.querySelectionKey();
+    super.selectFiddle(id);
+    this.reconcileQuerySelection(before);
+  }
+  override async deleteFiddle(): Promise<void> {
+    const before = this.querySelectionKey();
+    await super.deleteFiddle();
+    this.reconcileQuerySelection(before);
+  }
+  override async importFile(
+    event: Event,
+    kind: 'snapshot' | 'schema' | 'query' | 'seed',
+  ): Promise<void> {
+    const before = this.querySelectionKey();
+    await super.importFile(event, kind);
+    this.reconcileQuerySelection(before);
+  }
+  private querySelectionKey(): string {
+    return JSON.stringify([
+      this.workspace.drafts.workspace().activeFiddleId,
+      this.snapshot().activeQueryId,
+    ]);
+  }
+  private reconcileQuerySelection(before: string): void {
+    if (before !== this.querySelectionKey()) this.writeQueryFragment();
+  }
+  private async loginWithSafeQueryAddress(): Promise<PublicationSession | null> {
+    if (this.#authActive)
+      throw new Error(
+        this.locale() === 'ru'
+          ? 'Вход уже открыт.'
+          : 'Sign-in is already open.',
+      );
+    this.#authActive = true;
+    try {
+      const q = fragmentValues(location.hash, 'q');
+      if (
+        q.length === 1 &&
+        !withFragmentValue(location.hash, 'q') &&
+        queryFromFragment(location.hash, this.snapshot()) ===
+          this.snapshot().activeQueryId
+      ) {
+        const before = location.href,
+          snapshot = exportSnapshot(this.snapshot()),
+          localId = this.workspace.drafts.workspace().activeFiddleId;
+        await this.workspace.drafts.flush();
+        if (
+          location.href !== before ||
+          exportSnapshot(this.snapshot()) !== snapshot ||
+          this.workspace.drafts.workspace().activeFiddleId !== localId
+        )
+          throw new Error(this.t('editInvalid'));
+        if (this.workspace.drafts.status().phase !== 'saved')
+          throw new Error(this.t('unsaved'));
+        history.replaceState(null, '', location.pathname + location.search);
+      }
+      return await this.#login(this.locale());
+    } finally {
+      this.#authActive = false;
+    }
   }
   private applyLocalRoute(): void {
     this.websiteAnalytics.updateRoute();
@@ -358,6 +567,7 @@ export class App extends LocalWorkspaceController {
     this.#handoffController?.abort();
     history.pushState(null, '', `/${locale}/${examples ? 'examples/' : ''}`);
     this.applyLocalRoute();
+    this.acceptQueryRoute();
   }
   openExample(id: string): void {
     const example = this.examples.find((value) => value.id === id);
@@ -464,7 +674,7 @@ export class App extends LocalWorkspaceController {
   }
   async signInOnline(): Promise<void> {
     try {
-      this.#session = await this.#login(this.locale());
+      this.#session = await this.loginWithSafeQueryAddress();
       this.signedIn.set(!!this.#session);
       this.publication.accountChanged();
     } catch (error) {
@@ -560,6 +770,8 @@ export class App extends LocalWorkspaceController {
       );
   }
   async openRoute(): Promise<void> {
+    this.#queryRouteReady = false;
+    this.#querySource = sourceAddress(location.href);
     this.applyLocalRoute();
     if (
       location.pathname === '/sql/example' ||
@@ -581,9 +793,19 @@ export class App extends LocalWorkspaceController {
         );
       return;
     }
-    if (/^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname) && location.hash) {
+    let portable: string | undefined;
+    try {
+      portable = incomingSnapshotFragment(location.hash);
+    } catch (error) {
+      this.publicNotice.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+      return;
+    }
+    if (/^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname) && portable) {
+      const snapshotFragment = portable;
       await this.openIncoming(
-        (signal) => decodeSnapshotFragment(location.hash, signal),
+        (signal) => decodeSnapshotFragment(snapshotFragment, signal),
         true,
       );
       return;
@@ -601,6 +823,7 @@ export class App extends LocalWorkspaceController {
           ),
         ),
       );
+      this.acceptQueryRoute();
       return;
     }
     const route =
@@ -609,6 +832,18 @@ export class App extends LocalWorkspaceController {
       );
     if (route)
       await this.openPublic(route[1], route[2] ? Number(route[2]) : undefined);
+    else {
+      const historicId = history.state?.querydockQuery?.localId;
+      if (
+        historicId &&
+        this.workspace.drafts
+          .workspace()
+          .drafts.some((draft) => draft.id === historicId) &&
+        historicId !== this.workspace.drafts.workspace().activeFiddleId
+      )
+        super.selectFiddle(historicId);
+      this.acceptQueryRoute();
+    }
   }
   /** Import a bounded portable link into a new local draft; execution requires Run. */
   private async openIncoming(
@@ -625,6 +860,8 @@ export class App extends LocalWorkspaceController {
     }
     this.curatedError.set(false);
     this.#linkedLocal.set(undefined);
+    this.#queryRouteReady = false;
+    this.#querySource = sourceAddress(location.href);
     const generation = ++this.#publicRead;
     this.#publicReadController?.abort();
     const controller = (this.#publicReadController = new AbortController());
@@ -638,7 +875,11 @@ export class App extends LocalWorkspaceController {
     );
     try {
       const snapshot = await load(controller.signal);
-      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        generation !== this.#publicRead ||
+        sourceAddress(address) !== sourceAddress(location.href)
+      )
+        return;
       if (
         !this.workspace.ready() ||
         before !== this.snapshot() ||
@@ -656,16 +897,28 @@ export class App extends LocalWorkspaceController {
       this.workspace.mutate((drafts) => drafts.createFiddle(snapshot));
       this.resetTransitionBuffers();
       const importedId = this.workspace.drafts.workspace().activeFiddleId;
+      this.acceptQueryRoute(snapshot.activeQueryId);
       await this.workspace.drafts.flush();
-      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        generation !== this.#publicRead ||
+        sourceAddress(address) !== sourceAddress(location.href)
+      )
+        return;
       if (
         this.workspace.drafts.status().phase === 'saved' &&
         importedId === this.workspace.drafts.workspace().activeFiddleId
       ) {
         // Strip private input only after its complete local draft is durably saved.
-        if (portable)
-          history.replaceState(null, '', location.pathname + location.search);
-        else
+        if (portable) {
+          history.replaceState(
+            null,
+            '',
+            location.pathname +
+              location.search +
+              withFragmentValue(location.hash, 's'),
+          );
+          this.#querySource = sourceAddress(location.href);
+        } else
           this.#linkedLocal.set({
             address,
             localId: importedId,
@@ -689,7 +942,11 @@ export class App extends LocalWorkspaceController {
         );
       }
     } catch {
-      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        generation !== this.#publicRead ||
+        sourceAddress(address) !== sourceAddress(location.href)
+      )
+        return;
       this.curatedError.set(!portable);
       this.publicNotice.set(
         portable
@@ -721,6 +978,8 @@ export class App extends LocalWorkspaceController {
       this.publicNotice.set(this.t('editInvalid'));
       return;
     }
+    this.#queryRouteReady = false;
+    this.#querySource = sourceAddress(location.href);
     const generation = ++this.#publicRead;
     this.#publicReadController?.abort();
     const controller = (this.#publicReadController = new AbortController());
@@ -739,7 +998,7 @@ export class App extends LocalWorkspaceController {
       );
       if (
         generation !== this.#publicRead ||
-        address !== location.href ||
+        sourceAddress(address) !== sourceAddress(location.href) ||
         !this.workspace.ready() ||
         this.workspace.validationError() ||
         this.hasParameterError() ||
@@ -765,7 +1024,9 @@ export class App extends LocalWorkspaceController {
                 r.id === saved.receipt.id &&
                 r.revision === saved.receipt.revision &&
                 r.digest === saved.receipt.digest,
-            ) && exportSnapshot(draft.snapshot) === savedJson
+            ) &&
+            queryContentFingerprint(draft.snapshot) ===
+              queryContentFingerprint(savedJson)
           );
         });
       let created = '';
@@ -785,13 +1046,28 @@ export class App extends LocalWorkspaceController {
         kind: 'public',
       });
       if (!existing) await this.publication.setSource(created, saved.receipt);
+      if (
+        generation !== this.#publicRead ||
+        sourceAddress(address) !== sourceAddress(location.href) ||
+        created !== this.workspace.drafts.workspace().activeFiddleId
+      )
+        return;
+      this.acceptQueryRoute(saved.snapshot.activeQueryId);
       await this.workspace.drafts.flush();
-      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        generation !== this.#publicRead ||
+        sourceAddress(address) !== sourceAddress(location.href)
+      )
+        return;
       this.publicNotice.set(
         `${this.p('source')}: ${saved.receipt.id}/${saved.receipt.revision}`,
       );
     } catch (error) {
-      if (generation !== this.#publicRead || address !== location.href) return;
+      if (
+        generation !== this.#publicRead ||
+        sourceAddress(address) !== sourceAddress(location.href)
+      )
+        return;
       if (!this.#linkedLocal() && previousLink?.address === address)
         this.#linkedLocal.set(previousLink);
       if (error instanceof PublicationApiError && error.status === 404)

@@ -100,6 +100,7 @@ import { publicationSession, queryDockAuth } from './firebase-session';
 })
 export class QueryDockLoginComponent {
   readonly #modal = inject(ModalController);
+  @Input() onPopupStarted?: (pending: Promise<void>) => void;
   readonly ru = signal(false);
   @Input() set language(value: string) {
     this.ru.set(value === 'ru');
@@ -153,7 +154,7 @@ export class QueryDockLoginComponent {
     this.busy.set(provider);
     this.error.set('');
     // SDK and provider definitions are already loaded: call Firebase directly on the fresh click.
-    void signInWithPopup(queryDockAuth, this.#providers[provider])
+    const pending = signInWithPopup(queryDockAuth, this.#providers[provider])
       .then(async (result) => {
         if (!this.#closed)
           await this.#modal.dismiss(
@@ -172,6 +173,7 @@ export class QueryDockLoginComponent {
       .finally(() => {
         if (!this.#closed) this.busy.set(undefined);
       });
+    this.onPopupStarted?.(pending);
   }
   async useCurrent(): Promise<void> {
     if (!this.safeLocation()) return;
