@@ -290,7 +290,12 @@ export class WalkthroughShellComponent {
     afterNextRender(
       () => {
         if (generation !== this.focusGeneration) return;
-        target()?.focus({ preventScroll: true });
+        const element = target();
+        // The body is the guide's own scroll region, so focus is moved without
+        // letting the browser scroll the page behind the dock; the target is
+        // then revealed inside that region (a no-op when it is already visible).
+        element?.focus({ preventScroll: true });
+        element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       },
       { injector: this.injector },
     );

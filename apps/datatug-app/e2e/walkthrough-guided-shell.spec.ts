@@ -337,6 +337,14 @@ function expectGuideDockedAtAppEdge(measured: MeasuredShell): void {
   const dock = measured.dock;
   if (!dock) throw new Error('unreachable: dock asserted non-null above');
   expect(dock.top).toBeGreaterThan(0);
+  // Regression for the real blocker this journey found: an expanded dialogue
+  // grew the dock past the viewport, so the guide covered the routed Case and
+  // its Back to guide control. The dock is bounded to a fraction of the
+  // viewport and scrolls internally, leaving the page its own scrollport.
+  expect(
+    dock.bottom - dock.top,
+    `the guide must never take more than 60% of the viewport; measured ${JSON.stringify(measured)}`,
+  ).toBeLessThanOrEqual(measured.innerHeight * 0.6 + 1);
   expect(Math.abs(dock.left)).toBeLessThan(1);
   expect(Math.abs(dock.right - measured.innerWidth)).toBeLessThan(1);
   expect(Math.abs(dock.bottom - measured.innerHeight)).toBeLessThan(2);

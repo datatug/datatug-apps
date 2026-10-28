@@ -91,12 +91,20 @@ export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
    * editor and Run controls stay reachable, and no space is reserved while the
    * guide is absent. `inset: auto 0 0` keeps the compact header's own top
    * offset (including its safe area) untouched.
+   *
+   * The viewport bound is part of the dock contract, not decoration: an
+   * arbitrarily long dialogue/checklist must never grow the dock past 60% of
+   * the viewport and cover the routed page (the real Case blocker). The shell
+   * scrolls its own body inside this box; `overflow: hidden` means a future
+   * content regression clips at the bound instead of overlaying the page.
    */
   styles: `
     .walkthrough-dock {
       position: absolute;
       inset: auto 0 0;
       z-index: 50;
+      max-block-size: 60dvh;
+      overflow: hidden;
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,

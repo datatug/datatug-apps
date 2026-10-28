@@ -395,6 +395,10 @@ describe('DatatugAppComponent — lazy walkthrough session host', () => {
     expect(scopedRule).toContain('position: absolute');
     expect(scopedRule).toContain('inset: auto 0 0');
     expect(scopedRule).toContain('z-index: 50');
+    // The dock can never take the whole viewport: the measured inset it
+    // publishes is therefore bounded, and the routed page keeps a scrollport.
+    expect(scopedRule).toContain('max-block-size: 60dvh');
+    expect(scopedRule).toContain('overflow: hidden');
   });
 
   it('keeps the session host inside one idle defer block, out of the eager render', async () => {

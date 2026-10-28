@@ -13,6 +13,16 @@
   flex-direction: column;
   gap: 0.5rem;
   box-sizing: border-box;
+  /*
+   * The guide is adjacent content at the app edge, never the whole screen: at
+   * 60dvh it leaves a usable routed scrollport above it whatever the authored
+   * dialogue/checklist length. The page is inset by this rendered height, and
+   * the remaining 40% is enough for a page header, toolbar and editor.
+   * 60dvh also stays above the natural height of a chapter without a dialogue
+   * at 375 px, so the existing compact mobile geometry is unchanged there.
+   */
+  max-block-size: 60dvh;
+  overflow: hidden;
   padding-block: 0.5rem calc(0.5rem + var(--ion-safe-area-bottom, 0px));
   padding-inline: 1rem;
   border-top: 1px solid var(--ion-color-light-shade, #d7d8da);
@@ -137,6 +147,20 @@ ion-button.ion-focused {
   flex-direction: column;
   gap: 0.5rem;
   min-width: 0;
+  /*
+   * Only the body scrolls; the bar above it (position, Details, advance, Exit)
+   * stays pinned, so no authored content can push those controls out of reach.
+   */
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Keep authored blocks at their natural height: an overflowing body scrolls
+   instead of compressing rows into each other. */
+.body > * {
+  flex: 0 0 auto;
 }
 
 .heading {
