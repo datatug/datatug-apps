@@ -16,6 +16,7 @@ export default defineConfig({
           '**/homepage.spec.ts',
           '**/analytics.spec.ts',
           '**/safari.spec.ts',
+          '**/theme.spec.ts',
         ]
       : []),
     ...(!process.env['QUERYDOCK_EMBED_PARENT'] ? ['**/embed.spec.ts'] : []),
@@ -25,7 +26,7 @@ export default defineConfig({
     { name: 'chromium' },
     {
       name: 'webkit-mobile',
-      testMatch: 'safari.spec.ts',
+      testMatch: ['safari.spec.ts', 'theme.spec.ts'],
       use: { ...devices['iPhone 13'] },
     },
   ],

@@ -31,14 +31,15 @@ import { IonSelectOption } from '@ionic/angular/ion-select-option';
 import { IonSegment } from '@ionic/angular/ion-segment';
 import { IonSegmentButton } from '@ionic/angular/ion-segment-button';
 import { IonSpinner } from '@ionic/angular/ion-spinner';
-import { IonTitle } from '@ionic/angular/ion-title';
 import { IonToolbar } from '@ionic/angular/ion-toolbar';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
+import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from './local-workspace-controller';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
+    ThemeSwitcherComponent,
     IonApp,
     IonButton,
     IonButtons,
@@ -57,7 +58,6 @@ import { LocalWorkspaceController } from './local-workspace-controller';
     IonSegment,
     IonSegmentButton,
     IonSpinner,
-    IonTitle,
     IonToolbar,
     SqlEditorComponent,
     ResultsGridComponent,
@@ -65,9 +65,18 @@ import { LocalWorkspaceController } from './local-workspace-controller';
   templateUrl: './local-workspace.component.html',
   styleUrl: './local-workspace.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class.ion-palette-dark]': '!homepage()' },
 })
 export class LocalWorkspaceComponent {
+  readonly themeLabels = computed(() =>
+    this.controller().locale() === 'ru'
+      ? {
+          name: 'Цветовая тема',
+          light: 'Светлая',
+          dark: 'Тёмная',
+          auto: 'Системная',
+        }
+      : { name: 'Colour theme', light: 'Light', dark: 'Dark', auto: 'System' },
+  );
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   readonly scrollViewport = viewChild<IonContent, ElementRef<HTMLElement>>(
