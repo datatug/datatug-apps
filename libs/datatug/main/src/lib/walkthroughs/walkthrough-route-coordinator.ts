@@ -1205,7 +1205,13 @@ export class WalkthroughRouteCoordinator {
       this.#leaveVisibleProject();
       return Promise.resolve();
     }
-    return this.#beginLoad(resume, { force: true });
+    // A pointer re-entry while its own admission is still in flight is that
+    // same real load (the cold challenge target and the host both bind one
+    // navigation); once it settled, a pointer re-entry re-admits the retained
+    // chapter under the currently visible project.
+    return this.#beginLoad(resume, {
+      force: force || this.#admission === undefined,
+    });
   }
 
   /**
@@ -1580,16 +1586,20 @@ export class WalkthroughRouteCoordinator {
     if (this.#destroyed || this.#suspended) return Promise.resolve();
     const key = addressKey(bound.address);
     if (key === this.#admittedKey && this.#admittedEpoch === this.#fenceEpoch) {
-      // An address already loading is the SAME real admission: every caller,
-      // including a cold challenge target that starts from the matched route,
-      // must await that promise instead of beginning a parallel read. Only a
-      // settled ready admission may be joined without awaiting; a forced entry
-      // still re-admits after it settled.
-      if (this.phase() === 'loading') {
-        return this.#admission ?? Promise.resolve();
-      }
-      if (options.force !== true && this.phase() === 'ready') {
-        return Promise.resolve();
+      // An ordinary (non-forced) entry for an address already loading is the
+      // SAME real admission: every ordinary caller, including a cold challenge
+      // target that starts from the matched route, must await that promise
+      // instead of beginning a parallel read. Only a settled ready admission
+      // may be joined without awaiting. A forced entry (manual refresh, source
+      // fence) never joins: it restarts the read even while one is loading,
+      // aborting the older one so its late answer stays fenced out.
+      if (options.force !== true) {
+        if (this.phase() === 'loading') {
+          return this.#admission ?? Promise.resolve();
+        }
+        if (this.phase() === 'ready') {
+          return Promise.resolve();
+        }
       }
     }
     this.#admittedKey = key;
