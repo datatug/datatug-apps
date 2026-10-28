@@ -84,11 +84,14 @@ export async function advanceCompletedChapter(
       ? 'Finish'
       : `Next: ${expected.nextChapterTitle}`;
   await expect(next).toHaveText(exitLabel, { timeout: 60_000 });
-  await next.click();
 
   if (expected.nextChapterTitle === null) {
-    // The last chapter's Finish opens the story summary; the caller asserts its
-    // contents from there.
+    // The final step's completion already exposes the story summary card with
+    // its checkpoints, Replay and Finish. The declaration finishes with
+    // `{ kind: 'index' }`, so the shell's own Finish leaves the walkthrough via
+    // `#leaveChapter` and discards that offer; the caller must assert the
+    // summary here, while it is still on screen, and this helper must not click
+    // Finish.
     await expect(page.getByTestId('walkthrough-training-progress')).toBeVisible(
       {
         timeout: 90_000,
@@ -96,6 +99,9 @@ export async function advanceCompletedChapter(
     );
     return;
   }
+
+  // Leaving a non-final chapter really clicks its authored Next.
+  await next.click();
 
   // The following chapter is reached at its own first Guided step.
   await expect(position).toContainText(expected.nextChapterTitle, {
