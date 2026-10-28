@@ -11,6 +11,22 @@ import { getRawSource } from '../code-editor/raw-source';
 import { SqlEditorComponent } from './sql-editor.component';
 
 describe('SqlEditorComponent', () => {
+  it('keeps SQL default and admits lossless JSON/CSV source mode without SQL highlighting', async () => {
+    const fixture = TestBed.createComponent(SqlEditorComponent);
+    expect(fixture.componentInstance.language()).toBe('SQL');
+    fixture.componentRef.setInput('language', 'JSON');
+    fixture.componentRef.setInput('sql', '{"name":"é"}\r\n');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.instance().value).toBe('{"name":"é"}\r\n');
+    fixture.componentRef.setInput('language', 'CSV');
+    fixture.componentRef.setInput('sql', 'a,b\r\n1,"two"\r\n');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.instance().value).toBe(
+      'a,b\r\n1,"two"\r\n',
+    );
+    fixture.destroy();
+  });
+
   let component: SqlEditorComponent;
   let fixture: ComponentFixture<SqlEditorComponent>;
   const views = new Set<EditorView>();

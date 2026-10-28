@@ -1,0 +1,1 @@
+{"id":"aggregate-country","name":"One summary per billing country","parameters":{},"sql":"SELECT BillingCountry, COUNT(*) AS InvoiceCount,\n       ROUND(SUM(Total), 2) AS Revenue, ROUND(AVG(Total), 2) AS AverageInvoice\nFROM Invoice\nGROUP BY BillingCountry\nORDER BY BillingCountry;"}

@@ -1,0 +1,1 @@
+{"id":"join-ex2","name":"Intermediate solution","parameters":{},"sql":"SELECT c.CustomerId, COUNT(i.InvoiceId) AS InvoiceCount\nFROM Customer AS c\nLEFT JOIN Invoice AS i ON i.CustomerId = c.CustomerId AND i.Total > 20\nGROUP BY c.CustomerId\nORDER BY c.CustomerId;"}

@@ -1,0 +1,1 @@
+{"id":"window-ex1","name":"Beginner solution","parameters":{},"sql":"SELECT InvoiceId, CustomerId,\n COUNT(*) OVER (PARTITION BY CustomerId) AS InvoiceCount\nFROM Invoice ORDER BY CustomerId, InvoiceId;"}

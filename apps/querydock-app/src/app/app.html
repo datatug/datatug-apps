@@ -1,0 +1,215 @@
+<querydock-website-consent
+  presentation="banner"
+  [analytics]="websiteAnalytics"
+  [locale]="locale()"
+/>
+@if (examplesView()) {
+<main class="examples-page">
+  <header>
+    <querydock-website-consent
+      presentation="settings"
+      [analytics]="websiteAnalytics"
+      [locale]="locale()"
+    />
+    <a
+      [href]="'/' + locale() + '/'"
+      (click)="$event.preventDefault(); navigateLocal(false)"
+      >← QueryDock</a
+    >
+    <div>
+      <ion-button fill="clear" (click)="navigateLocal(true, 'en')"
+        >EN</ion-button
+      ><ion-button fill="clear" (click)="navigateLocal(true, 'ru')"
+        >RU</ion-button
+      >
+    </div>
+  </header>
+  <h1>{{ locale() === 'ru' ? 'Примеры SQL' : 'SQL examples' }}</h1>
+  <p>
+    {{ locale() === 'ru' ? 'Откройте полный пример в новом локальном черновике.
+    Изучайте, клонируйте и запускайте — без регистрации.' : 'Open a complete
+    example in a new local draft. Explore, clone and run — no sign-up needed.'
+    }}
+  </p>
+  @if (actionError()) {
+  <p role="alert">{{ actionError() }}</p>
+  }
+  <div class="examples-grid">
+    @for (example of examples; track example.id) {
+    <ion-card [attr.data-example]="example.id"
+      ><ion-item-divider color="light"
+        ><ion-label
+          >{{ locale() === 'ru' ? example.ru : example.name }}</ion-label
+        ></ion-item-divider
+      ><ion-card-content>
+        <p>
+          {{ locale() === 'ru' ? example.ruDescription : example.description }}
+        </p>
+        <p>
+          {{ example.snapshot.engine === 'postgres' ? 'PostgreSQL · PGlite' :
+          example.snapshot.engine === 'sqlite' ? 'SQLite' : 'DuckDB' }}
+        </p>
+        <p>
+          {{ locale() === 'ru' ? 'Ожидаемый результат:' : 'Expected result:' }}
+          {{ example.expected }}
+        </p>
+        <small
+          >{{ locale() === 'ru' ? 'Оригинальный пример QueryDock. Вымышленные
+          данные.' : 'Original QueryDock example. Fictional data.' }}</small
+        >
+        <ion-button
+          [disabled]="!workspace.ready()"
+          (click)="openExample(example.id)"
+          >{{ locale() === 'ru' ? 'Открыть пример' : 'Open example'
+          }}</ion-button
+        >
+      </ion-card-content></ion-card
+    >
+    }
+  </div>
+</main>
+} @else {
+<datatug-local-workspace
+  [controller]="this"
+  brand="QueryDock"
+  suffix=".run"
+  [homepage]="homepage()"
+  [querydockActions]="true"
+  [accountLabel]="signedIn() ? p('signOut') : (locale() === 'ru' ? 'Войти' : 'Sign in')"
+  (accountRequested)="signedIn() ? signOutOnline() : signInOnline()"
+  (homeRequested)="navigateLocal(false)"
+  (examplesRequested)="navigateLocal(true)"
+  (localeRequested)="navigateLocal(false, $event)"
+  (cloneRequested)="cloneWorkspace()"
+  (handoffRequested)="openInDataTug()"
+>
+  @if (handoffRecovery()) {
+  <section class="handoff-recovery">
+    <p>{{ publicNotice() }}</p>
+    <ion-button (click)="downloadHandoff()"
+      >{{ locale() === 'ru' ? 'Скачать полный JSON' : 'Download complete JSON'
+      }}</ion-button
+    ><a
+      href="https://datatug.app/fiddle/import"
+      target="_blank"
+      rel="noopener noreferrer"
+      >{{ locale() === 'ru' ? 'Импортировать в DataTug' : 'Import into DataTug'
+      }}</a
+    >
+  </section>
+  } @if(curatedError()) {
+  <section class="curated-error" role="alert">
+    <p>{{publicNotice()}}</p>
+    <ion-button (click)="openRoute()"
+      >{{locale() === 'ru' ? 'Повторить загрузку' : 'Retry
+      example'}}</ion-button
+    >
+    <ion-button (click)="startBlankFromExample()"
+      >{{locale() === 'ru' ? 'Новый запрос' : 'New query'}}</ion-button
+    >
+  </section>
+  }
+  <section class="publication-panel" [attr.aria-label]="p('title')">
+    <div class="button-row">
+      <querydock-website-consent
+        presentation="settings"
+        [analytics]="websiteAnalytics"
+        [locale]="locale()"
+      />
+      @if(signedIn()){<ion-button
+        size="small"
+        fill="clear"
+        (click)="signOutOnline()"
+        >{{p('signOut')}}</ion-button
+      >}
+      <ion-button
+        size="small"
+        [disabled]="!publication.ready() || publication.busy() || !workspace.ready() || !!workspace.validationError() || hasParameterError()"
+        (click)="saveOnline()"
+        >{{p('save')}}</ion-button
+      >
+      <ion-button
+        size="small"
+        fill="outline"
+        [disabled]="!publication.shareReceipt() || !!workspace.validationError() || hasParameterError()"
+        (click)="shareOnline()"
+        >{{p('share')}}</ion-button
+      >
+      <ion-button
+        size="small"
+        fill="outline"
+        [disabled]="!publication.shareReceipt() || !!workspace.validationError() || hasParameterError()"
+        (click)="shareOnline(true)"
+        >{{p('embed')}}</ion-button
+      >
+      <ion-button
+        size="small"
+        fill="clear"
+        [disabled]="!(publication.shareReceipt() || latestReceipt()) || !!workspace.validationError() || hasParameterError()"
+        (click)="forkLocally()"
+        >{{p('fork')}}</ion-button
+      >
+      @if(latestReceipt(); as saved){
+      <ion-button
+        size="small"
+        fill="clear"
+        [disabled]="publication.busy()"
+        (click)="openPublic(saved.id)"
+        >{{p('reviewLatest')}}</ion-button
+      >
+      <ion-button
+        size="small"
+        fill="clear"
+        [disabled]="publication.busy() || !!workspace.validationError() || hasParameterError()"
+        (click)="resolveRevision()"
+        >{{p('resolve')}}</ion-button
+      >
+      <ion-button
+        size="small"
+        fill="clear"
+        color="danger"
+        [disabled]="publication.busy()"
+        (click)="deleteOnline()"
+        >{{p('delete')}}</ion-button
+      >
+      }
+    </div>
+    @if(publication.busy()){
+    <p role="status">{{p('saving')}}</p>
+    } @if(publication.message()){
+    <p role="status">{{publication.message()}}</p>
+    } @if(publicNotice()){
+    <p role="status">{{publicNotice()}}</p>
+    } @if(copiedLink()){<a [href]="copiedLink()">{{copiedLink()}}</a>}
+    @for(attempt of publication.currentMetadata().attempts;track attempt.key){
+    <ion-button
+      size="small"
+      fill="outline"
+      [disabled]="publication.busy() || !!workspace.validationError() || hasParameterError()"
+      (click)="publication.retry(workspace.drafts.workspace().activeFiddleId,attempt)"
+      >{{p('retry')}} · {{attempt.digest.slice(0,8)}}</ion-button
+    >
+    } @for(saved of recoveredPublications();track saved.uid + saved.receipt.id){
+    <ion-button
+      size="small"
+      fill="clear"
+      color="danger"
+      [disabled]="publication.busy()"
+      (click)="publication.delete(workspace.drafts.workspace().activeFiddleId,saved.receipt.id,deleteConfirmation)"
+      >{{p('delete')}} · {{saved.receipt.id}}</ion-button
+    >
+    } @for(pending of pendingDeletions();track pending.uid + pending.id){
+    <p>{{p('pending')}}</p>
+    <ion-button
+      size="small"
+      fill="outline"
+      [disabled]="publication.busy() || !publication.ready() || !workspace.ready()"
+      data-action="retry-deletion"
+      (click)="retryDeletion(pending)"
+      >{{p('retryDelete')}}</ion-button
+    >
+    }
+  </section>
+</datatug-local-workspace>
+
+}

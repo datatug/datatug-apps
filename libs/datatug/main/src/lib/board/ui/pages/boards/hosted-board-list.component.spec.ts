@@ -119,10 +119,7 @@ describe('HostedBoardListComponent', () => {
     expect(text()).toContain('No boards yet.');
   });
 
-  it.each([
-    [true, 1],
-    [false, 0],
-  ])('shows Create board only when the scope can write (canWrite=%s)', async (canWrite, count) => {
+  it.each([true, false])('shows Create board only when the scope can write (canWrite=%s)', async (canWrite) => {
     const scope = fakeScope();
     scope.canWrite.set(canWrite);
     const { el, respond } = await setup(scope);

@@ -1,0 +1,1 @@
+{"id":"cross","name":"Missing join condition","parameters":{},"sql":"SELECT COUNT(*) AS Combinations\nFROM Customer AS c CROSS JOIN Invoice AS i;"}

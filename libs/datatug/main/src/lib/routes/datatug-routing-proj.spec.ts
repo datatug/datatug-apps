@@ -70,6 +70,16 @@ describe('Detective Scenario routes', () => {
 });
 
 describe('datatugProjectRoutes', () => {
+  let queryPageComponent: typeof import('../queries/query/page/query-page.component').QueryPageComponent;
+
+  beforeAll(async () => {
+    // Compile the real query page as fixture setup. Its cold dependency graph
+    // must not consume the route-contract test's five-second assertion budget.
+    ({ QueryPageComponent: queryPageComponent } = await import(
+      '../queries/query/page/query-page.component'
+    ));
+  });
+
   it.each([
     ['data-models', 'DataModelsPageComponent'],
     ['data-models/:modelId/versions/:commit', 'DataModelsPageComponent'],
@@ -88,6 +98,7 @@ describe('datatugProjectRoutes', () => {
     expect(route?.data).toEqual({ challenge: true });
     expect(route?.providers).toContain(ChallengePageCoordinator);
     const loaded = await route?.loadComponent?.();
+    expect(loaded).toBe(queryPageComponent);
     expect((loaded as { name?: string })?.name).toBe('QueryPageComponent');
   });
 

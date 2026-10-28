@@ -14,6 +14,13 @@
   ],
   "assets": {
     "directory": "./dist/apps/datatug-app/browser",
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/fiddle",
+      "/fiddle/*",
+      "/_querydock/*"
+    ]
+  },
+  "main": "workers/datatug-fiddle.mjs"
 }

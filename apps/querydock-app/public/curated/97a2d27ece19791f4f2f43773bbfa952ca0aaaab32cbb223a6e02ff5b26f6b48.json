@@ -1,0 +1,1 @@
+{"id":"moving","name":"Three-invoice moving average","parameters":{},"sql":"SELECT InvoiceId, InvoiceDate, Total,\n ROUND(AVG(Total) OVER (\n ORDER BY InvoiceDate, InvoiceId\n ROWS BETWEEN 2 PRECEDING AND CURRENT ROW\n ), 2) AS MovingAverage\nFROM Invoice WHERE CustomerId = 1\nORDER BY InvoiceDate, InvoiceId;"}
