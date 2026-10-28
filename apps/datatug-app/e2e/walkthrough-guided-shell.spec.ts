@@ -87,6 +87,28 @@ const TEST_DECLARATION = {
   ],
 };
 
+/** Wait for cold app/route startup to deliver the fixture before proving its UI. */
+async function navigateToFixture(
+  page: Page,
+  navigate: () => Promise<unknown>,
+): Promise<void> {
+  const declaration = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === 'GET' &&
+      url.hostname === 'raw.githubusercontent.com' &&
+      url.pathname.startsWith(`/${DEMO_REPO}/`) &&
+      url.pathname.endsWith(
+        `/demo-project-1/walkthroughs/${WALKTHROUGH_ID}/walkthrough.json`,
+      )
+    );
+  });
+  await navigate();
+  const response = await declaration;
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toEqual(TEST_DECLARATION);
+}
+
 interface Box {
   readonly top: number;
   readonly bottom: number;
@@ -435,7 +457,7 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(CHAPTER_URL);
+    await navigateToFixture(page, () => page.goto(CHAPTER_URL));
 
     const shell = page.getByTestId('walkthrough-shell');
     const position = page.getByTestId('walkthrough-shell-position');
@@ -514,7 +536,7 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
     await screenshot(page, testInfo, '04-desktop-query-persistent-shell');
 
     // Reload keeps this tab's pointer, mode, cursor and completed step.
-    await page.reload();
+    await navigateToFixture(page, () => page.reload());
     await expect(activePage(page).getByTestId('query-body-text')).toBeVisible();
     await expect(shell).toBeVisible();
     await expect(position).toContainText('Step 2 of 2');
@@ -578,7 +600,7 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(CHAPTER_URL);
+    await navigateToFixture(page, () => page.goto(CHAPTER_URL));
     await expect(page.getByTestId('walkthrough-shell')).toBeVisible();
     await page.getByTestId('walkthrough-shell-show-target').click();
     await expect(page).toHaveURL(AUTHOR_QUERY_URL);
@@ -616,7 +638,7 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
   }, testInfo) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(CHAPTER_URL);
+    await navigateToFixture(page, () => page.goto(CHAPTER_URL));
 
     const shell = page.getByTestId('walkthrough-shell');
     const heading = page.getByTestId('walkthrough-shell-heading');
