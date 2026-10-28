@@ -2,7 +2,13 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { By } from '@angular/platform-browser';
-import { provideRouter, Router, type Routes } from '@angular/router';
+import {
+  provideRouter,
+  Router,
+  convertToParamMap,
+  type ActivatedRoute,
+  type Routes,
+} from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { SneatAuthStateService, type ISneatAuthState } from '@sneat/auth-core';
 
@@ -484,6 +490,23 @@ function url(chapterId: string, mode = 'guided'): string {
   );
 }
 
+/**
+ * The matched route of a challenge query page: a project address with no
+ * walkthrough parameters, exactly what the root host and query page bind.
+ */
+function coldChallengeRoute(): ActivatedRoute {
+  const params = { storeId: PROJECT.storeId, projectId: PROJECT.projectId };
+  const snapshot = {
+    params,
+    paramMap: convertToParamMap(params),
+    queryParamMap: convertToParamMap({}),
+    data: { challenge: true },
+  };
+  return {
+    snapshot: { ...snapshot, pathFromRoot: [snapshot] },
+  } as unknown as ActivatedRoute;
+}
+
 describe('guided /2 training runtime', () => {
   const read = vi.fn();
   const readTraining = vi.fn();
@@ -715,7 +738,7 @@ describe('guided /2 training runtime', () => {
     });
   });
 
-  it('a cold training target waits for the retained admission before declaring its exact challenge bytes', async () => {
+  it('a cold challenge target joins the one real pointer admission before declaring its exact bytes', async () => {
     // Establish the real `/2` session and the tab pointer a reload keeps.
     const established = await open('intro');
     expect(established.state.training()).toBeDefined();
@@ -726,14 +749,26 @@ describe('guided /2 training runtime', () => {
     TestBed.resetTestingModule();
     configureTestBed();
     const cold = TestBed.inject(WalkthroughRouteCoordinator);
+    const route = coldChallengeRoute();
     const pin = {
       challengeId: 'retry-query',
       revision: 1,
       commit: COMMIT_A,
     } as const;
     expect(cold.declaredChallengeAssets(PROJECT, pin)).toBeUndefined();
+
+    // Gate the one cold declaration read so the wait and the join are observable.
+    let release!: (value: unknown) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const readsBefore = read.mock.calls.length;
     let settled = false;
-    const pending = cold.declaredChallengeAssetsFor(
+    const pending = cold.declaredChallengeAssetsForRoute(
+      route,
       PROJECT,
       pin,
       new AbortController().signal,
@@ -746,30 +781,77 @@ describe('guided /2 training runtime', () => {
         settled = true;
       },
     );
+    // The root host's own re-entry of the same route joins the exact in-flight
+    // admission instead of starting a second read.
+    const joined = cold.enterRoute(route);
     await Promise.resolve();
     expect(settled).toBe(false);
+    expect(read.mock.calls.length).toBe(readsBefore + 1);
 
-    // The persistent owner re-admits the pointer's chapter; only that settled
-    // admission may answer the waiting challenge open. This fixture's challenge
-    // step declares no package asset map, so the honest answer is "no training
-    // bytes": the ordinary canonical challenge path stays available.
-    await cold.load({
-      project: PROJECT,
-      walkthroughId: 'replay',
-      chapterId: 'intro',
-      mode: 'guided',
+    release({
+      kind: 'read',
+      declaringProject: PROJECT,
+      path: DECLARATION_PATH,
+      bytes: fixture.declaration,
+      commit: COMMIT_A,
+      host: 'raw.githubusercontent.com',
+      byteLength: fixture.declaration.byteLength,
     });
+    await Promise.all([pending, joined]);
+    expect(read.mock.calls.length).toBe(readsBefore + 1);
+    expect(cold.training()).toBeDefined();
+    // This fixture's challenge step declares no package asset map, so the
+    // honest answer is "no training bytes": the ordinary canonical challenge
+    // path stays available.
     await expect(pending).resolves.toBeUndefined();
   });
 
-  it('fences a cold training target wait when the challenge open is aborted', async () => {
+  it('keeps an ordinary /1 source failure on the canonical challenge path', async () => {
+    // A legitimate ordinary `/1` pointer is retained by this tab.
+    read.mockImplementation(async () => ({
+      kind: 'read',
+      declaringProject: PROJECT,
+      path: DECLARATION_PATH,
+      bytes: declarationV1(),
+      commit: COMMIT_A,
+      host: 'raw.githubusercontent.com',
+      byteLength: declarationV1().byteLength,
+    }));
+    await open('intro');
+    expect(store.readActivePointer().status).toBe('found');
+
+    // On a cold challenge open that ordinary source now fails. It must stay a
+    // non-training context: the standalone challenge keeps canonical bytes and
+    // never turns into a hard training error.
+    read.mockImplementation(async () => ({
+      kind: 'unavailable',
+      reason: 'source-unavailable',
+      message: 'The walkthrough source is no longer available.',
+    }));
+    TestBed.resetTestingModule();
+    configureTestBed();
+    const cold = TestBed.inject(WalkthroughRouteCoordinator);
+    const answer = await cold.declaredChallengeAssetsForRoute(
+      coldChallengeRoute(),
+      PROJECT,
+      { challengeId: 'retry-query', revision: 1, commit: COMMIT_A },
+      new AbortController().signal,
+    );
+    expect(answer).toBeUndefined();
+    expect(cold.training()).toBeUndefined();
+    expect(cold.failure()?.kind).toBe('source');
+    expect(cold.phase()).toBe('error');
+  });
+
+  it('fences a cold challenge wait when the challenge open is aborted', async () => {
     await open('intro');
     expect(store.readActivePointer().status).toBe('found');
     TestBed.resetTestingModule();
     configureTestBed();
     const cold = TestBed.inject(WalkthroughRouteCoordinator);
     const controller = new AbortController();
-    const pending = cold.declaredChallengeAssetsFor(
+    const pending = cold.declaredChallengeAssetsForRoute(
+      coldChallengeRoute(),
       PROJECT,
       { challengeId: 'retry-query', revision: 1, commit: COMMIT_A },
       controller.signal,

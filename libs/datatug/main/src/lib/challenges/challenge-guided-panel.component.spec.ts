@@ -114,6 +114,56 @@ describe('ChallengeGuidedPanelComponent', () => {
     expect(element.querySelector('[data-testid="challenge-readiness"]')?.textContent).toContain('9 pinned fixtures');
   });
 
+  it('renders a one-part manifest part identity without the Edit control it never declares', async () => {
+    const { fixture, coordinator } = create();
+    const single = {
+      ...manifest(),
+      parts: manifest().parts.slice(0, 1),
+    };
+    expect(single.parts).toHaveLength(1);
+    coordinator.manifest.set(single);
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.editorLocked.set(false);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(
+      element.querySelector('[data-testid="challenge-part-delete-duplicates"]'),
+    ).not.toBeNull();
+    expect(
+      element.querySelector(
+        '[data-testid="challenge-edit-sql-delete-duplicates"]',
+      ),
+    ).toBeNull();
+  });
+
+  it('offers the Edit control once the manifest declares a second part', async () => {
+    const { fixture, coordinator } = create();
+    const first = manifest().parts[0];
+    if (first === undefined) throw new Error('fixture part missing');
+    coordinator.manifest.set({
+      ...manifest(),
+      parts: [
+        first,
+        { ...first, id: 'delete-duplicates-again', title: 'Second part' },
+      ],
+    });
+    coordinator.phase.set('ready');
+    coordinator.ready.set(true);
+    coordinator.editorLocked.set(false);
+    coordinator.canSolve.set(true);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const edit = element.querySelector(
+      '[data-testid="challenge-edit-sql-delete-duplicates"]',
+    ) as HTMLButtonElement | null;
+    expect(edit).not.toBeNull();
+    edit?.click();
+    expect(coordinator.selectSqlPart).toHaveBeenCalledWith(
+      'delete-duplicates',
+    );
+  });
+
   it('cancels only the running work: grading cancellation never disposes the exploration copy', async () => {
     const { fixture, coordinator } = create();
     coordinator.manifest.set(manifest());

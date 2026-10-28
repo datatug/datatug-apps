@@ -45,6 +45,7 @@ import {
   readPublicFixtures,
   readPublicManifestBytes,
 } from '../../../challenges/challenge-parity.spec-helper';
+import { WalkthroughRouteCoordinator } from '../../../walkthroughs/walkthrough-route-coordinator';
 import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
 import { ProductActivityService } from '../../../services/product-activity.service';
 import { QueryType } from '../../../models/definition/query-def';
@@ -209,6 +210,7 @@ describe('QueryPageComponent guided challenge adapter', () => {
       readonly keepStorage?: boolean;
       readonly logger?: ReturnType<typeof mockErrorLogger>;
       readonly route?: unknown;
+      readonly walkthrough?: unknown;
     } = {},
   ): Promise<QueryPageComponent> {
     if (!options.keepStorage) sessionStorage.clear();
@@ -291,6 +293,14 @@ describe('QueryPageComponent guided challenge adapter', () => {
             createWorker: () => new InProcessChallengeWorker(),
           }),
         },
+        ...(options.walkthrough === undefined
+          ? []
+          : [
+              {
+                provide: WalkthroughRouteCoordinator,
+                useValue: options.walkthrough,
+              },
+            ]),
       ],
     })
       .overrideComponent(QueryPageComponent, {
@@ -609,6 +619,46 @@ describe('QueryPageComponent guided challenge adapter', () => {
     await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
     expect(coordinator.manifest()?.revision).toBe(2);
     expect(coordinator.editorId()).toContain('/v/2/');
+  });
+
+  it('awaits the one walkthrough admission for this page route before reading canonical bytes', async () => {
+    const route = challengeRoute();
+    let settle!: () => void;
+    const admitted = new Promise<undefined>((resolve) => {
+      settle = () => resolve(undefined);
+    });
+    const owner = {
+      declaredChallengeAssetsForRoute: vi.fn(() => admitted),
+      acceptChallengeAttemptContext: vi.fn(),
+      acceptChallengeValidation: vi.fn(),
+    };
+    const reader = challengeReader();
+    const component = await create({ route, reader, walkthrough: owner });
+    expect(component.challengeActive()).toBe(true);
+    const coordinator = TestBed.inject(ChallengePageCoordinator);
+    coordinator.setProject(PROJECT_REF);
+    const opening = coordinator.ensureOpen();
+    await Promise.resolve();
+
+    // The page's own matched route is handed to the one existing walkthrough
+    // owner; no canonical pinned manifest may be read before that admission
+    // settles.
+    expect(owner.declaredChallengeAssetsForRoute).toHaveBeenCalledWith(
+      route,
+      PROJECT_REF,
+      {
+        challengeId: 'delete-duplicates',
+        revision: 1,
+        commit: COMMIT,
+      },
+      expect.any(AbortSignal),
+    );
+    expect(reader.read).not.toHaveBeenCalled();
+
+    settle();
+    await opening;
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'));
+    expect(reader.read).toHaveBeenCalled();
   });
 
   it('keeps the active page owned when a previously cached page leaves', async () => {

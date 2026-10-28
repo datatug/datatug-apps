@@ -1057,7 +1057,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     onValidatedAttempt: (validation) =>
       this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
     declaredChallengeAssets: (ref, pin, signal) =>
-      this.walkthroughCoordinator()?.declaredChallengeAssetsFor(
+      this.walkthroughCoordinator()?.declaredChallengeAssetsForRoute(
+        this.route,
         ref,
         pin,
         signal,

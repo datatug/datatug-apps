@@ -293,13 +293,17 @@ export async function fillChapterAnswers(
     prevention: 'affected-orders',
   };
   const sqlPartId = sqlPartIds[chapterId];
-  const editSql = challengeControl(page, `challenge-edit-sql-${sqlPartId}`);
   // Wait for this chapter's own authored part instead of inferring readiness
   // from a count: after a chapter transition the previously cached panel can
   // still be the visible one for a frame, and typing into its completed,
-  // still-mounted editor would silently retain nothing.
-  await expect(editSql).toBeVisible({ timeout: 45_000 });
-  await editSql.click();
+  // still-mounted editor would silently retain nothing. A one-SQL-part
+  // manifest (duplicate-payments and payment-impact at the pinned revision)
+  // already has that part selected and renders no Edit control.
+  await expect(
+    challengeControl(page, `challenge-part-${sqlPartId}`),
+  ).toBeVisible({ timeout: 45_000 });
+  const editSql = challengeControl(page, `challenge-edit-sql-${sqlPartId}`);
+  if ((await editSql.count()) > 0) await editSql.click();
   await setSql(page, CHAPTER_SQL[chapterId]);
 
   if (options.structured !== false) {
