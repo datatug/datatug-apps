@@ -54,6 +54,12 @@ import {
   type WalkthroughProgress,
   type WalkthroughProgressBaseline,
   type WalkthroughProgressStore,
+  type WalkthroughTrainingCompletion,
+  type WalkthroughTrainingPins,
+  type WalkthroughTrainingPresentation,
+  type WalkthroughTrainingPresentationMode,
+  type WalkthroughTrainingSpeed,
+  type WalkthroughTrainingState,
 } from './walkthrough-state';
 import {
   evaluateWalkthroughCondition,
@@ -66,6 +72,7 @@ import {
 import {
   WALKTHROUGH_ID_PATTERN,
   parseWalkthroughDeclaration,
+  parseWalkthroughTrainingDeclaration,
 } from './walkthrough-declaration';
 import type {
   WalkthroughChapter,
@@ -108,6 +115,41 @@ import {
   GITHUB_AUTHORITY_CHANGED_EVENT,
   GITHUB_SIGNED_OUT_EVENT,
 } from '../services/repo/github/github-user-token';
+import type {
+  ChallengeNativeAttemptContext,
+  ChallengeNativeValidation,
+  ChallengeRoutePin,
+} from '../challenges/challenge-page-coordinator';
+import type { ChallengeDeclaredAssets } from '../challenges/challenge-execution';
+import {
+  walkthroughChallengeTargetRoute,
+} from './walkthrough-target-route';
+import type { WalkthroughTrainingSourceReady } from './walkthrough-training-source-loader';
+import { sha256Hex } from './walkthrough-digest';
+import {
+  matchWalkthroughCheckpointEnvelope,
+  matchWalkthroughRetainedCompletion,
+} from './walkthrough-envelope';
+import type {
+  WalkthroughActiveWait,
+  WalkthroughCheckpointEnvelope,
+  WalkthroughCompletionRecord,
+} from './walkthrough-envelope';
+import type { WalkthroughProjectAuthority } from './walkthrough-source';
+import type {
+  WalkthroughChatwrightPresentation,
+  WalkthroughChatwrightStep,
+} from './walkthrough-chatwright-adapter';
+import type {
+  PresentationState,
+  PresentationTransport,
+} from '@chatwright/player-core';
+import type {
+  WalkthroughDialogueCommand,
+  WalkthroughDialogueItem,
+  WalkthroughDialogueMarkerView,
+  WalkthroughDialogueView,
+} from './walkthrough-dialogue-model';
 
 /** The one bounded tab store, shared by every walkthrough route in this app tab. */
 export const WALKTHROUGH_TAB_STORE = new InjectionToken<WalkthroughStateStore>(
@@ -151,7 +193,9 @@ export type WalkthroughPageFailure =
   | { readonly kind: 'invalid-address'; readonly message: string }
   | {
       readonly kind: 'source';
-      readonly reason: WalkthroughSourceRefusalReason;
+      readonly reason:
+        | WalkthroughSourceRefusalReason
+        | import('./walkthrough-training-source-loader').WalkthroughTrainingSourceRefusalReason;
       readonly message: string;
     }
   | {
@@ -170,6 +214,43 @@ export interface WalkthroughResumePointer {
   readonly chapterId: string;
   readonly title: string;
   readonly mode: WalkthroughMode;
+}
+
+/**
+ * The native-owner-validated attempt evidence this tab retains for one
+ * whole-challenge checkpoint. The extra attempt/generation fields are private
+ * to this runtime (never exposed) and let a revisit re-verify the identical
+ * wait against the accepted attempt without resubmitting.
+ */
+interface RetainedTrainingCompletion {
+  readonly record: WalkthroughCompletionRecord;
+  readonly attemptId: string;
+  readonly submissionGeneration: string;
+}
+
+interface DialogueSegmentContext {
+  readonly chapter: WalkthroughChapter;
+  readonly step: WalkthroughStep;
+  readonly segment: WalkthroughChatwrightPresentation['segments'][number];
+  readonly firstIndex: number;
+  readonly lastIndex: number;
+}
+
+function opaqueProjectEqual(
+  left: { readonly ownerOpaque: unknown } | undefined,
+  right: { readonly ownerOpaque: unknown } | undefined,
+): boolean {
+  const a = left?.ownerOpaque;
+  const b = right?.ownerOpaque;
+  if (typeof a !== 'object' || a === null) return Object.is(a, b);
+  if (typeof b !== 'object' || b === null) return false;
+  const leftRecord = a as Record<string, unknown>;
+  const rightRecord = b as Record<string, unknown>;
+  return (
+    leftRecord['storeId'] === rightRecord['storeId'] &&
+    leftRecord['projectId'] === rightRecord['projectId'] &&
+    leftRecord['commit'] === rightRecord['commit']
+  );
 }
 
 /**
@@ -597,6 +678,20 @@ export class WalkthroughRouteCoordinator {
   readonly resolvedProject = signal<IProjectRef | undefined>(undefined);
   readonly storageWarning = signal<string | undefined>(undefined);
   readonly resume = signal<WalkthroughResumePointer | undefined>(undefined);
+  /**
+   * The admitted `/2` training source of this session, or `undefined` for an
+   * ordinary `/1` walkthrough. It carries typed projections and verified pins,
+   * never raw fixture bytes.
+   */
+  readonly training = signal<WalkthroughTrainingSourceReady | undefined>(
+    undefined,
+  );
+  /** The current scripted-dialogue segment, or `undefined` on an ordinary step. */
+  readonly dialogue = signal<WalkthroughDialogueView | undefined>(undefined);
+  /** Play/Watch are presentation modes; Guided/Explore stay `mode()`. */
+  readonly presentationMode = signal<WalkthroughTrainingPresentationMode>('play');
+  readonly presentationSpeed = signal<WalkthroughTrainingSpeed>(1);
+  readonly reducedMotion = signal(false);
   /** The current principal, `user:<uid>` or the anonymous identity. */
   readonly identity = signal(WALKTHROUGH_ANONYMOUS_IDENTITY);
   /** The chapter this one continues from, when the declaration still has it. */
@@ -711,6 +806,7 @@ export class WalkthroughRouteCoordinator {
         current.status === 'pending',
       focusRequest: this.#shellFocusRequest(),
       announcement: this.#shellAnnouncement(),
+      ...(this.dialogue() === undefined ? {} : { dialogue: this.dialogue() }),
     };
   });
 
@@ -781,6 +877,28 @@ export class WalkthroughRouteCoordinator {
   #fenceEpoch = 0;
   #authSubscription?: { unsubscribe(): void };
   #activitySubscription?: WalkthroughActivitySubscription;
+
+  /** Lazily imported heavy `/2` presentation modules; never loaded for `/1`. */
+  #adapterModule?: typeof import('./walkthrough-chatwright-adapter');
+  #playerModule?: typeof import('@chatwright/player-core');
+  #projection?: WalkthroughChatwrightPresentation;
+  #transport?: PresentationTransport;
+  #transportState?: PresentationState;
+  #dialogueSegment?: DialogueSegmentContext;
+  #dialogueStepId = '';
+  #presentationGeneration = 0;
+  #playTimer?: ReturnType<typeof setTimeout>;
+  #playing = false;
+  readonly #dialogueAnnouncement = signal('');
+  #activeWait?: WalkthroughActiveWait;
+  #nativeAttempt?: ChallengeNativeAttemptContext;
+  /** A context that arrived while the training source was still loading. */
+  #pendingNativeAttempt?: ChallengeNativeAttemptContext;
+  #trainingPins?: WalkthroughTrainingPins;
+  #trainingCommit?: string;
+  #retainedCompletions: RetainedTrainingCompletion[] = [];
+  #authorityGeneration = 1;
+  #persistedPresentation?: WalkthroughTrainingPresentation;
 
   public constructor() {
     // A same-uid credential change never changes the Firebase uid, so the page's
@@ -1182,6 +1300,11 @@ export class WalkthroughRouteCoordinator {
       return;
     }
     this.#fence();
+    // Reset story clears this tab's narrative position and presentation choices
+    // but keeps the bounded accepted-attempt evidence: resetting learner
+    // attempts is a separate, explicit owner action.
+    this.#persistedPresentation = undefined;
+    this.#persistTraining();
     this.#resetSurface();
     this.phase.set('loading');
     this.#mergeWarning(warning);
@@ -1440,6 +1563,22 @@ export class WalkthroughRouteCoordinator {
       return {
         kind: 'unavailable',
         reason: 'No admitted project owns this step.',
+        target: walkthroughTargetName(target),
+      };
+    }
+    if (target.kind === 'challenge') {
+      // The `/2` challenge target is mapped here, not in the ordinary
+      // evaluator: the challenge route needs the exact admitted commit.
+      return walkthroughChallengeTargetRoute(target, {
+        project: resolved,
+        commit: this.#trainingCommit,
+      });
+    }
+    if (target.kind === 'training-case') {
+      return {
+        kind: 'unavailable',
+        reason:
+          'The training Case presentation adapter is not wired in this build, so this Case cannot be opened without inventing Work.',
         target: walkthroughTargetName(target),
       };
     }
@@ -1852,16 +1991,82 @@ export class WalkthroughRouteCoordinator {
 
     const parsed = parseWalkthroughDeclaration(rawId, source.bytes);
     if (!alive()) return;
-    if (!parsed.accepted || parsed.definition === undefined) {
-      this.#fail({
-        kind: 'declaration',
-        newerClient: parsed.newerClient,
-        issues: parsed.issues,
+    let declaration: WalkthroughDeclaration;
+    let trainingReady: WalkthroughTrainingSourceReady | undefined;
+    if (parsed.accepted && parsed.definition !== undefined) {
+      declaration = parsed.definition;
+    } else {
+      // A `/2` declaration is a `newerClient` result of the ordinary parser, so
+      // the explicit training entry point decides whether this is exactly `/2`
+      // or a later major. Only the explicit `/2` path may read a package, a
+      // sidecar or native definitions.
+      const training = parseWalkthroughTrainingDeclaration(rawId, source.bytes);
+      if (!alive()) return;
+      if (!training.accepted || training.definition === undefined) {
+        if (training.newerClient || parsed.newerClient) {
+          this.#fail({
+            kind: 'declaration',
+            newerClient: true,
+            issues: parsed.issues,
+          });
+          return;
+        }
+        this.#fail({
+          kind: 'declaration',
+          newerClient: false,
+          issues:
+            training.issues.length > 0 ? training.issues : parsed.issues,
+        });
+        return;
+      }
+      const readTraining = this.#reader.readTraining?.bind(this.#reader);
+      if (readTraining === undefined) {
+        this.#fail({
+          kind: 'source',
+          reason: 'source-unavailable',
+          message:
+            'This build cannot read a /2 training source in this project context.',
+        });
+        return;
+      }
+      const loaded = await readTraining({
+        project: declaring,
+        walkthroughId: rawId,
+        signal: controller.signal,
       });
-      return;
+      if (!alive()) return;
+      if (loaded.kind !== 'ready') {
+        this.#fail({
+          kind: 'source',
+          reason: loaded.reason,
+          message: loaded.message,
+        });
+        return;
+      }
+      // The same source that was just addressed must back every declared pin.
+      // A branch that moved between the two reads is refused, never accepted
+      // as newer content or mixed with the first read's declaration.
+      if (
+        loaded.walkthroughId !== rawId ||
+        loaded.commit !== source.commit ||
+        loaded.declaringProject.storeId !== declaring.storeId ||
+        loaded.declaringProject.projectId !== declaring.projectId ||
+        loaded.declarationSha256 !== sha256Hex(source.bytes) ||
+        loaded.training.declaration.revision !== loaded.declarationSha256
+      ) {
+        this.#fail({
+          kind: 'source',
+          reason: 'pin-mismatch',
+          message:
+            'The training declaration changed while it was being read, so this chapter was not opened. Reload to use the current pinned content.',
+        });
+        return;
+      }
+      declaration = loaded.training.declaration;
+      trainingReady = loaded;
     }
-    const declaration = parsed.definition;
     this.declaration.set(declaration);
+    this.training.set(trainingReady);
 
     let chapter: WalkthroughChapter | undefined;
     if (rawChapter !== '') {
@@ -2121,6 +2326,11 @@ export class WalkthroughRouteCoordinator {
     const progress = this.#openProgress(declaring, rawId, declaration, stepIds);
     if (!alive()) return;
     if (progress === undefined) return;
+
+    if (trainingReady !== undefined) {
+      await this.#openTrainingSession(trainingReady, declaration, progress);
+      if (!alive()) return;
+    }
 
     // An internal `?step=` continuation from sign-in is admitted only against
     // this declared chapter and mode, then consumed exactly once. A stale or
@@ -2564,6 +2774,10 @@ export class WalkthroughRouteCoordinator {
     this.#controller = undefined;
     this.#progress = undefined;
     this.#pendingPresentation = undefined;
+    this.#resetDialoguePlayback();
+    this.#activeWait = undefined;
+    this.#nativeAttempt = undefined;
+    this.#pendingNativeAttempt = undefined;
     // Every navigation issued for the fenced context loses its origin proof:
     // its later completion is just another router navigation, never a carry.
     this.#selfNavigations.clear();
@@ -2571,6 +2785,10 @@ export class WalkthroughRouteCoordinator {
 
   /** Clear the old private view before any async answer of the new context. */
   #invalidateAndReload(): void {
+    // A new principal/credential is a new tab authority: every private `/2`
+    // presentation and accepted-attempt record is dropped before the reload.
+    this.#clearTrainingPrivate();
+    this.#authorityGeneration += 1;
     this.#fence();
     this.#resetSurface();
     this.phase.set('loading');
@@ -2588,6 +2806,8 @@ export class WalkthroughRouteCoordinator {
     // page is hidden: no presentation retained under the old one may carry.
     ++this.#credentialGeneration;
     if (this.#suspended) {
+      this.#clearTrainingPrivate();
+      this.#authorityGeneration += 1;
       this.#fence();
       return;
     }
@@ -2713,6 +2933,7 @@ export class WalkthroughRouteCoordinator {
         needsNewer: step.support === 'needs-newer',
       })),
     );
+    this.#syncDialogueWithCursor();
   }
 
   /**
@@ -2893,6 +3114,1330 @@ export class WalkthroughRouteCoordinator {
     );
   }
 
+  // -------------------------------------------------------------------------
+  // /2 training runtime: presentation, native validation and pin fencing
+  // -------------------------------------------------------------------------
+
+  /**
+   * One explicit dialogue intent. Every branch re-reads the admitted dialogue
+   * context it currently owns, so a stale control cannot act on newer content.
+   * Seek and Watch are pure presentation: they never run SQL or a Check, open a
+   * Work item, consume an outcome or grant credit.
+   */
+  public runDialogueCommand(command: WalkthroughDialogueCommand): void {
+    const context = this.#currentDialogueSegment();
+    const transport = this.#transport;
+    if (context === undefined || transport === undefined) return;
+    if (this.#suspended || this.#destroyed) return;
+    switch (command.kind) {
+      case 'play':
+        this.#playDialogue();
+        return;
+      case 'pause':
+        this.#pauseDialogue('Paused.');
+        return;
+      case 'seek': {
+        if (!Number.isSafeInteger(command.index)) return;
+        const index = Math.min(
+          context.lastIndex,
+          Math.max(context.firstIndex, command.index),
+        );
+        this.#pauseDialogue('');
+        const state = transport.seek(index);
+        this.#transportState = state;
+        this.#dialogueAnnouncement.set(
+          state.status === 'preview'
+            ? 'Preview position. Previewing grants no completion.'
+            : '',
+        );
+        this.#refreshDialogue();
+        this.#persistPresentation();
+        return;
+      }
+      case 'mode': {
+        if (command.mode === this.presentationMode()) return;
+        this.presentationMode.set(command.mode);
+        this.#dialogueAnnouncement.set(
+          command.mode === 'watch'
+            ? 'Watch shows labelled reference outcomes and grants no learner credit.'
+            : 'Play waits for a genuine challenge validation at each checkpoint.',
+        );
+        // Watch may pass a barrier as a labelled reference presentation.
+        if (command.mode === 'watch' && this.#transportState?.wait) {
+          this.#releaseTicketAsReference();
+        }
+        this.#persistPresentation();
+        this.#refreshDialogue();
+        return;
+      }
+      case 'speed': {
+        if (command.speed === this.presentationSpeed()) return;
+        this.presentationSpeed.set(command.speed);
+        void this.#reprojectPresentation();
+        this.#persistPresentation();
+        return;
+      }
+      case 'reduced-motion': {
+        if (command.enabled === this.reducedMotion()) return;
+        this.reducedMotion.set(command.enabled);
+        void this.#reprojectPresentation();
+        this.#persistPresentation();
+        return;
+      }
+      case 'open-challenge': {
+        const step = context.chapter.steps.find(
+          (candidate) =>
+            candidate.id === command.stepId &&
+            candidate.target.kind === 'challenge',
+        );
+        if (step === undefined) return;
+        // An explicit learner action, never an automatic playback effect.
+        this.#openTarget(step.target, false);
+        return;
+      }
+    }
+  }
+
+  /**
+   * The page's real native attempt identity. It binds a wait only when its
+   * challenge/revision/commit equal an admitted challenge step of this session;
+   * nothing from a URL, caller string or another project is accepted.
+   */
+  public acceptChallengeAttemptContext(
+    context: ChallengeNativeAttemptContext | undefined,
+  ): void {
+    if (this.#destroyed || this.#suspended) return;
+    if (context === undefined) {
+      this.#nativeAttempt = undefined;
+      this.#pendingNativeAttempt = undefined;
+      this.#activeWait = undefined;
+      return;
+    }
+    if (this.training() === undefined || this.#trainingPins === undefined) {
+      // The page may publish its attempt before this tab re-admits the training
+      // source. Keep the narrow summary until the exact pins are admitted.
+      this.#pendingNativeAttempt = { ...context };
+      return;
+    }
+    const step = this.#challengeStepFor(context);
+    if (step === undefined) return;
+    if (context.attemptId.length === 0) return;
+    this.#nativeAttempt = { ...context };
+    this.#bindWaitForCurrentBarrier(step);
+  }
+
+  /**
+   * One settled native submission. Only a complete pass from the challenge
+   * owner's whole-attempt validation and the exact active attempt/generation
+   * can satisfy the one mapped checkpoint; every other reply is a no-op.
+   */
+  public acceptChallengeValidation(
+    validation: ChallengeNativeValidation,
+  ): void {
+    if (this.#destroyed || this.#suspended) return;
+    const step = this.#challengeStepFor(validation);
+    if (step === undefined) return;
+    const native = this.#nativeAttempt;
+    if (native !== undefined && native.attemptId !== validation.attemptId) {
+      // A stale attempt's late reply can never satisfy anything here.
+      return;
+    }
+    const wait = this.#activeWait;
+    if (wait === undefined) {
+      // The learner may solve the challenge step before the dialogue step is
+      // current. The native owner's whole-attempt pass is the same evidence;
+      // retain it once so the later dialogue barrier can resume without a
+      // second submission. It still requires the exact admitted pins and a
+      // complete pass over every required part.
+      this.#consumeDirectCompletion(step, validation);
+      return;
+    }
+    if (
+      wait.chapterId !== this.chapter()?.id ||
+      wait.challengeStepId !== step.id
+    ) {
+      return;
+    }
+    if (
+      native === undefined ||
+      native.attemptId !== validation.attemptId
+    ) {
+      return;
+    }
+    if (String(validation.submissionGeneration) !== wait.submissionGeneration) {
+      return;
+    }
+    const envelope = this.#envelopeFor(validation, step, wait.chapterId);
+    if (envelope === undefined) return;
+    const decision = matchWalkthroughCheckpointEnvelope(
+      wait,
+      envelope,
+      this.#trainingAuthority(),
+    );
+    if (decision.verdict !== 'consume') return;
+    this.#activeWait = undefined;
+    this.#consumeCompletion(wait, validation);
+    this.#completeCurrentTrainingStep(step.id);
+    this.#dialogueAnnouncement.set(
+      'Validation accepted. The dialogue resumes from this checkpoint.',
+    );
+    this.#releaseTicketAndContinue();
+  }
+
+  /**
+   * The exact package-declared manifest/fixture bytes for a challenge route in
+   * this admitted training session. Only the same declaring project, commit and
+   * declared challenge revision can receive them; any other route gets nothing
+   * and keeps the ordinary canonical project path.
+   */
+  public declaredChallengeAssets(
+    ref: IProjectRef,
+    pin: ChallengeRoutePin,
+  ): ChallengeDeclaredAssets | undefined {
+    if (this.#destroyed || this.#suspended) return undefined;
+    const training = this.training();
+    const declaring = this.declaringProject();
+    if (
+      training === undefined ||
+      this.#trainingPins === undefined ||
+      declaring === undefined ||
+      pin.commit !== this.#trainingCommit ||
+      !equalProjectRef(ref, declaring)
+    ) {
+      return undefined;
+    }
+    const revision = String(pin.revision);
+    const step = training.training.challengeSteps.find(
+      (candidate) =>
+        candidate.challengeId === pin.challengeId &&
+        candidate.revision === revision &&
+        candidate.assets !== undefined,
+    );
+    if (step?.assets === undefined) return undefined;
+    const manifestBytes = Number(step.assets.manifest.bytes);
+    if (!Number.isSafeInteger(manifestBytes) || manifestBytes <= 0) {
+      return undefined;
+    }
+    const fixtures: {
+      readonly fixtureId: string;
+      readonly asset: {
+        readonly path: string;
+        readonly sha256: string;
+        readonly bytes: number;
+      };
+    }[] = [];
+    for (const fixture of step.assets.fixtures) {
+      const bytes = Number(fixture.asset.bytes);
+      if (!Number.isSafeInteger(bytes) || bytes <= 0) return undefined;
+      fixtures.push({
+        fixtureId: fixture.fixtureId,
+        asset: {
+          path: fixture.asset.path,
+          sha256: fixture.asset.sha256,
+          bytes,
+        },
+      });
+    }
+    return {
+      manifest: {
+        path: step.assets.manifest.path,
+        sha256: step.assets.manifest.sha256,
+        bytes: manifestBytes,
+      },
+      fixtures,
+    };
+  }
+
+  /**
+   * Records the native pass for the challenge step itself. No dialogue segment
+   * is bound here because no dialogue wait exists yet; the bounded record keeps
+   * the same exact pins and attempt identity for the later revisit.
+   */
+  #consumeDirectCompletion(
+    step: WalkthroughStep,
+    validation: ChallengeNativeValidation,
+  ): void {
+    if (
+      validation.outcome !== 'passed' ||
+      !validation.complete ||
+      validation.definitionDigest.length === 0 ||
+      step.done.kind !== 'challenge-passed'
+    ) {
+      return;
+    }
+    const training = this.training();
+    const pins = this.#trainingPins;
+    const binding = training?.training.challengeSteps.find(
+      (candidate) =>
+        candidate.stepId === step.id &&
+        candidate.challengeId === validation.challengeId &&
+        candidate.revision === String(validation.revision) &&
+        candidate.chapterId === (this.chapter()?.id ?? ''),
+    );
+    const checkpointId = step.done.checkpoints?.[0]?.id ?? '';
+    if (
+      training === undefined ||
+      pins === undefined ||
+      binding === undefined ||
+      checkpointId === '' ||
+      binding.checkpointId !== checkpointId
+    ) {
+      return;
+    }
+    const duplicate = this.#retainedCompletions.some(
+      (completion) =>
+        completion.record.chapterId === binding.chapterId &&
+        completion.record.challengeStepId === step.id &&
+        completion.record.checkpointId === checkpointId &&
+        completion.attemptId === validation.attemptId &&
+        completion.submissionGeneration ===
+          String(validation.submissionGeneration),
+    );
+    if (duplicate) return;
+    this.#retainedCompletions = [
+      ...this.#retainedCompletions.filter(
+        (completion) =>
+          !(
+            completion.record.chapterId === binding.chapterId &&
+            completion.record.challengeStepId === step.id &&
+            completion.record.checkpointId === checkpointId
+          ),
+      ),
+      {
+        record: {
+          project: training.training.project,
+          authorityGeneration: String(this.#authorityGeneration),
+          contentPin: pins.contentPin,
+          declarationSha256: pins.declarationSha256,
+          narrativeSha256: pins.narrativeSha256,
+          trainingPackageSha256: pins.trainingPackageSha256,
+          walkthroughId: training.walkthroughId,
+          chapterId: binding.chapterId,
+          challengeStepId: step.id,
+          challengeId: validation.challengeId,
+          challengeRevision: String(validation.revision),
+          checkpointId,
+          outcome: 'passed',
+          complete: true,
+        },
+        attemptId: validation.attemptId,
+        submissionGeneration: String(validation.submissionGeneration),
+      },
+    ].slice(-32);
+    this.#persistTraining();
+    this.#completeCurrentTrainingStep(step.id);
+    this.#shellAnnouncement.set('Challenge validated. This step is complete.');
+  }
+
+  /**
+   * Opens the one `/2` tab session for this load. A record written under any
+   * other pin is discarded and no challenge-step completion from the previous
+   * pins survives; a restored record only provides presentation position and
+   * its own already-consumed attempt evidence.
+   */
+  async #openTrainingSession(
+    training: WalkthroughTrainingSourceReady,
+    declaration: WalkthroughDeclaration,
+    progress: WalkthroughProgressStore,
+  ): Promise<void> {
+    const pins: WalkthroughTrainingPins = {
+      contentPin: training.training.contentPin,
+      declarationSha256: training.training.declarationSha256,
+      narrativeSha256: training.training.narrativeSha256,
+      trainingPackageSha256: training.training.trainingPackageSha256,
+    };
+    this.#trainingPins = pins;
+    this.#trainingCommit = training.commit;
+    let opened: ReturnType<WalkthroughStateStore['openTraining']>;
+    try {
+      opened = this.#store.openTraining({
+        declaringProject: training.declaringProject,
+        walkthroughId: training.walkthroughId,
+        pins,
+      });
+    } catch {
+      opened = {
+        status: 'fresh',
+        state: {
+          namespace: 'datatug-walkthrough/2',
+          version: 1,
+          declaringProject: training.declaringProject,
+          walkthroughId: training.walkthroughId,
+          pins,
+          authorityGeneration: '1',
+          completions: [],
+        },
+        persisted: false,
+      };
+    }
+    this.#mergeWarning(opened.warning);
+    const generation = Number(opened.state.authorityGeneration);
+    this.#authorityGeneration =
+      Number.isSafeInteger(generation) && generation > 0 ? generation : 1;
+    this.#retainedCompletions = opened.state.completions.map((completion) => ({
+      record: {
+        project: training.training.project,
+        authorityGeneration: opened.state.authorityGeneration,
+        contentPin: pins.contentPin,
+        declarationSha256: pins.declarationSha256,
+        narrativeSha256: pins.narrativeSha256,
+        trainingPackageSha256: pins.trainingPackageSha256,
+        walkthroughId: training.walkthroughId,
+        chapterId: completion.chapterId,
+        challengeStepId: completion.challengeStepId,
+        challengeId: completion.challengeId,
+        challengeRevision: completion.challengeRevision,
+        checkpointId: completion.checkpointId,
+        outcome: 'passed',
+        complete: true,
+      },
+      attemptId: completion.attemptId,
+      submissionGeneration: completion.submissionGeneration,
+    }));
+    const pendingAttempt = this.#pendingNativeAttempt;
+    if (
+      pendingAttempt !== undefined &&
+      pendingAttempt.commit === this.#trainingCommit &&
+      this.#challengeStepFor(pendingAttempt) !== undefined
+    ) {
+      this.#nativeAttempt = pendingAttempt;
+    }
+    this.#pendingNativeAttempt = undefined;
+    this.#persistedPresentation = opened.state.presentation;
+    this.presentationMode.set(opened.state.presentation?.mode ?? 'play');
+    this.presentationSpeed.set(opened.state.presentation?.speed ?? 1);
+    this.reducedMotion.set(opened.state.presentation?.reducedMotion ?? false);
+
+    // A migrated declaration revision, a discarded pin set or a challenge step
+    // completed without its accepted attempt evidence cannot keep `/2` credit.
+    const challengeStepIds = declaration.chapters.flatMap((chapter) =>
+      chapter.steps
+        .filter((step) => step.kind === 'challenge')
+        .map((step) => step.id),
+    );
+    const hasEvidence = (stepId: string): boolean =>
+      this.#retainedCompletions.some(
+        (completion) => completion.record.challengeStepId === stepId,
+      );
+    const loseCredit =
+      opened.status === 'discarded' ||
+      progress.openResult.status === 'migrated' ||
+      challengeStepIds.some(
+        (stepId) =>
+          progress.progress.completed.includes(stepId) && !hasEvidence(stepId),
+      );
+    if (loseCredit) {
+      const write = progress.uncomplete(challengeStepIds);
+      this.#mergeWarning(write.warning);
+      if (opened.status === 'discarded') {
+        this.#retainedCompletions = [];
+        this.#persistedPresentation = undefined;
+        this.#persistTraining();
+      }
+    }
+    await this.#loadPresentationModules(training);
+  }
+
+  /** Loads the real adapter/player modules only on the `/2` path. */
+  async #loadPresentationModules(
+    training: WalkthroughTrainingSourceReady,
+  ): Promise<void> {
+    if (this.#adapterModule === undefined) {
+      this.#adapterModule = await import('./walkthrough-chatwright-adapter');
+    }
+    if (this.#playerModule === undefined) {
+      this.#playerModule = await import('@chatwright/player-core');
+    }
+    const adapter = this.#adapterModule;
+    const player = this.#playerModule;
+    const projection = adapter.projectWalkthroughChatwrightPresentation(
+      training.training,
+      training.narrative,
+      {
+        speed: this.presentationSpeed(),
+        reducedMotion: this.reducedMotion(),
+      },
+    );
+    this.#projection = projection;
+    if (this.#transport === undefined) {
+      this.#transport = new player.PresentationTransport(
+        projection.timeline.length,
+        projection.presentationPlan,
+      );
+      this.#transportState = this.#transport.state;
+    }
+  }
+
+  /** Rebuilds the pure projection with new presentation options, keeping transport. */
+  async #reprojectPresentation(): Promise<void> {
+    const training = this.training();
+    if (training === undefined) return;
+    const speed = this.presentationSpeed();
+    const reducedMotion = this.reducedMotion();
+    if (this.#adapterModule === undefined) {
+      this.#adapterModule = await import('./walkthrough-chatwright-adapter');
+    }
+    if (this.#playerModule === undefined) {
+      this.#playerModule = await import('@chatwright/player-core');
+    }
+    if (
+      speed !== this.presentationSpeed() ||
+      reducedMotion !== this.reducedMotion()
+    ) {
+      // A newer choice arrived while the lazy modules loaded; its own request
+      // owns the resulting projection.
+      return;
+    }
+    const projection = this.#adapterModule.projectWalkthroughChatwrightPresentation(
+      training.training,
+      training.narrative,
+      { speed, reducedMotion },
+    );
+    if (
+      this.#transport !== undefined &&
+      projection.timeline.length !== this.#projection?.timeline.length
+    ) {
+      // The declared timeline must not change with presentation options.
+      return;
+    }
+    this.#projection = projection;
+    const wasPlaying = this.#playing;
+    this.#pauseDialogue('');
+    this.#refreshDialogue();
+    if (wasPlaying) this.#playDialogue();
+  }
+
+  #currentDialogueSegment(): DialogueSegmentContext | undefined {
+    if (
+      this.#dialogueSegment === undefined ||
+      this.#dialogueStepId !== this.cursorStepId()
+    ) {
+      return undefined;
+    }
+    return this.#dialogueSegment;
+  }
+
+  /**
+   * Keeps the persistent dialogue synchronized with the one admitted cursor.
+   * It never changes chapters, steps or negotiation modes.
+   */
+  #syncDialogueWithCursor(): void {
+    const chapter = this.chapter();
+    const cursor = this.cursorStepId();
+    const step = chapter?.steps.find((candidate) => candidate.id === cursor);
+    if (
+      chapter === undefined ||
+      step === undefined ||
+      step.kind !== 'scripted-dialogue' ||
+      this.#projection === undefined ||
+      this.#transport === undefined
+    ) {
+      if (this.#dialogueStepId !== '') this.#leaveDialogue();
+      return;
+    }
+    if (this.#dialogueStepId === step.id && this.#dialogueSegment !== undefined) {
+      this.#refreshDialogue();
+      return;
+    }
+    const segment = this.#projection.segments.find(
+      (candidate) =>
+        candidate.chapterId === chapter.id && candidate.stepId === step.id,
+    );
+    if (segment === undefined || segment.empty) {
+      this.#leaveDialogue();
+      this.#shellNotice.set({
+        text: 'This dialogue step has no admitted scripted events.',
+        tone: 'warning',
+      });
+      return;
+    }
+    this.#resetDialoguePlayback();
+    this.#dialogueSegment = {
+      chapter,
+      step,
+      segment,
+      firstIndex: segment.timelineStartIndex,
+      lastIndex: segment.timelineEndIndex,
+    };
+    this.#dialogueStepId = step.id;
+    this.#transport.enterSegment(segment.id);
+    const saved = this.#persistedPresentation;
+    if (
+      saved !== undefined &&
+      saved.chapterId === chapter.id &&
+      saved.stepId === step.id &&
+      saved.segmentId === segment.id &&
+      saved.cursor >= segment.timelineStartIndex &&
+      saved.cursor <= segment.timelineEndIndex
+    ) {
+      this.#transportState = this.#transport.seek(saved.cursor);
+    } else {
+      this.#transportState = this.#transport.state;
+    }
+    this.#dialogueAnnouncement.set('');
+    this.#refreshDialogue();
+    this.#persistPresentation();
+  }
+
+  #leaveDialogue(): void {
+    this.#resetDialoguePlayback();
+    this.#transport?.reset();
+    this.#transportState = this.#transport?.state;
+    this.#dialogueSegment = undefined;
+    this.#dialogueStepId = '';
+    this.#activeWait = undefined;
+    this.dialogue.set(undefined);
+  }
+
+  #resetDialoguePlayback(): void {
+    this.#playing = false;
+    this.#presentationGeneration += 1;
+    if (this.#playTimer !== undefined) {
+      clearTimeout(this.#playTimer);
+      this.#playTimer = undefined;
+    }
+  }
+
+  #pauseDialogue(announcement: string): void {
+    const wasPlaying = this.#playing;
+    this.#resetDialoguePlayback();
+    if (announcement !== '') this.#dialogueAnnouncement.set(announcement);
+    if (wasPlaying) this.#refreshDialogue();
+  }
+
+  #playDialogue(): void {
+    const context = this.#currentDialogueSegment();
+    if (context === undefined || this.#transport === undefined) return;
+    const state = this.#transportState;
+    if (state?.status === 'waiting' && this.presentationMode() === 'play') {
+      return;
+    }
+    if (state?.status === 'segment-end' || state?.status === 'ended') return;
+    this.#playing = true;
+    this.#dialogueAnnouncement.set(
+      this.presentationMode() === 'watch'
+        ? 'Watching the reference presentation.'
+        : 'Playing the dialogue.',
+    );
+    this.#refreshDialogue();
+    this.#scheduleDialogueStep(0);
+  }
+
+  #scheduleDialogueStep(delayMs: number): void {
+    if (!this.#playing || this.#transport === undefined) return;
+    const generation = ++this.#presentationGeneration;
+    if (this.#playTimer !== undefined) clearTimeout(this.#playTimer);
+    this.#playTimer = setTimeout(
+      () => {
+        this.#playTimer = undefined;
+        if (generation !== this.#presentationGeneration) return;
+        this.#dialogueTick();
+      },
+      Math.max(0, Math.min(10_000, delayMs)),
+    );
+  }
+
+  #dialogueTick(): void {
+    const transport = this.#transport;
+    const context = this.#currentDialogueSegment();
+    if (!this.#playing || transport === undefined || context === undefined) {
+      return;
+    }
+    const state = transport.advance();
+    this.#transportState = state;
+    this.#refreshDialogue();
+    if (state.status === 'waiting') {
+      if (this.presentationMode() === 'watch') {
+        // Watch continues past a barrier as labelled reference presentation;
+        // the transport still requires the release, and nothing is credited.
+        this.#playing = true;
+        this.#releaseTicketAsReference();
+        return;
+      }
+      this.#playing = false;
+      this.#handlePlayBarrier(state);
+      return;
+    }
+    if (state.status === 'segment-end' || state.status === 'ended') {
+      this.#playing = false;
+      if (this.presentationMode() === 'play') {
+        this.#completeDialogueStep(context);
+      } else {
+        this.#dialogueAnnouncement.set(
+          'Reference playback ended. Choose Play to complete this step.',
+        );
+        this.#refreshDialogue();
+      }
+      return;
+    }
+    this.#persistPresentation();
+    this.#scheduleDialogueStep(this.#dialogueStepDelay(state.cursor));
+  }
+
+  #dialogueStepDelay(cursor: number): number {
+    const step = this.#projection?.steps[cursor];
+    if (step === undefined) return 0;
+    const timing = step.presentation;
+    return timing.delayBeforeMs + timing.typingDurationMs + timing.pauseAfterMs;
+  }
+
+  #releaseTicketAsReference(): void {
+    const transport = this.#transport;
+    const state = this.#transportState;
+    const ticket = state?.wait ?? undefined;
+    if (transport === undefined || ticket === undefined) return;
+    if (!transport.releaseWait(ticket)) return;
+    this.#transportState = transport.state;
+    this.#dialogueAnnouncement.set(
+      'Reference outcome shown. Watch grants no learner completion.',
+    );
+    this.#refreshDialogue();
+    if (this.#playing) this.#scheduleDialogueStep(0);
+  }
+
+  #releaseTicketAndContinue(): void {
+    const transport = this.#transport;
+    const ticket = this.#transportState?.wait ?? undefined;
+    if (transport === undefined || ticket === undefined) {
+      this.#refreshDialogue();
+      return;
+    }
+    transport.releaseWait(ticket);
+    this.#transportState = transport.state;
+    this.#refreshDialogue();
+    if (this.presentationMode() === 'play') {
+      this.#playing = true;
+      this.#scheduleDialogueStep(0);
+    }
+  }
+
+  /** Binds the wait for the barrier the dialogue is actually stopped on. */
+  #bindWaitForCurrentBarrier(step: WalkthroughStep): void {
+    const context = this.#currentDialogueSegment();
+    const state = this.#transportState;
+    if (context === undefined || state?.status !== 'waiting') return;
+    const ticket = state.wait ?? undefined;
+    if (ticket === undefined) return;
+    const marker = this.#awaitMarkerAt(context, ticket.atIndex);
+    if (marker === undefined || marker.stepId !== step.id) return;
+    const native = this.#nativeAttempt;
+    if (native === undefined) return;
+    this.#activeWait = this.#activeWaitFor(
+      context,
+      step,
+      marker.checkpointId,
+      native.attemptId,
+      String(native.nextSubmissionGeneration),
+    );
+    this.#tryRetainedRevisit(context, step, marker.checkpointId);
+  }
+
+  #handlePlayBarrier(state: PresentationState): void {
+    const context = this.#currentDialogueSegment();
+    const ticket = state.wait ?? undefined;
+    if (context === undefined || ticket === undefined) return;
+    const marker = this.#awaitMarkerAt(context, ticket.atIndex);
+    if (marker === undefined) {
+      this.#dialogueAnnouncement.set('This checkpoint has no declared challenge.');
+      this.#refreshDialogue();
+      return;
+    }
+    const step = this.#challengeStepById(marker.stepId);
+    if (step === undefined) {
+      this.#dialogueAnnouncement.set(
+        'This dialogue waits for a challenge step that is not declared here.',
+      );
+      this.#refreshDialogue();
+      return;
+    }
+    const native = this.#nativeAttempt;
+    if (native !== undefined && native.challengeId === step.target.challengeId) {
+      this.#activeWait = this.#activeWaitFor(
+        context,
+        step,
+        marker.checkpointId,
+        native.attemptId,
+        String(native.nextSubmissionGeneration),
+      );
+    }
+    if (this.#tryRetainedRevisit(context, step, marker.checkpointId)) return;
+    this.#dialogueAnnouncement.set(
+      'Play is waiting for a validated pass of the pinned challenge.',
+    );
+    this.#refreshDialogue();
+    this.#persistPresentation();
+  }
+
+  #tryRetainedRevisit(
+    context: DialogueSegmentContext,
+    step: WalkthroughStep,
+    checkpointId: string,
+  ): boolean {
+    const completion = this.#retainedCompletionFor(
+      context.chapter.id,
+      step.id,
+      checkpointId,
+    );
+    if (completion === undefined) return false;
+    const wait = this.#activeWaitFor(
+      context,
+      step,
+      checkpointId,
+      completion.attemptId,
+      completion.submissionGeneration,
+    );
+    if (wait === undefined) return false;
+    const decision = matchWalkthroughRetainedCompletion(
+      completion.record,
+      wait,
+      this.#trainingAuthority(),
+    );
+    if (decision.verdict !== 'revisit') return false;
+    this.#activeWait = undefined;
+    this.#completeCurrentTrainingStep(step.id);
+    this.#dialogueAnnouncement.set(
+      'This checkpoint already has an accepted validation in this tab. Continuing without resubmitting.',
+    );
+    this.#releaseTicketAndContinue();
+    return true;
+  }
+
+  #activeWaitFor(
+    context: DialogueSegmentContext,
+    step: WalkthroughStep,
+    checkpointId: string,
+    attemptId: string,
+    submissionGeneration: string,
+  ): WalkthroughActiveWait | undefined {
+    const training = this.training();
+    const pins = this.#trainingPins;
+    if (training === undefined || pins === undefined) return undefined;
+    if (
+      step.target.kind !== 'challenge' ||
+      step.done.kind !== 'challenge-passed'
+    ) {
+      return undefined;
+    }
+    const mapped = step.done.checkpoints?.[0];
+    if (
+      mapped === undefined ||
+      mapped.id !== checkpointId ||
+      mapped.completion !== 'whole-challenge'
+    ) {
+      return undefined;
+    }
+    const challengeId = step.target.challengeId ?? '';
+    const revision = step.target.revision ?? '';
+    if (
+      training.training.walkthroughId !== training.walkthroughId ||
+      !training.training.challengeSteps.some(
+        (binding) =>
+          binding.chapterId === context.chapter.id &&
+          binding.stepId === step.id &&
+          binding.challengeId === challengeId &&
+          binding.revision === revision &&
+          binding.checkpointId === checkpointId,
+      )
+    ) {
+      return undefined;
+    }
+    return {
+      project: training.training.project,
+      authorityGeneration: String(this.#authorityGeneration),
+      contentPin: pins.contentPin,
+      declarationSha256: pins.declarationSha256,
+      narrativeSha256: pins.narrativeSha256,
+      trainingPackageSha256: pins.trainingPackageSha256,
+      walkthroughId: training.walkthroughId,
+      chapterId: context.chapter.id,
+      challengeStepId: step.id,
+      challengeId,
+      challengeRevision: revision,
+      checkpointId,
+      attemptId,
+      submissionGeneration,
+      dialogue: {
+        validated: true,
+        segmentId: context.segment.id,
+        chapterId: context.chapter.id,
+        dialogueStepId: context.step.id,
+        challengeStepId: step.id,
+      },
+    };
+  }
+
+  #envelopeFor(
+    validation: ChallengeNativeValidation,
+    step: WalkthroughStep,
+    chapterId: string,
+  ): WalkthroughCheckpointEnvelope | undefined {
+    const training = this.training();
+    const pins = this.#trainingPins;
+    if (
+      training === undefined ||
+      pins === undefined ||
+      step.target.kind !== 'challenge'
+    ) {
+      return undefined;
+    }
+    if (
+      validation.challengeId !== step.target.challengeId ||
+      String(validation.revision) !== step.target.revision ||
+      validation.commit !== this.#trainingCommit ||
+      validation.definitionDigest.length === 0
+    ) {
+      return undefined;
+    }
+    const checkpointId = step.done.checkpoints?.[0]?.id ?? '';
+    if (checkpointId === '') return undefined;
+    return {
+      // The in-memory native path never parses this field; the admitted opaque
+      // project identity below is the value matching compares.
+      projectRaw: '',
+      project: training.training.project,
+      authorityGeneration: String(this.#authorityGeneration),
+      contentPin: pins.contentPin,
+      declarationSha256: pins.declarationSha256,
+      narrativeSha256: pins.narrativeSha256,
+      trainingPackageSha256: pins.trainingPackageSha256,
+      walkthroughId: training.walkthroughId,
+      chapterId,
+      stepId: step.id,
+      challengeId: validation.challengeId,
+      challengeRevision: String(validation.revision),
+      checkpointId,
+      attemptId: validation.attemptId,
+      submissionGeneration: String(validation.submissionGeneration),
+      outcome: validation.outcome,
+      complete: validation.complete,
+      assisted: validation.assisted,
+    };
+  }
+
+  #trainingAuthority(): WalkthroughProjectAuthority | undefined {
+    const training = this.training();
+    if (training === undefined) return undefined;
+    const identity = training.training.project;
+    const commit = this.#trainingCommit ?? '';
+    return {
+      bindProject: () => ({
+        identity,
+        canonicalUrl: '',
+        public: false,
+        commit,
+        digestAddressed: false,
+      }),
+      admitProject: () => identity,
+      equalProject: (left, right) => opaqueProjectEqual(left, right),
+    };
+  }
+
+  #challengeStepFor(
+    context: ChallengeNativeAttemptContext | ChallengeNativeValidation,
+  ): WalkthroughStep | undefined {
+    const training = this.training();
+    if (training === undefined) return undefined;
+    if (context.commit !== this.#trainingCommit) return undefined;
+    const bindings = training.training.challengeSteps.filter(
+      (candidate) =>
+        candidate.challengeId === context.challengeId &&
+        candidate.revision === String(context.revision),
+    );
+    const binding =
+      bindings.find(
+        (candidate) => candidate.chapterId === (this.chapter()?.id ?? ''),
+      ) ?? bindings[0];
+    if (binding === undefined) return undefined;
+    const chapter = this.declaration()?.chapters.find(
+      (candidate) => candidate.id === binding.chapterId,
+    );
+    return chapter?.steps.find((step) => step.id === binding.stepId);
+  }
+
+  #challengeStepById(stepId: string): WalkthroughStep | undefined {
+    const chapter = this.chapter();
+    const step = chapter?.steps.find((candidate) => candidate.id === stepId);
+    return step?.kind === 'challenge' && step.target.kind === 'challenge'
+      ? step
+      : undefined;
+  }
+
+  #awaitMarkerAt(
+    context: DialogueSegmentContext,
+    timelineIndex: number,
+  ): { readonly stepId: string; readonly checkpointId: string } | undefined {
+    const step = this.#projection?.steps[timelineIndex];
+    if (
+      step === undefined ||
+      step.type !== 'challenge.await_validation' ||
+      step.marker.kind !== 'challenge.await_validation'
+    ) {
+      return undefined;
+    }
+    if (step.chapterId !== context.chapter.id) return undefined;
+    return {
+      stepId: step.marker.stepId,
+      checkpointId: step.marker.checkpointId,
+    };
+  }
+
+  #retainedCompletionFor(
+    chapterId: string,
+    stepId: string,
+    checkpointId: string,
+  ): RetainedTrainingCompletion | undefined {
+    return this.#retainedCompletions.find(
+      (completion) =>
+        completion.record.chapterId === chapterId &&
+        completion.record.challengeStepId === stepId &&
+        completion.record.checkpointId === checkpointId,
+    );
+  }
+
+  #consumeCompletion(
+    wait: WalkthroughActiveWait,
+    validation: ChallengeNativeValidation,
+  ): void {
+    const record: WalkthroughCompletionRecord = {
+      project: wait.project,
+      authorityGeneration: wait.authorityGeneration,
+      contentPin: wait.contentPin,
+      declarationSha256: wait.declarationSha256,
+      narrativeSha256: wait.narrativeSha256,
+      trainingPackageSha256: wait.trainingPackageSha256,
+      walkthroughId: wait.walkthroughId,
+      chapterId: wait.chapterId,
+      challengeStepId: wait.challengeStepId,
+      challengeId: wait.challengeId,
+      challengeRevision: wait.challengeRevision,
+      checkpointId: wait.checkpointId,
+      outcome: 'passed',
+      complete: true,
+    };
+    this.#retainedCompletions = [
+      ...this.#retainedCompletions.filter(
+        (completion) =>
+          !(
+            completion.record.chapterId === record.chapterId &&
+            completion.record.challengeStepId === record.challengeStepId &&
+            completion.record.checkpointId === record.checkpointId
+          ),
+      ),
+      {
+        record,
+        attemptId: validation.attemptId,
+        submissionGeneration: String(validation.submissionGeneration),
+      },
+    ].slice(-32);
+    this.#persistTraining();
+  }
+
+  /** Completes one declared `/2` step through the existing progress owner. */
+  #completeCurrentTrainingStep(stepId: string): void {
+    const context = this.#admittedContext();
+    if (context === undefined) return;
+    const write = context.progress.applyBatch(context.baseline.token, {
+      completed: [stepId],
+      captures: [],
+    });
+    this.#mergeWarning(write.warning);
+    if (write.applied || write.reason === 'no-change') {
+      this.#refreshActivityRows(context);
+    }
+  }
+
+  #completeDialogueStep(context: DialogueSegmentContext): void {
+    if (this.presentationMode() !== 'play') return;
+    const current = this.#admittedContext();
+    if (current === undefined) return;
+    const write = current.progress.applyBatch(current.baseline.token, {
+      completed: [context.step.id],
+      captures: [],
+    });
+    this.#mergeWarning(write.warning);
+    if (write.applied) {
+      this.#dialogueAnnouncement.set('Dialogue complete.');
+      this.#refreshActivityRows(current);
+    } else if (write.reason === 'no-change') {
+      this.#dialogueAnnouncement.set('Dialogue already complete.');
+    }
+    this.#refreshDialogue();
+  }
+
+  #refreshDialogue(): void {
+    const context = this.#currentDialogueSegment();
+    const projection = this.#projection;
+    const player = this.#playerModule;
+    const state = this.#transportState;
+    if (
+      context === undefined ||
+      projection === undefined ||
+      player === undefined ||
+      state === undefined
+    ) {
+      this.dialogue.set(undefined);
+      return;
+    }
+    const first = context.firstIndex;
+    const last = context.lastIndex;
+    const cursor = Math.min(last, Math.max(first, state.cursor));
+    const settled = player.settledStateAt([...projection.timeline], cursor);
+    const settledByIndex = new Map<
+      number,
+      { readonly text: string; readonly deleted: boolean }
+    >();
+    for (const chat of settled.chats) {
+      for (const item of chat.items) {
+        if (item.kind === 'message') {
+          settledByIndex.set(item.message.timelineIndex, {
+            text: item.message.text,
+            deleted: item.message.deleted,
+          });
+        }
+      }
+    }
+    const items: WalkthroughDialogueItem[] = [];
+    let messageCount = 0;
+    for (const step of projection.steps) {
+      if (step.timelineIndex < first || step.timelineIndex > Math.min(last, cursor)) {
+        continue;
+      }
+      if (step.type === 'chat.message') {
+        const message = settledByIndex.get(step.timelineIndex);
+        if (message === undefined || message.deleted) continue;
+        items.push({
+          kind: 'message',
+          id: `${step.eventId}:${String(step.timelineIndex)}`,
+          actorId: step.actor.id,
+          actorName: step.actor.name,
+          text: message.text,
+          attachmentIds: step.attachmentIds,
+          prerequisite: step.prerequisite,
+          timelineIndex: step.timelineIndex,
+        });
+        messageCount += 1;
+        continue;
+      }
+      const marker = this.#dialogueMarkerView(step, context);
+      if (marker !== undefined) items.push(marker);
+    }
+    const ticket = state.wait ?? undefined;
+    const marker =
+      ticket === undefined ? undefined : this.#awaitMarkerAt(context, ticket.atIndex);
+    const waiting =
+      state.status === 'waiting' &&
+      this.presentationMode() === 'play' &&
+      marker !== undefined;
+    const waitStep =
+      marker === undefined ? undefined : this.#challengeStepById(marker.stepId);
+    this.dialogue.set({
+      chapterId: context.chapter.id,
+      stepId: context.step.id,
+      segmentId: context.segment.id,
+      mode: this.presentationMode(),
+      status: waiting
+        ? 'waiting'
+        : this.#playing
+          ? 'playing'
+          : state.status === 'segment-end' || state.status === 'ended'
+            ? 'ended'
+            : 'paused',
+      speed: this.presentationSpeed(),
+      reducedMotion: this.reducedMotion(),
+      firstIndex: first,
+      lastIndex: last,
+      cursor,
+      messageCount,
+      items,
+      waiting,
+      ...(waiting && marker !== undefined
+        ? {
+            wait: {
+              stepId: marker.stepId,
+              checkpointId: marker.checkpointId,
+              label: waitStep?.title ?? marker.stepId,
+            },
+          }
+        : {}),
+      playable: !waiting,
+      canSeek: first >= 0,
+      announcement: this.#dialogueAnnouncement(),
+    });
+  }
+
+  #dialogueMarkerView(
+    step: WalkthroughChatwrightStep,
+    context: DialogueSegmentContext,
+  ): WalkthroughDialogueMarkerView | undefined {
+    if (step.type === 'chat.message') return undefined;
+    const marker = step.marker;
+    const contextSuffix = step.prerequisite ? ' · supplied context' : '';
+    const id = `${step.eventId}:${String(step.timelineIndex)}`;
+    const base = {
+      kind: 'marker' as const,
+      id,
+      timelineIndex: step.timelineIndex,
+    };
+    switch (marker.kind) {
+      case 'challenge.prompt': {
+        const target = this.#challengeStepById(marker.stepId);
+        return {
+          ...base,
+          label: `Challenge: ${target?.title ?? marker.stepId}${contextSuffix}`,
+          ...(target === undefined
+            ? {}
+            : {
+                action: {
+                  kind: 'open-challenge' as const,
+                  stepId: target.id,
+                  label: 'Open the challenge',
+                },
+              }),
+        };
+      }
+      case 'challenge.await_validation':
+        return {
+          ...base,
+          label: 'Challenge validation checkpoint',
+          detail: `checkpoint ${marker.checkpointId}${contextSuffix}`,
+        };
+      case 'evidence.reveal': {
+        const asset = this.#projection?.assets.find(
+          (candidate) => candidate.id === marker.assetId,
+        );
+        return {
+          ...base,
+          label: `Evidence revealed: ${marker.assetId}${contextSuffix}`,
+          ...(asset === undefined ? {} : { detail: asset.path }),
+        };
+      }
+      case 'check.run':
+        return {
+          ...base,
+          label:
+            this.presentationMode() === 'watch'
+              ? `Reference check outcome: ${marker.check.referenceOutcome}${
+                  marker.check.referenceAssisted ? ' (assisted)' : ''
+                }${contextSuffix}`
+              : `Check: ${marker.check.checkId}${contextSuffix}`,
+          detail:
+            this.presentationMode() === 'watch'
+              ? 'Reference presentation only; no learner completion.'
+              : 'Run it in the pinned challenge when the challenge step asks for a Check.',
+        };
+      case 'detective.create':
+      case 'detective.open':
+        return {
+          ...base,
+          label: `Training case: ${marker.manifestCaseId}${contextSuffix}`,
+          detail: 'Fictional training projection; no Work record is created.',
+        };
+      case 'postmortem.recommend':
+        return {
+          ...base,
+          label: `Recommendation: ${marker.proposal.proposalId}${contextSuffix}`,
+          detail: 'Unsaved training proposal; no production Watch is enrolled.',
+        };
+      case 'camera.focus':
+      case 'branch':
+      case 'checkpoint':
+        return undefined;
+      default:
+        return undefined;
+    }
+  }
+
+  /** Stores the current presentation position, speed and mode for this tab. */
+  #persistPresentation(): void {
+    const context = this.#dialogueSegment;
+    const state = this.#transportState;
+    if (context === undefined || state === undefined) return;
+    const cursor = Math.min(
+      context.lastIndex,
+      Math.max(context.firstIndex, state.cursor),
+    );
+    this.#persistedPresentation = {
+      chapterId: context.chapter.id,
+      stepId: context.step.id,
+      segmentId: context.segment.id,
+      cursor,
+      timelineStartIndex: context.firstIndex,
+      timelineEndIndex: context.lastIndex,
+      mode: this.presentationMode(),
+      speed: this.presentationSpeed(),
+      reducedMotion: this.reducedMotion(),
+    };
+    this.#persistTraining();
+  }
+
+  #persistTraining(): void {
+    const training = this.training();
+    const pins = this.#trainingPins;
+    if (training === undefined || pins === undefined) return;
+    const completions: WalkthroughTrainingCompletion[] =
+      this.#retainedCompletions.map((completion) => ({
+        chapterId: completion.record.chapterId,
+        challengeStepId: completion.record.challengeStepId,
+        challengeId: completion.record.challengeId,
+        challengeRevision: completion.record.challengeRevision,
+        checkpointId: completion.record.checkpointId,
+        attemptId: completion.attemptId,
+        submissionGeneration: completion.submissionGeneration,
+        outcome: 'passed' as const,
+        complete: true as const,
+      }));
+    const state: WalkthroughTrainingState = {
+      namespace: 'datatug-walkthrough/2',
+      version: 1,
+      declaringProject: training.declaringProject,
+      walkthroughId: training.walkthroughId,
+      pins,
+      authorityGeneration: String(this.#authorityGeneration),
+      ...(this.#persistedPresentation === undefined
+        ? {}
+        : { presentation: this.#persistedPresentation }),
+      completions,
+    };
+    try {
+      const write = this.#store.writeTraining(state);
+      this.#mergeWarning(write.warning);
+    } catch {
+      this.#mergeWarning(WALKTHROUGH_STATE_REJECTED_WARNING);
+    }
+  }
+
+  /** Drops every private `/2` presentation and accepted-attempt record. */
+  #clearTrainingPrivate(): void {
+    const declaring = this.declaringProject();
+    const walkthroughId = this.walkthroughId();
+    this.#resetTrainingSurface();
+    this.#retainedCompletions = [];
+    this.#persistedPresentation = undefined;
+    if (declaring !== undefined && walkthroughId !== '') {
+      const cleared = this.#store.clearTraining(declaring, walkthroughId);
+      this.#mergeWarning(cleared.warning);
+    }
+  }
+
+  /** Disposes this load's presentation resources but keeps tab storage intact. */
+  #resetTrainingSurface(): void {
+    this.#resetDialoguePlayback();
+    this.#transport?.dispose();
+    this.#transport = undefined;
+    this.#transportState = undefined;
+    this.#projection = undefined;
+    this.#dialogueSegment = undefined;
+    this.#dialogueStepId = '';
+    this.#activeWait = undefined;
+    this.#nativeAttempt = undefined;
+    this.#pendingNativeAttempt = undefined;
+    this.#trainingPins = undefined;
+    this.#trainingCommit = undefined;
+    this.#dialogueAnnouncement.set('');
+    this.dialogue.set(undefined);
+    this.training.set(undefined);
+  }
+
   #switchMode(mode: WalkthroughMode): void {
     const chapter = this.chapter();
     const progress = this.#progress;
@@ -3034,6 +4579,7 @@ export class WalkthroughRouteCoordinator {
     this.#progress = undefined;
     this.#resolved = undefined;
     this.#entryTargetOpenedKey = '';
+    this.#resetTrainingSurface();
     this.#shellAnnouncement.set('');
     this.#shellNotice.set(undefined);
     this.failure.set(undefined);

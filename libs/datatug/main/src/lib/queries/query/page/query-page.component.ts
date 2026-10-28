@@ -23,6 +23,7 @@ import { DemoTableDraftService } from '../../demo-table-draft.service';
 import { isSavedPublicChartQueryId } from '../../public-data/public-chart-query';
 import { ChallengePageCoordinator } from '../../../challenges/challenge-page-coordinator';
 import { ChallengeGuidedPanelComponent } from '../../../challenges/challenge-guided-panel.component';
+import { WalkthroughRouteCoordinator } from '../../../walkthroughs/walkthrough-route-coordinator';
 import { queryContextScope } from '../../../session-context/session-query-scope';
 import {
   savedMeaningChoices,
@@ -1040,6 +1041,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly sqlQueryType = QueryType.SQL;
 
   private readonly injector = inject(Injector);
+  /**
+   * The one walkthrough session owner, resolved only on a real challenge page.
+   * Ordinary query pages never construct it. It is the same root coordinator the
+   * persistent guide binds; no second service or event bus is introduced.
+   */
+  private walkthroughCoordinator(): WalkthroughRouteCoordinator | undefined {
+    if (!this.challengeActive()) return undefined;
+    try {
+      return this.injector.get(WalkthroughRouteCoordinator);
+    } catch {
+      return undefined;
+    }
+  }
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly randomIdService = inject(RandomIdService);
   private readonly datatugNavContextService = inject(DatatugNavContextService);
@@ -6894,6 +6908,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             'Reset this challenge attempt? Your edits, helpful hints and exploration changes will be lost. Previous completed attempts stay in this tab’s history.',
           ),
         relinquishEditor: () => this.relinquishChallengeEditor(),
+        onAttemptContext: (context) =>
+          this.walkthroughCoordinator()?.acceptChallengeAttemptContext(context),
+        onValidatedAttempt: (validation) =>
+          this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
+        declaredChallengeAssets: (ref, pin) =>
+          this.walkthroughCoordinator()?.declaredChallengeAssets(ref, pin),
       });
       challenge.setIdentity(
         this.authUserId() ? `user:${this.authUserId()}` : 'anonymous',

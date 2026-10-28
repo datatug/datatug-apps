@@ -1,0 +1,190 @@
+<section
+  class="dialogue"
+  role="region"
+  data-testid="walkthrough-dialogue"
+  [attr.aria-label]="'Scripted dialogue: ' + view().segmentId"
+  [attr.data-mode]="view().mode"
+  [attr.data-status]="view().status"
+  tabindex="0"
+  (keydown)="onKeydown($event)"
+>
+  <div class="head">
+    <p class="eyebrow">
+      Scripted dialogue · {{ view().mode === 'watch' ? 'Watch' : 'Play' }} ·
+      {{ positionLabel() }}
+    </p>
+    <p class="status" role="status" aria-live="polite">{{ statusLabel() }}</p>
+  </div>
+
+  <span class="live" role="status" aria-atomic="true">{{
+    view().announcement
+  }}</span>
+
+  @if (view().waiting) {
+    <p class="wait" data-testid="walkthrough-dialogue-wait">
+      Play is waiting for a validated challenge pass for
+      <strong>{{ view().wait?.label ?? 'this checkpoint' }}</strong
+      >. Opening the challenge does not run or submit it.
+    </p>
+    @if (view().wait; as wait) {
+      <ion-button
+        fill="outline"
+        size="small"
+        data-testid="walkthrough-dialogue-wait-open"
+        (click)="openChallenge(wait.stepId)"
+        >Open the challenge</ion-button
+      >
+    }
+  }
+
+  <ol class="transcript" data-testid="walkthrough-dialogue-transcript">
+    @for (item of view().items; track item.id) {
+      @if (item.kind === 'message') {
+        <li
+          class="message"
+          [attr.data-testid]="'walkthrough-dialogue-message-' + item.id"
+          [attr.data-prerequisite]="item.prerequisite ? 'true' : null"
+        >
+          <p class="actor">
+            {{ item.actorName
+            }}@if (item.prerequisite) {
+              <span class="context-badge">Fictional context · supplied</span>
+            }
+          </p>
+          <p class="text">{{ item.text }}</p>
+          @if (item.attachmentIds.length > 0) {
+            <p class="attachments">
+              Attachments:
+              @for (attachment of item.attachmentIds; track attachment) {
+                <span class="attachment">{{ attachment }}</span>
+              }
+            </p>
+          }
+        </li>
+      } @else {
+        <li
+          class="marker"
+          [attr.data-testid]="'walkthrough-dialogue-marker-' + item.id"
+        >
+          <span class="marker-label">{{ item.label }}</span>
+          @if (item.detail) {
+            <span class="marker-detail">{{ item.detail }}</span>
+          }
+          @if (item.action; as action) {
+            <button
+              type="button"
+              class="marker-action"
+              data-testid="walkthrough-dialogue-open-challenge"
+              (click)="openChallenge(action.stepId)"
+            >
+              {{ action.label }}
+            </button>
+          }
+        </li>
+      }
+    } @empty {
+      <li class="empty">This segment declares no scripted events.</li>
+    }
+  </ol>
+
+  <div class="controls">
+    <div class="modes" role="group" aria-label="Presentation mode">
+      <button
+        type="button"
+        class="mode"
+        data-testid="walkthrough-dialogue-mode-play"
+        [attr.aria-pressed]="view().mode === 'play'"
+        (click)="setMode('play')"
+      >
+        Play
+      </button>
+      <button
+        type="button"
+        class="mode"
+        data-testid="walkthrough-dialogue-mode-watch"
+        [attr.aria-pressed]="view().mode === 'watch'"
+        (click)="setMode('watch')"
+      >
+        Watch
+      </button>
+    </div>
+
+    <ion-button
+      size="small"
+      color="primary"
+      data-testid="walkthrough-dialogue-play"
+      [disabled]="playDisabled()"
+      (click)="play()"
+      >Play</ion-button
+    >
+    <ion-button
+      size="small"
+      fill="outline"
+      data-testid="walkthrough-dialogue-pause"
+      [disabled]="pauseDisabled()"
+      (click)="pause()"
+      >Pause</ion-button
+    >
+
+    <label class="speed">
+      Speed
+      <select
+        data-testid="walkthrough-dialogue-speed"
+        [disabled]="!view().canSeek"
+        (change)="setSpeed($event)"
+      >
+        @for (speed of speeds; track speed) {
+          <option
+            [value]="speed"
+            [selected]="view().speed === speed"
+            [attr.data-testid]="'walkthrough-dialogue-speed-' + speed"
+          >
+            {{ speed }}×
+          </option>
+        }
+      </select>
+    </label>
+
+    <label class="reduced">
+      <input
+        type="checkbox"
+        data-testid="walkthrough-dialogue-reduced-motion"
+        [checked]="view().reducedMotion"
+        (change)="setReducedMotion($event)"
+      />
+      Reduced motion
+    </label>
+  </div>
+
+  <div class="scrub">
+    <button
+      type="button"
+      class="seek"
+      data-testid="walkthrough-dialogue-start"
+      [disabled]="!view().canSeek"
+      (click)="seekStart()"
+    >
+      Start
+    </button>
+    <input
+      type="range"
+      class="range"
+      data-testid="walkthrough-dialogue-seek"
+      aria-label="Dialogue position"
+      min="0"
+      [max]="view().lastIndex < 0 ? 0 : view().lastIndex - view().firstIndex"
+      [value]="view().cursor < 0 ? 0 : view().cursor - view().firstIndex"
+      [disabled]="empty() || !view().canSeek"
+      (input)="seekTo($event)"
+    />
+    <button
+      type="button"
+      class="seek"
+      data-testid="walkthrough-dialogue-end"
+      [disabled]="!view().canSeek"
+      (click)="seekEnd()"
+    >
+      End
+    </button>
+  </div>
+</section>

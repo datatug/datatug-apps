@@ -118,6 +118,12 @@
         id="walkthrough-shell-body"
         data-testid="walkthrough-shell-body"
       >
+        @if (view().dialogue; as dialogueView) {
+          <sneat-datatug-walkthrough-dialogue
+            [view]="dialogueView"
+            (dialogueCommand)="dialogue($event)"
+          />
+        }
         @if (view().mode === 'guided') {
           <p class="eyebrow">
             Chapter: {{ view().chapter.title }}

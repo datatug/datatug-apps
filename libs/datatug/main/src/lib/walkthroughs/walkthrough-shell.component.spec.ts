@@ -58,6 +58,7 @@ function view(
 describe('WalkthroughShellComponent', () => {
   let fixture: ComponentFixture<WalkthroughShellComponent>;
   let commands: WalkthroughShellCommand[];
+  let dialogueCommands: unknown[];
 
   function render(next: WalkthroughShellView): void {
     fixture.componentRef.setInput('view', next);
@@ -117,10 +118,55 @@ describe('WalkthroughShellComponent', () => {
     fixture.componentInstance.shellCommand.subscribe((command) =>
       commands.push(command),
     );
+    dialogueCommands = [];
+    fixture.componentInstance.dialogueCommand.subscribe((command) =>
+      dialogueCommands.push(command),
+    );
   });
 
   afterEach(() => {
     fixture.destroy();
+  });
+
+  it('renders the admitted scripted dialogue inside the same guide', () => {
+    render(
+      view({
+        dialogue: {
+          chapterId: 'retries',
+          stepId: 'discussion',
+          segmentId: 'discussion',
+          mode: 'play',
+          status: 'paused',
+          speed: 1,
+          reducedMotion: false,
+          firstIndex: 0,
+          lastIndex: 1,
+          cursor: 0,
+          messageCount: 1,
+          items: [
+            {
+              kind: 'message',
+              id: 'line:0',
+              actorId: 'guide',
+              actorName: 'Guide',
+              text: 'A real scripted line.',
+              attachmentIds: [],
+              prerequisite: false,
+              timelineIndex: 0,
+            },
+          ],
+          waiting: false,
+          playable: true,
+          canSeek: true,
+          announcement: '',
+        },
+      }),
+    );
+    expect(control('walkthrough-dialogue')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain(
+      'A real scripted line.',
+    );
+    expect(dialogueCommands).toEqual([]);
   });
 
   it('renders the admitted chapter, step position, copy and explicit status', () => {

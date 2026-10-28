@@ -12,16 +12,23 @@ import {
   challengeResultAsFederated,
   emptyExpectation,
   parseChallengeRoute,
+  type ChallengeNativeAttemptContext,
+  type ChallengeNativeValidation,
   type ChallengeQueryHost,
 } from './challenge-page-coordinator';
 import { ChallengeGuidedPanelComponent } from './challenge-guided-panel.component';
-import { ChallengeRuntime } from './challenge-runtime';
+import { ChallengeRuntime, type ChallengeWorkerLike } from './challenge-runtime';
 import {
   CHALLENGE_ATTEMPT_MEMORY_WARNING,
   ChallengeAttemptStore,
 } from './challenge-attempt-store';
-import { InProcessChallengeWorker } from './challenge-runtime.spec-helper';
+import {
+  DelayedReplyChallengeWorker,
+  InProcessChallengeWorker,
+} from './challenge-runtime.spec-helper';
 import { ChallengeRuntimeError } from './challenge-errors';
+import type { ChallengeDeclaredAssets } from './challenge-execution';
+import { sha256Hex } from './challenge-fixture-pin';
 import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import {
@@ -46,6 +53,28 @@ const PROJECT_REF = {
   projectId: PROJECT_ID,
   branch: 'main',
 };
+
+/**
+ * A real in-process engine whose replies land after `delayMs`, so a grading
+ * reply can be interleaved with an editor write that runs while it is pending.
+ */
+class DelayedEngineChallengeWorker implements ChallengeWorkerLike {
+  public onmessage: ChallengeWorkerLike['onmessage'] = null;
+  public onerror: ChallengeWorkerLike['onerror'] = null;
+  readonly #inner = new InProcessChallengeWorker();
+  public constructor(private readonly delayMs: number) {
+    this.#inner.onmessage = (event) => {
+      setTimeout(() => this.onmessage?.(event), this.delayMs);
+    };
+    this.#inner.onerror = (event) => this.onerror?.(event);
+  }
+  public postMessage(message: unknown): void {
+    this.#inner.postMessage(message);
+  }
+  public terminate(): void {
+    this.#inner.terminate();
+  }
+}
 
 class ControlledStorage implements Storage {
   public denyRemove = false;
@@ -81,6 +110,20 @@ class FakeHost implements ChallengeQueryHost {
   public confirm = true;
   public relinquished = false;
   public readonly edits: string[] = [];
+  public readonly attemptContexts: Array<
+    ChallengeNativeAttemptContext | undefined
+  > = [];
+  public readonly validations: ChallengeNativeValidation[] = [];
+  public declaredAssets?: ChallengeDeclaredAssets;
+  public onAttemptContext(context: ChallengeNativeAttemptContext | undefined): void {
+    this.attemptContexts.push(context);
+  }
+  public onValidatedAttempt(validation: ChallengeNativeValidation): void {
+    this.validations.push(validation);
+  }
+  public declaredChallengeAssets(): ChallengeDeclaredAssets | undefined {
+    return this.declaredAssets;
+  }
   public setEditorSql(sql: string): void {
     this.sql = sql;
     this.edits.push(sql);
@@ -163,6 +206,24 @@ function binaryReader(timing?: 'off' | 'optional' | 'required') {
   };
 }
 
+function binaryAsset(bytes: Uint8Array, path: string) {
+  return {
+    bytes: bytes.slice(),
+    source: {
+      host: 'raw.githubusercontent.com',
+      identity: 'anonymous',
+      org: 'datatug',
+      repo: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      path,
+      repositoryPath: `demo-project-1/${path}`,
+      commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      bytes: bytes.byteLength,
+      fromMirror: false,
+    },
+  };
+}
+
 function configure(
   timing?: 'off' | 'optional' | 'required',
   commit = CHALLENGE_PUBLIC_PROJECT_COMMIT,
@@ -174,6 +235,8 @@ function configure(
     readonly reader?: ReturnType<typeof binaryReader>;
     /** Mounts the real guided panel in this TestBed so a test can render it. */
     readonly panel?: boolean;
+    /** A native training owner's package-declared challenge bytes. */
+    readonly declaredAssets?: ChallengeDeclaredAssets;
   } = {},
 ): {
   readonly coordinator: ChallengePageCoordinator;
@@ -222,6 +285,7 @@ function configure(
   });
   const coordinator = TestBed.inject(ChallengePageCoordinator);
   const host = new FakeHost();
+  host.declaredAssets = options.declaredAssets;
   expect(coordinator.establish()).toBe(true);
   coordinator.attachHost(host);
   coordinator.setIdentity('anonymous');
@@ -546,6 +610,106 @@ describe('ChallengePageCoordinator', () => {
     );
   });
 
+  it('reads only the package-declared manifest and fixture paths from the training owner', async () => {
+    const manifest = readPublicManifestBytes();
+    const fixtures = readPublicFixtures();
+    const declared: ChallengeDeclaredAssets = {
+      manifest: {
+        path: 'training/actual-challenge.json',
+        sha256: await sha256Hex(manifest),
+        bytes: manifest.byteLength,
+      },
+      fixtures: await Promise.all(
+        Object.entries(fixtures).map(async ([fixtureId, bytes]) => ({
+          fixtureId,
+          asset: {
+            path: `training/fixtures/${fixtureId}.db`,
+            sha256: await sha256Hex(bytes),
+            bytes: bytes.byteLength,
+          },
+        })),
+      ),
+    };
+    const declaredReader = {
+      read: vi.fn(async (request: { readonly path: string }) => {
+        if (request.path === declared.manifest.path) {
+          return binaryAsset(manifest, request.path);
+        }
+        const match = /^training\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+        const bytes = match === null ? undefined : fixtures[match[1]];
+        if (bytes === undefined)
+          throw new Error(`undeclared path ${request.path}`);
+        return binaryAsset(bytes, request.path);
+      }),
+    };
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declaredReader, declaredAssets: declared },
+    );
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.manifest()?.fixtureSuite.fixtures).toHaveLength(9);
+    const paths = declaredReader.read.mock.calls.map(([request]) => request.path);
+    expect(paths).toHaveLength(10);
+    expect(new Set(paths)).toEqual(
+      new Set([
+        declared.manifest.path,
+        ...declared.fixtures.map((fixture) => fixture.asset.path),
+      ]),
+    );
+    expect(paths).not.toContain(
+      `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`,
+    );
+    expect(
+      paths.some((path) =>
+        path.startsWith(`challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/fixtures/`),
+      ),
+    ).toBe(false);
+  });
+
+  it('refuses declared bytes that do not match the owner pin', async () => {
+    const manifest = readPublicManifestBytes();
+    const fixtures = readPublicFixtures();
+    const declared: ChallengeDeclaredAssets = {
+      manifest: {
+        path: 'training/actual-challenge.json',
+        sha256: 'a'.repeat(64),
+        bytes: manifest.byteLength,
+      },
+      fixtures: Object.entries(fixtures).map(([fixtureId, bytes]) => ({
+        fixtureId,
+        asset: {
+          path: `training/fixtures/${fixtureId}.db`,
+          sha256: 'b'.repeat(64),
+          bytes: bytes.byteLength,
+        },
+      })),
+    };
+    const declaredReader = {
+      read: vi.fn(async (request: { readonly path: string }) => {
+        if (request.path === declared.manifest.path) {
+          return binaryAsset(manifest, request.path);
+        }
+        const match = /^training\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+        const bytes = match === null ? undefined : fixtures[match[1]];
+        if (bytes === undefined)
+          throw new Error(`undeclared path ${request.path}`);
+        return binaryAsset(bytes, request.path);
+      }),
+    };
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declaredReader, declaredAssets: declared },
+    );
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('error');
+    expect(coordinator.error()).toMatch(/SHA-256|length/iu);
+  });
+
   it('recovers a revoked empty-key pending lease with a fresh open and keeps the draft', async () => {
     const storage = new ControlledStorage();
     let purge: ChallengeAttemptStore | undefined;
@@ -708,6 +872,207 @@ describe('ChallengePageCoordinator', () => {
     expect(
       feedback.cases.some((item) => item.invariantId !== undefined),
     ).toBe(true);
+  });
+
+  it('publishes only the native attempt identity and real whole-attempt results', async () => {
+    const { coordinator, host } = await opened('off');
+    await vi.waitFor(() => expect(host.attemptContexts.length).toBeGreaterThan(0));
+    const context = host.attemptContexts.at(-1);
+    expect(context).toBeDefined();
+    if (context === undefined) return;
+    expect(context.challengeId).toBe(CHALLENGE_PUBLIC_CHALLENGE_ID);
+    expect(context.attemptId.length).toBeGreaterThan(0);
+    expect(context.nextSubmissionGeneration).toBe(1);
+
+    coordinator.updateEditorSql('DELETE FROM customers;');
+    await coordinator.submit();
+    const failed = host.validations.at(-1);
+    expect(failed).toMatchObject({
+      outcome: 'failed',
+      complete: false,
+      submissionGeneration: 1,
+      attemptId: context.attemptId,
+    });
+
+    // Assistance is orthogonal: a hinted, genuinely complete pass still
+    // publishes the native whole-attempt verdict.
+    coordinator.requestHint();
+    const reference = coordinator.referenceFor(
+      coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    coordinator.updateEditorSql(reference ?? '');
+    host.sql = reference ?? '';
+    await coordinator.submit();
+    const passed = host.validations.at(-1);
+    expect(passed).toMatchObject({
+      outcome: 'passed',
+      complete: true,
+      assisted: true,
+      submissionGeneration: 2,
+      attemptId: context.attemptId,
+    });
+    expect(passed?.definitionDigest).toBe(coordinator.definitionDigest());
+  });
+
+  it('never publishes a stale grading against the store-owned attempt adopted on a dead lease', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new DelayedReplyChallengeWorker(60),
+      }),
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    expect(context.coordinator.attemptsHistory().length).toBeGreaterThan(0);
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    context.coordinator.updateEditorSql(reference ?? '');
+    context.host.sql = reference ?? '';
+    const validationsBefore = context.host.validations.length;
+
+    const submitted = context.coordinator.submit();
+    await vi.waitFor(() => expect(context.coordinator.submitting()).toBe(true));
+    // A second cached page replaces the active attempt while grading runs. The
+    // first page's lease is now dead and its store write cannot apply.
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: context.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const read = store.open('anonymous', pins);
+    const now = Date.now();
+    const replacement = {
+      attemptId: 'attempt-replacement',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: '',
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    expect(
+      store.startAttempt('anonymous', pins, read.lease, replacement).applied,
+    ).toBe(true);
+    await submitted;
+
+    expect(
+      context.host.validations.length,
+      'a grading that could not be recorded must not be published at all',
+    ).toBe(validationsBefore);
+    expect(
+      context.host.validations.some(
+        (validation) => validation.attemptId === replacement.attemptId,
+      ),
+    ).toBe(false);
+    expect(
+      context.coordinator
+        .attemptsHistory()
+        .some((attempt) => attempt.attemptId === replacement.attemptId),
+    ).toBe(true);
+    expect(context.coordinator.notice()).toContain('attempt changed while grading');
+  });
+
+  it('never records a stale grading into an attempt adopted by a mid-grading editor write', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new DelayedEngineChallengeWorker(60),
+      }),
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    context.coordinator.updateEditorSql(reference ?? '');
+    context.host.sql = reference ?? '';
+    const validationsBefore = context.host.validations.length;
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: context.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const now = Date.now();
+    const replacement = {
+      attemptId: 'attempt-replacement-mid-grading',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: '',
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const submitted = context.coordinator.submit();
+    await vi.waitFor(() => expect(context.coordinator.submitting()).toBe(true));
+    // A second cached page replaces the active attempt while grading runs.
+    expect(
+      store.startAttempt(
+        'anonymous',
+        pins,
+        store.open('anonymous', pins).lease,
+        replacement,
+      ).applied,
+    ).toBe(true);
+    // The first page is still editable while grading: its keystroke goes
+    // through the now-stale lease and adopts the replacement before the reply.
+    context.coordinator.updateEditorSql('SELECT 999 AS stale_keystroke;');
+    expect(context.coordinator.completed()).toBe(false);
+    await submitted;
+
+    const stored = store
+      .open('anonymous', pins)
+      .state?.attempts.find(
+        (attempt) => attempt.attemptId === replacement.attemptId,
+      );
+    expect(
+      stored,
+      'the replacement attempt must stay exactly as its owner wrote it',
+    ).toEqual(replacement);
+    expect(stored?.completed).toBe(false);
+    expect(
+      context.host.validations.length,
+      'a grading that belongs to another attempt must not be published',
+    ).toBe(validationsBefore);
+    expect(
+      context.host.validations.some(
+        (validation) => validation.attemptId === replacement.attemptId,
+      ),
+    ).toBe(false);
+    expect(
+      context.coordinator
+        .attemptsHistory()
+        .find((attempt) => attempt.attemptId === replacement.attemptId)
+        ?.completed,
+    ).toBe(false);
+    expect(context.coordinator.completed()).toBe(false);
+    expect(context.coordinator.submission()).toBeUndefined();
+    expect(context.coordinator.notice()).toContain('attempt changed while grading');
   });
 
   it('awards completion only from a passing submission and keeps it after reset', async () => {

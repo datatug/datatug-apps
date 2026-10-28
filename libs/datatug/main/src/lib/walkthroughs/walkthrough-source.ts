@@ -70,9 +70,23 @@ export interface WalkthroughPackageInventory {
   readonly cases: readonly string[];
 }
 
+/**
+ * The exact package-declared bytes of one admitted challenge. It is an owner
+ * projection of the verified training package, never a caller-loaded set of
+ * paths: the manifest and every fixture are already pinned and closed there.
+ */
+export interface WalkthroughChallengeAssets {
+  readonly manifest: WalkthroughAssetReference;
+  readonly fixtures: readonly {
+    readonly fixtureId: string;
+    readonly asset: WalkthroughAssetReference;
+  }[];
+}
+
 export interface WalkthroughChallengeBinding {
   readonly challengeId: string;
   readonly revision: string;
+  readonly assets?: WalkthroughChallengeAssets;
 }
 
 /** Trusted validated-owner lookup port. It never falls back to an ordinary service. */
@@ -93,6 +107,8 @@ export interface WalkthroughAdmittedChallengeStep {
   readonly challengeId: string;
   readonly revision: string;
   readonly checkpointId: string;
+  /** Present when the admitted package supplies its exact manifest/fixtures. */
+  readonly assets?: WalkthroughChallengeAssets;
 }
 
 /** Resolved immutable training identity. No file has been read. */
@@ -194,6 +210,18 @@ function refusal(
   message: string,
 ): WalkthroughResolution {
   return { admitted: false, issues: [{ code, path, message }] };
+}
+
+function snapshotChallengeAssets(
+  source: WalkthroughChallengeAssets,
+): WalkthroughChallengeAssets {
+  return {
+    manifest: snapshotAssetReference(source.manifest),
+    fixtures: source.fixtures.map((fixture) => ({
+      fixtureId: fixture.fixtureId,
+      asset: snapshotAssetReference(fixture.asset),
+    })),
+  };
 }
 
 /**
@@ -355,6 +383,9 @@ export function resolveWalkthroughTraining(
           step.done.kind === 'challenge-passed' && checkpoints.length === 1
             ? (checkpoints[0]?.id ?? '')
             : '',
+        ...(binding.assets === undefined
+          ? {}
+          : { assets: snapshotChallengeAssets(binding.assets) }),
       });
     }
   }

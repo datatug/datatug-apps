@@ -43,6 +43,7 @@ import type { ChallengeQueryResult, ChallengeResultValue } from './challenge-sql
 import type { OpenedChallengeBundle } from './challenge-bundle';
 import {
   ChallengeExecutionService,
+  type ChallengeDeclaredAssets,
   type ChallengePartAnswer,
   type ChallengeSubmissionResult,
 } from './challenge-execution';
@@ -73,6 +74,43 @@ export interface ChallengeRoutePin {
   readonly commit: string;
 }
 
+/**
+ * The narrow, native-owner summary of the attempt this challenge page actually
+ * opened. It is published only after the real attempt store restored or created
+ * that attempt, so a page-level URL or a caller's guess can never name one.
+ */
+export interface ChallengeNativeAttemptContext {
+  readonly challengeId: string;
+  readonly revision: number;
+  /** The exact git commit the manifest and fixtures were read at. */
+  readonly commit: string;
+  /** The execution-owned opaque attempt identity. */
+  readonly attemptId: string;
+  /**
+   * The submission generation the next real submit will report. A waiting
+   * walkthrough binds this value, so an older reply can never match.
+   */
+  readonly nextSubmissionGeneration: number;
+  readonly definitionDigest: string;
+}
+
+/**
+ * One real `ChallengeExecutionService.submit` result, summarised by the native
+ * owner. `complete` is the whole-attempt verdict over every required named
+ * part; `assisted` only records help used. It carries no SQL, rows or evidence.
+ */
+export interface ChallengeNativeValidation {
+  readonly challengeId: string;
+  readonly revision: number;
+  readonly commit: string;
+  readonly attemptId: string;
+  readonly submissionGeneration: number;
+  readonly definitionDigest: string;
+  readonly outcome: 'passed' | 'failed' | 'cancelled' | 'timed-out' | 'error';
+  readonly complete: boolean;
+  readonly assisted: boolean;
+}
+
 export interface ChallengeQueryHost {
   /** Writes training SQL into the page's existing editor (never a second editor). */
   setEditorSql(sql: string): void;
@@ -86,6 +124,27 @@ export interface ChallengeQueryHost {
   confirmReset(): boolean | Promise<boolean>;
   /** Closes the training editor identity when the page is left. */
   relinquishEditor(): void;
+  /**
+   * Optional: the page's admitted native attempt identity is now known (or has
+   * been cleared). Called only from the real attempt-restore/start path.
+   */
+  onAttemptContext?(context: ChallengeNativeAttemptContext | undefined): void;
+  /**
+   * Optional: one actual service submission settled against every required
+   * part. Called after the generation fence, never for an acknowledgement, a
+   * preview, a row count or an absent result.
+   */
+  onValidatedAttempt?(validation: ChallengeNativeValidation): void;
+  /**
+   * Optional: the exact package-declared manifest/fixture paths this page's
+   * challenge route is admitted with, from the native training owner. When it
+   * answers, those bytes are the only ones read; otherwise the ordinary
+   * canonical project path is used.
+   */
+  declaredChallengeAssets?(
+    ref: IProjectRef,
+    pin: ChallengeRoutePin,
+  ): ChallengeDeclaredAssets | undefined;
 }
 
 export interface ChallengePartFeedback {
@@ -131,6 +190,23 @@ const MAX_FEEDBACK_MESSAGE = 600;
  * normally enough; the bound keeps a pathological storage hook from looping.
  */
 const MAX_ATTEMPT_START_RETRIES = 3;
+
+/**
+ * An independent copy of the native owner's declared asset map, so a later
+ * caller mutation cannot retarget an open that already started.
+ */
+function copyDeclaredAssets(
+  source: ChallengeDeclaredAssets | undefined,
+): ChallengeDeclaredAssets | undefined {
+  if (source === undefined) return undefined;
+  return {
+    manifest: { ...source.manifest },
+    fixtures: source.fixtures.map((entry) => ({
+      fixtureId: entry.fixtureId,
+      asset: { ...entry.asset },
+    })),
+  };
+}
 
 export function parseChallengeRoute(
   data: unknown,
@@ -517,6 +593,8 @@ export class ChallengePageCoordinator {
   #lastPinKey = '';
   #suspended = false;
   #installed = false;
+  /** Monotonic per-page submission generation reported to an external waiter. */
+  #submissionGeneration = 0;
   /** The retained drafts of the one shared editor, one per SQL part. */
   #sqlDraftByPart = new Map<string, string>();
   /** In-memory only: first-release persistence keeps no solve duration. */
@@ -710,12 +788,16 @@ export class ChallengePageCoordinator {
     const { ref, pin, controller, generation } = options;
     try {
       const source = challengeGithubSource(ref, pin.commit);
+      const declaredAssets = copyDeclaredAssets(
+        this.#host?.declaredChallengeAssets?.(ref, pin),
+      );
       const assets = githubChallengeAssetReader({
         reader: this.#binary,
         projectRef: source,
         commit: pin.commit,
         signal: controller.signal,
         generation: () => this.#generation,
+        ...(declaredAssets === undefined ? {} : { declaredAssets }),
       });
       const service = new ChallengeExecutionService({
         assets,
@@ -728,6 +810,7 @@ export class ChallengePageCoordinator {
         projectPin: { kind: 'git-commit', commit: pin.commit },
         challengeId: pin.challengeId,
         revision: pin.revision,
+        ...(declaredAssets === undefined ? {} : { declaredAssets }),
       });
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#service = service;
@@ -737,6 +820,7 @@ export class ChallengePageCoordinator {
       this.#restoreAttempt(bundle);
       this.phase.set('ready');
       this.error.set(undefined);
+      this.#publishAttemptContext();
       if (this.#attempt !== undefined)
         this.#host?.setEditorSql(this.#editorSql);
     } catch (error) {
@@ -905,9 +989,14 @@ export class ChallengePageCoordinator {
     if (bundle === undefined || service === undefined || host === undefined)
       return;
     const generation = this.#generation;
+    // The exact native attempt this submission belongs to. A stale lease can
+    // make the store adopt a different active attempt below; the finished
+    // grading must then stay attributed to the attempt that actually ran.
+    const submittedAttemptId = this.#attempt?.attemptId;
     this.submitting.set(true);
     this.notice.set(undefined);
     this.#host?.setRunError(undefined);
+    const submissionGeneration = ++this.#submissionGeneration;
     // Grading compute is never part of the learner's solve time. A query pause
     // excludes the whole submission interval; an existing manual/hidden pause
     // stays in the set and is not resumed by this call.
@@ -917,6 +1006,21 @@ export class ChallengePageCoordinator {
     try {
       const result = await service.submit(bundle, this.#answers(bundle.manifest));
       if (generation !== this.#generation) return;
+      if (this.#attempt?.attemptId !== submittedAttemptId) {
+        // The page adopted a different store-owned attempt while grading ran
+        // (for example a stale editor write after another page replaced it).
+        // This result belongs to the captured attempt only: never apply it to
+        // the adopted one, record it under that one or publish it.
+        const pins = this.#pins;
+        if (pins !== undefined) this.#adoptStoredAttempt(pins);
+        this.announcement.set(
+          'Grading finished for an attempt that is no longer shown.',
+        );
+        this.notice.set(
+          'The attempt changed while grading, so this result was not recorded for it. The store-owned attempt is shown instead.',
+        );
+        return;
+      }
       this.submission.set(result);
       this.completed.update((value) => value || result.complete);
       if (!result.complete) {
@@ -928,7 +1032,17 @@ export class ChallengePageCoordinator {
         finished = true;
       }
       this.#syncTimer();
-      this.#persistAttempt();
+      // The write is fenced to the exact attempt that was graded, so a stale
+      // lease can never write this result into a replacement attempt.
+      const persisted = this.#persistAttempt(submittedAttemptId);
+      const published = persisted && submittedAttemptId !== undefined;
+      if (published && submittedAttemptId !== undefined) {
+        this.#publishValidation(
+          result,
+          submissionGeneration,
+          submittedAttemptId,
+        );
+      }
       if (result.cancelled) {
         this.announcement.set('Grading was cancelled.');
         this.notice.set(
@@ -961,6 +1075,14 @@ export class ChallengePageCoordinator {
           'Grading complete. The attempt is not complete yet.',
         );
         this.notice.set(undefined);
+      }
+      if (!published) {
+        // A dead/superseded lease adopted store-owned history instead of
+        // recording this attempt. Never publish this grading against the
+        // adopted attempt: say so and leave the store's attempt authoritative.
+        this.notice.set(
+          'The attempt changed while grading, so this result was not recorded for it. The store-owned attempt is shown instead.',
+        );
       }
     } catch (error) {
       if (generation === this.#generation) {
@@ -1277,6 +1399,93 @@ export class ChallengePageCoordinator {
     );
   }
 
+  /**
+   * Publishes exactly the native attempt this page restored or created. This is
+   * the only source of an attempt identity for an external waiter; it is called
+   * from the real attempt owner path, never from a URL, a rendering effect or a
+   * caller-supplied value.
+   */
+  #publishAttemptContext(): void {
+    const host = this.#host;
+    if (host?.onAttemptContext === undefined) return;
+    const manifest = this.manifest();
+    const pin = this.pin();
+    const attempt = this.#attempt;
+    if (
+      manifest === undefined ||
+      pin === undefined ||
+      attempt === undefined ||
+      this.phase() !== 'ready' ||
+      this.#bundle === undefined
+    ) {
+      host.onAttemptContext(undefined);
+      return;
+    }
+    host.onAttemptContext({
+      challengeId: manifest.challengeId,
+      revision: manifest.revision,
+      commit: pin.commit,
+      attemptId: attempt.attemptId,
+      nextSubmissionGeneration: this.#submissionGeneration + 1,
+      definitionDigest: this.#bundle.definitionDigest,
+    });
+  }
+
+  /**
+   * Reports one settled native submission. `complete` is the execution owner's
+   * whole-attempt verdict; assistance is orthogonal. No structural guess is
+   * reported when no result exists (a thrown grading failure leaves the attempt
+   * incomplete and publishes nothing).
+   */
+  #publishValidation(
+    result: ChallengeSubmissionResult,
+    submissionGeneration: number,
+    submittedAttemptId: string,
+  ): void {
+    const host = this.#host;
+    if (host?.onValidatedAttempt === undefined) return;
+    const manifest = this.manifest();
+    const pin = this.pin();
+    const attempt = this.#attempt;
+    if (
+      manifest === undefined ||
+      pin === undefined ||
+      attempt === undefined ||
+      attempt.attemptId !== submittedAttemptId ||
+      this.#bundle === undefined ||
+      this.#bundle.definitionDigest !== result.definitionDigest
+    ) {
+      return;
+    }
+    const deadline = result.errors.some(
+      (error) => error.code === 'submission_deadline',
+    );
+    const outcome: ChallengeNativeValidation['outcome'] = result.cancelled
+      ? 'cancelled'
+      : deadline
+        ? 'timed-out'
+        : result.complete
+          ? 'passed'
+          : result.errors.length > 0
+            ? 'error'
+            : 'failed';
+    host.onValidatedAttempt({
+      challengeId: manifest.challengeId,
+      revision: manifest.revision,
+      commit: pin.commit,
+      attemptId: attempt.attemptId,
+      submissionGeneration,
+      definitionDigest: this.#bundle.definitionDigest,
+      outcome,
+      complete: outcome === 'passed' && result.complete,
+      assisted: this.hintsRevealed() > 0 || this.revealed(),
+    });
+    // A failed attempt may be corrected and submitted again. Republishing the
+    // attempt context advances the next generation an external waiter binds, so
+    // the next genuine submit can match without weakening stale-reply fencing.
+    this.#publishAttemptContext();
+  }
+
   #setPin(pin: ChallengeRoutePin): void {
     this.pin.set(pin);
     this.#lastPinKey = `${pin.challengeId}@${String(pin.revision)}@${pin.commit}`;
@@ -1437,6 +1646,7 @@ export class ChallengePageCoordinator {
     this.revealed.set(attempt.revealed);
     this.retries.set(attempt.retries);
     this.completed.set(attempt.completed);
+    this.#publishAttemptContext();
     this.attemptsHistory.set(this.#state?.attempts ?? []);
     this.submission.set(undefined);
     this.structuredSelections.set({});
@@ -1502,12 +1712,22 @@ export class ChallengePageCoordinator {
     this.#editorSql = selected === undefined ? '' : (drafts.get(selected) ?? '');
   }
 
-  #persistAttempt(): void {
+  #persistAttempt(expectedAttemptId?: string): boolean {
     const state = this.#state;
     const pins = this.#pins;
     const attempt = this.#attempt;
     if (state === undefined || pins === undefined || attempt === undefined)
-      return;
+      return false;
+    if (
+      expectedAttemptId !== undefined &&
+      attempt.attemptId !== expectedAttemptId
+    ) {
+      // A grading result may only ever be recorded under the exact attempt
+      // that ran. The page adopted another store-owned attempt meanwhile, so
+      // refuse before building or writing anything and show the store's one.
+      this.#adoptStoredAttempt(pins);
+      return false;
+    }
     const updated: ChallengeAttemptRecord = {
       ...attempt,
       ...(this.mode() === undefined ? {} : { mode: this.mode() }),
@@ -1530,7 +1750,7 @@ export class ChallengePageCoordinator {
     const lease = this.#lease;
     if (lease === undefined) {
       this.#adoptStoredAttempt(pins);
-      return;
+      return false;
     }
     const written = this.#attemptStore.update(
       this.identity(),
@@ -1542,7 +1762,7 @@ export class ChallengePageCoordinator {
       // A dead or superseded lease must not remove or rewrite what another
       // page retained. Adopt the store-owned history instead.
       this.#adoptStoredAttempt(pins);
-      return;
+      return false;
     }
     if (written.lease !== undefined) this.#lease = written.lease;
     if (written.state !== undefined) {
@@ -1568,6 +1788,9 @@ export class ChallengePageCoordinator {
     // address or identity/credential authority) or the page reloads.
     if (written.evictionNotice !== undefined)
       this.evictionNotice.set(written.evictionNotice);
+    // The published attempt must still be the one this write recorded. A store
+    // write that applied for a different native attempt is never this result's.
+    return this.#attempt?.attemptId === updated.attemptId;
   }
 
   /**
@@ -1701,6 +1924,7 @@ export class ChallengePageCoordinator {
     this.announcement.set(undefined);
     this.#sqlDraftByPart = new Map();
     this.#editorSql = '';
+    this.#host?.onAttemptContext?.(undefined);
   }
 
   /** Removes every trace of the old challenge identity after an invalid address. */
@@ -1757,6 +1981,7 @@ export class ChallengePageCoordinator {
     this.#host?.clearResult();
     this.#host?.setRunning(false);
     this.#host?.setEditorSql('');
+    this.#host?.onAttemptContext?.(undefined);
   }
 }
 

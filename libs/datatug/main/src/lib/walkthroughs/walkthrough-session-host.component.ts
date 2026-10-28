@@ -71,6 +71,7 @@ export function deepestPrimaryRoute(
         <sneat-datatug-walkthrough-shell
           [view]="view"
           (shellCommand)="owner.runShellCommand($event)"
+          (dialogueCommand)="owner.runDialogueCommand($event)"
         />
       }
     }
