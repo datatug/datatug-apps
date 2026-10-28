@@ -467,16 +467,6 @@ async function beginRun(
   return started;
 }
 
-async function beginNextPage(
-  page: Page,
-  provider: ProviderCase,
-  fixture: BrowserProviderFixtureState,
-): Promise<Request> {
-  const started = waitForNativeQueryStart(page, provider, fixture);
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  return started;
-}
-
 /**
  * Cancels the request the browser actually started, through the normal editor
  * control, and requires the browser to report that same request aborted. It
@@ -702,17 +692,20 @@ async function journey(
   await assertNoRunFailure(page);
   await expectCancelledBeforeForward(page, provider, fixture, runOffset);
 
-  // First page, then cancel a later-page request without corrupting it.
+  // First page, then a later actual fetch must abort without corrupting the
+  // page already shown. A new Run is that later fetch: the provider returns all
+  // 250 rows in one request and the grid pages them locally, so `Next` is not a
+  // provider call and cannot stand in for one.
   await runToFirstPage(page);
   const firstIds = await exportIds(page);
   expect(firstIds).toHaveLength(100);
   await assertNativePage(page, provider, firstIds);
-  const pageOffset = readFileSync(log, 'utf8').length;
-  const nextStarted = await beginNextPage(page, provider, fixture);
-  await cancelNativeRequest(page, nextStarted);
+  const laterOffset = readFileSync(log, 'utf8').length;
+  const laterStarted = await beginRun(page, provider, fixture);
+  await cancelNativeRequest(page, laterStarted);
   await expectPage(page, /Rows 1.*100/u, 100);
   await assertNoRunFailure(page);
-  await expectCancelledBeforeForward(page, provider, fixture, pageOffset);
+  await expectCancelledBeforeForward(page, provider, fixture, laterOffset);
 
   // A fresh run proves every page, with no duplicate and no silent cap.
   await runToFirstPage(page);
