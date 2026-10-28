@@ -32,6 +32,10 @@ import {
   verifyIncidentReplayCheckout,
   type IncidentReplayChapterId,
 } from './incident-replay-content';
+import {
+  advanceCompletedChapter,
+  INCIDENT_REPLAY_GUIDED_STEPS,
+} from './walkthrough-chapter-advance';
 
 /**
  * The actual, published Phantom Orders replay.
@@ -60,6 +64,15 @@ const CHAPTER_INDEX: Readonly<Record<IncidentReplayChapterId, number>> = {
   'root-cause': 5,
   prevention: 6,
 };
+
+/** The authored chapter after this one, or `null` for the story's last chapter. */
+function followingChapterTitle(
+  chapterId: IncidentReplayChapterId,
+): string | null {
+  const nextIndex = CHAPTER_INDEX[chapterId];
+  if (nextIndex >= INCIDENT_REPLAY_CHAPTER_IDS.length) return null;
+  return INCIDENT_REPLAY_CHAPTER_TITLES[INCIDENT_REPLAY_CHAPTER_IDS[nextIndex]];
+}
 
 test.beforeAll(() => {
   verifyIncidentReplayCheckout(PIN.dir);
@@ -307,13 +320,14 @@ async function runChapter(
       await expect(feedback).toContainText(`(${fixtureId}) · pass`);
     }
   }
-  await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeHidden({
-    timeout: 60_000,
+  // The pass releases the authored debrief. Advance through the chapter's
+  // declared completed steps one real Next at a time so the exit label names
+  // the chapter it actually opens.
+  await advanceCompletedChapter(page, {
+    chapterTitle: INCIDENT_REPLAY_CHAPTER_TITLES[chapterId],
+    guidedSteps: INCIDENT_REPLAY_GUIDED_STEPS,
+    nextChapterTitle: followingChapterTitle(chapterId),
   });
-
-  if (chapterId !== 'prevention') {
-    await page.getByTestId('walkthrough-shell-next').click();
-  }
 }
 
 test.describe('published Phantom Orders replay', () => {
@@ -503,10 +517,11 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     await expect(status).toHaveAttribute('data-status', 'pending');
 
     await submitAndExpectComplete(page);
-    await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeHidden({
-      timeout: 60_000,
+    await advanceCompletedChapter(page, {
+      chapterTitle: INCIDENT_REPLAY_CHAPTER_TITLES['retry-evidence'],
+      guidedSteps: INCIDENT_REPLAY_GUIDED_STEPS,
+      nextChapterTitle: INCIDENT_REPLAY_CHAPTER_TITLES['root-cause'],
     });
-    await page.getByTestId('walkthrough-shell-next').click();
 
     await runChapter(page, 'root-cause');
     await runChapter(page, 'prevention', { check: true });
