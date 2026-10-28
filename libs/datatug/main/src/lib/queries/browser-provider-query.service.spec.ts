@@ -264,6 +264,67 @@ describe('browser provider query execution', () => {
     await session.dispose();
   });
 
+  it('never admits a page whose provider promise resolves just before the page abort', async () => {
+    const limits: (number | undefined)[] = [];
+    const cursors: number[] = [];
+    const held: Array<ReturnType<typeof deferred<BrowserProviderQueryPage>>> = [];
+    // Deliberately not `async`: the adapter must hand back the very deferred
+    // promise the test resolves, so its `.then` reaction is queued ahead of the
+    // abort microtask below. An `async` wrapper would adopt the promise and add
+    // a tick, hiding the ordering this regression is about.
+    const executor: BrowserProviderQueryExecutor = {
+      queryWithSignal: (query) => {
+        limits.push(query.limit);
+        const after = query.startAfter?.values[0];
+        const from = typeof after === 'number' ? after : 0;
+        cursors.push(from);
+        if (from === 0) return Promise.resolve(page(namedRows(0, 100), [100]));
+        if (from === 100 && held.length === 0) {
+          const nativePage = deferred<BrowserProviderQueryPage>();
+          held.push(nativePage);
+          return nativePage.promise;
+        }
+        return Promise.resolve(page(
+          namedRows(from, from === 200 ? 50 : 100),
+          from + 100 < 250 ? [from + 100] : undefined,
+        ));
+      },
+    };
+    const session = service.start(
+      request({ definition: limitedDefinition(250) }),
+      plan(binding(executor)),
+    );
+    const first = await session.result;
+    const firstRows = Array.from({ length: 100 }, (_, index) => index);
+    expect(numberedPage(first.recordset.rows)).toEqual(firstRows);
+
+    const moving = session.getPage(1);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    // Resolve the native provider page first: that queues the abort wrapper's
+    // resolution continuation. Aborting on the next microtask then lands after
+    // the wrapper settles but before the admission continuation runs.
+    held[0].resolve(page(namedRows(100, 100), [200]));
+    queueMicrotask(() => session.abortPage());
+    await expect(moving).rejects.toMatchObject({ name: 'AbortError' });
+
+    // The cancelled response, its rows and its cursor were not admitted or
+    // cached: the retry must reach the provider again with the same cursor.
+    expect(numberedPage(first.recordset.rows)).toEqual(firstRows);
+    expect(numberedPage(await session.getPage(1))).toEqual(
+      Array.from({ length: 100 }, (_, index) => 100 + index),
+    );
+    expect(numberedPage(await session.getPage(2))).toEqual(
+      Array.from({ length: 50 }, (_, index) => 200 + index),
+    );
+    expect(cursors).toEqual([0, 100, 100, 200]);
+    expect(limits).toEqual([100, 100, 100, 100]);
+    const completion = await session.getPageWithMetadata(2);
+    expect(completion.totalRows).toBe(250);
+    expect(completion.hasMore).toBe(false);
+    expect(completion.truncated).toBe(false);
+    await session.dispose();
+  });
+
   it('charges an aborted later page to the page budget instead of making the attempt free', async () => {
     let laterAttempts = 0;
     const executor: BrowserProviderQueryExecutor = {

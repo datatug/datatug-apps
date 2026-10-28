@@ -554,15 +554,21 @@ export class BrowserProviderQueryService {
         : prepared.providerQuery;
       const attemptController = new AbortController();
       pageController = attemptController;
+      const attemptSignal = AbortSignal.any([signal, attemptController.signal]);
       let page: ReturnType<typeof readPage>;
       try {
-        page = await invoke(
-          query,
-          AbortSignal.any([signal, attemptController.signal]),
-        );
+        page = await invoke(query, attemptSignal);
       } finally {
         if (pageController === attemptController) pageController = undefined;
       }
+      // A provider promise can settle (and resolve callWithAbort's wrapper)
+      // just before abortPage runs, or the abort can land between the adapter
+      // resolving and this continuation. `callWithAbort` cannot reject a
+      // wrapper that already resolved, so re-check every cause at this
+      // admission boundary: no row, column, cursor, exhaustion or budget from
+      // a cancelled attempt may be committed. The request was charged above
+      // and stays charged, so a retry is still accounted for.
+      if (attemptSignal.aborted) throw failure();
       if (cursor && page.nextCursor && cursorEquals(cursor, page.nextCursor))
         throw new QueryDispatchError('The browser provider returned a repeated continuation cursor.');
       ensureColumns(page.records);
