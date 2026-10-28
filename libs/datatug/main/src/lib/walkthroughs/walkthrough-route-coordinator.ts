@@ -4293,7 +4293,7 @@ export class WalkthroughRouteCoordinator {
         messageCount += 1;
         continue;
       }
-      const marker = this.#dialogueMarkerView(step, context);
+      const marker = this.#dialogueMarkerView(step);
       if (marker !== undefined) items.push(marker);
     }
     const ticket = state.wait ?? undefined;
@@ -4342,7 +4342,6 @@ export class WalkthroughRouteCoordinator {
 
   #dialogueMarkerView(
     step: WalkthroughChatwrightStep,
-    context: DialogueSegmentContext,
   ): WalkthroughDialogueMarkerView | undefined {
     if (step.type === 'chat.message') return undefined;
     const marker = step.marker;
