@@ -14,6 +14,8 @@ const repository = 'fabric-fixture/public-data';
 // A GitHub project at a non-default ref: the canonical `?ref=` address (project-url.ts; `@<ref>` was dropped).
 const project = `/project/github.com/${repository}/sample/-`;
 const ref = `ref=${revision}`;
+const savedDefinitionPath = 'sample/queries/pending.query.json';
+const savedDefinitionUrl = `https://raw.githubusercontent.com/${repository}/${revision}/${savedDefinitionPath}`;
 const fixtures = resolve(
   'libs/datatug/main/src/lib/queries/fixtures/public-data-fabric/representation',
 );
@@ -128,7 +130,7 @@ async function installMetadata(
       },
     ),
     'sample/dbmodels/test/main/tables/Customer/table.json': '{}',
-    'sample/queries/pending.query.json': JSON.stringify(saved),
+    [savedDefinitionPath]: JSON.stringify(saved),
     'sample/queries/pending.query.tugql.yaml': '{}',
   };
   const tree = new Map<string, string>();
@@ -354,7 +356,15 @@ test('reopening a saved pending plan keeps its pins without automatic metadata o
   page,
 }, testInfo) => {
   const traffic = await installMetadata(page, { failure: 'checksum' });
+  const savedDefinitionResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      response.url() === savedDefinitionUrl,
+  );
   await page.goto(`${project}/query/pending?id=pending&${ref}`);
+  const savedDefinition = await savedDefinitionResponse;
+  expect(savedDefinition.status()).toBe(200);
+  await savedDefinition.finished();
   const view = activePage(page);
   await expect(
     view.getByText('Saved public-data lookup', { exact: true }),
