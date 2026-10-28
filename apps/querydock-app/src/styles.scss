@@ -1,8 +1,10 @@
+@use '../../../libs/querydock-ui/src/lib/palette';
 @use './homepage.scss';
 @import '@ionic/angular/css/core.css';
 @import '@ionic/angular/css/normalize.css';
 @import '@ionic/angular/css/structure.css';
 @import '@ionic/angular/css/typography.css';
+@import '@ionic/angular/css/palettes/dark.class.css';
 html,
 body {
   min-width: 0;

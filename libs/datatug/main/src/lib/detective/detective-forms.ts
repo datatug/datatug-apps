@@ -272,6 +272,106 @@ export function parseScalar(
   }
 }
 
+/**
+ * Core's `detective.engine.validateValidator` accepts a row-count expectation
+ * only as a set-scoped `integer` TypedValue holding a canonical decimal string
+ * for a non-negative signed 64-bit count. Other validator kinds keep the
+ * existing `number` semantics; Core never reads their expected value.
+ */
+const MAX_ROW_COUNT = 9223372036854775807n;
+
+/**
+ * One authoring "Expected" field as the TypedValue the project store validates.
+ * `empty` preserves the Step editor's rule that clearing the field is an error;
+ * the query-local and published editors clear the expectation instead.
+ */
+export function parseExpectedValue(
+  raw: string,
+  kind: ValidatorDefinition['kind'] | '' | undefined,
+  empty: 'unset' | 'required' = 'unset',
+): DetectiveValue | undefined {
+  if (kind === 'row-count') {
+    if (!raw.trim())
+      throw new Error('Enter the expected number of rows (0 or more).');
+    let value: DetectiveValue;
+    try {
+      value = parseScalar(raw, 'integer');
+    } catch {
+      throw new Error(
+        'Enter the expected number of rows as a whole number (0 or more).',
+      );
+    }
+    if (value.type !== 'integer' || value.value.startsWith('-'))
+      throw new Error(
+        'Enter the expected number of rows as a whole number (0 or more).',
+      );
+    if (BigInt(value.value) > MAX_ROW_COUNT)
+      throw new Error(
+        `Enter the expected number of rows as a whole number of at most ${MAX_ROW_COUNT}.`,
+      );
+    return value;
+  }
+  if (raw.trim()) return parseScalar(raw, 'number');
+  if (empty === 'required') throw new Error('Enter a finite number.');
+  return undefined;
+}
+
+/**
+ * A reused expectation converted for a changed assertion (kind). Switching to
+ * row-count turns a whole-number expectation into the integer shape Core
+ * accepts; a value that cannot be converted is returned unchanged so the
+ * author does not lose it, and `rowCountProblem` reports it instead.
+ *
+ * Only a safe integer may be converted: a `number` expectation was parsed
+ * through IEEE-754, so a count above `Number.MAX_SAFE_INTEGER` is already
+ * rounded (e.g. 9007199254740993 becomes 9007199254740992) and `String()` would
+ * turn that wrong value into a row count Core accepts and saves silently. Such
+ * an expectation stays visible and blocked until the author re-enters the
+ * count in the row-count field, which parses the exact decimal string.
+ */
+export function expectedOnKindChange(
+  kind: ValidatorDefinition['kind'] | '' | undefined,
+  expected: DetectiveValue | undefined,
+): DetectiveValue | undefined {
+  if (kind !== 'row-count' || !expected) return expected;
+  const text =
+    expected.type === 'integer'
+      ? expected.value
+      : expected.type === 'number' && Number.isSafeInteger(expected.value)
+        ? String(expected.value)
+        : undefined;
+  if (text === undefined) return expected;
+  try {
+    return parseExpectedValue(text, 'row-count');
+  } catch {
+    return expected;
+  }
+}
+
+/**
+ * Why the project store would reject this row-count assertion, if it would:
+ * Core pairs the integer expectation with set scope.
+ */
+export function rowCountProblem(
+  kind: ValidatorDefinition['kind'] | '' | undefined,
+  scope: ValidatorDefinition['scope'],
+  expected: DetectiveValue | undefined,
+): string | undefined {
+  if (kind !== 'row-count') return undefined;
+  if (scope !== 'set') return 'A row-count assertion needs set scope.';
+  if (!expected) return 'Enter the expected number of rows (0 or more).';
+  if (expected.type !== 'integer')
+    return 'A row-count expectation must be a whole number of rows.';
+  try {
+    parseExpectedValue(expected.value, 'row-count');
+    return undefined;
+  } catch (error) {
+    return error instanceof Error
+      ? error.message
+      : 'Enter the expected number of rows (0 or more).';
+  }
+}
+
 export function parseInputValue(
   raw: string,
   type: DetectiveValue['type'],

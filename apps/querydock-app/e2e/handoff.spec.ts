@@ -61,6 +61,7 @@ test('handoff: unsaved complete snapshot crosses origins privately, creates a fr
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const popup = await popupPending;
+  await popup.emulateMedia({ colorScheme: 'dark' });
   await expect(
     popup.getByRole('status').filter({ hasText: 'Ready to run ·' }),
   ).toBeVisible();
@@ -69,6 +70,11 @@ test('handoff: unsaved complete snapshot crosses origins privately, creates a fr
   for (const editor of await editors.all()) {
     await expect(editor).toHaveCSS('background-color', 'rgb(17, 24, 39)');
     await expect(editor).toHaveCSS('color', 'rgb(249, 250, 251)');
+  }
+  await popup.getByTestId('theme-light').click();
+  for (const editor of await editors.all()) {
+    await expect(editor).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(editor).toHaveCSS('color', 'rgb(31, 41, 55)');
   }
   expect(await exported(popup)).toEqual(original);
   await expect(popup.locator('.result-summary')).toHaveCount(0);
