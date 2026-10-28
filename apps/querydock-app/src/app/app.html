@@ -87,6 +87,13 @@
   (cloneRequested)="cloneWorkspace()"
   (handoffRequested)="openInDataTug()"
 >
+  @if (demoContext(); as source) {
+  <section class="demodb-source" aria-label="Example source">
+    <p><a [href]="source.backHref">← Back to {{ source.dataset }} in DemoDB</a></p>
+    <p>{{ source.message }}</p>
+    <small>Teaching subset · source revision {{ source.revision }}</small>
+  </section>
+  }
   @if (handoffRecovery()) {
   <section class="handoff-recovery">
     <p>{{ publicNotice() }}</p>

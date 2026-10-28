@@ -91,6 +91,12 @@ const where = (request?: Request) => (JSON.parse(request?.body ?? '{}') as { whe
 describe('DemoLogsPageComponent', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('retains an allowlisted source return link and distinguishes live log reads from a pinned page',async()=>{
+    const back='https://shipping-logs.demodb.dev/tables/baseline/?rows=retained#data';
+    const {el}=await setup({source:'shipping-logs',collection:'baseline',returnTo:back,order:'11045'},{rows:[shippingRow],expectRows:1});
+    expect(el.querySelector('.source-context a')?.getAttribute('href')).toBe(back);
+    expect(el.querySelector('.source-context')?.textContent).toContain('live read-only');
+  });
   it('opens the first declared source on a hosted visit and reads the public provider in place (Act 5)', async () => {
     const { requests, el, fixture } = await setup({ order: '11045' }, { rows: [shippingRow], expectRows: 1 });
     expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([

@@ -81,6 +81,27 @@ export async function getOvdbRecord(connection: OvdbConnection, collection: stri
   return record.exists ? { key: record.key.path, data: record.data ?? {} } : undefined;
 }
 
+/** Resolve an exact native primary key, including composite keys, outside the first page. */
+export async function getOvdbRecordByFields(
+  connection: OvdbConnection, collection: string, key: Readonly<Record<string, string | number | boolean>>,
+): Promise<OvdbRow | undefined> {
+  const primaryKey = ovdbCollectionSchema(connection.descriptor, collection)?.primaryKey ?? [];
+  if (connection.descriptor.capabilities.query !== true || !primaryKey.length ||
+    primaryKey.length !== Object.keys(key).length || !primaryKey.every((field) => Object.hasOwn(key, field))) {
+    throw new TypeError('This record link does not match an addressable primary key of this table.');
+  }
+  if (!Object.values(key).every((value) => typeof value === 'string' && value.length <= 1024 || typeof value === 'boolean' || typeof value === 'number' && Number.isSafeInteger(value))) {
+    throw new TypeError('This record link contains an unsupported key value.');
+  }
+  const page = await ovdbDatabase(connection).query<Record<string, unknown>>({
+    source: { kind: 'collection', name: collection },
+    filters: primaryKey.map((field) => ({ field, operator: '==', value: key[field] })), orders: [], limit: 2,
+  });
+  if (page.records.length > 1) throw new TypeError('The linked primary key did not identify a unique record.');
+  const record = page.records[0];
+  return record ? { key: record.key.path, data: record.data ?? {} } : undefined;
+}
+
 /** Creation requires a typed, addressable key and fields this form can supply. */
 export function ovdbCreateKeyField(descriptor: OvdbDescriptor, collection: string): string | undefined {
   if (descriptor.capabilities.write !== true) return undefined;

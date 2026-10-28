@@ -1,3 +1,4 @@
+import { demoDbContext, type DemoDbContext } from './demodb-context';
 import {
   fragmentValues,
   withFragmentValue,
@@ -170,6 +171,7 @@ export class App extends LocalWorkspaceController {
   readonly publicNotice = signal('');
   readonly copiedLink = signal('');
   readonly curatedError = signal(false);
+  readonly demoContext = signal<DemoDbContext | undefined>(undefined);
   readonly pendingDeletions = computed(() =>
     Object.entries(this.publication.metadata()).flatMap(([localId, data]) =>
       data.deletions.map((value) => ({ ...value, localId })),
@@ -804,6 +806,7 @@ export class App extends LocalWorkspaceController {
       );
   }
   async openRoute(): Promise<void> {
+    this.demoContext.set(demoDbContext(location.href));
     this.#queryRouteReady = false;
     this.#querySource = sourceAddress(location.href);
     this.applyLocalRoute();
@@ -942,6 +945,7 @@ export class App extends LocalWorkspaceController {
         this.workspace.drafts.status().phase === 'saved' &&
         importedId === this.workspace.drafts.workspace().activeFiddleId
       ) {
+        if (this.demoContext()) window.dispatchEvent(new CustomEvent('demodb-handoff', { detail: { product: 'querydock', stage: 'ready' } }));
         // Strip private input only after its complete local draft is durably saved.
         if (portable) {
           history.replaceState(
@@ -982,6 +986,7 @@ export class App extends LocalWorkspaceController {
       )
         return;
       this.curatedError.set(!portable);
+      if (this.demoContext()) window.dispatchEvent(new CustomEvent('demodb-handoff', { detail: { product: 'querydock', stage: 'failed' } }));
       this.publicNotice.set(
         portable
           ? this.locale() === 'ru'

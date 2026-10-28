@@ -1,0 +1,1 @@
+{"id":"example-1","name":"Artists by track count","parameters":{},"sql":"SELECT Artist.Name, COUNT(Track.TrackId) AS Tracks FROM Artist JOIN Album USING (ArtistId) JOIN Track USING (AlbumId) GROUP BY Artist.ArtistId ORDER BY Tracks DESC LIMIT 10;"}

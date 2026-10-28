@@ -117,12 +117,16 @@ test.describe('DemoDB registry and DataTug catalog', () => {
     demodbGuard,
   }) => {
     const corpus = await loadCorpus(demodbGuard, request);
-    const registryIds = corpus.map((db) => db.localId).sort();
+    const sqliteCorpus = corpus.filter((db) => sqliteExport(db));
+    const registryIds = sqliteCorpus.map((db) => db.localId).sort();
     expect(
       registryIds,
-      'DemoDB registry datasets vs DataTug catalog datasets',
+      'SQLite-capable DemoDB editions vs DataTug catalog datasets',
     ).toEqual([...demoSqliteDatasetIds].sort());
-    for (const db of corpus) {
+    for (const db of corpus.filter((db) => !sqliteExport(db))) {
+      expect(demoSqliteCatalog[db.localId as keyof typeof demoSqliteCatalog], `${db.localId}: native non-SQLite sources must not claim a SQLite runtime`).toBeUndefined();
+    }
+    for (const db of sqliteCorpus) {
       const entry =
         demoSqliteCatalog[db.localId as keyof typeof demoSqliteCatalog];
       const file = sqliteExport(db);

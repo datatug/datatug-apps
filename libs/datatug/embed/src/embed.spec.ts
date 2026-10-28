@@ -147,7 +147,7 @@ describe('plain HTML custom elements', () => {
     const grid = document.createElement('datatug-grid'); grid.setAttribute('data-url', 'https://example.test/rows');
     document.body.append(grid); await tick();
     expect(grid.shadowRoot?.querySelectorAll('tbody tr')).toHaveLength(50);
-    expect(grid.shadowRoot?.textContent).toContain('120 of 120 rows');
+    expect(grid.shadowRoot?.textContent).toContain('1–50 of 120 matching rows · 120 total');
     (grid.shadowRoot?.querySelector('.pager button:last-child') as HTMLButtonElement).click();
     expect(grid.shadowRoot?.querySelector('tbody tr td')?.textContent).toBe('50');
   });
@@ -204,4 +204,29 @@ describe('plain HTML custom elements', () => {
     await (grid as HTMLElement & { refresh(): Promise<void> }).refresh();
     expect(grid.shadowRoot?.querySelector('[role=alert]')?.textContent).toContain('403): Denied');
   });
+  it('resolves a selected native key again after refresh and clears a deleted selection', async () => {
+    history.replaceState(null,'','/tables/Album/');
+    const fetcher = vi.mocked(fetch);
+    fetcher.mockResolvedValueOnce(json([{AlbumId:1},{AlbumId:2}]));
+    const grid = document.createElement('datatug-grid');
+    grid.setAttribute('data-url','https://example.test/albums.json'); grid.setAttribute('data-state-key','rows'); grid.setAttribute('data-primary-key','["AlbumId"]');
+    const selected = vi.fn(), cleared = vi.fn(); grid.addEventListener('datatug-select',selected); grid.addEventListener('datatug-selection-cleared',cleared);
+    document.body.append(grid); await tick();
+    const shadow=grid.shadowRoot;
+    if(!shadow)throw new Error('Grid shadow root missing.');
+    const first=shadow.querySelector<HTMLElement>('tbody tr');
+    if(!first)throw new Error('Grid has no selectable row.');
+    first.click();
+    expect(selected.mock.calls.at(-1)?.[0].detail.row.AlbumId).toBe(1);
+    fetcher.mockResolvedValueOnce(json([{AlbumId:2},{AlbumId:1}]));
+    await (grid as HTMLElement & {reload():Promise<void>}).reload(); await tick();
+    expect(selected.mock.calls.at(-1)?.[0].detail.row.AlbumId).toBe(1);
+    expect(shadow.querySelector('tr[aria-selected=true]')?.textContent).toBe('1');
+    fetcher.mockResolvedValueOnce(json([{AlbumId:2}]));
+    await (grid as HTMLElement & {reload():Promise<void>}).reload(); await tick();
+    expect(shadow.querySelector('tr[aria-selected=true]')).toBeNull(); expect(cleared).toHaveBeenCalled();
+    expect(shadow.textContent).toContain('not present');
+    history.replaceState(null,'','/');
+  });
+
 });

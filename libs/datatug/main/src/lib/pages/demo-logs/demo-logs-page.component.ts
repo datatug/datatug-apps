@@ -13,7 +13,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { AgGridReadyDirective } from '@datatug/ag-grid';
 import { AgGridAngular } from 'ag-grid-angular';
 import type { CellKeyDownEvent, FullWidthCellKeyDownEvent, ColDef, GridReadyEvent, SelectionChangedEvent } from 'ag-grid-community';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { demoDbReturnHref } from '../../demo-sqlite/demo-origin-context';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, type ParamMap } from '@angular/router';
 import {
   IonBackButton, IonButtons, IonContent, IonHeader, IonMenuButton,
@@ -91,6 +92,7 @@ function friendlyLogError(error: unknown, fallback: string): string {
           }
         </header>
 
+        @if (sourceReturn(); as href) { <section class="source-context" aria-label="Source context"><a [href]="href">← Back to the Shipping Logs table</a><p>This is a live read-only log source. Its current state can differ from the pinned DemoDB page. Only the identifier and time filters shown below are applied; the source page retains its other filters.</p></section> }
         <form class="evidence-filters" (submit)="submit($event)" aria-label="Log evidence filters">
           @if (sources().length) {
             <label>Log source
@@ -226,6 +228,11 @@ function friendlyLogError(error: unknown, fallback: string): string {
 export class DemoLogsPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly originParams = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  readonly sourceReturn = computed(() => {
+    const params = this.originParams();
+    return params.get('source') === 'shipping-logs' ? demoDbReturnHref(params.get('returnTo'), 'shipping-logs', params.get('collection') ?? 'baseline') : undefined;
+  });
   private readonly catalog = inject(LogSourceCatalogService);
   /** False on a hosted origin: no source on the visitor's own machine or network is offered or read. */
   protected readonly localSourcesAllowed = inject(APP_SERVED_FROM_LOOPBACK);
@@ -405,7 +412,9 @@ export class DemoLogsPageComponent {
     const view = this.view();
     if (!view) return;
     if (view.mode === 'adhoc') return this.load();
+    const returnTo = this.sourceReturn();
     const params = {
+      ...(returnTo ? { returnTo } : {}),
       source: view.sourceId ?? '', collection: view.collection, from: this.fromTime().trim(), to: this.toTime().trim(),
       ...Object.fromEntries(view.identifiers.map((identifier) => [identifier.param, this.values()[identifier.param]?.trim() ?? ''])),
     };
@@ -499,9 +508,11 @@ export class DemoLogsPageComponent {
       this.rows.set(result.records.map((record) => ({ key: record.key.path, data: record.data ?? {} })));
       this.applied.set({ ...view, values });
       this.state.set('ready');
+      if (this.sourceReturn()) window.dispatchEvent(new CustomEvent('demodb-handoff', { detail: { product: 'datatug', stage: 'ready' } }));
     } catch (error) {
       if (request !== this.#request) return;
       this.fail(error, 'The source could not be queried.');
+      if (this.sourceReturn()) window.dispatchEvent(new CustomEvent('demodb-handoff', { detail: { product: 'datatug', stage: 'failed' } }));
     }
   }
 

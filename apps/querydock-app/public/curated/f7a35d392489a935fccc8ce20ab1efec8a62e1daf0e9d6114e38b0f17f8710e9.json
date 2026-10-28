@@ -1,0 +1,1 @@
+{"id":"example-3","name":"Units sold by title","parameters":{},"sql":"SELECT titles.title, SUM(sales.qty) AS units_sold FROM sales JOIN titles USING (title_id) GROUP BY titles.title_id ORDER BY units_sold DESC, titles.title LIMIT 10;"}

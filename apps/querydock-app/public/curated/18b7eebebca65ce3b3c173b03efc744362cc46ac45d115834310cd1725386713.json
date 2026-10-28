@@ -1,0 +1,1 @@
+{"id":"example-1","name":"Current department assignments","parameters":{},"sql":"SELECT e.emp_no, e.first_name, e.last_name, d.dept_name, c.from_date FROM current_dept_emp AS c JOIN employees AS e USING (emp_no) JOIN departments AS d USING (dept_no) ORDER BY d.dept_name, e.last_name, e.first_name LIMIT 25;"}

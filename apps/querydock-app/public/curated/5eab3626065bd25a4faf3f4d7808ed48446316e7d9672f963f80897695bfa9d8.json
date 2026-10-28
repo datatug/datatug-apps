@@ -1,0 +1,1 @@
+{"id":"example-2","name":"Products on sales orders","parameters":{},"sql":"SELECT p.\"Name\", d.\"OrderQty\", d.\"UnitPrice\", d.\"LineTotal\" FROM \"Sales.SalesOrderDetail\" AS d JOIN \"Production.Product\" AS p USING (\"ProductID\") ORDER BY d.\"SalesOrderID\", d.\"SalesOrderDetailID\" LIMIT 20;"}

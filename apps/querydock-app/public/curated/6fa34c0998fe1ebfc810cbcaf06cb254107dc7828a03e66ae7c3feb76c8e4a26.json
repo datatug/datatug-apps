@@ -1,0 +1,1 @@
+{"id":"example-3","name":"Sales by store","parameters":{},"sql":"SELECT store, manager, total_sales FROM sales_by_store ORDER BY total_sales DESC;"}

@@ -477,3 +477,25 @@ test('sqlite3.wasm is served as application/wasm', async ({ request }) => {
   const bytes = await response.body();
   expect([...bytes.subarray(0, 4)]).toEqual([0x00, 0x61, 0x73, 0x6d]); // "\0asm": not the SPA's index.html
 });
+
+test('connected handoff opens an exact native key beyond the first page and retains the source context', async ({ page }) => {
+ const back = 'https://chinook.demodb.dev/tables/Album/?rows=%7B%22q%22%3A%22test%22%7D#data';
+ const params = new URLSearchParams({returnTo:back,sourceSha256:'7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15',sourceRevision:'b'.repeat(40),sourceFilter:'{"q":"test"}',recordKey:'{"AlbumId":200}'});
+ await page.goto('/demo/sqlite/chinook/table/Album?'+params);
+ await expect(page.getByTestId('ovdb-rows')).toBeVisible({timeout:90000});
+ await expect(page.getByTestId('record-field-AlbumId')).toContainText('200');
+ await expect(page.locator('.source-context a')).toHaveAttribute('href',back);
+ await expect(page.locator('.source-context')).toContainText('first page');
+ await page.reload();await expect(page.getByTestId('record-field-AlbumId')).toContainText('200',{timeout:90000});
+ params.set('recordKey','{"AlbumId":999999}');await page.goto('/demo/sqlite/chinook/table/Album?'+params);
+ await expect(page.getByTestId('record-link-notice')).toContainText('not found');await expect(page.getByTestId('ovdb-rows')).toBeVisible();
+});
+
+test('connected Shipping edition opens the published fixture and its native requests',async({page})=>{
+ await openDataset(page,'shipping','requests');await expect(page.getByTestId('ovdb-rows')).toContainText('11045');
+});
+test('connected composite key opens the exact pair rather than an ordinal',async({page})=>{
+ const params=new URLSearchParams({returnTo:'https://chinook.demodb.dev/tables/PlaylistTrack/',recordKey:'{"PlaylistId":18,"TrackId":597}'});
+ await page.goto('/demo/sqlite/chinook/table/PlaylistTrack?'+params);await expect(page.getByTestId('ovdb-rows')).toBeVisible({timeout:90000});
+ await expect(page.getByTestId('record-field-PlaylistId')).toContainText('18');await expect(page.getByTestId('record-field-TrackId')).toContainText('597');
+});

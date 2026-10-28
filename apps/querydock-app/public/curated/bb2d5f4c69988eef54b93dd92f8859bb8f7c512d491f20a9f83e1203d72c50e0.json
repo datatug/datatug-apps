@@ -1,0 +1,1 @@
+{"id":"example-3","name":"Purchase orders by vendor","parameters":{},"sql":"SELECT v.\"Name\", h.\"PurchaseOrderID\", h.\"OrderDate\", h.\"TotalDue\" FROM \"Purchasing.PurchaseOrderHeader\" AS h JOIN \"Purchasing.Vendor\" AS v ON v.\"BusinessEntityID\" = h.\"VendorID\" ORDER BY h.\"OrderDate\" DESC LIMIT 20;"}

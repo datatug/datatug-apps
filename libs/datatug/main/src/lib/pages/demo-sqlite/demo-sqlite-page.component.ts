@@ -1,3 +1,4 @@
+import { demoOriginContext } from '../../demo-sqlite/demo-origin-context';
 import { LogSourceCatalogService } from '../demo-logs/log-source-catalog.service';
 import { relatedLogEvidenceLinks, type LogSource } from '../demo-logs/log-source-declarations';
 import { demoDbOvdbDatabaseUrl } from '../../queries/demodb-ovdb';
@@ -94,6 +95,7 @@ addIcons({ arrowBackOutline });
     OvdbDatabaseBrowserComponent,
   ],
   styles: `
+    .source-context a {display:inline-flex;align-items:center;min-height:44px;}
     .demo-sqlite-progress { width: 100%; height: 8px; accent-color: var(--ion-color-primary); }
     /* The back link leads to the table list: say so where there is room, keep the arrow only on a phone. */
     @media (max-width: 575px) { .back-to-tables .back-label { display: none; } .back-to-tables ion-icon { margin: 0; } }
@@ -114,6 +116,12 @@ addIcons({ arrowBackOutline });
       </ion-toolbar>
     </ion-header>
     <ion-content color="light">
+            @if (originContext().backHref; as source) {
+              <ion-item lines="none" class="source-context" [color]="originContext().mismatch ? 'warning' : undefined">
+                <ion-label class="ion-text-wrap"><a [href]="source">Back to DemoDB ↗</a><p>{{ originContext().message }}</p>@if (originContext().revision) {<p>Source revision {{ originContext().revision.slice(0, 7) }}</p>}</ion-label>
+              </ion-item>
+            }
+
       @if (!entry()) {
         <ion-card data-testid="demo-sqlite-datasets">
           <ion-card-header>
@@ -222,6 +230,8 @@ addIcons({ arrowBackOutline });
                 [basePath]="basePath()"
                 [table]="tableParam()"
                 [focusRecordId]="focusRecordId()"
+                [focusRecordKey]="originContext().record"
+                [navigationQuery]="originNavigationQuery()"
                 [relatedEvidence]="relatedLogEvidence()"
                 [statusText]="persistent() ? 'Local copy ready' : 'Local copy (memory only)'"
                 [resetNote]="resetNote()"
@@ -283,6 +293,12 @@ export class DemoSqlitePageComponent implements ViewWillEnter {
     return dataset ? relatedLogEvidenceLinks(this.logSources(), demoDbOvdbDatabaseUrl(dataset), this.tableParam()) : [];
   });
   protected readonly entry = computed<DemoSqliteCatalogEntry | undefined>(() => findDemoSqliteDataset(this.datasetParam()));
+  private readonly originParams = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  protected readonly originContext = computed(() => demoOriginContext(this.originParams(), this.entry()?.dataset, this.tableParam(), this.entry()?.sha256));
+  protected readonly originNavigationQuery = computed(() => {
+    const origin = this.originContext(), params = this.originParams();
+    return origin.backHref ? { returnTo: origin.backHref, sourceRevision: origin.revision || undefined, sourceSha256: params.get('sourceSha256') || undefined, sourceFilter: params.get('sourceFilter') || undefined } : {};
+  });
   protected readonly session = signal<LocalDemoDbSession | undefined>(undefined);
   protected readonly state = computed<LocalDemoDbState>(() => this.session()?.state() ?? { kind: 'checking' });
   protected readonly basePath = computed(() => ['/demo', 'sqlite', this.entry()?.dataset ?? '']);
@@ -340,6 +356,15 @@ export class DemoSqlitePageComponent implements ViewWillEnter {
   });
 
   constructor() {
+    let lastHandoff = '';
+    effect(() => {
+      const state = this.state(), entry = this.entry();
+      if (!entry || !this.originContext().backHref || this.session()?.entry.dataset !== entry.dataset || !['ready', 'failed'].includes(state.kind)) return;
+      const identity = `${entry.dataset}:${this.tableParam() ?? ''}:${state.kind}`;
+      if (identity === lastHandoff) return;
+      lastHandoff = identity;
+      window.dispatchEvent(new CustomEvent('demodb-handoff', { detail: { product: 'datatug', dataset: entry.dataset, object: this.tableParam(), stage: state.kind === 'ready' ? 'ready' : 'failed' } }));
+    });
     effect(() => {
       if (!this.entry() || !this.tableParam() || this.logSources().length) return;
       this.logSourceCatalog.sources().then((sources) => this.logSources.set(sources), () => undefined);

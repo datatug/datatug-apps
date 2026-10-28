@@ -1,0 +1,1 @@
+{"id":"example-1","name":"Titles by publisher","parameters":{},"sql":"SELECT titles.title, publishers.pub_name, titles.price FROM titles LEFT JOIN publishers USING (pub_id) ORDER BY publishers.pub_name, titles.title;"}

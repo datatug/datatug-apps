@@ -94,7 +94,10 @@ describe('immutable curated article snapshots', () => {
         expect(snapshot.engineVersion).toBe('3.54.1');
         expect(snapshot.title).toBe(entry.title);
         expect(snapshot.queries[0].id).toBe(id);
-        expect(snapshot.schemaSql).toContain('Permission is hereby granted');
+        if (catalog.datasetId.startsWith('demodb-')) {
+          expect(snapshot.schemaSql).toContain('LICENSE');
+          expect(snapshot.seed.format).toBe('sql');
+        } else expect(snapshot.schemaSql).toContain('Permission is hereby granted');
         expect(
           CURATED_ROUTE.exec(
             `/sql/example/${catalogHash}/${id}/${entry.snapshotDigest}/`,

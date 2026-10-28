@@ -1,3 +1,4 @@
+import { demoSqliteDatasetIds } from '../../queries/demo-sqlite-catalog';
 import { ErrorLogger } from '@sneat/core';
 import { LogSourceCatalogService } from '../demo-logs/log-source-catalog.service';
 import { declaredShippingLogs } from '../demo-logs/log-source-declarations.spec-helper';
@@ -74,7 +75,8 @@ describe('DemoSqlitePageComponent', () => {
     const { q, el, loader } = await setup({});
     expect(q('demo-sqlite-datasets')?.textContent).toContain('Explore a DemoDB dataset');
     expect(q('dataset-sakila')?.getAttribute('href')).toBe('/demo/sqlite/sakila');
-    expect(el.querySelectorAll('[data-testid^="dataset-"]').length).toBe(6);
+    expect(el.querySelectorAll('[data-testid^="dataset-"]').length).toBe(demoSqliteDatasetIds.length);
+    expect(q('dataset-shipping')?.getAttribute('href')).toBe('/demo/sqlite/shipping');
     expect(loader).not.toHaveBeenCalled();
   });
 

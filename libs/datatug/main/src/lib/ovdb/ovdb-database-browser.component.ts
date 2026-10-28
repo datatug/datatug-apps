@@ -36,7 +36,7 @@ import {
 import { ResultFooterComponent } from '../components/result-footer/result-footer.component';
 import { OvdbConfirmService } from './ovdb-confirm.service';
 import { displayOvdbValue, ovdbFormFields, type OvdbDisplayValue } from './ovdb-record-form';
-import { getOvdbRecord, ovdbCreateKeyField, OVDB_PAGE_SIZE, describeOvdbError, listOvdbRows, resetOvdbDatabase, type OvdbRow } from './ovdb-records';
+import { getOvdbRecordByFields, getOvdbRecord, ovdbCreateKeyField, OVDB_PAGE_SIZE, describeOvdbError, listOvdbRows, resetOvdbDatabase, type OvdbRow } from './ovdb-records';
 import { ovdbCollectionSchema } from './ovdb-connection';
 import type { RelatedLogEvidenceLink } from '../pages/demo-logs/log-source-declarations';
 
@@ -151,6 +151,7 @@ addIcons({ addOutline, ellipsisVertical });
           }
         </ion-card-header>
         <ion-card-content>
+          @if (recordNotice()) { <p role="status" data-testid="record-link-notice">{{ recordNotice() }} <a [routerLink]="[...basePath(), 'table', table()]" [queryParams]="navigationQuery()">Open table without a record selection</a></p> }
           @if (loadError()) {
             <p role="alert" class="ovdb-error" data-testid="rows-error">{{ loadError() }}</p>
             <ion-button size="small" fill="outline" (click)="reload()">Try again</ion-button>
@@ -256,6 +257,7 @@ export class OvdbDatabaseBrowserComponent {
   });
   /** Deep-linked record id. Local keyed sources may load it beyond the first grid page. */
   readonly focusRecordId = input<string | undefined>();
+  readonly focusRecordKey = input<Readonly<Record<string, string | number | boolean>> | undefined>();
   /** Extra status shown in the header (for example "Local copy ready"). */
   readonly statusText = input<string>('');
   /**
@@ -289,6 +291,7 @@ export class OvdbDatabaseBrowserComponent {
   });
   protected readonly rows = signal<readonly OvdbRow[] | undefined>(undefined);
   protected readonly loadError = signal('');
+  protected readonly recordNotice = signal('');
   protected readonly selectedKey = signal<string | undefined>(undefined);
   protected readonly selected = computed(() => this.rows()?.find((row) => row.key === this.selectedKey()) ?? (this.focusedRow()?.key === this.selectedKey() ? this.focusedRow() : undefined) ?? (this.createdRow()?.key === this.selectedKey() ? this.createdRow() : undefined));
   /** Columns whose values are numbers (by declared type, else by the rows): right-aligned with tabular figures. */
@@ -345,13 +348,14 @@ export class OvdbDatabaseBrowserComponent {
       const connection = this.connection();
       const table = this.table();
       const focusRecordId = this.focusRecordId();
+      const focusRecordKey = this.focusRecordKey();
       untracked(() => {
         this.descriptorOverride.set(undefined);
         this.selectedKey.set(undefined);
         this.creating.set(false);
         this.createdRow.set(undefined);
         this.focusedRow.set(undefined);
-        void this.load(connection, table, focusRecordId);
+        void this.load(connection, table, focusRecordId, focusRecordKey);
       });
     });
   }
@@ -379,9 +383,10 @@ export class OvdbDatabaseBrowserComponent {
     return this.load(this.liveConnection(), this.table());
   }
 
-  private async load(connection: OvdbConnection, table: string | undefined, focusRecordId?: string): Promise<void> {
+  private async load(connection: OvdbConnection, table: string | undefined, focusRecordId?: string, focusRecordKey?: Readonly<Record<string, string | number | boolean>>): Promise<void> {
     const epoch = ++this.#loadEpoch;
     this.loadError.set('');
+    this.recordNotice.set('');
     if (!table || !ovdbCollections(connection.descriptor).includes(table) || !ovdbUiCapabilities(connection.descriptor).browse) {
       this.rows.set(undefined);
       return;
@@ -390,6 +395,18 @@ export class OvdbDatabaseBrowserComponent {
       const rows = await listOvdbRows(connection, table);
       if (epoch !== this.#loadEpoch) return;
       this.rows.set(rows);
+      if (focusRecordKey) {
+        try {
+          const row = await getOvdbRecordByFields(connection, table, focusRecordKey);
+          if (epoch !== this.#loadEpoch) return;
+          this.focusedRow.set(row); this.selectedKey.set(row?.key);
+          if (!row) this.recordNotice.set('The linked record was not found in this copy.');
+        } catch (error) {
+          if (epoch !== this.#loadEpoch) return;
+          this.recordNotice.set(describeOvdbError(error, 'load'));
+        }
+        return;
+      }
       const selectedFocusedKey = this.focusedRow()?.key === this.selectedKey() ? this.selectedKey() : undefined;
       const keyedId = focusRecordId ?? (selectedFocusedKey ? this.focusRecordId() : undefined);
       if (keyedId && this.liveConnection().descriptor.capabilities.read === true) {

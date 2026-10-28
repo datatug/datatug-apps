@@ -1,0 +1,37 @@
+{
+  "510d1f61b1fbf6d6ea21d9b198e551b613822403a13ad6622f08d122fbee60d0": {
+    "id": "chinook",
+    "fixtureSha256": "7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15",
+    "sourceRevision": "bbb0ff328199377f17d3f29aba9bf8d2a6565833"
+  },
+  "e369668afc88d50b92816d79c8f7e62fcbef8ea11671c497e0ecc62d6298d444": {
+    "id": "northwind",
+    "fixtureSha256": "279b34136771aee75d802094b3329515a2b01da65d2a20a4a9e3b58c29b4fd20",
+    "sourceRevision": "a0714f427b0ffcf938ac9d5a5192b69c624ab385"
+  },
+  "bd31bcfddae668c6a69cbfc8d993f1cb39ed13230dab6f443d07104334a3eb5b": {
+    "id": "pubs",
+    "fixtureSha256": "b45b08b7c06441cc0b138b031ea5bd32bd5866aebf874c89d2ebf7fc6abb3691",
+    "sourceRevision": "6a62e1dcaa8bea891bd86a9b94793721fb4d75fe"
+  },
+  "9d13d6c1493c4707e28afb85a7fbb4ebe6ba4beeeb1a085a37a032ba46726290": {
+    "id": "sakila",
+    "fixtureSha256": "9bebeee50fecb1fee115c206a4f380f2f6d1f009e7796b18b8a8cfba7c810454",
+    "sourceRevision": "b6cc930ef820fd7032ca8b94a17a566088bf60a2"
+  },
+  "027cf4548ff4f671523eea992fbbfbfd85c26e82424c2b09f275fa29a3ec16f7": {
+    "id": "adventureworks",
+    "fixtureSha256": "6a105e1982becfe003fc7a307d7cad9d738390cedd79d166c2167fd817168109",
+    "sourceRevision": "7b718b80513e9f9afa158d4f69183f73b3ed4c8b"
+  },
+  "35d6874aa28336031329d458a14d5854b376452ffca0d4fecca3b0d0e9bcc516": {
+    "id": "employees",
+    "fixtureSha256": "46b49dd0e141cd8db66d57680a10febfccc15e6f54dc7b8f3c2316b55e11c5f0",
+    "sourceRevision": "1693587fca1d0966d4ef74a149f7105965fe6b56"
+  },
+  "73f60204e75558cfb53f93851e2fc595d08bc70feb4fba58dfd84df754ff53ba": {
+    "id": "shipping",
+    "fixtureSha256": "73f0d871607ee5b24de68b5398c25806f556a3126a31e1865fee79b2881977e0",
+    "sourceRevision": "03a158c07bb726ac2c4ad7f524bddf696ac2e6bb"
+  }
+}

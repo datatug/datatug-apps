@@ -1,0 +1,1 @@
+{"id":"example-2","name":"Books by author","parameters":{},"sql":"SELECT titles.title, authors.au_lname, authors.au_fname, titleauthor.au_ord FROM titleauthor JOIN authors USING (au_id) JOIN titles USING (title_id) ORDER BY titles.title, titleauthor.au_ord;"}

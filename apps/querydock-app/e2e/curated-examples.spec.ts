@@ -7,7 +7,7 @@ const catalogs = readdirSync(root).map((name) => ({
   value: JSON.parse(readFileSync(resolve(root, name), 'utf8')),
 }));
 const catalog = catalogs.find(
-  ({ value }) => value.format === 'querydock-curated/1',
+  ({ value }) => value.format === 'querydock-curated/1' && value.examples?.join,
 );
 if (!catalog) throw new Error('Missing shipped curated catalog');
 const entry = catalog.value.examples.join;

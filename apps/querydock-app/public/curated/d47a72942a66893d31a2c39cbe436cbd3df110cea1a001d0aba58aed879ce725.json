@@ -1,0 +1,1 @@
+{"id":"example-2","name":"Products by supplier","parameters":{},"sql":"SELECT Products.ProductName, Suppliers.CompanyName FROM Products JOIN Suppliers USING (SupplierID) ORDER BY Suppliers.CompanyName, Products.ProductName LIMIT 20;"}

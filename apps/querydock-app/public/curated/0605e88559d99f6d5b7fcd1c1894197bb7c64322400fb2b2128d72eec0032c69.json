@@ -1,0 +1,1 @@
+{"id":"example-1","name":"Orders by country","parameters":{},"sql":"SELECT ShipCountry, COUNT(*) AS Orders FROM Orders GROUP BY ShipCountry ORDER BY Orders DESC LIMIT 10;"}

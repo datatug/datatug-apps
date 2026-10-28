@@ -1,0 +1,1 @@
+{"id":"example-1","name":"Films by category","parameters":{},"sql":"SELECT film_list.title, film_list.category, film_list.price FROM film_list ORDER BY film_list.category, film_list.title;"}

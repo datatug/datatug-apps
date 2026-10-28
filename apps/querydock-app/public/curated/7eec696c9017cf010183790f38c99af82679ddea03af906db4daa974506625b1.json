@@ -1,0 +1,1 @@
+{"id":"example-2","name":"Salary history for selected employees","parameters":{},"sql":"SELECT emp_no, salary, from_date, to_date FROM salaries ORDER BY emp_no, from_date LIMIT 25;"}

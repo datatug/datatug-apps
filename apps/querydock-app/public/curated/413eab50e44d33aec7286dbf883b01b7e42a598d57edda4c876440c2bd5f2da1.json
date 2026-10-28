@@ -1,0 +1,1 @@
+{"id":"example-4","name":"Inventory by location","parameters":{},"sql":"SELECT p.\"Name\", l.\"Name\" AS \"Location\", i.\"Quantity\" FROM \"Production.ProductInventory\" AS i JOIN \"Production.Product\" AS p USING (\"ProductID\") JOIN \"Production.Location\" AS l USING (\"LocationID\") ORDER BY p.\"Name\", l.\"Name\" LIMIT 20;"}

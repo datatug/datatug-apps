@@ -20,6 +20,7 @@ export const demoSqliteDatasetIds = [
   'sakila',
   'adventureworks',
   'employees',
+  'shipping',
 ] as const;
 
 export type DemoSqliteDatasetId = (typeof demoSqliteDatasetIds)[number];
@@ -112,6 +113,12 @@ export const demoSqliteCatalog: Readonly<
     bytes: 126820352,
     transferBytes: 35367459,
     storagePolicy: 'single-copy',
+  },
+  shipping: {
+    dataset: 'shipping', title: 'Shipping', source: 'file',
+    url: 'https://shipping.demodb.dev/data/shipping.sqlite',
+    sha256: '73f0d871607ee5b24de68b5398c25806f556a3126a31e1865fee79b2881977e0', bytes: 110592, transferBytes: 110592,
+    storagePolicy: 'working-and-pristine',
   },
   employees: {
     dataset: 'employees',

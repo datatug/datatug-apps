@@ -11,7 +11,7 @@
 // provenance.json there).
 //
 // Request budget: a file that is already present and valid is NOT requested again, so a warm cache makes 0 requests and a
-// cold cache one request per distinct file (5 datasets + the comparison candidate). No retries. A rate-limit answer from
+// cold cache one request per distinct small dataset and comparison file. No retries. A rate-limit answer from
 // the source stops the script with exit code 3.
 //
 // On success (0 failures) it writes $DEMODB_FIXTURE_DIR/.complete; CI saves its cache only when that marker exists, so a
@@ -41,6 +41,7 @@ const githubSources = {
   northwind: { commit: '8e9755ae30bb99f15601a7dd3833199f59d37035', path: 'artifacts/northwind.sqlite' },
   pubs: { commit: '34501946b0478b7e2ae13c15b4c57019109b5edc', path: 'artifacts/pubs.sqlite' },
   sakila: { commit: '0cb13fd76b2ce590f68efa99a6fbf7effcf6e4ce', path: 'artifacts/sakila.sqlite' },
+  shipping: { commit: '03a158c07bb726ac2c4ad7f524bddf696ac2e6bb', path: 'artifacts/shipping.sqlite' },
   employees: { commit: '4759bc2b7936626c9ac1ad1e92fd6128365e11ac', path: 'artifacts/employees.sqlite' },
 };
 const githubUrl = (repo, { commit, path }) => `https://raw.githubusercontent.com/demo-db/${repo}/${commit}/${path}`;
