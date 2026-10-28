@@ -17,10 +17,11 @@ import {
   type WalkthroughStoryEntryQuery,
 } from './walkthrough-story-entry.service';
 import {
-  CANONICAL_CHAPTER_URL,
   CHAPTER_ID,
   COMMIT,
+  EXPLORE_CHAPTER_URL,
   FOLDER,
+  GUIDED_CHAPTER_URL,
   SEEDED_REGISTRY,
   STORY_ID,
   STORY_REVISION,
@@ -130,13 +131,13 @@ beforeEach(() => {
 });
 
 describe('WalkthroughStoryEntryComponent', () => {
-  it('navigates one exact alias to its canonical native chapter address', async () => {
+  it('navigates one exact alias to its canonical native chapter address in Guided by default', async () => {
     const transport = storyTransport();
     const { harness } = await open(transport, aliasUrl());
 
     await vi.waitFor(() => {
       harness.detectChanges();
-      expect(routerOf().url).toBe(CANONICAL_CHAPTER_URL);
+      expect(routerOf().url).toBe(GUIDED_CHAPTER_URL);
     });
 
     const canonical = harness.fixture.debugElement.query(
@@ -161,7 +162,7 @@ describe('WalkthroughStoryEntryComponent', () => {
     );
   });
 
-  it('ignores every alias query value except a documented initial mode', async () => {
+  it('ignores every alias query value and opens Guided for an unknown mode', async () => {
     const transport = storyTransport();
     const { harness } = await open(
       transport,
@@ -175,9 +176,9 @@ describe('WalkthroughStoryEntryComponent', () => {
 
     await vi.waitFor(() => {
       harness.detectChanges();
-      expect(routerOf().url).toBe(CANONICAL_CHAPTER_URL);
+      expect(routerOf().url).toBe(GUIDED_CHAPTER_URL);
     });
-    expect(routerOf().url).not.toContain('mode=');
+    expect(routerOf().url).not.toContain('mode=test');
     expect(routerOf().url).not.toContain('sql=');
     expect(routerOf().url).not.toContain('ref=other');
   });
@@ -191,7 +192,20 @@ describe('WalkthroughStoryEntryComponent', () => {
 
     await vi.waitFor(() => {
       harness.detectChanges();
-      expect(routerOf().url).toBe(`${CANONICAL_CHAPTER_URL}&mode=guided`);
+      expect(routerOf().url).toBe(GUIDED_CHAPTER_URL);
+    });
+  });
+
+  it('keeps an explicit explore initial mode', async () => {
+    const transport = storyTransport();
+    const { harness } = await open(
+      transport,
+      aliasUrl(STORY_ID, STORY_REVISION, CHAPTER_ID, '?mode=explore'),
+    );
+
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(routerOf().url).toBe(EXPLORE_CHAPTER_URL);
     });
   });
 
@@ -236,7 +250,7 @@ describe('WalkthroughStoryEntryComponent', () => {
     await vi.waitFor(() => {
       harness.detectChanges();
       expect(routerOf().url).toBe(
-        `/project/github.com/org-b/repo-b/${FOLDER}/-/walkthrough/${WALKTHROUGH_ID}/${CHAPTER_ID}?ref=${COMMIT}`,
+        `/project/github.com/org-b/repo-b/${FOLDER}/-/walkthrough/${WALKTHROUGH_ID}/${CHAPTER_ID}?ref=${COMMIT}&mode=guided`,
       );
     });
   });

@@ -44,6 +44,8 @@ export const SEEDED_REGISTRY: readonly Uint8Array[] = Object.freeze([
 export const METADATA_URL = `https://api.github.com/repos/${ORG}/${REPO}`;
 export const RAW_URL = `https://raw.githubusercontent.com/${ORG}/${REPO}/${COMMIT}/${FOLDER}/walkthroughs/${WALKTHROUGH_ID}/walkthrough.json`;
 export const CANONICAL_CHAPTER_URL = `/project/github.com/${ORG}/${REPO}/${FOLDER}/-/walkthrough/${WALKTHROUGH_ID}/${CHAPTER_ID}?ref=${COMMIT}`;
+export const GUIDED_CHAPTER_URL = `${CANONICAL_CHAPTER_URL}&mode=guided`;
+export const EXPLORE_CHAPTER_URL = `${CANONICAL_CHAPTER_URL}&mode=explore`;
 
 export function metadataBody(
   overrides: Record<string, unknown> = {},

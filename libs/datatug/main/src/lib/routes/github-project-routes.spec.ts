@@ -267,6 +267,7 @@ describe('the routes as registered', () => {
       'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
+      'stories/:storyId/v/:revision/cases/:chapter',
       'my/work',
       'new-project',
       'github/callback',

@@ -333,11 +333,15 @@ test.describe('published Phantom Orders replay', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
 
     await page.goto(alias('duplicate-payments'));
+    // The router may normalize the query order (mode first, ref last), so
+    // assert the exact story chapter, pinned ref and Guided mode on the parsed
+    // URL instead of a brittle parameter-order regular expression.
     await page.waitForURL(
-      new RegExp(
-        `/walkthrough/${INCIDENT_REPLAY_WALKTHROUGH_ID}/duplicate-payments\\?ref=${INCIDENT_REPLAY_COMMIT}.*mode=guided`,
-        'u',
-      ),
+      (url) =>
+        url.pathname ===
+          `${PROJECT_PAGE}/walkthrough/${INCIDENT_REPLAY_WALKTHROUGH_ID}/duplicate-payments` &&
+        url.searchParams.get('ref') === INCIDENT_REPLAY_COMMIT &&
+        url.searchParams.get('mode') === 'guided',
       { timeout: 60_000 },
     );
     await screenshot(

@@ -9,9 +9,11 @@ import {
 } from '../services/repo/github/github-project-reader.service';
 import { GITHUB_USER_TOKEN } from '../services/repo/github/github-user-token';
 import {
+  WALKTHROUGH_STORY_DEFAULT_MODE,
   parseWalkthroughStoryRegistryEntries,
   safeWalkthroughStoryInitialMode,
   walkthroughStoryChapterHref,
+  walkthroughStoryEntryInitialMode,
   walkthroughStoryProjectTarget,
 } from './walkthrough-story-entry';
 import {
@@ -25,12 +27,13 @@ import {
 } from './walkthrough-story-registry';
 import { parseWalkthroughTrainingDeclaration } from './walkthrough-declaration';
 import {
-  CANONICAL_CHAPTER_URL,
   CHAPTER_ID,
   COMMIT,
   DECLARATION_BYTES,
   DECLARATION_SHA,
+  EXPLORE_CHAPTER_URL,
   FOLDER,
+  GUIDED_CHAPTER_URL,
   METADATA_URL,
   ORG,
   PROJECT_URL,
@@ -88,7 +91,7 @@ describe('walkthrough story entry: exact alias admission', () => {
 
     expect(result.kind).toBe('ready');
     if (result.kind !== 'ready') return;
-    expect(result.href).toBe(CANONICAL_CHAPTER_URL);
+    expect(result.href).toBe(GUIDED_CHAPTER_URL);
     expect(result.route).toEqual({
       storyId: STORY_ID,
       revision: STORY_REVISION,
@@ -131,6 +134,26 @@ describe('walkthrough story entry: exact alias admission', () => {
     expect(transport.requests[1].url).not.toContain('/HEAD/');
   });
 
+  it('keeps the exact commit and an explicit Explore mode when the alias names it', async () => {
+    const transport = storyTransport();
+
+    const result = await resolveWalkthroughStoryEntry(
+      transport.fetch,
+      SEEDED_REGISTRY,
+      query({ initialMode: 'explore' }),
+    );
+
+    expect(result.kind).toBe('ready');
+    if (result.kind !== 'ready') return;
+    expect(result.href).toBe(EXPLORE_CHAPTER_URL);
+    expect(result.href).toContain(`ref=${COMMIT}`);
+    expect(result.href).not.toContain('mode=guided');
+    expect(transport.requests.map((request) => request.url)).toEqual([
+      METADATA_URL,
+      RAW_URL,
+    ]);
+  });
+
   it('normalizes a case-varied commit ref to the lower-case content pin', async () => {
     const projectUrl = `/project/github.com/${ORG}/${REPO}/${FOLDER}?ref=${COMMIT.toUpperCase()}`;
     const transport = storyTransport();
@@ -143,7 +166,7 @@ describe('walkthrough story entry: exact alias admission', () => {
 
     expect(result.kind).toBe('ready');
     if (result.kind !== 'ready') return;
-    expect(result.href).toBe(CANONICAL_CHAPTER_URL);
+    expect(result.href).toBe(GUIDED_CHAPTER_URL);
     expect(transport.requests[1].url).toBe(RAW_URL);
   });
 
@@ -157,6 +180,20 @@ describe('walkthrough story entry: exact alias admission', () => {
     expect(safeWalkthroughStoryInitialMode('test')).toBeUndefined();
     expect(safeWalkthroughStoryInitialMode('sql')).toBeUndefined();
     expect(safeWalkthroughStoryInitialMode(null)).toBeUndefined();
+  });
+
+  it('opens a public story Guided when the alias names no documented mode', () => {
+    expect(WALKTHROUGH_STORY_DEFAULT_MODE).toBe('guided');
+    // Omitted, blank, and any unknown value all open Guided rather than
+    // silently falling through to the ordinary walkthrough's Explore default.
+    expect(walkthroughStoryEntryInitialMode(null)).toBe('guided');
+    expect(walkthroughStoryEntryInitialMode(undefined)).toBe('guided');
+    expect(walkthroughStoryEntryInitialMode('')).toBe('guided');
+    expect(walkthroughStoryEntryInitialMode('test')).toBe('guided');
+    expect(walkthroughStoryEntryInitialMode('sql')).toBe('guided');
+    // An explicit documented mode is kept exactly.
+    expect(walkthroughStoryEntryInitialMode('guided')).toBe('guided');
+    expect(walkthroughStoryEntryInitialMode('explore')).toBe('explore');
   });
 
   it('reads the canonical root project target and chapter address', () => {
@@ -174,7 +211,10 @@ describe('walkthrough story entry: exact alias admission', () => {
       commit: COMMIT,
     });
     expect(walkthroughStoryChapterHref(entry, CHAPTER_ID)).toBe(
-      CANONICAL_CHAPTER_URL,
+      GUIDED_CHAPTER_URL,
+    );
+    expect(walkthroughStoryChapterHref(entry, CHAPTER_ID, 'explore')).toBe(
+      EXPLORE_CHAPTER_URL,
     );
   });
 });
@@ -640,7 +680,7 @@ describe('walkthrough story entry: production registry', () => {
           '86f29de725a5999412cc1196267695720a2f41445fda0ad5498fad4567a4d599',
       });
       expect(result.href).toBe(
-        `/project/github.com/${ORG}/${REPO}/${FOLDER}/-/walkthrough/phantom-orders/${chapterId}?ref=${commit}`,
+        `/project/github.com/${ORG}/${REPO}/${FOLDER}/-/walkthrough/phantom-orders/${chapterId}?ref=${commit}&mode=guided`,
       );
     }
     expect(transport.requests.map((request) => request.url)).toEqual(

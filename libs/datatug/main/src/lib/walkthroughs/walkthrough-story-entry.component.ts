@@ -20,7 +20,7 @@ import {
   type ViewWillEnter,
   type ViewWillLeave,
 } from '@ionic/angular';
-import { safeWalkthroughStoryInitialMode } from './walkthrough-story-entry';
+import { walkthroughStoryEntryInitialMode } from './walkthrough-story-entry';
 import {
   WalkthroughStoryEntryService,
   type WalkthroughStoryEntryQuery,
@@ -37,9 +37,11 @@ interface StoryEntryView {
  *
  * It resolves one immutable bundled alias, proves the alias's exact project
  * commit is publicly readable, and then replaces this address with the native
- * canonical chapter address. It never renders walkthrough content itself, runs
- * no query or Check, stores no progress and invents no prerequisite state: the
- * ordinary walkthrough page owns all of that once the canonical address opens.
+ * canonical chapter address. A public story opens in Guided unless the alias
+ * explicitly names `?mode=explore`. It never renders walkthrough content itself,
+ * runs no query or Check, stores no progress and invents no prerequisite state:
+ * the ordinary walkthrough page owns all of that once the canonical address
+ * opens.
  *
  * An unknown, unpinned, unreadable or mismatched alias shows the honest
  * unavailable state. A late owner answer is fenced by the abort signal, the
@@ -122,14 +124,14 @@ export class WalkthroughStoryEntryComponent
   }
 
   #load(params: ParamMap = this.route.snapshot.paramMap): void {
-    const mode = safeWalkthroughStoryInitialMode(
+    const mode = walkthroughStoryEntryInitialMode(
       this.route.snapshot.queryParamMap.get('mode'),
     );
     const query: WalkthroughStoryEntryQuery = {
       storyId: params.get('storyId') ?? '',
       revision: params.get('revision') ?? '',
       chapterId: params.get('chapter') ?? '',
-      ...(mode === undefined ? {} : { initialMode: mode }),
+      initialMode: mode,
     };
 
     this.#cancel();

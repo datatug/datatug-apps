@@ -99,11 +99,32 @@ export function findWalkthroughStoryEntry(
   );
 }
 
+/**
+ * The presentation a public story opens in when its alias names no documented
+ * mode. A public story is a guided replay first: an alias URL is an invitation
+ * to follow the story, not to browse it. This default belongs to the public
+ * story entry only; an ordinary walkthrough address without `?mode=` keeps its
+ * own existing behavior.
+ */
+export const WALKTHROUGH_STORY_DEFAULT_MODE: WalkthroughStoryInitialMode =
+  'guided';
+
 /** Only the two documented walkthrough modes may be carried from the alias. */
 export function safeWalkthroughStoryInitialMode(
   value: string | null | undefined,
 ): WalkthroughStoryInitialMode | undefined {
   return value === 'guided' || value === 'explore' ? value : undefined;
+}
+
+/**
+ * The mode a public story entry opens in. An explicit `guided`/`explore` is
+ * kept exactly; an omitted or unknown value opens Guided rather than silently
+ * falling through to the ordinary walkthrough's Explore default.
+ */
+export function walkthroughStoryEntryInitialMode(
+  value: string | null | undefined,
+): WalkthroughStoryInitialMode {
+  return safeWalkthroughStoryInitialMode(value) ?? WALKTHROUGH_STORY_DEFAULT_MODE;
 }
 
 /**
@@ -197,12 +218,14 @@ export function walkthroughStoryProjectTarget(
  * The canonical native chapter address of the alias's entry. Built by the one
  * project URL builder (`projectPageHref`), then read back with the one project
  * address parser to prove the project identity, folder, commit ref and chapter
- * page survive exactly. Returns undefined when no exact address exists.
+ * page survive exactly. The public story entry always names a mode, defaulting
+ * to Guided; an ordinary walkthrough address is unaffected. Returns undefined
+ * when no exact address exists.
  */
 export function walkthroughStoryChapterHref(
   entry: WalkthroughStoryRegistryEntry,
   chapterId: string,
-  initialMode?: WalkthroughStoryInitialMode,
+  initialMode: WalkthroughStoryInitialMode = WALKTHROUGH_STORY_DEFAULT_MODE,
 ): string | undefined {
   if (!WALKTHROUGH_ID_PATTERN.test(chapterId)) {
     return undefined;
@@ -230,7 +253,5 @@ export function walkthroughStoryChapterHref(
   ) {
     return undefined;
   }
-  return initialMode === undefined
-    ? href
-    : withQuery(href, `mode=${initialMode}`);
+  return withQuery(href, `mode=${initialMode}`);
 }
