@@ -710,6 +710,180 @@ describe('BrowserProviderConnectionDialogComponent', () => {
     expect(component.credentialPresence()).toEqual({});
   });
 
+  describe('configured metadata provider', () => {
+    const metadata = Object.freeze({
+      kind: 'postgrest-known-relation' as const,
+      identity: Object.freeze({
+        column: 'id',
+        unique: true as const,
+        nonNull: true as const,
+        source: 'user-guarantee' as const,
+      }),
+    });
+
+    const configured = () =>
+      controlledBrowserProvider({
+        id: 'supabase',
+        configuredMetadata: 'postgrest-known-relation',
+      });
+
+    const chooseConfigured = (target: BrowserProviderConnectionDialogComponent) => {
+      target.chooseProvider(target.entries[0]);
+      target.endpointChanged('https://project.supabase.co/rest/v1');
+      target.resourceChanged('orders');
+      target.manualTableFields(0, 'id, title');
+      target.identityColumnChanged('id');
+      target.credentialChanged('username', 'alice');
+      target.credentialChanged('password', 'session-secret');
+    };
+
+    it('requires a known table, an identity selected from the columns and the owner guarantee', async () => {
+      provider = configured();
+      await create([provider.factory]);
+      chooseConfigured(component);
+      fixture.detectChanges();
+
+      expect(component.configuredProvider()).toBe(true);
+      expect(component.canTest()).toBe(false);
+      expect(component.configuredMetadata()).toBeUndefined();
+      expect(byTestId('browser-provider-test-success')).toBe('');
+      // No discovery action and no extra-table control in configured mode.
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="browser-provider-discover"]',
+        ),
+      ).toBeNull();
+      expect(text()).not.toContain('Add another');
+
+      component.identityGuaranteeChanged(true);
+      fixture.detectChanges();
+      expect(component.configuredMetadata()).toEqual(metadata);
+      expect(component.canTest()).toBe(true);
+
+      await component.test();
+      expect(component.tested()).toBe(true);
+      expect(provider.state.testCalls[0]).toMatchObject({
+        resource: 'orders',
+        schema: { tables: [{ name: 'orders', fields: ['id', 'title'] }] },
+        configuredMetadata: metadata,
+      });
+    });
+
+    it('invalidates the guarantee and Test on endpoint, relation, identity and column edits', async () => {
+      provider = configured();
+      await create([provider.factory]);
+      chooseConfigured(component);
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      expect(component.tested()).toBe(true);
+
+      component.endpointChanged('https://other.supabase.co/rest/v1');
+      expect(component.tested()).toBe(false);
+      expect(component.identityGuaranteed()).toBe(false);
+
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      component.resourceChanged('archive');
+      expect(component.tested()).toBe(false);
+      expect(component.identityGuaranteed()).toBe(false);
+
+      component.resourceChanged('orders');
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      component.identityColumnChanged('title');
+      expect(component.tested()).toBe(false);
+      expect(component.identityGuaranteed()).toBe(false);
+      expect(component.canTest()).toBe(false);
+
+      component.identityColumnChanged('id');
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      expect(component.tested()).toBe(true);
+      component.manualTableFields(0, 'title');
+      expect(component.identityColumn()).toBe('');
+      expect(component.identityGuaranteed()).toBe(false);
+      expect(component.tested()).toBe(false);
+      expect(component.canTest()).toBe(false);
+    });
+
+    it('connects with the contract, then reopens non-secrets with fresh credentials and a reset Test', async () => {
+      provider = configured();
+      await create([provider.factory]);
+      chooseConfigured(component);
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      await component.connect();
+
+      expect(provider.state.connectCalls[0]).toMatchObject({
+        resource: 'orders',
+        configuredMetadata: metadata,
+      });
+      expect(dismiss).toHaveBeenCalledWith(
+        expect.objectContaining({
+          profile: expect.objectContaining({ configuredMetadata: metadata }),
+        }),
+        'confirm',
+        undefined,
+      );
+      const saved = coordinator().profiles()[0];
+      expect(saved).toBeDefined();
+      expect(JSON.stringify(saved)).not.toContain('session-secret');
+
+      component.backToSources();
+      component.openSaved(saved);
+      fixture.detectChanges();
+      expect(component.resource()).toBe('orders');
+      expect(component.manualTables()).toEqual([
+        { name: 'orders', fields: 'id, title' },
+      ]);
+      expect(component.identityColumn()).toBe('id');
+      expect(component.identityGuaranteed()).toBe(true);
+      expect(component.credentialPresence()).toEqual({});
+      expect(component.tested()).toBe(false);
+      expect(component.canTest()).toBe(false);
+
+      component.credentialChanged('username', 'bob');
+      component.credentialChanged('password', 'second-secret');
+      fixture.detectChanges();
+      expect(component.canTest()).toBe(true);
+      await component.test();
+      expect(component.tested()).toBe(true);
+      await component.connect();
+      expect(provider.state.connectCalls.at(-1)).toMatchObject({
+        resource: 'orders',
+        configuredMetadata: metadata,
+      });
+      // The same saved profile keeps its identity and revision on reopen.
+      expect(
+        coordinator()
+          .profiles()
+          .map((item) => item.profile.id),
+      ).toContain(saved.profile.id);
+    });
+
+    it('cancels with the form unchanged and saves nothing', async () => {
+      provider = configured();
+      await create([provider.factory]);
+      chooseConfigured(component);
+      component.identityGuaranteeChanged(true);
+      await component.test();
+      const before = {
+        resource: component.resource(),
+        columns: component.manualTables()[0]?.fields,
+        identity: component.identityColumn(),
+      };
+      component.cancel();
+      expect(dismiss).toHaveBeenCalledWith(undefined, 'cancel', undefined);
+      expect({
+        resource: component.resource(),
+        columns: component.manualTables()[0]?.fields,
+        identity: component.identityColumn(),
+      }).toEqual(before);
+      const store = TestBed.inject(DeviceBrowserProviderProfiles);
+      expect(await store.list(scope())).toEqual([]);
+    });
+  });
+
   function coordinator(): BrowserProviderConnectionCoordinator {
     return TestBed.inject(BrowserProviderConnectionCoordinator);
   }

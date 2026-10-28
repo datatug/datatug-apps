@@ -1,4 +1,5 @@
 import type { TugQLSchema } from '@dalgo/core';
+import type { BrowserProviderConfiguredMetadata } from '@datatug/browser-provider';
 import type { IProjectRef } from '../core/project-context';
 import { QueryDispatchError } from './query-dispatch';
 
@@ -23,6 +24,12 @@ export interface BrowserProviderProfileDefinition {
   readonly resource: string;
   /** Allowlisted tables and fields the adapter may query. */
   readonly schema: TugQLSchema;
+  /**
+   * The owner-guaranteed identity contract for a provider that has no readable
+   * metadata document. It is one fixed, non-secret shape (never free-form
+   * options, headers or credential references) and is required by its provider.
+   */
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadata;
 }
 
 export interface BrowserProviderProfile extends BrowserProviderProfileDefinition {
@@ -33,7 +40,27 @@ export interface BrowserProviderProfile extends BrowserProviderProfileDefinition
 const PROFILE_ID = /^browser-provider-[a-f0-9-]{36}$/u;
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,39}$/u;
 const RESOURCE = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/u;
-const PROFILE_KEYS = new Set(['id', 'providerId', 'endpoint', 'resource', 'schema', 'createdAt']);
+/** PostgreSQL's simple identifier shape; the adapter enforces the same rule. */
+const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
+const PROFILE_KEYS = new Set([
+  'id',
+  'providerId',
+  'endpoint',
+  'resource',
+  'schema',
+  'configuredMetadata',
+  'createdAt',
+]);
+const CONFIGURED_METADATA_KEYS = new Set(['kind', 'identity']);
+const CONFIGURED_IDENTITY_KEYS = new Set(['column', 'unique', 'nonNull', 'source']);
+/**
+ * The providers whose Test/Connect is defined by one known relation and an
+ * owner guarantee rather than a metadata document. A property of the adapter
+ * seam, not of any project or saved query.
+ */
+const CONFIGURED_METADATA_PROVIDERS = new Set(['supabase']);
+const SAFE_CONFIGURE_SOURCE_MESSAGE =
+  'The configured browser provider identity must be an explicit database-owner guarantee, not described as discovered or verified.';
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
 export const isBrowserProviderProfileId = (id: string): boolean =>
@@ -161,6 +188,97 @@ export function normalizeBrowserProviderSchema(schema: TugQLSchema): TugQLSchema
 }
 
 /**
+ * Validates the one bounded configured-metadata shape. Every nested key is
+ * allowlisted, so a token, arbitrary header, vendor option or free-form JSON
+ * cannot be persisted or sent to a provider. The resource, the single schema
+ * table, the selected field list and the guaranteed identity must all agree.
+ */
+export function normalizeBrowserProviderConfiguredMetadata(
+  raw: unknown,
+  context: {
+    readonly providerId: string;
+    readonly resource: string;
+    readonly schema: TugQLSchema;
+  },
+): BrowserProviderConfiguredMetadata | undefined {
+  const supported = CONFIGURED_METADATA_PROVIDERS.has(context.providerId);
+  if (raw === undefined) {
+    // The configured provider cannot run a lossy query without this contract;
+    // every other provider keeps its metadata/legacy behavior unchanged.
+    if (supported)
+      throw new QueryDispatchError(
+        'This browser provider requires one known table, its selected columns and the owner’s UNIQUE and NOT NULL identity guarantee.',
+      );
+    return undefined;
+  }
+  if (!supported)
+    throw new QueryDispatchError(
+      'Configured metadata is not supported by this browser provider.',
+    );
+  if (!isPlainObject(raw))
+    throw new QueryDispatchError('The configured browser provider metadata is invalid.');
+  const kind = raw['kind'];
+  if (kind !== 'postgrest-known-relation')
+    throw new QueryDispatchError('The configured browser provider metadata kind is invalid.');
+  for (const key of Object.keys(raw))
+    if (!CONFIGURED_METADATA_KEYS.has(key))
+      throw new QueryDispatchError(
+        'Configured browser provider metadata cannot store unknown settings.',
+      );
+  const identity = raw['identity'];
+  if (!isPlainObject(identity))
+    throw new QueryDispatchError('The configured browser provider identity is invalid.');
+  for (const key of Object.keys(identity))
+    if (!CONFIGURED_IDENTITY_KEYS.has(key))
+      throw new QueryDispatchError(
+        'The configured browser provider identity cannot store unknown settings.',
+      );
+  const column = identity['column'];
+  if (typeof column !== 'string' || !SQL_IDENTIFIER.test(column))
+    throw new QueryDispatchError(
+      'The configured browser provider identity column must be a simple column name.',
+    );
+  // Exact booleans, not truthy values: this is the owner's explicit guarantee.
+  if (identity['unique'] !== true || identity['nonNull'] !== true)
+    throw new QueryDispatchError(
+      'The configured browser provider identity requires the owner’s UNIQUE and NOT NULL guarantee.',
+    );
+  if (identity['source'] !== 'user-guarantee')
+    throw new QueryDispatchError(SAFE_CONFIGURE_SOURCE_MESSAGE);
+  const tables = context.schema.tables;
+  if (tables.length !== 1)
+    throw new QueryDispatchError(
+      'A configured browser provider connection uses exactly one known table.',
+    );
+  if (!SQL_IDENTIFIER.test(context.resource))
+    throw new QueryDispatchError(
+      'A configured browser provider table must be a simple table name.',
+    );
+  const table = tables[0];
+  if (!table || table.name !== context.resource)
+    throw new QueryDispatchError(
+      'The configured browser provider table must match the selected resource.',
+    );
+  if (table.fields.some((field) => !SQL_IDENTIFIER.test(field)))
+    throw new QueryDispatchError(
+      'Configured browser provider columns must be simple column names.',
+    );
+  if (!table.fields.includes(column))
+    throw new QueryDispatchError(
+      'Select the identity column among the table columns so every row keeps its identity.',
+    );
+  return Object.freeze({
+    kind: 'postgrest-known-relation',
+    identity: Object.freeze({
+      column,
+      unique: true,
+      nonNull: true,
+      source: 'user-guarantee',
+    }),
+  });
+}
+
+/**
  * Validates and normalizes non-secret configuration. Unknown properties are
  * refused so a token, password or credential reference cannot be persisted by
  * accident, and only allowlisted schema fields survive.
@@ -181,6 +299,10 @@ export function normalizeBrowserProviderProfile(
   const endpoint = normalizeBrowserProviderEndpoint(definition.endpoint);
   const resource = normalizeBrowserProviderResource(definition.resource);
   const schema = normalizeBrowserProviderSchema(definition.schema);
+  const configuredMetadata = normalizeBrowserProviderConfiguredMetadata(
+    definition.configuredMetadata,
+    { providerId: definition.providerId, resource, schema },
+  );
   const declaredCreatedAt = definition['createdAt'];
   const chosenCreatedAt = createdAt ?? declaredCreatedAt ?? new Date().toISOString();
   if (typeof chosenCreatedAt !== 'string' || !Number.isFinite(Date.parse(chosenCreatedAt)))
@@ -191,6 +313,7 @@ export function normalizeBrowserProviderProfile(
     endpoint,
     resource,
     schema,
+    ...(configuredMetadata ? { configuredMetadata } : {}),
     createdAt: chosenCreatedAt,
   });
 }

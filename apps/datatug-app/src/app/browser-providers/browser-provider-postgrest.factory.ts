@@ -1,5 +1,4 @@
 import {
-  PostgrestDatabase,
   type PostgrestConnectionStatus,
   type PostgrestDiscovery,
   type PostgrestRelationDiscovery,
@@ -15,6 +14,15 @@ import {
   type BrowserProviderFactory,
 } from '@datatug/browser-provider';
 import { browserProviderAdapterExecutor } from './browser-provider-adapter-executor';
+import {
+  createPostgrestSession,
+  postgrestCredentialHeaders,
+  postgrestCredentialsOf,
+  postgrestElevatedRole,
+  postgrestIsAnonymousKey,
+  type PostgrestCredentials,
+  type PostgrestSession,
+} from './browser-provider-postgrest-auth';
 
 const PROVIDER_ID = 'postgrest';
 /** This batch supports only the explicitly shown default id column. */
@@ -38,12 +46,6 @@ const SAFE_MESSAGES = {
     'PostgREST metadata exceeded this page’s discovery bound, so every relation cannot be listed. This page refuses a partial list.',
   unreachable:
     'The PostgREST server could not be reached from this browser. Check the HTTPS address, the local service, and the server CORS allowlist for this exact origin.',
-  invalidCredentials:
-    'Enter the publishable (anon) API key and the signed-in user’s bearer token.',
-  elevatedKey:
-    'Use a publishable (anon) API key and a signed-in user token. Service-role and admin keys are refused by this browser provider.',
-  opaqueSecretKey:
-    'The sb_secret_… key is an elevated server key. This browser provider accepts only the publishable (sb_publishable_…) key and the signed-in user token.',
   invalidSchema:
     'This PostgREST connection must expose exactly one relation whose name matches the saved resource, and must include the id column.',
   unknownField:
@@ -54,129 +56,26 @@ const SAFE_MESSAGES = {
     'No exposed PostgREST relation has the declared, readable field list and declared single-column primary key this browser provider needs. This browser provider cannot infer an identity contract from a name or a sample.',
 } as const;
 
-interface PostgrestCredentials {
-  readonly apiKey: string;
-  readonly bearer: string;
-}
-
-interface PostgrestSession {
-  readonly database: PostgrestDatabase;
-  readonly release: () => void;
-}
-
-interface RetainedHeaders {
-  current: Readonly<Record<string, string>>;
-}
-
-const ELEVATED_ROLES = new Set([
-  'service_role',
-  'supabase_admin',
-  'authenticator',
-  'postgres',
-]);
-
-const trim = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
-
 function credentialsOf(
   credentials: Readonly<Record<string, string>>,
 ): PostgrestCredentials {
-  const bearer = trim(credentials['bearer']).replace(/^bearer\s+/iu, '');
-  return {
-    apiKey: trim(credentials['apiKey']),
-    bearer,
-  };
+  return postgrestCredentialsOf(credentials);
 }
-
-function tokenRole(token: string): string | undefined {
-  const parts = token.split('.');
-  if (parts.length !== 3) return undefined;
-  const encoded = parts[1] ?? '';
-  if (!encoded) return undefined;
-  try {
-    const padded = encoded.replaceAll('-', '+').replaceAll('_', '/')
-      .padEnd(Math.ceil(encoded.length / 4) * 4, '=');
-    const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const payload: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload))
-      return undefined;
-    const role = (payload as Record<string, unknown>)['role'];
-    return typeof role === 'string' ? role : undefined;
-  } catch {
-    // An opaque/non-JWT key has no readable role claim; the server still decides.
-    return undefined;
-  }
-}
-
-/**
- * Best-effort refusal of an obviously elevated key. It reads only the JWT
- * payload's `role` claim without verifying or retaining the token: a
- * service-role key must never be encouraged or silently accepted here.
- */
-function elevatedRole(token: string): string | undefined {
-  const role = tokenRole(token);
-  return role !== undefined && ELEVATED_ROLES.has(role) ? role : undefined;
-}
-
-function assertNotElevated(credentials: PostgrestCredentials): void {
-  // Supabase's modern opaque server key is not a JWT, so the role-decode check
-  // below cannot see it. Refuse the known `sb_secret_` prefix in both inputs
-  // before any network I/O: this browser provider never uses a server key.
-  if (
-    credentials.apiKey.startsWith('sb_secret_') ||
-    credentials.bearer.startsWith('sb_secret_')
-  )
-    throw new BrowserProviderFailure('invalid', SAFE_MESSAGES.opaqueSecretKey);
-  if (
-    elevatedRole(credentials.apiKey) !== undefined ||
-    elevatedRole(credentials.bearer) !== undefined
-  )
-    throw new BrowserProviderFailure('invalid', SAFE_MESSAGES.elevatedKey);
-}
-
-const isAnonymousKey = (credentials: PostgrestCredentials): boolean =>
-  credentials.apiKey.startsWith('sb_publishable_') ||
-  tokenRole(credentials.apiKey) === 'anon';
-
 
 function headersOf(credentials: PostgrestCredentials): Readonly<Record<string, string>> {
-  if (!credentials.apiKey || !credentials.bearer)
-    throw new BrowserProviderFailure('invalid', SAFE_MESSAGES.invalidCredentials);
-  assertNotElevated(credentials);
-  return Object.freeze({
-    apikey: credentials.apiKey,
-    authorization: `Bearer ${credentials.bearer}`,
-  });
+  return postgrestCredentialHeaders(credentials);
 }
 
 function createSession(
   endpoint: string,
   credentials: PostgrestCredentials,
 ): PostgrestSession {
-  const retained: RetainedHeaders = { current: headersOf(credentials) };
-  let released = false;
-  const database = new PostgrestDatabase({
-    baseUrl: endpoint,
-    // The profile normalizer admits plain HTTP only for an explicit loopback
-    // development service; the adapter repeats that rule.
-    allowInsecureLoopbackHttp: new URL(endpoint).protocol === 'http:',
+  return createPostgrestSession({
+    endpoint,
+    credentials,
     idColumn: ID_COLUMN,
     maxQueryLimit: MAX_QUERY_LIMIT,
-    headers: () => retained.current,
-    // The adapter keeps this reference and invokes it as a method
-    // (`this.#fetch(...)`). An unbound `window.fetch` then throws Chromium's
-    // "Illegal invocation" before any request leaves the page, so hand it a
-    // wrapper that always calls the real global fetch with the global `this`.
-    fetch: (input, init) => globalThis.fetch(input, init),
   });
-  return {
-    database,
-    release: () => {
-      if (released) return;
-      released = true;
-      retained.current = Object.freeze({});
-    },
-  };
 }
 
 function abortIfNeeded(signal: AbortSignal): void {
@@ -210,7 +109,7 @@ function metadataDenied(
     return new BrowserProviderFailure('auth', SAFE_MESSAGES.unauthorized);
   return new BrowserProviderFailure(
     'auth',
-    isAnonymousKey(credentials)
+    postgrestIsAnonymousKey(credentials)
       ? SAFE_MESSAGES.metadataForbiddenToPublishableKey
       : SAFE_MESSAGES.forbidden,
   );
@@ -440,9 +339,9 @@ async function connectPostgrest(
  */
 export const postgrestBrowserProviderFactory: BrowserProviderFactory = Object.freeze({
   id: PROVIDER_ID,
-  title: 'PostgREST (Supabase configured path not yet delivered)',
+  title: 'PostgREST (OpenAPI metadata)',
   summary:
-    'Read exposed PostgREST tables. PostgREST-only: it uses the role’s OpenAPI metadata and offers relations with a readable field list and one declared id. The Supabase configured-metadata path is explicitly undelivered, not Supabase support. Use a publishable key and user token, never service keys.',
+    'Read exposed PostgREST tables. PostgREST-only: it uses the role’s OpenAPI metadata and offers relations with a readable field list and one declared id. Use the separate Supabase provider for a known table whose metadata the gateway hides. Use a publishable key and user token, never service keys.',
   credentials: Object.freeze([
     Object.freeze({
       id: 'apiKey',
@@ -478,7 +377,7 @@ export const postgrestBrowserProviderFactory: BrowserProviderFactory = Object.fr
 
 /** Exported for the unit contract that pins the safe credential mapping. */
 export const postgrestBrowserProviderInternals = Object.freeze({
-  elevatedRole,
+  elevatedRole: postgrestElevatedRole,
   safeMessages: SAFE_MESSAGES,
   providerId: PROVIDER_ID,
   idColumn: ID_COLUMN,

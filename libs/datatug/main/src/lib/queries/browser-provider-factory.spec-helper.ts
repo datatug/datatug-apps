@@ -14,6 +14,11 @@ export interface ControlledBrowserProviderOptions {
   readonly id?: string;
   readonly discovery?: boolean;
   readonly resources?: readonly BrowserProviderDiscoveredResource[];
+  /**
+   * Registers the provider as requiring configured metadata (no discovery),
+   * exactly like the real configured Supabase provider.
+   */
+  readonly configuredMetadata?: 'postgrest-known-relation';
 }
 
 export interface ControlledBrowserProviderState {
@@ -141,14 +146,19 @@ export function controlledBrowserProvider(
       fieldLabel: 'Field',
       resourcePlaceholder: 'products',
     },
-    ...(options.discovery === false ? {} : { discovery: 'resources' as const }),
+    ...(options.discovery === false || options.configuredMetadata
+      ? {}
+      : { discovery: 'resources' as const }),
+    ...(options.configuredMetadata
+      ? { configuredMetadata: options.configuredMetadata }
+      : {}),
     capabilities: { structuredTugQL: true, pagination: 'cursor' },
     async testConnection(request) {
       state.testCalls.push(request);
       if (state.testGate) await state.testGate;
       if (state.testFailure) throw state.testFailure;
     },
-    ...(options.discovery === false
+    ...(options.discovery === false || options.configuredMetadata
       ? {}
       : {
           async discover(request: BrowserProviderConnectionRequest) {

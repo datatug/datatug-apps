@@ -53,10 +53,38 @@ export interface BrowserProviderCredentialField {
 
 export type BrowserProviderCredentials = Readonly<Record<string, string>>;
 
+/**
+ * The non-secret contract a provider with no readable metadata document needs
+ * before it may read one known relation.
+ *
+ * `source: 'user-guarantee'` is deliberately not `discovered`/`verified`: the
+ * database owner states that the identity column is UNIQUE and NOT NULL. This
+ * browser page cannot prove uniqueness from a sample, and an empty read only
+ * proves that no rows are visible to the supplied role.
+ */
+export interface BrowserProviderConfiguredMetadata {
+  readonly kind: 'postgrest-known-relation';
+  readonly identity: {
+    /** A bounded simple SQL identifier, and one of the selected columns. */
+    readonly column: string;
+    readonly unique: true;
+    readonly nonNull: true;
+    readonly source: 'user-guarantee';
+  };
+}
+
 export interface BrowserProviderConnectionRequest {
   readonly endpoint: string;
   readonly credentials: BrowserProviderCredentials;
   readonly signal: AbortSignal;
+  /**
+   * Optional configured-mode inputs for a Test. A provider that declares
+   * `configuredMetadata` requires all three; a metadata-discovering provider
+   * ignores them. Connect always receives resource/schema as required fields.
+   */
+  readonly resource?: string;
+  readonly schema?: TugQLSchema;
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadata;
 }
 
 export interface BrowserProviderConnectRequest extends BrowserProviderConnectionRequest {
@@ -128,6 +156,13 @@ export interface BrowserProviderFactory {
    * UI must not claim a discovery it did not perform.
    */
   readonly discovery?: 'resources';
+  /**
+   * The provider refuses OpenAPI/discovery metadata and instead requires one
+   * known relation plus an owner-guaranteed identity contract before it reads.
+   * Such a provider offers no Discover action; Test and Connect both read only
+   * that relation.
+   */
+  readonly configuredMetadata?: 'postgrest-known-relation';
   testConnection(request: BrowserProviderConnectionRequest): Promise<void>;
   discover?(
     request: BrowserProviderConnectionRequest,

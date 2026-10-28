@@ -15,6 +15,7 @@ function executorFor(
     | { readonly kind: 'native'; readonly field: string }
     | { readonly kind: 'key'; readonly field: string },
   pages: readonly QueryPage<Record<string, unknown>>[],
+  missingFields?: 'null' | 'fail',
 ): ReturnType<typeof browserProviderAdapterExecutor> {
   let index = 0;
   return browserProviderAdapterExecutor({
@@ -29,6 +30,7 @@ function executorFor(
       tables: [{ name: 'rows', fields: ['id', 'payload', 'tags', 'typed'] }],
     },
     identity,
+    ...(missingFields ? { missingFields } : {}),
     capabilities: { structuredTugQL: true, pagination: 'cursor', maxLimit: 1000 },
     release: () => undefined,
   });
@@ -134,5 +136,48 @@ describe('native browser provider adapter executor', () => {
     expect(data['toString']).toBe('ordinary');
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
     expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+  });
+
+  it('keeps the document null default but fails a missing field for a configured SQL relation', async () => {
+    const page = (data: Record<string, unknown>): QueryPage<Record<string, unknown>> =>
+      ({
+        records: [{ key: { id: 'r1' }, exists: true, data }],
+      }) as unknown as QueryPage<Record<string, unknown>>;
+
+    // CouchDB/PostgREST documents may omit a field: the accepted project
+    // behavior keeps an explicit NULL.
+    const document = executorFor({ kind: 'native', field: 'id' }, [
+      page({ id: 'r1', tags: ['a'] }),
+    ]);
+    expect((await queryWithSignalOf(document)(query, signal)).records[0]?.data).toEqual({
+      id: 'r1',
+      payload: null,
+      tags: '["a"]',
+      typed: null,
+    });
+
+    // A configured relation promised every selected column; absence is a wrong
+    // contract and must not be fabricated as NULL.
+    const configured = executorFor(
+      { kind: 'key', field: 'id' },
+      [page({ tags: ['a'] })],
+      'fail',
+    );
+    await expect(queryWithSignalOf(configured)(query, signal)).rejects.toMatchObject({
+      name: 'BrowserProviderInvalidResultError',
+    });
+
+    // NULL is a present value and stays NULL even for a configured relation.
+    const nullable = executorFor(
+      { kind: 'key', field: 'id' },
+      [page({ payload: null, tags: null, typed: null })],
+      'fail',
+    );
+    expect((await queryWithSignalOf(nullable)(query, signal)).records[0]?.data).toEqual({
+      id: 'r1',
+      payload: null,
+      tags: null,
+      typed: null,
+    });
   });
 });

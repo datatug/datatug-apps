@@ -38,6 +38,7 @@ import {
   type BrowserProviderDialogOwner,
 } from './browser-provider-connection.service';
 import type {
+  BrowserProviderConfiguredMetadata,
   BrowserProviderCredentials,
   BrowserProviderDiscoveredResource,
 } from './browser-provider-factory';
@@ -168,6 +169,9 @@ export class BrowserProviderConnectionDialogComponent
   readonly manualTables = signal<readonly ManualTable[]>([{ name: '', fields: '' }]);
   readonly discoveredTables = signal<readonly DiscoveredTable[]>([]);
   readonly credentialPresence = signal<Readonly<Record<string, boolean>>>({});
+  /** Configured-mode identity: selected from the typed columns, owner-guaranteed. */
+  readonly identityColumn = signal('');
+  readonly identityGuaranteed = signal(false);
   readonly tested = signal(false);
   readonly profileId = signal<string | undefined>(undefined);
   readonly expectedRevision = signal(0);
@@ -187,7 +191,52 @@ export class BrowserProviderConnectionDialogComponent
   readonly discoveryState = this.coordinator.discoveryState;
   readonly connectedProfileIds = this.coordinator.connectedProfileIds;
 
+  /**
+   * A configured provider (Supabase) has no readable metadata document: the
+   * person names one known table and guarantees its identity. Its form never
+   * renders a discovery action or an extra-table control.
+   */
+  readonly configuredProvider = computed(
+    () =>
+      this.selectedProvider()?.configuredMetadata === 'postgrest-known-relation',
+  );
+
+  readonly configuredFields = computed<readonly string[]>(() => {
+    const table = this.manualTables()[0];
+    return table ? parseFields(table.fields) : [];
+  });
+
+  readonly configuredIdentitySelected = computed(() => {
+    const identity = this.identityColumn();
+    return !!identity && this.configuredFields().includes(identity);
+  });
+
+  readonly configuredMetadata = computed<
+    BrowserProviderConfiguredMetadata | undefined
+  >(() => {
+    if (!this.configuredProvider() || !this.identityGuaranteed()) return undefined;
+    const column = this.identityColumn();
+    if (!column || !this.configuredFields().includes(column)) return undefined;
+    return Object.freeze({
+      kind: 'postgrest-known-relation' as const,
+      identity: Object.freeze({
+        column,
+        unique: true as const,
+        nonNull: true as const,
+        source: 'user-guarantee' as const,
+      }),
+    });
+  });
+
   readonly schema = computed<TugQLSchema | undefined>(() => {
+    if (this.configuredProvider()) {
+      // The resource is the relation; the columns field holds the selection.
+      const name = this.resource().trim();
+      const fields = this.configuredFields();
+      return name && fields.length
+        ? { tables: [{ name: name.slice(0, MAX_FIELD), fields: [...fields] }] }
+        : undefined;
+    }
     const discovered = this.discovery();
     return discovered !== undefined
       ? discoveredSchema(this.discoveredTables())
@@ -206,6 +255,11 @@ export class BrowserProviderConnectionDialogComponent
       !!this.selectedProvider() &&
       !!this.endpoint().trim() &&
       this.requiredCredentialsComplete() &&
+      (!this.configuredProvider() ||
+        (!!this.resource().trim() &&
+          this.configuredFields().length > 0 &&
+          this.configuredIdentitySelected() &&
+          !!this.configuredMetadata())) &&
       !this.stage(),
   );
 
@@ -219,15 +273,17 @@ export class BrowserProviderConnectionDialogComponent
       !!this.endpoint().trim() &&
       !!this.resource().trim() &&
       !!this.schema() &&
+      (!!this.configuredMetadata() || !this.configuredProvider()) &&
       this.requiredCredentialsComplete() &&
       !this.stage(),
   );
 
   readonly canEnterManually = computed(
     () =>
-      this.discoveryState() === 'unsupported' ||
-      this.discoveryState() === 'failed' ||
-      this.discovery() === undefined,
+      !this.configuredProvider() &&
+      (this.discoveryState() === 'unsupported' ||
+        this.discoveryState() === 'failed' ||
+        this.discovery() === undefined),
   );
 
   readonly stageMessage = computed(() => {
@@ -290,6 +346,8 @@ export class BrowserProviderConnectionDialogComponent
     this.manualTables.set([{ name: '', fields: '' }]);
     this.discoveredTables.set([]);
     this.credentialPresence.set({});
+    this.identityColumn.set('');
+    this.identityGuaranteed.set(false);
     this.tested.set(false);
     this.profileId.set(undefined);
     this.expectedRevision.set(0);
@@ -324,6 +382,12 @@ export class BrowserProviderConnectionDialogComponent
     );
     this.discoveredTables.set([]);
     this.credentialPresence.set({});
+    // The saved contract is non-secret, so its identity and explicit guarantee
+    // are restored; the Test success is not, and credentials must be re-entered.
+    this.identityColumn.set(
+      stored.profile.configuredMetadata?.identity.column ?? '',
+    );
+    this.identityGuaranteed.set(!!stored.profile.configuredMetadata);
     this.tested.set(false);
     this.profileId.set(stored.profile.id);
     this.expectedRevision.set(stored.revision);
@@ -341,6 +405,8 @@ export class BrowserProviderConnectionDialogComponent
     ++this.formRevision;
     this.view.set('sources');
     this.selectedProvider.set(undefined);
+    this.identityColumn.set('');
+    this.identityGuaranteed.set(false);
     this.tested.set(false);
     this.localError.set(undefined);
   }
@@ -348,12 +414,18 @@ export class BrowserProviderConnectionDialogComponent
   endpointChanged(value: string | null | undefined): void {
     this.endpoint.set(typeof value === 'string' ? value : '');
     ++this.formRevision;
+    // The endpoint identifies the database the owner guaranteed, so a new
+    // address invalidates that guarantee as well as any Test success.
+    this.invalidateConfiguredGuarantee();
     this.resetTest();
   }
 
   resourceChanged(value: string | null | undefined): void {
     this.advanceForm();
     this.resource.set(typeof value === 'string' ? value.trim() : '');
+    // A different relation is a different guarantee and a different test.
+    this.invalidateConfiguredGuarantee();
+    if (this.configuredProvider()) this.tested.set(false);
   }
 
   credentialChanged(id: string, value: string | null | undefined): void {
@@ -384,18 +456,45 @@ export class BrowserProviderConnectionDialogComponent
         tables.map((table, at) => (at === index ? { ...table, fields: text } : table)),
       ),
     );
+    if (!this.configuredProvider()) return;
+    // Removing the selected identity from the columns breaks the contract; any
+    // column edit still invalidates the access Test that preceded it.
+    const identity = this.identityColumn();
+    if (identity && !this.configuredFields().includes(identity)) {
+      this.identityColumn.set('');
+      this.identityGuaranteed.set(false);
+    }
+    this.tested.set(false);
   }
 
   addManualTable(): void {
+    // A configured provider has exactly one known relation: no second table.
+    if (this.configuredProvider()) return;
     this.advanceForm();
     this.manualTables.update((tables) => Object.freeze([...tables, { name: '', fields: '' }]));
   }
 
   removeManualTable(index: number): void {
+    if (this.configuredProvider()) return;
     this.advanceForm();
     this.manualTables.update((tables) =>
       Object.freeze(tables.filter((_, at) => at !== index)),
     );
+  }
+
+  /** Selects the identity column from the typed columns; invalidates the old contract. */
+  identityColumnChanged(value: unknown): void {
+    this.advanceForm();
+    this.identityColumn.set(typeof value === 'string' ? value.trim() : '');
+    this.invalidateConfiguredGuarantee();
+    this.tested.set(false);
+  }
+
+  /** The owner's explicit UNIQUE + NOT NULL statement for this identity column. */
+  identityGuaranteeChanged(checked: boolean): void {
+    this.advanceForm();
+    this.identityGuaranteed.set(checked === true);
+    this.tested.set(false);
   }
 
   selectDiscoveredResource(resource: string): void {
@@ -446,12 +545,20 @@ export class BrowserProviderConnectionDialogComponent
     if (!entry || !scope || !owner || !this.isLive(owner, revision) || !this.canTest())
       return;
     this.tested.set(false);
+    const configuredMetadata = this.configuredMetadata();
     const succeeded = await this.coordinator.testConnection(
       scope,
       entry.id,
       this.endpoint(),
       this.credentialsSnapshot(),
       owner,
+      this.configuredProvider() && configuredMetadata
+        ? {
+            resource: this.resource(),
+            schema: this.schema(),
+            configuredMetadata,
+          }
+        : undefined,
     );
     if (!this.isLive(owner, revision)) return;
     if (succeeded && this.selectedProvider()?.id === entry.id) this.tested.set(true);
@@ -493,6 +600,7 @@ export class BrowserProviderConnectionDialogComponent
       return;
     const profileId = this.profileId();
     const previous = this.previousProfile();
+    const configuredMetadata = this.configuredMetadata();
     const connection = await this.coordinator.connect(
       scope,
       {
@@ -501,6 +609,7 @@ export class BrowserProviderConnectionDialogComponent
         credentials: this.credentialsSnapshot(),
         resource: this.resource(),
         schema,
+        ...(configuredMetadata ? { configuredMetadata } : {}),
         ...(profileId ? { profileId, expectedRevision: this.expectedRevision() } : {}),
         ...(this.createdAt() ? { createdAt: this.createdAt() } : {}),
         ...(previous ? { previous } : {}),
@@ -571,6 +680,11 @@ export class BrowserProviderConnectionDialogComponent
   private resetTest(): void {
     this.tested.set(false);
     this.cancelOwnedWork();
+  }
+
+  /** A changed endpoint, relation or identity is no longer the guaranteed one. */
+  private invalidateConfiguredGuarantee(): void {
+    if (this.configuredProvider()) this.identityGuaranteed.set(false);
   }
 
   /**

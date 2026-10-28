@@ -51,6 +51,33 @@ describe('BrowserProviderCatalog', () => {
     expect(catalog.entry('test-db')?.discovery).toBe('none');
   });
 
+  it('exposes a configured-metadata descriptor without a discovery action', async () => {
+    const { factory } = controlledBrowserProvider({
+      id: 'supabase',
+      configuredMetadata: 'postgrest-known-relation',
+    });
+    const catalog = await provide([factory]);
+    const entry = catalog.entry('supabase');
+    expect(entry?.configuredMetadata).toBe('postgrest-known-relation');
+    expect(entry?.discovery).toBe('none');
+    expect(catalog.factory('supabase')).toBe(factory);
+  });
+
+  it('refuses a configured provider that also claims discovery', async () => {
+    const base = controlledBrowserProvider({
+      id: 'supabase',
+      configuredMetadata: 'postgrest-known-relation',
+    }).factory;
+    const factory: BrowserProviderFactory = {
+      ...base,
+      discovery: 'resources',
+      discover: async () => [],
+    };
+    await expect(provide([factory])).rejects.toThrow(
+      /configured metadata must not advertise discovery/u,
+    );
+  });
+
   it('refuses duplicate ids and a discovery claim without a discovery call', async () => {
     const first = controlledBrowserProvider().factory;
     const second = controlledBrowserProvider().factory;

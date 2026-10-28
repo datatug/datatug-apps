@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { productionBrowserProviderFactories } from './browser-provider-factories';
 import { couchDbBrowserProviderFactory } from './browser-provider-couchdb.factory';
 import { postgrestBrowserProviderFactory } from './browser-provider-postgrest.factory';
+import { supabaseBrowserProviderFactory } from './browser-provider-supabase.factory';
 
 const appRoot = existsSync(join(process.cwd(), 'apps/datatug-app'))
   ? join(process.cwd(), 'apps/datatug-app')
@@ -11,20 +12,32 @@ const appRoot = existsSync(join(process.cwd(), 'apps/datatug-app'))
 const source = (path: string): string => readFileSync(join(appRoot, path), 'utf8');
 
 describe('production browser provider registration', () => {
-  it('offers exactly the real CouchDB and PostgREST factories', () => {
+  it('offers exactly the real CouchDB, PostgREST and configured Supabase factories', () => {
     expect(productionBrowserProviderFactories.map((factory) => factory.id)).toEqual([
       'couchdb',
       'postgrest',
+      'supabase',
     ]);
     expect(productionBrowserProviderFactories).toContain(couchDbBrowserProviderFactory);
     expect(productionBrowserProviderFactories).toContain(postgrestBrowserProviderFactory);
+    expect(productionBrowserProviderFactories).toContain(supabaseBrowserProviderFactory);
     for (const factory of productionBrowserProviderFactories) {
       expect(factory.testConnection).toBeTypeOf('function');
       expect(factory.connect).toBeTypeOf('function');
-      expect(factory.discover).toBeTypeOf('function');
-      expect(factory.discovery).toBe('resources');
       expect(factory.id).not.toMatch(/test|mock|fixture|preview/u);
     }
+    // The two metadata-discovering providers keep their resource discovery;
+    // the configured Supabase provider must never offer one.
+    for (const factory of [couchDbBrowserProviderFactory, postgrestBrowserProviderFactory]) {
+      expect(factory.discover).toBeTypeOf('function');
+      expect(factory.discovery).toBe('resources');
+      expect(factory.configuredMetadata).toBeUndefined();
+    }
+    expect(supabaseBrowserProviderFactory.discover).toBeUndefined();
+    expect(supabaseBrowserProviderFactory.discovery).toBeUndefined();
+    expect(supabaseBrowserProviderFactory.configuredMetadata).toBe(
+      'postgrest-known-relation',
+    );
     expect(productionBrowserProviderFactories.map((factory) => factory.id)).not.toContain(
       'test-db',
     );
@@ -56,9 +69,17 @@ describe('production browser provider registration', () => {
     const postgrest = source(
       'src/app/browser-providers/browser-provider-postgrest.factory.ts',
     );
+    const supabase = source(
+      'src/app/browser-providers/browser-provider-supabase.factory.ts',
+    );
     expect(couch).toContain("from '@dal-go/dalgo2couchdb'");
     expect(postgrest).toContain("from '@dal-go/dalgo2postgrest'");
-    for (const factory of [couch, postgrest]) {
+    expect(supabase).toContain('browser-provider-postgrest-auth');
+    // The configured path must never call the adapter's metadata or discovery
+    // APIs; it only uses queryWithSignal on the known relation.
+    expect(supabase).not.toContain('.discover(');
+    expect(supabase).not.toContain('.testConnection(');
+    for (const factory of [couch, postgrest, supabase]) {
       expect(factory).not.toContain('browser-provider-factory.spec-helper');
       expect(factory).not.toContain('@sneat/testing');
       expect(factory).not.toMatch(/preview\s*[:=]\s*true/u);

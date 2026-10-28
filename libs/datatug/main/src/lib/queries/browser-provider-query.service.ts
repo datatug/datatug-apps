@@ -430,6 +430,22 @@ export class BrowserProviderQueryService {
 
     /** Provider rows admitted so far; logical UI pages are slices of this list. */
     const accumulated: TypedValue[][] = [];
+    /**
+     * A configured provider's owner-guaranteed identity, if this profile has
+     * one. Observed-identity state is scoped to exactly this query session and
+     * only committed after a page passes the existing cancellation fence, so a
+     * cancelled or invalid page cannot poison a retry or another query.
+     */
+    const configuredIdentity =
+      prepared.profile.configuredMetadata?.identity.column;
+    const observedIdentities = new Set<string>();
+    const identityKey = (value: unknown): string => {
+      if (typeof value === 'string') return `s:${value}`;
+      if (typeof value === 'number' && Number.isFinite(value)) return `n:${value}`;
+      throw new QueryDispatchError(
+        'The browser provider returned a row without a lossless identity value.',
+      );
+    };
     const semanticLimit = prepared.semanticLimit;
     const semanticComplete = (): boolean =>
       semanticLimit !== undefined && accumulated.length >= semanticLimit;
@@ -573,6 +589,9 @@ export class BrowserProviderQueryService {
         throw new QueryDispatchError('The browser provider returned a repeated continuation cursor.');
       ensureColumns(page.records);
       const pageRows: TypedValue[][] = [];
+      // Staged beside the rows: an identity is only observed once its row is
+      // actually admitted, and the whole page commits atomically below.
+      const pageIdentities: string[] = [];
       let pageBytes = 0;
       let budget: 'rows' | 'bytes' | undefined;
       let limitReached = false;
@@ -589,6 +608,13 @@ export class BrowserProviderQueryService {
           break;
         }
         const row = mapRecord(record.data);
+        const identity = configuredIdentity === undefined
+          ? undefined
+          : identityKey(
+              Object.hasOwn(record.data, configuredIdentity)
+                ? record.data[configuredIdentity]
+                : undefined,
+            );
         const bytes = recordBytes(record.data);
         if (totalBytes + pageBytes + bytes > prepared.limits.maxBytes) {
           if (!pageRows.length)
@@ -597,7 +623,21 @@ export class BrowserProviderQueryService {
           break;
         }
         pageRows.push(row);
+        if (identity !== undefined) pageIdentities.push(identity);
         pageBytes += bytes;
+      }
+      if (configuredIdentity !== undefined) {
+        // Refuse a duplicate this query actually observed. This does not verify
+        // the guarantee: keyset paging can still hide one at a page boundary.
+        const staged = new Set<string>();
+        for (const identity of pageIdentities) {
+          if (observedIdentities.has(identity) || staged.has(identity))
+            throw new QueryDispatchError(
+              'The browser provider returned the same identity value twice, which the owner’s UNIQUE guarantee says cannot happen. Recheck the guarantee before querying.',
+            );
+          staged.add(identity);
+        }
+        for (const identity of staged) observedIdentities.add(identity);
       }
       accumulated.push(...pageRows);
       totalRows += pageRows.length;

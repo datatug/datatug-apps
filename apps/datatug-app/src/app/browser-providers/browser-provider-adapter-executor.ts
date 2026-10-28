@@ -32,6 +32,17 @@ export interface BrowserProviderAdapterExecutorOptions {
   readonly schema: TugQLSchema;
   readonly identity: BrowserProviderRecordIdentity;
   readonly capabilities: BrowserProviderCapabilities;
+  /**
+   * What an allowlisted field missing from an adapter row means.
+   *
+   * - `null` (the default, and the accepted CouchDB/PostgREST behavior): the
+   *   provider's document may legitimately omit a field, so it is an explicit
+   *   NULL.
+   * - `fail`: the configured SQL relation was told to return every selected
+   *   column, so a missing non-identity field proves the selected contract is
+   *   wrong. It must fail instead of fabricating a NULL row value.
+   */
+  readonly missingFields?: 'null' | 'fail';
   /** Clears memory-only credentials; called exactly once by the runtime. */
   readonly release: () => void;
 }
@@ -70,7 +81,9 @@ function nativeCell(value: unknown): unknown {
  * contract without losing the adapter's identity:
  *
  * - output is restricted to the selected metadata allowlist, in that order;
- * - a missing allowlisted field is an explicit null, never an invented value;
+ * - a missing allowlisted field is an explicit null for a document provider, or
+ *   a failure when the configured relation promised every selected column (see
+ *   `missingFields`);
  * - a `key`-owned identity column is restored from `record.key.id` (PostgREST
  *   removes it from `data`), while a native `_id` is kept as the document has it;
  * - vendor scalar values are passed through unchanged: this layer never turns a
@@ -127,10 +140,15 @@ export function browserProviderAdapterExecutor(
             projected.push([field, keyId]);
             continue;
           }
-          projected.push([
-            field,
-            own(source, field) ? nativeCell(source[field]) : null,
-          ]);
+          if (!own(source, field)) {
+            if (options.missingFields === 'fail')
+              // A configured SQL relation must return every selected column;
+              // NULL is present (and passes), absence is a wrong contract.
+              throw invalidResult();
+            projected.push([field, null]);
+            continue;
+          }
+          projected.push([field, nativeCell(source[field])]);
         }
         // A key-owned identity must never disagree with the row body when a
         // provider (or a future adapter) starts including it again.

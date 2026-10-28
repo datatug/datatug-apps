@@ -1493,4 +1493,162 @@ describe('browser provider query execution', () => {
     )).toThrow(/another principal/u);
     expect(queryWithSignal).not.toHaveBeenCalled();
   });
+
+  describe('configured identity duplicate observation', () => {
+    const configuredMetadata = Object.freeze({
+      kind: 'postgrest-known-relation' as const,
+      identity: Object.freeze({
+        column: 'id',
+        unique: true as const,
+        nonNull: true as const,
+        source: 'user-guarantee' as const,
+      }),
+    });
+
+    const configuredProfile = (
+      overrides: Partial<BrowserProviderProfileDefinition> = {},
+    ): BrowserProviderProfile =>
+      normalizeBrowserProviderProfile(profileDefinition({
+        providerId: 'supabase',
+        resource: 'customers',
+        configuredMetadata,
+        ...overrides,
+      }));
+
+    const configuredBinding = (
+      executor: BrowserProviderQueryExecutor,
+      capabilities: BrowserProviderRuntimeBinding['capabilities'] = {
+        pagination: 'cursor',
+      },
+    ): BrowserProviderRuntimeBinding => ({
+      ...binding(executor, capabilities),
+      profile: configuredProfile(),
+    });
+
+    const duplicate = /same identity value twice/u;
+
+    it('refuses a duplicate observed within one page', async () => {
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async () =>
+          page([
+            { id: 1, name: 'first' },
+            { id: 1, name: 'again' },
+          ]),
+      };
+      const session = service.start(
+        request({ definition: limitedDefinition(10) }),
+        plan(configuredBinding(executor)),
+      );
+      await expect(session.result).rejects.toThrow(duplicate);
+      await session.dispose();
+    });
+
+    it('refuses a duplicate observed across a continuation chain', async () => {
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async (query) => {
+          const after = query.startAfter?.values[0];
+          const from = typeof after === 'number' ? after : 0;
+          if (from === 0) return page(namedRows(0, 100), [100]);
+          // Row 50 was already admitted on page one.
+          return page([{ id: 50, name: 'duplicate' }, { id: 100, name: 'row-100' }]);
+        },
+      };
+      const session = service.start(
+        request({ definition: limitedDefinition(150) }),
+        plan(configuredBinding(executor)),
+      );
+      const result = await session.result;
+      expect(result.recordset.rows).toHaveLength(100);
+      await expect(session.getPage(1)).rejects.toThrow(duplicate);
+      await session.dispose();
+    });
+
+    it('does not commit a cancelled page identity, so the same-cursor retry stays clean', async () => {
+      let laterAttempts = 0;
+      const cursors: number[] = [];
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async (query, signal) => {
+          const after = query.startAfter?.values[0];
+          const from = typeof after === 'number' ? after : 0;
+          cursors.push(from);
+          if (from === 0) return page(namedRows(0, 100), [100]);
+          if (from === 200) return page([{ id: 100, name: 'duplicate' }]);
+          laterAttempts++;
+          if (laterAttempts === 1) {
+            // The first later-page attempt only ever answers by aborting, so
+            // it contributes no row and no identity.
+            return new Promise<BrowserProviderQueryPage>((_resolve, reject) => {
+              signal.addEventListener(
+                'abort',
+                () => reject(Object.assign(new Error('cancelled'), {
+                  name: 'AbortError',
+                })),
+                { once: true },
+              );
+            });
+          }
+          return page(namedRows(100, 100), [200]);
+        },
+      };
+      const session = service.start(
+        request({ definition: limitedDefinition(250) }),
+        plan(configuredBinding(executor)),
+      );
+      await session.result;
+
+      const moving = session.getPage(1);
+      await vi.waitFor(() => expect(laterAttempts).toBe(1));
+      session.abortPage();
+      await expect(moving).rejects.toMatchObject({ name: 'AbortError' });
+
+      // The retry reads the same cursor and is admitted because the aborted
+      // page never contributed identity state or advanced the cursor.
+      const retried = await session.getPage(1);
+      expect(numberedPage(retried)).toEqual(
+        Array.from({ length: 100 }, (_, index) => 100 + index),
+      );
+      expect(cursors).toEqual([0, 100, 100]);
+
+      // The observed-identity set still catches a duplicate on the next page
+      // after that cancelled attempt.
+      await expect(session.getPage(2)).rejects.toThrow(duplicate);
+      await session.dispose();
+    });
+
+    it('scopes observed identities to each independently started query', async () => {
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async () => page([{ id: 1, name: 'shared' }]),
+      };
+      const runtime = configuredBinding(executor);
+      const first = service.start(
+        request({ definition: limitedDefinition(10) }),
+        plan(runtime),
+      );
+      const second = service.start(
+        request({ definition: limitedDefinition(10) }),
+        plan(runtime),
+      );
+      await expect(first.result).resolves.toBeDefined();
+      await expect(second.result).resolves.toBeDefined();
+      await first.dispose();
+      await second.dispose();
+    });
+
+    it('keeps the accepted duplicate behavior for a provider without a configured identity', async () => {
+      const executor: BrowserProviderQueryExecutor = {
+        queryWithSignal: async () =>
+          page([
+            { id: 1, name: 'first' },
+            { id: 1, name: 'again' },
+          ]),
+      };
+      const session = service.start(
+        request({ definition: limitedDefinition(10) }),
+        plan(binding(executor)),
+      );
+      const result = await session.result;
+      expect(result.recordset.rows).toHaveLength(2);
+      await session.dispose();
+    });
+  });
 });

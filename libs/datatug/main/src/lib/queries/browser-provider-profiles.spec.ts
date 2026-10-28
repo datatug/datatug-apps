@@ -31,6 +31,31 @@ const scope = (overrides: Partial<BrowserProviderScope> = {}): BrowserProviderSc
   ...overrides,
 });
 
+const configuredMetadata = Object.freeze({
+  kind: 'postgrest-known-relation' as const,
+  identity: Object.freeze({
+    column: 'id',
+    unique: true as const,
+    nonNull: true as const,
+    source: 'user-guarantee' as const,
+  }),
+});
+
+const configuredDefinition = (
+  overrides: Partial<BrowserProviderProfileDefinition> = {},
+): BrowserProviderProfileDefinition =>
+  profileDefinition({
+    id: 'browser-provider-33333333-3333-3333-3333-333333333333',
+    providerId: 'supabase',
+    endpoint: 'https://project.supabase.co/rest/v1',
+    resource: 'orders',
+    schema: {
+      tables: [{ name: 'orders', fields: ['id', 'title', 'amount'] }],
+    },
+    configuredMetadata,
+    ...overrides,
+  });
+
 describe('device-local browser provider profiles', () => {
   beforeEach(() => {
     globalThis.indexedDB = new IDBFactory();
@@ -132,5 +157,167 @@ describe('device-local browser provider profiles', () => {
     const store = new DeviceBrowserProviderProfiles();
     const saved: StoredBrowserProviderProfile = await store.save(scope(), profileDefinition(), 0);
     expect(JSON.stringify(saved)).not.toMatch(/token|password|credential|authorization/iu);
+  });
+
+  it('round-trips the configured identity contract through IndexedDB and a runtime binding', async () => {
+    const store = new DeviceBrowserProviderProfiles();
+    const saved = await store.save(scope(), configuredDefinition(), 0);
+    expect(saved.revision).toBe(1);
+    expect(saved.profile.configuredMetadata).toEqual(configuredMetadata);
+    expect(saved.profile.schema).toEqual({
+      tables: [{ name: 'orders', fields: ['id', 'title', 'amount'] }],
+    });
+
+    // A different storage instance (as after a page reload) reads the same
+    // bytes rather than a shallow in-memory copy.
+    const reopened = await new DeviceBrowserProviderProfiles().read(
+      scope(),
+      saved.profile.id,
+    );
+    expect(reopened).toEqual(saved);
+    expect(reopened.profile.createdAt).toBe(saved.profile.createdAt);
+    expect(JSON.stringify(reopened)).not.toMatch(
+      /apiKey|bearer|access-token|session-secret|authorization/iu,
+    );
+
+    const registry = new BrowserProviderRuntimeRegistry();
+    const handle = registry.register({
+      scope: scope(),
+      profile: reopened.profile,
+      executor: { queryWithSignal: async () => ({ records: [] }) },
+    });
+    expect(
+      registry.resolve(handle.selectionId, scope())?.profile.configuredMetadata,
+    ).toEqual(configuredMetadata);
+    await handle.dispose();
+  });
+
+  it('strictly validates the nested configured identity contract', () => {
+    const invalid = (
+      overrides: Partial<BrowserProviderProfileDefinition>,
+      pattern: RegExp,
+    ) =>
+      expect(() =>
+        normalizeBrowserProviderProfile(configuredDefinition(overrides)),
+      ).toThrow(pattern);
+
+    invalid({ configuredMetadata: undefined }, /requires one known table/iu);
+    invalid(
+      {
+        configuredMetadata: {
+          kind: 'postgrest-known-relation',
+          identity: { ...configuredMetadata.identity },
+          options: { schema: 'private' },
+        } as never,
+      },
+      /unknown settings/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          kind: 'postgrest-known-relation',
+          identity: {
+            ...configuredMetadata.identity,
+            headers: { authorization: 'secret' },
+          },
+        } as never,
+      },
+      /identity cannot store unknown settings/iu,
+    );
+    invalid(
+      { configuredMetadata: [configuredMetadata] as never },
+      /metadata is invalid/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...configuredMetadata,
+          kind: 'discovered',
+        } as never,
+      },
+      /kind is invalid/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...configuredMetadata,
+          identity: { ...configuredMetadata.identity, source: 'discovered' },
+        } as never,
+      },
+      /owner guarantee/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...configuredMetadata,
+          identity: { ...configuredMetadata.identity, unique: false },
+        } as never,
+      },
+      /UNIQUE and NOT NULL/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...configuredMetadata,
+          identity: { ...configuredMetadata.identity, nonNull: 'yes' },
+        } as never,
+      },
+      /UNIQUE and NOT NULL/iu,
+    );
+    invalid(
+      {
+        configuredMetadata: {
+          ...configuredMetadata,
+          identity: { ...configuredMetadata.identity, column: 'order-id' },
+        },
+      },
+      /simple column name/iu,
+    );
+    invalid(
+      {
+        schema: { tables: [{ name: 'orders', fields: ['title', 'amount'] }] },
+      },
+      /Select the identity column/iu,
+    );
+    invalid(
+      {
+        schema: {
+          tables: [
+            { name: 'orders', fields: ['id'] },
+            { name: 'archive', fields: ['id'] },
+          ],
+        },
+      },
+      /exactly one known table/iu,
+    );
+    invalid(
+      {
+        schema: { tables: [{ name: 'archive', fields: ['id'] }] },
+      },
+      /must match the selected resource/iu,
+    );
+    invalid(
+      { resource: 'order-items' },
+      /must match the selected resource|simple table name/iu,
+    );
+    invalid(
+      { schema: { tables: [{ name: 'orders', fields: ['id', 'order-id'] }] } },
+      /simple column names/iu,
+    );
+    expect(() =>
+      normalizeBrowserProviderProfile(
+        configuredDefinition({ providerId: 'postgrest' }),
+      ),
+    ).toThrow(/not supported by this browser provider/iu);
+  });
+
+  it('keeps legacy metadata-discovered profiles compatible', () => {
+    const normalized = normalizeBrowserProviderProfile(profileDefinition());
+    expect(normalized.configuredMetadata).toBeUndefined();
+    expect(() =>
+      normalizeBrowserProviderProfile(
+        profileDefinition({ configuredMetadata }),
+      ),
+    ).toThrow(/not supported by this browser provider/iu);
   });
 });

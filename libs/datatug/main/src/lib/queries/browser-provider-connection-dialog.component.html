@@ -125,6 +125,59 @@
         </ion-item>
       }
 
+      @if (configuredProvider()) {
+        <ion-item-divider color="light">
+          <ion-label>Known table and identity</ion-label>
+        </ion-item-divider>
+        <ion-item>
+          <ion-input label="Table" labelPlacement="stacked" [value]="resource()"
+            [placeholder]="selectedProvider()?.resource?.resourcePlaceholder ?? ''"
+            (ionInput)="resourceChanged($event.detail.value)"
+            data-testid="browser-provider-resource" />
+        </ion-item>
+        <ion-item>
+          <ion-input label="Columns" labelPlacement="stacked"
+            placeholder="Comma-separated, including the identity column"
+            [value]="manualTables()[0]?.fields ?? ''"
+            (ionInput)="manualTableFields(0, $event.detail.value)"
+            data-testid="browser-provider-configured-columns" />
+        </ion-item>
+        <ion-item>
+          <ion-select label="Identity column" labelPlacement="stacked" interface="popover"
+            [value]="identityColumn()" placeholder="Select a column"
+            (ionChange)="identityColumnChanged($event.detail.value)"
+            data-testid="browser-provider-identity">
+            @for (field of configuredFields(); track field) {
+              <ion-select-option [value]="field">{{ field }}</ion-select-option>
+            }
+          </ion-select>
+        </ion-item>
+        @if (configuredFields().length && !configuredIdentitySelected()) {
+          <ion-item lines="none">
+            <ion-label class="ion-text-wrap" color="danger">
+              Select the identity column among the table columns.
+            </ion-label>
+          </ion-item>
+        }
+        <ion-item>
+          <ion-checkbox labelPlacement="end" [checked]="identityGuaranteed()"
+            (ionChange)="identityGuaranteeChanged($event.detail.checked)"
+            data-testid="browser-provider-identity-guarantee">
+            The database enforces UNIQUE and NOT NULL on this identity column
+          </ion-checkbox>
+        </ion-item>
+        <ion-item lines="none">
+          <ion-label class="ion-text-wrap">
+            <p>
+              This guarantee is yours, not something this page discovered or proved: a
+              sample cannot establish uniqueness. Test and Connect each read the named
+              table once; an empty result means no rows are visible to this token, not
+              that the table is empty or that every selected column exists.
+            </p>
+          </ion-label>
+        </ion-item>
+      }
+
       <div class="connection-actions">
         <ion-button fill="outline" [disabled]="!canTest()" (click)="test()" data-testid="browser-provider-test">
           {{ stage() === 'test' ? 'Testing…' : 'Test connection' }}

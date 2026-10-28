@@ -9,6 +9,7 @@ import {
 import {
   BrowserProviderFailure,
   type BrowserProviderCandidate,
+  type BrowserProviderConfiguredMetadata,
   type BrowserProviderCredentials,
   type BrowserProviderDiscoveredResource,
   type BrowserProviderFactory,
@@ -16,6 +17,7 @@ import {
 import {
   browserProviderScopeKey,
   isBrowserProviderProfileId,
+  normalizeBrowserProviderConfiguredMetadata,
   normalizeBrowserProviderEndpoint,
   normalizeBrowserProviderProfile,
   normalizeBrowserProviderResource,
@@ -61,12 +63,25 @@ export interface BrowserProviderConnectDraft {
   readonly credentials: BrowserProviderCredentials;
   readonly resource: string;
   readonly schema: TugQLSchema;
+  /** The owner-guaranteed identity contract for a configured provider. */
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadata;
   /** Reopening a device profile keeps its identity and optimistic revision. */
   readonly profileId?: string;
   readonly expectedRevision?: number;
   readonly createdAt?: string;
   /** The stored configuration an edit started from, for stale-save rollback. */
   readonly previous?: BrowserProviderProfile;
+}
+
+/**
+ * The non-secret form state a Test may need for a configured provider. It is
+ * optional for every metadata-discovering provider, whose Test stays endpoint +
+ * credentials only.
+ */
+export interface BrowserProviderTestConfiguration {
+  readonly resource?: string;
+  readonly schema?: TugQLSchema;
+  readonly configuredMetadata?: BrowserProviderConfiguredMetadata;
 }
 
 interface OwnedRuntime {
@@ -362,6 +377,7 @@ export class BrowserProviderConnectionCoordinator {
     endpoint: string,
     credentials: BrowserProviderCredentials,
     owner?: BrowserProviderDialogOwner,
+    configuration?: BrowserProviderTestConfiguration,
   ): Promise<boolean> {
     if (!this.isOwnerCurrent(owner)) return false;
     const lease = await this.beginScope(scope, owner);
@@ -371,9 +387,15 @@ export class BrowserProviderConnectionCoordinator {
     if (!factory) return false;
     let normalizedEndpoint: string;
     let normalizedCredentials: BrowserProviderCredentials;
+    let requested: {
+      readonly resource?: string;
+      readonly schema?: TugQLSchema;
+      readonly configuredMetadata?: BrowserProviderConfiguredMetadata;
+    };
     try {
       normalizedEndpoint = normalizeBrowserProviderEndpoint(endpoint);
       normalizedCredentials = this.acceptedCredentials(factory, credentials);
+      requested = this.acceptedTestConfiguration(factory, configuration);
     } catch (error) {
       if (!this.isOwnerCurrent(owner)) return false;
       this.fail(storageFailureText(error, 'Check the database address and credentials.'));
@@ -387,6 +409,7 @@ export class BrowserProviderConnectionCoordinator {
           endpoint: normalizedEndpoint,
           credentials: normalizedCredentials,
           signal: operation.controller.signal,
+          ...requested,
         }),
         operation.controller.signal,
       );
@@ -512,12 +535,17 @@ export class BrowserProviderConnectionCoordinator {
     let credentials: BrowserProviderCredentials;
     let resource: string;
     let schema: TugQLSchema;
+    let configuredMetadata: BrowserProviderConfiguredMetadata | undefined;
     let profile: BrowserProviderProfile;
     try {
       endpoint = normalizeBrowserProviderEndpoint(draft.endpoint);
       credentials = this.acceptedCredentials(factory, draft.credentials);
       resource = normalizeBrowserProviderResource(draft.resource);
       schema = normalizeBrowserProviderSchema(draft.schema);
+      configuredMetadata = normalizeBrowserProviderConfiguredMetadata(
+        draft.configuredMetadata,
+        { providerId: factory.id, resource, schema },
+      );
       profile = normalizeBrowserProviderProfile(
         {
           id: profileId,
@@ -525,6 +553,7 @@ export class BrowserProviderConnectionCoordinator {
           endpoint,
           resource,
           schema,
+          ...(configuredMetadata ? { configuredMetadata } : {}),
         },
         draft.createdAt,
       );
@@ -555,6 +584,10 @@ export class BrowserProviderConnectionCoordinator {
           endpoint,
           credentials,
           signal: operation.controller.signal,
+          // Only a configured provider's Test receives the known relation; the
+          // metadata-discovering providers keep their endpoint + credentials
+          // Test contract unchanged.
+          ...(configuredMetadata ? { resource, schema, configuredMetadata } : {}),
         }),
         operation.controller.signal,
       );
@@ -564,6 +597,7 @@ export class BrowserProviderConnectionCoordinator {
         credentials,
         resource,
         schema,
+        ...(configuredMetadata ? { configuredMetadata } : {}),
         signal: operation.controller.signal,
       });
       // If the caller cancels while the vendor is still creating its adapter,
@@ -699,6 +733,9 @@ export class BrowserProviderConnectionCoordinator {
         credentials,
         resource: stored.profile.resource,
         schema: stored.profile.schema,
+        ...(stored.profile.configuredMetadata
+          ? { configuredMetadata: stored.profile.configuredMetadata }
+          : {}),
         profileId: stored.profile.id,
         expectedRevision: stored.revision,
         createdAt: stored.profile.createdAt,
@@ -945,6 +982,59 @@ export class BrowserProviderConnectionCoordinator {
         ),
       ),
     );
+  }
+
+  private acceptedTestConfiguration(
+    factory: BrowserProviderFactory,
+    configuration: BrowserProviderTestConfiguration | undefined,
+  ): {
+    readonly resource?: string;
+    readonly schema?: TugQLSchema;
+    readonly configuredMetadata?: BrowserProviderConfiguredMetadata;
+  } {
+    const configured = factory.configuredMetadata;
+    if (!configuration) {
+      if (configured)
+        throw new QueryDispatchError(
+          'Enter the known table, its columns and the owner’s UNIQUE and NOT NULL identity guarantee before testing.',
+        );
+      return {};
+    }
+    const hasResource = configuration.resource !== undefined;
+    const hasSchema = configuration.schema !== undefined;
+    const hasMetadata = configuration.configuredMetadata !== undefined;
+    if (!configured) {
+      // A metadata-discovering provider's Test stays endpoint + credentials
+      // only; a stray configured property is still refused, never stripped.
+      if (hasMetadata)
+        throw new QueryDispatchError(
+          'Configured metadata is not supported by this browser provider.',
+        );
+      return {};
+    }
+    if (!hasResource && !hasSchema && !hasMetadata)
+      throw new QueryDispatchError(
+        'Enter the known table, its columns and the owner’s UNIQUE and NOT NULL identity guarantee before testing.',
+      );
+    const resource = hasResource
+      ? normalizeBrowserProviderResource(configuration.resource)
+      : undefined;
+    const schema = hasSchema
+      ? normalizeBrowserProviderSchema(configuration.schema as TugQLSchema)
+      : undefined;
+    if (resource === undefined || schema === undefined)
+      throw new QueryDispatchError(
+        'Testing a configured browser provider requires one known table and its columns.',
+      );
+    const configuredMetadata = normalizeBrowserProviderConfiguredMetadata(
+      configuration.configuredMetadata,
+      { providerId: factory.id, resource, schema },
+    );
+    return {
+      resource,
+      schema,
+      ...(configuredMetadata ? { configuredMetadata } : {}),
+    };
   }
 
   private acceptedDiscovery(

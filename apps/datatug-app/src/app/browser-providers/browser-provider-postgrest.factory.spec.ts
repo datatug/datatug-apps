@@ -565,11 +565,18 @@ describe('PostgREST production factory', () => {
     }
   });
 
-  it('labels the delivered provider as PostgREST-only and says Supabase is undelivered', () => {
+  it('stays the OpenAPI-metadata PostgREST provider and points to the distinct Supabase path', () => {
     expect(postgrestBrowserProviderFactory.title).toMatch(/^PostgREST/iu);
     expect(postgrestBrowserProviderFactory.summary).toMatch(/PostgREST-only/iu);
     expect(postgrestBrowserProviderFactory.summary).toMatch(
-      /Supabase configured-metadata path is explicitly undelivered/iu,
+      /separate Supabase provider/iu,
     );
+    expect(postgrestBrowserProviderFactory.summary).not.toMatch(
+      /not yet delivered|undelivered/iu,
+    );
+    expect(postgrestBrowserProviderFactory.summary.length).toBeLessThanOrEqual(300);
+    // The strict, metadata-discovered path keeps its resource discovery.
+    expect(postgrestBrowserProviderFactory.discovery).toBe('resources');
+    expect(postgrestBrowserProviderFactory.configuredMetadata).toBeUndefined();
   });
 });

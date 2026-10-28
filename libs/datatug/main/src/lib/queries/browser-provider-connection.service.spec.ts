@@ -1063,4 +1063,141 @@ describe('BrowserProviderConnectionCoordinator', () => {
     expect(coordinator.activeConnections()).toEqual([]);
     expect(provider.state.executorDisposals).toBeGreaterThan(0);
   });
+
+  describe('configured metadata provider', () => {
+    const metadata = Object.freeze({
+      kind: 'postgrest-known-relation' as const,
+      identity: Object.freeze({
+        column: 'id',
+        unique: true as const,
+        nonNull: true as const,
+        source: 'user-guarantee' as const,
+      }),
+    });
+
+    const configuredDraft = (
+      overrides: Partial<BrowserProviderConnectDraft> = {},
+    ): BrowserProviderConnectDraft =>
+      draft({
+        providerId: 'supabase',
+        endpoint: 'https://project.supabase.co/rest/v1',
+        resource: 'orders',
+        schema: { tables: [{ name: 'orders', fields: ['id', 'title'] }] },
+        configuredMetadata: metadata,
+        ...overrides,
+      });
+
+    const configuredProvider = () =>
+      controlledBrowserProvider({
+        id: 'supabase',
+        configuredMetadata: 'postgrest-known-relation',
+      });
+
+    it('threads the contract through Test, Connect, save and reopen without storing credentials', async () => {
+      const provider = configuredProvider();
+      const { coordinator, store } = await setup(provider, [provider.factory]);
+      const tested = await coordinator.testConnection(
+        scope(),
+        'supabase',
+        'https://project.supabase.co/rest/v1',
+        credentials(),
+        undefined,
+        {
+          resource: 'orders',
+          schema: { tables: [{ name: 'orders', fields: ['id', 'title'] }] },
+          configuredMetadata: metadata,
+        },
+      );
+      expect(tested).toBe(true);
+      expect(provider.state.testCalls[0]).toMatchObject({
+        resource: 'orders',
+        schema: { tables: [{ name: 'orders', fields: ['id', 'title'] }] },
+        configuredMetadata: metadata,
+      });
+
+      const connection = expectDefined(
+        await coordinator.connect(scope(), configuredDraft()),
+        'connection',
+      );
+      // Connect repeats the same contract in its preliminary Test and its own
+      // request; the saved profile keeps only the non-secret guarantee.
+      expect(provider.state.testCalls.at(-1)).toMatchObject({
+        resource: 'orders',
+        configuredMetadata: metadata,
+      });
+      expect(provider.state.connectCalls.at(-1)).toMatchObject({
+        resource: 'orders',
+        configuredMetadata: metadata,
+      });
+      expect(connection.profile.configuredMetadata).toEqual(metadata);
+      const saved = await store.read(scope(), connection.profile.id);
+      expect(saved.profile.configuredMetadata).toEqual(metadata);
+      expect(JSON.stringify(saved)).not.toContain('session-secret-value');
+
+      provider.state.testCalls.length = 0;
+      provider.state.connectCalls.length = 0;
+      const reopened = expectDefined(
+        await coordinator.reopen(scope(), saved, credentials()),
+        'reopened connection',
+      );
+      expect(reopened.profile.id).toBe(saved.profile.id);
+      expect(reopened.profile.createdAt).toBe(saved.profile.createdAt);
+      expect(reopened.revision).toBe(saved.revision + 1);
+      expect(provider.state.testCalls[0]).toMatchObject({
+        resource: 'orders',
+        configuredMetadata: metadata,
+      });
+      expect(provider.state.connectCalls[0]).toMatchObject({
+        resource: 'orders',
+        configuredMetadata: metadata,
+      });
+    });
+
+    it('refuses a configured Test or Connect without the contract before any provider call', async () => {
+      const provider = configuredProvider();
+      const { coordinator, store } = await setup(provider, [provider.factory]);
+
+      expect(
+        await coordinator.testConnection(
+          scope(),
+          'supabase',
+          'https://project.supabase.co/rest/v1',
+          credentials(),
+        ),
+      ).toBe(false);
+      expect(coordinator.error()).toMatch(/known table|guarantee/iu);
+      expect(provider.state.testCalls).toHaveLength(0);
+
+      expect(
+        await coordinator.connect(
+          scope(),
+          configuredDraft({ configuredMetadata: undefined }),
+        ),
+      ).toBeUndefined();
+      expect(coordinator.error()).toMatch(/known table|guarantee/iu);
+      expect(provider.state.testCalls).toHaveLength(0);
+      expect(provider.state.connectCalls).toHaveLength(0);
+      expect(await store.list(scope())).toEqual([]);
+    });
+
+    it('refuses a stray configured contract for a metadata-discovering provider', async () => {
+      const { coordinator, provider } = await setup();
+      expect(
+        await coordinator.testConnection(
+          scope(),
+          'test-db',
+          'https://db.example.test',
+          credentials(),
+          undefined,
+          {
+            resource: 'products',
+            schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+            configuredMetadata: metadata,
+          },
+        ),
+      ).toBe(false);
+      expect(coordinator.error()).toMatch(/not supported by this browser provider/iu);
+      expect(provider.state.testCalls).toHaveLength(0);
+    });
+  });
 });

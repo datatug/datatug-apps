@@ -21,6 +21,12 @@ export interface BrowserProviderCatalogEntry {
   readonly resource: BrowserProviderResourceMetadata;
   readonly capabilities: BrowserProviderCapabilities;
   readonly discovery: 'resources' | 'none';
+  /**
+   * Present when Test/Connect need one known relation and an owner-guaranteed
+   * identity. Such an entry offers no discovery action, so the form renders the
+   * known-relation controls instead of a "find databases" action.
+   */
+  readonly configuredMetadata?: 'postgrest-known-relation';
 }
 
 function validText(value: unknown, maximum: number): value is string {
@@ -93,6 +99,18 @@ function catalogEntry(factory: BrowserProviderFactory): BrowserProviderCatalogEn
     throw new Error('A browser provider discovery capability is invalid.');
   if (factory.discovery === 'resources' && typeof factory.discover !== 'function')
     throw new Error('A browser provider advertises discovery without a discovery call.');
+  if (
+    factory.configuredMetadata !== undefined &&
+    factory.configuredMetadata !== 'postgrest-known-relation'
+  )
+    throw new Error('A browser provider configured-metadata descriptor is invalid.');
+  if (
+    factory.configuredMetadata !== undefined &&
+    (factory.discovery === 'resources' || typeof factory.discover === 'function')
+  )
+    throw new Error(
+      'A browser provider with configured metadata must not advertise discovery.',
+    );
   if (typeof factory.testConnection !== 'function' || typeof factory.connect !== 'function')
     throw new Error('A browser provider registration is missing its connection calls.');
   return Object.freeze({
@@ -103,6 +121,9 @@ function catalogEntry(factory: BrowserProviderFactory): BrowserProviderCatalogEn
     resource: normalizeResourceMetadata(factory.resource),
     capabilities: Object.freeze({ ...(factory.capabilities ?? {}) }),
     discovery: factory.discovery === 'resources' ? 'resources' : 'none',
+    ...(factory.configuredMetadata
+      ? { configuredMetadata: factory.configuredMetadata }
+      : {}),
   });
 }
 
