@@ -118,7 +118,7 @@ test.describe('/2 challenge training loop (synthetic TEST project, real worker)'
       new RegExp(`/challenge/${CHALLENGE_ID}/v/1\\?commit=`),
       { timeout: 45_000 },
     );
-    const challenge = await waitChallengeReady(page);
+    await waitChallengeReady(page);
     expect(new URL(page.url()).searchParams.get('commit')).toBe(fixture.commit);
     await expect(shell).toBeVisible();
     await expect(position).toContainText('Clean duplicates');
