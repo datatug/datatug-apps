@@ -1,6 +1,7 @@
 import { SOURCE_ADAPTER_PROVIDERS } from './source-adapter-providers';
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
 import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
+import { walkthroughStoryEntryRoutes } from '../walkthroughs/walkthrough-story-entry.routes';
 import { inject, NgModule } from '@angular/core';
 import { Router, RouterModule, Routes } from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
@@ -54,6 +55,10 @@ export const datatugRoutes: Routes = [
         (m) => m.SessionDetectiveRecoveryComponent,
       ),
   },
+
+  // The public story direct-entry address. An exact immutable alias replaces
+  // itself with its native canonical chapter address; it never floats a pin.
+  ...walkthroughStoryEntryRoutes,
 
   {
     path: 'my/work',
