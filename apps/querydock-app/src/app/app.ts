@@ -114,6 +114,14 @@ export class App extends LocalWorkspaceController {
   #session: PublicationSession | null = null;
   #publicRead = 0;
   #publicReadController: AbortController | undefined;
+  readonly #curatedLocal = signal<
+    | {
+        address: string;
+        localId: string;
+        snapshot: string;
+      }
+    | undefined
+  >(undefined);
   readonly signedIn = signal(false);
   readonly publication = new QueryDockPublicationCoordinator(
     this.#publicationRepository,
@@ -183,6 +191,36 @@ export class App extends LocalWorkspaceController {
       const url = this.publication.shareReceipt()?.canonicalUrl;
       untracked(() => {
         if (this.copiedLink() !== url) this.copiedLink.set('');
+      });
+    });
+    effect(() => {
+      const imported = this.#curatedLocal();
+      const snapshot = this.snapshot();
+      const localId = this.workspace.drafts.workspace().activeFiddleId;
+      const saved = this.workspace.drafts.status().phase === 'saved';
+      const valid =
+        this.workspace.ready() &&
+        !this.workspace.validationError() &&
+        !this.hasParameterError();
+      if (!imported) return;
+      if (location.href !== imported.address) {
+        untracked(() => this.#curatedLocal.set(undefined));
+        return;
+      }
+      if (
+        !saved ||
+        !valid ||
+        (localId === imported.localId &&
+          exportSnapshot(snapshot) === imported.snapshot)
+      )
+        return;
+      // The immutable address names the original example. Once a changed local
+      // copy is durable, reload must restore that copy rather than reimport it.
+      untracked(() => {
+        history.replaceState(null, '', '/sql/');
+        this.#curatedLocal.set(undefined);
+        this.publicNotice.set('');
+        this.applyLocalRoute();
       });
     });
     inject(DestroyRef).onDestroy(() => {
@@ -581,6 +619,7 @@ export class App extends LocalWorkspaceController {
       return;
     }
     this.curatedError.set(false);
+    this.#curatedLocal.set(undefined);
     const generation = ++this.#publicRead;
     this.#publicReadController?.abort();
     const controller = (this.#publicReadController = new AbortController());
@@ -621,6 +660,12 @@ export class App extends LocalWorkspaceController {
         // Strip private input only after its complete local draft is durably saved.
         if (portable)
           history.replaceState(null, '', location.pathname + location.search);
+        else
+          this.#curatedLocal.set({
+            address,
+            localId: importedId,
+            snapshot: exportSnapshot(snapshot),
+          });
         this.publicNotice.set(
           portable
             ? this.locale() === 'ru'

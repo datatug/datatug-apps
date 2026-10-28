@@ -1,4 +1,6 @@
 import { gzipSync } from 'node:zlib';
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { TestBed, DeferBlockBehavior } from '@angular/core/testing';
@@ -121,6 +123,82 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  async function curated() {
+    const result = await mounted();
+    const root = resolve(process.cwd(), 'apps/querydock-app/public/curated');
+    const assets = new Map(
+      readdirSync(root).map((name) => [
+        name,
+        readFileSync(resolve(root, name), 'utf8'),
+      ]),
+    );
+    const catalogAsset = [...assets].find(
+      ([, raw]) => JSON.parse(raw).format === 'querydock-curated/1',
+    );
+    if (!catalogAsset) throw new Error('Missing curated fixture');
+    const [name, raw] = catalogAsset;
+    const catalog = JSON.parse(raw);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const file =
+          new URL(
+            input instanceof Request ? input.url : String(input),
+            location.href,
+          ).pathname
+            .split('/')
+            .at(-1) ?? '';
+        const body = assets.get(file);
+        return new Response(body ?? null, {
+          status: body ? 200 : 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    const path = `/sql/example/${name.slice(0, -5)}/join/${catalog.examples.join.snapshotDigest}/`;
+    history.replaceState(null, '', path);
+    await result.component.openRoute();
+    await result.fixture.whenStable();
+    expect(location.pathname).toBe(path);
+    return { ...result, path };
+  }
+
+  it('keeps an unchanged curated pin, then moves a durable edited copy to the local reload route', async () => {
+    const { fixture, component, controller, repository, run } = await curated();
+    component.setQuery('SELECT :customerId AS kept');
+    component.setParameterType('customerId', 'number');
+    component.setParameterValue('customerId', '1');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    expect(controller.query().sql).toBe('SELECT :customerId AS kept');
+    expect(controller.query().parameters.customerId).toEqual({
+      type: 'number',
+      value: 1,
+    });
+    const stored = await repository.load();
+    expect(
+      stored?.drafts.find((draft) => draft.id === stored.activeFiddleId)
+        ?.snapshot,
+    ).toEqual(controller.snapshot());
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('retains the original curated recovery address when edited local persistence fails', async () => {
+    const { fixture, component, controller, repository, path, run } =
+      await curated();
+    vi.spyOn(repository, 'save').mockRejectedValue(new Error('quota'));
+    component.setQuery('SELECT 29 AS unsaved_edit');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(controller.drafts.status().phase).toBe('error');
+    expect(location.pathname).toBe(path);
+    expect(controller.query().sql).toBe('SELECT 29 AS unsaved_edit');
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
   it('reports malformed curated roots without reading assets or replacing local work', async () => {
     const { fixture, component, controller } = await mounted();
     const before = controller.drafts.workspace();

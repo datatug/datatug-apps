@@ -42,6 +42,54 @@ test('curated: immutable article JOIN opens its pinned complete input and execut
   expect(external).toEqual([]);
 });
 
+test('curated: an edited parameterized copy survives reload and executes its complete local inputs', async ({
+  page,
+}) => {
+  await page.goto(path);
+  await expect(
+    page.getByText(
+      'Ready to run. Nothing has run; your other drafts are preserved.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+  const query = page.getByRole('textbox', { name: 'Query', exact: true });
+  const original = JSON.parse(
+    readFileSync(resolve(root, `${entry.queryDigest}.json`), 'utf8'),
+  );
+  const edited = original.sql.replace(
+    'ORDER BY',
+    'WHERE c.CustomerId = :customerId\nORDER BY',
+  );
+  await query.fill(edited);
+  const parameter = page
+    .locator('.parameter-row')
+    .filter({ hasText: ':customerId' });
+  await parameter.locator('ion-select').click();
+  await page.getByRole('radio', { name: 'Number', exact: true }).click();
+  await parameter
+    .getByRole('textbox', { name: 'Value', exact: true })
+    .fill('1');
+  await expect(page.locator('.save-footer')).toContainText(
+    'Saved only in this browser',
+  );
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/sql/');
+  await page.reload();
+  await expect
+    .poll(async () =>
+      (await query.locator('.cm-line').allTextContents()).join('\n'),
+    )
+    .toBe(edited);
+  await expect(
+    parameter.getByRole('textbox', { name: 'Value', exact: true }),
+  ).toHaveValue('1');
+  await expect(page.locator('.result-summary')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Run/ }).click();
+  await expect(page.locator('.result-summary')).toContainText('7 rows');
+  await expect(page.locator('sneat-datatug-results-grid')).toContainText(
+    'Luís',
+  );
+});
+
 test('curated: a missing asset has explicit retry and blank-query recovery without replacing local work', async ({
   page,
 }) => {

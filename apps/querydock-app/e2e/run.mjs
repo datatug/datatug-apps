@@ -19,6 +19,7 @@ const server = createServer(async (req, res) => {
     const relative =
       url.pathname === '/sql/' ||
       url.pathname === '/sql' ||
+      /^\/sql\/example(?:\/.*)?$/.test(url.pathname) ||
       /^\/sql\/[A-Za-z0-9_-]{16,128}(?:\/[1-9][0-9]*)?\/?$/.test(url.pathname)
         ? 'index.html'
         : decodeURIComponent(
