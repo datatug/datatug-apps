@@ -123,6 +123,298 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  async function publicDraft(
+    beforeOpen?: (result: Awaited<ReturnType<typeof mounted>>) => void,
+    pinned = true,
+  ) {
+    const result = await mounted();
+    beforeOpen?.(result);
+    const snapshot = { ...SAMPLE_SNAPSHOT, title: 'Saved public source' };
+    const id = 'abcdefghijklmnop';
+    const digest = await snapshotDigest(snapshot);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ id, revision: 1, digest, snapshot }), {
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+    const path = `/sql/${id}${pinned ? '/1' : ''}`;
+    history.replaceState(null, '', path);
+    await result.component.openRoute();
+    await result.controller.drafts.flush();
+    await result.fixture.whenStable();
+    expect(location.pathname).toBe(path);
+    expect(result.controller.snapshot()).toEqual(snapshot);
+    return { ...result, snapshot, path };
+  }
+
+  it('keeps an unchanged public revision URL and detaches only after an edited draft is durable', async () => {
+    const { fixture, component, controller, repository, run } =
+      await publicDraft();
+    component.setQuery('SELECT :minimum AS edited_public_copy;');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    const stored = await repository.load();
+    expect(
+      stored?.drafts.find((draft) => draft.id === stored.activeFiddleId)
+        ?.snapshot,
+    ).toEqual(controller.snapshot());
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('moves a complete public Clone to the local reload address without altering its source', async () => {
+    const { fixture, component, controller, repository, snapshot, run } =
+      await publicDraft();
+    const sourceId = controller.drafts.workspace().activeFiddleId;
+    component.cloneWorkspace();
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    expect(controller.drafts.workspace().activeFiddleId).not.toBe(sourceId);
+    expect(controller.snapshot()).toEqual(snapshot);
+    const stored = await repository.load();
+    expect(
+      stored?.drafts.find((draft) => draft.id === sourceId)?.snapshot,
+    ).toEqual(snapshot);
+    expect(
+      stored?.drafts.find((draft) => draft.id === stored.activeFiddleId)
+        ?.snapshot,
+    ).toEqual(snapshot);
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('retains the public recovery URL and in-memory Clone when local persistence fails', async () => {
+    const { fixture, component, controller, repository, path, snapshot, run } =
+      await publicDraft();
+    vi.spyOn(repository, 'save').mockRejectedValue(new Error('quota'));
+    component.cloneWorkspace();
+    component.setQuery('SELECT 29 AS unsaved_public_clone;');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(controller.drafts.status().phase).toBe('error');
+    expect(location.pathname).toBe(path);
+    expect(controller.query().sql).toBe('SELECT 29 AS unsaved_public_clone;');
+    expect(controller.snapshot().schemaSql).toBe(snapshot.schemaSql);
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('preserves an unchanged latest public URL and invalid raw number until a valid parameter edit saves', async () => {
+    const { fixture, component, controller, path, run } = await publicDraft(
+      undefined,
+      false,
+    );
+    component.setParameterValue('minimum', '');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(component.hasParameterError()).toBe(true);
+    expect(component.parameterBuffers().minimum).toBe('');
+    expect(location.pathname).toBe(path);
+    expect(controller.query().parameters.minimum).toEqual({
+      type: 'number',
+      value: 1,
+    });
+    component.setParameterValue('minimum', '2');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    expect(controller.query().parameters.minimum).toEqual({
+      type: 'number',
+      value: 2,
+    });
+    expect(run).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('restores a prior public recovery marker after a same-address refresh fails', async () => {
+    const { fixture, component, controller, path } = await publicDraft();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 404 })),
+    );
+    await component.openRoute();
+    await fixture.whenStable();
+    expect(location.pathname).toBe(path);
+    expect(component.publicNotice()).toContain('Public revision unavailable');
+    component.setQuery('SELECT 17 AS retained_after_failed_refresh;');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    expect(controller.query().sql).toBe(
+      'SELECT 17 AS retained_after_failed_refresh;',
+    );
+    expect(component.publicNotice()).toBe('');
+    fixture.destroy();
+  });
+
+  it('recovers a Clone after the initial public import save fails and a later retry succeeds', async () => {
+    const { fixture, component, controller, repository, path } =
+      await publicDraft(({ repository }) => {
+        vi.spyOn(repository, 'save').mockRejectedValue(new Error('quota'));
+      });
+    component.cloneWorkspace();
+    component.setQuery('SELECT :minimum AS recovered_clone;');
+    await controller.drafts.flush();
+    await fixture.whenStable();
+    expect(controller.drafts.status().phase).toBe('error');
+    expect(location.pathname).toBe(path);
+    vi.mocked(repository.save).mockRestore();
+    await controller.drafts.retrySave();
+    await fixture.whenStable();
+    expect(location.pathname).toBe('/sql/');
+    expect(controller.query().sql).toBe('SELECT :minimum AS recovered_clone;');
+    fixture.destroy();
+  });
+
+  it.each([200, 404])(
+    'ignores a deferred public response after URL-only navigation (HTTP %i)',
+    async (status) => {
+      const { fixture, component, controller } = await mounted();
+      const before = controller.drafts.workspace();
+      const notice = component.publicNotice();
+      const snapshot = { ...SAMPLE_SNAPSHOT, title: 'Deferred public source' };
+      const digest = await snapshotDigest(snapshot);
+      const pending = deferred<Response>();
+      const fetcher = vi.fn(() => pending.promise);
+      vi.stubGlobal('fetch', fetcher);
+      history.replaceState(null, '', '/sql/abcdefghijklmnop/1');
+      const opening = component.openRoute();
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+      history.replaceState(null, '', '/en/examples/');
+      pending.resolve(
+        new Response(
+          JSON.stringify(
+            status === 200
+              ? { id: 'abcdefghijklmnop', revision: 1, digest, snapshot }
+              : { error: { code: 'not_found' } },
+          ),
+          {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      );
+      await opening;
+      await fixture.whenStable();
+      expect(location.pathname).toBe('/en/examples/');
+      expect(controller.drafts.workspace()).toEqual(before);
+      expect(component.publicNotice()).toBe(notice);
+      fixture.destroy();
+    },
+  );
+
+  it.each([false, true])(
+    'retains edits made during a public import save (Clone %s)',
+    async (clone) => {
+      const { fixture, component, controller, repository } = await mounted();
+      const snapshot = {
+        ...SAMPLE_SNAPSHOT,
+        title: 'Public import still saving',
+      };
+      const digest = await snapshotDigest(snapshot);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                id: 'abcdefghijklmnop',
+                revision: 1,
+                digest,
+                snapshot,
+              }),
+              { headers: { 'Content-Type': 'application/json' } },
+            ),
+        ),
+      );
+      const entered = deferred<void>();
+      const held = deferred<void>();
+      const save = repository.save;
+      vi.spyOn(repository, 'save').mockImplementationOnce(async (value) => {
+        entered.resolve();
+        await held.promise;
+        await save(value);
+      });
+      history.replaceState(null, '', '/sql/abcdefghijklmnop/1');
+      const opening = component.openRoute();
+      await entered.promise;
+      await vi.waitFor(() =>
+        expect(component.publication.currentMetadata().source).toBeDefined(),
+      );
+      if (clone) component.cloneWorkspace();
+      component.setQuery('SELECT :minimum AS edit_during_save;');
+      held.resolve();
+      await opening;
+      await controller.drafts.flush();
+      await fixture.whenStable();
+      expect(location.pathname).toBe('/sql/');
+      expect(controller.query().sql).toBe(
+        'SELECT :minimum AS edit_during_save;',
+      );
+      const stored = await repository.load();
+      expect(
+        stored?.drafts.find((draft) => draft.id === stored.activeFiddleId)
+          ?.snapshot,
+      ).toEqual(controller.snapshot());
+      fixture.destroy();
+    },
+  );
+
+  it('does not publish a stale source notice after navigation during public draft persistence', async () => {
+    const { fixture, component, controller, repository } = await mounted();
+    const snapshot = {
+      ...SAMPLE_SNAPSHOT,
+      title: 'Public source saving during navigation',
+    };
+    const digest = await snapshotDigest(snapshot);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              id: 'abcdefghijklmnop',
+              revision: 1,
+              digest,
+              snapshot,
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    const entered = deferred<void>();
+    const held = deferred<void>();
+    const save = repository.save;
+    vi.spyOn(repository, 'save').mockImplementationOnce(async (value) => {
+      entered.resolve();
+      await held.promise;
+      await save(value);
+    });
+    history.replaceState(null, '', '/sql/abcdefghijklmnop/1');
+    const opening = component.openRoute();
+    try {
+      await entered.promise;
+      history.replaceState(null, '', '/en/examples/');
+      held.resolve();
+      await opening;
+      await controller.drafts.flush();
+      await fixture.whenStable();
+      expect(location.pathname).toBe('/en/examples/');
+      expect(component.publicNotice()).toBe('');
+      expect(controller.snapshot()).toEqual(snapshot);
+    } finally {
+      held.resolve();
+      await opening;
+      fixture.destroy();
+    }
+  });
+
   async function curated() {
     const result = await mounted();
     const root = resolve(process.cwd(), 'apps/querydock-app/public/curated');
