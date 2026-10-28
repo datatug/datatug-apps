@@ -98,47 +98,52 @@
           >☰</ion-button
         >
       }
-      <ion-title
-        ><span class="brand-mark" aria-hidden="true">⚓</span> {{ brand()
-        }}<span class="brand-suffix">{{ suffix() }}</span></ion-title
-      >
-      <ion-buttons slot="end">
-        @if (querydockActions()) {
-          <ion-button
-            title="Create your own editable copy"
-            [disabled]="
-              !c.workspace.ready() ||
-              c.hasParameterError() ||
-              !!c.workspace.validationError()
-            "
-            (click)="cloneRequested.emit()"
-            >{{ c.locale() === 'ru' ? 'Клонировать' : 'Clone' }}</ion-button
-          >
-          <ion-button
-            [disabled]="
-              !c.workspace.ready() ||
-              c.hasParameterError() ||
-              !!c.workspace.validationError()
-            "
-            (click)="handoffRequested.emit()"
-            >{{
-              c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
-            }}</ion-button
-          >
-        }
-        @if (homepage()) {
-          <ion-button (click)="toggleFocus()">{{
-            focused()
-              ? c.locale() === 'ru'
-                ? 'Обзор'
-                : 'Overview'
-              : c.locale() === 'ru'
-                ? 'Фокус'
-                : 'Focus'
-          }}</ion-button>
-        }
-      </ion-buttons>
+      <div class="workspace-heading">
+        <div class="workspace-brand">
+          <span class="brand-mark" aria-hidden="true">⚓</span> {{ brand()
+          }}<span class="brand-suffix">{{ suffix() }}</span>
+        </div>
+        <ion-buttons>
+          @if (querydockActions()) {
+            <ion-button
+              title="Create your own editable copy"
+              [disabled]="
+                !c.workspace.ready() ||
+                c.hasParameterError() ||
+                !!c.workspace.validationError()
+              "
+              (click)="cloneRequested.emit()"
+              >{{ c.locale() === 'ru' ? 'Клонировать' : 'Clone' }}</ion-button
+            >
+            <ion-button
+              [disabled]="
+                !c.workspace.ready() ||
+                c.hasParameterError() ||
+                !!c.workspace.validationError()
+              "
+              (click)="handoffRequested.emit()"
+              >{{
+                c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
+              }}</ion-button
+            >
+          }
+          @if (homepage()) {
+            <ion-button (click)="toggleFocus()">{{
+              focused()
+                ? c.locale() === 'ru'
+                  ? 'Обзор'
+                  : 'Overview'
+                : c.locale() === 'ru'
+                  ? 'Фокус'
+                  : 'Focus'
+            }}</ion-button>
+          }
+        </ion-buttons>
+      </div>
     </ion-toolbar>
+    <div class="workspace-appearance">
+      <sneat-theme-switcher [labels]="themeLabels()" />
+    </div>
   </ion-header>
   <ion-content #scrollViewport>
     <main class="workspace-shell">

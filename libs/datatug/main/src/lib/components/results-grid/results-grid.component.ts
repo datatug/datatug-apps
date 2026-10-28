@@ -428,6 +428,17 @@ const NO_ROWS = '<span class="ag-overlay-no-rows-center">No rows.</span>';
     </div>
   `,
   styles: `
+    .ion-palette-dark datatug-local-workspace .ag-theme-quartz {
+      --ag-background-color: #0f1724;
+      --ag-foreground-color: #e6edf5;
+      --ag-header-background-color: #192537;
+      --ag-header-foreground-color: #e6edf5;
+      --ag-border-color: #344256;
+      --ag-odd-row-background-color: #111e2a;
+      --ag-row-hover-color: #263e49;
+      --ag-selected-row-background-color: #263e49;
+    }
+
     sneat-datatug-results-grid {
       display: flex;
       flex-direction: column;

@@ -8,6 +8,7 @@ import {
 } from './query-fragment';
 import { WebsiteAnalytics } from './website-analytics/website-analytics';
 import { WebsiteConsentComponent } from './website-analytics/website-consent.component';
+import { ThemeService, ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { assertSafeAuthLocation } from './publishing/auth-location';
@@ -92,6 +93,7 @@ export const QUERYDOCK_WORKSPACE =
 @Component({
   selector: 'querydock-root',
   imports: [
+    ThemeSwitcherComponent,
     WebsiteConsentComponent,
     LocalWorkspaceComponent,
     IonButton,
@@ -105,6 +107,17 @@ export const QUERYDOCK_WORKSPACE =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly theme = inject(ThemeService);
+  readonly themeLabels = computed(() =>
+    this.locale() === 'ru'
+      ? {
+          name: 'Цветовая тема',
+          light: 'Светлая',
+          dark: 'Тёмная',
+          auto: 'Системная',
+        }
+      : { name: 'Colour theme', light: 'Light', dark: 'Dark', auto: 'System' },
+  );
   readonly websiteAnalytics = new WebsiteAnalytics(window, document);
   readonly examples = EXAMPLES;
   readonly examplesView = signal(/\/examples\/$/.test(location.pathname));

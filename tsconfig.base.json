@@ -63,6 +63,9 @@
       "@datatug/querydock/engine-versions": [
         "./libs/querydock/src/lib/engine-versions.ts"
       ],
+      "@datatug/query-ui/theme": [
+        "./libs/datatug/main/src/lib/services/theme/public-api.ts"
+      ],
       "@datatug/query-ui/sql-editor": [
         "./libs/datatug/main/src/lib/components/sqleditor/sql-editor.component.ts"
       ],
