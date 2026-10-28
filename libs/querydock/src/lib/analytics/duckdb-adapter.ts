@@ -1,5 +1,5 @@
 import { BoundedAnalyticsSchema } from './schema-bounds';
-import { Type, type RecordBatch, type Schema, type Table } from 'apache-arrow';
+import { Type } from 'apache-arrow';
 import type { QueryDockCell } from '../execution';
 import { QUERYDOCK_RUN_LIMITS } from '../execution';
 import { QueryDockRuntimeError } from '../execution-errors';
@@ -14,6 +14,10 @@ import {
   DUCKDB_ENGINE_VERSION,
   type DuckDbConnection,
   type DuckDbHost,
+  type DuckDbTable,
+  type DuckDbSchema,
+  type DuckDbVector,
+  type DuckDbField,
 } from './duckdb-host';
 import {
   assertDuckDbSchemaStatement,
@@ -106,7 +110,7 @@ function cell(value: unknown): QueryDockCell {
   );
 }
 function nativeCell(
-  batch: RecordBatch | Table,
+  batch: DuckDbTable,
   column: number,
   row: number,
 ): QueryDockCell {
@@ -163,14 +167,14 @@ function nativeCell(
   }
   return cell(value);
 }
-function columns(schema: Schema): { name: string; type: string }[] {
+function columns(schema: DuckDbSchema): { name: string; type: string }[] {
   return schema.fields.map((field) => ({
     name: field.name,
     type: field.type.toString(),
   }));
 }
 function emitBatch(
-  batch: RecordBatch | Table,
+  batch: DuckDbTable,
   sink: QueryDockResultSink,
 ): boolean {
   for (let i = 0; i < batch.numRows; i++) {

@@ -60,6 +60,7 @@ minimumReleaseAgeExclude:
   - '@sneat/api-public@0.26.4 || 0.27.37 || 0.27.41'
   - '@sneat/core-public@0.26.4 || 0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/extension-contactus-contract@0.12.5'
+  - '@sneat/extension-media-contract@0.1.1'
   - '@sneat/build-info@0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@dalgo/core@0.1.0 || 0.7.1 || 0.7.2 || 0.7.3 || 0.7.4'
   - '@dalgo/indexeddb@0.1.0'
