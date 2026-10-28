@@ -292,8 +292,10 @@ async function discoverResource(page: Page, provider: ProviderCase): Promise<voi
   // (and cold reload can prove that selection round-trips) rather than a copy
   // of whatever discovery happens to return.
   await fields.click();
-  const popover = page.locator('ion-popover');
-  await expect(popover).toBeVisible();
+  // Ionic keeps dismissed overlays in the DOM; only the open select popover is
+  // the one this interaction reads and closes.
+  const popover = page.locator('ion-popover.select-popover:visible');
+  await expect(popover).toHaveCount(1);
   const excluded = popover
     .locator('ion-item')
     .filter({
