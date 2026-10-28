@@ -540,6 +540,15 @@ test.describe('published Phantom Orders direct Case 4 journey', () => {
     await page.getByTestId('walkthrough-dialogue-end').click();
     await expect(status).toHaveAttribute('data-status', 'pending');
 
+    // End is a pure paused reconstruction at the segment end: it never
+    // auto-plays the presentation. The learner explicitly resumes through the
+    // real Play control to return to the unresolved wait before grading.
+    await page.getByTestId('walkthrough-dialogue-play').click();
+    await expect(page.getByTestId('walkthrough-dialogue-wait')).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(status).toHaveAttribute('data-status', 'pending');
+
     // Typed structured answers are session memory only: the approved
     // challenge-execution contract persists bounded ids/pins, editor text,
     // assistance and completion, not evidence selections. The SQL draft and the
