@@ -133,3 +133,28 @@ index a1d890b073a393bfbf258383c272ae95184b23fd..eb0caf39597de33620d3d9526563effc
 +    }
 +
  }
+
+diff --git a/src/nodes/child-node/ChildNodeUtility.ts b/src/nodes/child-node/ChildNodeUtility.ts
+--- a/src/nodes/child-node/ChildNodeUtility.ts
++++ b/src/nodes/child-node/ChildNodeUtility.ts
+@@ -14,7 +14,7 @@
+ 	 */
+ 	public static remove(childNode: IChildNode): void {
+ 		if (childNode[PropertySymbol.parentNode]) {
+-			childNode[PropertySymbol.parentNode].removeChild(childNode);
++			childNode[PropertySymbol.parentNode][PropertySymbol.removeChild](childNode);
+ 		}
+ 	}
+ 
+diff --git a/lib/nodes/child-node/ChildNodeUtility.js b/lib/nodes/child-node/ChildNodeUtility.js
+--- a/lib/nodes/child-node/ChildNodeUtility.js
++++ b/lib/nodes/child-node/ChildNodeUtility.js
+@@ -11,7 +11,7 @@
+      */
+     static remove(childNode) {
+         if (childNode[PropertySymbol.parentNode]) {
+-            childNode[PropertySymbol.parentNode].removeChild(childNode);
++            childNode[PropertySymbol.parentNode][PropertySymbol.removeChild](childNode);
+         }
+     }
+     /**
