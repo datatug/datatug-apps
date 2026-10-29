@@ -31,6 +31,7 @@ All dated 2026-10-29:
 - **Project Space.** "I think we should create a dedicated project space by default. So it can be shared if user decides so later."
 - **Space type.** The existing Sneat `group` type: "Existing "group" (Recommended)".
 - **Sharing.** "Free can share. But joining requires paid plan." and "Either owner or friend should have Pro plan. If owner has Pro plan it has limit on shared projects and number of collaborators without plan. If user has Pro plan it can join any project and this does not consume quota."
+- **Pro quota numbers.** This is a lead decision, taken under the standing "recommended options are pre-approved" practice (2026-10-29). Keep the existing limits: `protectedProjects` 5 and `protectedProjectUsers` 5, including the owner, with Pro joiners never counted.
 - **Invites.** The founder did not answer this question. The lead took the recommended option under the standing pre-approval: a copyable link plus optional email, through Sneat invites. The inviter picks the role, and the default is Viewer.
 
 ### What `origin/main` does today
@@ -148,17 +149,28 @@ Related is also new. On a row, it lists the tables linked by a foreign key in th
 
 ### REQ: browser-execution-target
 
-For a Space project's catalog entry that carries `browserFixture`, every surface in this journey executes in the `browser-sqlite` runtime. None of them sends `queries/run_query`. That route runs only structured TugQL against operator-pinned origins under a paid admission (`datatug/backend` `facade4datatug/detective.go:306-317`), and it stays refused on `private` projects.
+**Path taken: TugQL compiled in the client.** TugQL is DataTug's differentiator, and the web app already has every piece needed to compile it, so the first query stays TugQL:
 
-- **Query page.** It already forces `browser-sqlite` for SQL on Space refs (`queries/query/page/query-page.component.ts:177-178`). No change.
-- **Board widgets.** `board/ui/pages/board/board-page.component.ts:585-603` sets `executionTarget: {kind: 'hosted-cloud'}` for every firestore ref with a `spaceID`, and `board/ui/components/board-widget/board-widget.component.ts` dispatches with it. Change: when a widget's saved query targets a connection with `browserFixture`, that widget dispatches with the `browser-sqlite` target. Other widgets keep `hosted-cloud`. Saving and loading boards stays on `HostedBoardWorkspaceComponent` and `save_board`.
-- **Chat.** `chat/project-ai.service.ts:87-89` marks Space refs `serverOwned`, so the default runtime is `saved-query`, which refuses SQL. Change: for a Space ref whose selected connection is `storage: "sqlite"` with `browserFixture`, the default runtime is `browser-sqlite`, as an explicit `browser-sqlite` selection already is (:84, :88).
+- `@dalgo/core` `parseTugQLYaml` turns a one-table TugQL draft into a DALgo `StructuredQuery`, using a schema built from the entry's `descriptor.schemas.collections`. `queries/query-dispatch.service.ts:410-421` already does exactly this.
+- `@dalgo/sqlite-sql` `compileSqlQuery`, already a dependency (`package.json:44`) and the compiler that `@dalgo/sqlite-wasm` uses, turns that `StructuredQuery` into parameterized SQLite SQL with bound values. It handles filters, orders, a limit and a projection, and refuses nested queries.
+
+The existing `compilePublicSqliteTugQL` (`queries/public-sqlite-tugql.ts:524`) is a bounded profile for the Chinook Invoice demo only, so it is not the path. The fallback, a SQL draft, is not needed.
+
+**Rule.** For a Space project's catalog entry that carries `browserFixture`, every surface in this journey compiles TugQL in the client and runs the resulting SQL in the `browser-sqlite` runtime. SQL queries run there as they are. None of these surfaces sends `queries/run_query`. That route runs structured TugQL against operator-pinned origins under a paid admission (`datatug/backend` `facade4datatug/detective.go:306-317`), and it stays refused on `private` projects. Joined TugQL is refused on this path with a clear message. Related navigation is browse UI ([REQ:browse-catalog-connection](#req-browse-catalog-connection)), not a joined query.
+
+**Changes, per place.**
+
+- **Browser runtime.** `queries/browser-sqlite-query.service.ts` today refuses anything that is not SQL (:299-300). It gains a TugQL input that compiles as above and executes the SQL and its bound values against the pinned fixture.
+- **Query page Run.** The hosted branch at `queries/query/page/query-page.component.ts:10763-10773` (`isHostedProject && selectedWorkingCopy() === 'project'` → `runHostedSavedQuery`, target `hosted-cloud`) is skipped when the query's connection carries `browserFixture`. That applies to saved queries and to drafts alike. Such a query runs in `browser-sqlite` instead.
+- **Query page Preview SQL.** The existing tab (`query-page.component.html:180`) shows the compiled SQLite SQL for such a TugQL query.
+- **Board widgets.** `board/ui/pages/board/board-page.component.ts:585-603` sets `executionTarget: {kind: 'hosted-cloud'}` for every firestore ref with a `spaceID`, and `board/ui/components/board-widget/board-widget.component.ts:1333-1344` dispatches with it. Change: a widget whose saved query targets a connection with `browserFixture` dispatches with the `browser-sqlite` target. The same per-widget override also drives the widget's hosted and native intent (`board-widget.component.ts:1143-1144, 1284-1287`), so such a widget never asks for hosted applied context. Other widgets keep `hosted-cloud`. Saving and loading boards stays on `HostedBoardWorkspaceComponent` and `save_board`.
+- **Chat.** `chat/project-ai.service.ts:87-89` marks Space refs as server-owned (`serverOwned`), so the default runtime is `saved-query`. Change: for a Space ref whose selected connection is `storage: "sqlite"` with `browserFixture`, the default runtime is `browser-sqlite`, as an explicit `browser-sqlite` selection already is (:84, :88). Chat's TugQL is compiled and run the same way.
 
 ### REQ: first-query-save
 
-"Query this table" and New query open the existing query page for the Space ref. Run executes the saved connection through the existing browser runtimes.
+In catalog-backed mode, "Query this table" builds the TugQL draft `from: {name: "Customer"}, limit: 100`. The draft is bound to the catalog entry's connection id, with no `runtimeSelectionId`. Today `queries/demo-table-draft.service.ts:30-41` resolves drafts only through a registered working copy, so this mode is new. New query opens the existing query page, and the user picks TugQL or SQL.
 
-Save uses the existing Space-project `queries/save_query` path with `storage=firestore` and `spaceID`. The saved query appears in the Queries tab without a reload.
+Run uses [REQ:browser-execution-target](#req-browser-execution-target). Save goes through the existing Space-project `queries/save_query` path with `storage=firestore` and `spaceID`, and keeps `queryType: TugQL`. The saved query appears in the Queries tab without a reload. Reopening it after a reload and pressing Run executes it in `browser-sqlite` again.
 
 Saving needs a role with `CanSaveShared`: owner or contributor, not viewer. Without that right, Save is disabled and shows the reason.
 
@@ -255,6 +267,13 @@ The DataTug join page does not use `JoinSpacePageComponent`. That component call
 - The **link** channel needs no Sneat change, because DataTug builds the text and the link.
 - The **email** channel needs a `sneat-co/sneat-core-modules` `invitus` change. Today `send_invite.go:136-138` builds `sneat.app/pwa` links with Sneat copy, so invitus must accept a product host and template. Email ships when that lands; the link path does not wait for it.
 
+### REQ: space-project-listing
+
+This feature's builders build this. All client project lists ("My projects", the store page, the project selector) come from the user's `users/{uid}/ext/datatug` project briefs (`services/base/datatug-user-service.ts`). Only the backend writes them. `create_shared_project` writes no brief, so without this a new Space project, or a project a friend just joined, appears in no list.
+
+- `create_cloud_project` writes the owner's brief, and `join_project` writes the joiner's. Each brief carries `spaceID`, `projectID`, the title, the role and an `archived` flag, and is keyed so that two Spaces' project ids cannot collide (backend REQ space-project-listing).
+- The lists show Space projects next to personal ones, and open them at `/space/{spaceID}/store/firestore/project/{projectID}/overview`. Archived Space projects sit under an "Archived" group, matching #628's personal one.
+
 ### REQ: video-panel
 
 The Overview of a Space project shows a "What you can do and where to start" panel. It sits above the tab strip, below the overview notices. It has three states:
@@ -311,20 +330,24 @@ This feature stays away from the Overview toolbar and those two calls. Delete an
 
 ### REQ: space-project-delete-archive
 
-**Owner.** The "DataTug project creation error handling" session (task `cloud-project-delete-archive`) builds this as its follow-up after `datatug/datatug-apps#628` (founder, 2026-10-29: "Yes, hand it over"). This feature's builders implement only one thing: `create_cloud_project` marks the Space as dedicated to the project (backend REQ dedicated-space-mark).
+**Owner.** The "DataTug project creation error handling" session (task `cloud-project-delete-archive`) builds this as its follow-up after `datatug/datatug-apps#628` (founder, 2026-10-29: "Yes, hand it over"). This feature's builders implement only three parts of it:
 
-#628 and `datatug/backend#127` cover only personal `ext/datatug/projects/{id}`. Space-backed cloud projects get the same project ⋯ menu:
+- `create_cloud_project` writes `dedicatedSpace: true` on the project record (backend REQ dedicated-space-mark);
+- the `archived` flag on briefs ([REQ:space-project-listing](#req-space-project-listing));
+- `join_project`'s refusal of invites to deleted or archived projects.
 
-- **Client.** Reuse `CloudProjectActionsComponent` from #628. It gates on `isPersonalCloud(ref)` and calls two `ProjectService` methods. Add a branch on `ref.spaceID` that calls the Space-project endpoints (backend REQ space-project-delete-archive).
-- **Archive.** Archive hides the project from project lists for everyone, reversibly. The Space, its members, the role edges and pending invites stay. Restore brings it back.
-- **Delete.** Only the owner can delete, after a confirmation that names the project. Delete removes the project, removes every member's project role so all members lose access, and revokes pending invites.
-- **The Space on delete.**
-  - The Space is deleted too only when it carries the dedicated-Space mark for this project and holds nothing else.
-  - A missing mark means never delete the Space.
-  - Spaces carry no billing, because plans belong to users, so there is nothing to cancel.
-- **Quota.**
-  - Archive releases nothing: it is reversible, and members keep access.
-  - Delete releases the project's shared-project slot and its owner-quota collaborator slots.
+#628 and `datatug/backend#127` cover only personal `ext/datatug/projects/{id}`. Space-backed cloud projects get the same project ⋯ menu. The full server rules are in backend REQ space-project-delete-archive. The parts a user sees:
+
+- **Client.** Reuse `CloudProjectActionsComponent` from #628. It gates on `isPersonalCloud(ref)` and calls two `ProjectService` methods. Add a branch on `ref.spaceID` that calls the Space-project endpoints. The actions show for the project role `owner` only, and they work even when the owner's paid plan has ended.
+- **Archive.** Archive hides the project from every member's lists, reversibly, by setting the `archived` flag on their briefs. The Space, its members, the role edges and pending invites stay. Restore brings it back. Archive releases no quota.
+- **Delete.** Delete needs a confirmation that names the project. It removes the project and all its DataTug data, removes every member's access and brief, and releases the project's quota. Retained history does not block it.
+- **Invites.** Pending invites of a deleted or archived project are refused by `join_project`. Revoking them in invitus needs a new public revoke facade in `sneat-co/sneat-core-modules`.
+- **The Space on delete.** The Space is deleted only when two things are both true:
+  - the project record carries `dedicatedSpace: true`, which Delete reads before it removes the record. Spaces themselves carry no dedicated marker, since `GroupKind` is only general, friends, event or housemates;
+  - the Space holds nothing but this project's own data and its own contactus and invitus records (its members and invites).
+
+  A missing mark means never delete the Space. Deleting a Space needs a new `delete_space` facade in `sneat-co/sneat-core-modules`, because `remove_space_member` refuses to remove the last user. Until that facade exists, the emptied Space stays in place, hidden from DataTug lists.
+- **Billing.** Plan records live in account Spaces (`spaces/{accountId}/ext/datatug/plan/current`). A dedicated `group` Space is never an account, so deleting one cancels nothing.
 - Restoring after delete is out of scope.
 
 ## Acceptance Criteria
@@ -355,17 +378,17 @@ Given the Chinook connection on a Space project, with no `demoContinuation` toke
 
 ### AC: query-save-lists
 
-Given `Customer` rows, when the user presses Query this table, Run and Save as `Customers`, then:
+Given `Customer` rows on a Space project, when the user presses Query this table, then the query page holds a TugQL draft `from: {name: "Customer"}, limit: 100`. When the user opens Preview SQL, then it shows the compiled SQLite `SELECT` from `"Customer"` with a bound limit. When the user presses Run and Save as `Customers`, then:
 
-- Run returns rows from the Chinook entry;
-- `queries/save_query` is called with `storage=firestore` and the `spaceID`;
-- Queries lists `Customers` with no reload, and again after a cold reload.
+- Run returns rows from the Chinook entry in `browser-sqlite`;
+- `queries/save_query` is called with `storage=firestore`, the `spaceID` and `queryType: TugQL`;
+- Queries lists `Customers` with no reload.
 
-New query leads to the same result through `query/:id`.
+After a cold reload, reopening `Customers` and pressing Run returns rows again in `browser-sqlite`. No `queries/run_query` request is sent at any point. New query, with TugQL or SQL, leads to the same result through `query/:id`.
 
 ### AC: add-to-dashboard
 
-Given the saved `Customers` query, when the user picks Add to dashboard → New dashboard `Sales` → Table, then `save_board` is called in `dev` with `ifNoneMatch: true` and a widget bound to the query id only. The board opens and shows rows with no further action, executed in `browser-sqlite`, with no `queries/run_query` request.
+Given the saved `Customers` query, when the user picks Add to dashboard → New dashboard `Sales` → Table, then `save_board` is called in `dev` with `ifNoneMatch: true` and a widget bound to the TugQL query id only. The board opens and shows rows with no further action. The rows come from the client-compiled SQL in `browser-sqlite`, the widget does not ask for hosted applied context, and no `queries/run_query` request is sent.
 
 Adding a Chart to the existing `Sales` sends `ifMatch` with the revision that was read. A `409` re-reads the board and does not overwrite it.
 
@@ -375,6 +398,7 @@ Given the project with Chinook and a test double for the Managed AI gateway resp
 
 - the request goes to the Managed AI path with the Space project scope;
 - the answer's query runs in `browser-sqlite`, and no `queries/run_query` request is sent;
+- a chat question run against the saved TugQL `Customers` query also returns rows in `browser-sqlite`;
 - the grid shows three rows from the Chinook connection, with no key entered;
 - a bookmark of the result survives a reload.
 
@@ -383,6 +407,10 @@ An ineligible plan shows the eligibility reason.
 ### AC: cli-pointer-visible
 
 Given the Overview panel (Expanded) or the Add database sheet, then the CLI pointer shows the three commands, including `datatug serve --project ./p`, with copy buttons and a docs link. Rendering it makes no network request. The follow-up film link appears only when that film is configured.
+
+### AC: projects-listed
+
+Given the owner just created `My first project`, then with no further action My projects lists it, and it opens at its `/space/…/overview` address. Given a friend just joined it, then the friend's My projects lists it too. Given the owner archives it (follow-up), then both lists show it under "Archived".
 
 ### AC: invite-any-plan
 
@@ -433,21 +461,20 @@ Given an existing personal cloud project (firestore, no `spaceID`), when it open
 
 ### AC: space-project-archive-restore
 
-This AC is owned by `cloud-project-delete-archive`. Given a Space project with a member, when the owner archives it, then it disappears from both users' project lists, and the member still has access by link. When the owner restores it, it reappears for both. No quota changes.
+This AC is owned by `cloud-project-delete-archive`. Given a Space project with a member, when the owner archives it, then it moves to "Archived" in both users' lists, the member still has access by link, and quota is unchanged. A pending invite to it is refused by `join_project`. When the owner restores it, it returns to both lists.
 
 ### AC: space-project-delete
 
 This AC is owned by `cloud-project-delete-archive`.
 
-Given a project created by `create_cloud_project`, with a member and a pending invite, when the owner confirms Delete, then:
+Given a project created by `create_cloud_project`, with one member and one pending invite, when the owner confirms Delete, then:
 
-- the project is gone;
-- the member's project role is removed, so their reads are denied;
-- the pending invite no longer validates;
-- the owner's shared-project slot and collaborator slots are released;
-- the dedicated Space is deleted, because it held nothing else.
+- the project and its DataTug data are gone;
+- the member's access and brief are removed, so their reads are denied;
+- `join_project` refuses the pending invite;
+- the owner's shared-project slot and collaborator slots are released.
 
-Given a project in a Space without the dedicated mark, the same Delete leaves the Space in place. A non-owner sees no Delete action.
+Until the `sneat-core-modules` `delete_space` facade exists, the emptied Space stays and no DataTug list shows it. Once the facade exists, the Space is deleted, because it held only this project's data and its own members and invites. Given a project without `dedicatedSpace: true`, or a Space holding other data, the Space stays. Given an owner whose Pro has ended, Delete still works. A non-owner sees no Delete action.
 
 ### AC: whole-journey-e2e
 
@@ -455,7 +482,8 @@ Given the Firebase emulator, an Overview film configured through the environment
 
 It also asserts the mechanism:
 
-- the `create_cloud_project`, `save_connection`, `save_query`, `save_board`, `create_invite` and `join_project` requests;
+- the `create_cloud_project`, `save_connection`, `save_query` (with `queryType: TugQL`), `save_board`, `create_invite` and `join_project` requests;
+- the project appearing in My projects after stage 1 and in the friend's list after stage 8;
 - no `queries/run_query` request during stages 4–6, so a silent fallback to server execution fails the test;
 - no browser write to Firestore, by asserting that the emulator's write and commit endpoints received no request from the page (Playwright request log).
 
@@ -488,7 +516,7 @@ These are cut to keep the film's path lean. Each is a separate follow-up.
 
 ## Open Questions
 
-1. **Pro quota numbers.** The plan configuration already holds `protectedProjects` and `protectedProjectUsers`. The personal Pro catalogue grants five shared projects and five users per shared project, including the owner ([`plans-and-ai-metering`](https://github.com/datatug/backend/tree/main/spec/features/plans-and-ai-metering)). Under the founder's model, only collaborators who have no plan of their own count. Suggested default: keep 5 shared projects and 5 people per project (the owner plus 4 Free collaborators), counted per project, with Pro collaborators never counted. Example: a Pro owner shares 5 projects, each with 4 Free friends and any number of Pro friends; a sixth project, or a fifth Free friend on one project, sees the upgrade prompt. The alternative is one pool of Free collaborators across all the owner's shared projects (for example 10), which needs a new limit field.
+None at this time.
 
 ---
 *This document follows the https://specscore.md/feature-specification*
