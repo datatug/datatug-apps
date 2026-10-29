@@ -452,7 +452,9 @@ async function stage1Create(
   await expect(listed).toBeVisible();
   await listed.click();
   await expect(page).toHaveURL(
-    new RegExp(`/space/${spaceID}/store/firestore/project/${projectID}/overview$`),
+    new RegExp(
+      `/space/${spaceID}/store/firestore/project/${projectID}/overview$`,
+    ),
   );
   await expect(content(page).getByTestId('project-intro-panel')).toBeVisible();
   return { spaceID, projectID };
