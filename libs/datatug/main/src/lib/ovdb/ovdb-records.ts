@@ -57,15 +57,33 @@ async function listOvdbRowsWithTugql(connection: OvdbConnection, collection: str
   }));
 }
 
+/** Rows whose `field` equals `value`: how Related opens a linked table at one row's key. */
+export interface OvdbRowFilter {
+  readonly field: string;
+  readonly value: string | number;
+}
+
+/** A filter value typed by the field's declared type, so `"5"` from a URL matches an integer key. */
+export function typedOvdbFilterValue(descriptor: OvdbDescriptor | undefined, collection: string, field: string, value: string): string | number {
+  const type = ovdbCollectionSchema(descriptor, collection)?.fields?.[field]?.type;
+  return (type === 'integer' || type === 'number' || type === 'float' || type === 'decimal') && /^-?\d+(?:\.\d+)?$/.test(value)
+    ? Number(value)
+    : value;
+}
+
 export async function listOvdbRows(
   connection: OvdbConnection,
   collection: string,
   limit = OVDB_PAGE_SIZE,
+  filter?: OvdbRowFilter,
 ): Promise<readonly OvdbRow[]> {
-  if (ovdbReadsWithTugql(connection.descriptor)) return listOvdbRowsWithTugql(connection, collection, limit);
+  if (ovdbReadsWithTugql(connection.descriptor)) {
+    if (filter) throw new UnsupportedError('This database cannot filter rows in the browser.');
+    return listOvdbRowsWithTugql(connection, collection, limit);
+  }
   const page = await ovdbDatabase(connection).query<Record<string, unknown>>({
     source: { kind: 'collection', name: collection },
-    filters: [],
+    filters: filter ? [{ field: filter.field, operator: '==', value: filter.value }] : [],
     orders: [],
     limit,
   });
