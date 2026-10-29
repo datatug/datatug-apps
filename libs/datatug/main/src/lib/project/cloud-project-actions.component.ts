@@ -67,7 +67,8 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
  * holds nothing. The server re-checks emptiness; a project that gained content in the meantime is offered Archive.
  *
  * For a Space-backed cloud project the menu shows only to the project's owner (the role on the user's brief):
- * Archive (or Unarchive) and Delete, always. Delete asks for the exact project title; retained history never blocks.
+ * Archive (or Unarchive) only. Deleting a Space project is postponed: the Space it lives in cannot be deleted until
+ * every sneat.app module that may hold data in it can clean that data up.
  */
 @Component({
   selector: 'sneat-datatug-cloud-project-actions',
@@ -142,7 +143,7 @@ export class CloudProjectActionsComponent {
   /** From the user's own project list, so it flips as soon as the API updates the brief. */
   readonly archived = computed(() => !!this.brief()?.archived);
 
-  /** Only the owner of a Space project may archive or delete it; a member, or a user with no brief, sees no menu. */
+  /** Only the owner of a Space project may archive it; a member, or a user with no brief, sees no menu. */
   protected readonly spaceOwner = computed(
     () => this.space() && this.brief()?.role === 'owner',
   );
@@ -151,11 +152,8 @@ export class CloudProjectActionsComponent {
     () => this.personal() || this.spaceOwner(),
   );
 
-  /**
-   * The title Delete asks the owner to type: the page's, read from the project record the server compares with.
-   * The brief's is a snapshot from create or join time, used only while the page has none.
-   */
-  private readonly confirmTitle = computed(
+  /** The Space menu's header: the page's title, or the brief's snapshot from create or join time while the page has none. */
+  private readonly menuTitle = computed(
     () => this.projectTitle() || this.brief()?.title || '',
   );
 
@@ -168,9 +166,7 @@ export class CloudProjectActionsComponent {
     ) {
       return false;
     }
-    void this.toast(
-      'Only the project owner can archive or delete this project.',
-    );
+    void this.toast('Only the project owner can archive this project.');
     return true;
   }
 
@@ -277,7 +273,7 @@ export class CloudProjectActionsComponent {
     if (this.busy()) return;
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
-      header: this.confirmTitle() || 'Project',
+      header: this.menuTitle() || 'Project',
       subHeader: archived
         ? undefined
         : "Archive hides it from every member's lists. Members keep access, and you can restore it.",
@@ -286,87 +282,10 @@ export class CloudProjectActionsComponent {
           text: archived ? 'Unarchive project' : 'Archive project',
           handler: () => void this.setArchived(!archived),
         },
-        {
-          text: 'Delete project',
-          role: 'destructive',
-          handler: () => void this.confirmSpaceDelete(),
-        },
         { text: 'Cancel', role: 'cancel' },
       ],
     });
     await sheet.present();
-  }
-
-  /** Delete of a Space project: the owner types the exact title; the Delete button refuses anything else. */
-  async confirmSpaceDelete(): Promise<void> {
-    const title = this.confirmTitle();
-    const alert = await this.alerts.create({
-      header: `Delete "${title}"?`,
-      message:
-        'This removes the project and all its data for every member. It cannot be undone. Type the project title to confirm.',
-      inputs: [
-        {
-          name: 'title',
-          type: 'text',
-          placeholder: title,
-          attributes: { 'data-testid': 'delete-project-confirm-title' },
-        },
-      ],
-      buttons: [
-        { text: 'Cancel', role: 'cancel' },
-        {
-          text: 'Delete',
-          role: 'destructive',
-          handler: (data?: { title?: string }) => {
-            const typed = data?.title ?? '';
-            if (!title || typed !== title) {
-              void this.toast(
-                `Type the project title exactly ("${title}") to delete it.`,
-              );
-              return false; // Keeps the alert open: nothing is deleted.
-            }
-            void this.deleteSpace(typed);
-            return true;
-          },
-        },
-      ],
-    });
-    await alert.present();
-  }
-
-  async deleteSpace(confirmTitle: string): Promise<void> {
-    const ref = this.projectRef();
-    if (!isSpaceCloud(ref) || !this.spaceOwner() || this.busy()) return;
-    this.busy.set(true);
-    this.projects
-      .deleteSpaceProject(ref.spaceID, ref.projectId, confirmTitle)
-      .subscribe({
-        next: () => {
-          this.busy.set(false);
-          void this.toast('Project deleted.');
-          void this.router.navigateByUrl('/', { replaceUrl: true });
-        },
-        error: (error: unknown) => {
-          this.busy.set(false);
-          if (
-            error instanceof HttpErrorResponse &&
-            error.status === 400 &&
-            errorCode(error) === 'confirm_title_mismatch'
-          ) {
-            void this.toast(
-              'The title did not match the project title. Nothing was deleted.',
-            );
-            return;
-          }
-          if (error instanceof HttpErrorResponse && error.status === 404) {
-            void this.toast('This project no longer exists.');
-            void this.router.navigateByUrl('/', { replaceUrl: true });
-            return;
-          }
-          if (this.notOwnerRefusal(error)) return;
-          this.errorLogger.logError(error, 'Failed to delete the project');
-        },
-      });
   }
 
   async setArchived(archived: boolean): Promise<void> {

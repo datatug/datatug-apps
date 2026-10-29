@@ -292,20 +292,6 @@ describe('ProjectService', () => {
   });
 
   describe('Space project lifecycle', () => {
-    it('deletes a Space project with the Space id and the typed title, tolerating a 200 body', async () => {
-      sneatApi.post.mockReturnValue(
-        of({ spaceDeleted: false, purgePending: true }),
-      );
-      const result = await firstValueFrom(
-        TestBed.inject(ProjectService).deleteSpaceProject('S1', 'p1', 'Sales'),
-      );
-      expect(result).toBeUndefined();
-      expect(sneatApi.post).toHaveBeenCalledWith(
-        'datatug/projects/delete_project?store=firestore',
-        { spaceID: 'S1', project: 'p1', confirmTitle: 'Sales' },
-      );
-    });
-
     it('archives and restores a Space project with the Space id', async () => {
       sneatApi.post.mockReturnValue(of(null));
       const service = TestBed.inject(ProjectService);
