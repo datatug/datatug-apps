@@ -41,9 +41,10 @@ for (const route of ['/en/', '/sql/']) {
       .boundingBox();
     expect(brand).not.toBeNull();
     expect(actions).not.toBeNull();
+    if (!brand || !actions) throw new Error('Workspace heading bounds are unavailable');
     expect(
-      brand!.y + brand!.height <= actions!.y ||
-        brand!.x + brand!.width <= actions!.x,
+      brand.y + brand.height <= actions.y ||
+        brand.x + brand.width <= actions.x,
     ).toBe(true);
     await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
     await expect(page.locator('.result-summary')).toContainText('2 rows', {
