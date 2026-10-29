@@ -3,6 +3,7 @@ import {
   Component,
   effect,
   input,
+  linkedSignal,
   output,
 } from '@angular/core';
 import {
@@ -13,7 +14,7 @@ import {
 } from '@angular/forms';
 import {
   IonButton,
-  IonButtons,
+  IonIcon,
   IonInput,
   IonItem,
   IonLabel,
@@ -36,7 +37,7 @@ import {
   imports: [
     ReactiveFormsModule,
     IonButton,
-    IonButtons,
+    IonIcon,
     IonInput,
     IonItem,
     IonLabel,
@@ -54,6 +55,9 @@ import {
     }
     :host {
       display: block;
+    }
+    .form-actions {
+      padding: 12px 16px 4px;
     }
     .paired {
       display: grid;
@@ -80,6 +84,8 @@ export class WorkFormComponent {
     contextScope: SessionScope;
   }>();
   readonly cancelled = output<void>();
+  /** Optional fields stay collapsed on create; an edit opens them. */
+  readonly showMore = linkedSignal(() => this.editing());
   readonly form = new FormGroup({
     type: new FormControl<WorkType>('task', { nonNullable: true }),
     title: new FormControl('', {

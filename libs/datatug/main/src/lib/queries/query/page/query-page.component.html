@@ -40,6 +40,7 @@
       }
       <ion-button
         class="query-action query-save-button"
+        [title]="saveDisabledReason() || ''"
         [disabled]="!isChanged || semanticSaving() || queryState.isSaving || queryState.saveSupported === false || !canSaveQuery() || !!httpSaveProblem"
         [fill]="isChanged ? 'solid' : 'clear'"
         [color]="isChanged ? 'primary' : 'medium'"
@@ -63,6 +64,12 @@
 </ion-header>
 
 <ion-content color="light">
+  @if (saveDisabledReason(); as reason) {
+    <!-- A changed query whose Save is disabled says why, right under Save. -->
+    <p class="ion-padding-horizontal" role="status" data-testid="query-save-blocked-reason">
+      <ion-text color="warning">{{ reason }}</ion-text>
+    </p>
+  }
   @if (publicSqlHandoffLoading()) {
     <p class="ion-padding" role="status" data-testid="public-sql-handoff-loading">Opening the public read-only query source…</p>
   }
@@ -600,30 +607,20 @@
   }
   @if (!isTugqlAuthorJourney() && (queryState.isNew || !queryState.title)) {
     <!-- The page header carries the title; this card is only for naming a new query. -->
+    <!-- A stacked label, not a placeholder-only field (UI bible forms.md § Labels). -->
     <ion-card>
       <ion-item>
         <ion-input
-          placeholder="Title - is required"
+          label="Title"
+          labelPlacement="stacked"
+          placeholder="Name this query"
+          data-testid="query-title-input"
           [readonly]="queryState.saveSupported === false && !project?.ref?.spaceID"
           [value]="queryState.title"
           [disabled]="queryState.isSaving"
           (ionChange)="queryTitleChanged($event)"
         />
-        @if (!isTextQueryWorkspace()) {
-          <ion-select interface="popover" slot="end">
-            <ion-select-option value="q1">Query #1</ion-select-option>
-            <ion-select-option value="q2">Query #2</ion-select-option>
-            <ion-select-option value="q3">Query #3</ion-select-option>
-            <ion-select-option value="q4">Query #4</ion-select-option>
-          </ion-select>
-        }
       </ion-item>
-      @if (!isTextQueryWorkspace()) {
-      <ion-item>
-        <ion-icon name="folder-outline" slot="start" />
-        <ion-input label="Folder" labelPlacement="start" readonly="true" value="/" />
-      </ion-item>
-      }
     </ion-card>
   }
 

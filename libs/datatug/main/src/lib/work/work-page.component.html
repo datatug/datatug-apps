@@ -18,7 +18,7 @@
     }
     <ion-buttons slot="end">
       @if (!mine && !creating && !itemId() && page()?.capabilities?.canCreate) {
-        <ion-button [routerLink]="createHref()" color="primary"
+        <ion-button [routerLink]="createHref()" color="primary" fill="solid"
           >Create work</ion-button
         >
       }

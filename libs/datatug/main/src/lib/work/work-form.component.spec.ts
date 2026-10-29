@@ -128,10 +128,48 @@ describe('WorkFormComponent', () => {
   });
   it('updates member labels when data arrives after first render', async () => {
     const fixture = TestBed.createComponent(WorkFormComponent);
+    fixture.componentInstance.showMore.set(true);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.componentRef.setInput('members', workDetailFixture().members);
     await fixture.whenStable();
     expect(fixture.nativeElement.textContent).toContain('Team Lead');
+  });
+  it('keeps optional fields behind More options on create and opens them on edit', async () => {
+    const fixture = TestBed.createComponent(WorkFormComponent);
+    fixture.componentRef.setInput('members', workDetailFixture().members);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[formControlName="ownerId"]')).toBeNull();
+    expect(el.querySelector('[formControlName="environment"]')).not.toBeNull();
+    (el.querySelector('ion-item.more-options') as HTMLElement).click();
+    await fixture.whenStable();
+    expect(el.querySelector('[formControlName="ownerId"]')).not.toBeNull();
+    const edit = TestBed.createComponent(WorkFormComponent);
+    edit.componentRef.setInput('editing', true);
+    edit.detectChanges();
+    await edit.whenStable();
+    expect(
+      edit.nativeElement.querySelector('[formControlName="ownerId"]'),
+    ).not.toBeNull();
+  });
+  it('puts the submit as the one solid full-width button after the last field', async () => {
+    const fixture = TestBed.createComponent(WorkFormComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+    const buttons = Array.from(el.querySelectorAll('ion-button'));
+    const solid = buttons.filter((b) => b.getAttribute('fill') === 'solid');
+    expect(solid).toHaveLength(1);
+    expect(solid[0].getAttribute('type')).toBe('submit');
+    expect(solid[0].getAttribute('expand')).toBe('block');
+    expect(el.querySelector('ion-footer, ion-buttons')).toBeNull();
+    const fields = el.querySelectorAll('ion-item');
+    const last = fields[fields.length - 1];
+    expect(
+      last.compareDocumentPosition(solid[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

@@ -84,14 +84,12 @@
           Unsaved changes. Save before generating or reviewing.
         </p>
       }
+      <!-- Workflow actions are secondary (outline); the one solid button is
+           Save report, right under the last section (UI bible forms.md). -->
       <div class="actions">
         @if (canEdit()) {
           <ion-button
-            [disabled]="busy() || !!pending() || !dirty()"
-            (click)="save()"
-            >Save report</ion-button
-          >
-          <ion-button
+            fill="outline"
             [disabled]="busy() || dirty() || !!pending()"
             (click)="generate()"
             >Generate AI draft</ion-button
@@ -102,6 +100,7 @@
             >
           }
           <ion-button
+            fill="outline"
             [disabled]="busy() || dirty() || !!pending()"
             (click)="command('submit')"
             >Submit for review</ion-button
@@ -122,6 +121,7 @@
             >
           }
           <ion-button
+            fill="outline"
             [disabled]="
               busy() ||
               dirty() ||
@@ -135,7 +135,10 @@
         @if (
           work().capabilities.canEdit && detail.work.item.status === 'closed'
         ) {
-          <ion-button [disabled]="busy()" (click)="command('reopen')"
+          <ion-button
+            fill="outline"
+            [disabled]="busy()"
+            (click)="command('reopen')"
             >Reopen for amendment</ion-button
           >
         }
@@ -143,6 +146,7 @@
           capability()?.canApprove && detail.work.item.status === 'in-review'
         ) {
           <ion-button
+            fill="outline"
             [disabled]="busy() || dirty() || !!pending()"
             (click)="command('approve')"
             >Approve this revision</ion-button
@@ -204,6 +208,25 @@
             </details>
           }
         </details>
+      }
+      @if (canEdit()) {
+        <div class="save-row">
+          @if (dirty()) {
+            <p role="status" class="muted">You have unsaved changes.</p>
+          }
+          <ion-button
+            expand="block"
+            fill="solid"
+            color="primary"
+            [disabled]="busy() || !!pending() || !dirty()"
+            (click)="save()"
+          >
+            @if (busy()) {
+              <ion-spinner name="dots" slot="start" />
+            }
+            Save report</ion-button
+          >
+        </div>
       }
     </ion-card-content>
   </ion-card>
