@@ -354,6 +354,8 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
       };
     }, firstPackets);
     let second: Awaited<ReturnType<typeof ownedWorkerHarness>> | undefined;
+    let bodyFailure: { error: unknown } | undefined;
+    const cleanupFailures: unknown[] = [];
     try {
       const oldWorker = new first.Worker();
       const oldDelivery = vi.fn();
@@ -374,12 +376,18 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
       expect(oldDelivery).not.toHaveBeenCalled();
       expect(secondPackets.map((packet) => packet['type'])).toEqual(['current-probe']);
       expect(newDelivery).toHaveBeenCalledOnce();
+    } catch (error) {
+      bodyFailure = { error };
     } finally {
       release();
       const results = await Promise.allSettled([first.drain(), ...(second ? [second.drain()] : [])]);
-      const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
-      if (failures.length) throw new AggregateError(failures, 'Controlled transport cleanup failed');
+      cleanupFailures.push(...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []));
     }
+    if (cleanupFailures.length) throw new AggregateError(
+      [...(bodyFailure ? [bodyFailure.error] : []), ...cleanupFailures],
+      'Controlled transport cleanup failed',
+    );
+    if (bodyFailure) throw bodyFailure.error;
   });
 
   it('keeps globals owned until a real stored-page callback finishes after closed', async () => {
@@ -418,6 +426,8 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
     let draining: Promise<void> | undefined, restoring: Promise<void> | undefined;
     const foreignDelivery = vi.fn();
     fixtureReleases.add(release);
+    let bodyFailure: { error: unknown } | undefined;
+    const cleanupFailures: unknown[] = [];
     try {
       worker.postMessage({ type: 'page', index: 0, requestId: 7001, localResult: result.localResult });
       await nativeComplete;
@@ -447,14 +457,20 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
         .toEqual(result.recordset.rows.slice(0, 100));
       expect(nextPackets.map((packet) => packet['type'])).toEqual(['current-probe', 'closed']);
       expect(foreignDelivery).not.toHaveBeenCalled();
+    } catch (error) {
+      bodyFailure = { error };
     } finally {
       fixtureReleases.delete(release);
       vi.stubGlobal('self', ownedWorkerSelf);
       release();
       const results = await Promise.allSettled([...(draining ? [draining] : []), ...(restoring ? [restoring] : []), ...(next ? [next.drain()] : [])]);
       vi.stubGlobal('self', ownedWorkerSelf);
-      const failures = results.flatMap((entry) => entry.status === 'rejected' ? [entry.reason] : []);
-      if (failures.length) throw new AggregateError(failures, 'Stored-page regression cleanup failed');
+      cleanupFailures.push(...results.flatMap((entry) => entry.status === 'rejected' ? [entry.reason] : []));
     }
+    if (cleanupFailures.length) throw new AggregateError(
+      [...(bodyFailure ? [bodyFailure.error] : []), ...cleanupFailures],
+      'Stored-page regression cleanup failed',
+    );
+    if (bodyFailure) throw bodyFailure.error;
   });
 });

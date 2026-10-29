@@ -188,7 +188,10 @@ function delta(before: Metrics, after: Metrics, key: string, scale = 1): number 
 export function performanceDurations(before: Metrics, after: Metrics, domain: number): NumericRecord {
   const output: NumericRecord = { metricValid: 0, metricReset: 0, taskMs: -1, scriptMs: -1, layoutMs: -1, styleMs: -1, compileMs: -1, heapDeltaBytes: -1 };
   const counters = ['TaskDuration', 'ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration'];
-  output.metricReset = counters.some((key) => before.has(key) && after.has(key) && after.get(key)! < before.get(key)!) ? 1 : 0;
+  output.metricReset = counters.some((key) => {
+    const first = before.get(key), last = after.get(key);
+    return first !== undefined && last !== undefined && last < first;
+  }) ? 1 : 0;
   output.metricValid = domain === 1 && !output.metricReset && delta(before, after, 'TaskDuration') >= 0 && delta(before, after, 'Timestamp') >= 0 ? 1 : 0;
   if (!output.metricValid) return output;
   for (const [field, metric] of [['taskMs', 'TaskDuration'], ['scriptMs', 'ScriptDuration'], ['layoutMs', 'LayoutDuration'], ['styleMs', 'RecalcStyleDuration'], ['compileMs', 'V8CompileDuration']] as const) output[field] = delta(before, after, metric, 1000);

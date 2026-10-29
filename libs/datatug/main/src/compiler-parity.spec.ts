@@ -31,7 +31,9 @@ function observeCanaryStyles(root: HTMLElement, button: HTMLButtonElement): void
     record['colors'] = colors.map((color) => color === undefined ? [false] :
       [true, color === '', color === 'rgb(12, 34, 56)', hash(color.slice(0, 128))]);
     if (colors.some((color) => color !== undefined && color.length > 128)) incomplete();
-    record['inline700'] = getComputedStyle(root.querySelector('p')!).fontWeight === '700';
+    const inline = root.querySelector('p');
+    if (!inline) throw new Error('Canary inline marker missing');
+    record['inline700'] = getComputedStyle(inline).fontWeight === '700';
     record['compiled'] = [CompilerParityChild, CompilerParityHost].map((component) => {
       const styles = (component as unknown as { ɵcmp?: { styles?: unknown } }).ɵcmp?.styles;
       if (!Array.isArray(styles)) { incomplete(); return [false]; }

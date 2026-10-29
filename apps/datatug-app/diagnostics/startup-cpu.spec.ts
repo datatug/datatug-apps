@@ -112,7 +112,7 @@ test('bounded development startup diagnostic produces only numeric evidence', as
     // Closing also cancels pending waits when a diagnostic deadline wins.
     const closing = page.close().then(() => true, () => false);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
+    let closed: boolean;
     try {
       closed = await Promise.race([closing, new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, Math.min(500, probeDeadline - performance.now()))); })]);
     } finally { if (timer !== undefined) clearTimeout(timer); }
