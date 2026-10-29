@@ -1,3 +1,9 @@
+import { ellipsisHorizontalOutline } from 'ionicons/icons';
+import {
+  agentIncidentManagementUnavailable,
+  projectIncidentManagementRef,
+  useIncidentManagement,
+} from '../../../incidents/incident-management';
 import type { ProjectRouterCommand } from '../../../nav/project-page-href';
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -40,6 +46,7 @@ import {
 } from '../../../incidents/incident-route-context';
 import {
   incidentPageCommands,
+  incidentProjectRefFromUrl,
   incidentPageQueryParams,
 } from '../../../incidents/incident-navigation';
 import {
@@ -63,6 +70,13 @@ import {
 @Component({
   selector: 'sneat-datatug-incident-list',
   templateUrl: './incident-list-page.component.html',
+  styles: `
+    .incident-manage-action {
+      min-width: 44px;
+      min-height: 44px;
+      margin-inline: 4px;
+    }
+  `,
   imports: [
     DatatugServicesNavModule,
     RouterLink,
@@ -91,6 +105,7 @@ export class IncidentListPageComponent {
   private readonly navContext = inject(DatatugNavContextService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  protected readonly manageIcon = ellipsisHorizontalOutline;
   private readonly incidentClient = inject(IncidentClientService);
   private readonly agentContext = inject(AgentContextService);
   private readonly investigationContext = inject(InvestigationContextService);
@@ -159,10 +174,44 @@ export class IncidentListPageComponent {
   );
   protected readonly isLoading = signal(false);
   protected readonly unavailableMessage = signal<string | undefined>(undefined);
+  protected projectIncidentRoute(): boolean {
+    return !!incidentProjectRefFromUrl(this.router.url);
+  }
+  protected readonly incidentManagement = useIncidentManagement(
+    () => projectIncidentManagementRef(this.router.url, this.requestContext()),
+    () => [
+      this.requestContext(),
+      this.queryParams().keys.map((key) => [
+        key,
+        this.queryParams().getAll(key),
+      ]),
+    ],
+    () =>
+      !this.isLoading() &&
+      !this.unavailableMessage() &&
+      !this.staleRecoveryInProgress(),
+    () => this.requestContext()?.scope.environment || '',
+    agentIncidentManagementUnavailable,
+  );
+  protected canManageIncident(item: IncidentSummary): boolean {
+    return (
+      item.ref.storeId === this.requestContext()?.scope.storeId &&
+      this.incidentManagement.canManage(item)
+    );
+  }
+  protected async manageIncident(item: IncidentSummary): Promise<void> {
+    if (!this.canManageIncident(item)) return;
+    try {
+      await this.incidentManagement.manage(item);
+    } catch {
+      this.unavailableMessage.set(
+        'Incident management could not be opened. Try again.',
+      );
+    }
+  }
   private recoveryTargetKey: string | undefined;
   private selectedInvestigationScope:
-    | Omit<ContextScope, 'agentUrl'>
-    | undefined;
+    Omit<ContextScope, 'agentUrl'> | undefined;
   private readonly staleRecoveryAttempted = signal(false);
   private readonly staleRecoveryInProgress = signal(false);
 
@@ -214,6 +263,7 @@ export class IncidentListPageComponent {
     this.activateInvestigationContext(context);
     this.isLoading.set(true);
     let recoverySubscription: { unsubscribe(): void } | undefined;
+    const managementKey = this.incidentManagement.identity();
     const subscription = this.incidentClient
       .list(context)
       .subscribe((result) => {
@@ -260,6 +310,7 @@ export class IncidentListPageComponent {
         if (result.kind === 'ok') {
           this.staleRecoveryAttempted.set(false);
           this.incidents.set(result.data);
+          this.incidentManagement.acceptLoad(managementKey, result.data);
         } else {
           this.unavailableMessage.set(result.message);
         }
@@ -273,7 +324,9 @@ export class IncidentListPageComponent {
     });
   });
 
-  protected incidentLink(incident: IncidentSummary): readonly ProjectRouterCommand[] {
+  protected incidentLink(
+    incident: IncidentSummary,
+  ): readonly ProjectRouterCommand[] {
     return incidentPageCommands(this.router.url, [
       incident.ref.storeId,
       incident.ref.incidentId,

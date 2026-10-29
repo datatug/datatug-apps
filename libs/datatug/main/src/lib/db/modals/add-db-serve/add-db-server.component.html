@@ -11,7 +11,10 @@
   </ion-item>
 </ion-header>
 <ion-content>
-  @if (readonlyConnection()) {
+  @if (isDemo()) {
+    <div class="ion-padding"><p>The demo project is read-only. Add database definitions in your own project copy.</p>
+      <ion-button (click)="cloneDemo()">Fork project</ion-button></div>
+  } @else if (readonlyConnection()) {
     <div class="ion-padding"><p>Database definitions for this project are managed in its configuration.</p>
       @if (repositoryHref(); as href) {
         <p>Add an entry to the project's databases collection with its connection ID and public OVDB address. GitHub checks your permission before saving.</p>

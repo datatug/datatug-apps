@@ -5,6 +5,7 @@ import type { Fact } from '@sneat/datatug-semantic';
 import type { TypedValue } from '@sneat/datatug-semantic';
 import { IProjectRef, equalProjectRef, projectRefToString } from '../core/project-context';
 import { SessionContextApiService } from './session-context-api.service';
+import { projectItemScope } from '../project/lifecycle/project-item-scope';
 import {
   AppliedContextSlot, ContextCapabilities, ContextCommand, ContextEntry,
   ContextEntryRef, ContextSession, ContextSnapshot, ContextSubject, ContextValue, ContextRun,
@@ -80,6 +81,9 @@ export class SessionWorkspaceService {
   constructor() { inject(DestroyRef).onDestroy(() => { this.reset(); this.commandsLifetime.abort(); }); }
   private readonly drafts = inject(SESSION_DEVICE_DRAFTS);
   private project?: IProjectRef;
+  private readonly selectedProject = signal<IProjectRef | undefined>(undefined);
+  readonly readScope = projectItemScope(() => this.selectedProject(), () => undefined);
+  private admittedReadScope?: string;
   private authActorHint = '';
   private generation = 0;
   private focusGeneration = 0;
@@ -120,6 +124,17 @@ export class SessionWorkspaceService {
   readonly appliedCount = computed(() => this.snapshot()?.contextSet.enabled ? this.snapshot()?.contextSet.slots.reduce((sum, slot) => sum + slot.entries.length, 0) ?? 0 : 0);
   readonly canExecute = computed(() => this.session()?.state === 'active' && !this.pending() && !this.draftError());
   readonly canRetry = computed(() => !!this.pending() && !this.busy());
+  managementCurrent(project: IProjectRef, session: ContextSession): boolean {
+    return equalProjectRef(project, this.project) && this.admittedReadScope === this.readScope() &&
+      this.session() === session && this.focusedSessionId() === session.id && !this.loading() && !this.busy() &&
+      !this.pending() && !this.draftError() && !this.hasPendingSelection() && !this.draft()?.composer.trim() &&
+      !this.draft()?.attachments.length && !(session.pendingRunCount || 0);
+  }
+
+  async refreshProject(project: IProjectRef): Promise<void> {
+    this.admittedReadScope = undefined;
+    await this.openProject(project);
+  }
   readonly hasPendingSelection = computed(() => {
     const snapshot = this.snapshot(), draft = this.draft(), bag = this.selectedBag();
     if (!snapshot || !draft || !bag) return false;
@@ -136,16 +151,18 @@ export class SessionWorkspaceService {
   }
 
   async openProject(project: IProjectRef): Promise<void> {
-    if (equalProjectRef(this.project, project) && this.capabilities()) return;
+    if (equalProjectRef(this.project, project) && this.capabilities() && this.admittedReadScope === this.readScope()) return;
     this.reset();
     this.project = project;
+    this.selectedProject.set(project);
+    const identity = this.readScope();
     const generation = this.generation;
     this.loading.set(true);
     try {
       const capabilities = await this.api.capabilities(project);
       const page = await this.api.list(project, capabilities);
       const pending = await this.drafts.readPending(this.pendingKey(project, capabilities));
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || identity !== this.readScope()) return;
       this.authRequired.set(false);
       const actorPending = pending && pending.capabilities.actorId === capabilities.actorId &&
         pending.capabilities.databaseId === capabilities.databaseId &&
@@ -172,7 +189,7 @@ export class SessionWorkspaceService {
         }
       };
       await Promise.all(Array.from({ length: Math.min(4, savedIds.length) }, () => restoreWorker()));
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || identity !== this.readScope()) return;
       if (restored.size) {
         this.snapshots.set(Object.fromEntries(restored));
         this.sessions.update((sessions) => {
@@ -185,6 +202,7 @@ export class SessionWorkspaceService {
       // Publish admission only after restoration settles, so route focus cannot
       // create a live tab that the restore batch would replace.
       this.capabilities.set(capabilities);
+      this.admittedReadScope = identity;
     } catch (error) {
       if (generation === this.generation) {
         const unauthenticated = needsSignIn(error);
@@ -358,6 +376,10 @@ export class SessionWorkspaceService {
   }
 
   async transition(transition: NonNullable<ContextCommand['transition']>): Promise<void> {
+    if (['archive', 'restore', 'delete'].includes(transition)) {
+      this.error.set('Open Manage session to review usage before archiving, restoring or deleting it.');
+      return;
+    }
     const session = this.session();
     if (!session) return;
     await this.flushDraft();
@@ -688,6 +710,8 @@ export class SessionWorkspaceService {
   }
   private saveOpenTabs(): void { try { localStorage.setItem(this.tabKey(), JSON.stringify(this.openSessionIds())); } catch { /* Tab preferences carry no authority; draft persistence has a separate error. */ } }
   private reset(): void {
+    this.admittedReadScope = undefined;
+    this.selectedProject.set(undefined);
     this.commandsLifetime.abort();
     this.commandsLifetime = new AbortController();
     this.generation++; this.focusGeneration++; this.searchGeneration++; this.searchAllLoading.set(false); this.searchAllProgress.set(0); this.searchAllError.set(''); this.capabilities.set(undefined); this.authRequired.set(false); this.agentReconnectRequired.set(false); this.sessions.set([]); this.snapshots.set({}); this.deviceDrafts.set({});

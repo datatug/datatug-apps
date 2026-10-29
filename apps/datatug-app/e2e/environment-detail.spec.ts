@@ -53,11 +53,11 @@ for (const width of [1440, 900, 390]) {
         detail.locator('[data-testid="edition-assignment"]'),
       ).toHaveCount(6);
       await expect(
-        detail.getByText('chinook-postgresql', { exact: true }),
+        detail.locator('[data-testid="edition-assignment"]').filter({hasText: 'chinook-postgresql'}),
       ).toBeVisible();
       await expect(
-        detail.getByText(/do not enable browser query execution/),
-      ).toBeVisible();
+        detail.getByRole('link', {name: /Browse tables and start a query/}),
+      ).toHaveCount(6);
       expect(
         await detail.evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBe(true);

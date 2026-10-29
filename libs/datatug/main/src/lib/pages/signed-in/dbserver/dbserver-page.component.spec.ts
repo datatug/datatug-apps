@@ -1,8 +1,12 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { ErrorLogger } from '@sneat/core';
-import { of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { IProjectRef } from '../../../core/project-context';
 
 import { DbserverPageComponent } from './dbserver-page.component';
 import {
@@ -15,6 +19,62 @@ import {
   IDbServerSummary,
 } from '../../../models/definition/apis/database';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
+
+describe('saved DB server management admission', () => {
+  async function setup(path?: string) {
+    const project = new BehaviorSubject<IProjectRef>({storeId: 'http-localhost:8989', projectId: 'one'});
+    const params = new BehaviorSubject(convertToParamMap({dbDriver: 'sqlserver', dbServerId: 'db1'}));
+    const query = new BehaviorSubject(convertToParamMap(path ? {serverPath: path} : {}));
+    const account = new BehaviorSubject({status: 'authenticated', user: {uid: 'alice'}});
+    const security = signal('agent-a');
+    const summary = {driver: 'sqlserver', host: 'db1', databases: [], ...(path ? {path} : {})};
+    const manage = vi.fn<ProjectLifecycleService['manage']>().mockResolvedValue(undefined);
+    const declarations = new Subject<{dbServer: typeof summary; databasesCount: number}[]>();
+    TestBed.configureTestingModule({providers: [provideMockErrorLogger(),
+      {provide: ProjectContextService, useValue: {current$: project}},
+      {provide: ActivatedRoute, useValue: {paramMap: params, queryParamMap: query}},
+      {provide: SneatAuthStateService, useValue: {authState: account}},
+      {provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})}},
+      {provide: ProjectLifecycleService, useValue: {manage}},
+      {provide: DbServerService, useValue: {getDbServers: () => declarations, getDbServerSummary: () => of(summary), getServerDatabases: () => of([])}},
+    ]});
+    TestBed.overrideComponent(DbserverPageComponent, {set: {imports: [], template: ''}});
+    const fixture = TestBed.createComponent(DbserverPageComponent);
+    await fixture.whenStable();
+    declarations.next([{dbServer: summary, databasesCount: 0}]);
+    return {fixture, component: fixture.componentInstance, project, params, query, account, security, manage, declarations, summary};
+  }
+  it('retains the declared file path in the graph identity and fences a changed path selector', async () => {
+    const h = await setup('/data/native.db');
+    expect(h.component.dbServer()).toEqual({driver: 'sqlserver', host: 'db1', path: '/data/native.db'});
+    expect({enabled: h.component.canManage(), error: h.component.declarationError()}).toEqual({enabled: true, error: ''});
+    await h.component.manageServer();
+    expect(h.manage.mock.calls[0][1]).toEqual({kind: 'server', id: 'sqlserver/db1///data/native.db'});
+    h.query.next(convertToParamMap({serverPath: '/data/other.db'}));
+    await h.component.manageServer(); expect(h.manage).toHaveBeenCalledOnce();
+  });
+  it('requires a successful declaration read before managing the exact project-wide server', async () => {
+    const h = await setup();
+    await h.component.manageServer();
+    expect(h.manage).toHaveBeenCalledWith(h.project.value, {kind: 'server', id: 'sqlserver/db1//'}, 'db1', expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    const current = h.manage.mock.calls[0][3]?.scopeCurrent;
+    expect(current?.()).toBe(true);
+    h.params.next(convertToParamMap({dbDriver: 'sqlserver', dbServerId: 'db2'}));
+    expect(current?.()).toBe(false);
+    await h.component.manageServer();
+    expect(h.manage).toHaveBeenCalledOnce();
+    h.declarations.next([{dbServer: h.summary, databasesCount: 0}]);
+    expect(h.component.canManage()).toBe(false);
+  });
+  it.each(['account', 'status', 'agent', 'project'] as const)('rejects the old declaration immediately when %s changes', async kind => {
+    const h = await setup();
+    if (kind === 'agent') h.security.set('agent-b');
+    else if (kind === 'project') h.project.next({...h.project.value, branch: 'other'});
+    else h.account.next({status: kind === 'status' ? 'pending' : 'authenticated', user: {uid: kind === 'account' ? 'bob' : 'alice'}});
+    await h.component.manageServer();
+    expect(h.manage).not.toHaveBeenCalled();
+  });
+});
 
 describe('DbserverPage', () => {
   let component: DbserverPageComponent;
@@ -37,6 +97,7 @@ describe('DbserverPage', () => {
         {
           provide: DbServerService,
           useValue: {
+            getDbServers: vi.fn(() => of([])),
             getDbServerSummary: vi.fn(),
             getServerDatabases: vi.fn(),
           },
@@ -124,6 +185,7 @@ describe('DbserverPage replaces "Loading..." once the summary arrives (zoneless)
         {
           provide: DbServerService,
           useValue: {
+            getDbServers: vi.fn(() => of([])),
             getDbServerSummary: vi.fn(() => getDbServerSummary$.asObservable()),
             getServerDatabases: vi.fn(() => getServerDatabases$.asObservable()),
           },
@@ -317,6 +379,7 @@ describe('DbserverPage on a GitHub-store project (S161)', () => {
         {
           provide: DbServerService,
           useValue: {
+            getDbServers: vi.fn(() => of([])),
             getDbServerSummary: vi.fn(() =>
               throwError(() => new Error(GITHUB_DBSERVER_DETAIL_MESSAGE)),
             ),

@@ -12,6 +12,7 @@ import {
 import { QUERY_PROJ_ITEM_SERVICE } from './queries.service.token';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { IProjectRef } from '../core/project-context';
+import { StoreApiService } from '../services/repo/store-api.service';
 
 describe('QueriesService', () => {
   beforeEach(() => {
@@ -35,6 +36,19 @@ describe('QueriesService', () => {
   it('should be created', () => {
     expect(TestBed.inject(QueriesService)).toBeTruthy();
   });
+});
+
+it('creates a native query folder with the typed provider request and response identity',async()=>{
+  const ref:IProjectRef={storeId:'http-localhost:8123',projectId:'project',projectApi:'local',branch:'main'};
+  const put=vi.fn(()=>of({id:'monthly',items:[],folders:[]}));
+  const legacy=vi.fn();
+  TestBed.configureTestingModule({providers:[{provide:QUERY_PROJ_ITEM_SERVICE,useValue:{createProjItem:legacy}},{provide:StoreApiService,useValue:{put}}]});
+  const service=TestBed.inject(QueriesService);
+  expect((await firstValueFrom(service.createQueryFolder(ref,'~/reports','monthly'))).id).toBe('monthly');
+  expect(put).toHaveBeenCalledWith(ref.storeId,'/queries/create_folder',{storage:'local',project:'project',path:'~/reports',name:'monthly',branch:'main'},{params:{storage:'local',project:'project'}});
+  expect(legacy).not.toHaveBeenCalled();
+  await expect(firstValueFrom(service.createQueryFolder({storeId:'github.com',projectId:'demo'},'~','folder'))).rejects.toThrow('does not support');
+  expect(put).toHaveBeenCalledTimes(1);
 });
 
 it('loads a Space-owned saved-query folder through authenticated revision transport', async () => {

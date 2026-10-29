@@ -1,3 +1,7 @@
+import { DemoMutationActionsComponent } from '../../../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { isReadOnlyDemoProject } from '../../../services/project/project-mutation-policy';
+import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { admitPublicSqlHandoff, parsePublicQueryHandoff, publicSqlHandoffRouteAllowed, type PublicSqlHandoff } from '../../public-sql-handoff';
 import {WorkArtifactLinksComponent} from '../../../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../../../evidence/evidence-copy-link.component';
@@ -863,6 +867,7 @@ function declaredParameterDefault(
   templateUrl: './query-page.component.html',
   styleUrl: './query-page.component.scss',
   imports: [
+    DemoMutationActionsComponent,
     WorkArtifactLinksComponent,
     ErrorStateComponent,
     EvidenceCopyLinkComponent,
@@ -8811,6 +8816,30 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (this.queryState.id) this.queryEditorStateService.reloadQuery(this.queryState.id);
   }
 
+  readonly managementError = signal('');
+  canManageQuery(): boolean {
+    return !!this.project?.ref && !!this.queryState.id && !!this.queryDef() &&
+      !this.queryState.isNew && !this.challengeActive() && !this.challengeRouteIdentity() &&
+      !isDevicePersonalQuery(this.queryState.id) && !isReadOnlyDemoProject(this.project.ref);
+  }
+  async manageQuery(): Promise<void> {
+    const ref = this.project?.ref, id = this.queryState.id;
+    if (!ref || !id || !this.canManageQuery() || this.isChanged || this.queryState.isSaving || this.semanticSaving()) return;
+    const identity = JSON.stringify(ref);
+    let current = true;
+    const subscription = this.destroyed.subscribe(() => {current = false;});
+    this.managementError.set('');
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'query', id}, this.queryPageTitle(),
+        {scopeCurrent: () => current && this.queryState.id === id && JSON.stringify(this.project?.ref) === identity && !this.isChanged});
+      if (!current || !result?.refresh || this.queryState.id !== id || JSON.stringify(this.project?.ref) !== identity) return;
+      if (result.action === 'delete') await this.router.navigateByUrl(this.queriesBackHref, {replaceUrl: true});
+      else this.retryQueryLoad();
+    } catch {
+      if (current && this.queryState.id === id && JSON.stringify(this.project?.ref) === identity) this.managementError.set('Project usage could not be opened. Try again.');
+    } finally {subscription.unsubscribe();}
+  }
+
   public reloadSavedQuery(): void {
     if (this.challengeActive()) return;
     if (
@@ -8822,7 +8851,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.queryEditorStateService.reloadQuery(this.queryState.id);
   }
 
+  public demoProjectQuery(): boolean { return !this.challengeRouteIdentity() && !this.challengeActive() && !isDevicePersonalQuery(this.queryState.id ?? ''); }
+
   public saveChanges(): void {
+    if (this.injector.get(ProjectMutationService).isDemo(this.project?.ref) && !isDevicePersonalQuery(this.queryState.id ?? '')) { void this.injector.get(ProjectMutationService).allow(this.project?.ref, 'Save query changes'); return; }
     if (this.challengeActive()) {
       this.runError.set(
         'Saving is disabled in a guided challenge. This disposable training copy never writes to the project.',

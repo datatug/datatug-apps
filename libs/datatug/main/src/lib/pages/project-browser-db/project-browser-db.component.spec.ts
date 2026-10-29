@@ -13,6 +13,7 @@ import { ProjectQueryApiService } from '../../services/project/project-query-api
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
 import { QueryRuntimeRegistry } from '../../queries/query-runtime-registry.service';
 import { DemoTableDraftService } from '../../queries/demo-table-draft.service';
+import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
 
 @Component({ selector: 'sneat-datatug-ovdb-database-browser', template: '<p>Edited rows</p>' })
 class BrowserStub {
@@ -33,10 +34,14 @@ async function setup(options: { missing?: boolean; sha?: string; actor?: string 
   const catalog = vi.fn(() => of({ connections: [declaration] }));
   const params = new BehaviorSubject(convertToParamMap({ connectionId: 'chinook-sqlite', table: 'Artist' }));
   const query = new BehaviorSubject(convertToParamMap({ projectApi: 'cloud', branch: 'main', demoContinuation: token }));
+  const project = new BehaviorSubject({ref});
+  const user = new BehaviorSubject({status: 'authenticated', user: {uid: options.actor ?? 'actor'}});
+  const manage = vi.fn<ProjectLifecycleService['manage']>().mockResolvedValue(undefined);
   await TestBed.configureTestingModule({ imports: [ProjectBrowserDbComponent], providers: [provideRouter([]),
     { provide: ActivatedRoute, useValue: { paramMap: params, queryParamMap: query, snapshot: { paramMap: params.value, queryParamMap: query.value } } },
-    { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', user: { uid: options.actor ?? 'actor' } }) } },
-    { provide: DatatugNavContextService, useValue: { currentProject: of({ ref }) } },
+    { provide: SneatUserService, useValue: { userState: user } },
+    { provide: DatatugNavContextService, useValue: { currentProject: project } },
+    { provide: ProjectLifecycleService, useValue: {manage} },
     { provide: LocalDemoDbService, useValue: { peek } },
     { provide: DemoProjectContinuationService, useValue: continuations },
     { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
@@ -46,9 +51,28 @@ async function setup(options: { missing?: boolean; sha?: string; actor?: string 
   const fixture = TestBed.createComponent(ProjectBrowserDbComponent);
   fixture.detectChanges();
   for (let i = 0; i < 3; i++) await fixture.whenStable();
-  return { fixture, component: fixture.componentInstance, peek, state, catalog, navigate, router, registration, declaration };
+  return { fixture, component: fixture.componentInstance, peek, state, catalog, navigate, router, registration, declaration, project, user, params, manage };
 }
 describe('copied project browser database', () => {
+  it('manages the exact declared connection and invalidates its scope when the browser runtime disappears', async () => {
+    const h = await setup();
+    await h.component.manageConnection();
+    expect(h.manage).toHaveBeenCalledWith(ref, {kind: 'connection', id: h.declaration.id}, h.declaration.id, expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    const current = h.manage.mock.calls[0][3]?.scopeCurrent;
+    expect(current?.()).toBe(true);
+    h.state.set({kind: 'gone'});
+    expect(current?.()).toBe(false);
+    await h.component.manageConnection();
+    expect(h.manage).toHaveBeenCalledOnce();
+  });
+  it.each(['account', 'status', 'route', 'project'] as const)('refuses stale connection selection before effects after %s changes', async kind => {
+    const h = await setup();
+    if (kind === 'route') h.params.next(convertToParamMap({connectionId: 'other', table: 'Artist'}));
+    else if (kind === 'project') h.project.next({ref: {...ref, branch: 'other'}});
+    else h.user.next({status: kind === 'status' ? 'pending' : 'authenticated', user: {uid: kind === 'account' ? 'bob' : 'actor'}});
+    await h.component.manageConnection();
+    expect(h.manage).not.toHaveBeenCalled();
+  });
   it('uses the active edited session and sends a bounded TugQL draft to existing Query in the declared environment', async () => {
     const h = await setup();
     expect(h.fixture.nativeElement.textContent).toContain('Project files in GitHub; database and edits in this browser');

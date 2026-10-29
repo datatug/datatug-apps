@@ -1,4 +1,5 @@
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { DemoTableDraftService } from '../../demo-table-draft.service';
 import { createHostedDemoDbQuery, withHostedDemoDbSource } from '../../hosted-demo-db-query';
@@ -81,6 +82,7 @@ describe('SqlEditorPage', () => {
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
+        { provide: ProjectLifecycleService, useValue: {manage: vi.fn()} },
         {
           provide: GitHubProjectActivityService,
           useValue: githubProjectActivityStub(),
@@ -283,6 +285,27 @@ describe('SqlEditorPage', () => {
 
   // G-A1c: where the back button goes with no history: the project's queries (its address is the one
   // `projectUrl()` writes), in the folder of this query.
+  it('reviews saved query lifecycle and preserves pending drafts and scope', async () => {
+    const ref = {storeId: 'local', projectId: 'project', branch: 'feature/query'};
+    component.project = {ref};
+    component.queryState = {...component.queryState, id: 'folder/query', isNew: false};
+    component.queryDef.set({id: 'folder/query', request: {queryType: QueryType.SQL, text: 'select 1'}} as IQueryDef);
+    const dirty = vi.spyOn(component, 'isChanged', 'get').mockReturnValue(true);
+    const manage = vi.mocked(TestBed.inject(ProjectLifecycleService).manage), reload = vi.spyOn(component, 'retryQueryLoad');
+    await component.manageQuery();
+    expect(manage).not.toHaveBeenCalled();
+    dirty.mockReturnValue(false);
+    let finish: (value: {refresh: boolean; action: 'archive'}) => void = () => undefined;
+    manage.mockReturnValue(new Promise(resolve => {finish = resolve;}));
+    const pending = component.manageQuery();
+    expect(manage).toHaveBeenCalledWith(ref, {kind: 'query', id: 'folder/query'}, expect.any(String), expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    component.project = {ref: {...ref, projectId: 'another'}};
+    finish({refresh: true, action: 'archive'});
+    await pending;
+    expect(reload).not.toHaveBeenCalled();
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       'an agent project',

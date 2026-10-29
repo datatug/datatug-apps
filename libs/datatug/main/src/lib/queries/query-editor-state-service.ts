@@ -1,3 +1,4 @@
+import { isReadOnlyDemoProject } from '../services/project/project-mutation-policy';
 import { HttpErrorResponse } from '@angular/common/http';
 import { isDevicePersonalQuery } from './device-personal-queries';
 import {
@@ -844,6 +845,7 @@ export class QueryEditorStateService {
     queryState: IQueryState,
     projectRef: IProjectRef,
   ): Observable<void> {
+    if (isReadOnlyDemoProject(projectRef) && !isDevicePersonalQuery(queryState.id ?? '')) return throwError(() => new Error('Clone this read-only demo project before saving changes.'));
     if (queryState.def?.semanticModel && !isDevicePersonalQuery(queryState.id ?? '') && !projectRef.projectApi && !isSharedProjectRef(projectRef))
       return throwError(() => new Error('This legacy project cannot save meanings safely. Use a personal copy on this device.'));
     if (!this.currentProject) {

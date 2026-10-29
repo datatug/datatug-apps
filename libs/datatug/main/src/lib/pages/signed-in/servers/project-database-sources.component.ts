@@ -7,6 +7,7 @@ import {
   IonLabel,
   IonList,
 } from '@ionic/angular';
+import { ellipsisVertical, openOutline } from 'ionicons/icons';
 import { IDbServer } from '../../../models/definition/apis/database';
 
 export interface ProjectDatabaseTarget {
@@ -43,6 +44,8 @@ export interface ProjectDatabaseGroup {
   imports: [IonButton, IonButtons, IonIcon, IonItem, IonLabel, IonList],
 })
 export class ProjectDatabaseSourcesComponent {
+  protected readonly manageIcon = ellipsisVertical;
+  protected readonly openIcon = openOutline;
   sourceHref(source: string | undefined): string | undefined {
     if (!source || source.length > 4096) return undefined;
     try {

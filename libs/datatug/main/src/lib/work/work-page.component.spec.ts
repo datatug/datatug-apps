@@ -14,6 +14,7 @@ import { DatatugNavContextService } from '../services/nav/datatug-nav-context.se
 import { WorkPageComponent } from './work-page.component';
 import { WorkApiService } from './work-api.service';
 import { WorkPage } from './work.models';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   workDetailFixture,
   workFixture,
@@ -48,6 +49,7 @@ describe('WorkPageComponent', () => {
       watchEvents: vi.fn().mockRejectedValue({ status: 403 }),
       action: vi.fn(),
     };
+    const lifecycle = {manage: vi.fn().mockResolvedValue(undefined)};
     TestBed.configureTestingModule({
       imports: [WorkPageComponent],
       providers: [
@@ -55,6 +57,7 @@ describe('WorkPageComponent', () => {
         { provide: ActivatedRoute, useValue: route },
         { provide: Firestore, useValue: {} },
         { provide: WorkApiService, useValue: api },
+        { provide: ProjectLifecycleService, useValue: lifecycle },
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         {
           provide: SneatUserService,
@@ -79,9 +82,47 @@ describe('WorkPageComponent', () => {
       params,
       auth,
       api,
+      lifecycle,
       fixture: TestBed.createComponent(WorkPageComponent),
     };
   }
+  it('keeps archive and restore out of status commands and opens the common review', async () => {
+    const {fixture, api, lifecycle} = setup();
+    api.list.mockResolvedValue(workPageFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const page = fixture.componentInstance, detail = workDetailFixture();
+    page.detail.set({...detail, capabilities: {...detail.capabilities, transitions: ['closed', 'archived']}});
+    expect(page.availableStatuses()).toEqual(['closed']);
+    await page.manageItem();
+    expect(lifecycle.manage).toHaveBeenCalledWith(
+      {storeId: 'firestore', spaceID: detail.item.spaceID, projectId: detail.item.projectID},
+      {kind: 'work', id: detail.item.id}, detail.item.title, expect.objectContaining({scopeCurrent: expect.any(Function)}),
+    );
+    page.detail.set({...detail, item: {...detail.item, lifecycle: 'archived'}});
+    expect(page.availableStatuses()).toEqual([]);
+    await page.mutate({...detail.item, action: 'transition', operationId: 'no-legacy-restore', itemId: detail.item.id, status: 'active'});
+    expect(lifecycle.manage).toHaveBeenCalledTimes(2);
+    expect(api.action).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh another project after a pending usage dialog completes', async () => {
+    const {fixture, api, lifecycle, params} = setup();
+    api.list.mockResolvedValue(workPageFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.componentInstance.detail.set(workDetailFixture());
+    let complete: (value: {refresh: boolean; action: string}) => void = () => undefined;
+    lifecycle.manage.mockReturnValue(new Promise(resolve => {complete = resolve;}));
+    const pending = fixture.componentInstance.manageItem();
+    params.next(convertToParamMap({storeId: 'firestore', spaceId: 'space', projectId: 'other'}));
+    await fixture.whenStable();
+    const calls = api.list.mock.calls.length;
+    complete({refresh: true, action: 'archive'});
+    await pending;
+    expect(api.list).toHaveBeenCalledTimes(calls);
+  });
+
   it('renders an asynchronous list without a second change detection call', async () => {
     const { fixture, api } = setup();
     let resolve!: (page: WorkPage) => void;

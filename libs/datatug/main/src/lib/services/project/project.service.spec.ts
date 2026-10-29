@@ -64,6 +64,18 @@ describe('ProjectService', () => {
     expect(TestBed.inject(ProjectService)).toBeTruthy();
   });
 
+  it('uses a new native request instead of the presentation replay when a detail requires a fresh summary', () => {
+    const service = TestBed.inject(ProjectService), response = new Subject<IProjectSummary>();
+    const watched = vi.spyOn(service, 'watchProjectSummary');
+    http.get.mockReturnValue(response);
+    const values: (IProjectSummary | undefined)[] = [];
+    service.getSummary({storeId: 'http-localhost:8989', projectId: 'fresh-detail'}, true).subscribe(value => values.push(value));
+    expect(watched).not.toHaveBeenCalled(); expect(values).toEqual([]);
+    const summary = {id: 'fresh-detail', title: 'Fresh', access: 'public'} as IProjectSummary;
+    response.next(summary); expect(values).toEqual([summary]);
+    expect(http.get.mock.calls[0][0]).toBe('http://localhost:8989/datatug/projects/project_summary');
+  });
+
   it('keeps full project responses separate when two agent stores use the same project ID', async () => {
     http.get.mockImplementation((url: string) =>
       of({

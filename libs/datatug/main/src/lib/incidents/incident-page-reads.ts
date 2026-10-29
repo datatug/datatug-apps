@@ -40,9 +40,7 @@ export interface IncidentPageReads {
   readonly incidentId: Signal<string | undefined>;
   readonly requestContext: Signal<IncidentRequestContext | undefined>;
   readonly incident: ReturnType<typeof signal<IncidentDetail | undefined>>;
-  readonly events: ReturnType<
-    typeof signal<IncidentStreamItem[] | undefined>
-  >;
+  readonly events: ReturnType<typeof signal<IncidentStreamItem[] | undefined>>;
   readonly isLoading: ReturnType<typeof signal<boolean>>;
   readonly isTimelineLoading: ReturnType<typeof signal<boolean>>;
   readonly unavailableMessage: ReturnType<typeof signal<string | undefined>>;
@@ -62,6 +60,8 @@ export interface IncidentPageReads {
  */
 export function useIncidentPageReads(options?: {
   readonly onTargetChange?: () => void;
+  readonly onReadStart?: () => void;
+  readonly onIncidentLoaded?: (item: IncidentDetail) => void;
 }): IncidentPageReads {
   const route = inject(ActivatedRoute);
   const navContext = inject(DatatugNavContextService);
@@ -261,6 +261,7 @@ export function useIncidentPageReads(options?: {
         });
       return true;
     };
+    options?.onReadStart?.();
     const incidentSubscription = incidentClient
       .get(context, currentIncidentId, at)
       .subscribe((result) => {
@@ -274,6 +275,7 @@ export function useIncidentPageReads(options?: {
         isLoading.set(false);
         if (result.kind === 'ok') {
           incident.set(result.data);
+          options?.onIncidentLoaded?.(result.data);
         } else {
           unavailableMessage.set(result.message);
         }

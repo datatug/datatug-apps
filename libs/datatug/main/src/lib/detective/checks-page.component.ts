@@ -1,3 +1,5 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {WorkArtifactLinksComponent} from '../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../evidence/evidence-copy-link.component';
 import type { EvidenceLink } from '../evidence/evidence-link';
@@ -107,7 +109,7 @@ import {
 import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
-import { shieldCheckmarkOutline } from 'ionicons/icons';
+import { ellipsisVertical, shieldCheckmarkOutline } from 'ionicons/icons';
 import { summarizeCheck } from './check-summary';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
@@ -139,6 +141,7 @@ type RetainedRunLink = EvidenceLink;
   styleUrl: './detective-pages.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     WorkArtifactLinksComponent,
     EvidenceCopyLinkComponent,
     BusinessClockChipComponent,
@@ -381,6 +384,40 @@ export class ChecksPageComponent {
   protected readonly sort = signal<string>(SORT_BY_NAME.id);
   protected readonly direction = signal<ListSortDirection>('asc');
   protected readonly checkIcon = shieldCheckmarkOutline;
+  protected readonly manageIcon = ellipsisVertical;
+  protected readonly managing = signal(false);
+  protected startNewPublished(): void {
+    const identity = this.pageIdentity();
+    if (!identity || identity !== this.activeScopeIdentity || !this.state()?.capabilities?.canWrite || this.busy() || this.managing() || this.retainedPending() || this.validatorDraft()) return;
+    this.beginPromote({...NEW_VALIDATOR(), id: 'rule'});
+  }
+  protected async managePublished(validator: PublishedValidator): Promise<void> {
+    const ref = this.scope.ref(), identity = this.pageIdentity();
+    const current = () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && identity === this.activeScopeIdentity &&
+      !!this.state()?.validators.includes(validator) && !this.busy() && !this.retainedPending() && !this.validatorDraft() && !this.draft();
+    if (!ref || !current() || this.managing()) return;
+    this.managing.set(true);
+    try {
+      const result = await this.evidenceInjector.get(ProjectLifecycleService).manage(ref, {kind: 'validator', id: validator.id}, validator.title, {scopeCurrent: current});
+      if (current() && result?.refresh) await this.refresh();
+    } catch {
+      if (current()) this.error.set('Validator usage could not be opened. Try again.');
+    } finally { this.managing.set(false); }
+  }
+  protected async manageCheck(): Promise<void> {
+    const check = this.current(), ref = this.scope.ref(), identity = this.pageIdentity();
+    if (!check || !ref || !identity || identity !== this.activeScopeIdentity || this.busy() || this.managing() || this.draft() || this.retainedPending()) return;
+    const current = () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.current()?.id === check.id && !this.draft() && !this.busy() && !this.retainedPending();
+    this.managing.set(true);
+    try {
+      const result = await this.evidenceInjector.get(ProjectLifecycleService).manage(ref, {kind: 'check', id: check.id}, check.title, {scopeCurrent: current});
+      if (!current() || !result?.refresh) return;
+      if (result.action === 'archive' || result.action === 'delete') await this.router.navigateByUrl(this.checksUrl(), {replaceUrl: true});
+      else await this.refresh();
+    } catch {
+      if (current()) this.error.set('Project usage could not be opened. Try again.');
+    } finally { this.managing.set(false); }
+  }
   /** The catalog rows: filtered by title, id, description and what each check looks at, then sorted. */
   protected readonly checks = computed(() => {
     const search = this.search();
@@ -1195,10 +1232,23 @@ export class ChecksPageComponent {
       version: 0,
       validator: structuredClone(validator),
     });
+    this.focusPublishedEditor();
   }
   protected editPublished(validator: PublishedValidator): void {
+    if (!this.state()?.validators.includes(validator) || this.pageIdentity() !== this.activeScopeIdentity || !this.state()?.capabilities?.canWrite || this.busy() || this.managing()) return;
     this.validatorDraftScopeIdentity = this.pageIdentity() || '';
     this.validatorDraft.set(structuredClone(validator));
+    this.focusPublishedEditor();
+  }
+  private focusPublishedEditor(): void {
+    const identity = this.pageIdentity(), draft = this.validatorDraft();
+    setTimeout(() => {
+      if (this.destroyRef.destroyed || !this.isCurrentScope(identity) || draft !== this.validatorDraft()) return;
+      const editor = this.document.getElementById('published-validator-editor');
+      editor?.focus();
+      const reducedMotion = this.document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+      editor?.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block: 'start'});
+    });
   }
   protected updatePublished(patch: Partial<PublishedValidator>): void {
     this.validatorDraft.update((draft) =>
@@ -1254,7 +1304,7 @@ export class ChecksPageComponent {
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const validator = this.validatorDraft();
-    if (!context || !validator || identity !== this.validatorDraftScopeIdentity)
+    if (!context || !validator || identity !== this.validatorDraftScopeIdentity || this.busy() || this.managing() || !this.state()?.capabilities?.canWrite)
       return;
     if (!detectiveSlug.test(validator.id) || !validator.title.trim()) {
       this.error.set('Published Validator needs a slug ID and title.');

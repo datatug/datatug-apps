@@ -1,8 +1,12 @@
-import { Component, input, output } from '@angular/core';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { Component, input, output, signal } from '@angular/core';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { AgentContextService } from '@sneat/datatug-semantic';
 import { By } from '@angular/platform-browser';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { convertToParamMap } from '@angular/router';
 import { AlertController } from '@ionic/angular';
-import { Subject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import type { ProjectCard } from '@datatug/board-models';
 import { QueriesService } from '../queries/queries.service';
 import { CardPageComponent } from './card-page.component';
@@ -64,11 +68,13 @@ describe('CardPageComponent', () => {
   let fixture: ComponentFixture<CardPageComponent>;
   let harness: CardsHarness;
   const alertCreate = vi.fn();
+  const manage = vi.fn();
   const getQueriesFolder = vi.fn();
 
   async function create(
     options: Parameters<typeof configureCardsPage>[1] = {},
   ): Promise<void> {
+    manage.mockReset().mockResolvedValue(undefined);
     alertCreate.mockReset().mockResolvedValue({ present: vi.fn() });
     getQueriesFolder.mockReset().mockReturnValue(
       of({
@@ -83,11 +89,13 @@ describe('CardPageComponent', () => {
     );
     harness = configureCardsPage(CardPageComponent, {
       imports: [CardParametersEditorComponent, CardWidgetEditorComponent, CardViewStub],
+      ...options,
       extraProviders: [
+        { provide: ProjectLifecycleService, useValue: {manage} },
         { provide: AlertController, useValue: { create: alertCreate } },
         { provide: QueriesService, useValue: { getQueriesFolder } },
+        ...(options?.extraProviders ?? []),
       ],
-      ...options,
     });
     await TestBed.compileComponents();
     fixture = TestBed.createComponent(CardPageComponent);
@@ -316,47 +324,71 @@ describe('CardPageComponent', () => {
         service: { getCard: vi.fn(() => of(saved)) },
       });
       expect(qn('[data-action="save"]')).toBeNull();
-      expect(qn('[data-action="delete"]')).toBeNull();
+      expect(qn('[data-action="manage"]')).not.toBeNull();
       expect(allText(el())).toContain('read-only');
       await settleTimers();
       expect(qn('.view')?.textContent).toContain('view customer');
     });
 
-    it('asks before deleting and goes back to the list', async () => {
+    it('opens reference-aware management without falling back to direct deletion', async () => {
       await create({
         params: { cardId: 'customer' },
-        service: {
-          getCard: vi.fn(() => of(saved)),
-          deleteCard: vi.fn(() => of(undefined)),
-        },
+        service: {getCard: vi.fn(() => of(saved)), deleteCard: vi.fn(() => of(undefined))},
       });
-      q('[data-action="delete"]').click();
-      await fixture.whenStable();
-      expect(alertCreate).toHaveBeenCalledTimes(1);
+      q('[data-action="manage"]').click(); await fixture.whenStable();
+      expect(manage).toHaveBeenCalledWith(demoRef, {kind: 'card', id: 'customer'}, 'Customer', expect.objectContaining({scopeCurrent: expect.any(Function)}));
       expect(harness.service['deleteCard']).not.toHaveBeenCalled();
-      const options = alertCreate.mock.calls[0][0] as {
-        header: string;
-        buttons: { text: string; role?: string; handler?: () => void }[];
-      };
-      expect(options.header).toBe('Delete this card?');
-      expect(options.buttons.map((b) => b.text)).toEqual(['Keep card', 'Delete card']);
-      options.buttons[1].handler?.();
-      await fixture.whenStable();
-      expect(harness.service['deleteCard']).toHaveBeenCalledWith(demoRef, 'customer');
+      expect(harness.router.navigateByUrl).not.toHaveBeenCalled();
+      manage.mockResolvedValue({refresh: true, action: 'archive'});
+      q('[data-action="manage"]').click(); await fixture.whenStable();
+      expect(harness.service['deleteCard']).not.toHaveBeenCalled();
       expect(harness.router.navigateByUrl).toHaveBeenCalledWith(
-        expect.objectContaining({ url: expect.stringContaining('/cards') }),
-        { replaceUrl: true },
+        expect.objectContaining({url: expect.stringContaining('/cards')}), {replaceUrl: true},
       );
     });
 
-    it('does not offer delete where unsupported', async () => {
+    it('offers usage review even when legacy direct deletion is unsupported', async () => {
       await create({
         params: { cardId: 'customer' },
         canDelete: false,
         service: { getCard: vi.fn(() => of(saved)) },
       });
-      expect(qn('[data-action="delete"]')).toBeNull();
+      expect(qn('[data-action="manage"]')).not.toBeNull();
       expect(qn('[data-action="save"]')).not.toBeNull();
+    });
+    it('keeps one card identity across permission environments and fences a changed environment', async () => {
+      await create({params: {cardId: 'customer'}, query: {environment: 'prod'}, service: {getCard: vi.fn(() => of(saved))}});
+      let finish: (value: {refresh: boolean; action: 'archive'}) => void = () => undefined;
+      manage.mockReturnValue(new Promise(resolve => {finish = resolve;}));
+      const pending = (fixture.componentInstance as unknown as {manageCard(): Promise<void>}).manageCard();
+      const [, object, , options] = manage.mock.calls[0];
+      expect(object).toEqual({kind: 'card', id: 'customer'});
+      expect(options.environment).toBe('prod'); expect(options.scopeCurrent()).toBe(true);
+      harness.route.queryParamMap.next(convertToParamMap({environment: 'test'}));
+      expect(options.scopeCurrent()).toBe(false);
+      finish({refresh: true, action: 'archive'}); await pending;
+      expect(harness.router.navigateByUrl).not.toHaveBeenCalled();
+      expect(harness.service['deleteCard']).not.toHaveBeenCalled();
+    });
+    it.each(['project', 'environment', 'card route'] as const)('rejects the old card immediately after %s changes before effects', async kind => {
+      await create({params: {cardId: 'customer'}, query: {environment: 'prod'}, service: {getCard: vi.fn(() => of(saved))}});
+      if (kind === 'project') harness.project.next({ref: {...demoRef, projectId: 'another-project'}});
+      if (kind === 'environment') harness.route.queryParamMap.next(convertToParamMap({environment: 'test'}));
+      if (kind === 'card route') harness.route.paramMap.next(convertToParamMap({cardId: 'another-card'}));
+      await (fixture.componentInstance as unknown as {manageCard(): Promise<void>}).manageCard();
+      expect(manage).not.toHaveBeenCalled();
+    });
+    it.each(['account', 'agent session'] as const)('requires a card read under the current %s before management', async kind => {
+      const account = new BehaviorSubject({status: 'authenticated', user: {uid: 'actor-a'}});
+      const security = signal('session-a');
+      await create({params: {cardId: 'customer'}, service: {getCard: vi.fn(() => of(saved))}, extraProviders: [
+        {provide: SneatAuthStateService, useValue: {authState: account}},
+        {provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})}},
+      ]});
+      if (kind === 'account') account.next({status: 'authenticated', user: {uid: 'actor-b'}});
+      else security.set('session-b');
+      await (fixture.componentInstance as unknown as {manageCard(): Promise<void>}).manageCard();
+      expect(manage).not.toHaveBeenCalled();
     });
   });
 

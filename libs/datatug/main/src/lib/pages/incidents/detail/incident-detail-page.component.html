@@ -1,10 +1,25 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button [defaultHref]="incidentListUrl()" />
     </ion-buttons>
     <ion-title>{{ incident()?.title || 'Incident' }}</ion-title>
+    @if (projectIncidentRoute()) {
+      @if (incident(); as item) {
+        <ion-buttons slot="end"
+          ><ion-button
+            class="incident-manage-action"
+            fill="clear"
+            color="medium"
+            aria-label="Manage Incident"
+            title="Manage Incident"
+            [disabled]="!incidentManagement.canManage(item)"
+            (click)="manageIncident()"
+            ><ion-icon slot="icon-only" [icon]="manageIcon" /></ion-button
+        ></ion-buttons>
+      }
+    }
   </ion-toolbar>
 </ion-header>
 
@@ -39,7 +54,9 @@
           <p>{{ incident.description }}</p>
         }
         @if (createCaseUrl(); as href) {
-          <ion-button [href]="href" fill="outline">Investigate in a Case</ion-button>
+          <ion-button [href]="href" fill="outline"
+            >Investigate in a Case</ion-button
+          >
         }
       </ion-card-content>
     </ion-card>

@@ -25,7 +25,7 @@ interface FixtureCatalog {
 /** Real provider acceptance. The fixture owns its temporary Git repo, port, agent child,
  * and teardown (SIGTERM, bounded wait, SIGKILL fallback, remove temp repo).
  * Run only through e2e-meanings with a current DATATUG_BIN; no shared checkout changes. */
-test('durable meanings CRUD, query references and protected deletion through a real local agent', async ({
+test('durable meanings authoring and retained-reference protection through a real local agent', async ({
   page,
   request,
 }, testInfo) => {
@@ -48,7 +48,7 @@ test('durable meanings CRUD, query references and protected deletion through a r
   mkdirSync(join(directory, 'queries'));
   writeFileSync(
     join(directory, 'queries', 'buyers.query.json'),
-    JSON.stringify({ id: 'buyers', title: 'Buyers', type: 'SQL' }),
+    JSON.stringify({ id: 'buyers', title: 'Buyers', type: 'SQL', createdAt: '2026-10-21T00:00:00Z' }),
   );
   writeFileSync(
     join(directory, 'queries', 'buyers.query.sql'),
@@ -206,7 +206,8 @@ test('durable meanings CRUD, query references and protected deletion through a r
     // A list row opens its entity; the entity page lists the fields that open their own pages.
     await active().getByText('Customer', { exact: true }).click();
     await expect(page).toHaveURL(/meanings\/entity\?.*concept=customer/);
-    await active().getByText('Customer ID', { exact: true }).click();
+    await expect(active().getByRole('heading', {name: 'Fields', exact: true})).toBeVisible();
+    await active().getByRole('heading', {name: 'Customer ID', level: 3, exact: true}).click();
     await expect(page).toHaveURL(fieldUrl);
     let catalogResponse = await request.get(endpoint('meanings/catalog'), {
       headers: auth,
@@ -342,32 +343,33 @@ test('durable meanings CRUD, query references and protected deletion through a r
     });
     expect(removedRef.ok(), await removedRef.text()).toBe(true);
     await page.reload();
-    await active()
-      .getByRole('button', { name: 'Delete field', exact: true })
-      .click();
-    await active().getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(page).toHaveURL(/meanings\/entity\?/);
     await expect(
-      active().getByText('No fields defined.', { exact: true }),
-    ).toBeVisible();
-    await active()
-      .getByRole('button', { name: 'Delete entity', exact: true })
-      .click();
-    await active().getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(page).toHaveURL(/\/meanings\?projectApi=local/);
+      active().getByRole('button', { name: 'Delete field', exact: true }),
+    ).toBeDisabled();
     await expect(
-      active().getByText(
-        'No meanings could be resolved from the available project declarations.',
-      ),
+      active().getByText(/all retained references, including execution history/),
     ).toBeVisible();
-    await page.screenshot({
-      path: testInfo.outputPath('03-empty-after-delete.png'),
-      fullPage: true,
-    });
     catalogResponse = await request.get(endpoint('meanings/catalog'), {
       headers: auth,
     });
-    expect((await catalogResponse.json()).entities).toEqual([]);
+    const retained = await catalogResponse.json();
+    expect(retained.lifecycleComplete).toBe(false);
+    const unverifiedDelete = await request.post(`${api}/meanings/change`, {
+      headers: auth,
+      data: {
+        storage: 'local', project, branch: retained.scope.branch,
+        operationId: crypto.randomUUID(), ifMatch: retained.revision,
+        change: {
+          action: 'delete-field',
+          entity: {documentId: 'project', conceptId: 'customer'},
+          field: {documentId: 'project', conceptId: 'customer-id'},
+        },
+      },
+    });
+    expect(unverifiedDelete.status()).toBe(503);
+    catalogResponse = await request.get(endpoint('meanings/catalog'), {headers: auth});
+    expect((await catalogResponse.json()).entities).toEqual(retained.entities);
+    await page.screenshot({path: testInfo.outputPath('03-history-unverified-field.png'), fullPage: true});
   } finally {
     const exited = once(child, 'exit').catch(() => undefined);
     child.kill('SIGTERM');

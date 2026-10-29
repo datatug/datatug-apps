@@ -1,9 +1,11 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start"
       ><ion-menu-button /><ion-back-button [defaultHref]="checksUrl()"
     /></ion-buttons>
     <ion-title>Checks & Validators<sneat-datatug-business-clock /></ion-title>
+  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions primary="New Check" /></ion-buttons>
+  <ion-buttons slot="end">@if (!publicChecks() && !checkId() && !queryId() && state()?.capabilities?.canWrite) { <ion-button (click)="startNew()">New Check</ion-button> }</ion-buttons>
   </ion-toolbar>
 </ion-header>
 
@@ -1207,6 +1209,14 @@
                     >Edit</span
                   ></ion-button
                 >
+                <ion-button
+                  class="check-detail-manage-action"
+                  color="medium"
+                  aria-label="Manage Check"
+                  title="Manage Check"
+                  [disabled]="busy() || managing() || !!draft() || retainedPending()"
+                  (click)="manageCheck()"
+                  ><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" /></ion-button>
               </ion-buttons>
             </ion-item-divider>
             <ion-card-content class="check-detail-card-content">
@@ -1718,13 +1728,7 @@
             <ion-label class="ion-text-wrap"
               ><p>Reusable validations across queries and systems.</p></ion-label
             >
-            <ion-button
-              slot="end"
-              size="small"
-              [disabled]="!state()?.capabilities?.canWrite"
-              (click)="startNew()"
-              >New Check</ion-button
-            >
+
           </ion-item>
           <ion-list listRows>
             @for (row of checks(); track row.check.id) {
@@ -1776,7 +1780,7 @@
       }
 
       @if (validatorDraft(); as published) {
-        <ion-card>
+        <ion-card id="published-validator-editor" tabindex="-1" aria-label="Published Validator editor">
           <ion-item-divider color="light">
             <ion-label
               ><h2>
@@ -2011,10 +2015,13 @@
           </ion-card-content></ion-card
         >
       }
-      @if (state()?.validators?.length) {
+      @if (state()) {
         <ion-card>
           <ion-item-divider color="light">
             <ion-label><h2>Published Validators</h2></ion-label>
+            <ion-buttons slot="end">
+              <ion-button title="New Validator" (click)="startNewPublished()" [disabled]="busy() || managing() || !!validatorDraft() || retainedPending() || !state()?.capabilities?.canWrite">New Validator</ion-button>
+            </ion-buttons>
           </ion-item-divider>
           <ion-card-content>
             <ion-list>
@@ -2029,14 +2036,16 @@
                       {{ published.id }} · v{{ published.version }} ·
                       {{ published.validator.kind }}
                     </p></ion-label
-                  ><ion-button
+                  ><ion-buttons slot="end"><ion-button
                     slot="end"
                     fill="clear"
+                    [disabled]="busy() || managing() || !state()?.capabilities?.canWrite"
                     (click)="editPublished(published)"
                     >Edit</ion-button
-                  ></ion-item
+                  ><ion-button class="validator-manage-action" title="Manage Validator" [attr.aria-label]="'Manage ' + published.title" style="min-width:44px;min-height:44px" fill="clear" [disabled]="busy() || managing() || !!validatorDraft() || !!draft() || retainedPending()" (click)="managePublished(published)"><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" /></ion-button></ion-buttons></ion-item
                 >
               }
+              @empty { <ion-item><ion-label color="medium">No published Validators yet. Create one to reuse validation across Checks.</ion-label></ion-item> }
             </ion-list></ion-card-content
           ></ion-card
         >

@@ -44,12 +44,14 @@ import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalo
 import { addIcons } from 'ionicons';
 import {
   briefcaseOutline,
+  archiveOutline,
   chatbubblesOutline,
   idCardOutline,
   warningOutline,
 } from 'ionicons/icons';
 
 addIcons({
+  archiveOutline,
   briefcaseOutline,
   chatbubblesOutline,
   idCardOutline,
@@ -189,6 +191,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       icon: 'home-outline',
     },
     ...ProjectMenuTopComponent.sortProjectPages([
+      { path: 'archived', title: 'Archived items', icon: 'archive-outline' },
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
       { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
       { path: 'watch', title: 'Watch', icon: 'eye-outline' },
@@ -360,6 +363,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       (this.metadataOnly() &&
         ![
           'overview',
+          'archived',
           'quick-search',
           'queries',
           'checks',

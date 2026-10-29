@@ -15,6 +15,7 @@
     <ion-label color="medium">{{ notice }}</ion-label>
   </ion-item>
 } @else {
+  @if (folderError()) { <p role="alert" class="ion-padding">{{ folderError() }}</p> }
   <ion-item class="folder-filter" lines="none">
     <ion-input
       [disabled]="!currentFolder"
@@ -33,39 +34,42 @@
     (selectedChange)="setSelectedTypes($event)"
   />
   </ion-item>
-  @if (!isFiltering() && currentFolder.folders) {
+  @if (!isFiltering()) {
     <ion-item-divider>
+      <div class="folder-toolbar">
+      <nav class="folder-path" aria-label="Query folders">
       @if (!parentFolders.length) {
-        <ion-label>{{ rootFolder() || '' | titlecase }} queries</ion-label>
+        <span>{{ rootFolder() || '' | titlecase }} queries</span>
       }
       @for (parentFolder of parentFolders; track parentFolder.id) {
-        <ion-badge
-          color="light"
-          tappable
+        <ion-button
+          fill="clear"
+          [title]="'Open folder ' + (parentFolder.id === '~' ? 'Queries' : parentFolder.id || 'Queries')"
           (click)="cd(parentFolder.path)"
-          style="font-weight: normal"
         >
-          <ion-icon name="folder-open-outline" />
-          {{ parentFolder.id || 'root' }}
-        </ion-badge>
+          <ion-icon name="folder-open-outline" slot="start" aria-hidden="true" />
+          {{ parentFolder.id === '~' ? 'Queries' : parentFolder.id || 'Queries' }}
+        </ion-button>
       }
       @if (currentFolder.id && currentFolder.path !== '~') {
-        &nbsp;/&nbsp;
-        <ion-badge color="light">{{ currentFolder.id }}</ion-badge>
+        <span aria-current="page">{{ currentFolder.id }}</span>
       }
-      <ion-buttons slot="end">
+      </nav>
+      <ion-buttons class="folder-actions">
         @if (
-          supportsFolderMutations() &&
-          (currentFolder.path !== '~' || currentFolder.folders.length)
+          currentFolder.path !== '~'
         ) {
           <ion-button
-            title="Delete folder"
-            [disabled]="isDeletingFolders.includes(this.currentFolder.path)"
-            (click)="deleteFolder()"
+            title="Manage folder"
+            aria-label="Manage folder"
+            style="min-width: 44px; min-height: 44px"
+            [disabled]="!canManageFolder()"
+            (click)="manageFolder()"
           >
-            <ion-icon name="trash" />
+            <ion-icon name="ellipsis-vertical" aria-hidden="true" />
           </ion-button>
         }
+        <sneat-datatug-demo-mutation-actions [projectRef]="project()?.ref" primary="New folder" />
         @if (readOnlyProject()) {
           <ion-text
             class="queries-read-only"
@@ -77,19 +81,15 @@
             <ion-icon name="lock-closed-outline" aria-hidden="true" />
             Read-only from GitHub
           </ion-text>
-        } @else {
-          <ion-button title="New query" (click)="newQuery()">
-            <ion-icon slot="start" name="add-outline" color="primary" />
-            <ion-label>New query</ion-label>
-          </ion-button>
         }
         @if (supportsFolderMutations()) {
-          <ion-button title="New folder" (click)="newFolder()">
+          <ion-button title="New folder" style="min-width: 44px; min-height: 44px" (click)="newFolder()" [disabled]="!canCreateFolder()">
             <ion-icon slot="start" name="add-circle-outline" color="primary" />
             <ion-label>New folder</ion-label>
           </ion-button>
         }
       </ion-buttons>
+      </div>
     </ion-item-divider>
   }
   <!--			<ion-item>-->
@@ -100,9 +100,9 @@
   <!--				</ion-badge>-->
   <!--			</ion-item>-->
   @if (parentFolders.length) {
-    <ion-item tappable (click)="cd('..')">
+    <ion-item button [detail]="false" aria-label="Open parent folder" (click)="cd('..')">
       <ion-icon name="folder-open-outline" slot="start" />
-      <ion-label>..</ion-label>
+      <ion-label>Parent folder</ion-label>
     </ion-item>
   }
   @if (isFiltering()) {
@@ -130,7 +130,7 @@
   }
   @if (!isFiltering() && currentFolder) {
     @for (folder of currentFolder.folders; track folder.id) {
-      <ion-item tappable (click)="cd(folder.id)">
+      <ion-item button [detail]="false" [attr.aria-label]="'Open folder ' + folder.id" (click)="cd(folder.id)">
         <ion-icon name="folder-outline" slot="start" color="primary" />
         <ion-label>{{ folder.id }}</ion-label>
       </ion-item>

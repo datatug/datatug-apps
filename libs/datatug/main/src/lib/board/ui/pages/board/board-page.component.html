@@ -1,10 +1,12 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-back-button [defaultHref]="defaultHref" />
       <ion-menu-button />
     </ion-buttons>
     <sneat-datatug-page-title pageTitle="Board" />
+  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions [projectRef]="projectRef()" primary="" edit="Edit board" remove="Delete board" /></ion-buttons>
+  @if (canManageBoard()) { <ion-buttons slot="end"><ion-button fill="clear" color="medium" aria-label="Manage board" title="Manage board" (click)="manageBoard()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons> }
   </ion-toolbar>
 </ion-header>
 

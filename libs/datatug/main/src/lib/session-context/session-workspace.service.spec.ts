@@ -1,4 +1,8 @@
 import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { BehaviorSubject } from 'rxjs';
 import { SneatApiNotAuthenticatedError } from '@sneat/api';
 import { SessionContextApiService } from './session-context-api.service';
 import { SessionWorkspaceService, SESSION_DEVICE_DRAFTS, SessionDeviceDraft, SessionPendingOperation } from './session-workspace.service';
@@ -31,12 +35,43 @@ describe('SessionWorkspaceService authority and draft boundaries', () => {
   let pending: Map<string, SessionPendingOperation>;
   let api: { capabilities: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn>; read: ReturnType<typeof vi.fn>; command: ReturnType<typeof vi.fn>; operation: ReturnType<typeof vi.fn>; run: ReturnType<typeof vi.fn> };
   let write: ReturnType<typeof vi.fn>;
+  let account: BehaviorSubject<{status: string; user: {uid: string}}>;
+  let security: ReturnType<typeof signal<string>>;
   const currentSnapshot = (): ContextSnapshot => {
     const value = service.snapshot();
     if (!value) throw new Error('The fixture session was not loaded.');
     return value;
   };
+  it.each(['archive', 'restore', 'delete'] as const)('never sends legacy %s outside shared usage review', async action => {
+    await service.transition(action);
+    expect(api.command).not.toHaveBeenCalled();
+    expect(service.error()).toContain('Manage session');
+  });
+  it('binds management to the admitted project and current loaded snapshot, without drafts or unresolved runs', async () => {
+    const saved = service.session();
+    if (!saved) throw new Error('Session must be freshly loaded.');
+    expect(service.managementCurrent(project, saved)).toBe(true);
+    expect(service.managementCurrent({...project, branch: 'other'}, saved)).toBe(false);
+    expect(service.managementCurrent(project, {...saved})).toBe(false);
+    service.setComposer('unsent');
+    expect(service.managementCurrent(project, saved)).toBe(false);
+  });
+  it.each(['account', 'status', 'agent'] as const)('fences session management before effects after %s changes, then requires a fresh read', async kind => {
+    const saved = service.session();
+    if (!saved) throw new Error('Session must be freshly loaded.');
+    expect(service.managementCurrent(project, saved)).toBe(true);
+    if (kind === 'agent') security.set('agent-b');
+    else account.next({status: kind === 'status' ? 'pending' : 'authenticated', user: {uid: kind === 'account' ? 'bob' : 'alice'}});
+    expect(service.managementCurrent(project, saved)).toBe(false);
+    await service.openProject(project); await service.focus('s1');
+    const refreshed = service.session();
+    if (!refreshed) throw new Error('Session must be freshly loaded.');
+    expect(service.managementCurrent(project, refreshed)).toBe(true);
+    expect(api.capabilities).toHaveBeenCalledTimes(2);
+  });
   beforeEach(async () => {
+    account = new BehaviorSubject({status: 'authenticated', user: {uid: 'alice'}});
+    security = signal('agent-a');
     localStorage.clear();
     current = snapshot(); commands = []; drafts = new Map(); pending = new Map();
     write = vi.fn(async (key: string, draft: SessionDeviceDraft) => { drafts.set(key, structuredClone(draft)); });
@@ -52,7 +87,10 @@ describe('SessionWorkspaceService authority and draft boundaries', () => {
       operation: vi.fn(async () => { throw { status: 404 }; }),
       run: vi.fn(async (_project, _caps, id: string) => ({ id, sessionId: 's1', inputSnapshotId: 'input_1', kind: 'query', definitionId: 'query_1', definitionRevision: 'rev_1', executionAuthority: 'client', state: 'accepted', version: 4, createdAt: '' })),
     };
-    TestBed.configureTestingModule({ providers: [SessionWorkspaceService, { provide: SessionContextApiService, useValue: api }, { provide: SESSION_DEVICE_DRAFTS, useValue: {
+    TestBed.configureTestingModule({ providers: [SessionWorkspaceService,
+      {provide: SneatAuthStateService, useValue: {authState: account}},
+      {provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})}},
+      { provide: SessionContextApiService, useValue: api }, { provide: SESSION_DEVICE_DRAFTS, useValue: {
       read: async (key: string) => drafts.get(key), write,
       readPending: async (key: string) => pending.get(key),
       writePending: async (key: string, operation: SessionPendingOperation) => { pending.set(key, structuredClone(operation)); },

@@ -1,3 +1,6 @@
+import { DemoMutationActionsComponent } from '../../../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { isReadOnlyDemoProject } from '../../../services/project/project-mutation-policy';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -11,6 +14,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { projectPageHref } from '../../../nav/project-page-href';
 import {
   IonBackButton,
   IonButton,
@@ -37,6 +42,7 @@ import {
   arrowUpOutline,
   arrowDownOutline,
   listOutline,
+  ellipsisHorizontalOutline,
   warningOutline,
 } from 'ionicons/icons';
 import { combineLatest, firstValueFrom, of, timeout } from 'rxjs';
@@ -94,7 +100,9 @@ const ORDER_SORT: ListSortOption = {
   styleUrl: './environments-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     FormsModule,
+    RouterLink,
     IonBackButton,
     IonButton,
     IonButtons,
@@ -143,6 +151,7 @@ export class EnvironmentsPageComponent {
   );
   protected readonly presentation = environmentPresentation;
   protected readonly warningIcon = warningOutline;
+  protected readonly manageIcon = ellipsisHorizontalOutline;
   protected readonly upIcon = arrowUpOutline;
   protected readonly downIcon = arrowDownOutline;
   protected readonly sortOptions: readonly ListSortOption[] = [
@@ -327,6 +336,27 @@ export class EnvironmentsPageComponent {
       });
   }
 
+  protected async manageEnvironment(environment: IEnvironmentFull): Promise<void> {
+    const ref = this.projectContext?.ref, generation = this.generation;
+    if (!ref || !this.environments()?.includes(environment) || this.busy() || this.editing() || this.creating() || this.pending) return;
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'environment', id: environment.id}, environmentPresentation(environment).label,
+        {scopeCurrent: () => generation === this.generation && !!this.environments()?.includes(environment) && !this.editing() && !this.creating() && !this.pending});
+      if (!result?.refresh || generation !== this.generation) return;
+      const view = await firstValueFrom(this.service.view(ref, () => this.assets.legacyEnvironments(ref)));
+      if (generation !== this.generation) return;
+      this.state.set(view.state);
+      this.environments.set(view.items);
+      this.reason.set(view.reason || '');
+      this.service.changed(ref);
+    } catch {
+      if (generation === this.generation) this.message.set('Project usage could not be opened or refreshed. Try again.');
+    }
+  }
+  protected environmentHref(environment: IEnvironmentFull): string {
+    return projectPageHref(this.projectContext?.ref, ['env', environment.id]);
+  }
+  protected isReadOnlyDemo(): boolean { return isReadOnlyDemoProject(this.projectContext?.ref); }
   protected goEnvironment(environment: IEnvironmentFull): void {
     if (this.projectContext && !this.editing())
       this.nav.goEnvironment(this.projectContext, environment);

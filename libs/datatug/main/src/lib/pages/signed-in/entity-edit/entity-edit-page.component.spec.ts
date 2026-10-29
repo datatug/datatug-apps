@@ -108,7 +108,11 @@ describe('EntityEditPage re-targets the back button once the project arrives (zo
         { provide: DatatugNavService, useValue: { goEntity: vi.fn() } },
         { provide: PopoverController, useValue: { create: vi.fn() } },
       ],
-    }).compileComponents();
+    })
+      // The component imports a module that provides EntityService locally.
+      // Override that provider too; keep the real Ionic template for this repaint regression.
+      .overrideProvider(EntityService, {useValue: {createEntity: vi.fn()}})
+      .compileComponents();
 
     fixture = TestBed.createComponent(EntityEditPageComponent);
   });

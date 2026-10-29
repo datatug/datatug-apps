@@ -13,7 +13,7 @@ describe('project item creation entry', () => {
     const service = TestBed.inject(ProjectItemCreationService);
     const readonly = { storeId: 'github.com', projectId: 'repo@owner@folder' };
     await service.open(readonly, 'board');
-    expect(create).toHaveBeenCalledWith({ component: NewItemDestinationComponent, componentProps: { kind: 'board' } });
+    expect(create).toHaveBeenCalledWith({ component: NewItemDestinationComponent, componentProps: { kind: 'board', projectRef: readonly } });
     await service.open(readonly, 'database');
     expect(create).toHaveBeenCalledWith({ component: AddDbServerComponent, componentProps: { projectRef: readonly } });
     await service.open({ storeId: 'firestore', spaceID: 's', projectId: 'p' }, 'meaning');

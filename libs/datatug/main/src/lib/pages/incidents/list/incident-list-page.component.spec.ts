@@ -1,3 +1,4 @@
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -52,6 +53,7 @@ const context = (
 });
 
 describe('IncidentListPageComponent', () => {
+  const manage = vi.fn().mockResolvedValue(undefined);
   let fixture: ComponentFixture<IncidentListPageComponent>;
   let storeId$: BehaviorSubject<string | undefined>;
   let project$: BehaviorSubject<
@@ -127,6 +129,7 @@ describe('IncidentListPageComponent', () => {
             isCurrentScope: isCurrentInvestigationScopeSpy,
           },
         },
+        { provide: ProjectLifecycleService, useValue: { manage } },
         { provide: IncidentClientService, useValue: { list: listSpy } },
         {
           provide: SneatAuthStateService,
@@ -156,6 +159,68 @@ describe('IncidentListPageComponent', () => {
     await render();
   });
 
+  it('opens only the exact URL-qualified saved row without row navigation or ownership inference', async () => {
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    manage.mockClear();
+    const query = {
+      agent: 'localhost:8989',
+      storeId: 'ops',
+      project: 'billing',
+      environment: 'prod',
+    };
+    await render(
+      query,
+      '/store/localhost:8989/project/billing/incidents?agent=localhost:8989&storeId=ops&project=billing&environment=prod',
+    );
+    const saved = incident('ops', 'INC-1', 'Separate repository Incident');
+    // The Subject emits after first render; zoneless state must repaint itself.
+    listResult$.next({ kind: 'ok', data: [saved] });
+    await fixture.whenStable();
+    const button = fixture.nativeElement.querySelector(
+      'ion-button[title="Manage Incident"]',
+    ) as HTMLElement;
+    expect(button).toBeTruthy();
+    expect(button.shadowRoot?.querySelector('button')?.getAttribute('aria-label')).toBe('Manage Incident');
+    expect(button.closest('a')).toBeNull();
+    const navigation = vi.spyOn(TestBed.inject(Router), 'navigateByUrl');
+    button.click();
+    await fixture.whenStable();
+    expect(navigation).not.toHaveBeenCalled();
+    expect(manage).toHaveBeenCalledWith(
+      { storeId: 'localhost:8989', projectId: 'billing' },
+      { kind: 'incident', id: 'ops/INC-1' },
+      saved.title,
+      expect.objectContaining({
+        environment: 'prod',
+        unavailableReason: expect.stringContaining('dedicated repository'),
+        scopeCurrent: expect.any(Function),
+      }),
+    );
+    const current = manage.mock.calls.at(-1)?.[3].scopeCurrent;
+    securityContextId.set('ctx-new');
+    expect(current()).toBe(false);
+  });
+  it('never inherits project management on the global Incident list from ambient scope', async () => {
+    manage.mockClear();
+    selectScope();
+    listResult$.next({
+      kind: 'ok',
+      data: [incident('billing', 'INC-1', 'Ambient record')],
+    });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ),
+    ).toBeNull();
+    await (
+      fixture.componentInstance as unknown as {
+        manageIncident(item: IncidentSummary): Promise<void>;
+      }
+    ).manageIncident(incident('billing', 'INC-1', 'Ambient record'));
+    expect(manage).not.toHaveBeenCalled();
+  });
   it('shows the investigation welcome with setup guidance', () => {
     expect(fixture.nativeElement.innerHTML).toContain('Follow the evidence.');
   });

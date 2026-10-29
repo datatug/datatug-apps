@@ -1,3 +1,4 @@
+import { DemoMutationActionsComponent } from '../../../project/new-project/demo-mutation-actions.component';
 import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal} from '@angular/core';
 import {KeyValuePipe} from '@angular/common';
 import {addIcons} from 'ionicons';
@@ -55,6 +56,7 @@ function errorMessage(error: unknown): string {
   templateUrl: './data-models-page.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     KeyValuePipe,
     RouterLink,
     ErrorStateComponent,

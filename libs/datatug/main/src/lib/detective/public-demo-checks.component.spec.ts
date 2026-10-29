@@ -5,6 +5,7 @@ import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { PublicDemoChecksService } from './public-demo-checks.service';
 import { CheckDefinition } from './models';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 
 const sample: CheckDefinition = {
   id: 'customers',
@@ -31,6 +32,7 @@ const sample: CheckDefinition = {
 
 describe('public Checks page states', () => {
   const service = { load: vi.fn(), run: vi.fn() };
+  const lifecycle = {manage: vi.fn()};
   beforeEach(() => {
     vi.resetAllMocks();
     TestBed.configureTestingModule({
@@ -39,8 +41,29 @@ describe('public Checks page states', () => {
         provideZonelessChangeDetection(),
         provideRouter([]),
         { provide: PublicDemoChecksService, useValue: service },
+        { provide: ProjectLifecycleService, useValue: lifecycle },
       ],
     });
+  });
+  it('opens demo Check management through the shared Fork boundary', async () => {
+    service.load.mockResolvedValue([sample]);
+    const fixture = TestBed.createComponent(PublicDemoChecksComponent);
+    fixture.componentRef.setInput('project', DEMO_PROJECT_REF);
+    fixture.componentRef.setInput('checkId', sample.id);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.check-detail-manage-action')).not.toBeNull();
+    await (fixture.componentInstance as unknown as {manageCheck(): Promise<void>}).manageCheck();
+    expect(lifecycle.manage).toHaveBeenCalledWith(DEMO_PROJECT_REF, {kind: 'check', id: sample.id}, sample.title, {scopeCurrent: expect.any(Function)});
+  });
+  it('does not manage old demo content under a newly selected project before effects run', async () => {
+    service.load.mockResolvedValue([sample]);
+    const fixture = TestBed.createComponent(PublicDemoChecksComponent);
+    fixture.componentRef.setInput('project', DEMO_PROJECT_REF);
+    fixture.componentRef.setInput('checkId', sample.id);
+    await fixture.whenStable();
+    fixture.componentRef.setInput('project', {...DEMO_PROJECT_REF, branch: 'different'});
+    await (fixture.componentInstance as unknown as {manageCheck(): Promise<void>}).manageCheck();
+    expect(lifecycle.manage).not.toHaveBeenCalled();
   });
   it('renders asynchronous definitions without a follow-up user interaction', async () => {
     let resolve!: (checks: CheckDefinition[]) => void;

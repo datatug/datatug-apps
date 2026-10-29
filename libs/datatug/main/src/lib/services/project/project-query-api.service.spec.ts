@@ -70,6 +70,37 @@ describe('ProjectQueryApiService', () => {
       ],
     });
   });
+  it('preserves an embedded GitHub branch in lifecycle review and writes', async () => {
+    const service = TestBed.inject(ProjectQueryApiService);
+    const ref = {storeId: 'github.com', projectId: 'Repo@Owner@Folder/Nested@feature/x'};
+    const object = {kind: 'board', id: 'overview'};
+    await firstValueFrom(service.lifecycleReview(ref, object, {environment: 'prod'}));
+    const params = api.get.mock.calls[0][1] as HttpParams;
+    expect(api.get.mock.calls[0][0]).toBe('datatug/projects/lifecycle/review');
+    expect(params.get('project')).toBe('repo@owner@Folder/Nested');
+    expect(params.get('branch')).toBe('feature/x');
+    expect(params.get('environment')).toBe('prod');
+    expect(params.get('kind')).toBe('board'); expect(params.get('id')).toBe('overview');
+    await firstValueFrom(service.lifecycleChange(ref, {environment: 'prod', operationId: 'operation1', expectedRevision: 'r1', change: {object, action: 'archive'}}));
+    expect(api.post.mock.calls[0]).toEqual(['datatug/projects/lifecycle/change', {
+      storage: 'github.com', project: 'repo@owner@Folder/Nested', branch: 'feature/x',
+      environment: 'prod',
+      operationId: 'operation1', expectedRevision: 'r1', change: {object, action: 'archive'},
+    }, {retryUnauthorizedOnce: false}]);
+  });
+  it('binds the archive catalog to the exact project, branch and permission environment', async () => {
+    const service = TestBed.inject(ProjectQueryApiService);
+    await firstValueFrom(service.lifecycleCatalog({storeId: 'github.com', projectId: 'Repo@Owner@Folder/Nested@feature/x'}, true, {environment: 'prod'}));
+    const params = api.get.mock.calls[0][1] as HttpParams;
+    expect(api.get.mock.calls[0][0]).toBe('datatug/projects/lifecycle/catalog');
+    expect(params.get('project')).toBe('repo@owner@Folder/Nested');
+    expect(params.get('branch')).toBe('feature/x');
+    expect(params.get('environment')).toBe('prod');
+    expect(params.get('archived')).toBe('true');
+    await firstValueFrom(service.lifecycleCatalog({storeId: 'firestore', spaceID: 'space', projectId: 'p'}, false));
+    const cloud = api.get.mock.calls[1][1] as HttpParams;
+    expect(cloud.get('spaceID')).toBe('space'); expect(cloud.get('archived')).toBe('false');
+  });
   it('sends the OAuth setup request and status preflight without dropping identity, CI, or repository fields', async () => {
     const service = TestBed.inject(ProjectQueryApiService);
     const request: CreateGithubProject = {

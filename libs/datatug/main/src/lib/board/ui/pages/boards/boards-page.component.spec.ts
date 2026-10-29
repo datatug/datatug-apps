@@ -19,6 +19,7 @@ import { ErrorStateComponent } from '../../../../components/error-state/error-st
 import { IProjectRef } from '../../../../core/project-context';
 import { QualifiedLocalReadVersionError } from '../../../../services/project/project-query-api.service';
 import { provideMockErrorLogger } from '../../../../testing/error-logger.spec-helper';
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
 
 const projectAssetsFromFolderReader = (
   watchFolder: (
@@ -212,7 +213,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     expect(rows()).toEqual(['Board One']);
     // A store may accept create_board yet has no board reader. Do not offer
     // a creation action that strands the user on the next step.
-    expect(fixture.nativeElement.querySelector('[listActions]')?.hasAttribute('disabled')).toBe(false);
+    expect(fixture.nativeElement.querySelector('ion-header ion-buttons[slot="end"] ion-button')?.textContent).toContain('New board');
   });
 
   it('always offers the filter and sorts A-Z by default, in either direction', async () => {
@@ -292,6 +293,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
 
 describe('BoardsPage project switching', () => {
   it('reloads boards when the store changes for the same project ID and ignores stale folder results', async () => {
+    const manage = vi.fn().mockResolvedValue(undefined);
     const projects = new Subject<IProjectContext>();
     const firstFolder = new Subject<IFolder | null>();
     const secondFolder = new Subject<IFolder | null>();
@@ -306,6 +308,7 @@ describe('BoardsPage project switching', () => {
       imports: [BoardsPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        {provide: ProjectLifecycleService, useValue: {manage}},
         { provide: ErrorLogger, useValue: { logError: vi.fn() } },
         {
           provide: DatatugNavContextService,
@@ -338,6 +341,13 @@ describe('BoardsPage project switching', () => {
     projects.next({ ref: { storeId: 'github.com', projectId: 'shared-id' } });
     firstFolder.next({ id: '~', boards: { first: { name: 'First board' } } });
     expect(page.boards()).toEqual([{ id: 'first', title: 'First board' }]);
+    const oldBoard = page.boards()?.[0];
+    if (!oldBoard) throw new Error('Expected the loaded board fixture');
+    const management = page as unknown as {removeBoard(board: typeof oldBoard): Promise<void>};
+    await management.removeBoard(oldBoard);
+    const guard = manage.mock.calls[0][3].scopeCurrent;
+    expect(guard()).toBe(true);
+    manage.mockClear();
 
     projects.next({
       ref: {
@@ -346,6 +356,9 @@ describe('BoardsPage project switching', () => {
       },
     });
     expect(page.boards()).toBeUndefined();
+    expect(guard()).toBe(false);
+    await management.removeBoard(oldBoard);
+    expect(manage).not.toHaveBeenCalled();
     firstFolder.next({ id: '~', boards: { stale: { name: 'Stale board' } } });
     expect(page.boards()).toBeUndefined();
     secondFolder.next({
@@ -433,7 +446,7 @@ describe('BoardsPage read errors', () => {
       fixture.nativeElement.querySelector('sneat-datatug-list-card'),
     ).toBeNull();
 
-    (fixture.nativeElement.querySelector('ion-button') as HTMLElement).click();
+    (fixture.nativeElement.querySelector('sneat-datatug-error-state ion-button') as HTMLElement).click();
     await fixture.whenStable();
     expect(watchFolder).toHaveBeenCalledTimes(2);
     const list = fixture.nativeElement.querySelector(

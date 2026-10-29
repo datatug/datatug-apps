@@ -1,3 +1,5 @@
+import { ProjectLifecycleService, ProjectLifecycleResult } from '../../../project/lifecycle/project-lifecycle.service';
+import { OvdbConfirmService } from '../../../ovdb/ovdb-confirm.service';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ModalController, NavController } from '@ionic/angular';
@@ -58,6 +60,7 @@ describe('ServersPage', () => {
           },
         },
         provideMockErrorLogger(),
+        { provide: OvdbConfirmService, useValue: { confirm: vi.fn(async () => true) } },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -130,6 +133,7 @@ describe('ServersPage signed-out public GitHub declarations', () => {
           },
         },
         provideMockErrorLogger(),
+        { provide: OvdbConfirmService, useValue: { confirm: vi.fn(async () => true) } },
         { provide: ModalController, useValue: { create: vi.fn() } },
         { provide: NavController, useValue: { navigateForward: vi.fn() } },
         {
@@ -970,6 +974,7 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
       providers: [
         { provide: ProjectContextService, useValue: projectContextServiceMock },
         provideMockErrorLogger(),
+        { provide: OvdbConfirmService, useValue: { confirm: vi.fn(async () => true) } },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -1047,7 +1052,12 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
 describe("ServersPage clears the delete button's disabled state once deletion completes (zoneless)", () => {
   let component: ServersPageComponent;
   let fixture: ComponentFixture<ServersPageComponent>;
-  let deleteDbServer$: Subject<void>;
+  let management: Promise<ProjectLifecycleResult | undefined>;
+  let resolveManagement: (value: ProjectLifecycleResult | undefined) => void;
+  let rejectManagement: (reason: unknown) => void;
+  const manage = vi.fn();
+  const getDbServers = vi.fn();
+  const deleteDbServer = vi.fn();
   const target: IProjectRef = { storeId: 'firestore', projectId: 'p1' };
   const dbServer: IProjDbServerSummary = {
     dbServer: { driver: 'sqlserver', host: 'db1' },
@@ -1055,12 +1065,16 @@ describe("ServersPage clears the delete button's disabled state once deletion co
   };
 
   beforeEach(async () => {
-    deleteDbServer$ = new Subject<void>();
+    management = new Promise((resolve, reject) => {resolveManagement = resolve; rejectManagement = reject;});
+    manage.mockReset().mockReturnValue(management);
+    getDbServers.mockReset().mockReturnValue(of([dbServer]));
+    deleteDbServer.mockReset();
 
     await TestBed.configureTestingModule({
       imports: [ServersPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        {provide: ProjectLifecycleService, useValue: {manage}},
         {
           provide: ProjectContextService,
           useValue: {
@@ -1070,6 +1084,7 @@ describe("ServersPage clears the delete button's disabled state once deletion co
           },
         },
         provideMockErrorLogger(),
+        { provide: OvdbConfirmService, useValue: { confirm: vi.fn(async () => true) } },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,
@@ -1078,8 +1093,7 @@ describe("ServersPage clears the delete button's disabled state once deletion co
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of([dbServer])),
-            deleteDbServer: vi.fn(() => deleteDbServer$.asObservable()),
+            getDbServers, deleteDbServer,
           },
         },
         noopEnvironmentServiceProvider,
@@ -1107,11 +1121,23 @@ describe("ServersPage clears the delete button's disabled state once deletion co
   });
 
   function deleteButton(): (HTMLElement & { disabled?: boolean }) | null {
-    const icon = fixture.nativeElement.querySelector(
-      'ion-icon[name="trash-outline"]',
-    );
-    return icon?.closest('ion-button') ?? null;
+    return fixture.nativeElement.querySelector('ion-button[aria-label="Manage database server"]');
   }
+  it('rejects an old row with the same server key and invalidates the write guard on reload', async () => {
+    fixture.detectChanges(); await fixture.whenStable();
+    await component.deleteDbServer(new Event('click'), {...dbServer});
+    expect(manage).not.toHaveBeenCalled();
+    (component as unknown as {removeDatabaseServer(event: Event, target: unknown): void}).removeDatabaseServer(new Event('click'), {kind: 'server', server: {...dbServer.dbServer}});
+    expect(manage).not.toHaveBeenCalled();
+    const pending = component.deleteDbServer(new Event('click'), dbServer);
+    await Promise.resolve();
+    const guard = manage.mock.calls[0][3].scopeCurrent;
+    expect(guard()).toBe(true);
+    getDbServers.mockReturnValue(of([]));
+    (component as unknown as {retryDbServers(): void}).retryDbServers();
+    expect(guard()).toBe(false);
+    resolveManagement(undefined); await pending;
+  });
 
   it('disables the row while deleting, then clears it on success with no explicit detectChanges()', async () => {
     fixture.detectChanges();
@@ -1122,7 +1148,8 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     // detectChanges() only renders the synchronous part of deleteDbServer()
     // (the `setDeleting(id, true)` call) — the same way Angular's own event
     // binding would after a real click.
-    component.deleteDbServer(new Event('click'), dbServer);
+    const managing = component.deleteDbServer(new Event('click'), dbServer);
+    await Promise.resolve();
     fixture.detectChanges();
     expect(deleteButton()?.disabled).toBe(true);
 
@@ -1130,10 +1157,13 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     // between this and the assertions below; only whenStable(). Removing
     // the server from `dbServers()` also removes its row/button entirely,
     // which is itself proof the success handler's signal writes propagated.
-    deleteDbServer$.next();
-    deleteDbServer$.complete();
+    getDbServers.mockReturnValue(of([]));
+    resolveManagement({refresh: true, action: 'archive'});
+    await managing;
     await fixture.whenStable();
 
+    expect(deleteDbServer).not.toHaveBeenCalled();
+    expect(getDbServers).toHaveBeenCalledTimes(2);
     expect(deleteButton()).toBeNull();
     expect(fixture.nativeElement.innerHTML).not.toContain('db1');
   });
@@ -1142,13 +1172,16 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     fixture.detectChanges();
     await fixture.whenStable();
 
-    component.deleteDbServer(new Event('click'), dbServer);
+    const managing = component.deleteDbServer(new Event('click'), dbServer);
+    await Promise.resolve();
     fixture.detectChanges();
     expect(deleteButton()?.disabled).toBe(true);
 
-    deleteDbServer$.error(new Error('boom'));
+    rejectManagement(new Error('boom'));
+    await managing;
     await fixture.whenStable();
 
+    expect(deleteDbServer).not.toHaveBeenCalled();
     expect(deleteButton()?.disabled).toBeFalsy();
   });
 });
@@ -1305,6 +1338,7 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
           },
         },
         provideMockErrorLogger(),
+        { provide: OvdbConfirmService, useValue: { confirm: vi.fn(async () => true) } },
         { provide: ModalController, useValue: { create: vi.fn() } },
         {
           provide: NavController,

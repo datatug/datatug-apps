@@ -1,3 +1,4 @@
+import { ProjectForkButtonComponent } from '../../../project/new-project/project-fork-button.component';
 import { ProjectItemCreationService, NewProjectItem } from '../../../services/project/project-item-creation.service';
 import { ProjectChallengesComponent } from '../../../challenges/project-challenges.component';
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
@@ -110,7 +111,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   selector: 'sneat-datatug-project',
   templateUrl: './project-page.component.html',
   styleUrls: ['./project-page.component.scss'],
-  imports: [
+  imports: [ProjectForkButtonComponent,
     SharedEvidenceLinkComponent,
     SourceEntriesComponent,
     ProjectChallengesComponent,

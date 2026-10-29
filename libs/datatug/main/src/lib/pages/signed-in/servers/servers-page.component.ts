@@ -1,3 +1,6 @@
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { projectServerId } from '../../../project/lifecycle/project-server-identity';
+import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { ProjectDatabase } from '../../../models/definition/project';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -149,6 +152,8 @@ interface ProjectConnectionCatalog {
   ],
 })
 export class ServersPageComponent implements OnDestroy {
+  private readonly mutations = inject(ProjectMutationService);
+  private readonly lifecycle = inject(ProjectLifecycleService);
   protected readonly getDbServerId = getDbServerId;
   private readonly projectContextService = inject(ProjectContextService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
@@ -581,7 +586,7 @@ export class ServersPageComponent implements OnDestroy {
     const server = target.server;
     const summary = this.dbServers()?.find(
       (candidate) =>
-        server && serverKey(candidate.dbServer) === serverKey(server),
+        server && candidate.dbServer === server,
     );
     if (summary) this.deleteDbServer(event, summary);
   }
@@ -622,31 +627,27 @@ export class ServersPageComponent implements OnDestroy {
       );
       return;
     }
-    this.navCtrl
-      .navigateForward(url)
+    const navigation = dbServer.dbServer.path
+      ? this.navCtrl.navigateForward(url, {queryParams: {serverPath: dbServer.dbServer.path}, queryParamsHandling: 'merge'})
+      : this.navCtrl.navigateForward(url);
+    navigation
       .catch((err) =>
         this.errorLogger.logError(err, 'Failed to navigate to DB server page'),
       );
   }
 
-  deleteDbServer(event: Event, dbServer: IProjDbServerSummary): void {
-    event.preventDefault();
-    event.stopPropagation();
+  async deleteDbServer(event: Event, dbServer: IProjDbServerSummary): Promise<void> {
+    event.preventDefault(); event.stopPropagation();
+    const target = this.target(), epoch = this.loadEpoch;
+    if (!target || !this.dbServers()?.includes(dbServer)) return;
     const id = serverId(dbServer.dbServer);
+    const current = () => epoch === this.loadEpoch && this.target() === target && !!this.dbServers()?.includes(dbServer);
     this.setDeleting(id, true);
-    this.dbServerService.deleteDbServer(dbServer.dbServer).subscribe({
-      next: () => {
-        this.dbServers.set(this.dbServers()?.filter((s) => s !== dbServer));
-        this.setDeleting(id, false);
-      },
-      error: (err) => {
-        this.setDeleting(id, false);
-        this.errorLogger.logError(
-          err,
-          'Failed to remove DB server from project',
-        );
-      },
-    });
+    try {
+      const result = await this.lifecycle.manage(target, {kind: 'server', id}, id, {scopeCurrent: current});
+      if (current() && result?.refresh) this.loadDbServers(target, epoch);
+    } catch (error) { if (epoch === this.loadEpoch) this.errorLogger.logError(error, 'Failed to open database server usage'); }
+    finally { if (epoch === this.loadEpoch) this.setDeleting(id, false); }
   }
 
   public isDeleting(dbServer: IDbServer): boolean {
@@ -670,7 +671,8 @@ export class ServersPageComponent implements OnDestroy {
     });
   }
 
-  addDbServer() {
+  async addDbServer() {
+    if (!(await this.mutations.allow(this.target(), 'New database server'))) return;
     const epoch = this.loadEpoch;
     this.modalCtrl
       .create({ component: AddDbServerComponent, componentProps: { projectRef: this.target() } })
@@ -946,15 +948,8 @@ export class ServersPageComponent implements OnDestroy {
   }
 }
 
-const serverId = (dbServer: IDbServer): string => serverKey(dbServer);
-
-const serverKey = (dbServer: IDbServer): string =>
-  [
-    dbServer.driver,
-    dbServer.host,
-    dbServer.port ?? '',
-    dbServer.path ?? '',
-  ].join('/');
+const serverId = projectServerId;
+const serverKey = projectServerId;
 
 const serverLocation = (server: IDbServer): string =>
   server.path?.trim() ||

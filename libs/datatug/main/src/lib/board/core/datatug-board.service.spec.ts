@@ -1,12 +1,11 @@
 import { HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { buildAgentUrl } from '../../services/repo/agent-url';
 import { DatatugApiService } from '../../services/base/datatug-api.service';
 
 import { DatatugBoardService } from './datatug-board.service';
 import {
   datatugApiRealProviders,
-  datatugApiTestBaseUrl,
-  datatugApiTestToken,
 } from '../../services/base/datatug-api.test-helpers';
 import { CreateNamedRequest } from '../../dto/requests';
 
@@ -31,17 +30,17 @@ describe('BoardService', () => {
   });
 });
 
-describe('DatatugBoardService DataTug API base URL', () => {
+describe('DatatugBoardService local agent mutations', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [DatatugBoardService, ...datatugApiRealProviders()],
     });
   });
 
-  it('posts create_board to the DataTug API base URL', () => {
+  it('posts create_board to the explicitly selected local agent', () => {
     TestBed.inject(DatatugBoardService)
       .createNewBoard({
-        projectRef: { storeId: 'firestore', projectId: 'project_1' },
+        projectRef: { storeId: 'localhost:8989', projectId: 'project_1' },
         name: 'Board',
       } as CreateNamedRequest)
       .subscribe();
@@ -49,13 +48,11 @@ describe('DatatugBoardService DataTug API base URL', () => {
     const request = http.expectOne(
       (req) =>
         req.url ===
-        `${datatugApiTestBaseUrl}datatug/boards/create_board?project=project_1&store=firestore`,
+        buildAgentUrl('localhost:8989', '/boards/create_board'),
     );
     expect(request.request.method).toBe('POST');
     expect(request.request.params.get('project')).toBe('project_1');
-    expect(request.request.headers.get('Authorization')).toBe(
-      `Bearer ${datatugApiTestToken}`,
-    );
+    request.flush({id: 'new-board'});
     http.verify();
   });
 });

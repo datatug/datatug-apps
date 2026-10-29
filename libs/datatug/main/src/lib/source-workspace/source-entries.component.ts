@@ -25,6 +25,7 @@ import { SOURCE_ADAPTER_REGISTRATIONS } from './source-workspace-contract';
       margin-block: 0.75rem;
       color: var(--ion-text-color);
     }
+    :host:empty { display: none; margin: 0; }
     h2 {
       font-size: 1rem;
       margin: 0.25rem 0;
@@ -42,7 +43,7 @@ import { SOURCE_ADAPTER_REGISTRATIONS } from './source-workspace-contract';
       margin: 0.25rem 0;
     }
   `,
-  template: `@if (registrations.length) {
+  template: `@if (registrations.length && (loading() || unavailable() || entries()?.length)) {
     <section aria-label="Source actions">
       <h2>Source actions</h2>
       @if (loading()) {

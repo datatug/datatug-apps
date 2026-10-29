@@ -1,3 +1,6 @@
+import { LocalBoardCreateDialogComponent } from '../../project/new-project/local-board-create-dialog.component';
+import { isLocalProjectRef } from '../../core/project-context';
+import { ProjectMutationService } from './project-mutation.service';
 import { NewItemDestinationComponent } from '../../project/new-project/new-item-destination.component';
 import { inject, Injectable, Injector } from '@angular/core';
 import { Router } from '@angular/router';
@@ -13,7 +16,11 @@ export class ProjectItemCreationService {
   private get router(): Router { return this.injector.get(Router); }
   private readonly injector = inject(Injector);
   async open(ref: IProjectRef | undefined, kind: NewProjectItem): Promise<void> {
-    if (!ref) return;
+    if (!ref || !(await this.injector.get(ProjectMutationService).allow(ref, `New ${kind}`))) return;
+    if (kind === 'board' && isLocalProjectRef(ref) && !ref.projectApi && !ref.branch) {
+      const modal = await this.injector.get(ModalController).create({ component: LocalBoardCreateDialogComponent, componentProps: { projectRef: ref } });
+      await modal.present(); return;
+    }
     if (kind === 'database') {
       const modal = await this.injector.get(ModalController).create({ component: AddDbServerComponent, componentProps: { projectRef: ref } });
       await modal.present(); return;
@@ -22,7 +29,7 @@ export class ProjectItemCreationService {
       await this.router.navigateByUrl(projectPageHref(ref, kind === 'board' ? ['boards','new'] : ['meanings','new-entity']));
       return;
     }
-    const modal = await this.injector.get(ModalController).create({ component: NewItemDestinationComponent, componentProps: { kind } });
+    const modal = await this.injector.get(ModalController).create({ component: NewItemDestinationComponent, componentProps: { kind, projectRef: ref } });
     await modal.present();
   }
 }

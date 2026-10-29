@@ -1,3 +1,4 @@
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
@@ -68,6 +69,7 @@ const requestContext = (
 });
 
 describe('IncidentDetailPageComponent', () => {
+  const manage = vi.fn().mockResolvedValue(undefined);
   let fixture: ComponentFixture<IncidentDetailPageComponent>;
   let paramMap$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let queryParamMap$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
@@ -175,6 +177,7 @@ describe('IncidentDetailPageComponent', () => {
             applyPromotion: applyPromotionSpy,
           },
         },
+        { provide: ProjectLifecycleService, useValue: { manage } },
         {
           provide: IncidentClientService,
           useValue: { get: getSpy, events: eventsSpy, append: appendSpy },
@@ -188,6 +191,79 @@ describe('IncidentDetailPageComponent', () => {
     fixture.detectChanges();
   };
 
+  it('offers saved project detail Manage only after its exact record load', async () => {
+    manage.mockClear();
+    const result = new Subject<IncidentApiResult<IncidentDetail>>();
+    await render(
+      undefined,
+      undefined,
+      result,
+      undefined,
+      '/store/url-agent:8989/project/billing/incidents/ops/INC-1?agent=url-agent:8989&project=billing&environment=prod',
+    );
+    expect(
+      fixture.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ),
+    ).toBeNull();
+    const saved = incident('Dedicated Incident');
+    result.next({ kind: 'ok', data: saved });
+    await fixture.whenStable();
+    const button = fixture.nativeElement.querySelector(
+      'ion-button[title="Manage Incident"]',
+    ) as HTMLElement;
+    expect(button).toBeTruthy();
+    expect(button.shadowRoot?.querySelector('button')?.getAttribute('aria-label')).toBe('Manage Incident');
+    button.click();
+    await fixture.whenStable();
+    expect(manage).toHaveBeenCalledWith(
+      { storeId: 'url-agent:8989', projectId: 'billing' },
+      { kind: 'incident', id: 'ops/INC-1' },
+      saved.title,
+      expect.objectContaining({
+        unavailableReason: expect.stringContaining('ownership'),
+        scopeCurrent: expect.any(Function),
+      }),
+    );
+    const current = manage.mock.calls.at(-1)?.[3].scopeCurrent;
+    paramMap$.next(convertToParamMap({ storeId: 'ops', incidentId: 'INC-2' }));
+    expect(current()).toBe(false);
+  });
+  it('does not turn a global loaded Incident or a mismatched returned ref into a project lifecycle target', async () => {
+    manage.mockClear();
+    await render(
+      undefined,
+      undefined,
+      of({ kind: 'ok', data: incident('Global Incident') }),
+    );
+    expect(
+      fixture.nativeElement.querySelector(
+        'ion-button[title="Manage Incident"]',
+      ),
+    ).toBeNull();
+    await (
+      fixture.componentInstance as unknown as {
+        manageIncident(): Promise<void>;
+      }
+    ).manageIncident();
+    expect(manage).not.toHaveBeenCalled();
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    await render(
+      undefined,
+      undefined,
+      of({ kind: 'ok', data: incident('Wrong returned ID', 'INC-2') }),
+      undefined,
+      '/store/url-agent:8989/project/billing/incidents/ops/INC-1?agent=url-agent:8989&project=billing&environment=prod',
+    );
+    await fixture.whenStable();
+    await (
+      fixture.componentInstance as unknown as {
+        manageIncident(): Promise<void>;
+      }
+    ).manageIncident();
+    expect(manage).not.toHaveBeenCalled();
+  });
   it('cold-loads from URL-only non-secret scope and current security context', async () => {
     await render();
 

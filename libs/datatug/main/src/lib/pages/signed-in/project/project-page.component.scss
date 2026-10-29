@@ -55,8 +55,9 @@
   > :empty {
     display: none;
   }
+  align-items: start;
   ::ng-deep ion-card {
-    margin-inline: 0;
+    margin: 8px 0 16px;
   }
 
   @media (min-width: 992px) {

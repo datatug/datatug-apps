@@ -1,3 +1,4 @@
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -12,7 +13,6 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 import {
-  AlertController,
   IonBackButton,
   IonButton,
   IonButtons,
@@ -34,6 +34,7 @@ import {
   arrowDownOutline,
   arrowUpOutline,
   refreshOutline,
+  ellipsisVertical,
   trashOutline,
 } from 'ionicons/icons';
 import {
@@ -97,6 +98,7 @@ addIcons({
   arrowDownOutline,
   arrowUpOutline,
   refreshOutline,
+  ellipsisVertical,
   trashOutline,
 });
 
@@ -123,7 +125,7 @@ function move<T>(list: T[], index: number, delta: number): void {
  * Card page: create (`cards/new`) and edit (`card/:cardId`) a project card.
  *
  * Flow: Cards ──"New card"──▶ cards/new ──Save──▶ card/:id (replaceUrl)
- *       card/:id ──Delete (confirmed)──▶ Cards;  Back ──▶ Cards.
+ *       card/:id ──Manage → usage review → Archive/Delete──▶ Cards;  Back ──▶ Cards.
  * A cold deep-link to card/:id loads the card from the URL's id.
  */
 @Component({
@@ -164,7 +166,7 @@ export class CardPageComponent {
   private readonly queriesService = inject(QueriesService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly alerts = inject(AlertController);
+  private readonly lifecycle = inject(ProjectLifecycleService);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly ctx = injectCardsContext();
   protected readonly cache = inject(PROJECT_CARD_RESULTS);
@@ -284,6 +286,7 @@ export class CardPageComponent {
   protected readonly scopeIdentity = computed(() =>
     JSON.stringify([this.ctx.ref(), this.ctx.environment()]),
   );
+  private readonly loadedScope = signal<(() => boolean) | undefined>(undefined);
   protected readonly addable: EditableWidgetKind[] = ['text', 'fields', 'SQL'];
 
   constructor() {
@@ -293,25 +296,32 @@ export class CardPageComponent {
       const environment = this.ctx.environment();
       const blocked = this.ctx.needsEnvironment();
       const id = this.cardId();
+      const readIdentity = this.ctx.readIdentity();
       this.reloads();
+      this.loadedScope.set(undefined);
       if (this.isNew || !ref || blocked || !id) return;
       untracked(() => {
         this.loading.set(true);
         this.loadError.set(undefined);
         this.notFound.set(false);
       });
+      let active = true;
+      const current = () => active && !this.destroyRef.destroyed && this.ctx.readIdentity() === readIdentity && this.ctx.ref() === ref && this.ctx.environment() === environment && this.cardId() === id && !this.ctx.needsEnvironment();
       const subscription = this.cards.getCard(ref, id, environment).subscribe({
         next: (card) => {
+          if (!current() || card.id !== id) return;
+          this.loadedScope.set(current);
           this.adopt(card);
           this.loading.set(false);
         },
         error: (error: unknown) => {
+          if (!current()) return;
           this.loading.set(false);
           if (error instanceof CardNotFoundError) this.notFound.set(true);
           else this.loadError.set(errorText(error, 'The card could not be loaded.'));
         },
       });
-      onCleanup(() => subscription.unsubscribe());
+      onCleanup(() => { active = false; subscription.unsubscribe(); });
     });
     // A new card picks a free id from the cards that exist.
     effect((onCleanup) => {
@@ -613,37 +623,17 @@ export class CardPageComponent {
     });
   }
 
-  protected async confirmDelete(): Promise<void> {
-    const ref = this.ctx.ref();
-    if (!ref || !this.ctx.canDelete() || this.isNew) return;
-    const alert = await this.alerts.create({
-      header: 'Delete this card?',
-      message: `"${this.card().title || this.card().id}" is removed from the project. Dashboards that reference it show "Card not found".`,
-      buttons: [
-        { text: 'Keep card', role: 'cancel' },
-        { text: 'Delete card', role: 'destructive', handler: () => this.remove() },
-      ],
-    });
-    await alert.present();
-  }
-
-  private remove(): void {
-    const ref = this.ctx.ref();
-    if (!ref) return;
-    this.saving.set(true);
-    this.cards
-      .deleteCard(ref, this.card().id)
-      .subscribe({
-        next: () => {
-          this.saving.set(false);
-          this.baseline.set(JSON.stringify(this.finished()));
-          const url = this.ctx.url(['cards']);
-          if (url) void this.router.navigateByUrl(url, { replaceUrl: true });
-        },
-        error: (error: unknown) => {
-          this.saving.set(false);
-          this.saveError.set(errorText(error, 'The card could not be deleted.'));
-        },
-      });
+  protected async manageCard(): Promise<void> {
+    const loaded = this.loadedScope();
+    const ref = this.ctx.ref(), id = this.card().id, environment = this.ctx.environment();
+    if (!loaded?.() || !ref || id !== this.cardId() || this.isNew || this.loading() || this.saving() || this.dirty()) return;
+    const current = () => loaded === this.loadedScope() && loaded() && this.ctx.ref() === ref && this.ctx.environment() === environment && this.card().id === id && !this.dirty();
+    try {
+      const result = await this.lifecycle.manage(ref, {kind: 'card', id}, this.card().title || id, {environment,
+        scopeCurrent: current});
+      if (!result?.refresh || !current()) return;
+      const url = this.ctx.url(['cards']);
+      if (url) await this.router.navigateByUrl(url, {replaceUrl: true});
+    } catch { if (current()) this.saveError.set('Project usage could not be opened. Try again.'); }
   }
 }

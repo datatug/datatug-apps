@@ -1,3 +1,5 @@
+import { ProjectLifecycleService } from '../../../../project/lifecycle/project-lifecycle.service';
+import { ellipsisVertical } from 'ionicons/icons';
 import { ProjectItemCreationService } from '../../../../services/project/project-item-creation.service';
 import { githubRefQuery } from '@datatug/project-address';
 import { DatePipe } from '@angular/common';
@@ -71,6 +73,11 @@ import { projectPageHref } from '../../../../nav/project-page-href';
 @Component({
   selector: 'sneat-datatug-boards',
   templateUrl: './boards-page.component.html',
+  styles: `
+    .board-tags { display: block; padding: 4px 12px 0; }
+    .board-row-tags { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 0; }
+    .board-row-tags ion-chip { margin: 0; }
+  `,
   imports: [
     DatePipe,
     ErrorStateComponent,
@@ -117,6 +124,24 @@ import { projectPageHref } from '../../../../nav/project-page-href';
   ],
 })
 export class BoardsPageComponent implements OnInit, OnDestroy {
+  private mutationEpoch = 0;
+  protected readonly removing = signal('');
+  protected readonly mutationError = signal('');
+  protected readonly manageIcon = ellipsisVertical;
+  private readonly lifecycle = inject(ProjectLifecycleService);
+  protected canRemove(): boolean { return !!this.project()?.ref; }
+  protected async removeBoard(board: IProjBoard): Promise<void> {
+    const ref = this.project()?.ref;
+    if (!ref || this.removing() || !this.boards()?.includes(board)) return;
+    const epoch = ++this.mutationEpoch;
+    const current = () => epoch === this.mutationEpoch && equalProjectRef(ref, this.project()?.ref) && !!this.boards()?.includes(board);
+    this.removing.set(board.id); this.mutationError.set('');
+    try {
+      const result = await this.lifecycle.manage(ref, {kind: 'board', id: board.id}, board.title || board.id, {scopeCurrent: current});
+      if (current() && result?.refresh) this.refresh.next(this.refresh.value + 1);
+    } catch { if (current()) this.mutationError.set('Project usage could not be opened. Try again.'); }
+    finally { if (epoch === this.mutationEpoch) this.removing.set(''); }
+  }
   private readonly creation = inject(ProjectItemCreationService);
   newBoard(): void { void this.creation.open(this.project()?.ref, 'board'); }
   private readonly datatugNavContextService = inject(DatatugNavContextService);
@@ -235,6 +260,7 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
       .pipe(
         tap(([currentProject]) => {
           if (!equalProjectRef(currentProject?.ref, this.project()?.ref)) {
+            ++this.mutationEpoch; this.removing.set(''); this.mutationError.set('');
             this.boards.set(undefined);
             this.selectedTags.set(new Set());
             this.loadError.set(undefined);

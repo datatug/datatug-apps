@@ -4,6 +4,7 @@ import { of, Subject, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { renderedText } from '../../../testing/rendered-text.spec-helper';
 import { QueriesService } from '../../../queries/queries.service';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import {
   ProjectQueriesPreviewComponent,
   countProjectQueries,
@@ -20,12 +21,13 @@ const query = (id: string, createdAt = '2026-10-21T12:00:00Z') => ({
   request: { queryType: 'SQL' },
 });
 
-async function create(getQueriesFolder: ReturnType<typeof vi.fn>) {
+async function create(getQueriesFolder: ReturnType<typeof vi.fn>, manage?: ReturnType<typeof vi.fn>) {
   await TestBed.configureTestingModule({
     imports: [ProjectQueriesPreviewComponent],
     providers: [
       provideRouter([]),
       { provide: QueriesService, useValue: { getQueriesFolder } },
+      ...(manage ? [{provide: ProjectLifecycleService, useValue: {manage}}] : []),
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(ProjectQueriesPreviewComponent);
@@ -55,6 +57,19 @@ const reverse = async (fixture: Awaited<ReturnType<typeof create>>) => {
 };
 
 describe('project query overview', () => {
+  it('rejects old rendered rows after the project changes and fences management before writes', async () => {
+    const manage = vi.fn().mockResolvedValue(undefined);
+    const fixture = await create(vi.fn(() => of({id: '~', items: [query('customers')]})), manage);
+    const page = fixture.componentInstance as unknown as {allQueries(): unknown[]; removeQuery(row: unknown): Promise<void>};
+    const old = page.allQueries()[0];
+    await page.removeQuery(old);
+    const guard = manage.mock.calls[0][3].scopeCurrent;
+    expect(guard()).toBe(true); manage.mockClear();
+    fixture.componentRef.setInput('projectRef', {...ref, projectId: 'other'});
+    expect(guard()).toBe(false);
+    await page.removeQuery(old);
+    expect(manage).not.toHaveBeenCalled();
+  });
   it('defaults to creation date descending, supports both directions and both sorting tabs', async () => {
     const fixture = await create(
       vi.fn(() =>

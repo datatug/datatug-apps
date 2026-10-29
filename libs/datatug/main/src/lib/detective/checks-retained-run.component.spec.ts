@@ -21,7 +21,9 @@ import { QueriesService } from '../queries/queries.service';
 import { SessionContextApiService } from '../session-context/session-context-api.service';
 import { RetainedEvidenceApiService } from '../evidence/retained-evidence-api.service';
 import { NativeSourceInvalidationService } from '../evidence/native-source-invalidation';
-import { CheckDefinition, CheckRun, DetectiveState } from './models';
+import { CheckDefinition, CheckRun, DetectiveState, PublishedValidator } from './models';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { Router } from '@angular/router';
 const ref = {
   storeId: 'firestore',
   spaceID: 'fixture-space',
@@ -62,9 +64,11 @@ const historicalRun: CheckRun = {
   queryExecutions: 1,
 };
 describe('Ordinary Check retained evidence before a Case', () => {
+  const lifecycle = {manage: vi.fn()};
   const client = { state: vi.fn(), action: vi.fn(), projectIncidents: vi.fn() };
   let auth: BehaviorSubject<{ status: 'authenticated'; user: { uid: string } }>;
   let routeParams: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
+  let projects: BehaviorSubject<{ref: typeof ref}>;
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
@@ -90,6 +94,7 @@ describe('Ordinary Check retained evidence before a Case', () => {
       user: { uid: actor },
     });
     routeParams = new BehaviorSubject(convertToParamMap({ checkId: check.id }));
+    projects = new BehaviorSubject({ref});
     const query = convertToParamMap({});
     await TestBed.configureTestingModule({
       imports: [ChecksPageComponent],
@@ -104,6 +109,7 @@ describe('Ordinary Check retained evidence before a Case', () => {
           },
         },
         { provide: DetectiveClientService, useValue: client },
+        { provide: ProjectLifecycleService, useValue: lifecycle },
         { provide: ProjectService, useValue: {} },
         { provide: QueriesService, useValue: { getQuery: vi.fn() } },
         { provide: SessionContextApiService, useValue: {} },
@@ -114,7 +120,7 @@ describe('Ordinary Check retained evidence before a Case', () => {
         {
           provide: DatatugNavContextService,
           useValue: {
-            currentProject: of({ ref }),
+            currentProject: projects,
             currentEnv: of({ id: 'demo' }),
           },
         },
@@ -127,13 +133,92 @@ describe('Ordinary Check retained evidence before a Case', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it('opens saved Check management with fresh scope and returns to the list after archive', async () => {
+    const fixture = await mount();
+    expect(fixture.nativeElement.querySelector('.check-detail-manage-action')).not.toBeNull();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    const page = fixture.componentInstance as unknown as {manageCheck(): Promise<void>};
+    lifecycle.manage.mockResolvedValue({refresh: true, action: 'archive'});
+    await page.manageCheck();
+    expect(lifecycle.manage).toHaveBeenCalledWith(ref, {kind: 'check', id: check.id}, check.title, {scopeCurrent: expect.any(Function)});
+    expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/checks'), {replaceUrl: true});
+  });
+  it('starts a published Validator in the existing editor even when the list is empty', async () => {
+    const fixture = await mount();
+    const button = fixture.nativeElement.querySelector('ion-button[title="New Validator"]') as HTMLElement;
+    expect(button).not.toBeNull();
+    button.click();
+    await fixture.whenStable();
+    const page = fixture.componentInstance as unknown as {validatorDraft(): PublishedValidator | undefined};
+    expect(page.validatorDraft()?.version).toBe(0);
+    expect(page.validatorDraft()?.id).toBe('');
+    expect(fixture.nativeElement.textContent).toContain('Save published Validator');
+  });
+  it('saves a new Validator with a valid nested rule identity and returns to its refreshed list', async () => {
+    const fixture = await mount();
+    const saved: PublishedValidator = {id:'customer-id-present',title:'Customer ID present',version:1,validator:{id:'rule',scope:'row',kind:'non-null',severity:'error',field:'CustomerId'}};
+    client.action.mockReturnValue(of({validator:saved}));
+    const page = fixture.componentInstance as unknown as {
+      startNewPublished():void; updatePublished(v:Partial<PublishedValidator>):void;
+      updatePublishedDefinition(v:Partial<PublishedValidator['validator']>):void;
+      savePublished():Promise<void>; validatorDraft():PublishedValidator|undefined;
+    };
+    page.startNewPublished();
+    page.updatePublished({id:saved.id,title:saved.title});
+    page.updatePublishedDefinition({field:'CustomerId'});
+    client.state.mockReturnValue(of({checks:[check],cases:[],runs:[],validators:[saved],queryValidators:[],scenarios:[],environments:['demo'],capabilities:{canWrite:true,canRun:true}}));
+    await page.savePublished();
+    await fixture.whenStable();
+    expect(client.action.mock.calls[0][1]).toMatchObject({type:'save-validator',validator:{id:saved.id,version:0,validator:{id:'rule',field:'CustomerId'}}});
+    expect(page.validatorDraft()).toBeUndefined();
+    expect(fixture.nativeElement.querySelector('.validator-manage-action')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain(saved.title);
+  });
+  it('manages only the exact loaded published Validator and refuses stale account data before effects', async () => {
+    const validator: PublishedValidator = {id:'valid-count',title:'Valid count',version:1,validator:{id:'v',scope:'set',kind:'row-count',severity:'error'}};
+    client.state.mockReturnValue(of({checks:[check],cases:[],runs:[],validators:[validator],queryValidators:[],scenarios:[],environments:['demo'],capabilities:{canWrite:true,canRun:true}}));
+    const fixture = await mount();
+    const page = fixture.componentInstance as unknown as {managePublished(v: PublishedValidator): Promise<void>;state():DetectiveState};
+    const loaded = page.state().validators[0];
+    expect(fixture.nativeElement.querySelector('.validator-manage-action')).not.toBeNull();
+    await page.managePublished({...loaded});
+    expect(lifecycle.manage).not.toHaveBeenCalled();
+    await page.managePublished(loaded);
+    expect(lifecycle.manage).toHaveBeenCalledWith(ref,{kind:'validator',id:loaded.id},loaded.title,{scopeCurrent:expect.any(Function)});
+    lifecycle.manage.mockClear();
+    auth.next({status:'authenticated',user:{uid:'another-user'}});
+    await page.managePublished(loaded);
+    expect(lifecycle.manage).not.toHaveBeenCalled();
+  });
+  it('blocks management while editing a Check and discards late outcomes after an account switch', async () => {
+    const fixture = await mount();
+    const page = fixture.componentInstance as unknown as {manageCheck(): Promise<void>; draft: {set(value: CheckDefinition | undefined): void}};
+    page.draft.set(check); await page.manageCheck(); expect(lifecycle.manage).not.toHaveBeenCalled();
+    page.draft.set(undefined);
+    let finish!: (value: {refresh: boolean; action: string}) => void;
+    lifecycle.manage.mockReturnValue(new Promise(resolve => {finish = resolve;}));
+    const pending = page.manageCheck();
+    const options = lifecycle.manage.mock.calls[0][3];
+    auth.next({status: 'authenticated', user: {uid: 'replacement'}});
+    expect(options.scopeCurrent()).toBe(false);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    finish({refresh: true, action: 'delete'}); await pending;
+    expect(navigate).not.toHaveBeenCalled();
+  });
+  it.each(['account', 'project'] as const)('rejects stale Check selection immediately after %s switch, before effects', async kind => {
+    const fixture = await mount();
+    if (kind === 'account') auth.next({status: 'authenticated', user: {uid: 'replacement'}});
+    else projects.next({ref: {...ref, projectId: 'other-project'}});
+    await (fixture.componentInstance as unknown as {manageCheck(): Promise<void>}).manageCheck();
+    expect(lifecycle.manage).not.toHaveBeenCalled();
+  });
   it('uses compact card headers, keeps the manual Run action in its header, and omits the duplicate catalog link', async () => {
     const fixture = await mount();
     expect(
       fixture.nativeElement
         .querySelector('ion-header ion-toolbar')
-        ?.hasAttribute('color'),
-    ).toBe(false);
+        ?.getAttribute('color'),
+    ).toBe('light');
     const overview = fixture.nativeElement.querySelector(
       'ion-card.check-detail-overview',
     );

@@ -1,3 +1,6 @@
+import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
+import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
+import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { JsonPipe } from '@angular/common';
 import {
   Component,
@@ -45,6 +48,7 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
   selector: 'sneat-datatug-entity-edit',
   templateUrl: './entity-edit-page.component.html',
   imports: [
+    DatatugServicesNavModule, DatatugServicesUnsortedModule,
     FormsModule,
     SneatErrorCardComponent,
     IonHeader,
@@ -70,6 +74,7 @@ export class EntityEditPageComponent implements OnDestroy {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly navContextService = inject(DatatugNavContextService);
+  private readonly mutations = inject(ProjectMutationService);
   private readonly entityService = inject(EntityService);
   private readonly datatugNavService = inject(DatatugNavService);
   private readonly popoverCtrl = inject(PopoverController);
@@ -142,6 +147,7 @@ export class EntityEditPageComponent implements OnDestroy {
     if (!project) {
       return;
     }
+    if (this.mutations.isDemo(project.ref)) { void this.mutations.allow(project.ref, 'New entity'); return; }
     try {
       this.entityService
         .createEntity(project.ref, this.entity())

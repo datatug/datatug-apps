@@ -41,6 +41,8 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       'chinook-demo@datatug@',
       '/chat',
     ],
+    ['Archived root', '/project/github.com/o/r/archived', 'r@o@', '/archived'],
+    ['a folder named archived', '/project/github.com/o/r/archived/-', 'r@o@archived', ''],
     ['Work root', '/project/github.com/o/r/work', 'r@o@', '/work'],
     ['Work create', '/project/github.com/o/r/work/new', 'r@o@', '/work/new'],
     ['Work details', '/project/github.com/o/r/work/w1', 'r@o@', '/work/w1'],

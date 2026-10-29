@@ -1,3 +1,5 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -36,6 +38,7 @@ import {
   IonChip,
   IonContent,
   IonHeader,
+  IonIcon,
   IonInput,
   IonItem,
   IonItemDivider,
@@ -95,6 +98,7 @@ import {
   templateUrl: './work-page.component.html',
   styleUrl: './work-page.component.scss',
   imports: [
+    DemoMutationActionsComponent,
     WorkWatchComponent,
     PostmortemComponent,
     FormsModule,
@@ -114,6 +118,7 @@ import {
     IonChip,
     IonContent,
     IonHeader,
+    IonIcon,
     IonInput,
     IonItem,
     IonItemDivider,
@@ -254,7 +259,7 @@ export class WorkPageComponent {
   );
   readonly availableStatuses = computed(() => {
     const detail = this.detail();
-    return detail?.capabilities.transitions || [];
+    return detail?.item.lifecycle === 'archived' ? [] : (detail?.capabilities.transitions || []).filter(status => status !== 'archived');
   });
   readonly typeLabel = workTypeLabel;
   activityField(field: string): string {
@@ -831,7 +836,25 @@ export class WorkPageComponent {
         : {}),
     });
   }
+  async manageItem(): Promise<void> {
+    const item = this.detail()?.item, epoch = this.epoch;
+    if (!item || this.locked() || this.editing()) return;
+    const ref: IProjectRef = {storeId: 'firestore', spaceID: item.spaceID, projectId: item.projectID};
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'work', id: item.id}, item.title,
+        {scopeCurrent: () => epoch === this.epoch && this.detail()?.item.id === item.id && !this.editing()});
+      if (!result?.refresh || epoch !== this.epoch || this.detail()?.item.id !== item.id) return;
+      if (result.action === 'delete') await this.router.navigateByUrl(projectPageHref(ref, 'work'), {replaceUrl: true});
+      else await this.load();
+    } catch {
+      if (epoch === this.epoch) this.reportError('Project usage could not be opened. Try again.');
+    }
+  }
   async mutate(action: WorkAction): Promise<void> {
+    if (action.action === 'transition' && (action.status === 'archived' || this.detail()?.item.lifecycle === 'archived')) {
+      await this.manageItem();
+      return;
+    }
     if (this.busy() || this.pending()) return;
     this.pending.set(structuredClone(action));
     await this.retry();

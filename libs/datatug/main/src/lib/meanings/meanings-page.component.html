@@ -11,6 +11,7 @@
         ></ion-buttons
       >
     }
+  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions [projectRef]="ref()" [primary]="mode() === 'list' ? 'New entity' : 'New field'" [edit]="mode() === 'list' ? '' : 'Edit definition'" [remove]="mode() === 'list' ? '' : 'Delete definition'" /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
@@ -53,7 +54,7 @@
               >{{
                 pending()
                   ? 'Verifying source…'
-                  : 'Copy this demo project to GitHub'
+                  : 'Fork project on GitHub'
               }}</ion-button
             >
           }
@@ -347,11 +348,11 @@
                 >
               }
             </ion-list>
-            @if (!catalog.referencesComplete) {
+            @if (!catalog.referencesComplete || catalog.lifecycleComplete !== true) {
               <ion-card-content
                 ><ion-note
                   >Reference discovery is incomplete. Deletion is unavailable
-                  until the project can check all references.</ion-note
+                  until the project can check all retained references, including execution history.</ion-note
                 ></ion-card-content
               >
             }
@@ -370,7 +371,7 @@
                   <p>
                     Delete this
                     {{
-                      mode() === 'field' ? 'field' : 'entity and its fields'
+                      mode() === 'field' ? 'field' : 'entity'
                     }}?
                   </p>
                   <ion-button
@@ -395,10 +396,15 @@
                   >
                   @if (!canDelete()) {
                     <p>
-                      <ion-note
-                        >Remove all references before deleting. Entity deletion
-                        also checks its fields.</ion-note
-                      >
+                      <ion-note>
+                        @if (catalog.lifecycleComplete !== true || !catalog.referencesComplete) {
+                          All retained usage, including execution history, must be verified before deleting.
+                        } @else if (mode() === 'entity' && entity.fields.length) {
+                          Remove fields individually before deleting their entity.
+                        } @else {
+                          This meaning has linked resources. Deletion is unavailable while those references remain.
+                        }
+                      </ion-note>
                     </p>
                   }
                 }

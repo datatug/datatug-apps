@@ -29,6 +29,7 @@ import {
 } from '../../../models/definition/environment-state';
 import { EnvironmentWrite } from '../../../models/definition/environment-receipt';
 import { IEnvironmentFull } from '../../../models/definition/environments';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 
 interface EnvironmentPageTestPort {
   recoveryReady(): boolean;
@@ -165,6 +166,20 @@ describe('Environments management', () => {
         },
       })
       .compileComponents();
+  });
+  it('requires the current environment row and fences its management when the list is replaced', async () => {
+    const manage = vi.spyOn(TestBed.inject(ProjectLifecycleService), 'manage').mockResolvedValue(undefined);
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges(); response.next({state, items: state.environments}); await fixture.whenStable();
+    const page = fixture.componentInstance as unknown as {manageEnvironment(environment: IEnvironmentFull): Promise<void>};
+    const environment = state.environments[0];
+    await page.manageEnvironment(environment);
+    const guard = manage.mock.calls[0][3]?.scopeCurrent;
+    expect(guard?.()).toBe(true);
+    response.next({state, items: state.environments.map(item => ({...item}))});
+    expect(guard?.()).toBe(false); manage.mockClear();
+    await page.manageEnvironment(environment);
+    expect(manage).not.toHaveBeenCalled();
   });
   it('focuses the inline creation input after Angular render and Ionic native-input readiness', async () => {
     await TestBed.overrideComponent(EnvironmentsPageComponent, {

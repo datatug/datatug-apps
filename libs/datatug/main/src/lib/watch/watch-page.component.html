@@ -5,6 +5,8 @@
     /></ion-buttons>
     <ion-title>Watch <ion-badge color="medium">Beta</ion-badge></ion-title>
     <ion-buttons slot="end">
+<sneat-datatug-demo-mutation-actions primary="New Watch" />
+      @if (identity() && !isNew && !watchId()) { <ion-button [routerLink]="pageLink(['watch', 'new'])">New Watch</ion-button> }
       @if (identity()) {
         <ion-button (click)="refresh()" [disabled]="busy()" aria-label="Refresh"
           ><ion-icon slot="icon-only" name="refresh-outline"
@@ -555,7 +557,8 @@
                         aria-label="Edit Watch"
                         ><ion-icon slot="icon-only" name="create-outline"
                       /></ion-button>
-                    }</ion-buttons
+                    }
+                    <ion-button fill="clear" color="medium" aria-label="Manage Watch" title="Manage Watch" [disabled]="busy()" (click)="manageWatch()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons
                 ></ion-item-divider>
                 <ion-card-content
                   ><div class="badges">
@@ -665,25 +668,7 @@
                           completed occurrence stays in history.
                         </p>
                       }
-                      <ion-button
-                        fill="clear"
-                        color="danger"
-                        [disabled]="busy()"
-                        (click)="deleteReview.set(true)"
-                        >Delete</ion-button
-                      >
                     </div>
-                  }
-                  @if (deleteReview()) {
-                    <p>Delete this Watch and cancel its future evaluations?</p>
-                    <ion-button
-                      color="danger"
-                      [disabled]="busy()"
-                      (click)="remove()"
-                      >Delete Watch</ion-button
-                    ><ion-button fill="clear" (click)="deleteReview.set(false)"
-                      >Keep Watch</ion-button
-                    >
                   }
                 </ion-card-content> </ion-card
               ><ion-card
@@ -971,10 +956,6 @@
         <ion-card
           ><ion-item-divider color="light"
             ><ion-label><h1>Watches</h1></ion-label
-            ><ion-buttons slot="end"
-              ><ion-button [routerLink]="pageLink(['watch', 'new'])"
-                >Create Watch</ion-button
-              ></ion-buttons
             ></ion-item-divider
           >
           <ion-card-content

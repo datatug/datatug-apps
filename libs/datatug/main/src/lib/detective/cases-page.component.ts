@@ -1,3 +1,5 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
 import { CommonModule } from '@angular/common';
@@ -5,9 +7,11 @@ import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
+  Injector,
   signal,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -22,6 +26,7 @@ import {
   IonCardContent,
   IonContent,
   IonHeader,
+  IonIcon,
   IonInput,
   IonItem,
   IonItemDivider,
@@ -120,6 +125,7 @@ const NEW_CASE = (): DetectiveCase => ({
   styleUrl: './detective-pages.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DemoMutationActionsComponent,
     BusinessClockChipComponent,
     CommonModule,
     FormsModule,
@@ -132,6 +138,7 @@ const NEW_CASE = (): DetectiveCase => ({
     IonCardContent,
     IonContent,
     IonHeader,
+    IonIcon,
     IonInput,
     IonItem,
     IonItemDivider,
@@ -162,6 +169,8 @@ export class CasesPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly client = inject(DetectiveClientService);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly basket = inject(InvestigationContextService);
   protected readonly scope = useDetectivePageContext();
   protected readonly publicDemo = computed(
@@ -977,9 +986,33 @@ export class CasesPageComponent {
     if (this.current()?.workItemId) return Promise.resolve(false);
     return this.updateCase({ status: 'active' }, 'Case reopened.');
   }
-  protected archiveCase(): Promise<boolean> {
-    if (this.current()?.workItemId) return Promise.resolve(false);
-    return this.updateCase({ status: 'archived' }, 'Case archived.');
+  protected async manageCase(): Promise<boolean> {
+    const item = this.current(), ref = this.scope.ref(), identity = this.pageIdentity();
+    if (!item || !ref || !identity || identity !== this.activeScopeIdentity || item.workItemId || this.busy()) return false;
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'case', id: item.id}, item.title,
+        {scopeCurrent: () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.caseId() === item.id});
+      if (!result?.refresh || !this.isCurrentScope(identity) || this.caseId() !== item.id) return false;
+      if (result.action === 'delete') await this.router.navigateByUrl(this.casesUrl(), {replaceUrl: true});
+      else await this.refresh();
+      return true;
+    } catch {
+      if (this.isCurrentScope(identity)) this.error.set('Project usage could not be opened. Try again.');
+      return false;
+    }
+  }
+  protected readonly managingScenario = signal<string | undefined>(undefined);
+  protected async manageScenario(item: InvestigationScenario): Promise<void> {
+    const ref = this.scope.ref(), identity = this.pageIdentity();
+    if (!ref || !identity || identity !== this.activeScopeIdentity || !this.scenarios().includes(item) || this.busy() || this.loading() || this.managingScenario() || this.scenarioDraft()) return;
+    const current = () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.scenarios().includes(item) && !this.busy() && !this.scenarioDraft();
+    this.managingScenario.set(item.id);
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'scenario', id: item.id}, item.title, {scopeCurrent: current});
+      if (current() && result?.refresh) await this.refresh();
+    } catch {
+      if (current()) this.error.set('Project usage could not be opened. Try again.');
+    } finally { this.managingScenario.set(undefined); }
   }
   protected async linkIncident(refOverride?: string): Promise<boolean> {
     const item = this.current();

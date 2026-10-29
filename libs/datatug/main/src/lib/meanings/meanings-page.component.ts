@@ -1,7 +1,8 @@
+import { DemoMutationActionsComponent } from '../project/new-project/demo-mutation-actions.component';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
 import { NewProjectService } from '../project/new-project/new-project.service';
-import { resolveDemoProjectCopySource } from '../project/new-project/github-project-copy-source';
+import { ProjectMutationService } from '../services/project/project-mutation.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -191,6 +192,7 @@ const matchEntityFiles = (
     `,
   ],
   imports: [
+    DemoMutationActionsComponent,
     BusinessClockChipComponent,
     ErrorStateComponent,
     ListCardComponent,
@@ -394,6 +396,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     if (
       !catalog?.writable ||
       !catalog.referencesComplete ||
+      catalog.lifecycleComplete !== true ||
       entity?.origin !== 'project'
     )
       return false;
@@ -401,7 +404,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       ? !!this.field() && this.field()?.resources.length === 0
       : this.mode() === 'entity' &&
           entity.resources.length === 0 &&
-          entity.fields.every((field) => field.resources.length === 0);
+          entity.fields.length === 0;
   });
   readonly resources = computed(() =>
     this.mode() === 'field'
@@ -504,31 +507,8 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     onCleanup(() => subscription.unsubscribe());
   });
 
-  async copyDemoProject(): Promise<void> {
-    if (!this.canCopyDemo() || this.pending()) return;
-    const context = this.contextKey();
-    this.pending.set(true);
-    this.error.set('');
-    try {
-      const source = await resolveDemoProjectCopySource();
-      if (context === this.contextKey())
-        this.injector
-          .get(NewProjectService)
-          .navigateToNewProjectPage(
-            'github',
-            this.router.url,
-            undefined,
-            source,
-          );
-    } catch {
-      if (context === this.contextKey())
-        this.error.set(
-          'The source project revision could not be verified. Please try again.',
-        );
-    } finally {
-      if (context === this.contextKey()) this.pending.set(false);
-    }
-  }
+  async copyDemoProject(): Promise<void> { await this.injector.get(ProjectMutationService).fork(this.ref()); }
+
   retry(): void {
     this.retryVersion.update((version) => version + 1);
   }

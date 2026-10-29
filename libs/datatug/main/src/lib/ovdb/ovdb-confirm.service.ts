@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, Injector } from '@angular/core';
 import { AlertController } from '@ionic/angular';
 
 export interface OvdbConfirmRequest {
@@ -10,10 +10,10 @@ export interface OvdbConfirmRequest {
 /** A Cancel / confirm dialog for destructive database actions; resolves true only on confirm. */
 @Injectable({ providedIn: 'root' })
 export class OvdbConfirmService {
-  private readonly alerts = inject(AlertController);
+  private readonly injector = inject(Injector);
 
   async confirm(request: OvdbConfirmRequest): Promise<boolean> {
-    const alert = await this.alerts.create({
+    const alert = await this.injector.get(AlertController).create({
       header: request.header,
       message: request.message,
       buttons: [

@@ -87,6 +87,7 @@
       <ion-label class="ion-text-wrap"
         ><h2>{{ check.title }}</h2></ion-label
       >
+      <ion-button class="check-detail-manage-action" slot="end" color="medium" fill="clear" aria-label="Manage Check" title="Manage Check" [disabled]="busy() || managing()" (click)="manageCheck()"><ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" /></ion-button>
     </ion-item-divider>
     <ion-card-content>
       <p>{{ check.description }}</p>

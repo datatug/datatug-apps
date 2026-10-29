@@ -1,16 +1,17 @@
 import { Component, effect, inject, input, signal } from '@angular/core';
-import { IonCard, IonCardContent, IonItem, IonItemDivider, IonLabel, IonList, IonSpinner } from '@ionic/angular';
+import { IonCard, IonItem, IonItemDivider, IonLabel, IonList, IonSpinner } from '@ionic/angular';
 import type { IProjectRef } from '../core/project-context';
 import { ChallengeCatalogService, type ChallengeCatalogEntry } from './challenge-catalog.service';
 
 @Component({
   selector: 'sneat-datatug-project-challenges',
-  imports: [IonCard, IonCardContent, IonItem, IonItemDivider, IonLabel, IonList, IonSpinner],
+  styles: `h2 { margin: 0; font-size: 1rem; font-weight: 600; }`,
+  imports: [IonCard, IonItem, IonItemDivider, IonLabel, IonList, IonSpinner],
   template: `<ion-card data-testid="project-challenges">
       <ion-item-divider color="light">
-        <ion-label>Challenges</ion-label>
+        <ion-label><h2>Challenges</h2></ion-label>
       </ion-item-divider>
-      <ion-card-content>
+
         @if (challengesLoading()) {
           <ion-item lines="none">
             <ion-spinner name="dots" slot="start" />
@@ -49,7 +50,7 @@ import { ChallengeCatalogService, type ChallengeCatalogEntry } from './challenge
             }
           </ion-list>
         }
-      </ion-card-content>
+
     </ion-card>`,
 })
 export class ProjectChallengesComponent {

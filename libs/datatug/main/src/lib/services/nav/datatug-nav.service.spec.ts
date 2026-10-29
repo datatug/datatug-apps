@@ -43,6 +43,10 @@ describe('DatatugNavService', () => {
   it('should be created', () => {
     expect(service).toBeTruthy();
   });
+  it('opens a configured database through the canonical qualified project address', () => {
+    service.goDatabase({ref: {storeId: 'http-localhost:8989', projectId: 'demo', projectApi: 'local', branch: 'main'}}, 'music');
+    expect(navMock.navigateForward).toHaveBeenCalledWith('/store/http-localhost:8989/project/demo/database/music?projectApi=local&branch=main', {});
+  });
 
   it('navigates a shared reference to its scoped overview and queries while refusing chat and table pages', () => {
     const project: IProjectContext = {

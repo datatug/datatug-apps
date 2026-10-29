@@ -332,6 +332,10 @@ export const datatugRoutes: Routes = [
           ),
       },
       ...projectMeaningsRoutes,
+      {
+        path: 'archived',
+        loadComponent: () => import('../project/lifecycle/archived-items-page.component').then(m => m.ArchivedItemsPageComponent),
+      },
       ...['', 'overview'].map((path) => ({
         path,
         loadComponent: () =>

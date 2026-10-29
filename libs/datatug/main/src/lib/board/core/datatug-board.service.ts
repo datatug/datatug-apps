@@ -1,14 +1,13 @@
+import { IProjectRef, isLocalProjectRef } from '../../core/project-context';
+import { StoreApiService } from '../../services/repo/store-api.service';
 import { Injectable, inject } from '@angular/core';
 import { Observable, throwError } from 'rxjs';
 import { map } from 'rxjs/operators';
-import { ISneatApiService } from '@sneat/api';
-import { DatatugApiService } from '../../services/base/datatug-api.service';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
 import { isSharedProjectRef } from '../../core/project-context';
 import { Board } from '@datatug/board-models';
 import { CreateNamedRequest } from '../../dto/requests';
 import { IProjBoard } from '../../models/definition/project';
-import { ICreateProjectItemRequest } from '../../services/project/project.service';
 import { GithubProjectReaderService } from '../../services/repo/github/github-project-reader.service';
 import { GITHUB_READ_ONLY_MESSAGE } from '../../services/repo/store-api.service';
 
@@ -25,11 +24,7 @@ const isGithubStoreId = (storeId: string): boolean =>
 // existing `DatatugNavService` precedent.
 @Injectable({ providedIn: 'root' })
 export class DatatugBoardService {
-  // Injected directly, not via `SneatApiServiceFactory` — see the longer note
-  // in `ProjectService`: the factory called `inject()` inside a method, which
-  // throws NG0203 when the call originates from a UI event handler.
-  private readonly sneatApiService: ISneatApiService =
-    inject(DatatugApiService);
+  private readonly store = inject(StoreApiService);
   private readonly githubReader = inject(GithubProjectReaderService);
 
   getBoard(
@@ -83,13 +78,14 @@ export class DatatugBoardService {
     if (isGithubStoreId(projectRef.storeId)) {
       return throwError(() => new Error(GITHUB_READ_ONLY_MESSAGE));
     }
-    return this.sneatApiService.post<ICreateProjectItemRequest, { id: string }>(
-      `datatug/boards/create_board?project=${projectRef.projectId}&store=${projectRef.storeId}`,
-      { title: request.name, folder: '~' },
-      {
-        params: { project: projectRef.projectId },
-      },
-    );
+    if (!isLocalProjectRef(projectRef) || projectRef.projectApi || projectRef.branch) return throwError(() => new Error('Board creation requires an editable local project.'));
+    return this.store.post<IProjBoard>(projectRef.storeId, '/boards/create_board', { title: request.name, folder: '~' }, {params: { project: projectRef.projectId }});
     // return this.repoProviderService.post<IProjBoard>(projectRef.storeId, '/datatug/boards/create_board', {title}, {params: {project: projectRef.projectId}});
   }
+  deleteBoard(ref: IProjectRef, id: string): Observable<void> {
+    if (!isLocalProjectRef(ref) || ref.projectApi || ref.branch || !id)
+      return throwError(() => new Error('Board deletion requires an editable local project.'));
+    return this.store.delete<void>(ref.storeId, '/boards/delete_board', {params: {project: ref.projectId, id}});
+  }
+
 }

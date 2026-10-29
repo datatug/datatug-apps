@@ -13,6 +13,7 @@ import {
   PublicScenarioNotFoundError,
 } from './public-scenario-catalog';
 import { PublicScenariosPageComponent } from './public-scenarios-page.component';
+import { ProjectMutationService } from '../services/project/project-mutation.service';
 
 const scenario: InvestigationScenario = {
   id: 'chinook-customer-coverage-walkthrough',
@@ -77,9 +78,18 @@ describe('PublicScenariosPageComponent', () => {
     expect(
       fixture.nativeElement.querySelector('ion-item h2')?.textContent,
     ).toContain(scenario.title);
-    expect(text).not.toMatch(
-      /New Case|New Scenario|Apply Scenario|Edit Scenario/,
-    );
+    expect(text).toContain('New Scenario');
+    expect(text).not.toMatch(/New Case|Apply Scenario|Edit Scenario/);
+  });
+
+  it('offers native project Fork before a demo creation action', async () => {
+    const allow = vi.spyOn(TestBed.inject(ProjectMutationService), 'allow').mockResolvedValue(false);
+    const fixture = TestBed.createComponent(PublicScenariosPageComponent);
+    fixture.detectChanges(); await fixture.whenStable();
+    (fixture.nativeElement.querySelector('[aria-label="New Scenario"]') as HTMLElement).click();
+    await fixture.whenStable();
+    expect(allow).toHaveBeenCalledWith(DEMO_PROJECT_REF, 'New Scenario');
+    expect(catalog.list).toHaveBeenCalledOnce();
   });
 
   it('filters and sorts the scenario list card, newest first with undated last', async () => {

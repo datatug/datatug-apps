@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, signal } from '@angular/core';
 import { IonPopover } from '@ionic/angular';
 import { By } from '@angular/platform-browser';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -12,6 +12,8 @@ import { ContextCapabilities, ContextSession, contextScopeKey } from './session-
 import { LegacyContextImportService } from './legacy-context-import.service';
 import { SessionWorkspaceShellComponent } from './session-workspace-shell.component';
 import { SESSION_DEVICE_DRAFTS, SessionWorkspaceService } from './session-workspace.service';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { AgentContextService } from '@sneat/datatug-semantic';
 
 @Component({ selector: 'sneat-auth-panel', template: '', standalone: true })
 class AuthPanelStubComponent {
@@ -26,6 +28,7 @@ describe('SessionWorkspaceShellComponent auth lifecycle', () => {
   let routeQuery: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let authState: BehaviorSubject<{ status: string; user?: { uid: string } }>;
   let api: { capabilities: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn>; command: ReturnType<typeof vi.fn> };
+  let manage: ReturnType<typeof vi.fn<ProjectLifecycleService['manage']>>;
   const environment = { environmentId: 'uat', identityDomain: 'workspace' };
   const caps: ContextCapabilities = {
     schemaVersion: 1,
@@ -38,6 +41,7 @@ describe('SessionWorkspaceShellComponent auth lifecycle', () => {
   const projectUrl = '/project/http-localhost:8989/shop/tree/HEAD/demo/-/sessions';
 
   beforeEach(async () => {
+    manage = vi.fn<ProjectLifecycleService['manage']>().mockResolvedValue(undefined);
     authState = new BehaviorSubject({ status: 'notAuthenticated' });
     api = {
       capabilities: vi.fn()
@@ -68,6 +72,8 @@ describe('SessionWorkspaceShellComponent auth lifecycle', () => {
       imports: [SessionWorkspaceShellComponent],
       providers: [
         SessionWorkspaceService,
+        {provide: ProjectLifecycleService, useValue: {manage}},
+        {provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: signal('agent-a')})}},
         { provide: SessionContextApiService, useValue: { ...api, read: vi.fn(), operation: vi.fn(), run: vi.fn() } },
         { provide: SESSION_DEVICE_DRAFTS, useValue: { read: vi.fn(), write: vi.fn(), readPending: vi.fn(), writePending: vi.fn(), removePending: vi.fn() } },
         { provide: LegacyContextImportService, useValue: {} },
@@ -81,6 +87,48 @@ describe('SessionWorkspaceShellComponent auth lifecycle', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(SessionWorkspaceShellComponent);
     fixture.detectChanges();
+  });
+
+  async function loadedSession(verified = true): Promise<void> {
+    await fixture.whenStable();
+    const operationScope = {storage: 'local', project: 'shop', databaseId: 'ops', projectId: 'shop', namespaceId: 'a'.repeat(64)};
+    api.capabilities.mockResolvedValue({...caps, operationScope: verified ? operationScope : undefined});
+    const session: ContextSession = {schemaVersion: 1, id: 'saved', owner: 'actor-1', databaseId: 'ops', projectId: 'shop', title: 'Saved', state: 'stopped', version: 1, defaultBagId: 'bag', bagIds: ['bag'], contextSetId: 'set', createdAt: '', updatedAt: ''};
+    vi.mocked(TestBed.inject(SessionContextApiService).read).mockResolvedValue({session, bags: [{id: 'bag', sessionId: 'saved', title: 'Bag', scope: environment, version: 1, entryIds: []}], entries: [], revisions: [], contextSet: {id: 'set', sessionId: 'saved', enabled: false, slots: [{scope: environment, bagId: 'bag', bagVersion: 1, version: 1, entries: []}], createdAt: ''}});
+    routeParams.next(convertToParamMap({storeId: 'http-localhost:8989', projectId: 'shop'}));
+    await fixture.whenStable();
+    Object.assign(TestBed.inject(Router), {url: '/store/http-localhost:8989/project/shop/sessions/saved/overview'});
+    await TestBed.inject(SessionWorkspaceService).focus('saved');
+    await fixture.whenStable();
+  }
+
+  it('uses the verified namespace/session ID and invalidates the open scope synchronously on draft edits', async () => {
+    await loadedSession();
+    const component = fixture.componentInstance;
+    const saved = component.workspace.session();
+    if (!saved) throw new Error('Session must be freshly loaded.');
+    expect(component.workspace.managementCurrent({storeId: 'http-localhost:8989', projectId: 'shop'}, saved)).toBe(true);
+    expect(component.canManageSession()).toBe(true);
+    await component.manageSession();
+    expect(manage).toHaveBeenCalledWith(expect.objectContaining({projectId: 'shop'}), {kind: 'session', id: `${'a'.repeat(64)}/saved`}, 'Saved', expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    const current = manage.mock.calls[0][3]?.scopeCurrent;
+    expect(current?.()).toBe(true);
+    component.workspace.setComposer('unsent draft');
+    expect(current?.()).toBe(false);
+    await component.manageSession();
+    expect(manage).toHaveBeenCalledOnce();
+  });
+  it('shows why lifecycle is unavailable when the provider has no namespace and never sends a raw session ID', async () => {
+    await loadedSession(false);
+    const component = fixture.componentInstance;
+    expect(component.canManageSession()).toBe(false);
+    expect(component.sessionManagementUnavailable()).toContain('verified storage namespace');
+    await component.manageSession();
+    expect(manage).not.toHaveBeenCalled();
+    const button = fixture.nativeElement.querySelector('ion-button[title^="Session management"]');
+    expect(button?.disabled).toBe(true);
+    expect(button?.shadowRoot?.querySelector('button')?.getAttribute('aria-label')).toBe('Manage session');
+    expect([...fixture.nativeElement.querySelectorAll('ion-button')].filter((button: Element) => button.textContent?.trim() === 'Delete')).toEqual([]);
   });
 
   it('offers only the metadata-supported overview for the selected native Bag scope', async () => {

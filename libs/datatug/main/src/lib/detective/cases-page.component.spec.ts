@@ -17,6 +17,7 @@ import { DatatugNavContextService } from '../services/nav/datatug-nav-context.se
 import { CasesPageComponent } from './cases-page.component';
 import { DetectiveClientService } from './detective-client.service';
 import { DetectiveCase, DetectiveState } from './models';
+import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 
 const savedCase: DetectiveCase = {
   id: 'case-1',
@@ -50,6 +51,7 @@ const state: DetectiveState = {
 };
 
 describe('CasesPageComponent knowledge draft retry', () => {
+  const lifecycle = { manage: vi.fn() };
   const client = {
     state: vi.fn(),
     linkedIncidents: vi.fn(),
@@ -70,6 +72,7 @@ describe('CasesPageComponent knowledge draft retry', () => {
       imports: [CasesPageComponent],
       providers: [
         { provide: DetectiveClientService, useValue: client },
+        { provide: ProjectLifecycleService, useValue: lifecycle },
         {
           provide: DatatugNavContextService,
           useValue: {
@@ -146,6 +149,44 @@ describe('CasesPageComponent knowledge draft retry', () => {
     expect(titles()).toEqual(['Beta']);
   });
 
+  it('opens shared usage review for a Case without sending an archive status update', async () => {
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const page = fixture.componentInstance as unknown as { manageCase(): Promise<boolean> };
+    lifecycle.manage.mockResolvedValue(undefined);
+    expect(await page.manageCase()).toBe(false);
+    expect(lifecycle.manage).toHaveBeenCalledWith(
+      { storeId: 'firestore', spaceID: 'space-1', projectId: 'project-1' },
+      { kind: 'case', id: savedCase.id }, savedCase.title, expect.objectContaining({scopeCurrent: expect.any(Function)}),
+    );
+    expect(client.incidentAction).not.toHaveBeenCalled();
+  });
+
+  it('opens shared Scenario management only for an exact saved catalog row', async () => {
+    const scenario = {id: 'saved-guide', title: 'Saved guide', version: 1, inputs: [], steps: []};
+    client.state.mockReturnValue(of({...state, scenarios: [scenario]}));
+    lifecycle.manage.mockResolvedValue(undefined);
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges(); await fixture.whenStable();
+    const page = fixture.componentInstance as unknown as {manageScenario(item: typeof scenario): Promise<void>};
+    await page.manageScenario({...scenario});
+    expect(lifecycle.manage).not.toHaveBeenCalled();
+    await page.manageScenario(scenario);
+    expect(lifecycle.manage).toHaveBeenCalledWith(expect.objectContaining({projectId: 'project-1'}), {kind: 'scenario', id: scenario.id}, scenario.title, expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    fixture.destroy();
+    const options = lifecycle.manage.mock.calls[0][3] as {scopeCurrent(): boolean};
+    expect(options.scopeCurrent()).toBe(false);
+  });
+  it('rejects a stale Case immediately after a project switch before effects clear the detail', async () => {
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges(); await fixture.whenStable();
+    const project = TestBed.inject(DatatugNavContextService).currentProject as BehaviorSubject<{ref: {storeId: string; spaceID: string; projectId: string}}>;
+    project.next({ref: {storeId: 'firestore', spaceID: 'space-1', projectId: 'another-project'}});
+    expect(await (fixture.componentInstance as unknown as {manageCase(): Promise<boolean>}).manageCase()).toBe(false);
+    expect(lifecycle.manage).not.toHaveBeenCalled();
+  });
+
   it('routes canonical metadata editing to Work and rejects duplicate lifecycle mutations', async () => {
     const fixture = TestBed.createComponent(CasesPageComponent);
     fixture.detectChanges();
@@ -155,7 +196,7 @@ describe('CasesPageComponent knowledge draft retry', () => {
       startEdit(): void;
       closeCase(): Promise<boolean>;
       reopenCase(): Promise<boolean>;
-      archiveCase(): Promise<boolean>;
+      manageCase(): Promise<boolean>;
     };
     page.state.set({
       ...state,
@@ -167,7 +208,7 @@ describe('CasesPageComponent knowledge draft retry', () => {
     );
     expect(await page.closeCase()).toBe(false);
     expect(await page.reopenCase()).toBe(false);
-    expect(await page.archiveCase()).toBe(false);
+    expect(await page.manageCase()).toBe(false);
   });
 
   it('reuses the real proposal identity when Case version advances after a lost acknowledgment', async () => {

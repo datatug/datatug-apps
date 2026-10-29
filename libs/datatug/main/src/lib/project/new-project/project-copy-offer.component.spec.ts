@@ -5,16 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectCopyOfferComponent } from './project-copy-offer.component';
 import { LocalDemoDbService } from '../../demo-sqlite/local-demodb.service';
 import { demoSqliteCatalog } from '../../queries/demo-sqlite-catalog';
-import { NewProjectService } from './new-project.service';
-import { resolveDemoProjectCopySource } from './github-project-copy-source';
-vi.mock('./github-project-copy-source', async (importOriginal) => ({ ...await importOriginal<typeof import('./github-project-copy-source')>(), resolveDemoProjectCopySource: vi.fn() }));
-const source = { kind: 'github-project' as const, repositoryID: 42, owner: 'datatug', name: 'demo', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
+import { ProjectMutationService } from '../../services/project/project-mutation.service';
 async function setup(dataset = 'demo') {
-  const navigate = vi.fn();
+  const navigate = vi.fn(async () => undefined);
   const navigation = new Subject<NavigationStart>();
   const runtimeSession = { entry: demoSqliteCatalog.chinook, state: () => ({ kind: 'ready' }), export: vi.fn(async () => new Uint8Array([83, 81, 76])) };
   await TestBed.configureTestingModule({ imports: [ProjectCopyOfferComponent], providers: [{ provide: Router, useValue: { events: navigation } }, { provide: LocalDemoDbService, useValue: { peek: () => runtimeSession } }] })
-    .overrideComponent(ProjectCopyOfferComponent, { set: { providers: [{ provide: NewProjectService, useValue: { navigateToNewProjectPage: navigate } }] } }).compileComponents();
+    .overrideComponent(ProjectCopyOfferComponent, { set: { providers: [{ provide: ProjectMutationService, useValue: { fork: navigate } }] } }).compileComponents();
   const fixture = TestBed.createComponent(ProjectCopyOfferComponent);
   fixture.componentRef.setInput('dataset', dataset);
   fixture.detectChanges();
@@ -23,48 +20,10 @@ async function setup(dataset = 'demo') {
 beforeEach(() => sessionStorage.clear());
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 describe('project copy offer', () => {
-  it('shows lookup failure and lets the user retry the selected source', async () => {
-    const h = await setup();
-    vi.mocked(resolveDemoProjectCopySource).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(source);
-    await h.component.copyToGithub();
-    await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.textContent).toContain('could not be verified');
-    expect(h.navigate).not.toHaveBeenCalled();
-    await h.component.copyToGithub();
-    expect(h.navigate).toHaveBeenCalledWith('github', undefined, undefined, source, expect.any(String));
+  it('uses the native fork handoff without materializing individual project files', async () => {
+    const h = await setup(); await h.component.copyToGithub();
+    expect(h.navigate).toHaveBeenCalledOnce();
   });
-  it('does not navigate away if the user dismisses while the source is resolving', async () => {
-    let resolve: ((value: typeof source) => void) | undefined;
-    vi.mocked(resolveDemoProjectCopySource).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    const h = await setup();
-    const pending = h.component.copyToGithub();
-    h.component.dismiss();
-    resolve?.(source);
-    await pending;
-    expect(h.navigate).not.toHaveBeenCalled();
-  });
-  it('does not redirect after the offer is destroyed during source lookup', async () => {
-    let resolve: ((value: typeof source) => void) | undefined;
-    vi.mocked(resolveDemoProjectCopySource).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    const h = await setup();
-    const pending = h.component.copyToGithub();
-    h.fixture.destroy();
-    resolve?.(source);
-    await pending;
-    expect(h.navigate).not.toHaveBeenCalled();
-  });
-
-  it('does not redirect after navigation away when Ionic retains the page', async () => {
-    let resolve: ((value: typeof source) => void) | undefined;
-    vi.mocked(resolveDemoProjectCopySource).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    const h = await setup();
-    const pending = h.component.copyToGithub();
-    h.navigation.next(new NavigationStart(2, '/demo/sqlite'));
-    resolve?.(source);
-    await pending;
-    expect(h.navigate).not.toHaveBeenCalled();
-  });
-
   it('remembers dismissal across component recreation and scopes it to the dataset', async () => {
     const h = await setup('northwind');
     h.component.dismiss();
@@ -83,21 +42,6 @@ describe('project copy offer', () => {
     await recreated.whenStable();
     expect(recreated.nativeElement.querySelector('[data-testid=project-copy-github]')).not.toBeNull();
     expect(recreated.nativeElement.querySelector('[data-testid=project-copy-local]')).not.toBeNull();
-  });
-
-  it.each(['dismiss', 'navigation', 'dataset'] as const)('ignores late source errors after %s', async (action) => {
-    let reject: ((error: Error) => void) | undefined;
-    vi.mocked(resolveDemoProjectCopySource).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
-    const h = await setup('late-error');
-    const pending = h.component.copyToGithub();
-    if (action === 'dismiss') { h.component.dismiss(); h.component.reopen(); }
-    else if (action === 'navigation') h.navigation.next(new NavigationStart(2, '/demo/sqlite'));
-    else { h.fixture.componentRef.setInput('dataset', 'another-dataset'); h.fixture.detectChanges(); }
-    reject?.(new Error('offline'));
-    await pending;
-    expect(h.component.error()).toBeUndefined();
-    expect(h.component.resolving()).toBe(false);
-    expect(h.navigate).not.toHaveBeenCalled();
   });
 
   it('downloads the active edited bytes with a safe filename and releases the URL', async () => {

@@ -1,43 +1,56 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start"
       ><ion-menu-button /><ion-back-button [defaultHref]="defaultBackUrl"
     /></ion-buttons>
     <sneat-datatug-page-title
-      [pageTitle]="'Environment: ' + presentation().label"
+      [pageTitle]="presentation().label + ' environment'"
     />
+    <ion-buttons slot="end">
+      <ion-button class="manage-action" aria-label="Add connection" [title]="supportsAddConnection() ? 'Add connection' : 'Adding connections requires a local DataTug agent.'"
+        [disabled]="!canManage() || !supportsAddConnection() || error() || managing() || addingConnection()" (click)="addConnection()">
+        <ion-icon slot="start" [icon]="addIcon" aria-hidden="true" /><span class="connection-long">Add connection</span><span class="connection-short">Add</span>
+      </ion-button>
+      <ion-button fill="clear" color="medium" class="manage-action" aria-label="Manage environment" title="Manage environment"
+        [disabled]="!canManage() || error() || managing() || addingConnection()" (click)="manageEnvironment()">
+        <ion-icon slot="icon-only" [icon]="manageIcon" aria-hidden="true" />
+      </ion-button>
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
+  <sneat-datatug-page-content>
   <ion-card>
+    <ion-item-divider color="light"><ion-label>Data connections</ion-label></ion-item-divider>
     <ion-list lines="full">
       <ion-item
-        [color]="presentation().tone"
+        [color]="presentation().safetyLabel ? presentation().tone : undefined"
         data-testid="environment-identity"
       >
         <ion-icon
           slot="start"
           [icon]="presentation().icon"
+          [color]="presentation().safetyLabel ? undefined : 'medium'"
           aria-hidden="true"
         />
         <ion-label
           ><h2>{{ presentation().label }}</h2>
-          @if (env(); as summary) {
-            <p>Environment ID: {{ summary.id }}</p>
-          }
-          @if (presentation().safetyLabel; as safety) {
-            <p>{{ safety }}</p>
-          }
+          <p>Environment ID: {{ env()?.id || presentation().label }}</p>
+          <p [hidden]="!presentation().safetyLabel">{{ presentation().safetyLabel }}</p>
         </ion-label>
       </ion-item>
-      <ion-item color="light"
-        ><ion-label><h2>Data connections</h2></ion-label></ion-item
-      >
+      @if (managementError()) {
+        <ion-item lines="none"><ion-label color="danger" role="alert">{{ managementError() }}</ion-label></ion-item>
+      }
       @if (error()) {
         <ion-item
           ><ion-label color="danger"
-            >Could not load this environment. Refresh to try again.</ion-label
-          ></ion-item
+            >{{ unavailableMessage() || 'Could not load this environment.' }}</ion-label
+          >@if (unavailableMessage()) {
+            <ion-button slot="end" fill="clear" [href]="defaultBackUrl">Environments</ion-button>
+          } @else {
+            <ion-button slot="end" fill="clear" [disabled]="managing()" (click)="retry()">Retry</ion-button>
+          }</ion-item
         >
       } @else if (env(); as summary) {
         @for (server of summary.dbServers || []; track $index) {
@@ -87,20 +100,34 @@
           >
         }
         @if (summary.editionConnections?.length) {
-          <ion-item color="light"
+          <ion-item-divider color="light"
             ><ion-label
-              ><h3>Edition assignments</h3>
-              <p>
-                References configured in this environment. These assignments do
-                not enable browser query execution; use a configured DataTug
-                client to connect.
-              </p>
-            </ion-label></ion-item
+              ><h3>Assigned connections</h3>
+            </ion-label></ion-item-divider
           >
+          @if (databaseLinksLoading()) {
+            <ion-item><ion-label color="medium" role="status">Checking database links…</ion-label></ion-item>
+          }
+          @if (databaseLinksError()) {
+            <ion-item><ion-label color="danger" role="alert">Database links could not be loaded.</ion-label><ion-button slot="end" fill="clear" (click)="retry()">Retry</ion-button></ion-item>
+          }
           @for (connection of summary.editionConnections; track connection) {
-            <ion-item data-testid="edition-assignment"
-              ><ion-label>{{ connection }}</ion-label></ion-item
-            >
+            @if (databaseForConnection(connection); as database) {
+              <ion-item data-testid="edition-assignment" [href]="databaseHref(database)" detail (click)="openDatabase($event, database)">
+                <ion-label><h3>{{ database.title || database.id }}</h3><p>{{ connection }} · Browse tables and start a query</p></ion-label>
+              </ion-item>
+            } @else {
+              <ion-item data-testid="edition-assignment"><ion-label>{{ connection }}</ion-label></ion-item>
+            }
+          }
+          @if (legacyAssignments().length) {
+            <ion-item lines="none"><ion-label>
+              <p>
+                Other assignments reference configured connections. Assignment
+                alone does not enable browser query execution; use a configured
+                DataTug client to connect.
+              </p>
+            </ion-label></ion-item>
           }
         }
         @if (
@@ -122,4 +149,5 @@
       }
     </ion-list>
   </ion-card>
+  </sneat-datatug-page-content>
 </ion-content>

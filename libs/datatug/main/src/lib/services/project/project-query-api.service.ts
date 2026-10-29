@@ -1,3 +1,4 @@
+import type { ProjectObjectRef, ProjectLifecycleReview, ProjectLifecycleWrite, ProjectLifecycleAck, ProjectLifecycleCatalog, ProjectLifecycleContext } from '../../project/lifecycle/project-lifecycle-contract';
 import type { SemanticMeaningScope } from '../../queries/semantic-mapping';
 import type { ProjectMeaningAck, ProjectMeaningsCatalog, ProjectMeaningWrite } from '../../meanings/project-meanings-contract';
 import type { GithubProjectCopySource } from '../../project/new-project/github-project-copy-source';
@@ -513,6 +514,14 @@ export class ProjectQueryApiService {
     });
   }
 
+  publicOvdbConnectionState<T>(ref: IProjectRef, environment: string, database: string): Observable<T> {
+    return this.get<T>(ref, 'connections/public_ovdb_state', {
+      environment, database,
+      ...(ref.branch !== undefined ? {branch: ref.branch} : {}),
+      ...(ref.projectApi !== undefined ? {projectApi: ref.projectApi} : {}),
+    });
+  }
+
   environmentOperation<T>(
     ref: IProjectRef,
     path: string,
@@ -551,6 +560,38 @@ export class ProjectQueryApiService {
         ? this.api.post<ProjectMeaningAck>('datatug/meanings/change', body, { retryUnauthorizedOnce: false })
         : this.http.post<ProjectMeaningAck>(buildAgentUrl(ref.storeId, '/meanings/change'), body);
     });
+  }
+
+  lifecycleCatalog(ref: IProjectRef, archived: boolean, context?: ProjectLifecycleContext): Observable<ProjectLifecycleCatalog> {
+    return defer(() => {
+      const branch = this.meaningScope(ref).branch;
+      return this.get<ProjectLifecycleCatalog>(ref, 'projects/lifecycle/catalog', {
+        archived: String(archived),
+        ...(context?.environment ? {environment: context.environment} : {}),
+        ...(branch !== undefined ? {branch} : {}),
+        ...(ref.projectApi !== undefined ? {projectApi: ref.projectApi} : {}),
+      });
+    });
+  }
+
+  lifecycleReview(ref: IProjectRef, object: ProjectObjectRef, context?: {readonly environment?: string}): Observable<ProjectLifecycleReview> {
+    return defer(() => {
+      const branch = this.meaningScope(ref).branch;
+      return this.get<ProjectLifecycleReview>(ref, 'projects/lifecycle/review', {
+        kind: object.kind, id: object.id,
+        ...(context?.environment ? {environment: context.environment} : {}),
+        ...(branch !== undefined ? {branch} : {}),
+        ...(ref.projectApi !== undefined ? {projectApi: ref.projectApi} : {}),
+      });
+    });
+  }
+
+  lifecycleChange(ref: IProjectRef, write: ProjectLifecycleWrite): Observable<ProjectLifecycleAck> {
+    return defer(() => this.environmentOperation<ProjectLifecycleAck>(ref, 'projects/lifecycle/change', {
+      ...this.meaningScope(ref),
+      ...(ref.projectApi !== undefined ? {projectApi: ref.projectApi} : {}),
+      ...write,
+    }));
   }
 
   capabilities(ref: IProjectRef): Observable<ProjectQueryCapabilities> {

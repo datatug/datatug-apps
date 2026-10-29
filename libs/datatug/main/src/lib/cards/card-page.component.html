@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-back-button [defaultHref]="ctx.href('cards')" />
       <ion-menu-button />
@@ -8,16 +8,15 @@
       [pageTitle]="isNew ? 'New card' : card().title || 'Card'"
     />
     <ion-buttons slot="end">
-      @if (!isNew && ctx.canDelete()) {
+      @if (!isNew && ctx.ref()) {
         <ion-button
-          color="danger"
           fill="clear"
-          data-action="delete"
-          [disabled]="saving() || loading()"
-          (click)="confirmDelete()"
+          data-action="manage"
+          aria-label="Manage card" title="Manage card"
+          [disabled]="saving() || loading() || dirty()"
+          (click)="manageCard()"
         >
-          <ion-icon slot="start" name="trash-outline" />
-          Delete
+          <ion-icon slot="icon-only" name="ellipsis-vertical" />
         </ion-button>
       }
       @if (ctx.canWrite()) {

@@ -7,9 +7,9 @@
     <sneat-datatug-page-title pageTitle="Servers" />
     @if (tab === 'db') {
       <ion-buttons slot="end">
-        <ion-button (click)="addDbServer()">
+        <ion-button class="datatug-primary-action" aria-label="Add DB server" (click)="addDbServer()">
           <ion-icon name="add-outline" slot="start" aria-hidden="true" />
-          Add DB server
+          <span class="action-label">Add DB server</span><span class="action-label-short" aria-hidden="true">Server</span>
         </ion-button>
       </ion-buttons>
     }

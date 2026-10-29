@@ -1,27 +1,25 @@
 import { NavigationStart, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
-import { IonButton, IonCard, IonCardContent, IonCardHeader, IonCardTitle, IonInput } from '@ionic/angular';
+import { IonButton, IonCard, IonCardContent, IonItemDivider, IonLabel, IonInput } from '@ionic/angular';
 import { LocalDemoDbService } from '../../demo-sqlite/local-demodb.service';
-import { DemoProjectContinuationService } from './demo-project-continuation.service';
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
+import { ProjectMutationService } from '../../services/project/project-mutation.service';
 import { demoCopySlug, demoExportError, localCopyCommands } from './demo-local-copy';
 import { ProjectCopyOfferSessionService } from './project-copy-offer-session.service';
-import { NewProjectService } from './new-project.service';
-import { resolveDemoProjectCopySource } from './github-project-copy-source';
 
 @Component({
   selector: 'sneat-datatug-project-copy-offer',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonCard, IonCardContent, IonCardHeader, IonCardTitle, IonInput],
-  providers: [NewProjectService],
+  imports: [IonButton, IonCard, IonCardContent, IonItemDivider, IonLabel, IonInput],
   styles: 'pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }',
   template: `
     @if (expanded()) {
       <ion-card data-testid="project-copy-offer">
-        <ion-card-header><ion-card-title>Make this DataTug project yours</ion-card-title></ion-card-header>
+        <ion-item-divider color="light"><ion-label>Make this DataTug project yours</ion-label></ion-item-divider>
         <ion-card-content>
-          <p>Your editable SQLite copy is ready. You can keep exploring, or copy the DataTug demo project in either of these two ways.</p>
-          <ion-button data-testid="project-copy-github" [disabled]="resolving()" (click)="copyToGithub()">{{ resolving() ? 'Verifying source…' : 'Copy this demo project to GitHub' }}</ion-button>
+          <p>Your editable SQLite copy is ready. You can keep exploring, or fork the repository on GitHub or clone it to your computer. Forking keeps the published files; download your edited SQLite separately to keep database changes.</p>
+          <ion-button data-testid="project-copy-github" [disabled]="resolving()" (click)="copyToGithub()">Fork project on GitHub</ion-button>
           <ion-button data-testid="project-copy-local" fill="outline" (click)="local.set(!local())">Clone a local Git repository</ion-button>
           @if (error()) { <p role="alert">{{ error() }}</p> }
           @if (local()) {
@@ -51,9 +49,8 @@ import { resolveDemoProjectCopySource } from './github-project-copy-source';
   `,
 })
 export class ProjectCopyOfferComponent {
-  private readonly newProject = inject(NewProjectService);
+  private readonly mutations = inject(ProjectMutationService);
   private readonly localDb = inject(LocalDemoDbService);
-  private readonly continuations = inject(DemoProjectContinuationService);
   readonly table = input<string>();
   private readonly session = inject(ProjectCopyOfferSessionService);
   readonly dataset = input('demo');
@@ -145,24 +142,9 @@ export class ProjectCopyOfferComponent {
 
   async copyToGithub(): Promise<void> {
     if (this.resolving()) return;
-    const generation = this.sourceGeneration() + 1;
-    this.sourceGeneration.set(generation);
+    const generation = this.sourceGeneration();
     this.resolving.set(true);
-    this.error.set(undefined);
-    try {
-      const source = await resolveDemoProjectCopySource();
-      if (generation === this.sourceGeneration() && this.expanded()) {
-        const session = this.localDb.peek(this.dataset());
-        if (!session || session.state().kind !== 'ready') { this.error.set('The edited browser database is no longer active. Return to the demo and reopen it explicitly before copying the project.'); return; }
-        const token = this.continuations.create({ dataset: session.entry.dataset, canonicalSha256: session.entry.sha256, table: this.table(), source });
-        this.newProject.navigateToNewProjectPage('github', undefined, undefined, source, token);
-      }
-    } catch {
-      if (generation === this.sourceGeneration() && this.expanded()) {
-        this.error.set('The source project revision could not be verified. Please try again.');
-      }
-    } finally {
-      if (generation === this.sourceGeneration()) this.resolving.set(false);
-    }
+    try { await this.mutations.fork(DEMO_PROJECT_REF); }
+    finally { if (generation === this.sourceGeneration()) this.resolving.set(false); }
   }
 }

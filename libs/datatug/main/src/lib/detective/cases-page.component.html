@@ -1,9 +1,11 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start"
       ><ion-menu-button /><ion-back-button [defaultHref]="casesUrl()"
     /></ion-buttons>
     <ion-title>Detective<sneat-datatug-business-clock /></ion-title>
+  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions primary="New Case" /></ion-buttons>
+  <ion-buttons slot="end">@if (!publicDemo() && !caseId() && state()?.capabilities?.canWrite) { <ion-button (click)="startNew()">New Case</ion-button> }</ion-buttons>
   </ion-toolbar>
 </ion-header>
 
@@ -280,6 +282,9 @@
                 [color]="item.status === 'active' ? 'primary' : 'medium'"
                 >{{ item.status }}</ion-badge
               >
+              @if (!item.workItemId) {
+                <ion-buttons slot="end"><ion-button fill="clear" color="medium" aria-label="Manage Case" title="Manage Case" [disabled]="busy()" (click)="manageCase()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons>
+              }
             </ion-item-divider>
             <ion-card-content>
               @if (item.workItemId) {
@@ -328,13 +333,6 @@
                     [disabled]="busy() || !state()?.capabilities?.canWrite"
                     (click)="reopenCase()"
                     >Reopen</ion-button
-                  >
-                  <ion-button
-                    fill="outline"
-                    color="medium"
-                    [disabled]="busy() || !state()?.capabilities?.canWrite"
-                    (click)="archiveCase()"
-                    >Archive</ion-button
                   >
                 }
               }
@@ -1270,16 +1268,7 @@
                 </p>
               }
             </ion-label>
-            <ion-button
-              slot="end"
-              [disabled]="!state()?.capabilities?.canWrite"
-              (click)="startNew()"
-              >{{
-                queryParams().get('incident')
-                  ? 'Create Case for Incident'
-                  : 'New Case'
-              }}</ion-button
-            >
+
           </ion-item-divider>
           <ion-card-content>
             <ion-item
@@ -1320,17 +1309,11 @@
         [(sort)]="scenarioSort"
         [(direction)]="scenarioDirection"
       >
+        <ion-button listActions fill="clear" [disabled]="!state()?.capabilities?.canWrite || busy()"
+          (click)="startScenario()">New Scenario</ion-button>
         <ion-item lines="full">
           <ion-label class="ion-text-wrap"
             ><p>Reusable manual paths through saved queries and Checks.</p></ion-label
-          >
-          <ion-button
-            slot="end"
-            fill="outline"
-            size="small"
-            [disabled]="!state()?.capabilities?.canWrite"
-            (click)="startScenario()"
-            >New Scenario</ion-button
           >
         </ion-item>
         <ion-list listRows>
@@ -1351,6 +1334,12 @@
                   </p>
                 </a>
               </ion-label>
+              <ion-button
+                slot="end"
+                fill="clear"
+                [disabled]="busy() || loading() || !!managingScenario() || !!scenarioDraft()"
+                (click)="manageScenario(row.scenario)"
+                [attr.aria-label]="'Manage Scenario ' + row.scenario.title">Manage</ion-button>
               <ion-button
                 slot="end"
                 fill="clear"

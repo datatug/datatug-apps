@@ -5,6 +5,7 @@ import {RouterTestingHarness} from '@angular/router/testing';
 import {Subject, finalize, of, throwError} from 'rxjs';
 import {DataModelsPageComponent} from './data-models-page.component';
 import {NativeDataModelsService, MEANINGGRAPH_CATALOG_FETCH, MEANINGGRAPH_CATALOG_PIN, type DataModelDetail, type DataModelSummary} from '../../../logical-models/native-data-models.service';
+import {DatatugNavContextService} from '../../../services/nav/datatug-nav-context.service';
 import {modelAST, nativeFixture} from '../../../logical-models/native-data-models.spec-helper';
 
 const COMMIT_A = 'a'.repeat(40);
@@ -45,6 +46,8 @@ async function setup(service: Record<string, unknown>) {
   await TestBed.configureTestingModule({
     providers: [
       provideRouter(routes),
+      // Standalone catalog routes have no selected project; render the real demo controls with that context.
+      {provide: DatatugNavContextService, useValue: {currentProject: of(undefined)}},
       {provide: NativeDataModelsService, useValue: service},
     ],
   })
@@ -67,6 +70,7 @@ describe('DataModelsPageComponent', () => {
     TestBed.resetTestingModule();
     await TestBed.configureTestingModule({providers: [
       provideRouter(routes),
+      {provide: DatatugNavContextService, useValue: {currentProject: of(undefined)}},
       {provide: MEANINGGRAPH_CATALOG_PIN, useValue: await source.publish()},
       {provide: MEANINGGRAPH_CATALOG_FETCH, useValue: source.http},
     ]}).overrideComponent(DataModelsPageComponent, {set: {schemas: [CUSTOM_ELEMENTS_SCHEMA]}}).compileComponents();

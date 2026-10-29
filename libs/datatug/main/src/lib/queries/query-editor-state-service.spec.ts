@@ -1,3 +1,4 @@
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import coreComparison from './testdata/core-v070-query-comparison.json';
 import { TestBed } from '@angular/core/testing';
 import { defer, EMPTY, firstValueFrom, from, of, Subject } from 'rxjs';
@@ -79,6 +80,13 @@ describe('QueryEditorStateService', () => {
         },
       ],
     });
+  });
+
+  it('refuses direct project saves to the public demo before calling a provider', async () => {
+    const service = TestBed.inject(QueryEditorStateService);
+    const state = service.newQuery({ id: 'draft', isNew: true, queryType: QueryType.SQL, request: {queryType: QueryType.SQL, text: 'SELECT 1'} as ITextQueryRequest });
+    await expect(firstValueFrom(service.saveQuery(state, DEMO_PROJECT_REF))).rejects.toThrow('Clone this read-only demo project');
+    expect(TestBed.inject(QueriesService).updateQuery).not.toHaveBeenCalled();
   });
 
   it('should be created', () => {

@@ -69,6 +69,10 @@ const emptyShellProjectRoutes: Routes = [
 ];
 
 export const datatugProjectRoutes: Routes = [
+  {
+    path: 'archived',
+    loadComponent: () => import('../project/lifecycle/archived-items-page.component').then(m => m.ArchivedItemsPageComponent),
+  },
   ...projectMeaningsRoutes,
   {
     path: 'data-models',

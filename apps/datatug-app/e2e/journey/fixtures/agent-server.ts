@@ -1,6 +1,6 @@
 import { test as base, expect } from '../../helpers/demodb-guard';
 import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
@@ -95,6 +95,7 @@ function seedPersonalQuery(
 }
 
 interface JourneyWorkerFixtures {
+  mutationAgentServer: AgentServer;
   agentServer: AgentServer;
   /** An admin agent whose project repository is a worker-owned temporary
    * copy. Incident journeys may persist and restart it without changing the
@@ -363,6 +364,8 @@ interface StartAgentOptions {
    * The copy excludes source `.git` metadata and any source `incidents/`
    * directory, making persisted incident assertions deterministic. */
   readonly isolateProject?: boolean;
+  /** Initialize only the worker-owned copy for branch-aware mutation tests. */
+  readonly initializeGit?: boolean;
   /** S174 — when set, `startAgent()` creates a fresh `t.TempDir()`-equivalent
    * directory, seeds it with one `<id>.query.json` for the demo project (via
    * {@link seedPersonalQuery}), and starts the child process with
@@ -414,6 +417,23 @@ async function startAgent(
       filter: (source) =>
         path.basename(source) !== '.git' && source !== sourceIncidentsDir,
     });
+    if (opts.initializeGit) {
+      // This acceptance repository represents an operator-owned project with
+      // no policy set. The original policy-protected demo stays untouched.
+      fs.rmSync(path.join(demoDir, 'policies'), {recursive: true, force: true});
+    }
+  }
+
+  if (opts.initializeGit) {
+    if (!isolatedProjectRoot) throw new Error('Mutation Git setup requires a worker-owned temporary project.');
+    try {
+      for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'DataTug mutation acceptance'], ['config', 'user.email', 'mutation-acceptance@datatug.test'], ['add', 'datatug-project.json'], ['commit', '-m', 'Initial acceptance fixture']]) {
+        execFileSync('git', args, {cwd: demoDir, stdio: 'ignore'});
+      }
+    } catch (error) {
+      fs.rmSync(isolatedProjectRoot, {recursive: true, force: true});
+      throw error;
+    }
   }
 
   // S174: seed `$DATATUG_PERSONAL_DIR` BEFORE spawning — the env var is read
@@ -772,6 +792,15 @@ export const test = base.extend<{}, JourneyWorkerFixtures>({
       await started.value.stop();
     },
     { scope: 'worker' },
+  ],
+  mutationAgentServer: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const started = await startAgent({as: 'admin', role: 'admin', label: 'mutation', workerIndex: workerInfo.workerIndex,
+        isolateProject: true, initializeGit: true, extraArgs: ['--allow-writes']});
+      if (!started.ok) { test.skip(true, started.skipReason); return; }
+      try { await use(started.value.server); } finally { await started.value.stop(); }
+    }, {scope: 'worker'},
   ],
   // S100 (J4, Feature core-investigation-loop "Restricted investigator") — its own
   // agent, restarted with `--as support --role support` rather than reusing

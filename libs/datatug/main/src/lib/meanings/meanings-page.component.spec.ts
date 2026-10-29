@@ -139,9 +139,11 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     );
     expect(fixture.nativeElement.textContent).not.toContain('Delete field');
   });
-  it('allows managed deletion despite incomplete optional repository discovery', async () => {
+  it('allows verified leaf deletion despite incomplete optional repository discovery', async () => {
     service.catalog.mockReturnValue(
-      of({ ...catalog, discoveryComplete: false }),
+      of({ ...catalog, lifecycleComplete: true, discoveryComplete: false,
+        entities: [{ ...catalog.entities[0], fields: [] }],
+      }),
     );
     data.next({ meaningMode: 'entity' });
     params.next(
@@ -149,6 +151,20 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     );
     const fixture = await render();
     expect(fixture.componentInstance.canDelete()).toBe(true);
+  });
+  it('disables deletion when retained history coverage is absent or incomplete', async () => {
+    const leaf = { ...catalog, entities: [{ ...catalog.entities[0], fields: [] }] };
+    service.catalog.mockReturnValue(of(leaf));
+    data.next({ meaningMode: 'entity' });
+    params.next(convertToParamMap({ document: 'project', concept: 'customer' }));
+    const fixture = await render();
+    expect(fixture.componentInstance.canDelete()).toBe(false);
+    fixture.componentInstance.catalog.set({ ...leaf, lifecycleComplete: false });
+    expect(fixture.componentInstance.canDelete()).toBe(false);
+    fixture.componentInstance.catalog.set({ ...leaf, lifecycleComplete: true });
+    expect(fixture.componentInstance.canDelete()).toBe(true);
+    fixture.componentInstance.catalog.set({ ...catalog, lifecycleComplete: true });
+    expect(fixture.componentInstance.canDelete()).toBe(false);
   });
   it('renders entity fields after an asynchronous load with no manual change detection', async () => {
     const response = new Subject<ProjectMeaningsCatalog>();

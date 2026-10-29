@@ -1,3 +1,4 @@
+import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { IProjectRef, equalProjectRef, isSharedProjectRef } from '../../../core/project-context';
 import { ProjectContextService } from '../../../services/project/project-context.service';
 import { readGithubProjectId } from '@datatug/project-address';
@@ -43,12 +44,15 @@ import { DbServerService } from '../../../services/unsorted/db-server.service';
 export class AddDbServerComponent implements OnDestroy {
   projectRef?: IProjectRef;
   private readonly context = inject(ProjectContextService);
+  readonly mutations = inject(ProjectMutationService);
+  async cloneDemo(): Promise<void> { const ref = this.ref; await this.modalCtrl.dismiss(); await this.mutations.fork(ref); }
+  isDemo(): boolean { return this.mutations.isDemo(this.ref); }
   readonly formError = signal('');
   private get ref(): IProjectRef | undefined { return this.projectRef ?? this.context.current; }
   readonlyConnection(): boolean { const ref = this.ref; return !ref || isSharedProjectRef(ref) || !!ref.projectApi || !!ref.branch || ['github','github.com'].includes(ref.storeId); }
   repositoryHref(): string | undefined {
     const ref = this.ref;
-    if (!ref || !['github','github.com'].includes(ref.storeId)) return undefined;
+    if (!ref || this.mutations.isDemo(ref) || !['github','github.com'].includes(ref.storeId)) return undefined;
     const parsed = readGithubProjectId(ref.projectId);
     if (!parsed.ok) return undefined;
     const address = parsed.id;

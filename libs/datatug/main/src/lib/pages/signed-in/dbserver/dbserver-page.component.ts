@@ -1,10 +1,11 @@
-import { Component, OnDestroy, inject, signal } from '@angular/core';
+import { Component, DestroyRef, Injector, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import {
   IonBackButton,
   IonBadge,
   IonButtons,
+  IonButton,
   IonCard,
   IonContent,
   IonHeader,
@@ -21,7 +22,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { map, takeUntil } from 'rxjs/operators';
-import { combineLatest, Subject } from 'rxjs';
+import { combineLatest, of, Subject, Subscription } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import {
   DbServerService,
@@ -36,6 +37,13 @@ import {
   getDbServerFromId,
 } from '../../../models/definition/apis/database';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+import { IProjectRef } from '../../../core/project-context';
+import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { projectItemScope } from '../../../project/lifecycle/project-item-scope';
+import { projectServerId } from '../../../project/lifecycle/project-server-identity';
+import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
+import { ellipsisVertical } from 'ionicons/icons';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
 
 @Component({
   selector: 'sneat-datatug-dbserver',
@@ -56,6 +64,8 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonHeader,
     IonToolbar,
     IonButtons,
+    IonButton,
+    PageContentComponent,
     IonBackButton,
     IonMenuButton,
     IonContent,
@@ -72,12 +82,28 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     FormsModule,
     IonText,
   ],
+  styles: ['ion-button { min-width: 44px; min-height: 44px; } ion-label { white-space: normal; overflow-wrap: anywhere; }'],
 })
 export class DbserverPageComponent implements OnDestroy {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly dbServerService = inject(DbServerService);
   private readonly projectContextService = inject(ProjectContextService);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly project = signal<IProjectRef | undefined>(undefined);
+  private readonly scope = projectItemScope(() => this.project(), () => this.dbServer());
+  private readonly loadedScope = signal<string | undefined>(undefined);
+  private readonly declaredServer = signal<IDbServer | undefined>(undefined);
+  private reads = new Subscription();
+  private requestedIdentity?: string;
+  readonly managing = signal(false);
+  readonly managementError = signal('');
+  readonly declarationError = signal('');
+  readonly summaryError = signal(false);
+  readonly catalogsError = signal(false);
+  readonly manageIcon = ellipsisVertical;
+  readonly canManage = computed(() => !!this.declaredServer() && this.loadedScope() === this.scope());
 
   tab: 'known' | 'unknown' = 'known';
   // Signals, not plain fields: this app is zoneless
@@ -106,11 +132,13 @@ export class DbserverPageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
 
   constructor() {
-    const dbServer$ = this.route.paramMap.pipe(
-      map((q) => {
+    const dbServer$ = combineLatest([this.route.paramMap, this.route.queryParamMap ?? of(undefined)]).pipe(
+      map(([q, query]) => {
         const id = q.get('dbServerId');
         const driver = q.get('dbDriver');
-        return driver && id ? getDbServerFromId(driver, id) : undefined;
+        const server = driver && id ? getDbServerFromId(driver, id) : undefined;
+        const path = query?.get('serverPath');
+        return server && path ? {...server, path} : server;
       }),
     );
     // `route.paramMap` and `projectContextService.current$` used to be two
@@ -132,30 +160,70 @@ export class DbserverPageComponent implements OnDestroy {
     combineLatest([dbServer$, this.projectContextService.current$])
       .pipe(takeUntil(this.destroyed))
       .subscribe(([dbServer, target]) => {
+        this.project.set(target);
         this.dbServer.set(dbServer);
-        if (dbServer && target) {
-          this.loadData();
-        }
+        this.loadData();
       });
+    effect(() => {
+      const identity = this.scope();
+      untracked(() => { if (identity !== this.requestedIdentity) this.loadData(); });
+    });
   }
 
   ngOnDestroy() {
     // console.log('DbserverPage.ngOnDestroy()');
     this.destroyed.next();
+    this.destroyed.complete();
+    this.reads.unsubscribe();
   }
 
   private loadData(): void {
+    this.reads.unsubscribe(); this.reads = new Subscription();
+    const identity = this.scope(), project = this.project(), server = this.dbServer();
+    this.requestedIdentity = identity;
+    this.loadedScope.set(undefined); this.declaredServer.set(undefined);
+    this.dbServerSummary.set(undefined); this.dbServerCatalogs.set(undefined); this.envs.set(undefined);
+    this.readOnlyNotice.set(undefined); this.summaryError.set(false); this.catalogsError.set(false); this.declarationError.set('');
+    if (!project || !server) return;
+    const current = () => !this.destroyRef.destroyed && identity === this.scope();
+    this.reads.add(this.dbServerService.getDbServers(project).subscribe({
+      next: rows => {
+        if (!current()) return;
+        const declared = rows.find(row => projectServerId(row.dbServer) === projectServerId(server));
+        if (!declared) { this.declarationError.set('This server is not declared in this project. Return to Servers to choose one.'); return; }
+        this.declaredServer.set(declared.dbServer); this.loadedScope.set(identity);
+      },
+      error: () => { if (current()) this.declarationError.set('The saved server could not be verified. Retry before managing it.'); },
+    }));
     this.loadSummary();
     this.loadCatalogs();
+  }
+
+  retry(): void { if (!this.managing()) this.loadData(); }
+
+  async manageServer(): Promise<void> {
+    const project = this.project(), server = this.declaredServer(), identity = this.loadedScope();
+    if (!project || !server || !identity || !this.canManage() || this.managing()) return;
+    const current = () => !this.destroyRef.destroyed && identity === this.scope() && server === this.declaredServer();
+    this.managing.set(true); this.managementError.set('');
+    try {
+      const id = projectServerId(server);
+      const result = await this.injector.get(ProjectLifecycleService).manage(project, {kind: 'server', id}, server.host || server.path || id, {scopeCurrent: current});
+      if (!current() || !result?.refresh) return;
+      if (result.action === 'archive' || result.action === 'delete') this.injector.get(DatatugNavService).goProject({ref: project}, 'servers', {replaceUrl: true});
+      else this.loadData();
+    } catch { if (current()) this.managementError.set('Project usage could not be opened. Try again.'); }
+    finally { this.managing.set(false); }
   }
 
   private loadSummary(): void {
     this.loadingSummary.set(true);
     const dbServer = this.dbServer();
+    const identity = this.scope();
     if (!dbServer) {
       return;
     }
-    this.dbServerService
+    this.reads.add(this.dbServerService
       .getDbServerSummary(dbServer)
       .pipe(
         takeUntil(this.destroyed),
@@ -163,6 +231,7 @@ export class DbserverPageComponent implements OnDestroy {
       )
       .subscribe({
         next: (dbServerSummary) => {
+          if (identity !== this.scope() || this.destroyRef.destroyed) return;
           this.loadingSummary.set(false);
           this.readOnlyNotice.set(undefined);
           this.dbServerSummary.set(dbServerSummary);
@@ -178,23 +247,26 @@ export class DbserverPageComponent implements OnDestroy {
           this.removeAddedCatalogs();
         },
         error: (err) => {
+          if (identity !== this.scope() || this.destroyRef.destroyed) return;
           this.loadingSummary.set(false);
           if (isGithubReadOnlyError(err)) {
             this.readOnlyNotice.set(GITHUB_DBSERVER_DETAIL_MESSAGE);
             return;
           }
+          this.summaryError.set(true);
           this.errorLogger.logError(err, 'Failed to load DB server summary');
         },
-      });
+      }));
   }
 
   private loadCatalogs(): void {
     this.loadingCatalogs.set(true);
     const dbServer = this.dbServer();
+    const identity = this.scope();
     if (!dbServer) {
       return;
     }
-    this.dbServerService
+    this.reads.add(this.dbServerService
       .getServerDatabases({ dbServer })
       .pipe(
         takeUntil(this.destroyed),
@@ -202,20 +274,23 @@ export class DbserverPageComponent implements OnDestroy {
       )
       .subscribe({
         next: (catalogs) => {
+          if (identity !== this.scope() || this.destroyRef.destroyed) return;
           this.loadingCatalogs.set(false);
           this.readOnlyNotice.set(undefined);
           this.dbServerCatalogs.set(catalogs);
           this.removeAddedCatalogs();
         },
         error: (err) => {
+          if (identity !== this.scope() || this.destroyRef.destroyed) return;
           this.loadingCatalogs.set(false);
           if (isGithubReadOnlyError(err)) {
             this.readOnlyNotice.set(GITHUB_DBSERVER_DETAIL_MESSAGE);
             return;
           }
+          this.catalogsError.set(true);
           this.errorLogger.logError(err, 'Failed to load DB catalogs');
         },
-      });
+      }));
   }
 
   private removeAddedCatalogs(): void {

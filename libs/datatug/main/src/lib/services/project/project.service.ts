@@ -227,7 +227,16 @@ export class ProjectService {
   /** One-shot read of the same cached summary watchProjectSummary() serves. */
   public getSummary(
     projectRef: IProjectRef,
+    forceReload = false,
   ): Observable<IProjectSummary | undefined> {
+    if (forceReload) {
+      if (!isValidProjectRef(projectRef)) return throwError(() => new Error('Open a valid project before loading its summary.'));
+      if (projectRef.spaceID !== undefined || projectRef.projectApi === 'cloud')
+        return this.injector.get(ProjectQueryApiService).summary(projectRef);
+      if (projectRef.storeId === 'firestore')
+        return this.datatugStoreServiceFactory.getDatatugStoreService(projectRef.storeId).getProjectSummary(projectRef.projectId);
+      return this.getProjectSummaryRequest(projectRef);
+    }
     return this.watchProjectSummary(projectRef).pipe(take(1));
   }
 
