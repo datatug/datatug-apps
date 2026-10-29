@@ -176,7 +176,7 @@ describe('DemoLogsPageComponent', () => {
     component.includeUntimed.set(true);
     fixture.detectChanges();
     expect(el.textContent).toContain('Order ID, correlation, severity filters still apply.');
-    (el.querySelector('form button[type="button"]') as HTMLButtonElement).click();
+    (el.querySelector('form ion-button[data-testid="clear-filters"]') as HTMLElement).click();
     expect(component.values()).toEqual({});
     await component.load();
     expect(where(requests.at(-1)).some((f) => ['order_id', 'correlation_id', 'timestamp'].includes((f as { field: string }).field))).toBe(false);
@@ -227,6 +227,32 @@ describe('DemoLogsPageComponent', () => {
     } }));
     await vi.waitFor(() => expect(requests.filter((r) => r.method === 'POST')).toHaveLength(2));
     expect(where(requests.at(-1))).toContainEqual({ field: 'order_id', op: '==', value: 11038 });
+  });
+
+  it('fills the time range from relative presets and restores the source window', async () => {
+    const { component, el } = await setup({ order: '11045' }, { rows: [shippingRow], expectRows: 1 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-03-05T10:20:30.456Z'));
+      component.applyTimePreset(24);
+      expect([component.fromTime(), component.toTime()]).toEqual(['2026-03-04T10:20:30Z', '2026-03-05T10:20:30Z']);
+      component.applyTimePreset(24 * 7);
+      expect(component.fromTime()).toBe('2026-02-26T10:20:30Z');
+    } finally {
+      vi.useRealTimers();
+    }
+    (el.querySelector('[data-testid="preset-source-window"]') as HTMLElement).click();
+    expect([component.fromTime(), component.toTime()]).toEqual(['2018-04-01T00:00:00Z', '2018-05-21T00:00:00Z']);
+  });
+
+  it('uses labelled Ionic controls and a block submit, with no native select', async () => {
+    const { el } = await setup({ order: '11045' }, { rows: [shippingRow], expectRows: 1 });
+    const form = el.querySelector('form') as HTMLFormElement;
+    expect(form.querySelector('select')).toBeNull();
+    expect(Array.from(form.querySelectorAll('ion-input')).every((input) => input.hasAttribute('label') || (input as unknown as { label?: string }).label)).toBe(true);
+    const submit = form.querySelector('ion-button[type="submit"]');
+    expect(submit?.getAttribute('expand')).toBe('block');
+    expect(submit?.textContent).toContain('Find evidence');
   });
 
   describe('on a hosted origin (REQ:logs-read-in-place)', () => {

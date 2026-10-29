@@ -16,8 +16,8 @@ import type { CellKeyDownEvent, FullWidthCellKeyDownEvent, ColDef, GridReadyEven
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, type ParamMap } from '@angular/router';
 import {
-  IonBackButton, IonButtons, IonContent, IonHeader, IonMenuButton,
-  IonTitle, IonToolbar,
+  IonBackButton, IonButton, IonButtons, IonCheckbox, IonContent, IonHeader, IonInput, IonItem, IonMenuButton,
+  IonSelect, IonSelectOption, IonTitle, IonToolbar,
 } from '@ionic/angular';
 import { OpenVaultDbHttpError } from '@dalgo/ovdb/client';
 import { fetchOvdbDescriptor, type OvdbConnection } from '../../ovdb/ovdb-connection';
@@ -74,7 +74,7 @@ function friendlyLogError(error: unknown, fallback: string): string {
 @Component({
   selector: 'sneat-datatug-demo-logs-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AgGridAngular, AgGridReadyDirective, RouterLink, IonBackButton, IonButtons, IonContent, IonHeader, IonMenuButton, IonTitle, IonToolbar],
+  imports: [AgGridAngular, AgGridReadyDirective, RouterLink, IonBackButton, IonButton, IonButtons, IonCheckbox, IonContent, IonHeader, IonInput, IonItem, IonMenuButton, IonSelect, IonSelectOption, IonTitle, IonToolbar],
   template: `
     <ion-header><ion-toolbar>
       <ion-buttons slot="start"><ion-menu-button /><ion-back-button defaultHref="/demo" /></ion-buttons>
@@ -93,64 +93,75 @@ function friendlyLogError(error: unknown, fallback: string): string {
 
         <form class="evidence-filters" (submit)="submit($event)" aria-label="Log evidence filters">
           @if (sources().length) {
-            <label>Log source
-              <select [value]="sourceId()" (change)="pickSource(inputValue($event))">
-                @for (source of sources(); track source.id) { <option [value]="source.id">{{ source.title }}</option> }
-              </select>
-            </label>
+            <ion-item>
+              <ion-select label="Log source" labelPlacement="stacked" interface="popover" [value]="sourceId()" (ionChange)="pickSource(inputValue($event))">
+                @for (source of sources(); track source.id) { <ion-select-option [value]="source.id">{{ source.title }}</ion-select-option> }
+              </ion-select>
+            </ion-item>
             @if (declaredSource(); as source) {
-              <label>Collection
-                <select [value]="collectionId()" (change)="collectionId.set(inputValue($event))">
+              <ion-item>
+                <ion-select label="Collection" labelPlacement="stacked" interface="popover" [value]="collectionId()" (ionChange)="collectionId.set(inputValue($event))">
                   @for (collection of source.collections; track collection.id) {
-                    <option [value]="collection.id">{{ collection.title }}{{ unavailable().includes(collection.id) ? ' (not available yet)' : '' }}</option>
+                    <ion-select-option [value]="collection.id">{{ collection.title }}{{ unavailable().includes(collection.id) ? ' (not available yet)' : '' }}</ion-select-option>
                   }
-                </select>
-              </label>
+                </ion-select>
+              </ion-item>
             }
           }
           @for (identifier of view()?.identifiers ?? []; track identifier.param) {
-            <label>{{ identifier.label }}
-              <input [value]="values()[identifier.param] ?? ''" (input)="setValue(identifier.param, inputValue($event))"
+            <ion-item>
+              <ion-input [label]="identifier.label" labelPlacement="stacked" [value]="values()[identifier.param] ?? ''" (ionInput)="setValue(identifier.param, inputValue($event))"
                 [attr.inputmode]="identifier.type === 'integer' ? 'numeric' : null" />
-            </label>
+            </ion-item>
           }
           @if (view()?.fields?.correlation) {
-            <label>Correlation ID <input [value]="correlationId()" (input)="correlationId.set(inputValue($event))" /></label>
+            <ion-item><ion-input label="Correlation ID" labelPlacement="stacked" [value]="correlationId()" (ionInput)="correlationId.set(inputValue($event))" /></ion-item>
           }
-          <label>From (RFC3339 UTC) <input [value]="fromTime()" (input)="fromTime.set(inputValue($event))" /></label>
-          <label>To (RFC3339 UTC) <input [value]="toTime()" (input)="toTime.set(inputValue($event))" /></label>
+          <div class="time-presets" role="group" aria-label="Time range presets">
+            @if (declaredSource(); as source) {
+              <ion-button size="small" fill="outline" type="button" data-testid="preset-source-window" (click)="applySourceWindow(source.window)">Source window</ion-button>
+            }
+            @for (preset of timePresets; track preset.hours) {
+              <ion-button size="small" fill="outline" type="button" (click)="applyTimePreset(preset.hours)">{{ preset.label }}</ion-button>
+            }
+          </div>
+          <ion-item><ion-input label="From (RFC3339 UTC)" labelPlacement="stacked" [value]="fromTime()" (ionInput)="fromTime.set(inputValue($event))" /></ion-item>
+          <ion-item><ion-input label="To (RFC3339 UTC)" labelPlacement="stacked" [value]="toTime()" (ionInput)="toTime.set(inputValue($event))" /></ion-item>
           @if (view()?.fields?.severity) {
-            <label>Severity
-              <select [value]="severity()" (change)="severity.set(inputValue($event))">
-                <option value="">All</option><option>DEBUG</option><option>INFO</option><option>WARN</option><option>WARNING</option><option>ERROR</option>
-              </select>
-            </label>
+            <ion-item>
+              <ion-select label="Severity" labelPlacement="stacked" interface="popover" [value]="severity()" (ionChange)="severity.set(inputValue($event))">
+                <ion-select-option value="">All</ion-select-option>
+                @for (level of severityLevels; track level) { <ion-select-option [value]="level">{{ level }}</ion-select-option> }
+              </ion-select>
+            </ion-item>
           }
           @if (view()?.fields?.parseStatus) {
-            <label class="untimed"><input type="checkbox" [checked]="includeUntimed()" (change)="includeUntimed.set(checked($event))" /> Include untimed or malformed entries (ignores the time range)</label>
+            <ion-item class="untimed" lines="none">
+              <ion-checkbox labelPlacement="end" justify="start" [checked]="includeUntimed()" (ionChange)="includeUntimed.set(checked($event))">Include untimed or malformed entries (ignores the time range)</ion-checkbox>
+            </ion-item>
             @if (includeUntimed() && hasIdentityFilters()) {
               <p class="filter-note" role="note">
                 {{ retainedFilterLabels() }} filters still apply. Malformed
                 entries may not contain those fields. Clear the IDs and select
                 All severity to include entries without those fields.
               </p>
-              <button type="button" (click)="clearIdentifierFilters()">
+              <ion-button type="button" fill="outline" data-testid="clear-filters" (click)="clearIdentifierFilters()">
                 Clear identifier and correlation filters
-              </button>
+              </ion-button>
             }
           }
-          <button type="submit" [disabled]="state() === 'loading' || !view()">{{ state() === 'loading' ? 'Loading…' : 'Find evidence' }}</button>
           <p class="filter-note">Identifiers use exact equality and the time range is inclusive. Text search and regex are unavailable. Showing at most 100 newest entries. Edits take effect when you select Find evidence.</p>
+          <ion-button class="find-evidence" type="submit" expand="block" [disabled]="state() === 'loading' || !view()">{{ state() === 'loading' ? 'Loading…' : 'Find evidence' }}</ion-button>
 
           @if (localSourcesAllowed) {
           <details class="source-settings"><summary>Source settings · {{ settingsSummary() }}</summary>
             <p class="filter-note">Read another OVDB collection, for example a local agent at http://127.0.0.1:6832. It uses the default log field names and is labelled ad hoc. The optional token stays in this page's memory and is sent only to a loopback server.</p>
             <div class="source-controls">
-              <label>OVDB URL <input [value]="baseUrl()" (input)="baseUrl.set(inputValue($event))" autocomplete="url" placeholder="http://127.0.0.1:6832" /></label>
-              <label>Database <input [value]="databaseId()" (input)="databaseId.set(inputValue($event))" /></label>
-              <label>Collection <input [value]="adhocCollection()" (input)="adhocCollection.set(inputValue($event))" /></label>
-              <label>Local owner token (optional) <input type="password" [value]="ownerToken()" (input)="ownerToken.set(inputValue($event))" autocomplete="off" /></label>
-              <button type="button" (click)="readAdhoc()">Read this source</button>
+              <ion-item><ion-input label="OVDB URL" labelPlacement="stacked" [value]="baseUrl()" (ionInput)="baseUrl.set(inputValue($event))" autocomplete="url" placeholder="http://127.0.0.1:6832" /></ion-item>
+              <ion-item><ion-input label="Database" labelPlacement="stacked" [value]="databaseId()" (ionInput)="databaseId.set(inputValue($event))" /></ion-item>
+              <ion-item><ion-input label="Collection" labelPlacement="stacked" [value]="adhocCollection()" (ionInput)="adhocCollection.set(inputValue($event))" /></ion-item>
+              <ion-item><ion-input label="Local owner token (optional)" labelPlacement="stacked" type="password" [value]="ownerToken()" (ionInput)="ownerToken.set(inputValue($event))" autocomplete="off" /></ion-item>
+              <ion-button type="button" fill="outline" (click)="readAdhoc()">Read this source</ion-button>
             </div>
           </details>
           }
@@ -182,7 +193,7 @@ function friendlyLogError(error: unknown, fallback: string): string {
                 <a [routerLink]="link.commands" [queryParams]="link.queryParams">{{ link.label }}</a>
               }
               @if (applied()?.fields?.reference) {
-                <button type="button" (click)="copyReference(row)">Copy evidence reference</button>
+                <ion-button type="button" size="small" fill="outline" (click)="copyReference(row)">Copy evidence reference</ion-button>
               }
               @if (applied()?.fields?.raw; as field) {
                 <h3>Original entry{{ parserName(row) ? ' · ' + parserName(row) : '' }}</h3><pre>{{ text(row, field) }}</pre>
@@ -208,11 +219,10 @@ function friendlyLogError(error: unknown, fallback: string): string {
     .source-settings { grid-column: 1 / -1; border-top: 1px solid var(--ion-color-light-shade); padding-top: 8px; }
     .source-settings summary { cursor: pointer; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
     .source-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; padding-top: 12px; align-items: end; }
-    label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
-    label.untimed { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
-    .untimed input { min-height: auto; }
-    input, select, button { font: inherit; min-height: 38px; border: 1px solid var(--ion-color-medium-tint); border-radius: 6px; padding: 6px 9px; background: var(--ion-background-color, white); color: var(--ion-text-color); min-width: 0; }
-    button { cursor: pointer; } button:focus-visible, a:focus-visible { outline: 3px solid var(--ion-color-primary); outline-offset: 2px; }
+    .untimed { grid-column: 1 / -1; }
+    .time-presets { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+    .find-evidence, .source-controls ion-button { grid-column: 1 / -1; }
+    a:focus-visible { outline: 3px solid var(--ion-color-primary); outline-offset: 2px; }
     .filter-note { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--dt-text-muted); }
     .log-grid { display: block; width: 100%; min-width: 0; }
     .log-grid.fixed-height { height: 420px; }
@@ -329,6 +339,23 @@ export class DemoLogsPageComponent {
       event.event.preventDefault();
       event.node.setSelected(true);
     }
+  }
+  readonly severityLevels = ['DEBUG', 'INFO', 'WARN', 'WARNING', 'ERROR'];
+  /** Relative ranges ending now (UTC, whole seconds); "Source window" restores what the source declares. */
+  readonly timePresets = [
+    { label: 'Last hour', hours: 1 },
+    { label: 'Last 24 hours', hours: 24 },
+    { label: 'Last 7 days', hours: 24 * 7 },
+  ] as const;
+  applyTimePreset(hours: number): void {
+    const now = Date.now();
+    const utc = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    this.fromTime.set(utc(now - hours * 3_600_000));
+    this.toTime.set(utc(now));
+  }
+  applySourceWindow(window: { readonly from: string; readonly to: string }): void {
+    this.fromTime.set(window.from);
+    this.toTime.set(window.to);
   }
   inputValue(event: Event): string { return (event.target as HTMLInputElement).value; }
   checked(event: Event): boolean { return (event.target as HTMLInputElement).checked; }
