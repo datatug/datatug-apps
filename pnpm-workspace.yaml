@@ -12,6 +12,11 @@ overrides:
   # Dependabot #136 (high), #133 #138 #140 #141: @angular/build 22.2.3 and 22.2.4 pin vite 8.3.0
   # exactly; these GHSAs now also cover 8.3.0-8.3.2 (fixed in 8.3.3).
   'vite@>=8.0.0 <8.3.3': 8.3.5
+# @dalgo/firestore declares firebase ^12.19.0; its read-only TugQL module uses only
+# doc/getDoc/getDocs/query APIs that firebase 13 keeps unchanged.
+peerDependencyRules:
+  allowedVersions:
+    '@dalgo/firestore>firebase': '13'
 packages:
   - '.'
   - 'landings/incidentius'
@@ -24,6 +29,7 @@ allowBuilds:
   '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql': true
   '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm': true
   '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess': true
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03fc4fadbd06c29f3d93df7a9d259de02860c0bf#path:/packages/firestore': true
   '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb': true
   '@firebase/util': true
   '@parcel/watcher': true

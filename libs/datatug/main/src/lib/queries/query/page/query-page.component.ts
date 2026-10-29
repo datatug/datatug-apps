@@ -586,6 +586,7 @@ import type {
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
+import { SIGN_IN_TO_VIEW_YOUR_DATA } from '../../context-variables/datatug-context-variables';
 import type { QueryExecutionSession } from '../../query-dispatch';
 import type { QueryRuntimeOption } from '../../query-runtime-registry.service';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
@@ -2226,6 +2227,41 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     { initialValue: '' },
   );
 
+  /** The saved query reads the app's own Firestore database on the visitor's session (`browser-firestore`). */
+  public readonly browserFirestoreQuery = signal(false);
+  private browserFirestoreLoad = 0;
+  /** A browser-Firestore query opened by a signed-out visitor: sign in first; nothing runs. */
+  public readonly firestoreSignInRequired = computed(
+    () =>
+      this.browserFirestoreQuery() && this.authStatus() === 'notAuthenticated',
+  );
+
+  public signInToViewData(): void {
+    void this.router.navigate(['/login'], {
+      queryParams: { returnTo: this.router.url },
+    });
+  }
+
+  private async loadBrowserFirestoreQuery(
+    definition: IQueryDef | undefined,
+  ): Promise<void> {
+    const load = ++this.browserFirestoreLoad;
+    const projectRef = this.project?.ref;
+    this.browserFirestoreQuery.set(false);
+    if (!definition?.connectionId || !projectRef || this.isTugqlAuthorJourney())
+      return;
+    try {
+      const reads = await this.queryDispatch.readsBrowserFirestore({
+        projectRef,
+        definition,
+      });
+      if (load === this.browserFirestoreLoad)
+        this.browserFirestoreQuery.set(reads);
+    } catch {
+      // The catalog read failed: Run reports the same failure if attempted.
+    }
+  }
+
   /** `true` when this visitor cannot save the query, so authoring actions
    * (Save, Validators) are hidden instead of shown inert. */
   public isQueryReadOnly(): boolean {
@@ -2345,7 +2381,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
    * every cause `nativeRunDisabled()` checks; `action` names the Parameters
    * recovery when parameters are the cause. */
   public nativeRunBlock():
-    | { readonly message: string; readonly action?: string }
+    | {
+        readonly message: string;
+        readonly action?: string;
+        /** The recovery is signing in, not the Parameters tab. */
+        readonly signIn?: boolean;
+      }
     | undefined {
     if (this.challengeActive()) {
       const challenge = this.challengeCoordinator;
@@ -2370,6 +2411,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       };
     if (!this.queryId || !this.project)
       return { message: 'Run is off while the query loads.' };
+    if (this.firestoreSignInRequired())
+      return {
+        message: SIGN_IN_TO_VIEW_YOUR_DATA,
+        action: 'Sign in',
+        signIn: true,
+      };
     if (this.unavailableWorkingCopy())
       return {
         message:
@@ -2482,6 +2529,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.unavailableWorkingCopy() ||
       !this.queryId ||
       !this.project ||
+      this.firestoreSignInRequired() ||
       this.hasBlockedBindings() ||
       (this.isHostedProject &&
         (!this.hostedDetectiveState()?.capabilities?.canRun ||
@@ -7004,6 +7052,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       untracked(() => this.scheduleEntryRuntimeLoad());
     });
     effect(() => {
+      const definition = this.queryDef();
+      untracked(() => void this.loadBrowserFirestoreQuery(definition));
+    });
+    effect(() => {
       const hint = this.entryRuntimeHint();
       // A stored result can reveal its saved query only after the result has
       // loaded. Its URL has no query id, but an opaque runtime selection still
@@ -11260,6 +11312,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         });
       return;
     }
+    if (definition && this.browserFirestoreQuery()) {
+      this.runBrowserFirestoreQuery(projectRef, queryId, definition, runRequestedAt);
+      return;
+    }
     // Checked before requiring `environment`/`securityContextId` below: a
     // GitHub-store project has no live agent connection, so
     // `agentContext.securityContextId()` never resolves for one — the old
@@ -11639,6 +11695,74 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
    * (`availableSnapshot()`, `handleRunError`) — never fabricated or guessed client-side;
    * a request with no known snapshot id is refused rather than sent with an empty one
    * (the server's own `req.Validate()` would reject that anyway). */
+  /** Runs a TugQL query on the app's own Firestore database with the visitor's session (`browser-firestore`). */
+  private runBrowserFirestoreQuery(
+    projectRef: IProjectRef | undefined,
+    queryId: string,
+    definition: IQueryDef,
+    runRequestedAt: number,
+  ): void {
+    if (this.running() || !projectRef) return;
+    if (this.firestoreSignInRequired()) {
+      this.runError.set(SIGN_IN_TO_VIEW_YOUR_DATA);
+      return;
+    }
+    const parameters: Record<string, TypedValue> = {};
+    for (const binding of this.effectiveBindings())
+      if (binding.value !== undefined)
+        parameters[binding.parameterId] = structuredClone(
+          binding.value as TypedValue,
+        );
+    const executedDefinition = structuredClone(definition);
+    const scope = this.historyScope();
+    const dispatchScope = this.currentBrowserDispatchScope();
+    const activity = this.captureQueryCompletionActivity(projectRef, queryId);
+    const lifetime = ++this.federatedRunLifetime;
+    const current = (): boolean =>
+      lifetime === this.federatedRunLifetime &&
+      this.historyScope() === scope &&
+      this.currentBrowserDispatchScope() === dispatchScope &&
+      JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
+    this.running.set(true);
+    this.runError.set(undefined);
+    const session = this.queryDispatch.start({
+      projectRef,
+      definition: executedDefinition,
+      queryId,
+      environment: this.envId,
+      target: { kind: 'browser-firestore' },
+      parameters,
+    });
+    void this.activeDispatchSession?.cancel().catch(() => undefined);
+    this.activeDispatchSession = session;
+    void session.result
+      .then((result) => {
+        if (!current()) return;
+        this.showAttemptResult(result);
+        const timing: QueryRunTiming = {
+          allResultsLoadedMs: Math.max(0, monotonicTime() - runRequestedAt),
+          noRecords: result.recordset.rows.length === 0,
+        };
+        this.queryRunTiming.set(timing);
+        if (!result.truncated && !result.hasMore) {
+          this.commitSuccessfulResult(result, executedDefinition, timing);
+          this.publishQueryCompleted(activity, result);
+        }
+      })
+      .catch((error: unknown) => {
+        if (current())
+          this.runError.set(
+            error instanceof Error ? error.message : 'The Firestore query failed.',
+          );
+      })
+      .finally(() => {
+        if (this.activeDispatchSession === session)
+          this.activeDispatchSession = undefined;
+        void session.dispose();
+        if (lifetime === this.federatedRunLifetime) this.running.set(false);
+      });
+  }
+
   public runSnapshot(): void {
     if (this.challengeActive()) return;
     if (this.contextSessionId()) {

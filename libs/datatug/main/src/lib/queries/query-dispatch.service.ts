@@ -4,7 +4,7 @@ import { PUBLIC_OVDB_DEV_TRANSPORT } from '@sneat/datatug-semantic';
 import { createPublicOvdbDevFetch } from './public-ovdb-dev-transport';
 import { executeSavedPublicChartQuery, isSavedPublicChartQueryId } from './public-data/public-chart-query';
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, inject } from '@angular/core';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
 import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
@@ -16,11 +16,12 @@ import { QueryDispatchError, type
   QueryExecutionSession,
   QueryConnectionDescriptor,
 } from './query-dispatch';
-import { captureQueryDispatchRequest, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
+import { captureQueryDispatchRequest, isBrowserFirestoreConnection, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
+import { BrowserFirestoreQueryService } from './browser-firestore-query.service';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { FederatedQueryService } from './federated-query.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../detective/detective-client.service';
@@ -102,6 +103,8 @@ export class QueryDispatchService {
   private readonly github = inject(GithubProjectReaderService);
   private readonly http = inject(HttpClient);
   private readonly browserSqlite = inject(BrowserSqliteQueryService);
+  // Resolved on first use: it needs the app's Firebase session, which other runtimes never touch.
+  private readonly injector = inject(Injector);
   private readonly detectiveClient = inject(DetectiveClientService);
   private readonly queryRuntimes = inject(QueryRuntimeRegistry);
   readonly runtimeRevision = this.queryRuntimes.revision.asReadonly();
@@ -123,6 +126,18 @@ export class QueryDispatchService {
       : source).pipe(timeout({ first: 10_000 })));
     if (request.signal?.aborted) throw abortError();
     return catalog?.connections ?? [];
+  }
+
+  /**
+   * `true` when the saved query reads the app's own Firestore database in the browser (its connection declares
+   * `storage: "firestore"`): it runs on the visitor's Firebase session, so a signed-out visitor must sign in first.
+   */
+  async readsBrowserFirestore(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'signal'>): Promise<boolean> {
+    const connectionId = request.definition.connectionId;
+    if (!connectionId || request.definition.request.queryType !== QueryType.TugQL || serverOwnsSourceAdmission(request as QueryDispatchRequest))
+      return false;
+    const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+    return matches.length === 1 && isBrowserFirestoreConnection(matches[0]);
   }
 
   private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<QueryConnectionDescriptor | undefined> {
@@ -300,6 +315,7 @@ export class QueryDispatchService {
   private async executePlan(plan: QueryDispatchPlan, request: QueryDispatchRequest): Promise<FederatedQueryResult> {
     switch (plan.target.kind) {
       case 'browser-sqlite': return this.browserSqlite.execute(plan, request);
+      case 'browser-firestore': return this.injector.get(BrowserFirestoreQueryService).execute(plan, request);
       case 'local-agent': return this.executeLocalAgent(plan, request);
       case 'hosted-cloud': throw new QueryDispatchError('Hosted execution requires its hosted response session.');
       case 'ovdb-federation': throw new QueryDispatchError('Federated execution requires its per-run session.');
