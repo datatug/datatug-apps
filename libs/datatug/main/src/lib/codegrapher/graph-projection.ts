@@ -31,6 +31,7 @@ export interface StorageMeaning {
   bindings: { schema: string; table: string; column?: string }[];
 }
 export interface StorageGraphInput {
+  diagnostics?: readonly string[];
   storedCatalog?: boolean;
   metadataToken?: object;
   meanings?: readonly StorageMeaning[];
@@ -136,6 +137,7 @@ export function storageGraph(
       kind,
       name,
     );
+  diagnostics = [...diagnostics, ...(input.diagnostics ?? [])];
   const nodes: DataGraphNode[] = input.tables.map((table) => {
     const kind =
       table.type === 'view' || table.dbType === 'VIEW' ? 'view' : 'table';
@@ -253,6 +255,12 @@ export function storageGraph(
         kind: 'binding',
         label: binding.column ?? 'declared entity',
       });
+  }
+  if (!input.observedAt) {
+    const notice =
+      'Schema observation time is unknown; a project revision does not establish database freshness.';
+    if (diagnostics.length) diagnostics[0] = notice + ' ' + diagnostics[0];
+    else diagnostics.push(notice);
   }
   return parseDataGraph({
     format: DATA_GRAPH_FORMAT,

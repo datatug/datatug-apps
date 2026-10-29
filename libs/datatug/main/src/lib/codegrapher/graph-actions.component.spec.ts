@@ -69,6 +69,10 @@ describe('graph launch lifecycle', () => {
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
     const pending = fx.componentInstance.open();
     auth.next({ status: 'authenticated', user: { uid: 'another-user' } });
+    fx.componentRef.setInput('projectRef', {
+      ...ref,
+      projectId: 'other@acme@project',
+    });
     release(parseDataGraph(fixture));
     await pending;
     await fx.whenStable();

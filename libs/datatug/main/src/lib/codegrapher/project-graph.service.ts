@@ -123,6 +123,18 @@ export class ProjectGraphService {
     signal: AbortSignal,
   ): Promise<StorageGraphInput> {
     if (!input.storedCatalog) return input;
+    const diagnostics = [...(input.diagnostics ?? [])];
+    const detail = async <T>(source: Observable<T>): Promise<T | undefined> => {
+      try {
+        return await this.read(source, signal);
+      } catch {
+        if (signal.aborted) throw new Error('Graph generation cancelled.');
+        diagnostics.push(
+          'A schema metadata read was unavailable; this graph is incomplete.',
+        );
+        return undefined;
+      }
+    };
     if (!githubRef(ref)) {
       // The existing records/schema contract has no branch selector. Never read its default scope for a qualified project.
       if (!isLocalProjectRef(ref) || ref.projectApi || ref.branch) return input;
@@ -130,7 +142,7 @@ export class ProjectGraphService {
         throw new Error('Live schema export exceeds 100 table metadata reads.');
       const tables: ITableFull[] = [];
       for (const table of input.tables) {
-        const schema = await this.read(
+        const schema = await detail(
           this.agentLinks.tableSchema({
             storeId: ref.storeId,
             project: ref.projectId,
@@ -138,8 +150,8 @@ export class ProjectGraphService {
             source: input.source,
             table: { schema: table.schema, name: table.name },
           }),
-          signal,
         );
+        if (!schema) continue;
         tables.push({
           ...table,
           columns: schema.columns.map((column) => ({
@@ -158,44 +170,61 @@ export class ProjectGraphService {
             : undefined,
         });
       }
-      return { ...input, tables, observedAt: new Date().toISOString() };
+      return {
+        ...input,
+        tables,
+        diagnostics,
+        observedAt: tables.length ? new Date().toISOString() : undefined,
+      };
     }
     if (input.tables.length > 100)
       throw new Error('Stored schema export exceeds 100 table metadata reads.');
     const address = githubProjectAddressForRef(ref);
-    const catalog = await this.read(
+    const catalog = await detail(
       this.github.getRawJson<{ dbModel?: string }>(
         address,
         `environments/${input.environment}/catalogs/${input.catalog}/${input.catalog}.db.json`,
       ),
-      signal,
     );
     const epoch = this.github.visitEpoch(address);
     const model = catalog?.dbModel;
-    if (!model || model.includes('/') || model === '..')
-      throw new Error('This catalog has no valid stored database model.');
-    const refs = await this.read(
+    if (model && (model.includes('/') || model === '..'))
+      throw new Error('Invalid stored database model.');
+    if (!model)
+      return {
+        ...input,
+        tables: input.tables.map((table) => ({
+          ...table,
+          columns: undefined,
+          primaryKey: undefined,
+          foreignKeys: undefined,
+        })),
+        diagnostics: [
+          ...diagnostics,
+          'Stored database detail is unavailable; this graph is incomplete.',
+        ],
+        observedAt: undefined,
+      };
+    const refs = await detail(
       this.github.getRawJson<{
         foreignKeys?: (IForeignKey & {
           table: { schema: string; name: string };
           refColumns?: string[];
         })[];
       }>(address, `dbmodels/${model}/${model}.refs.json`),
-      signal,
     );
     const tables: ITableFull[] = [];
     for (const table of input.tables) {
       const kind = table.dbType === 'VIEW' ? 'views' : 'tables';
-      const detail = await this.read(
+      const columns = await detail(
         this.github.getRawJson<{ columns?: IColumn[] }>(
           address,
           `dbmodels/${model}/${table.schema}/${kind}/${table.name}/${table.schema}.${table.name}.columns.json`,
         ),
-        signal,
       );
       tables.push({
         ...table,
-        columns: detail?.columns,
+        columns: columns?.columns,
         foreignKeys: refs?.foreignKeys?.filter(
           (fk) =>
             fk.table.schema === table.schema && fk.table.name === table.name,
@@ -204,7 +233,7 @@ export class ProjectGraphService {
     }
     if (signal.aborted || epoch !== this.github.visitEpoch(address))
       throw new Error('Stored schema context changed.');
-    return { ...input, tables, observedAt: undefined };
+    return { ...input, tables, diagnostics, observedAt: undefined };
   }
   async requireReadable(ref: IProjectRef, signal: AbortSignal): Promise<void> {
     const summary = await this.read(this.summary(ref), signal);

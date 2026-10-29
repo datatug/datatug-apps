@@ -229,18 +229,17 @@ export class GraphActionsComponent {
     });
   }
   private reset(): void {
-    const interrupted = untracked(() => this.busy() || !!this.graph());
+    const interrupted = untracked(() => this.busy() || !!this.graph()),
+      cancellation =
+        'Project or access context changed. Reopen the graph from this DataTug page.',
+      priorCancellation = untracked(() => this.error() === cancellation);
     this.pendingPopup?.close();
     this.pendingPopup = null;
     this.generation++;
     this.abort.abort();
     this.abort = new AbortController();
     this.graph.set(undefined);
-    this.error.set(
-      interrupted
-        ? 'Project or access context changed. Reopen the graph from this DataTug page.'
-        : '',
-    );
+    this.error.set(interrupted || priorCancellation ? cancellation : '');
     this.message.set('');
     this.publication.set(undefined);
     this.snapshotUrl.set('');

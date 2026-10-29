@@ -291,3 +291,60 @@ it('uses native saved-query and entity item links and omits unsupported meaning 
   );
   expect(graph.nodes.find((n) => n.kind === 'meaning')?.href).toBeUndefined();
 });
+
+it('retains a public table identity with explicit incomplete detail when a stored column read fails', async () => {
+  const { service, github, signal } = setup();
+  github.getRawJson.mockImplementation((_address: string, path: string) =>
+    path.endsWith('.columns.json')
+      ? throwError(() => new Error('private endpoint error text'))
+      : of(path.endsWith('.db.json') ? { dbModel: 'chinook' } : {}),
+  );
+  const result = await service.enrichStorage(
+    ref,
+    {
+      storedCatalog: true,
+      source: 'db',
+      environment: 'local',
+      catalog: 'chinook',
+      name: 'DB',
+      tables: [{ schema: 'main', name: 'Invoice', dbType: 'BASE TABLE' }],
+      tableHref: () => '',
+    },
+    signal,
+  );
+  expect(result.tables[0].name).toBe('Invoice');
+  expect(result.tables[0].columns).toBeUndefined();
+  expect(result.diagnostics?.join(' ')).toContain('incomplete');
+  expect(JSON.stringify(result)).not.toContain('private endpoint error');
+  expect(result.observedAt).toBeUndefined();
+});
+it('omits denied private table metadata rather than retaining cached columns', async () => {
+  const { service, agent, signal } = setup();
+  agent.tableSchema.mockReturnValue(
+    throwError(() => new Error('access denied')),
+  );
+  const result = await service.enrichStorage(
+    { storeId: 'localhost:8989', projectId: 'private' },
+    {
+      storedCatalog: true,
+      source: 'db',
+      environment: 'dev',
+      catalog: 'main',
+      name: 'DB',
+      tables: [
+        {
+          schema: 'hidden',
+          name: 'Restricted',
+          dbType: 'BASE TABLE',
+          columns: [{ name: 'cached-secret', dbType: 'text' }],
+        },
+      ],
+      tableHref: () => '',
+    },
+    signal,
+  );
+  expect(result.tables).toEqual([]);
+  expect(JSON.stringify(result)).not.toContain('Restricted');
+  expect(JSON.stringify(result)).not.toContain('cached-secret');
+  expect(result.diagnostics?.join(' ')).toContain('incomplete');
+});
