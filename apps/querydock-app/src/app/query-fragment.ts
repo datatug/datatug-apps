@@ -61,7 +61,10 @@ export function sourceAddress(address: string): string {
       ? '#s=' + snapshots[0]
       : snapshots.length
         ? url.hash
-        : '';
+        : fragmentValues(url.hash, 'engine').length
+          ? // A readable embed fragment is the source; only q= is view state.
+            withFragmentValue(url.hash, 'q')
+          : '';
   return url.href;
 }
 /** View selection changes URL state, never the actual saved snapshot digest. */

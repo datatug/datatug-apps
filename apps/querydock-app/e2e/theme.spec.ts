@@ -39,11 +39,9 @@ for (const route of ['/en/', '/sql/']) {
     const actions = await page
       .locator('.workspace-heading ion-buttons')
       .boundingBox();
-    expect(brand).not.toBeNull();
-    expect(actions).not.toBeNull();
+    if (!brand || !actions) throw new Error('Missing workspace heading boxes');
     expect(
-      brand!.y + brand!.height <= actions!.y ||
-        brand!.x + brand!.width <= actions!.x,
+      brand.y + brand.height <= actions.y || brand.x + brand.width <= actions.x,
     ).toBe(true);
     await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
     await expect(page.locator('.result-summary')).toContainText('2 rows', {
@@ -53,18 +51,38 @@ for (const route of ['/en/', '/sql/']) {
       'background-color',
       'rgb(15, 23, 36)',
     );
-    await expect(page.getByRole('tab', { name: 'Dark', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('theme-dark')).toHaveCSS('color', testInfo.project.name === 'webkit-mobile' ? 'rgb(32, 18, 7)' : 'rgb(255, 154, 77)');
-    await page.screenshot({ path: testInfo.outputPath('theme-dark.png'), animations: 'disabled' });
+    await expect(
+      page.getByRole('tab', { name: 'Dark', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('theme-dark')).toHaveCSS(
+      'color',
+      testInfo.project.name === 'webkit-mobile'
+        ? 'rgb(32, 18, 7)'
+        : 'rgb(255, 154, 77)',
+    );
+    await page.screenshot({
+      path: testInfo.outputPath('theme-dark.png'),
+      animations: 'disabled',
+    });
     await page.getByTestId('theme-light').click();
     await expect(page.locator('.ag-root-wrapper')).toHaveCSS(
       'background-color',
       'rgb(255, 255, 255)',
     );
     await expect(page.locator('.result-summary')).toContainText('2 rows');
-    await expect(page.getByRole('tab', { name: 'Light', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('theme-light')).toHaveCSS('color', testInfo.project.name === 'webkit-mobile' ? 'rgb(255, 255, 255)' : 'rgb(23, 104, 102)');
-    await page.screenshot({ path: testInfo.outputPath('theme-light.png'), animations: 'disabled' });
+    await expect(
+      page.getByRole('tab', { name: 'Light', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('theme-light')).toHaveCSS(
+      'color',
+      testInfo.project.name === 'webkit-mobile'
+        ? 'rgb(255, 255, 255)'
+        : 'rgb(23, 104, 102)',
+    );
+    await page.screenshot({
+      path: testInfo.outputPath('theme-light.png'),
+      animations: 'disabled',
+    });
     await page.goto('/ru/examples/');
     await expect(
       page.getByRole('tab', { name: 'Светлая', exact: true }),
