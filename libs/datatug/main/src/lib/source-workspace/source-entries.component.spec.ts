@@ -72,4 +72,42 @@ describe('neutral source discovery lifetime', () => {
     await Promise.resolve();
     expect(pending[2].abort.aborted).toBe(true);
   });
+
+  it('renders nothing, not an empty "Source actions" heading, while checking or when no source applies', async () => {
+    const changes = new Subject<string | undefined>();
+    let resolve: (value: undefined) => void = () => undefined;
+    context.page = {
+      ref: () => ({ storeId: 'firestore', projectId: 'p' }),
+      identity: () => 'actor-a',
+      context: () => ({ principal: 'actor-a' }),
+      currentEnvironment: () => undefined,
+      scopeChanges$: changes,
+    };
+    TestBed.configureTestingModule({
+      imports: [SourceEntriesComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: SOURCE_ADAPTER_REGISTRATIONS,
+          useValue: [
+            {
+              sourceId: 'dataset-copy',
+              discover: () =>
+                new Promise<undefined>((done) => (resolve = done)),
+            },
+          ],
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(SourceEntriesComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.loading()).toBe(true);
+    expect(fixture.nativeElement.textContent).not.toContain('Source actions');
+    resolve(undefined);
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.unavailable()).toBe(true),
+    );
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('section')).toBeNull();
+  });
 });

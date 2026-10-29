@@ -33,6 +33,7 @@ import {
   IonSelectOption,
   IonTitle,
   IonToolbar,
+  ToastController,
 } from '@ionic/angular';
 import { SpaceService, SpaceServiceModule } from '@sneat/space-services';
 import {
@@ -144,6 +145,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly demoContinuations = inject(DemoProjectContinuationService);
   private demoContinuation?: string;
   private readonly nav = inject(DatatugNavService);
+  private readonly toasts = inject(ToastController);
   readonly store = signal<'cloud' | 'github'>('cloud');
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -662,7 +664,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         .subscribe({
           next: (projectId) => {
             clearNewProjectDraft();
-            this.dismissAndGo({ projectId, storeId: 'firestore' });
+            this.dismissAndGo({ projectId, storeId: 'firestore' }, this.title());
           },
           error: () => {
             this.isCreating.set(false);
@@ -874,12 +876,15 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             return;
           }
           clearNewProjectDraft();
-          this.dismissAndGo({
-            storeId: 'github.com',
-            projectId: projectID,
-            projectApi: 'cloud',
-            branch,
-          });
+          this.dismissAndGo(
+            {
+              storeId: 'github.com',
+              projectId: projectID,
+              projectApi: 'cloud',
+              branch,
+            },
+            resolvedRequest.title,
+          );
         }
       },
       error: (error: unknown) => {
@@ -1299,7 +1304,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.saveDraft();
     this.formError.set(failure.message);
   }
-  private dismissAndGo(ref: IProjectContext['ref']): void {
+  /** `createdTitle` is given only by the paths that just created the project, which then confirm it. */
+  private dismissAndGo(ref: IProjectContext['ref'], createdTitle?: string): void {
     const source = this.copySource();
     const actor = this.userID();
     const operation = this.operationID();
@@ -1323,6 +1329,23 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       undefined,
       { replaceUrl: true },
     );
+    if (createdTitle !== undefined) this.announceCreated(createdTitle.trim());
+  }
+
+  /** Says the project exists, so a slow or failing section on its first page never reads as a failed create. */
+  private announceCreated(title: string): void {
+    void this.toasts
+      .create({
+        message: title
+          ? `Project "${title}" was successfully created.`
+          : 'Project was successfully created.',
+        color: 'success',
+        position: 'top',
+        duration: 10000,
+        buttons: [{ text: 'Close', role: 'cancel' }],
+      })
+      .then((toast) => toast.present())
+      .catch(() => undefined);
   }
 
   protected async signInToContinue(): Promise<void> {

@@ -1,3 +1,4 @@
+import { ToastController } from '@ionic/angular';
 import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
 import type { GithubReauthorizationReason } from '../../services/project/project-query-api.service';
 import { DemoProjectContinuationService } from './demo-project-continuation.service';
@@ -119,6 +120,8 @@ async function harness(
     user: authenticated ? { uid: actorID } : undefined,
   });
   const nav = { goProject: vi.fn() };
+  const toast = { present: vi.fn(() => Promise.resolve()) };
+  const toasts = { create: vi.fn(() => Promise.resolve(toast)) };
   const router = {
     navigate: vi.fn(() => Promise.resolve(true)),
     navigateByUrl: vi.fn(() => Promise.resolve(true)),
@@ -158,6 +161,7 @@ async function harness(
         useValue: { userState },
       },
       { provide: DatatugNavService, useValue: nav },
+      { provide: ToastController, useValue: toasts },
       { provide: Router, useValue: router },
       {
         provide: ActivatedRoute,
@@ -204,8 +208,44 @@ async function harness(
     nav,
     router,
     select,
+    toasts,
+    toast,
   };
 }
+
+describe('project created notice', () => {
+  it('opens the new cloud project and says it was created, with a Close button', async () => {
+    const h = await harness();
+    h.component.store.set('cloud');
+    h.component.title.set('Sales');
+    h.component.create();
+    expect(h.nav.goProject).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: { projectId: 'cloud-id', storeId: 'firestore' } }),
+      undefined,
+      { replaceUrl: true },
+    );
+    expect(h.toasts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Project "Sales" was successfully created.',
+        buttons: [{ text: 'Close', role: 'cancel' }],
+      }),
+    );
+    await vi.waitFor(() => expect(h.toast.present).toHaveBeenCalled());
+  });
+
+  it('does not claim a creation when it only opens an already pending setup', async () => {
+    const h = await harness();
+    h.component.title.set('Draft typed in the form');
+    (h.component as unknown as { dismissAndGo(ref: object): void }).dismissAndGo({
+      storeId: 'github.com',
+      projectId: 'owner/repo/datatug',
+      projectApi: 'cloud',
+      branch: 'main',
+    });
+    expect(h.nav.goProject).toHaveBeenCalled();
+    expect(h.toasts.create).not.toHaveBeenCalled();
+  });
+});
 
 describe('setup visit authorization scope', () => {
   it('invalidates old attempts on leave and captures a fresh floor on reentry', async () => {
