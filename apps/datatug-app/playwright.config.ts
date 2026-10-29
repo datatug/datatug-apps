@@ -7,7 +7,7 @@ import {
 
 // Specs import `test` from ./e2e/helpers/demodb-guard, which serves *.demodb.dev from local fixtures (the app downloads
 // chinook.sqlite itself) and fails a test that sends a live request.
-const e2ePort = process.env.DATATUG_E2E_PORT || '4200';
+const e2ePort = process.env['DATATUG_E2E_PORT'] || '4200';
 
 export default defineConfig({
   testDir: './e2e',
@@ -108,7 +108,7 @@ export default defineConfig({
     // Acceptance does not edit templates; avoid template-HMR bootstrap requests.
     command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort} --hmr=false`,
     url: `http://localhost:${e2ePort}`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env['CI'],
     env: demodbServerEnv,
     timeout: 120_000,
   },

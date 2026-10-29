@@ -9,8 +9,11 @@ import { BehaviorSubject, Subject } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
+import { HttpErrorResponse } from '@angular/common/http';
 import { DetectiveClientService } from '../../detective/detective-client.service';
-import { HostedBoardScope } from './hosted-board-scope';
+import { ProjectEnvironmentStateService } from '../../services/project/project-environment-state.service';
+import { ProjectQueryApiService } from '../../services/project/project-query-api.service';
+import { HostedBoardScope, hostedBoardAccessError } from './hosted-board-scope';
 @Component({
   template:
     '<p>{{scope.loading() ? "Loading" : scope.admitted() ? "Admitted" : "Choose environment"}}</p>',
@@ -91,4 +94,154 @@ describe('HostedBoardScope current admission', () => {
     expect(f.nativeElement.textContent).toContain('Choose environment');
   });
   afterEach(() => TestBed.resetTestingModule());
+});
+
+describe('HostedBoardScope on a DataTug Cloud project', () => {
+  const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'p1' };
+  async function setUp(summary?: { id: string; dedicatedSpace?: boolean }) {
+    const project = new BehaviorSubject<unknown>({
+      ref,
+      ...(summary ? { summary } : {}),
+    });
+    const params = new BehaviorSubject(
+      convertToParamMap({ environment: 'dev' }),
+    );
+    const environments = new Subject<unknown>();
+    const capabilities = new Subject<unknown>();
+    const client = { state: vi.fn(() => new Subject<unknown>()) };
+    const environmentState = { read: vi.fn(() => environments) };
+    const queryApi = { capabilities: vi.fn(() => capabilities) };
+    await TestBed.configureTestingModule({
+      imports: [ScopeHost],
+      providers: [
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: params,
+            snapshot: { queryParamMap: params.value },
+          },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: project,
+            currentEnv: new BehaviorSubject(undefined),
+          },
+        },
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: new BehaviorSubject({
+              status: 'authenticated',
+              user: { uid: 'owner' },
+            }),
+          },
+        },
+        { provide: AgentContextService, useValue: {} },
+        { provide: DetectiveClientService, useValue: client },
+        { provide: ProjectEnvironmentStateService, useValue: environmentState },
+        { provide: ProjectQueryApiService, useValue: queryApi },
+      ],
+    }).compileComponents();
+    const f = TestBed.createComponent(ScopeHost);
+    f.detectChanges();
+    await f.whenStable();
+    return {
+      f,
+      project,
+      client,
+      environmentState,
+      queryApi,
+      environments,
+      capabilities,
+    };
+  }
+
+  it('admits through environments/state and projects/capabilities, never detective/state', async () => {
+    const t = await setUp({ id: 'p1', dedicatedSpace: true });
+    await vi.waitFor(() =>
+      expect(t.environmentState.read).toHaveBeenCalledTimes(1),
+    );
+    expect(t.environmentState.read).toHaveBeenCalledWith(ref);
+    expect(t.queryApi.capabilities).toHaveBeenCalledWith(ref);
+    expect(t.client.state).not.toHaveBeenCalled();
+    expect(t.f.nativeElement.textContent).toContain('Loading');
+    // Both answers arrive after the first render: the template follows with no manual detectChanges().
+    t.environments.next({ environments: [{ id: 'dev' }, { id: 'prod' }] });
+    t.environments.complete();
+    t.capabilities.next({ queryRead: true, querySave: true });
+    t.capabilities.complete();
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.f.nativeElement.textContent).toContain('Admitted'),
+    );
+    const scope = t.f.componentInstance.scope;
+    expect(scope.cloudProject()).toBe(true);
+    expect(scope.environments()).toEqual(['dev', 'prod']);
+    expect(scope.canWrite()).toBe(true);
+  });
+
+  it('is read-only when DataTug Cloud does not grant querySave', async () => {
+    const t = await setUp({ id: 'p1', dedicatedSpace: true });
+    await vi.waitFor(() => expect(t.queryApi.capabilities).toHaveBeenCalled());
+    t.environments.next({ environments: [{ id: 'dev' }] });
+    t.environments.complete();
+    t.capabilities.next({ queryRead: true, querySave: false });
+    t.capabilities.complete();
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.f.componentInstance.scope.admitted()).toBe(true),
+    );
+    expect(t.f.componentInstance.scope.canWrite()).toBe(false);
+  });
+
+  it('names DataTug Cloud and its refusal when a Cloud read is refused', async () => {
+    const t = await setUp({ id: 'p1', dedicatedSpace: true });
+    await vi.waitFor(() => expect(t.environmentState.read).toHaveBeenCalled());
+    t.environments.error(
+      new HttpErrorResponse({
+        status: 403,
+        url: 'http://127.0.0.1:8090/v0/datatug/environments/state',
+        error: { error: { code: 'project_denied' } },
+      }),
+    );
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.f.componentInstance.scope.error()).toBe(
+        "DataTug Cloud refused access to this project's boards (HTTP 403 project_denied).",
+      ),
+    );
+    expect(t.f.componentInstance.scope.admitted()).toBe(false);
+  });
+
+  it('keeps detective/state for a Space project that is not a Cloud project, and switches when the summary says so', async () => {
+    const t = await setUp();
+    await vi.waitFor(() => expect(t.client.state).toHaveBeenCalledTimes(1));
+    expect(t.environmentState.read).not.toHaveBeenCalled();
+    t.project.next({ ref, summary: { id: 'p1', dedicatedSpace: true } });
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.environmentState.read).toHaveBeenCalledTimes(1),
+    );
+    expect(t.client.state).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('hostedBoardAccessError', () => {
+  it('keeps the Detective words for a Detective project and names DataTug Cloud for a Cloud project', () => {
+    const refused = new HttpErrorResponse({ status: 503 });
+    expect(hostedBoardAccessError(new HttpErrorResponse({ status: 403 }), false)).toBe(
+      'This account cannot access the Detective project in its Space.',
+    );
+    expect(hostedBoardAccessError(refused, true)).toBe(
+      "DataTug Cloud refused access to this project's boards (HTTP 503).",
+    );
+    expect(hostedBoardAccessError(new HttpErrorResponse({ status: 0 }), true)).toBe(
+      'Could not reach DataTug Cloud. Check your connection and retry.',
+    );
+    expect(
+      hostedBoardAccessError(new Error('Environment order could not be verified.'), true),
+    ).toBe("Could not open this project's boards on DataTug Cloud. Retry.");
+  });
 });

@@ -400,7 +400,7 @@ describe('StorePageComponent', () => {
         projectLink(project: unknown): string;
         goProject(project: unknown, event: Event): void;
       };
-      expect(view.projectLink(project)).toBe('/space/space-1/store/firestore/project/proj-1');
+      expect(view.projectLink(project)).toBe('/space/space-1/store/firestore/project/proj-1/overview');
       view.goProject(project, new Event('click'));
       const nav = TestBed.inject(DatatugNavService);
       expect(vi.mocked(nav.goProject).mock.lastCall?.[0]?.ref).toEqual({

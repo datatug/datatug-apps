@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cloudRefusalOf,
   errorReport,
   friendlyError,
+  isCloudApiAddress,
   isExpectedError,
   isPageLevelError,
   markReported,
@@ -230,6 +232,75 @@ describe('friendlyError', () => {
     expectNoLeak(`${e.title} ${e.hint} ${e.detail}`);
   });
 
+  it('names DataTug Cloud, not the local agent, for the emulator build API on a loopback address', () => {
+    const e = friendlyError({
+      status: 0,
+      url: 'http://127.0.0.1:8090/v0/datatug/projects/archive_project',
+      message:
+        'Http failure response for http://127.0.0.1:8090/v0/datatug/projects/archive_project: 0 Unknown Error',
+    });
+    expect(e.title).toBe("Can't reach DataTug Cloud");
+    expect(e.hint).not.toContain('datatug serve');
+    expect(`${e.title} ${e.hint}`).not.toMatch(/local DataTug agent/);
+    expectNoLeak(`${e.title} ${e.hint} ${e.detail}`);
+  });
+
+  it('names DataTug Cloud and its refusal (status and code) for a DataTug Cloud 503', () => {
+    const e = friendlyError({
+      status: 503,
+      url: 'http://127.0.0.1:8090/v0/datatug/projects/project_access',
+      error: { error: { code: 'shared_query_unavailable' } },
+    });
+    expect(e.title).toBe('DataTug Cloud had a problem');
+    expect(e.hint).toContain(
+      'DataTug Cloud answered HTTP 503 shared_query_unavailable.',
+    );
+    expect(`${e.title} ${e.hint}`).not.toMatch(/local DataTug agent/);
+    expectNoLeak(`${e.title} ${e.hint} ${e.detail}`);
+  });
+
+  it('names a DataTug Cloud 403 refusal with its code on the production host too', () => {
+    const e = friendlyError({
+      status: 403,
+      url: 'https://api.sneat.app/v0/datatug/boards/all_boards',
+      error: { error: { code: 'project_denied' } },
+    });
+    expect(e.kind).toBe('forbidden');
+    expect(e.hint).toContain('DataTug Cloud answered HTTP 403 project_denied.');
+  });
+
+  it('keeps the local agent words for a local agent 503', () => {
+    const e = friendlyError({
+      status: 503,
+      url: 'http://localhost:8989/datatug/projects/project_summary',
+    });
+    expect(e.title).toBe('The local DataTug agent had a problem');
+    expect(e.hint).not.toContain('DataTug Cloud');
+  });
+
+  it('reads a DataTug Cloud refusal: status, safe code only, nothing for no answer', () => {
+    expect(
+      cloudRefusalOf({ status: 403, error: { error: { code: 'project_denied' } } }),
+    ).toBe('HTTP 403 project_denied');
+    expect(cloudRefusalOf({ status: 409, error: { code: 'conflict' } })).toBe(
+      'HTTP 409 conflict',
+    );
+    expect(
+      cloudRefusalOf({ status: 500, error: { error: { code: 'see https://x.io' } } }),
+    ).toBe('HTTP 500');
+    expect(cloudRefusalOf({ status: 0 })).toBeUndefined();
+    expect(cloudRefusalOf(new Error('x'))).toBeUndefined();
+  });
+
+  it('recognises the DataTug Cloud API by its /v0/ base path', () => {
+    expect(isCloudApiAddress('http://127.0.0.1:8090/v0/datatug/x')).toBe(true);
+    expect(isCloudApiAddress('//api.sneat.app/v0/space/join_info')).toBe(true);
+    expect(isCloudApiAddress('http://localhost:8989/datatug/agent-info')).toBe(
+      false,
+    );
+    expect(isCloudApiAddress('')).toBe(false);
+  });
+
   it('words the raw GitHub toast plainly', () => {
     const e = friendlyError({
       status: 0,
@@ -318,7 +389,9 @@ describe('friendlyError', () => {
       { status: 400, url: 'https://api.sneat.app/v0/datatug/boards/all_boards' },
       'this project',
     );
-    expect(e.title).toBe('DataTug did not accept the request for this project');
+    expect(e.title).toBe(
+      'DataTug Cloud did not accept the request for this project',
+    );
     expect(e.hint).not.toMatch(/what was entered|go back/i);
     expect(e.hint).toMatch(/support/);
   });
