@@ -221,7 +221,12 @@ export class ErrorStateComponent {
 
   protected async copyDetails(error: FriendlyError): Promise<void> {
     try {
-      await navigator.clipboard.writeText(errorReport(error));
+      await navigator.clipboard.writeText(
+        errorReport(error, {
+          title: this.resolvedTitle(),
+          hint: this.resolvedHint(),
+        }),
+      );
       this.copied.set(true);
     } catch {
       // No clipboard permission: the code and reference stay on screen to read out.
