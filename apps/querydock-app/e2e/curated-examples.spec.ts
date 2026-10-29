@@ -92,6 +92,7 @@ test('curated: an edited parameterized copy survives reload and executes its com
 
 test('curated: a missing asset has explicit retry and blank-query recovery without replacing local work', async ({
   page,
+  baseURL,
 }) => {
   await page.goto('/sql/');
   await expect(page.locator('.title-field input')).toBeVisible();
@@ -131,7 +132,7 @@ test('curated: a missing asset has explicit retry and blank-query recovery witho
     .locator('.curated-error')
     .getByRole('button', { name: 'New query', exact: true })
     .click();
-  await expect(page).toHaveURL(/\/en\/$/);
+  await expect(page).toHaveURL(new URL('/', baseURL).href);
   await expect(page.locator('.curated-error')).toHaveCount(0);
   await expect(
     page
