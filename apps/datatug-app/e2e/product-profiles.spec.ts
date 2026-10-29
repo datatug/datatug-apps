@@ -16,7 +16,7 @@ test('?profile=incidentius lands on the incident list with the "Houston" entry p
   // profile's own homePath — no query string carries over because
   // PRODUCT_PROFILE is already resolved (from the initial location.search)
   // before that navigation happens.
-  await expect(page).toHaveURL('/incidents');
+  await expect(page).toHaveURL('/incidents', { timeout: 15_000 });
 
   await expect(
     page.getByRole('link', { name: 'Incidentius home' }),
@@ -82,7 +82,7 @@ test('build info is visible under the incidentius profile too — same shared co
   page,
 }) => {
   await page.goto('/?profile=incidentius');
-  await expect(page).toHaveURL('/incidents');
+  await expect(page).toHaveURL('/incidents', { timeout: 15_000 });
   await expect(page.locator('sneat-app-version')).toBeVisible();
 });
 

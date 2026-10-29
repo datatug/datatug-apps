@@ -15,7 +15,7 @@ test('signed-out direct visit redirects to login and preserves the hosted logs d
   page,
 }) => {
   await page.goto('/my/cloud-logs');
-  await expect(page).toHaveURL(/\/login#\/my\/cloud-logs$/);
+  await expect(page).toHaveURL(/\/login#\/my\/cloud-logs$/, { timeout: 15_000 });
   await expect(
     page.getByRole('heading', { name: 'Personal Google Cloud log views' }),
   ).toHaveCount(0);

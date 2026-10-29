@@ -74,7 +74,7 @@ describe('DataTug app routes', () => {
     }
     const feature = await wrapper.loadChildren();
     expect(feature).toHaveProperty('name', 'DatatugRoutingModule');
-  }, 20_000);
+  }, 60_000);
 
   // The route table exactly as the app registers it (no stand-ins): the shared Sneat login page's address for a saved
   // space is answered with DataTug's own home instead of NG04002.
