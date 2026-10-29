@@ -170,7 +170,9 @@ export class SpaceProjectDatabasesComponent {
   }
 
   protected addDatabase(): void {
-    void this.creation.open(this.projectRef(), 'database');
+    void this.creation.open(this.projectRef(), 'database', {
+      cloudProject: true,
+    });
   }
 
   /** `keepRows`: a refresh after a save keeps the current list on screen instead of flashing "Loading". */

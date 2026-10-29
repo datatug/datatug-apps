@@ -58,7 +58,9 @@ describe('Databases tab of a DataTug Cloud project', () => {
     ) as HTMLElement;
     expect(empty.innerHTML).toContain('Add database');
     (empty.querySelector('ion-button') as HTMLElement).click();
-    expect(h.open).toHaveBeenCalledWith(ref, 'database');
+    expect(h.open).toHaveBeenCalledWith(ref, 'database', {
+      cloudProject: true,
+    });
   });
 
   it('shows a saved sample without a reload and links it to its tables', async () => {

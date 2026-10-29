@@ -9,7 +9,7 @@ import {
 } from '@sneat/auth-core';
 import { DatatugApiService } from '../../../services/base/datatug-api.service';
 import { Firestore } from 'firebase/firestore';
-import { BehaviorSubject, Subject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { datatugRoutes } from '../../../routes/datatug-routing.module';
 import { ProjectPageComponent } from './project-page.component';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
@@ -65,6 +65,8 @@ describe('real cold shared overview route and metadata read', () => {
     );
     api.get.mockImplementation((endpoint: string, params: HttpParams) => {
       if (endpoint === 'datatug/boards/all_boards') return of([]);
+      if (endpoint === 'datatug/projects/project_summary')
+        return throwError(() => ({ status: 403 }));
       if (endpoint === 'datatug/queries/all_queries')
         return of({ id: '~', items: [], folders: [] });
       expect(endpoint).toBe('datatug/environments/state');
@@ -243,13 +245,11 @@ describe('real cold shared overview route and metadata read', () => {
         .filter((call) => call[0] === 'datatug/environments/state')
         .map((call) => (call[1] as HttpParams).get('spaceID')),
     ).toEqual(['S1', 'S2']);
-    // The Overview tabs read only through Space-scoped backend reads (first-cloud-project-journey).
+    // A legacy Space project (no dedicatedSpace mark) reads no DataTug Cloud catalog or dev boards.
     expect(
       [...new Set(api.get.mock.calls.map((call) => call[0]))].sort(),
-    ).toEqual([
-      'datatug/boards/all_boards',
-      'datatug/environments/state',
-    ]);
+    ).toEqual(['datatug/environments/state']);
+    expect(api.getResponse).not.toHaveBeenCalled();
     expect(storeFactory.getDatatugStoreService).not.toHaveBeenCalled();
   });
   it('permission error and sign-out clear rendered metadata; next identity rereads', async () => {

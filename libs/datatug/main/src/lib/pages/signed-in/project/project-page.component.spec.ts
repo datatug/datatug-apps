@@ -1189,10 +1189,13 @@ describe('ProjectPage overview lists', () => {
 });
 
 describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-project-journey)', () => {
-  const summary: IProjectSummary = { id: 'proj-1', title: 'My first project', access: 'private' };
+  const summary: IProjectSummary = { id: 'proj-1', title: 'My first project', access: 'private', dedicatedSpace: true };
 
-  const createSpacePage = async (boards = vi.fn((...args: unknown[]) => { void args; return of([]); })) => {
-    const doubles: TestDoubles = { logError: vi.fn(), watchProjectSummary: vi.fn(() => of(summary)) };
+  const createSpacePage = async (
+    boards = vi.fn((...args: unknown[]) => { void args; return of([]); }),
+    spaceSummary: IProjectSummary = summary,
+  ) => {
+    const doubles: TestDoubles = { logError: vi.fn(), watchProjectSummary: vi.fn(() => of(spaceSummary)) };
     const getQueriesFolder = vi.fn(() => of({ id: '~', items: [], folders: [] }));
     await TestBed.configureTestingModule({
       imports: [ProjectPageComponent],
@@ -1242,6 +1245,17 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
       { label: 'Space', value: 'My first project Space' },
       { label: 'Access', value: 'private' },
     ]));
+  });
+
+  it('keeps a legacy Space project (no dedicatedSpace mark) on its previous default and reads', async () => {
+    const legacy: IProjectSummary = { id: 'proj-1', title: 'Detective demo', access: 'protected' };
+    const { fixture, boards } = await createSpacePage(undefined, legacy);
+    const page = fixture.componentInstance as unknown as { activeTab(): string; cloudProject(): boolean; addItem(kind: string): void };
+    expect(page.cloudProject()).toBe(false);
+    expect(page.activeTab()).toBe('boards');
+    expect(boards).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.innerHTML).toContain('Boards are unavailable');
+    expect(fixture.nativeElement.querySelector('sneat-datatug-space-project-databases')).toBeNull();
   });
 
   it('shows a boards read failure on the Boards tab instead of the old unavailable note', async () => {

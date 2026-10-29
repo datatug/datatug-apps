@@ -259,7 +259,7 @@
         }
       </ion-card>
     } @else if (activeTab() === 'boards') {
-      @if (projectAssetsUnsupported() && !spaceOverview()) {
+      @if (projectAssetsUnsupported() && !cloudProject()) {
         <sneat-datatug-list-card
           cardTitle="Boards"
           [titleHref]="sectionHref().boards"
@@ -345,7 +345,7 @@
         [projectRef]="project()?.ref"
       />
     } @else if (activeTab() === 'databases') {
-      @if (spaceOverview()) {
+      @if (cloudProject()) {
         <sneat-datatug-space-project-databases [projectRef]="project()?.ref" />
       } @else if (projectItemsUnsupported()) {
         <sneat-datatug-list-card

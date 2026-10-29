@@ -27,8 +27,11 @@ describe('project item creation entry', () => {
     TestBed.configureTestingModule({ providers: [{ provide: ModalController, useValue: { create } }, { provide: Router, useValue: { navigateByUrl: vi.fn() } }] });
     const service = TestBed.inject(ProjectItemCreationService);
     const ref = { storeId: 'firestore', spaceID: 's', projectId: 'p' };
-    await service.open(ref, 'database');
+    await service.open(ref, 'database', { cloudProject: true });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ component: AddDemoDbSheetComponent, componentProps: { projectRef: ref } }));
-    expect(present).toHaveBeenCalledOnce();
+    // A legacy Space project (no dedicatedSpace mark) keeps the previous read-only database dialog.
+    await service.open(ref, 'database');
+    expect(create).toHaveBeenLastCalledWith({ component: AddDbServerComponent, componentProps: { projectRef: ref } });
+    expect(present).toHaveBeenCalledTimes(2);
   });
 });

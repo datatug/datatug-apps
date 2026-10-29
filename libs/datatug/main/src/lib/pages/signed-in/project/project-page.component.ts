@@ -166,7 +166,7 @@ export class ProjectPageComponent
   implements OnDestroy, ViewWillEnter, ViewDidLeave
 {
   private readonly creation = inject(ProjectItemCreationService);
-  addItem(kind: NewProjectItem): void { void this.creation.open(this.project()?.ref, kind); }
+  addItem(kind: NewProjectItem): void { void this.creation.open(this.project()?.ref, kind, { cloudProject: this.cloudProject() }); }
   private readonly githubAuthorization = inject(GithubAuthorizationStateService);
   protected readonly githubRequestFloor = signal(0);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
@@ -192,6 +192,16 @@ export class ProjectPageComponent
     const ref = this.project()?.ref;
     return !!ref && isSharedProjectRef(ref) && !ref.projectApi && !ref.branch;
   });
+  /**
+   * A project `create_cloud_project` made in its own Space (`dedicatedSpace` in its summary). Only these get the
+   * Databases default tab, their own catalog list, boards in `dev` and the DemoDB Add sheet; until the summary says so,
+   * a Space project keeps the legacy behaviour.
+   */
+  protected readonly cloudProject = computed(
+    () => this.spaceOverview() && this.project()?.summary?.dedicatedSpace === true,
+  );
+  private spaceBoardsRequested = false;
+  private spaceCancel?: Observable<unknown>;
 
   // readonly DbModel = ProjectItem.dbModel as const;
 
@@ -551,22 +561,8 @@ export class ProjectPageComponent
         .getQueriesFolder(ref, '~', 'shared')
         .pipe(shareReplay({ bufferSize: 1, refCount: true })),
     );
-    this.projectAssets
-      .boards(ref, SPACE_PROJECT_ENVIRONMENT)
-      .pipe(
-        takeUntil(cancel$),
-        catchError((error) => {
-          this.boardError.set(true);
-          this.boardFailure.set(error);
-          this.boardErrorMessage.set(refusedReadHint(error, 'boards'));
-          if (!isSignedOut(error))
-            this.errorLogger.logError(error, 'Failed to load overview boards', {
-              show: false,
-            });
-          return of(undefined);
-        }),
-      )
-      .subscribe((items) => this.boards.set(items));
+    this.spaceCancel = cancel$;
+    this.spaceBoardsRequested = false;
     const spaceID = ref.spaceID;
     if (!spaceID) return;
     try {
@@ -581,6 +577,28 @@ export class ProjectPageComponent
     } catch {
       // The Space name is a header nicety; the Space id stays in its place.
     }
+  }
+
+  /** Boards of a DataTug Cloud project, from `all_boards` in its `dev` environment; read once its summary marks it. */
+  private loadCloudProjectBoards(ref: IProjectRef): void {
+    if (this.spaceBoardsRequested || !this.spaceCancel) return;
+    this.spaceBoardsRequested = true;
+    this.projectAssets
+      .boards(ref, SPACE_PROJECT_ENVIRONMENT)
+      .pipe(
+        takeUntil(this.spaceCancel),
+        catchError((error) => {
+          this.boardError.set(true);
+          this.boardFailure.set(error);
+          this.boardErrorMessage.set(refusedReadHint(error, 'boards'));
+          if (!isSignedOut(error))
+            this.errorLogger.logError(error, 'Failed to load overview boards', {
+              show: false,
+            });
+          return of(undefined);
+        }),
+      )
+      .subscribe((items) => this.boards.set(items));
   }
 
   ionViewWillEnter(): void {
@@ -621,7 +639,7 @@ export class ProjectPageComponent
       known?.id ??
         (isCanonicalDemoDbProject(this.project()?.ref)
           ? 'queries'
-          : this.spaceOverview()
+          : this.cloudProject()
             ? 'databases'
             : 'boards'),
     );
@@ -728,12 +746,18 @@ export class ProjectPageComponent
       });
       return;
     }
+    const wasCloudProject = this.cloudProject();
     this.project.set({
       ...this.project(),
       ref,
       brief: { access: summary.access, title: summary.title },
       summary,
     });
+    if (this.cloudProject()) {
+      this.loadCloudProjectBoards(ref);
+      // The summary just marked a DataTug Cloud project: with no tab chosen, open on Databases.
+      if (!wasCloudProject) this.applyFragment(this.route.snapshot?.fragment);
+    }
   }
 
   protected retryMetadata(): void {
