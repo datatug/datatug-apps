@@ -1,0 +1,244 @@
+// node --test tools/serve-datatug-preview.test.mjs
+//
+// Exercises the real foreground preview server: ephemeral loopback ports, a temporary built-app directory, SPA
+// fallback, JS/WASM MIME, HEAD, real Brotli/gzip negotiation and Vary, missing assets (never HTML),
+// traversal/symlink containment, the exact public OVDB refusal markers, unknown namespaces, and connection
+// shutdown.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import {
+  closePreviewServer,
+  createPreviewServer,
+} from './serve-datatug-preview.mjs';
+
+const JS = 'console.log("fixture");';
+const BIG_JS = `${'console.log("compressible fixture line");\n'.repeat(120)}`;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+
+async function fixtureRoot(t) {
+  const root = await mkdtemp(path.join(tmpdir(), 'datatug-preview-'));
+  await mkdir(path.join(root, 'assets'));
+  await writeFile(path.join(root, 'index.html'), '<!doctype html><title>preview-fixture</title>');
+  await writeFile(path.join(root, 'main.js'), JS);
+  await writeFile(path.join(root, 'big.js'), BIG_JS);
+  await writeFile(path.join(root, 'assets', 'image.png'), PNG);
+  await writeFile(path.join(root, 'assets', 'sqlite3.wasm'), WASM);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+/** A raw HTTP exchange: unlike fetch(), this never decodes the body, so encoded bytes are observable. */
+function raw(base, pathname, { method = 'GET', headers = {} } = {}) {
+  const url = new URL(pathname, base);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, { method, headers }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () =>
+        resolve({
+          status: response.statusCode,
+          headers: response.headers,
+          body: Buffer.concat(chunks),
+        }),
+      );
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+async function fixture(t) {
+  const root = await fixtureRoot(t);
+  const server = await createPreviewServer({ root });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => closePreviewServer(server));
+  const { port } = server.address();
+  return { server, root, base: `http://127.0.0.1:${port}` };
+}
+
+test('createPreviewServer builds a server without binding it', async (t) => {
+  const root = await fixtureRoot(t);
+  const server = await createPreviewServer({ root });
+  assert.equal(server.listening, false);
+  assert.equal(server.address(), null);
+  await closePreviewServer(server);
+});
+
+test('serves the app shell, JS and WASM with the right MIME, and HEAD sends no body', async (t) => {
+  const { base } = await fixture(t);
+
+  const home = await fetch(`${base}/`);
+  assert.equal(home.status, 200);
+  assert.match(home.headers.get('content-type') ?? '', /^text\/html; charset=utf-8$/);
+  assert.match(await home.text(), /preview-fixture/);
+
+  const js = await fetch(`${base}/main.js`);
+  assert.equal(js.status, 200);
+  assert.equal(js.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  assert.equal(await js.text(), JS);
+
+  const wasm = await fetch(`${base}/assets/sqlite3.wasm`);
+  assert.equal(wasm.status, 200);
+  assert.equal(wasm.headers.get('content-type'), 'application/wasm');
+  assert.deepEqual(Buffer.from(await wasm.arrayBuffer()), WASM);
+
+  const head = await fetch(`${base}/main.js`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(JS)));
+  assert.equal(await head.text(), '');
+});
+
+test('answers a cold SPA route with the shell and a missing asset with a non-HTML 404', async (t) => {
+  const { base } = await fixture(t);
+
+  const route = await fetch(`${base}/project/github.com/acme/repo/chat`);
+  assert.equal(route.status, 200);
+  assert.match(route.headers.get('content-type') ?? '', /^text\/html/);
+  assert.match(await route.text(), /preview-fixture/);
+
+  for (const missing of ['/missing.js', '/assets/nope.wasm', '/missing.json']) {
+    const response = await fetch(`${base}${missing}`);
+    assert.equal(response.status, 404, missing);
+    assert.match(response.headers.get('content-type') ?? '', /^text\/plain/, missing);
+    assert.doesNotMatch(await response.text(), /<html|preview-fixture/i, missing);
+  }
+});
+
+test('refuses encoded traversal and a symlink that reaches outside the root', async (t) => {
+  const { base, root } = await fixture(t);
+  const outside = path.join(path.dirname(root), `datatug-preview-outside-${process.pid}.txt`);
+  await writeFile(outside, 'not part of the app');
+  t.after(() => rm(outside, { force: true }));
+  await symlink(outside, path.join(root, 'escape.txt'));
+
+  const traversal = await fetch(`${base}/..%2Foutside.txt`);
+  assert.equal(traversal.status, 403);
+
+  const escapedLink = await fetch(`${base}/escape.txt`);
+  assert.equal(escapedLink.status, 403);
+});
+
+test('refuses public OVDB cloud/demodb with the exact target marker and unknown namespaces', async (t) => {
+  const { base } = await fixture(t);
+  const targets = {
+    cloud: 'https://cloud.openvaultdb.com',
+    demodb: 'https://ovdb.demodb.dev',
+  };
+
+  for (const [namespace, target] of Object.entries(targets)) {
+    for (const suffix of ['', '/v1/databases/chinook-postgresql', '/v1/tugql']) {
+      const response = await fetch(`${base}/__datatug_public_ovdb/${namespace}${suffix}`);
+      assert.equal(response.status, 403, `${namespace}${suffix}`);
+      assert.equal(response.headers.get('x-datatug-ovdb-refused'), target, `${namespace}${suffix}`);
+      assert.match(await response.text(), /refused/i);
+    }
+  }
+
+  // The app's TugQL calls are POSTs; they must still carry the refusal marker, not a bare 405.
+  const post = await fetch(`${base}/__datatug_public_ovdb/cloud/v1/tugql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(post.status, 403);
+  assert.equal(post.headers.get('x-datatug-ovdb-refused'), targets.cloud);
+
+  for (const unknown of [
+    '/__datatug_public_ovdb',
+    '/__datatug_public_ovdb/',
+    '/__datatug_public_ovdb/other/v1/databases/x',
+    '/__datatug_public_ovdb/cloudish/v1/databases/x',
+    '/__datatug_public_ovdb/constructor',
+    '/__datatug_public_ovdb/toString',
+    '/__datatug_public_ovdb/__proto__',
+  ]) {
+    const response = await fetch(`${base}${unknown}`);
+    assert.equal(response.status, 403, unknown);
+    assert.equal(response.headers.get('x-datatug-ovdb-refused'), null, unknown);
+    assert.match(await response.text(), /unknown/i);
+  }
+});
+
+test('refuses a SPA index symlink outside the built app before binding', async (t) => {
+  const root = await fixtureRoot(t);
+  const outside = await mkdtemp(path.join(tmpdir(), 'datatug-preview-index-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'index.html'), 'outside the preview root');
+  await rm(path.join(root, 'index.html'));
+  await symlink(path.join(outside, 'index.html'), path.join(root, 'index.html'));
+  await assert.rejects(createPreviewServer({ root }), /index must stay inside/);
+});
+
+test('negotiates real Brotli/gzip transfer, keeps Content-Length and HEAD in step', async (t) => {
+  const { base } = await fixture(t);
+  const source = Buffer.from(BIG_JS);
+
+  const brotli = await raw(base, '/big.js', { headers: { 'accept-encoding': 'br, gzip' } });
+  assert.equal(brotli.status, 200);
+  assert.equal(brotli.headers['content-encoding'], 'br');
+  assert.equal(brotli.headers.vary, 'Accept-Encoding');
+  assert.equal(brotli.headers['content-type'], 'text/javascript; charset=utf-8');
+  assert.equal(brotli.headers['content-length'], String(brotli.body.byteLength));
+  assert.ok(brotli.body.byteLength < source.byteLength, 'Brotli must reduce the real transfer');
+  assert.equal(brotliDecompressSync(brotli.body).toString(), BIG_JS);
+
+  const gzip = await raw(base, '/big.js', { headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(gzip.status, 200);
+  assert.equal(gzip.headers['content-encoding'], 'gzip');
+  assert.equal(gzip.headers.vary, 'Accept-Encoding');
+  assert.equal(gzip.headers['content-length'], String(gzip.body.byteLength));
+  assert.ok(gzip.body.byteLength < source.byteLength, 'gzip must reduce the real transfer');
+  assert.equal(gunzipSync(gzip.body).toString(), BIG_JS);
+
+  const head = await raw(base, '/big.js', {
+    method: 'HEAD',
+    headers: { 'accept-encoding': 'gzip' },
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers['content-encoding'], 'gzip');
+  assert.equal(head.headers['content-length'], gzip.headers['content-length']);
+  assert.equal(head.body.byteLength, 0);
+
+  const identity = await raw(base, '/big.js', { headers: { 'accept-encoding': 'br;q=0, gzip;q=0' } });
+  assert.equal(identity.status, 200);
+  assert.equal(identity.headers['content-encoding'], undefined);
+  assert.equal(identity.headers.vary, 'Accept-Encoding');
+  assert.equal(identity.headers['content-length'], String(source.byteLength));
+  assert.deepEqual(identity.body, source);
+});
+
+test('leaves non-compressible assets uncompressed and does not invent a Vary', async (t) => {
+  const { base } = await fixture(t);
+  const image = await raw(base, '/assets/image.png', { headers: { 'accept-encoding': 'br, gzip' } });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers['content-encoding'], undefined);
+  assert.equal(image.headers.vary, undefined);
+  assert.equal(image.headers['content-length'], String(PNG.byteLength));
+  assert.deepEqual(image.body, PNG);
+});
+
+test('accepts only GET and HEAD', async (t) => {
+  const { base } = await fixture(t);
+  const response = await fetch(`${base}/main.js`, { method: 'POST' });
+  assert.equal(response.status, 405);
+  assert.match(response.headers.get('allow') ?? '', /GET/);
+  assert.match(response.headers.get('allow') ?? '', /HEAD/);
+});
+
+test('shutdown closes the listening server and active connections', async (t) => {
+  const { base, server } = await fixture(t);
+  assert.equal((await fetch(`${base}/`)).status, 200);
+
+  await closePreviewServer(server);
+  assert.equal(server.listening, false);
+  await assert.rejects(fetch(`${base}/`), /fetch failed|ECONNREFUSED/i);
+});

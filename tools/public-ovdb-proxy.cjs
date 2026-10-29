@@ -2,6 +2,12 @@
 const loopbacks = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const hosts = new Set(['127.0.0.1', 'localhost', 'datatug.localhost', '[::1]']);
 const prefix = '/__datatug_public_ovdb/';
+// The only two public targets this transport ever names. The static e2e preview
+// reuses them for its exact `x-datatug-ovdb-refused` marker (and never forwards).
+const targets = Object.freeze({
+  cloud: 'https://cloud.openvaultdb.com',
+  demodb: 'https://ovdb.demodb.dev',
+});
 
 function admitted(req, route) {
   if (!loopbacks.has(req.socket.remoteAddress)) return false;
@@ -124,15 +130,15 @@ function publicProxy(route, target) {
 module.exports = {
   [`^${prefix}cloud(?:/|$)`]: publicProxy(
     `${prefix}cloud`,
-    'https://cloud.openvaultdb.com',
+    targets.cloud,
   ),
   [`^${prefix}demodb(?:/|$)`]: publicProxy(
     `${prefix}demodb`,
-    'https://ovdb.demodb.dev',
+    targets.demodb,
   ),
   // Reserve the namespace: unknown target enums never fall through to the SPA.
   [`^${prefix.slice(0, -1)}(?:/|$)`]: {
-    target: 'https://cloud.openvaultdb.com', ws: false,
+    target: targets.cloud, ws: false,
     bypass(req, res) {
       res.statusCode = 403;
       res.end('Unknown public OVDB development route.');
@@ -140,3 +146,10 @@ module.exports = {
     },
   },
 };
+
+// Non-enumerable so Vite's proxy-config loader (which iterates the route keys)
+// never mistakes this metadata for a third proxy route.
+Object.defineProperty(module.exports, 'targets', {
+  value: targets,
+  enumerable: false,
+});

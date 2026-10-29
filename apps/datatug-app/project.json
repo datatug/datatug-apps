@@ -31,6 +31,15 @@
         "command": "tsc --noEmit --project apps/datatug-app/tsconfig.browser-provider-e2e.json"
       }
     },
+    "typecheck-public-route-payload-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": ["default"],
+      "outputs": [],
+      "options": {
+        "command": "tsc --noEmit --project apps/datatug-app/tsconfig.public-route-payload-e2e.json"
+      }
+    },
     "stamp-build-info": {
       "executor": "nx:run-commands",
       "outputs": [
@@ -140,6 +149,7 @@
       },
       "configurations": {
         "production": {
+          "statsJson": true,
           "budgets": [
             {
               "type": "initial",
@@ -171,6 +181,29 @@
             "scripts": true,
             "hidden": true
           }
+        },
+        "e2e-optimized": {
+          "statsJson": true,
+          "optimization": {
+            "scripts": true,
+            "styles": false,
+            "fonts": false
+          },
+          "extractLicenses": false,
+          "sourceMap": {
+            "scripts": true,
+            "hidden": true
+          },
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
         },
         "development": {
           "optimization": false,
@@ -356,6 +389,18 @@
       "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-e2e"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.config.ts"
+      }
+    },
+    "e2e-public-payload": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/datatug-app-e2e/payload",
+        "{workspaceRoot}/coverage/apps/datatug-app-e2e/public-payload-report"
+      ],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.public-payload.config.ts --forbid-only"
       }
     },
     "e2e-agent-links": {
