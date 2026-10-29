@@ -1,10 +1,9 @@
 // READ-ONLY BY CONSTRUCTION.
 //
-// This service backs the "Explore my GitHub vault" transparency viewer — the
-// inGitDB/GitHub sibling of the Firestore `SpaceExplorerService` (see
-// space-explorer.service.ts). It must NEVER call a write method of
-// `@ingitdb/client-github` (putFile/deleteFile/createCommit/createTree/
-// updateBranchRef, or the pending/committed-changes stores). It only ever
+// This service backs the "Explore my GitHub vault" transparency viewer. It
+// must NEVER call a write method of `@ingitdb/client-github` (putFile/
+// deleteFile/createCommit/createTree/updateBranchRef, or the
+// pending/committed-changes stores). It only ever
 // reads via `loadDatabaseConfig`/`loadCollectionSchema`/`loadCollectionRecords`
 // and `githubApi.getContents`.
 //

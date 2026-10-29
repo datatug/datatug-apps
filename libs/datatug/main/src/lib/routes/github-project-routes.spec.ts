@@ -280,7 +280,6 @@ describe('the routes as registered', () => {
       'my',
       'my/cloud-logs/recovery',
       'my/cloud-logs',
-      'explore/:spaceId',
       'explore-vault',
       'signed-out',
       'space/:spaceId/store/:storeId/project/:projectId',
