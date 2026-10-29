@@ -52,8 +52,11 @@ export function createHandler(scriptHashes = []) {
           url.pathname,
         );
       const curated = /^\/sql\/example(?:\/.*)?$/.test(url.pathname);
+      // The account-free embed: its example lives only in the URL fragment.
+      const hashEmbed = /^\/sql\/embed\/?$/.test(url.pathname);
       const sql =
         curated ||
+        hashEmbed ||
         /^\/sql(?:\/(?:postgres|sqlite|duckdb))?\/?$/.test(url.pathname) ||
         (!!publicRoute &&
           (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));
@@ -63,12 +66,14 @@ export function createHandler(scriptHashes = []) {
         url.pathname = localized
           ? `${url.pathname}index.html`
           : '/sql/index.html';
-        return secure(
+        const response = secure(
           await env.ASSETS.fetch(new Request(url, request)),
           true,
           /\/embed\/?$/.test(new URL(request.url).pathname),
           website,
         );
+        if (hashEmbed) response.headers.set('X-Robots-Tag', 'noindex');
+        return response;
       }
       if (!url.pathname.startsWith('/_querydock/'))
         return new Response(null, { status: 404 });

@@ -175,8 +175,48 @@ and never becomes a sample fixture. All saved source, seed descriptors, queries
 and typed parameters are readable. Run executes only the saved active query,
 using the same fresh-worker limits, loading/running phases, cancellation and
 lossless result text. It never runs on load. Open in QueryDock pins the same
-revision; the workspace Copy embed action requires its exact current saved digest
-and escapes the iframe title and attributes.
+revision. This pinned route is the Embed dialog's short link form.
+
+### Account-free embeds and the Embed dialog
+
+`/sql/embed#…` lazy-loads a separate viewer whose whole example lives in the URL
+fragment — no API call, no browser storage, no Firebase or sign-in, no analytics;
+it is served `X-Robots-Tag: noindex`. A blogger can edit the SQL right in the
+iframe `src`. Fields are form-urlencoded (`+` is a space, `%HH` a UTF-8 byte) and
+each appears once (codec: `src/app/embed/fragment.ts`):
+
+| Field                                   | Meaning                                                                                                               |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `engine`                                | `postgres`, `sqlite` or `duckdb` (required)                                                                           |
+| `v`                                     | engine version; must equal the bundled pin when given                                                                 |
+| `title`                                 | default `QueryDock example`                                                                                           |
+| `schema`                                | schema SQL                                                                                                            |
+| `seed` / `csv.<table>` / `json.<table>` | one seed kind: SQL, per-table CSV with header, or per-table JSON array of row objects                                 |
+| `query`                                 | the SQL to show and run (required)                                                                                    |
+| `p.<name>` / `p.<name>:<type>`          | named parameter; `string` (the default — never guessed), `number`, `boolean` (`true`/`false`) or `null` (empty value) |
+| `theme`                                 | `light`, `dark` or `auto` (default)                                                                                   |
+| `s`                                     | the compressed portable snapshot instead of the readable fields                                                       |
+
+Example (`+` in SQL must be written `%2B`, `&` as `%26`, `#` as `%23`):
+
+```html
+<iframe src="https://querydock.run/sql/embed#engine=sqlite&title=Ships&schema=CREATE+TABLE+ship(name+TEXT,+tons+INTEGER);&seed=INSERT+INTO+ship+VALUES('Aurora',+7),('Brig',+3);&query=SELECT+name+FROM+ship+WHERE+tons+%3E+:min&p.min:number=5" title="QueryDock: Ships" width="100%" height="600" loading="lazy" referrerpolicy="no-referrer"></iframe>
+```
+
+The same limits as portable links apply (128 KiB encoded, 512 KiB decoded,
+supported engine pins), checked before any engine exists; malformed input shows
+a message naming the field or limit. The viewer shows collapsible schema, seed
+and query, typed parameter inputs and Run (never on load or on a fragment
+change), and Open in QueryDock opens `https://querydock.run/sql/#<same
+fragment>`, which the workspace imports as a new local draft.
+
+The workspace **Embed** button is always enabled. Its dialog has HTML, Markdown
+and Link tabs for two forms: _Full link · no account_ (the readable fragment when
+it represents the draft exactly — one query, derived seed columns, within the
+link limit — else `s=`) and _Short link · saved_ (the pinned revision, only when
+the exact-digest check matches). Saved and unchanged opens on the short link;
+signed in but unsaved shows a "Save first" suggestion running the normal Save
+online flow; signed out never prompts sign-in.
 
 `pnpm nx run querydock-app:e2e-embed` owns an app Worker, the actual edge Worker
 artifact and a different-site parent (localhost versus 127.0.0.1), then disposes
@@ -189,7 +229,7 @@ fixtures; SQL engines/results and both Workers are real. These checks do not
 establish live API/account or hosted routing acceptance. Persisted-pageshow
 revalidation is tested by dispatching that event; native bfcache selection is not
 claimed. Normal workspace routes retain DENY/frame-ancestors protection; only
-strict pinned embed routes are frameable. The embed document omits auth origins,
+strict pinned embed routes and the exact `/sql/embed` path are frameable. The embed document omits auth origins,
 while dedicated-engine Worker policy remains independent and narrow.
 
 ### Portable lesson links

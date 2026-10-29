@@ -1,0 +1,87 @@
+<ion-header>
+  <ion-toolbar>
+    <ion-title>{{ labels().heading }}</ion-title>
+    <ion-buttons slot="end">
+      <ion-button (click)="closed.emit()">{{ labels().close }}</ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+<ion-content>
+  <div class="body">
+    <p class="intro">{{ labels().intro }}</p>
+    @if (invalid()) {
+    <p role="alert" class="problem">{{ labels().invalid }}</p>
+    } @if (suggestSave()) {
+    <section class="save-first" data-state="save-first">
+      <div>
+        <strong>{{ labels().saveFirst }}</strong>
+        <p>{{ labels().saveFirstHint }}</p>
+      </div>
+      <ion-button
+        color="light"
+        [disabled]="saving()"
+        (click)="saveRequested.emit()"
+        >{{ saving() ? labels().saving : labels().save }}</ion-button
+      >
+    </section>
+    } @if (message()) {
+    <p role="status" class="message">{{ message() }}</p>
+    } @if (shortUrl()) {
+    <ion-segment
+      [value]="form()"
+      [attr.aria-label]="labels().form"
+      (ionChange)="selectForm($event.detail.value)"
+    >
+      <ion-segment-button value="short"
+        ><ion-label>{{ labels().short }}</ion-label></ion-segment-button
+      >
+      <ion-segment-button value="full"
+        ><ion-label>{{ labels().full }}</ion-label></ion-segment-button
+      >
+    </ion-segment>
+    } @else {
+    <p class="form-label">{{ labels().full }}</p>
+    }
+    <ion-segment
+      class="tabs"
+      [value]="tab()"
+      [attr.aria-label]="labels().format"
+      (ionChange)="selectTab($event.detail.value)"
+    >
+      <ion-segment-button value="html"
+        ><ion-label>{{ labels().html }}</ion-label></ion-segment-button
+      >
+      <ion-segment-button value="markdown"
+        ><ion-label>{{ labels().markdown }}</ion-label></ion-segment-button
+      >
+      <ion-segment-button value="link"
+        ><ion-label>{{ labels().link }}</ion-label></ion-segment-button
+      >
+    </ion-segment>
+    @if (!invalid()) { @if (form() === 'full' && full()?.kind === 'too-large') {
+    <p role="alert" class="problem">{{ labels().tooLarge }}</p>
+    } @else if (!text()) {
+    <p role="status">{{ labels().preparing }}</p>
+    } @else {
+    <textarea
+      readonly
+      rows="7"
+      spellcheck="false"
+      [attr.aria-label]="labels()[tab()]"
+      [attr.data-form]="form()"
+      [value]="text()"
+    ></textarea>
+    <div class="copy-row">
+      <ion-button (click)="copy()">{{ labels().copy }}</ion-button>
+      @if (copied() === tab()) {
+      <span role="status">{{ labels().copied }}</span>
+      } @if (copyError()) {
+      <span role="alert">{{ labels().copyFailed }}</span>
+      }
+    </div>
+    <p class="note">{{ note() }}</p>
+    } } @if (quietSignIn()) {
+    <p class="quiet">{{ labels().signInQuiet }}</p>
+    }
+  </div>
+</ion-content>

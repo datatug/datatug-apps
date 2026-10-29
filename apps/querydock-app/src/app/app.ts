@@ -32,6 +32,7 @@ import {
   IonCardContent,
   IonItemDivider,
   IonLabel,
+  IonModal,
 } from '@ionic/angular';
 import {
   IndexedDbQueryDockDraftRepository,
@@ -39,7 +40,13 @@ import {
   exportSnapshot,
   snapshotDigest,
 } from '@datatug/querydock';
-import { iframeMarkup } from './embed/route';
+import { EmbedDialogComponent } from './embed/embed-dialog.component';
+import {
+  EmbedFragmentError,
+  decodeEmbedFragment,
+  hasReadableEmbed,
+  withoutEmbedFields,
+} from './embed/fragment';
 import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
 import { EXAMPLES } from './examples';
 import { CURATED_ROUTE, readCuratedExample } from './curated-examples';
@@ -101,6 +108,8 @@ export const QUERYDOCK_WORKSPACE =
     IonCardContent,
     IonItemDivider,
     IonLabel,
+    IonModal,
+    EmbedDialogComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -182,6 +191,19 @@ export class App extends LocalWorkspaceController {
   });
   readonly publicNotice = signal('');
   readonly copiedLink = signal('');
+  readonly embedOpen = signal(false);
+  readonly embedInvalid = computed(
+    () =>
+      !this.workspace.ready() ||
+      !!this.workspace.validationError() ||
+      this.hasParameterError(),
+  );
+  /** The existing exact-digest check: only an unchanged saved revision gets a short link. */
+  readonly embedShortUrl = computed(() =>
+    this.embedInvalid()
+      ? null
+      : (this.publication.shareReceipt()?.canonicalUrl ?? null),
+  );
   readonly curatedError = signal(false);
   readonly pendingDeletions = computed(() =>
     Object.entries(this.publication.metadata()).flatMap(([localId, data]) =>
@@ -745,7 +767,14 @@ export class App extends LocalWorkspaceController {
   saveOnline(): void {
     void this.publication.save(() => this.confirm(this.p('unlisted')));
   }
-  async shareOnline(embed = false): Promise<void> {
+  openEmbed(): void {
+    this.embedOpen.set(true);
+  }
+  /** Signed-in Save first from the Embed dialog: the existing flow, including its confirmation. */
+  saveForShortLink(): void {
+    if (this.signedIn()) this.saveOnline();
+  }
+  async shareOnline(): Promise<void> {
     this.publicNotice.set('');
     try {
       const frame = this.snapshot(),
@@ -762,13 +791,9 @@ export class App extends LocalWorkspaceController {
         this.workspace.validationError()
       )
         throw new Error(this.p('needsSave'));
-      await navigator.clipboard.writeText(
-        embed
-          ? iframeMarkup(saved.canonicalUrl, frame.title)
-          : saved.canonicalUrl,
-      );
+      await navigator.clipboard.writeText(saved.canonicalUrl);
       this.copiedLink.set(saved.canonicalUrl);
-      this.publicNotice.set(this.p(embed ? 'embedCopied' : 'copied'));
+      this.publicNotice.set(this.p('copied'));
     } catch (error) {
       this.publicNotice.set(
         error instanceof Error ? error.message : this.t('failed'),
@@ -840,6 +865,19 @@ export class App extends LocalWorkspaceController {
         );
       return;
     }
+    const workspacePath = /^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname);
+    if (workspacePath && hasReadableEmbed(location.hash)) {
+      // Embed "Open in QueryDock" carries the same readable fragment.
+      const hash = location.hash;
+      await this.openIncoming(
+        async (signal) =>
+          // Inside the import fence: an oversized link fails as a message.
+          (await decodeEmbedFragment(withFragmentValue(hash, 'q'), signal))
+            .snapshot,
+        true,
+      );
+      return;
+    }
     let portable: string | undefined;
     try {
       portable = incomingSnapshotFragment(location.hash);
@@ -849,7 +887,7 @@ export class App extends LocalWorkspaceController {
       );
       return;
     }
-    if (/^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname) && portable) {
+    if (workspacePath && portable) {
       const snapshotFragment = portable;
       await this.openIncoming(
         (signal) => decodeSnapshotFragment(snapshotFragment, signal),
@@ -962,7 +1000,7 @@ export class App extends LocalWorkspaceController {
             '',
             location.pathname +
               location.search +
-              withFragmentValue(location.hash, 's'),
+              withoutEmbedFields(location.hash),
           );
           this.#querySource = sourceAddress(location.href);
         } else
@@ -988,18 +1026,22 @@ export class App extends LocalWorkspaceController {
             : 'Local saving is not confirmed. Keep the original link and download JSON.',
         );
       }
-    } catch {
+    } catch (error) {
       if (
         generation !== this.#publicRead ||
         sourceAddress(address) !== sourceAddress(location.href)
       )
         return;
       this.curatedError.set(!portable);
+      // A readable embed link names the exact field or limit that failed.
+      const detail =
+        error instanceof EmbedFragmentError ? ' ' + error.message : '';
       this.publicNotice.set(
         portable
-          ? this.locale() === 'ru'
-            ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
-            : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.'
+          ? (this.locale() === 'ru'
+              ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
+              : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.') +
+              detail
           : this.locale() === 'ru'
             ? 'Не удалось загрузить пример. Повторите загрузку или создайте новый запрос. Черновики не изменены.'
             : 'Unable to load this example. Retry or start a new query. Your drafts are unchanged.',
