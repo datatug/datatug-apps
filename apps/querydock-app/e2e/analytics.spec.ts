@@ -1,11 +1,21 @@
-/** Real production Worker/browser origin, GA protocol fixture only; no hosted GA acceptance claim. */
+/** Production Worker/browser origin with offline GA and pinned ImproveIt fixtures; no provider acceptance claim. */
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 const ID = 'G-0Y3KSYJCEF',
   KEY = 'querydock.analytics-consent.v1',
   PROD = 'https://querydock.run';
 const TAG = `https://www.googletagmanager.com/gtag/js?id=${ID}`;
+const FEEDBACK_SDK = 'https://improveit.now/widget.js';
+// Same frozen producer contract as the shared embed regressions; no provider calls are allowed.
+const feedbackSdkFixture = readFileSync(
+  'libs/datatug/product-profiles/src/lib/feedback/improveit-widget.production.fixture.txt',
+  'utf8',
+);
+expect(createHash('sha256').update(feedbackSdkFixture).digest('hex')).toBe(
+  'd08c13b6124ed09299b0783db646fb58eb2e6a3ef3d850232accc9315dbada23',
+);
 const sdkFixture = String.raw`(()=>{
  const disabled='ga-disable-G-0Y3KSYJCEF';
  const queue=window.dataLayer||[];
@@ -35,8 +45,15 @@ async function transport(
     headers: Record<string, string>;
   }[] = [];
   const unexpected: string[] = [];
+  const feedback: { url: string; method: string; resourceType: string }[] = [];
   context.on('request', (request) => {
     const url = new URL(request.url());
+    if (url.origin === 'https://improveit.now')
+      feedback.push({
+        url: request.url(),
+        method: request.method(),
+        resourceType: request.resourceType(),
+      });
     if (
       url.origin === 'https://www.googletagmanager.com' ||
       url.origin === 'https://www.google-analytics.com' ||
@@ -57,6 +74,15 @@ async function transport(
       });
       await route.fulfill({ response });
     } else if (url.origin === new URL(origin).origin) await route.continue();
+    else if (
+      url.href === FEEDBACK_SDK &&
+      route.request().method() === 'GET' &&
+      route.request().resourceType() === 'script'
+    )
+      await route.fulfill({
+        contentType: 'application/javascript',
+        body: feedbackSdkFixture,
+      });
     else if (
       url.href === TAG ||
       (realSdk &&
@@ -94,7 +120,21 @@ async function transport(
       await route.abort('blockedbyclient');
     }
   });
-  return { google, unexpected, sdk };
+  return { google, unexpected, sdk, feedback };
+}
+async function feedbackIdle(
+  page: Page,
+  network: Awaited<ReturnType<typeof transport>>,
+) {
+  expect(network.feedback).toEqual([
+    { url: FEEDBACK_SDK, method: 'GET', resourceType: 'script' },
+  ]);
+  expect(
+    page.frames().filter((frame) => {
+      const url = frame.url();
+      return !!url && new URL(url).origin === 'https://improveit.now';
+    }),
+  ).toEqual([]);
 }
 async function commands(page: Page) {
   return page.evaluate(
@@ -118,6 +158,10 @@ test('analytics: opt-in sends only safe manual pageviews and disables before pri
   const network = await transport(context, baseURL);
   const response = await page.goto(PROD + '/en/');
   await started(page);
+  await expect(
+    page.getByRole('button', { name: 'Suggest an improvement', exact: true }),
+  ).toBeVisible();
+  await feedbackIdle(page, network);
   await expect(
     page.getByRole('button', { name: 'Accept analytics', exact: true }),
   ).toBeVisible();
@@ -214,6 +258,7 @@ test('analytics: opt-in sends only safe manual pageviews and disables before pri
     network.google.filter((r) => r.url.includes('/g/collect')),
   ).toHaveLength(2);
   expect(JSON.stringify(network.google)).not.toContain('private_');
+  await feedbackIdle(page, network);
   expect(
     network.google.every(
       (r) =>
@@ -233,6 +278,10 @@ test('analytics: RU reject persists without Google, core Run works, and settings
   const network = await transport(context, baseURL);
   await page.goto(PROD + '/ru/');
   await started(page);
+  await expect(
+    page.getByRole('button', { name: 'Предложить улучшение', exact: true }),
+  ).toBeVisible();
+  await feedbackIdle(page, network);
   const reject = page.getByRole('button', {
     name: 'Отклонить аналитику',
     exact: true,
@@ -323,6 +372,91 @@ test('analytics: stored grants cannot enable private, auth, engine, embed or non
   await started(page);
   expect(network.google).toEqual([]);
   expect(network.unexpected).toEqual([]);
+});
+
+test('analytics: feedback excludes protected documents and opens its provider only after an explicit click', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Owned Worker origin required');
+  const network = await transport(context, baseURL);
+  // The standalone Worker returns 404 for these protected addresses.
+  for (const path of ['/login', '/sso/callback', '/checkout']) {
+    const response = await page.goto(PROD + path);
+    expect(response?.status()).toBe(404);
+    await expect(page.locator('querydock-root')).toHaveCount(0);
+    expect(network.feedback).toEqual([]);
+  }
+  for (const path of [
+    '/sql/abcdefghijklmnop/3/embed',
+    '/en/?auth_token=private_2947',
+    '/en/#s=private_2947',
+  ]) {
+    await page.goto(PROD + path);
+    await started(page);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(page.locator('datatug-improveit-feedback button')).toHaveCount(
+      0,
+    );
+    await expect(page.locator('[data-improveit-host]')).toHaveCount(0);
+    expect(network.feedback).toEqual([]);
+  }
+  await page.goto(PROD + '/en/');
+  await started(page);
+  const open = page.getByRole('button', {
+    name: 'Suggest an improvement',
+    exact: true,
+  });
+  await expect(open).toBeVisible();
+  await feedbackIdle(page, network);
+  expect(network.unexpected).toEqual([]);
+  // The iframe remains denied by the same unexpected-request guard, even after the explicit click.
+  await open.click();
+  const frame =
+    'https://improveit.now/widget?app=68be5a2b72bb6213ed8378a2aa3814c0&space=ao58m&screen=app';
+  await expect.poll(() => network.unexpected).toEqual([frame]);
+  expect(network.feedback).toEqual([
+    { url: FEEDBACK_SDK, method: 'GET', resourceType: 'script' },
+    { url: frame, method: 'GET', resourceType: 'document' },
+  ]);
+  // Query variants and an exact-URL POST are still escapes, not SDK fixture requests.
+  const queryVariant = FEEDBACK_SDK + '?private_transport_marker=2947';
+  await page.evaluate(
+    (src) =>
+      new Promise<void>((resolve) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.onerror = () => resolve();
+        document.head.append(script);
+      }),
+    queryVariant,
+  );
+  await expect.poll(() => network.unexpected).toEqual([frame, queryVariant]);
+  await page.evaluate((action) => {
+    const target = document.createElement('iframe');
+    target.name = 'feedback-transport-negative-control';
+    const form = document.createElement('form');
+    form.action = action;
+    form.method = 'POST';
+    form.target = target.name;
+    document.body.append(target, form);
+    form.submit();
+  }, FEEDBACK_SDK);
+  await expect
+    .poll(() => network.unexpected)
+    .toEqual([frame, queryVariant, FEEDBACK_SDK]);
+  expect(network.feedback.at(-1)).toEqual({
+    url: FEEDBACK_SDK,
+    method: 'POST',
+    resourceType: 'document',
+  });
+  expect(network.google).toEqual([]);
 });
 
 function collectedEvents(requests: { url: string; body: string | null }[]) {
@@ -471,7 +605,7 @@ for (const locale of ['en', 'ru'] as const) {
     { width: 1280, height: 800 },
     { width: 390, height: 844 },
   ]) {
-    test(`analytics: ${locale} consent stays clickable above the footer at ${viewport.width}px`, async ({
+    test(`analytics: ${locale} consent and feedback leave Quick Run clickable at ${viewport.width}px`, async ({
       page,
       context,
       baseURL,
@@ -507,6 +641,42 @@ for (const locale of ['en', 'ru'] as const) {
           exact: true,
         }),
       ).toBeVisible();
+      const launcher = page.locator('datatug-improveit-feedback button');
+      await expect(launcher).toBeVisible();
+      await feedbackIdle(page, network);
+      const footer = page.locator('ion-footer');
+      const launcherBounds = await launcher.boundingBox();
+      const footerBounds = await footer.boundingBox();
+      if (!launcherBounds || !footerBounds)
+        throw new Error(
+          'Feedback launcher or workspace footer has no visible bounds',
+        );
+      expect(launcherBounds.x).toBeGreaterThanOrEqual(0);
+      expect(launcherBounds.y).toBeGreaterThanOrEqual(0);
+      expect(launcherBounds.x + launcherBounds.width).toBeLessThanOrEqual(
+        viewport.width,
+      );
+      expect(launcherBounds.y + launcherBounds.height).toBeLessThanOrEqual(
+        viewport.height,
+      );
+      expect(
+        launcherBounds.x + launcherBounds.width <= footerBounds.x ||
+          footerBounds.x + footerBounds.width <= launcherBounds.x ||
+          launcherBounds.y + launcherBounds.height <= footerBounds.y ||
+          footerBounds.y + footerBounds.height <= launcherBounds.y,
+        'Feedback launcher must not overlap the workspace footer',
+      ).toBe(true);
+      await footer
+        .getByRole('button', {
+          name: locale === 'ru' ? 'Быстро выполнить' : 'Quick Run',
+          exact: true,
+        })
+        .click();
+      await expect(page.locator('.result-summary')).toContainText(
+        locale === 'ru' ? '2 строк' : '2 rows',
+        { timeout: 65000 },
+      );
+      await feedbackIdle(page, network);
       expect(network.google).toEqual([]);
       expect(network.unexpected).toEqual([]);
     });

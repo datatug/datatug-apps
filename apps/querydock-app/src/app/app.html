@@ -3,6 +3,11 @@
   [analytics]="websiteAnalytics"
   [locale]="locale()"
 />
+<datatug-improveit-feedback
+  class="product-feedback"
+  [config]="feedbackConfig"
+  [disabled]="!feedbackAllowed() || feedbackAuthActive()"
+/>
 @if (examplesView()) {
 <main class="examples-page">
   <header>

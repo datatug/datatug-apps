@@ -408,17 +408,17 @@ test.describe('/2 challenge training loop (synthetic TEST project, real worker)'
     // never the manifest oracle.
     await chooseSelect(
       page,
-      page.getByTestId('challenge-check-scope-check').getByRole('button'),
+      page.getByTestId('challenge-check-scope-check'),
       'set',
     );
     await chooseSelect(
       page,
-      page.getByTestId('challenge-check-kind-check').getByRole('button'),
+      page.getByTestId('challenge-check-kind-check'),
       'row-count',
     );
     await chooseSelect(
       page,
-      page.getByTestId('challenge-check-severity-check').getByRole('button'),
+      page.getByTestId('challenge-check-severity-check'),
       'critical',
     );
     await page.getByTestId('challenge-check-count-check').fill('0');

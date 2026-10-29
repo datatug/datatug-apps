@@ -39,9 +39,12 @@ for (const route of ['/en/', '/sql/']) {
     const actions = await page
       .locator('.workspace-heading ion-buttons')
       .boundingBox();
-    if (!brand || !actions) throw new Error('Missing workspace heading boxes');
+    expect(brand).not.toBeNull();
+    expect(actions).not.toBeNull();
+    if (!brand || !actions) throw new Error('Workspace heading bounds are unavailable');
     expect(
-      brand.y + brand.height <= actions.y || brand.x + brand.width <= actions.x,
+      brand.y + brand.height <= actions.y ||
+        brand.x + brand.width <= actions.x,
     ).toBe(true);
     await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
     await expect(page.locator('.result-summary')).toContainText('2 rows', {

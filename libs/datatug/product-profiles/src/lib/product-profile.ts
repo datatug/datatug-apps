@@ -99,6 +99,13 @@ export interface ProductProfile {
   /** Product-specific billing entry; omitted when the profile has no checkout. */
   readonly pricingUrl?: string;
 
+  /** Optional product feedback embed, limited to its registered site origins. */
+  readonly feedback?: {
+    readonly space: string;
+    readonly app: string;
+    readonly origins: readonly string[];
+  };
+
   /**
    * Exact hostnames that select this profile (REQ:profile-table: "A profile
    * MUST be selected by hostname"). Empty means this profile is never chosen by
@@ -121,6 +128,15 @@ export const PRODUCT_PROFILES: Readonly<
   datatug: Object.freeze({
     id: 'datatug',
     pricingUrl: 'https://datatug.app/en/pricing/',
+    feedback: {
+      space: 'ao58m',
+      app: '6ab80540f38eed0c2824cda29c3fcd2d',
+      origins: [
+        'https://datatug.app',
+        'https://datatug.io',
+        'https://datatug.ai',
+      ],
+    },
     brandName: 'DataTug.app',
     motto: 'Tailored questions. Real answers.',
     minimalSignedOutHome: true,

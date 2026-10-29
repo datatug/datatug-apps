@@ -6,6 +6,10 @@ for (const safeAreaTop of [0, 20]) {
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/home');
+    await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+      'ng-version',
+      /^\d/,
+    );
     await page.addStyleTag({
       content: `html { --ion-safe-area-top: ${safeAreaTop}px; }`,
     });
@@ -41,6 +45,12 @@ for (const safeAreaTop of [0, 20]) {
 
 test('the cold login header returns to the home screen', async ({ page }) => {
   await page.goto('/login');
+  // Document load, Angular bootstrap, and lazy login attachment are separate phases.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
+  await expect(page.locator('sneat-login')).toBeAttached();
   await expect(page.getByText('Login @ DataTug.app')).toBeVisible();
   await expect(page.locator('.auth-brand')).toHaveCount(0);
   const back = page.locator('sneat-login ion-header ion-back-button');

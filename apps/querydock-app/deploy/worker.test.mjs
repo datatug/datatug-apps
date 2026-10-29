@@ -2,6 +2,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { localWorker } from './local.mjs';
+test('feedback CSP allows only the widget script and frame on ordinary documents', async () => {
+  const { createHandler } = await import('./serve.mjs');
+  const handler = createHandler();
+  const env = { ASSETS: { fetch: async () => new Response('<html></html>') } };
+  for (const path of ['/en/', '/ru/', '/sql/']) {
+    const response = await handler.fetch(
+      new Request('https://querydock.run' + path),
+      env,
+    );
+    const policy = response.headers.get('Content-Security-Policy');
+    assert.match(policy, /script-src [^;]*https:\/\/improveit.now/);
+    assert.match(
+      policy,
+      /frame-src 'self' https:\/\/auth.sneat.co https:\/\/improveit.now/,
+    );
+    assert.doesNotMatch(policy, /connect-src [^;]*improveit/);
+    assert.doesNotMatch(policy, /https:\/\/\*|['"]unsafe-eval['"]/);
+  }
+  const embed = await handler.fetch(
+    new Request('https://querydock.run/sql/abcdefghijklmnop/3/embed'),
+    env,
+  );
+  assert.doesNotMatch(
+    embed.headers.get('Content-Security-Policy'),
+    /improveit/,
+  );
+  assert.match(
+    embed.headers.get('Content-Security-Policy'),
+    /frame-src 'none'/,
+  );
+});
 test('deployment serves SPA and first-party assets; missing CDN fixture stays 404', async () => {
   const worker = localWorker('dist/apps/querydock-deploy');
   try {
@@ -18,7 +49,11 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
         policy,
         /script-src 'self' 'wasm-unsafe-eval' https:\/\/apis.google.com/,
       );
-      assert.match(policy, /frame-src 'self' https:\/\/auth.sneat.co/);
+      assert.match(
+        policy,
+        /frame-src 'self' https:\/\/auth.sneat.co https:\/\/improveit.now/,
+      );
+      assert.match(policy, /script-src [^;]*https:\/\/improveit.now/);
       assert.doesNotMatch(policy, /\*|['"]unsafe-eval['"]/);
       assert.match(await response.text(), /<html/);
     }
@@ -31,7 +66,7 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
     );
     assert.doesNotMatch(
       embedPolicy,
-      /apis.google|auth.sneat|identitytoolkit|securetoken|\*|['"]unsafe-eval['"]/,
+      /improveit|apis.google|auth.sneat|identitytoolkit|securetoken|\*|['"]unsafe-eval['"]/,
     );
     assert.equal(embed.headers.get('x-robots-tag'), null);
     for (const path of ['/sql/embed', '/sql/embed/']) {

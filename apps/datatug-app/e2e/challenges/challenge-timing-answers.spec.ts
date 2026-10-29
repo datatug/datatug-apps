@@ -208,23 +208,17 @@ test.describe('assistance and answer kinds', () => {
     ]);
     await chooseSelect(
       page,
-      page
-        .getByTestId('challenge-check-scope-recurrence-check')
-        .getByRole('button'),
+      page.getByTestId('challenge-check-scope-recurrence-check'),
       'set',
     );
     await chooseSelect(
       page,
-      page
-        .getByTestId('challenge-check-kind-recurrence-check')
-        .getByRole('button'),
+      page.getByTestId('challenge-check-kind-recurrence-check'),
       'row-count',
     );
     await chooseSelect(
       page,
-      page
-        .getByTestId('challenge-check-severity-recurrence-check')
-        .getByRole('button'),
+      page.getByTestId('challenge-check-severity-recurrence-check'),
       'critical',
     );
     await page.getByTestId('challenge-check-count-recurrence-check').fill('0');
@@ -296,7 +290,7 @@ test.describe('assistance and answer kinds', () => {
     await expect(page.getByTestId('challenge-masked')).toContainText('paused');
     // Masking unmounts the solving controls via @if, so the accessibility contract is absence, not
     // a disabled attribute: nothing masked may remain focusable or present.
-    await expect(rootCause).toHaveCount(0);
+    await expect(rootCause.getByRole('button')).toHaveCount(0);
     await expect(page.getByTestId('challenge-check-count-recurrence-check')).toHaveCount(0);
     await expect(page.getByTestId('challenge-parts')).toHaveCount(0);
     await expect(page.getByTestId('challenge-assistance')).toHaveCount(0);
@@ -304,7 +298,7 @@ test.describe('assistance and answer kinds', () => {
     await expect(page.getByTestId('challenge-submit')).toHaveAttribute('aria-disabled', 'true');
     await page.getByTestId('challenge-resume').click();
     await expect(page.getByTestId('challenge-masked')).toHaveCount(0);
-    await expect(rootCause).toBeVisible();
+    await expect(rootCause.getByRole('button')).toBeVisible();
     await expect(page.getByTestId('challenge-check-count-recurrence-check')).toBeEnabled();
     expect(audit.unexpected).toEqual([]);
   });

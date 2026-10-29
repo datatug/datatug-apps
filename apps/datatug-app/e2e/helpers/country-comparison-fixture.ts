@@ -91,7 +91,7 @@ export async function installCountryComparisonFixture(
       waiter.resolve();
     }
   };
-  /** Resolves once the fixture has answered the `count`-th POST of `kind`: 'comparison', 'orders', 'countries' or 'inspector-counts'. */
+  /** Resolves once the fixture has answered the `count`-th POST of `kind`: 'comparison', 'orders', 'countries', 'inspector-counts', 'customer-northwind' or 'customer-chinook'. */
   const answered = (kind: string, count = 1) =>
     (answeredCounts.get(kind) ?? 0) >= count
       ? Promise.resolve()
@@ -138,15 +138,19 @@ export async function installCountryComparisonFixture(
         const body = route.request().postData() ?? '';
         const query = readFileSync(join(source, `demo-project-1/queries/demodb/${customerDatabase}-customer-country-counts-server.query.tugql.yaml`), 'utf8');
         expect(body).toBe(query);
-        posts.push('customer-' + customerDatabase);
-        const attempt = posts.filter((value) => value === 'customer-' + customerDatabase).length;
-        if (customerDatabase === 'chinook' && options.failCustomerChinookOnce && attempt === 1)
-          return route.fulfill({ status: 503, body: 'fixture source refusal' });
+        const customerKind = 'customer-' + customerDatabase;
+        posts.push(customerKind);
+        const attempt = posts.filter((value) => value === customerKind).length;
+        if (customerDatabase === 'chinook' && options.failCustomerChinookOnce && attempt === 1) {
+          await route.fulfill({ status: 503, body: 'fixture source refusal' });
+          return markAnswered(customerKind);
+        }
         if (customerDatabase === 'chinook' && options.holdCustomerChinookSecond && attempt === 2)
           await options.holdCustomerChinookSecond;
         const rows = customerCounts[customerDatabase].rows;
         // Pinned SQLite-derived real aggregates in the public transport envelope, not a captured server receipt.
-        return route.fulfill({ contentType: route.request().headers()['accept']?.includes('application/vnd.openvaultdb.query-stream+json') ? 'application/vnd.openvaultdb.query-stream+json' : 'application/json', json: { records: rows.map((data) => ({ data })), columns: ['country', 'customers'], complete: true, execution: { route: 'database', rowsReturned: rows.length, sources: [{ database: customerDatabase, collection: customerDatabase === 'northwind' ? 'Customers' : 'Customer' }] }, ...(simulatedProvider ? terms(customerDatabase) : {}) } });
+        await route.fulfill({ contentType: route.request().headers()['accept']?.includes('application/vnd.openvaultdb.query-stream+json') ? 'application/vnd.openvaultdb.query-stream+json' : 'application/json', json: { records: rows.map((data) => ({ data })), columns: ['country', 'customers'], complete: true, execution: { route: 'database', rowsReturned: rows.length, sources: [{ database: customerDatabase, collection: customerDatabase === 'northwind' ? 'Customers' : 'Customer' }] }, ...(simulatedProvider ? terms(customerDatabase) : {}) } });
+        return markAnswered(customerKind);
       }
       if (path === '/v1/tugql' && route.request().method() === 'POST') {
         const body = route.request().postData() ?? '';
