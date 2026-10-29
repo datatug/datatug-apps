@@ -1,3 +1,4 @@
+import { parse as parseYaml } from 'yaml';
 import { TestBed } from '@angular/core/testing';
 import initSqlJs from 'sql.js';
 import { AgentContextService } from '@sneat/datatug-semantic';
@@ -158,6 +159,19 @@ describe('ProjectAIService real generic project query execution', () => {
       expect(result.rows).toEqual([{ assetTag: 'pump-1' }]);
       const offered = JSON.parse(gateway.chat.mock.calls[0][0].context[0].text).queries.map((query: { id: string }) => query.id);
       expect(offered).toEqual(['TopEquipment']);
+    });
+
+    it('builds the answer\'s YAML from the TugQL document, not by reading TugQL text as YAML', async () => {
+      // `assetTag = 'pump: 1'` looks like a YAML `key: value`; read as YAML, the text would become one bogus mapping.
+      const text: ProjectAIContext = { ...space, queries: [{ id: 'Pump', title: 'Pump', connectionId: 'factory',
+        request: { queryType: QueryType.TugQL, text: "FROM Equipment\nWHERE assetTag = 'pump: 1'\nLIMIT 10" } as ITextQueryRequest }] };
+      gateway.chat.mockResolvedValue({ text: '{"queryId":"Pump"}' });
+      const result = await service.answer(text, 'prod', 'factory', 'Show pump 1', [], new AbortController().signal);
+      const document = parseYaml(result.tugqlYaml) as { from?: { name?: string }; limit?: number; where?: unknown };
+      expect(document.from?.name).toBe('Equipment');
+      expect(document.limit).toBe(10);
+      expect(JSON.stringify(document.where)).toContain('pump: 1');
+      expect(result.tugql).toBe("FROM Equipment\nWHERE assetTag = 'pump: 1'\nLIMIT 10");
     });
 
     it('keeps the server runtime for a Space connection without a pinned fixture and for local agent projects', () => {

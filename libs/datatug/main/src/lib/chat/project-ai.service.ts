@@ -43,6 +43,15 @@ export function defaultsToBrowserSqlite(ref: IProjectRef, connection: QueryConne
   return isSharedProjectRef(ref) ? isBrowserFixtureConnection(connection) : !isLocalProjectRef(ref);
 }
 
+/**
+ * The YAML document of a TugQL request: TugQL text goes through `browserTugqlDocument` (`tugqlToYaml`), so text that
+ * merely looks like YAML (`WHERE tag = 'a: b'`) is never read as a YAML mapping; YAML bodies are re-serialized as they are.
+ */
+function tugqlYamlOf(request: ITextQueryRequest): string {
+  const document = browserTugqlDocument(request);
+  return stringifyYaml(typeof document === 'string' ? parseYaml(document) : document);
+}
+
 @Injectable({ providedIn: 'root' })
 export class ProjectAIService {
   private readonly projectApi = inject(ProjectQueryApiService);
@@ -164,7 +173,7 @@ export class ProjectAIService {
     if (new Set(columns).size !== columns.length) throw new Error('The query returned duplicate column names. Give each selected column a unique SQL alias and ask again.');
     const rows = result.recordset.rows.map((row) => Object.fromEntries(columns.map((name, index) => [name, row[index]?.value ?? null])));
     return { source: `${JSON.stringify(context.ref)}/project-query`, tugql: (definition.request as ITextQueryRequest).text,
-      generatedTugql: JSON.stringify(proposal), tugqlYaml: definition.request.queryType === QueryType.SQL ? '' : stringifyYaml(parseYaml((definition.request as ITextQueryRequest).text)),
+      generatedTugql: JSON.stringify(proposal), tugqlYaml: definition.request.queryType === QueryType.SQL ? '' : tugqlYamlOf(definition.request as ITextQueryRequest),
       sql: definition.request.queryType === QueryType.SQL ? (definition.request as ITextQueryRequest).text : '', rows, columns,
       metrics: { requestBytes: new TextEncoder().encode(JSON.stringify(body)).length, responseBytes: new TextEncoder().encode(reply.text).length,
         interpretMs: interpreted - started, queryMs: performance.now() - interpreted, inputTokens: reply.inputTokens, outputTokens: reply.outputTokens } };
