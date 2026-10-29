@@ -301,6 +301,34 @@ describe('friendlyError', () => {
     expect(isCloudApiAddress('')).toBe(false);
   });
 
+  it('does not take a /v0/ path on another service for DataTug Cloud', () => {
+    for (const url of [
+      'https://github.com/v0/archive.zip',
+      'https://raw.githubusercontent.com/v0/main/file.json',
+      'https://hacker-news.firebaseio.com/v0/topstories.json',
+      'https://example.com/localhost/v0/x',
+    ])
+      expect(isCloudApiAddress(url), url).toBe(false);
+    expect(isCloudApiAddress('http://localhost:8090/v0/datatug/x')).toBe(true);
+    expect(isCloudApiAddress('https://api.sneat.app/v0/datatug/x')).toBe(true);
+    expect(isCloudApiAddress('https://datatug-api-abc-uc.a.run.app/v0/x')).toBe(
+      true,
+    );
+  });
+
+  it('names the real service, not DataTug Cloud, for a /v0/ URL on GitHub or Firebase', () => {
+    const github = friendlyError({
+      status: 503,
+      url: 'https://raw.githubusercontent.com/v0/main/file.json',
+    });
+    expect(github.title).not.toContain('DataTug Cloud');
+    expect(github.hint).not.toContain('DataTug Cloud');
+    const fromText = friendlyError(
+      new Error('Failed to fetch https://hacker-news.firebaseio.com/v0/item/1.json'),
+    );
+    expect(`${fromText.title} ${fromText.hint}`).not.toContain('DataTug Cloud');
+  });
+
   it('words the raw GitHub toast plainly', () => {
     const e = friendlyError({
       status: 0,

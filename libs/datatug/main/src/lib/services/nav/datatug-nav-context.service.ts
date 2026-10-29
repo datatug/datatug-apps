@@ -248,12 +248,18 @@ export class DatatugNavContextService {
       this.projectContextService.setCurrent(projRef);
     }
     if (projectContext?.ref?.projectId) {
+      // The watch starts with an empty emission while the summary loads; a second empty one in a row means it ended
+      // without a summary (e.g. the backend read failed), so the summary is unavailable, not just late.
+      let previousEmpty = false;
       this.projectSummarySubscription = this.projectService
         .watchProjectSummary(projRef)
         .subscribe({
-          next: (summary) => this.onProjectSummaryChanged(projRef, summary),
+          next: (summary) => {
+            this.onProjectSummaryChanged(projRef, summary, !summary && previousEmpty);
+            previousEmpty = !summary;
+          },
           error: (err) => {
-            this.onProjectSummaryChanged(projRef, undefined);
+            this.onProjectSummaryChanged(projRef, undefined, true);
             this.errorLogger.logError(
               err,
               'Navigation context failed to get project summary',
@@ -267,6 +273,7 @@ export class DatatugNavContextService {
   private onProjectSummaryChanged(
     projRef: IProjectRef,
     summary?: IProjectSummary,
+    failed = false,
   ): void {
     const currentProj = this.$currentProj.value;
     if (!currentProj || !equalProjectRef(currentProj.ref, projRef)) return;
@@ -274,6 +281,7 @@ export class DatatugNavContextService {
       this.$currentProj.next({
         ref: currentProj.ref,
         store: currentProj.store,
+        ...(failed ? { summaryFailed: true } : {}),
       });
       return;
     }
@@ -282,6 +290,7 @@ export class DatatugNavContextService {
       ...currentProj,
       ...(projRef.spaceID !== undefined ? { brief: undefined } : {}),
       summary,
+      summaryFailed: undefined,
     });
   }
 

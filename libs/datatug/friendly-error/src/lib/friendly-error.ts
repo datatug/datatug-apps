@@ -95,15 +95,25 @@ export function isLoopbackAddress(url: string): boolean {
   return LOOPBACK.test(url);
 }
 
+/** The hosts DataTug Cloud is served from: the DataTug and Sneat domains and Cloud Run (`*.run.app`). */
+const CLOUD_API_HOST = /(^|\.)((datatug|sneat)\.(app|io|co|ai)|run\.app)$/;
+/** A hostname (as `URL` prints it) that is the visitor's own computer. */
+const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])$/;
+
 /**
  * Whether the address is the DataTug Cloud API: the Sneat and DataTug API base (`SneatApiBaseUrl`) always ends in
  * `/v0/`, on its production host and on the `127.0.0.1:8090` emulator build alike. The local agent serves under
- * `/datatug/` instead, so a loopback `/v0/` address is DataTug Cloud running locally, not the agent.
+ * `/datatug/` instead, so a loopback `/v0/` address is DataTug Cloud running locally, not the agent. The path alone
+ * is not enough (GitHub and Firebase serve `/v0/` too): the host must be loopback, a DataTug or Sneat domain, or
+ * Cloud Run, and an address with no host is relative to DataTug itself.
  */
 export function isCloudApiAddress(url: string): boolean {
   if (!url) return false;
   try {
-    return new URL(url, 'https://datatug.app').pathname.startsWith('/v0/');
+    const parsed = new URL(url, 'https://datatug.app');
+    if (!parsed.pathname.startsWith('/v0/')) return false;
+    const host = parsed.hostname.toLowerCase();
+    return LOOPBACK_HOST.test(host) || CLOUD_API_HOST.test(host);
   } catch {
     return false;
   }

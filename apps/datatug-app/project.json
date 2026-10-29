@@ -13,7 +13,7 @@
         "command": "playwright test -c apps/datatug-app/playwright.meanings.config.ts --forbid-only"
       }
     },
-    "typecheck-spec": {
+    "typecheck-first-cloud-project-e2e": {
       "executor": "nx:run-commands",
       "cache": false,
       "inputs": ["default"],

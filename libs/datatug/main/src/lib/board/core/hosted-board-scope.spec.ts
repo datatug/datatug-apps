@@ -30,6 +30,7 @@ describe('HostedBoardScope current admission', () => {
     });
     const project = new BehaviorSubject({
       ref: { storeId: 'firestore', spaceID: 'space', projectId: 'training' },
+      summary: { id: 'training' },
     });
     const params = new BehaviorSubject(convertToParamMap({}));
     const response = new Subject<unknown>();
@@ -98,17 +99,22 @@ describe('HostedBoardScope current admission', () => {
 
 describe('HostedBoardScope on a DataTug Cloud project', () => {
   const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'p1' };
-  async function setUp(summary?: { id: string; dedicatedSpace?: boolean }) {
+  async function setUp(
+    summary?: { id: string; dedicatedSpace?: boolean },
+    summaryFailed = false,
+  ) {
+    const detective = new Subject<unknown>();
     const project = new BehaviorSubject<unknown>({
       ref,
       ...(summary ? { summary } : {}),
+      ...(summaryFailed ? { summaryFailed: true } : {}),
     });
     const params = new BehaviorSubject(
       convertToParamMap({ environment: 'dev' }),
     );
     const environments = new Subject<unknown>();
     const capabilities = new Subject<unknown>();
-    const client = { state: vi.fn(() => new Subject<unknown>()) };
+    const client = { state: vi.fn(() => detective) };
     const environmentState = { read: vi.fn(() => environments) };
     const queryApi = { capabilities: vi.fn(() => capabilities) };
     await TestBed.configureTestingModule({
@@ -151,6 +157,7 @@ describe('HostedBoardScope on a DataTug Cloud project', () => {
       f,
       project,
       client,
+      detective,
       environmentState,
       queryApi,
       environments,
@@ -215,16 +222,74 @@ describe('HostedBoardScope on a DataTug Cloud project', () => {
     expect(t.f.componentInstance.scope.admitted()).toBe(false);
   });
 
-  it('keeps detective/state for a Space project that is not a Cloud project, and switches when the summary says so', async () => {
+  it('makes no request while the summary is pending, then reads only Cloud endpoints when it names a Cloud project', async () => {
     const t = await setUp();
-    await vi.waitFor(() => expect(t.client.state).toHaveBeenCalledTimes(1));
+    await t.f.whenStable();
+    expect(t.client.state).not.toHaveBeenCalled();
     expect(t.environmentState.read).not.toHaveBeenCalled();
+    expect(t.queryApi.capabilities).not.toHaveBeenCalled();
+    expect(t.f.nativeElement.textContent).toContain('Loading');
+    expect(t.f.componentInstance.scope.error()).toBe('');
     t.project.next({ ref, summary: { id: 'p1', dedicatedSpace: true } });
     await t.f.whenStable();
     await vi.waitFor(() =>
       expect(t.environmentState.read).toHaveBeenCalledTimes(1),
     );
-    expect(t.client.state).toHaveBeenCalledTimes(1);
+    expect(t.client.state).not.toHaveBeenCalled();
+  });
+
+  it('takes the Detective admission only when the summary explicitly lacks dedicatedSpace', async () => {
+    const t = await setUp({ id: 'p1' });
+    await vi.waitFor(() => expect(t.client.state).toHaveBeenCalledTimes(1));
+    expect(t.environmentState.read).not.toHaveBeenCalled();
+    expect(t.f.componentInstance.scope.cloudProject()).toBe(false);
+  });
+
+  it('shows a neutral error, not the Detective words, when the summary cannot be read', async () => {
+    const t = await setUp(undefined, true);
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.f.componentInstance.scope.error()).toBe(
+        "Could not open this project's boards. Check your connection and reload the page.",
+      ),
+    );
+    expect(t.f.componentInstance.scope.error()).not.toContain('Detective');
+    expect(t.f.componentInstance.scope.loading()).toBe(false);
+    expect(t.client.state).not.toHaveBeenCalled();
+    expect(t.environmentState.read).not.toHaveBeenCalled();
+  });
+
+  it('discards a late Detective answer after the summary switches the project to Cloud', async () => {
+    const t = await setUp({ id: 'p1' });
+    await vi.waitFor(() => expect(t.client.state).toHaveBeenCalledTimes(1));
+    t.project.next({ ref, summary: { id: 'p1', dedicatedSpace: true } });
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.environmentState.read).toHaveBeenCalledTimes(1),
+    );
+    t.detective.next({
+      environments: ['dev'],
+      capabilities: { canRead: true, canWrite: true },
+    });
+    t.detective.complete();
+    await t.f.whenStable();
+    expect(t.f.componentInstance.scope.state()).toBeUndefined();
+    expect(t.f.componentInstance.scope.admitted()).toBe(false);
+    expect(t.f.nativeElement.textContent).toContain('Loading');
+  });
+
+  it('discards a late Detective error after the summary switches the project to Cloud', async () => {
+    const t = await setUp({ id: 'p1' });
+    await vi.waitFor(() => expect(t.client.state).toHaveBeenCalledTimes(1));
+    t.project.next({ ref, summary: { id: 'p1', dedicatedSpace: true } });
+    await t.f.whenStable();
+    await vi.waitFor(() =>
+      expect(t.environmentState.read).toHaveBeenCalledTimes(1),
+    );
+    t.detective.error(new HttpErrorResponse({ status: 403 }));
+    await t.f.whenStable();
+    expect(t.f.componentInstance.scope.error()).toBe('');
+    expect(t.f.nativeElement.textContent).toContain('Loading');
   });
 });
 

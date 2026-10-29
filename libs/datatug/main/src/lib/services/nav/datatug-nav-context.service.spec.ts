@@ -933,11 +933,52 @@ describe('Space-scoped navigation metadata lifecycle', () => {
     });
     reads[2].next({ id: 'same', title: 'Restored S2', access: 'protected' });
     reads[2].error(new Error('permission-denied'));
+    // A watch that errored has no summary to wait for: the context says so.
     expect(values.at(-1)).toEqual({
       ref: { ...p, spaceID: 'S2' },
       store: undefined,
+      summaryFailed: true,
     });
     expect(env.getEnvSummary).not.toHaveBeenCalled();
+  });
+
+  it('marks the summary failed when the watch ends empty after its initial empty emission, and clears it when a summary arrives', async () => {
+    const { Subject } = await import('rxjs');
+    const read = new Subject<{ id: string; title: string; access: string } | undefined>();
+    TestBed.configureTestingModule({
+      providers: [
+        DatatugNavContextService,
+        { provide: AppContextService, useValue: { currentApp: of(undefined) } },
+        {
+          provide: ProjectContextService,
+          useValue: {
+            current: undefined,
+            setCurrent: vi.fn(),
+            current$: of(undefined),
+          },
+        },
+        { provide: Router, useValue: { events: NEVER } },
+        {
+          provide: ProjectService,
+          useValue: { watchProjectSummary: vi.fn(() => read) },
+        },
+        { provide: EnvironmentService, useValue: { getEnvSummary: vi.fn() } },
+        provideMockErrorLogger(),
+      ],
+    });
+    const service = TestBed.inject(DatatugNavContextService);
+    const values: { summaryFailed?: boolean; summary?: unknown }[] = [];
+    service.currentProject.subscribe((v) => values.push(v as never));
+    service.setCurrentProject({
+      ref: { storeId: 'firestore', spaceID: 'S1', projectId: 'p' },
+    });
+    read.next(undefined);
+    expect(values.at(-1)?.summaryFailed).toBeUndefined();
+    read.next(undefined);
+    expect(values.at(-1)?.summaryFailed).toBe(true);
+    read.next({ id: 'p', title: 'P', access: 'protected' });
+    expect(values.at(-1)?.summaryFailed).toBeUndefined();
+    expect(values.at(-1)?.summary).toMatchObject({ title: 'P' });
   });
 });
 
