@@ -513,6 +513,23 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
       fixture.nativeElement.querySelectorAll('ion-label[role="alert"]').length,
     ).toBe(3);
   });
+  it('disables Create while the form is invalid, and reads the entity files again on Reload', async () => {
+    project.next({ ref: { storeId: 'localhost:8989', projectId: 'p1' } });
+    data.next({ meaningMode: 'new-entity' });
+    const fixture = await render(),
+      page = fixture.componentInstance;
+    const create = () =>
+      fixture.nativeElement.querySelector('ion-button[type="submit"]') as HTMLElement & { disabled: boolean };
+    expect(create().disabled).toBe(true);
+    page.form.setValue({ conceptId: 'customer', name: 'Customer', description: 'A buyer' });
+    fixture.detectChanges();
+    expect(create().disabled).toBe(false);
+    expect(entityService.getAllEntities).toHaveBeenLastCalledWith(expect.anything(), false);
+    page.retry();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(entityService.getAllEntities).toHaveBeenLastCalledWith(expect.anything(), true);
+  });
   it('retains form on provider failure and prevents referenced child or incomplete deletion', async () => {
     data.next({ meaningMode: 'new-entity' });
     const fixture = await render(),

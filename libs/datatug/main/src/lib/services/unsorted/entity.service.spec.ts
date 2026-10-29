@@ -133,4 +133,15 @@ describe('EntityService', () => {
     subscription.unsubscribe();
     expect(cancelled).toBe(true);
   });
+
+  it('shares one entity-list cache between every EntityService instance', async () => {
+    const assets = TestBed.inject(ProjectAssetsReadService);
+    const other = TestBed.runInInjectionContext(() => new EntityService());
+    const ref = { storeId: 'localhost:8989', projectId: 'p1' };
+    await firstValueFrom(service.getAllEntities(ref));
+    await firstValueFrom(other.getAllEntities(ref));
+    expect(assets.entities).toHaveBeenCalledTimes(1);
+    await firstValueFrom(other.getAllEntities(ref, true));
+    expect(assets.entities).toHaveBeenCalledTimes(2);
+  });
 });

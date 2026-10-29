@@ -9,13 +9,20 @@ import { IRecord, mapToRecord } from '@sneat/data';
 import { IProjectRef } from '../../core/project-context';
 import { ProjectAssetsReadService } from '../project/project-assets-read.service';
 
+/**
+ * The entity lists read so far, one per project. Root-scoped because `EntityService` itself is provided per page
+ * module: a page that creates an entity and the Meanings list must see the same cache.
+ */
+@Injectable({ providedIn: 'root' })
+export class EntityListCache extends ProjectItemsByAgent<IRecord<IEntity>> {}
+
 @Injectable()
 export class EntityService {
   private readonly agentProvider = inject(StoreApiService);
   private readonly http = inject(HttpClient);
   private readonly assets = inject(ProjectAssetsReadService);
 
-  private cache = new ProjectItemsByAgent<IRecord<IEntity>>();
+  private readonly cache = inject(EntityListCache);
 
   public getEntity = (
     ref: IProjectRef,

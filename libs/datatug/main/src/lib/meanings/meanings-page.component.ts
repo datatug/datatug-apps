@@ -492,7 +492,8 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   /** Entity files are read once per project (and on Reload), not on every list/detail switch. */
   private readonly loadEntityFiles = effect((onCleanup) => {
     const ref = this.ref();
-    this.retryVersion();
+    // Reload (and coming back to the page) reads the files again instead of the cached list.
+    const forceReload = this.retryVersion() > 0;
     untracked(() => {
       this.entityFiles.set(undefined);
       this.entityFilesFailed.set(false);
@@ -503,7 +504,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
       return;
     }
     const subscription = untracked(() =>
-      this.entityService.getAllEntities(ref).subscribe({
+      this.entityService.getAllEntities(ref, forceReload).subscribe({
         next: (entities) => this.entityFiles.set(entities),
         error: () => {
           this.entityFiles.set([]);

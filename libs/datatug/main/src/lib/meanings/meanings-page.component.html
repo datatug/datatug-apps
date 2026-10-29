@@ -184,7 +184,7 @@
                   type="submit"
                   expand="block"
                   class="ion-margin-top"
-                  [disabled]="pending()"
+                  [disabled]="pending() || form.invalid"
                   >{{ pending() ? 'Saving…' : 'Create' }}</ion-button
                 >
                 <ion-button
