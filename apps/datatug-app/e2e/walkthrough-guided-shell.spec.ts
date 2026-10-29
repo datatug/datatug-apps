@@ -591,6 +591,10 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
 
     // The cleared pointer is durable: a cold reload shows no guide.
     await page.reload();
+    await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+      'ng-version',
+      /^\d/,
+    );
     // Document load precedes Angular bootstrap and attachment of the native query route.
     await expect(
       page.locator(
