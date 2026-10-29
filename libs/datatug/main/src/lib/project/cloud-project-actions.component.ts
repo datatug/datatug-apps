@@ -74,12 +74,12 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [IonBadge, IonButton, IonIcon],
   template: `
+    @if (archived()) {
+      <ion-badge color="medium" data-testid="project-archived-badge"
+        >Archived</ion-badge
+      >
+    }
     @if (showActions()) {
-      @if (archived()) {
-        <ion-badge color="medium" data-testid="project-archived-badge"
-          >Archived</ion-badge
-        >
-      }
       <ion-button
         aria-label="Project actions"
         data-testid="project-actions"
@@ -104,7 +104,7 @@ export class CloudProjectActionsComponent {
   readonly environmentCount = input<number | undefined>(undefined);
 
   private readonly projects = inject(ProjectService);
-  // Resolved only for a personal cloud project: constructing these touches Firestore.
+  // Resolved only for a cloud project (personal or Space): constructing these touches Firestore.
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly actionSheets = inject(ActionSheetController);
@@ -151,9 +151,27 @@ export class CloudProjectActionsComponent {
     () => this.personal() || this.spaceOwner(),
   );
 
-  /** The title Delete asks the owner to type: the brief's, which the server wrote from the project record. */
-  private spaceProjectTitle(): string {
-    return this.brief()?.title || this.projectTitle();
+  /**
+   * The title Delete asks the owner to type: the page's, read from the project record the server compares with.
+   * The brief's is a snapshot from create or join time, used only while the page has none.
+   */
+  private readonly confirmTitle = computed(
+    () => this.projectTitle() || this.brief()?.title || '',
+  );
+
+  /** A 403 `not_owner` from a Space project endpoint: the brief's role was stale. Says so instead of logging. */
+  private notOwnerRefusal(error: unknown): boolean {
+    if (
+      !(error instanceof HttpErrorResponse) ||
+      error.status !== 403 ||
+      errorCode(error) !== 'not_owner'
+    ) {
+      return false;
+    }
+    void this.toast(
+      'Only the project owner can archive or delete this project.',
+    );
+    return true;
   }
 
   /**
@@ -259,7 +277,7 @@ export class CloudProjectActionsComponent {
     if (this.busy()) return;
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
-      header: this.spaceProjectTitle() || 'Project',
+      header: this.confirmTitle() || 'Project',
       subHeader: archived
         ? undefined
         : "Archive hides it from every member's lists. Members keep access, and you can restore it.",
@@ -281,7 +299,7 @@ export class CloudProjectActionsComponent {
 
   /** Delete of a Space project: the owner types the exact title; the Delete button refuses anything else. */
   async confirmSpaceDelete(): Promise<void> {
-    const title = this.spaceProjectTitle();
+    const title = this.confirmTitle();
     const alert = await this.alerts.create({
       header: `Delete "${title}"?`,
       message:
@@ -345,6 +363,7 @@ export class CloudProjectActionsComponent {
             void this.router.navigateByUrl('/', { replaceUrl: true });
             return;
           }
+          if (this.notOwnerRefusal(error)) return;
           this.errorLogger.logError(error, 'Failed to delete the project');
         },
       });
@@ -354,6 +373,7 @@ export class CloudProjectActionsComponent {
     const ref = this.projectRef();
     if (this.busy()) return;
     let request: Observable<void>;
+    const space = isSpaceCloud(ref);
     if (isSpaceCloud(ref)) {
       if (!this.spaceOwner()) return;
       request = this.projects.setSpaceProjectArchived(
@@ -378,6 +398,7 @@ export class CloudProjectActionsComponent {
       },
       error: (error: unknown) => {
         this.busy.set(false);
+        if (space && this.notOwnerRefusal(error)) return;
         this.errorLogger.logError(
           error,
           archived
