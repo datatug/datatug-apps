@@ -591,6 +591,12 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
 
     // The cleared pointer is durable: a cold reload shows no guide.
     await page.reload();
+    // Document load precedes Angular bootstrap and attachment of the native query route.
+    await expect(
+      page.locator(
+        'ion-router-outlet > sneat-datatug-sql-editor.ion-page:not(.ion-page-hidden)',
+      ),
+    ).toBeAttached();
     await expect(activePage(page).getByTestId('author-run')).toBeVisible();
     await expect(shell).toHaveCount(0);
     await expect(app).not.toHaveClass(/walkthrough-docked/);
