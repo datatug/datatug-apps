@@ -64,6 +64,7 @@ describe('datatugRoutes', () => {
       '',
       'overview',
       'environments',
+      'share',
       'sources/:sourceId',
       'shipping',
       'boards/new',

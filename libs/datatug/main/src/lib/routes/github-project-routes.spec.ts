@@ -208,6 +208,7 @@ describe('the routes as registered', () => {
       '',
       'overview',
       'environments',
+      'share',
       'sources/:sourceId',
       'shipping',
       'boards/new',

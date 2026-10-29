@@ -243,6 +243,8 @@ export const datatugRoutes: Routes = [
             segments[6].path === 'walkthrough' &&
             /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path) &&
             /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[8].path)) ||
+          // The owner's Share view of a DataTug Cloud project (first-cloud-project-journey REQ share-with-a-friend).
+          (segments.length === 7 && segments[6].path === 'share') ||
           (segments.length === 8 &&
             segments[6].path === 'meanings' &&
             ['new-entity', 'entity', 'new-field', 'field'].includes(
@@ -357,6 +359,14 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../pages/signed-in/environments/environments-page.component').then(
             (m) => m.EnvironmentsPageComponent,
+          ),
+      },
+      {
+        path: 'share',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../sharing/project-share-page.component').then(
+            (m) => m.ProjectSharePageComponent,
           ),
       },
       {
