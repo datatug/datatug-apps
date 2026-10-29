@@ -1,3 +1,4 @@
+import { ImagePlaceholderDirective } from '../image-placeholder.directive';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -50,6 +51,7 @@ interface DemoProjectOption {
   styleUrl: './my-datatug-projects.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ImagePlaceholderDirective,
     LoadingItemsComponent,
     IonCard,
     IonItem,

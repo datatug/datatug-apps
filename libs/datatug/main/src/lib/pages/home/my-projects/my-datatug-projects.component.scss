@@ -179,4 +179,7 @@ ion-item-divider h3 {
 :host-context(.ion-palette-dark) .demo-visual {
   mix-blend-mode: screen;
   filter: grayscale(1) invert(1);
+  // Pre-inverted so the loading placeholder reads dark after the filter (see image-placeholder.directive.ts).
+  --dt-img-placeholder-base: #f0f0f0;
+  --dt-img-placeholder-highlight: rgb(0 0 0 / 0.1);
 }

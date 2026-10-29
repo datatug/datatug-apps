@@ -61,6 +61,7 @@
       !projects?.length)
   ) {
     <img
+      sneatImagePlaceholder
       class="empty-project-visual"
       src="assets/home/empty-harbour-pencil.webp"
       alt=""
@@ -98,6 +99,7 @@
         @for (demo of demoOptions; track demo.project.id) {
           <section class="demo-details" [attr.data-demo-slot]="demo.provider">
             <img
+              sneatImagePlaceholder
               class="demo-visual"
               src="assets/home/demo-public-pencil.webp"
               alt=""
@@ -126,6 +128,7 @@
         }
         <section class="demo-details private-demo-entry">
           <img
+            sneatImagePlaceholder
             class="demo-visual"
             src="assets/home/demo-detective-pencil.webp"
             alt=""

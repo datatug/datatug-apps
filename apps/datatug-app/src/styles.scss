@@ -1121,6 +1121,9 @@ ion-app:not(.compact-header-mode) .shell-adopted-menu {
   .agent-art {
     mix-blend-mode: screen;
     filter: grayscale(1) invert(1);
+    // Pre-inverted so the loading placeholder reads dark after the filter.
+    --dt-img-placeholder-base: #f0f0f0;
+    --dt-img-placeholder-highlight: rgb(0 0 0 / 0.1);
   }
 
   .agent-illustration-copy {
