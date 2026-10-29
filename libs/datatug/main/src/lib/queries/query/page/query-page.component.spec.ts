@@ -3390,6 +3390,124 @@ select (
     component.runQuery();await vi.waitFor(()=>expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({queryId:'shipping/events',environment:'demo',target:{kind:'hosted-cloud'},principal:'sarah'})));
   });
 
+  describe('a DataTug Cloud project query on a pinned DemoDB.dev entry (REQ browser-execution-target)', () => {
+    const ref: IProjectRef = { storeId: 'firestore', spaceID: 'space', projectId: 'first' };
+    const chinook = { id: 'chinook-sqlite', storage: 'sqlite', environments: ['dev'], fixtureSha256: 'a'.repeat(64),
+      browserFixture: { url: '/assets/showcase/chinook.sqlite', bytes: 1007616 } };
+    const customers: IQueryDef = { id: 'Customers', title: 'Customers', connectionId: 'chinook-sqlite',
+      request: { queryType: QueryType.TugQL, text: 'from:\n  name: "Customer"\nlimit: 100\n' } as ITextQueryRequest };
+    const rows = { recordset: { columns: [{ name: 'CustomerId', type: 'integer' }], rows: [[{ type: 'integer', value: '1' }]] },
+      limitations: [], bindingsApplied: [], truncated: false, hasMore: false,
+      provenance: { source: 'chinook', queryId: 'Customers', mode: 'snapshot', observedAt: '2026-10-29T00:00:00Z' } };
+    async function open(definition: IQueryDef, isNew = false, catalog: readonly object[] | Promise<readonly object[]> = [chinook]) {
+      component = await createComponent({}, definition, '<p></p>', { project: of({ ref }),
+        queries: { capabilities: vi.fn(() => of({ querySave: true })) } });
+      const dispatch = TestBed.inject(QueryDispatchService) as unknown as ReturnType<typeof queryDispatchTestStub>;
+      dispatch.connectionCatalog.mockImplementation(async () => (await catalog) as never);
+      dispatch.compileBrowserTugQL.mockResolvedValue({ sql: 'SELECT t."CustomerId" AS "CustomerId" FROM "Customer" AS t ORDER BY t."CustomerId" ASC LIMIT 100 OFFSET 0', bindings: [] });
+      component.project = { ref };
+      component.queryState = { ...component.queryState, id: definition.id, def: definition, title: definition.title,
+        request: definition.request, isNew };
+      component.queryDef.set(structuredClone(definition));
+      runFixture.detectChanges();
+      await runFixture.whenStable();
+      return dispatch;
+    }
+
+    it('runs a saved TugQL query in browser-sqlite without the hosted runtime or hosted run rights', async () => {
+      const dispatch = await open(customers);
+      await vi.waitFor(() => expect(component.usesBrowserFixture()).toBe(true));
+      expect(dispatch.connectionCatalog).toHaveBeenCalledWith(expect.objectContaining({ projectRef: ref }));
+      expect(component.isTugqlAuthorJourney()).toBe(false);
+      // No hosted capabilities were loaded: a hosted query would say Run is off.
+      expect(component.nativeRunBlock()).toBeUndefined();
+      fx.dispatchBrowserResponse.mockReturnValue(rows);
+      component.runQuery();
+      await vi.waitFor(() => expect(component.runResult()?.recordset.rows).toHaveLength(1));
+      expect(fx.dispatchStart).toHaveBeenCalledTimes(1);
+      expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({ queryId: 'Customers', target: { kind: 'browser-sqlite' } }));
+      expect(TestBed.inject(DetectiveClientService).runHostedQuery).not.toHaveBeenCalled();
+    });
+
+    it('runs an unsaved draft too, and waits for the catalog instead of falling back to the server', async () => {
+      let resolveCatalog: (value: readonly object[]) => void = () => undefined;
+      await open({ ...customers, id: 'draft-1' }, true, new Promise((resolve) => { resolveCatalog = resolve; }));
+      await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(true));
+      expect(component.nativeRunBlock()?.message).toBe('Run is off while the query’s database loads.');
+      expect(component.nativeRunDisabled()).toBe(true);
+      component.runQuery();
+      expect(fx.dispatchStart).not.toHaveBeenCalled();
+      resolveCatalog([chinook]);
+      await vi.waitFor(() => expect(component.usesBrowserFixture()).toBe(true));
+      fx.dispatchBrowserResponse.mockReturnValue(rows);
+      component.runError.set(undefined);
+      component.runQuery();
+      await vi.waitFor(() => expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'browser-sqlite' } })));
+    });
+
+    it('keeps the hosted runtime for a connection without a pinned fixture', async () => {
+      await open(customers, false, [{ ...chinook, browserFixture: undefined }]);
+      await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(false));
+      expect(component.usesBrowserFixture()).toBe(false);
+      expect(component.nativeRunBlock()?.message).toBe('Run is off: this project does not allow you to run queries.');
+      expect(component.nativeRunDisabled()).toBe(true);
+    });
+
+    it('fails closed when the catalog cannot be read, and checks again on Run', async () => {
+      const offline = Promise.reject(new Error('offline'));
+      offline.catch(() => undefined);
+      const dispatch = await open(customers, false, offline);
+      await vi.waitFor(() => expect(component.browserFixtureLookupFailed()).toBe(true));
+      // The hosted gates (no run rights loaded, unsaved state) must not hide the recovery: Run stays enabled.
+      component.queryState = { ...component.queryState, isNew: true };
+      expect(component.nativeRunBlock()).toEqual({
+        message: 'This query’s database could not be checked. Press Run to check again.', runEnabled: true });
+      expect(component.nativeRunDisabled()).toBe(false);
+      component.queryState = { ...component.queryState, isNew: false };
+      dispatch.connectionCatalog.mockImplementation(async () => [chinook] as never);
+      component.runQuery();
+      expect(fx.dispatchStart).not.toHaveBeenCalled();
+      expect(component.runError()).toContain('could not be checked');
+      await vi.waitFor(() => expect(component.usesBrowserFixture()).toBe(true));
+      fx.dispatchBrowserResponse.mockReturnValue(rows);
+      component.runQuery();
+      await vi.waitFor(() => expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'browser-sqlite' } })));
+      expect(TestBed.inject(DetectiveClientService).runHostedQuery).not.toHaveBeenCalled();
+    });
+
+    it('shows the compiled SQLite SQL in Preview SQL without running the query', async () => {
+      const dispatch = await open(customers);
+      await vi.waitFor(() => expect(component.browserFixtureTugql()).toBe(true));
+      component.setWorkspaceTab('preview');
+      runFixture.detectChanges();
+      await vi.waitFor(() => expect(component.browserSqlPreview()?.sql).toContain('FROM "Customer"'));
+      expect(dispatch.compileBrowserTugQL).toHaveBeenCalledWith(expect.objectContaining({ projectRef: ref,
+        definition: expect.objectContaining({ id: 'Customers' }) }));
+      expect(fx.dispatchStart).not.toHaveBeenCalled();
+      dispatch.compileBrowserTugQL.mockRejectedValueOnce(new Error('Browser SQLite runs plain one-table TugQL queries.'));
+      component.queryDef.set({ ...structuredClone(customers), request: { queryType: QueryType.TugQL, text: 'from: { name: Invoice }\nlimit: 5\n' } as ITextQueryRequest });
+      runFixture.detectChanges();
+      await vi.waitFor(() => expect(component.browserSqlPreview()?.error).toContain('one-table TugQL'));
+    });
+
+    it('offers Add to dashboard for a saved Cloud project query to a user who can save', async () => {
+      await open(customers);
+      // No project_summary.dedicatedSpace: not a Cloud project created in its own Space.
+      expect(component.canAddToDashboard()).toBe(false);
+      component.project = { ref, summary: { id: 'first', title: 'First', access: 'private', dedicatedSpace: true } };
+      component.sharedQuerySaveAllowed.set(false);
+      expect(component.canAddToDashboard()).toBe(false);
+      component.sharedQuerySaveAllowed.set(true);
+      expect(component.canAddToDashboard()).toBe(true);
+      expect(component.addToDashboardEnvironment()).toBe('dev');
+      component.queryState = { ...component.queryState, isNew: true };
+      expect(component.canAddToDashboard()).toBe(false);
+      component.project = { ref: { storeId: 'github.com', projectId: 'repo@owner@p' } };
+      component.queryState = { ...component.queryState, isNew: false };
+      expect(component.canAddToDashboard()).toBe(false);
+    });
+  });
+
   it('correlates hosted Validator status only to the exact retained query execution', async () => {
     const savedDefinition: IQueryDef = {
       ...queryDef,

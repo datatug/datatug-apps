@@ -151,8 +151,8 @@ Related is also new. On a row, it lists the tables linked by a foreign key in th
 
 **Path taken: TugQL compiled in the client.** TugQL is DataTug's differentiator, and the web app already has every piece needed to compile it, so the first query stays TugQL:
 
-- `@dalgo/core` `parseTugQLYaml` turns a one-table TugQL draft into a DALgo `StructuredQuery`, using a schema built from the entry's `descriptor.schemas.collections`. `queries/query-dispatch.service.ts:410-421` already does exactly this.
-- `@dalgo/sqlite-sql` `compileSqlQuery`, already a dependency (`package.json:44`) and the compiler that `@dalgo/sqlite-wasm` uses, turns that `StructuredQuery` into parameterized SQLite SQL with bound values. It handles filters, orders, a limit and a projection, and refuses nested queries.
+- `@dalgo/core` `parseTugQLYaml` turns a one-table TugQL draft into a DALgo `StructuredQuery`, using a schema of the entry's tables and fields, as `queries/query-dispatch.service.ts:410-421` does for a working copy. The catalog entry's `descriptor` is a URL (`https://demodb.dev/ovdb/db/<dataset>/ovdb-database.json`), not an inline `schemas.collections` object. So the schema, including each table's primary key, comes from the pinned, hash-verified fixture itself: one read of its `sqlite_schema` and `pragma_table_info` in the browser worker, cached per `fixtureSha256`. TugQL text is first converted with `tugqlToYaml`.
+- `@dalgo/sqlite-sql` `compileSqlQuery`, already a dependency (`package.json:44`) and the compiler that `@dalgo/sqlite-wasm` uses, turns that `StructuredQuery` into parameterized SQLite SQL with bound filter values. It handles filters, orders, a limit and a projection, and refuses nested queries. The limit is `min(limit, 1000)`, written as a literal in the SQL, not a bound value. A plain one-table query selects every column except those declared `BLOB`, which browser results cannot carry.
 
 The existing `compilePublicSqliteTugQL` (`queries/public-sqlite-tugql.ts:524`) is a bounded profile for the Chinook Invoice demo only, so it is not the path. The fallback, a SQL draft, is not needed.
 
@@ -378,7 +378,7 @@ Given the Chinook connection on a Space project, with no `demoContinuation` toke
 
 ### AC: query-save-lists
 
-Given `Customer` rows on a Space project, when the user presses Query this table, then the query page holds a TugQL draft `from: {name: "Customer"}, limit: 100`. When the user opens Preview SQL, then it shows the compiled SQLite `SELECT` from `"Customer"` with a bound limit. When the user presses Run and Save as `Customers`, then:
+Given `Customer` rows on a Space project, when the user presses Query this table, then the query page holds a TugQL draft `from: {name: "Customer"}, limit: 100`. When the user opens Preview SQL, then it shows the compiled SQLite `SELECT` from `"Customer"` with the literal limit `LIMIT 100` (`min(limit, 1000)`). When the user presses Run and Save as `Customers`, then:
 
 - Run returns rows from the Chinook entry in `browser-sqlite`;
 - `queries/save_query` is called with `storage=firestore`, the `spaceID` and `queryType: TugQL`;

@@ -392,6 +392,23 @@ describe('StorePageComponent', () => {
     ])('the row of %s project %s links to %s', (storeId, id, link) => {
       expect(linkOf(storeId, id)).toBe(link);
     });
+
+    it('opens a Space project brief at its Space address, not its brief key', () => {
+      component.storeId.set('firestore');
+      const project = { id: 'space-1_proj-1', spaceID: 'space-1', projectID: 'proj-1', title: 'T', access: 'private' };
+      const view = component as unknown as {
+        projectLink(project: unknown): string;
+        goProject(project: unknown, event: Event): void;
+      };
+      expect(view.projectLink(project)).toBe('/space/space-1/store/firestore/project/proj-1');
+      view.goProject(project, new Event('click'));
+      const nav = TestBed.inject(DatatugNavService);
+      expect(vi.mocked(nav.goProject).mock.lastCall?.[0]?.ref).toEqual({
+        storeId: 'firestore',
+        projectId: 'proj-1',
+        spaceID: 'space-1',
+      });
+    });
   });
 
   describe('openGithubProject', () => {

@@ -196,3 +196,14 @@ export {
 // owner. Exported so it can be referenced only inside `@defer (on idle)`; it
 // renders no UI and exposes no runtime DTO.
 export { WalkthroughSessionHostComponent } from './lib/walkthroughs/walkthrough-session-host.component';
+
+// first-cloud-project-journey: the app's DataTug join page calls the join endpoints.
+export {
+  JoinRefusedError,
+  ProjectSharingService,
+  joinRefusalOf,
+  type IJoinProjectResponse,
+  type IProjectInvite,
+  type JoinEligibility,
+  type JoinRefusal,
+} from './lib/sharing/project-sharing.service';

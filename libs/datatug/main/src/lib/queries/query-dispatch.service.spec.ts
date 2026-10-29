@@ -675,3 +675,67 @@ describe('bounded board result assembly', () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 });
+
+describe('QueryDispatchService Cloud project catalog memo', () => {
+  let service: QueryDispatchService;
+  const catalog = vi.fn();
+  const spaceRef = { storeId: 'firestore', spaceID: 'space-1', projectId: 'p1' };
+  const chinook = { id: 'chinook-sqlite', storage: 'sqlite' };
+  const needing = (connectionId: string): QueryDispatchRequest => ({
+    projectRef: spaceRef,
+    definition: { ...sqlDefinition(), connectionId },
+  });
+
+  beforeEach(() => {
+    catalog.mockReset();
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
+      { provide: GithubProjectReaderService, useValue: { getRawJson: vi.fn() } },
+      { provide: BrowserSqliteQueryService, useValue: { execute: vi.fn() } },
+      { provide: DetectiveClientService, useValue: { runHostedQuery: vi.fn() } },
+    ] });
+    service = TestBed.inject(QueryDispatchService);
+  });
+
+  it('shares one read, and reads again once the project\'s catalog is invalidated', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(catalog).toHaveBeenCalledTimes(1);
+
+    // Another project's invalidation leaves this project's read shared.
+    service.invalidateConnectionCatalog({ ...spaceRef, projectId: 'other' });
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(1);
+
+    service.invalidateConnectionCatalog({ ...spaceRef });
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('bypasses a shared read that lacks the wanted connection and reads once more', async () => {
+    catalog
+      .mockReturnValueOnce(of({ connections: [] }))
+      .mockReturnValueOnce(of({ connections: [chinook] }));
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([]);
+    // The memo predates the save: the declaration lookup reads again and finds the new connection.
+    await expect(service.availableWorkingCopies(needing('chinook-sqlite'))).resolves.toEqual([]);
+    expect(catalog).toHaveBeenCalledTimes(2);
+    // The fresh read is shared again.
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads only once more for a connection that is still missing, and never re-reads a fresh read', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+      .rejects.toThrow('missing or ambiguous');
+    // The first lookup made the read itself: a miss on a fresh read is final.
+    expect(catalog).toHaveBeenCalledTimes(1);
+    await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+      .rejects.toThrow('missing or ambiguous');
+    // A memo hit without the connection: exactly one more read.
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+});

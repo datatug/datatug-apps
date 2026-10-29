@@ -72,6 +72,7 @@
     "@sneat/data": "0.27.44",
     "@sneat/datagrid": "0.27.44",
     "@sneat/dto": "0.27.44",
+    "@sneat/extension-contactus": "0.14.20",
     "@sneat/extension-contactus-contract": "0.12.12",
     "@sneat/grid": "0.27.44",
     "@sneat/logging": "0.27.44",

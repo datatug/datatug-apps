@@ -52,7 +52,11 @@ import {
   provideSneatAnalytics,
 } from '@sneat/logging';
 import { RANDOM_ID_OPTIONS, RandomIdService } from '@sneat/random';
-import { DATATUG_AGENT_BASE_URL } from '@sneat/datatug-semantic';
+import {
+  DATATUG_AGENT_BASE_URL,
+  provideProjectIntroVideos,
+} from '@sneat/datatug-semantic';
+import { datatugProjectIntroVideos } from './environments/project-intro-videos';
 import {
   agentBaseUrlOfPath,
   explicitAgentOriginOfPath,
@@ -151,6 +155,8 @@ configureAgGrid(AG_GRID_LICENSE_KEY);
 
 bootstrapApplication(DatatugAppComponent, {
   providers: [
+    // The Overview films; an environment's own providers below may override them.
+    provideProjectIntroVideos(datatugProjectIntroVideos),
     ...datatugEnvironmentProviders,
     provideZonelessChangeDetection(),
     provideCheckoutAnalyticsPrivacy(),

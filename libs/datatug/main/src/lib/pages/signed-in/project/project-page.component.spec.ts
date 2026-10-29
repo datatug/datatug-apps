@@ -1,3 +1,4 @@
+import { By } from '@angular/platform-browser';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { HttpClient } from '@angular/common/http';
 import { CUSTOM_ELEMENTS_SCHEMA, Provider } from '@angular/core';
@@ -10,7 +11,7 @@ import {
   convertToParamMap,
 } from '@angular/router';
 import { NavController } from '@ionic/angular';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
 import { Firestore } from 'firebase/firestore';
 import { Observable, of, Subject, throwError } from 'rxjs';
@@ -1185,5 +1186,106 @@ describe('ProjectPage overview lists', () => {
       }),
       { id: 'Album' },
     );
+  });
+});
+
+describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-project-journey)', () => {
+  const summary: IProjectSummary = { id: 'proj-1', title: 'My first project', access: 'private', dedicatedSpace: true };
+
+  const createSpacePage = async (
+    boards = vi.fn((...args: unknown[]) => { void args; return of([]); }),
+    spaceSummary: IProjectSummary = summary,
+  ) => {
+    const doubles: TestDoubles = { logError: vi.fn(), watchProjectSummary: vi.fn(() => of(spaceSummary)) };
+    const getQueriesFolder = vi.fn(() => of({ id: '~', items: [], folders: [] }));
+    await TestBed.configureTestingModule({
+      imports: [ProjectPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        ...baseProviders(doubles, { spaceId: 'space-1', storeId: 'firestore', projectId: 'proj-1' }),
+        { provide: QueriesService, useValue: { getQueriesFolder } },
+        { provide: ProjectAssetsReadService, useValue: { boards, environments: vi.fn(() => of([])), entities: vi.fn(() => of([])) } },
+        { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', record: { spaces: { 'space-1': { title: 'My first project Space' } } } }) } },
+        { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
+        { provide: Firestore, useValue: {} },
+        { provide: DatatugBoardService, useValue: {} },
+      ],
+    })
+      .overrideComponent(ProjectPageComponent, {
+        set: { imports: [RouterLink], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(ProjectPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    return { fixture, doubles, boards, getQueriesFolder };
+  };
+
+  it('shows the tab strip, opens on an empty Databases tab and no longer shows the single Shared project card', async () => {
+    const { fixture, doubles } = await createSpacePage();
+    const html = fixture.nativeElement.innerHTML as string;
+    expect(fixture.nativeElement.querySelector('ion-segment.overview-tabs')).not.toBeNull();
+    expect(html).not.toContain('Shared project');
+    const databases = fixture.nativeElement.querySelector('sneat-datatug-space-project-databases');
+    expect(databases).not.toBeNull();
+    // Environments stay a personal/GitHub section; a Space project has no environment strip.
+    expect(fixture.nativeElement.querySelector('.overview-environments')).toBeNull();
+    expect(doubles.logError).not.toHaveBeenCalled();
+  });
+
+  it('hands the Databases tab\'s first database to the intro panel, for this project only', async () => {
+    const { fixture } = await createSpacePage();
+    const panel = () =>
+      fixture.nativeElement.querySelector('sneat-datatug-project-intro-panel') as { firstConnectionId?: string };
+    const databases = fixture.debugElement.query(By.css('sneat-datatug-space-project-databases'));
+    expect(panel().firstConnectionId).toBeUndefined();
+    databases.triggerEventHandler('firstConnection', {
+      projectRef: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      connectionId: 'chinook-sqlite',
+    });
+    await fixture.whenStable();
+    expect(panel().firstConnectionId).toBe('chinook-sqlite');
+    // A late read of another project never leaks into this one's panel.
+    databases.triggerEventHandler('firstConnection', {
+      projectRef: { storeId: 'firestore', projectId: 'other', spaceID: 'space-1' },
+      connectionId: 'northwind-sqlite',
+    });
+    await fixture.whenStable();
+    expect(panel().firstConnectionId).toBeUndefined();
+  });
+
+  it('reads Boards from the dev environment and Queries from the shared tree', async () => {
+    const { boards, getQueriesFolder } = await createSpacePage();
+    expect(boards).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, 'dev');
+    expect(getQueriesFolder).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, '~', 'shared');
+  });
+
+  it('names the Space and the project access in the header', async () => {
+    const { fixture } = await createSpacePage();
+    const page = fixture.componentInstance as unknown as { projectMetadata(): readonly { label: string; value: string }[] };
+    expect(page.projectMetadata()).toEqual(expect.arrayContaining([
+      { label: 'Space', value: 'My first project Space' },
+      { label: 'Access', value: 'private' },
+    ]));
+  });
+
+  it('keeps a legacy Space project (no dedicatedSpace mark) on its previous default and reads', async () => {
+    const legacy: IProjectSummary = { id: 'proj-1', title: 'Detective demo', access: 'protected' };
+    const { fixture, boards } = await createSpacePage(undefined, legacy);
+    const page = fixture.componentInstance as unknown as { activeTab(): string; cloudProject(): boolean; addItem(kind: string): void };
+    expect(page.cloudProject()).toBe(false);
+    expect(page.activeTab()).toBe('boards');
+    expect(boards).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.innerHTML).toContain('Boards are unavailable');
+    expect(fixture.nativeElement.querySelector('sneat-datatug-space-project-databases')).toBeNull();
+  });
+
+  it('shows a boards read failure on the Boards tab instead of the old unavailable note', async () => {
+    const { fixture } = await createSpacePage(vi.fn(() => throwError(() => ({ status: 503 }))));
+    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boardError(): boolean };
+    page.selectTab('boards');
+    await fixture.whenStable();
+    expect(page.boardError()).toBe(true);
+    expect(fixture.nativeElement.innerHTML).not.toContain('Boards are unavailable');
   });
 });

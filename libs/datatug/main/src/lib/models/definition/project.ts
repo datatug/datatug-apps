@@ -57,6 +57,11 @@ export interface IProjectFull extends IProjectBase {
 }
 
 export interface IProjectSummary extends IProjectBase {
+  /**
+   * Set on a project `create_cloud_project` made in its own Space (backend REQ dedicated-space-mark). Absent means
+   * "not a DataTug Cloud project": the Overview then keeps the legacy Space behaviour.
+   */
+  readonly dedicatedSpace?: boolean;
   readonly boards?: IProjBoard[];
   readonly dbModels?: IProjDbModelBrief[];
   readonly entities?: IProjEntity[];

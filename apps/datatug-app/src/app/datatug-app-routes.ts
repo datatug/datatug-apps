@@ -453,6 +453,31 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./debug-page.component').then((m) => m.DebugPageComponent),
   },
+  // DataTug's own join page for a project invite, `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`
+  // (first-cloud-project-journey REQ share-with-a-friend). Public: it shows the invite anonymously and asks for
+  // sign-in at Join. The page itself provides contactus's InviteService, so the app (the composition root), never
+  // datatug-main, imports `@sneat/extension-contactus`, and only in this lazily loaded chunk.
+  {
+    path: 'join/:spaceType',
+    loadChildren: async () => {
+      const [main, page] = await Promise.all([
+        import('@sneat/datatug-main'),
+        import('./join/datatug-join-page.component'),
+      ]);
+      return [
+        {
+          path: '',
+          providers: [
+            {
+              provide: page.JOIN_PROJECT_API,
+              useFactory: () => inject(main.ProjectSharingService),
+            },
+          ],
+          component: page.DatatugJoinPageComponent,
+        },
+      ];
+    },
+  },
   {
     // The side menu is lazy-loaded into the named "menu" outlet in the app
     // shell, so it is code-split out of the initial bundle and the router (not
