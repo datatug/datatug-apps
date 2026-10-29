@@ -16,6 +16,12 @@
   }
 }
 
+// Reserve the menu button's slot (48px) before Ionic hydrates it, so the title does not slide right when it arrives.
+.home-header ion-buttons[slot='start'] {
+  display: flex;
+  min-width: 48px;
+}
+
 // Header title composition (founder, 2026-10-14): brand bold/dark, tagline
 // muted and visually separated — same treatment as the compact header.
 .home-header {

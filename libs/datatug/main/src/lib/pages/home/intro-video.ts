@@ -2,8 +2,12 @@
 export interface IntroVideo {
   readonly id: string;
   readonly lang: 'en' | 'ru';
-  /** m:ss shown as a badge; omitted when the film's length is not known here. */
-  readonly duration?: string;
+  /** m:ss shown as a badge. */
+  readonly duration: string;
+  /** Local poster image and its pixel size. */
+  readonly poster: string;
+  readonly posterWidth: number;
+  readonly posterHeight: number;
   readonly title: string;
   readonly play: string;
   readonly player: string;
@@ -14,6 +18,9 @@ export const INTRO_VIDEO_EN: IntroVideo = {
   id: 'tjOzdzB_PGA',
   lang: 'en',
   duration: '1:01',
+  poster: 'assets/home/intro-video-poster-1280.webp',
+  posterWidth: 1280,
+  posterHeight: 721,
   title: 'Watch the 1-minute intro',
   play: 'Play the DataTug intro video',
   player: 'DataTug introduction',
@@ -23,6 +30,10 @@ export const INTRO_VIDEO_EN: IntroVideo = {
 export const INTRO_VIDEO_RU: IntroVideo = {
   id: 'vZ269hlOMBs',
   lang: 'ru',
+  duration: '1:09',
+  poster: 'assets/home/intro-video-ru-poster-1280.webp',
+  posterWidth: 1280,
+  posterHeight: 720,
   title: 'Видео о DataTug',
   play: 'Смотреть видео о DataTug',
   player: 'Знакомство с DataTug',

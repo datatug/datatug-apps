@@ -8,17 +8,15 @@
   <span class="thumb">
     <img
       sneatImagePlaceholder
-      [src]="poster()"
+      [src]="video().poster"
       alt=""
-      [attr.width]="posterWidth()"
-      [attr.height]="posterHeight()"
+      [attr.width]="video().posterWidth"
+      [attr.height]="video().posterHeight"
       loading="lazy"
     />
     <span class="play" aria-hidden="true"></span>
     <span class="label">{{ video().title }}</span>
-    @if (video().duration) {
-      <span class="duration" aria-hidden="true">{{ video().duration }}</span>
-    }
+    <span class="duration" aria-hidden="true">{{ video().duration }}</span>
   </span>
 </a>
 

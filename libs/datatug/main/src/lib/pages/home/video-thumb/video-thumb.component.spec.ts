@@ -15,9 +15,6 @@ describe('VideoThumbComponent', () => {
   const create = (video = INTRO_VIDEO_EN) => {
     fixture = TestBed.createComponent(VideoThumbComponent);
     fixture.componentRef.setInput('video', video);
-    fixture.componentRef.setInput('poster', 'assets/home/poster.webp');
-    fixture.componentRef.setInput('posterWidth', 1280);
-    fixture.componentRef.setInput('posterHeight', 721);
     fixture.detectChanges();
     root = fixture.nativeElement;
   };
@@ -31,7 +28,9 @@ describe('VideoThumbComponent', () => {
     const link = root.querySelector<HTMLAnchorElement>('a.video-thumb');
     expect(link?.getAttribute('href')).toBe('https://youtu.be/tjOzdzB_PGA');
     const img = root.querySelector('img');
-    expect(img?.getAttribute('src')).toBe('assets/home/poster.webp');
+    expect(img?.getAttribute('src')).toBe(
+      'assets/home/intro-video-poster-1280.webp',
+    );
     expect(img?.getAttribute('width')).toBe('1280');
     expect(img?.getAttribute('height')).toBe('721');
     expect(root.querySelector('iframe')).toBeNull();
@@ -71,12 +70,16 @@ describe('VideoThumbComponent', () => {
     expect(root.querySelector('iframe')).toBeNull();
   });
 
-  it('uses the Russian film and omits the unknown duration badge', () => {
+  it('uses the Russian film, poster and 1:09 duration', () => {
     create(INTRO_VIDEO_RU);
     expect(root.querySelector('a.video-thumb')?.getAttribute('href')).toBe(
       'https://youtu.be/vZ269hlOMBs',
     );
-    expect(root.querySelector('.duration')).toBeNull();
+    expect(root.querySelector('.duration')?.textContent).toBe('1:09');
+    expect(root.querySelector('img')?.getAttribute('src')).toBe(
+      'assets/home/intro-video-ru-poster-1280.webp',
+    );
+    expect(root.querySelector('img')?.getAttribute('height')).toBe('720');
   });
 
   it('never embeds an id that is not a plain YouTube id', () => {

@@ -1,4 +1,8 @@
-import { ImagePlaceholderDirective } from '../image-placeholder.directive';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
+import {
+  ensureImagePlaceholderStyles,
+  ImagePlaceholderDirective,
+} from '../image-placeholder.directive';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -36,6 +40,7 @@ import { NewProjectService } from '../../../project/new-project/new-project.serv
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DEMO_PROJECT_REF } from '../../../nav/github-project-address';
 import { IProjectContext } from '../../../nav/nav-models';
+import { rememberedProjectCount, rememberProjectCount } from '../home-memory';
 import { LoadingItemsComponent } from '../loading-items-component';
 import { DetectiveDemoStarterComponent } from '../../../detective/detective-demo-starter.component';
 
@@ -51,6 +56,7 @@ interface DemoProjectOption {
   styleUrl: './my-datatug-projects.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    NgTemplateOutlet,
     ImagePlaceholderDirective,
     LoadingItemsComponent,
     IonCard,
@@ -79,6 +85,15 @@ export class MyDatatugProjectsComponent implements OnDestroy {
   public userRecordLoaded = false;
 
   public authState?: ISneatAuthState;
+
+  /**
+   * Skeleton rows shown while a returning user's record loads: as many as the projects they had last time,
+   * so the list keeps its final height. Empty when nothing is remembered (the usual loading row is shown).
+   */
+  public readonly skeletonRows: readonly number[] = Array.from(
+    { length: rememberedProjectCount() },
+    (_, i) => i,
+  );
 
   private readonly destroyed = new Subject<void>();
   public projects?: IProjectAndStore[];
@@ -111,6 +126,7 @@ export class MyDatatugProjectsComponent implements OnDestroy {
   }
 
   constructor() {
+    ensureImagePlaceholderStyles(inject(DOCUMENT));
     // OnPush + markForCheck: state is driven by an observable, so the component
     // is only re-checked when its own data emits (not when an unrelated change
     // detection pass — e.g. the lazy menu activating — runs), which avoids
@@ -125,6 +141,14 @@ export class MyDatatugProjectsComponent implements OnDestroy {
           const { record } = datatugUserState;
           if (record || record == null) {
             this.projects = allUserProjectsAsFlatList(record?.datatug?.stores);
+          }
+          if (datatugUserState.status === 'notAuthenticated') {
+            rememberProjectCount(undefined);
+          } else if (
+            datatugUserState.status === 'authenticated' &&
+            this.userRecordLoaded
+          ) {
+            rememberProjectCount(this.projects?.length);
           }
           this.changeDetectorRef.markForCheck();
         },

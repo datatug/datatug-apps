@@ -265,3 +265,94 @@ describe('MyProjectsComponent', () => {
     });
   });
 });
+
+describe('MyProjectsComponent — reserves the list height for a returning user', () => {
+  let userState$: Subject<{ status: string; record?: unknown }>;
+
+  const render = async () => {
+    userState$ = new Subject();
+    await TestBed.configureTestingModule({
+      imports: [MyDatatugProjectsComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        provideMockErrorLogger(),
+        { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
+        { provide: Router, useValue: { url: '/home' } },
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: of({ status: undefined }),
+            authStatus: of(undefined),
+          },
+        },
+        {
+          provide: DatatugUserService,
+          useValue: { datatugUserState: userState$.asObservable() },
+        },
+        { provide: NewProjectService, useValue: {} },
+        { provide: DetectiveClientService, useValue: {} },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MyDatatugProjectsComponent);
+    fixture.detectChanges();
+    return fixture;
+  };
+
+  const threeProjects = {
+    datatug: {
+      stores: {
+        'github.com': {
+          type: 'github',
+          title: 'GitHub.com',
+          projects: { a: { title: 'A' }, b: { title: 'B' }, c: { title: 'C' } },
+        },
+      },
+    },
+  };
+
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('shows as many skeleton rows as the user had projects while the record loads, then the same number of real rows', async () => {
+    localStorage.setItem('datatug.home.projectCount', '3');
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+
+    userState$.next({ status: 'authenticated' });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-list .project-skeleton')).toHaveLength(
+      3,
+    );
+    expect(el.querySelector('sneat-datatug-loading-items')).toBeNull();
+
+    userState$.next({ status: 'authenticated', record: threeProjects });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
+    expect(el.querySelectorAll('.project-list ion-item[button]')).toHaveLength(
+      3,
+    );
+    expect(localStorage.getItem('datatug.home.projectCount')).toBe('3');
+  });
+
+  it('keeps the usual loading row when nothing is remembered, and remembers the count once loaded', async () => {
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+
+    userState$.next({ status: 'authenticated' });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
+    expect(el.querySelector('sneat-datatug-loading-items')).not.toBeNull();
+
+    userState$.next({ status: 'authenticated', record: threeProjects });
+    fixture.detectChanges();
+    expect(localStorage.getItem('datatug.home.projectCount')).toBe('3');
+  });
+
+  it('forgets the count when the user is signed out', async () => {
+    localStorage.setItem('datatug.home.projectCount', '3');
+    const fixture = await render();
+    userState$.next({ status: 'notAuthenticated' });
+    fixture.detectChanges();
+    expect(localStorage.getItem('datatug.home.projectCount')).toBeNull();
+  });
+});

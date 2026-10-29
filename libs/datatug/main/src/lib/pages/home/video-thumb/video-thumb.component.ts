@@ -32,11 +32,8 @@ const YOUTUBE_ID = /^[\w-]{6,20}$/;
 export class VideoThumbComponent {
   private readonly sanitizer = inject(DomSanitizer);
 
+  /** The film; its local poster and the poster's pixel size (set as width/height so the box is known up front). */
   readonly video = input.required<IntroVideo>();
-  /** Local poster image path and its pixel size (set as width/height so the box is known up front). */
-  readonly poster = input.required<string>();
-  readonly posterWidth = input.required<number>();
-  readonly posterHeight = input.required<number>();
 
   protected readonly playing = signal(false);
   private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');

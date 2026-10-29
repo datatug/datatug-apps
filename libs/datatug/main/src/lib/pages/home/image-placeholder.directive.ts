@@ -16,28 +16,39 @@ const STYLE_ID = 'dt-img-placeholder-styles';
  * component stylesheet). While an image loads it shows a soft base colour with a moving highlight
  * (~1.2s loop); on error the base colour stays, static; under `prefers-reduced-motion: reduce` the
  * placeholder is static too. `--dt-img-placeholder-base/-highlight` let a host restyle it.
+ * `.dt-skeleton` is the same shimmer for a text-line stand-in inside a list row.
  */
 export const IMAGE_PLACEHOLDER_CSS = `
 img.dt-img-loading,
-img.dt-img-error {
+img.dt-img-error,
+.dt-skeleton {
   border-radius: 6px;
   background-color: var(--dt-img-placeholder-base, var(--ion-color-light, #f4f5f8));
 }
-img.dt-img-loading {
+.dt-skeleton {
+  display: block;
+  width: var(--dt-skeleton-width, 45%);
+  height: 1em;
+}
+img.dt-img-loading,
+.dt-skeleton {
   background-image: linear-gradient(100deg, transparent 30%, var(--dt-img-placeholder-highlight, rgb(255 255 255 / 0.75)) 50%, transparent 70%);
   background-repeat: no-repeat;
   background-size: 220% 100%;
   animation: dt-img-shimmer 1.2s ease-in-out infinite;
 }
 .ion-palette-dark img.dt-img-loading,
-.ion-palette-dark img.dt-img-error {
+.ion-palette-dark img.dt-img-error,
+.ion-palette-dark .dt-skeleton {
   background-color: var(--dt-img-placeholder-base, var(--ion-background-color-step-100, #1a1a1a));
 }
-.ion-palette-dark img.dt-img-loading {
+.ion-palette-dark img.dt-img-loading,
+.ion-palette-dark .dt-skeleton {
   background-image: linear-gradient(100deg, transparent 30%, var(--dt-img-placeholder-highlight, rgb(255 255 255 / 0.12)) 50%, transparent 70%);
 }
 @media (prefers-reduced-motion: reduce) {
-  img.dt-img-loading {
+  img.dt-img-loading,
+  .dt-skeleton {
     animation: none;
     background-image: none;
   }
@@ -48,7 +59,8 @@ img.dt-img-loading {
 }
 `;
 
-function ensureStyles(doc: Document): void {
+/** Injects the shared placeholder stylesheet once per document (also used by `.dt-skeleton` rows). */
+export function ensureImagePlaceholderStyles(doc: Document): void {
   if (doc.getElementById(STYLE_ID)) {
     return;
   }
@@ -81,7 +93,7 @@ export class ImagePlaceholderDirective {
   protected readonly state = signal<ImagePlaceholderState>('loading');
 
   constructor() {
-    ensureStyles(inject(DOCUMENT));
+    ensureImagePlaceholderStyles(inject(DOCUMENT));
     this.syncFromElement();
     // [src] bindings land after construction, so look again once the first render is done.
     afterNextRender(() => this.syncFromElement());
