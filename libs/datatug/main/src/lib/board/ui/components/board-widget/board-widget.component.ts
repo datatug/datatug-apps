@@ -679,7 +679,7 @@ export class BoardWidgetComponent {
    */
   readonly browserFixtureTarget = signal(false);
   /** Set while the per-widget target of the loaded definition is being checked; Run waits for it. */
-  private browserFixtureTargetCheck?: Promise<void>;
+  private readonly browserFixtureTargetCheck = signal<Promise<void> | undefined>(undefined);
   /** The target this widget dispatches with: the per-widget browser override, else the board's. */
   readonly effectiveExecutionTarget = computed<QueryRuntimeTarget | undefined>(() =>
     this.browserFixtureTarget() ? { kind: 'browser-sqlite' } : this.boardContext()?.executionTarget,
@@ -927,7 +927,7 @@ export class BoardWidgetComponent {
             this.definition.set(definition);
             const targetCheck = new AbortController();
             onCleanup(() => targetCheck.abort());
-            this.browserFixtureTargetCheck = this.resolveBrowserFixtureTarget(ref, definition, generation, targetCheck.signal);
+            this.browserFixtureTargetCheck.set(this.resolveBrowserFixtureTarget(ref, definition, generation, targetCheck.signal));
             if (
               definition.request.queryType === QueryType.TugQL
             ) {
@@ -1025,7 +1025,7 @@ export class BoardWidgetComponent {
       } catch {
         // The catalog is unavailable: the widget keeps the board's target, and Run reports any failure.
       } finally {
-        if (this.browserFixtureTargetCheck === check) this.browserFixtureTargetCheck = undefined;
+        if (this.browserFixtureTargetCheck() === check) this.browserFixtureTargetCheck.set(undefined);
       }
     });
     return check;
@@ -1151,7 +1151,8 @@ export class BoardWidgetComponent {
     const actor = this.choices.actor();
     const standalone = this.cardMode();
     // A Run started while the per-widget target is still being checked waits for it, so it never goes to the server.
-    if (this.browserFixtureTargetCheck) await this.browserFixtureTargetCheck;
+    const targetCheck = this.browserFixtureTargetCheck();
+    if (targetCheck) await targetCheck;
     if (
       !ref ||
       !boardId ||
