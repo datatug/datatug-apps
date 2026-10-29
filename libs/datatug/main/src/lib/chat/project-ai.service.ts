@@ -8,7 +8,8 @@ import { ProjectQueryApiService } from '../services/project/project-query-api.se
 import { ProjectAssetsReadService, githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { QueriesService } from '../queries/queries.service';
 import { QueryDispatchService } from '../queries/query-dispatch.service';
-import { QueryConnectionDescriptor } from '../queries/query-dispatch';
+import { QueryConnectionDescriptor, isBrowserFixtureConnection } from '../queries/query-dispatch';
+import { browserTugqlDocument } from '../queries/browser-sqlite-query.service';
 import { IQueryDef, IQueryFolder, ITextQueryRequest, QueryType } from '../models/definition/query-def';
 import { ChatProvider, ChatTurn } from './chat.types';
 import { CompletedChatQuery } from './chat-session.service';
@@ -31,6 +32,16 @@ When runtime is ovdb-connection return {"tugql":{"from":{"schema":"actual schema
 For saved-query runtime return {"queryId":"exact supplied saved query ID"}. Never generate SQL/TugQL for that runtime.
 Follow-up questions use the preceding questions and query definitions, never assume unseen results or invent values. If impossible return {"error":"Actionable explanation of the missing schema/query or supported shape."}.
 Never set a connection, environment, URL or credentials. Never claim a query has run.`;
+
+/**
+ * Whether chat's default runtime for this connection is `browser-sqlite`: a pinned SQLite fixture in a public project,
+ * or one in a DataTug Cloud (Space) project, which never sends its queries to the server (REQ browser-execution-target).
+ * A local agent project keeps its server-owned saved-query runtime.
+ */
+export function defaultsToBrowserSqlite(ref: IProjectRef, connection: QueryConnectionDescriptor | undefined): boolean {
+  if (connection?.storage !== 'sqlite' || !connection.browserFixture) return false;
+  return isSharedProjectRef(ref) ? isBrowserFixtureConnection(connection) : !isLocalProjectRef(ref);
+}
 
 @Injectable({ providedIn: 'root' })
 export class ProjectAIService {
@@ -84,9 +95,8 @@ export class ProjectAIService {
     const pinnedBrowser = runtimeSelectionId === 'browser-sqlite';
     const workingCopy = runtimeSelectionId && !pinnedBrowser ? workingCopies.find((item) => item.selectionId === runtimeSelectionId) : undefined;
     if (runtimeSelectionId && !pinnedBrowser && !workingCopy) throw new Error('The explicitly selected working copy was closed or no longer matches this connection. Select a current runtime.');
-    const serverOwned = isLocalProjectRef(context.ref) || isSharedProjectRef(context.ref);
     if (pinnedBrowser && (connection.storage !== 'sqlite' || !connection.browserFixture)) throw new Error('This connection has no pinned browser SQLite snapshot.');
-    const runtime = workingCopy ? 'ovdb-connection' : pinnedBrowser || !serverOwned && connection.storage === 'sqlite' && connection.browserFixture ? 'browser-sqlite' : 'saved-query';
+    const runtime = workingCopy ? 'ovdb-connection' : pinnedBrowser || defaultsToBrowserSqlite(context.ref, connection) ? 'browser-sqlite' : 'saved-query';
     const allowed = context.queries.filter((query) => query.connectionId === connectionId && this.readOnly(query) && (query.request.queryType !== QueryType.SQL || runtime === 'browser-sqlite'));
     if (runtime === 'saved-query' && !allowed.length) throw new Error('This runtime requires an existing saved read-only TugQL query. Add one in the Query editor first.');
     const schema: { name: string; schema?: string; fields: string[] }[] = [];
@@ -163,7 +173,12 @@ export class ProjectAIService {
   private readOnly(query: IQueryDef): boolean {
     if (query.parameters?.length || query.comparison || query.targets?.length) return false;
     if (query.request.queryType === QueryType.TugQL) {
-      try { const value = parseYaml((query.request as ITextQueryRequest).text) as { limit?: number }; return Number.isInteger(value?.limit) && !!value.limit && value.limit > 0 && value.limit <= 1000; } catch { return false; }
+      // TugQL text is converted to its YAML document first (tugqlToYaml), so both representations are offered.
+      try {
+        const document = browserTugqlDocument(query.request as ITextQueryRequest);
+        const value = (typeof document === 'string' ? parseYaml(document) : document) as { limit?: number } | null;
+        return Number.isInteger(value?.limit) && !!value?.limit && value.limit > 0 && value.limit <= 1000;
+      } catch { return false; }
     }
     // Browser SQLite executes SELECT through its existing read-only authorizer.
     return query.request.queryType === QueryType.SQL && !query.federation && /^\s*SELECT\b/iu.test((query.request as ITextQueryRequest).text);

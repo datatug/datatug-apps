@@ -18,9 +18,10 @@ import { QueryDispatchError, type
 } from './query-dispatch';
 import { captureQueryDispatchRequest, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+import { isSharedProjectRef } from '../core/project-context';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
-import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
+import { BrowserSqliteQueryService, type CompiledBrowserTugQL } from './browser-sqlite-query.service';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { FederatedQueryService } from './federated-query.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../detective/detective-client.service';
@@ -31,6 +32,8 @@ import { QueryRuntimeRegistry, type QueryRuntimeOption } from './query-runtime-r
 
 const AGENT_STORES = new Set(['github', 'github.com', 'firestore']);
 const OVDB_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** How long one Cloud project's catalog read is shared: a board's widgets, its page and their plans read it at once. */
+const CATALOG_MEMO_MS = 3_000;
 
 function awaitWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(abortError());
@@ -75,15 +78,20 @@ function usesProjectApi(ref: QueryDispatchRequest['projectRef']): boolean {
  * The environment a saved query runs in. A pinned browser SQLite fixture declared for exactly one environment is the
  * query's own runnable target: with no environment chosen, or with one (a tab's remembered choice, a default another
  * query picked) that this connection does not serve, the query runs in the fixture's environment instead of failing.
- * Any other connection keeps the requested environment, so a real choice is never silently replaced.
+ * Any other connection keeps the requested environment, so a real choice is never silently replaced. TugQL gets the
+ * same fallback only when it runs on the fixture itself (`browser-sqlite`): TugQL on a working copy of that entry
+ * still refuses an environment the connection does not serve.
  */
 export function runnableEnvironment(
   requested: string | undefined,
   connection: QueryConnectionDescriptor,
   definition: QueryDispatchRequest['definition'],
+  target?: QueryDispatchRequest['target'],
 ): string | undefined {
+  const type = definition.request.queryType;
   const fixtureEnvironment = connection.storage === 'sqlite' && connection.browserFixture &&
-    definition.request.queryType === QueryType.SQL && connection.environment === undefined &&
+    (type === QueryType.SQL || type === QueryType.TugQL && target?.kind === 'browser-sqlite') &&
+    connection.environment === undefined &&
     connection.environments?.length === 1 ? connection.environments[0] : undefined;
   if (!fixtureEnvironment) return requested;
   return requested && connection.environments?.includes(requested) ? requested : fixtureEnvironment;
@@ -111,8 +119,26 @@ export class QueryDispatchService {
     return declaration ? this.queryRuntimes.candidates(declaration).map(({ selectionId, title }) => ({ selectionId, title })) : [];
   }
 
-  /** Every connection the project's catalog declares (the same read a saved query's connection uses). */
+  private catalogMemo?: { readonly key: string; readonly at: number; readonly catalog: Promise<readonly QueryConnectionDescriptor[]> };
+
+  /**
+   * Every connection the project's catalog declares (the same read a saved query's connection uses). A DataTug Cloud
+   * (Space) project's read is shared for a few seconds by one project at a time; another project replaces it.
+   */
   async connectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
+    if (!isSharedProjectRef(request.projectRef)) return this.readConnectionCatalog(request);
+    const key = JSON.stringify(request.projectRef);
+    const memo = this.catalogMemo;
+    if (memo?.key === key && Date.now() - memo.at < CATALOG_MEMO_MS)
+      return request.signal ? awaitWithAbort(memo.catalog, request.signal) : memo.catalog;
+    const catalog = this.readConnectionCatalog({ projectRef: request.projectRef });
+    const entry = { key, at: Date.now(), catalog };
+    this.catalogMemo = entry;
+    catalog.catch(() => { if (this.catalogMemo === entry) this.catalogMemo = undefined; });
+    return request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
+  }
+
+  private async readConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
     const source = usesProjectApi(request.projectRef)
       ? this.projectApi.connectionCatalog<{ readonly connections?: readonly QueryConnectionDescriptor[] }>(request.projectRef)
       : this.github.getRawJson<{ readonly connections?: readonly QueryConnectionDescriptor[] }>(
@@ -125,13 +151,13 @@ export class QueryDispatchService {
     return catalog?.connections ?? [];
   }
 
-  private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<QueryConnectionDescriptor | undefined> {
+  private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal' | 'target'>): Promise<QueryConnectionDescriptor | undefined> {
     const connectionId = request.definition.connectionId;
     if (!connectionId) return undefined;
     const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
     if (matches.length !== 1) throw new QueryDispatchError('The saved query connection is missing or ambiguous in this project.');
     const declaration = matches[0];
-    const environment = runnableEnvironment(request.environment, declaration, request.definition);
+    const environment = runnableEnvironment(request.environment, declaration, request.definition, request.target);
     if (!environment && (declaration.environment !== undefined || declaration.environments !== undefined))
       throw new QueryDispatchError('Select an environment for this saved connection before running the query.');
     if (declaration.environment !== undefined && declaration.environment !== environment ||
@@ -150,9 +176,19 @@ export class QueryDispatchService {
       : captured.runtimeBinding;
     if (captured.runtimeSelectionId && !binding)
       throw new QueryDispatchError('The selected working copy is closed or no longer matches this project connection.');
-    const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition) : captured.environment;
+    const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition, captured.target) : captured.environment;
     const boundRequest = { ...captured, ...(environment ? { environment } : {}), ...(binding ? { runtimeBinding: binding } : {}) };
     return { request: boundRequest, plan: resolveQueryDispatchPlan(boundRequest, connection ? { connections: [connection] } : undefined) };
+  }
+
+  /**
+   * The SQLite SQL a TugQL query compiles to for its connection's pinned browser fixture (Preview SQL). It plans the
+   * `browser-sqlite` target and reads the fixture schema, and never runs the query.
+   */
+  async compileBrowserTugQL(request: Omit<QueryDispatchRequest, 'target'>): Promise<CompiledBrowserTugQL> {
+    const { request: captured, plan } = await this.plan({ ...request, target: { kind: 'browser-sqlite' } });
+    if (captured.signal?.aborted) throw abortError();
+    return this.browserSqlite.compileTugQL(plan, captured);
   }
 
   async execute(request: QueryDispatchRequest, options?: { readonly maxRows: number }): Promise<FederatedQueryResult> {

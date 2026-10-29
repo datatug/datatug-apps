@@ -27,6 +27,12 @@
           <ion-icon name="create-outline" slot="icon-only" />
         </ion-button>
       }
+      @if (canAddToDashboard()) {
+        <ion-button class="query-action" data-testid="query-add-to-dashboard" fill="clear" color="medium" aria-label="Add to dashboard" title="Add to dashboard"
+          [disabled]="isChanged || queryState.isSaving" (click)="addToDashboardOpen.set(true)">
+          <ion-icon name="grid-outline" slot="icon-only" />
+        </ion-button>
+      }
       @if (queryValidatorsHref; as href) {
         <ion-button class="query-action" [href]="href" fill="clear" color="medium" aria-label="Edit query Validators" title="Validators">
           <ion-icon name="shield-checkmark-outline" slot="icon-only" />
@@ -568,7 +574,7 @@
     </ion-card>
   }
 
-  @if(isHostedProject && selectedWorkingCopy() === 'project' && isNativeSqlWorkspace()) {
+  @if(isHostedProject && !usesBrowserFixture() && selectedWorkingCopy() === 'project' && isNativeSqlWorkspace()) {
     <p class="ion-padding-horizontal">Hosted saved SQL query · source {{ queryDef()?.connectionId || 'not specified by this definition' }}. Current server admission controls execution.</p>
   }
   @if (canChoosePublicSqliteSource() && !isTugqlAuthorJourney() && !isQueryReadOnly()) {
@@ -1110,6 +1116,20 @@
             @if (isNativeSqlWorkspace()) {
               <ion-item lines="none"><ion-label class="ion-text-wrap"><p>Current SQL source · Not executed. Run remains explicit.</p></ion-label></ion-item>
               <pre class="ion-padding"><code>{{ queryBodyText() }}</code></pre>
+            } @else if (browserFixtureTugql()) {
+              @if (browserSqlPreview(); as preview) {
+                @if (preview.sql) {
+                  <ion-item lines="none"><ion-label class="ion-text-wrap"><p>SQLite SQL compiled in your browser · Not executed. Run remains explicit.</p></ion-label></ion-item>
+                  <pre class="ion-padding" data-testid="browser-sql-preview"><code>{{ preview.sql }}</code></pre>
+                  @if (preview.bindings) {
+                    <ion-item lines="none" data-testid="browser-sql-preview-bindings"><ion-label class="ion-text-wrap"><p>Bound values: {{ preview.bindings }}</p></ion-label></ion-item>
+                  }
+                } @else {
+                  <ion-item lines="none" data-testid="browser-sql-preview-error"><ion-label class="ion-text-wrap" color="danger"><p>{{ preview.error }}</p></ion-label></ion-item>
+                }
+              } @else {
+                <ion-item lines="none" data-testid="browser-sql-preview-loading"><ion-label class="ion-text-wrap"><p>Compiling the SQLite SQL for this TugQL query…</p></ion-label></ion-item>
+              }
             } @else {
               <ion-item lines="none"><ion-label class="ion-text-wrap"><p>SQL Preview is unavailable for this saved query's execution profile; this tab does not run or change the query.</p></ion-label></ion-item>
             }
@@ -1409,7 +1429,11 @@
           }
         </p>
       }
-      @if (isHostedProject) {
+      @if (isHostedProject && usesBrowserFixture()) {
+        <p class="ion-padding-horizontal" data-testid="browser-fixture-runtime-note">
+          Runs in your browser on the {{ browserFixtureConnection()?.title || browserFixtureConnection()?.id }} snapshot. Nothing is sent to the server, and drafts run without saving.
+        </p>
+      } @else if (isHostedProject) {
         <ion-item>
           <ion-label>Hosted environment</ion-label>
           <ion-select
@@ -2181,6 +2205,25 @@
   <sneat-work-artifact-links [project]="project?.ref" kind="query" [identifier]="queryId || ''" />
   }
 </ion-content>
+
+<ion-modal
+  data-testid="add-to-dashboard-sheet"
+  [isOpen]="addToDashboardOpen()"
+  aria-label="Add to dashboard"
+  (didDismiss)="addToDashboardOpen.set(false)"
+>
+  <ng-template>
+    @if (project?.ref; as ref) {
+      <sneat-datatug-add-to-dashboard
+        [projectRef]="ref"
+        [environment]="addToDashboardEnvironment()"
+        [query]="{ id: queryId || '', title: queryState.title || queryDef()?.title }"
+        [columns]="addToDashboardColumns()"
+        (dismissed)="addToDashboardOpen.set(false)"
+      />
+    }
+  </ng-template>
+</ion-modal>
 
 <ion-modal
   data-testid="author-row-details-sheet"

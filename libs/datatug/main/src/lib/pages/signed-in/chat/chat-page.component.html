@@ -260,7 +260,7 @@
           </ion-select></ion-item>
           @if (pinnedBrowserAvailable() || workingCopies().length || runtimeId()) {
             <ion-item><ion-select aria-label="AI query runtime" [value]="runtimeId()" (ionChange)="changeAIContext('runtime', $event.detail.value)">
-              <ion-select-option value="">{{ serverProject() ? 'Project server (saved queries)' : 'Project default (pinned source)' }}</ion-select-option>
+              <ion-select-option value="">{{ defaultRuntimeLabel() }}</ion-select-option>
               @if (pinnedBrowserAvailable()) { <ion-select-option value="browser-sqlite">Browser SQLite (pinned snapshot)</ion-select-option> }
               @for (runtime of workingCopies(); track runtime.selectionId) { <ion-select-option [value]="runtime.selectionId">{{ runtime.title }} (working copy)</ion-select-option> }
             </ion-select></ion-item>
