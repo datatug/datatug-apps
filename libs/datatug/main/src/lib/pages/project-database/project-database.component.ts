@@ -36,7 +36,7 @@ import { ellipsisVertical } from 'ionicons/icons';
       @if (loading()) { <p role="status" class="ion-padding">Opening database…</p> }
       @if (error()) { <div class="ion-padding"><p role="alert">{{ error() }}</p><ion-button (click)="load()">Retry</ion-button></div> }
       @if (connection(); as connection) {
-        <sneat-datatug-ovdb-database-browser [connection]="connection" [basePath]="basePath()" [table]="table()" [navigationQuery]="navigationQuery()" statusText="Public database · read-only" />
+        <sneat-datatug-ovdb-database-browser [connection]="connection" [basePath]="basePath()" [table]="table()" [navigationQuery]="navigationQuery()" statusText="Public database" />
       }
     </ion-content>`,
 })
