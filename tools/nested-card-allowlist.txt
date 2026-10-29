@@ -1,0 +1,6 @@
+# Files that still violate the nested-card rule (see tools/check-nested-card.mjs and
+# tools/forms-ux-guard.mjs). Format: `<repo-relative path>: <N> # <reason>`.
+# This list may only SHRINK: fix the file, then lower or delete its entry.
+# The check fails on a new violation, on a stale entry, and (in CI) when the
+# list grows against the base branch. Never add a file or raise a count.
+libs/datatug/main/src/lib/queries/public-data/public-data-page.component.html: 1 # card in a card on the public data page; owned by forms-UX lane U2 (Batch E), fixed there

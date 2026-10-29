@@ -1,0 +1,332 @@
+/**
+ * forms-ux-guard.mjs — shared engine for the forms-UX template guards
+ * (tools/check-submit-in-toolbar-needs-solid-fill.mjs,
+ * tools/check-no-submit-in-page-footer.mjs,
+ * tools/check-submit-colour-semantics.mjs, tools/check-nested-card.mjs).
+ *
+ * Rules come from the Sneat web UI bible (sneat-co/sneat-specs
+ * standards/frontend-ux: forms.md § Submit, buttons.md § Fill and § Colour,
+ * modals.md, README.md hard rule 1). Founder, 2026-10-29: the "Create
+ * project" submit sat in the page footer and was missed.
+ *
+ * Like tools/check-card-headers.mjs it parses every `*.html` under libs/ and
+ * apps/, plus the inline `template:` literals of non-spec `*.ts` files, with
+ * Angular's own template parser, so control-flow blocks and ng-template are
+ * real nodes. Each rule is a visitor over elements with their ancestor chain.
+ *
+ * Allowlist (one per rule, `tools/<rule>-allowlist.txt`): lines
+ * `<repo-relative path>: <N> # <reason>`. N is the number of violations in
+ * that file and the reason is required. The list may only shrink: more
+ * violations than listed fails (NEW), fewer fails too (STALE: lower or delete
+ * the entry), and `--base-allowlist <file>` fails when the list grew against
+ * the base branch's copy (CI passes it on pull_request and merge_group).
+ * `--print-allowlist` prints the current counts (to audit or shrink only).
+ */
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseTemplate } from '@angular/compiler';
+import { inlineTemplates } from './check-card-headers.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+export const repoRoot = join(__dirname, '..');
+const SCAN_ROOTS = ['libs', 'apps'];
+const SKIP_DIRS = new Set(['node_modules', 'dist', '.angular', '.nx', '.git']);
+
+/** Labels that read as a form's affirmative action. */
+export const SUBMIT_LABEL =
+  /^(save|create|submit|add|apply|send|run|connect|import|publish|start|update|confirm|continue|open project|copy project|retry same)\b/i;
+/** Labels that close or back out; never a submit even inside ion-buttons. */
+export const DISMISS_LABEL =
+  /^(cancel|close|done|back|dismiss|skip|not now|later|ok)\b/i;
+/** Labels whose action really is destructive (colour danger is right). */
+export const DESTRUCTIVE_LABEL =
+  /\b(delet|remov|clear|discard|revok|reset|abandon|disconnect|archiv|purg|drop|unlink|detach|releas|reject|leav)/i;
+
+const nodeType = (n) => n?.constructor?.name;
+
+/** Child lists of any node, through control flow, ng-template and @defer. */
+export function childLists(n) {
+  switch (nodeType(n)) {
+    case 'IfBlock':
+      return n.branches.map((b) => b.children);
+    case 'ForLoopBlock':
+      return [n.children, ...(n.empty ? [n.empty.children] : [])];
+    case 'SwitchBlock':
+      return n.groups.map((g) => g.children);
+    case 'DeferredBlock':
+      return [
+        n.children,
+        ...[n.placeholder, n.loading, n.error]
+          .filter(Boolean)
+          .map((s) => s.children),
+      ];
+    default:
+      return Array.isArray(n.children) ? [n.children] : [];
+  }
+}
+
+/** Static attribute value, or undefined (bound inputs do not count). */
+export function staticAttr(el, name) {
+  return el.attributes?.find((a) => a.name === name)?.value;
+}
+
+/** Whether the element binds `[name]` (any binding counts as "set"). */
+export function hasBinding(el, name) {
+  return (el.inputs ?? []).some((i) => i.name === name);
+}
+
+/** Static class list of an element. */
+export function classes(el) {
+  return (staticAttr(el, 'class') ?? '').split(/\s+/).filter(Boolean);
+}
+
+/**
+ * The visible label of a button: its static text, plus every string literal
+ * inside its interpolations. `interpolated` is true when any interpolation
+ * contributes text, `literals` lists the quoted strings found in them.
+ */
+export function buttonLabel(el) {
+  let text = '';
+  let interpolated = false;
+  const literals = [];
+  (function visit(nodes) {
+    for (const n of nodes) {
+      const t = nodeType(n);
+      if (t === 'Element' && n.name === 'ion-icon') continue;
+      if (t === 'Text') text += n.value;
+      else if (t === 'BoundText') {
+        interpolated = true;
+        const src = n.value?.source ?? '';
+        for (const m of src.matchAll(/'([^']*)'|"([^"]*)"/g))
+          literals.push((m[1] ?? m[2]).trim());
+      }
+      for (const kids of childLists(n)) visit(kids);
+    }
+  })(el.children ?? []);
+  return { text: text.replace(/\s+/g, ' ').trim(), interpolated, literals };
+}
+
+/** Does the label read as a submit? Literals of an interpolation count. */
+export function looksLikeSubmit(el, pattern = SUBMIT_LABEL) {
+  if (staticAttr(el, 'type') === 'submit') return true;
+  const { text, literals } = buttonLabel(el);
+  if (text && pattern.test(text)) return true;
+  return literals.some((l) => pattern.test(l));
+}
+
+/** A short label for messages: the static text, else the first submit-like literal. */
+export function labelFor(el, pattern = SUBMIT_LABEL) {
+  const { text, literals } = buttonLabel(el);
+  return (
+    text ||
+    literals.find((l) => pattern.test(l)) ||
+    literals[0] ||
+    (staticAttr(el, 'type') === 'submit' ? 'type=submit' : '{{…}}')
+  );
+}
+
+/** Does the label read as a dismiss (Cancel/Close/Done...)? */
+export function looksLikeDismiss(el) {
+  const { text, literals, interpolated } = buttonLabel(el);
+  if (text) return DISMISS_LABEL.test(text);
+  return interpolated && literals.length > 0
+    ? literals.every((l) => DISMISS_LABEL.test(l))
+    : false;
+}
+
+/**
+ * Walks a template; calls `visit(el, ancestors)` for every element, where
+ * ancestors is the outer-to-inner chain of enclosing elements.
+ */
+export function walkElements(nodes, visit, ancestors = []) {
+  for (const n of nodes) {
+    const isEl = nodeType(n) === 'Element';
+    if (isEl) visit(n, ancestors);
+    const next = isEl ? [...ancestors, n] : ancestors;
+    for (const kids of childLists(n)) walkElements(kids, visit, next);
+  }
+}
+
+/** Parses a template and runs a rule; returns violations and parse errors. */
+export function runRule(rule, html, fileName = 'x.component.html', lineOffset = 0, file = {}) {
+  const { nodes, errors } = parseTemplate(html, fileName, {
+    preserveWhitespaces: true,
+  });
+  const violations = [];
+  walkElements(nodes, (el, ancestors) => {
+    const reason = rule.check(el, ancestors, file);
+    if (reason)
+      violations.push({
+        line: el.sourceSpan.start.line + 1 + lineOffset,
+        reason,
+      });
+  });
+  return { violations, parseErrors: (errors ?? []).map((e) => e.msg) };
+}
+
+/**
+ * Parses allowlist text into Map<path, {count, reason}>. A malformed line
+ * (no positive integer count, or no `# reason`) keeps count NaN.
+ */
+export function parseAllowlist(text) {
+  const map = new Map();
+  for (const raw of text.split('\n')) {
+    const l = raw.trim();
+    if (!l || l.startsWith('#')) continue;
+    const hash = l.indexOf(' #');
+    const reason = hash >= 0 ? l.slice(hash + 2).trim() : '';
+    const entry = hash >= 0 ? l.slice(0, hash).trim() : l;
+    const i = entry.lastIndexOf(':');
+    const path = i < 0 ? entry : entry.slice(0, i).trim();
+    const num = i < 0 ? '' : entry.slice(i + 1).trim();
+    map.set(path, {
+      count: /^[1-9][0-9]*$/.test(num) && reason ? Number(num) : NaN,
+      reason,
+    });
+  }
+  return map;
+}
+
+/** Compares per-file counts with the allowlist. Returns failure messages. */
+export function compare(counts, allow, listName) {
+  const problems = [];
+  for (const [file, { count }] of allow)
+    if (!Number.isInteger(count))
+      problems.push(
+        `MALFORMED allowlist entry in ${listName}: "${file}" needs \`path: N # reason\` (a positive count and a reason)`,
+      );
+  for (const [file, n] of counts) {
+    const allowed = allow.get(file)?.count;
+    const ok = Number.isInteger(allowed) ? allowed : 0;
+    if (n > ok)
+      problems.push(
+        `NEW violation: ${file} has ${n} (allowlisted: ${ok})`,
+      );
+  }
+  for (const [file, { count }] of allow) {
+    if (!Number.isInteger(count)) continue;
+    const n = counts.get(file) ?? 0;
+    if (n < count)
+      problems.push(
+        `STALE allowlist entry: ${file} lists ${count} but has ${n}; lower or delete it in ${listName}`,
+      );
+  }
+  return problems;
+}
+
+/** Shrink-only: no file added to, and no count raised in, the list vs its base. */
+export function compareToBase(allow, base) {
+  const problems = [];
+  for (const [file, { count }] of allow) {
+    const was = base.get(file)?.count;
+    if (was === undefined)
+      problems.push(
+        `ALLOWLIST GREW: ${file} was added (${count}); the list may only shrink`,
+      );
+    else if (count > was)
+      problems.push(`ALLOWLIST GREW: ${file} rose from ${was} to ${count}`);
+  }
+  return problems;
+}
+
+function walkFiles(dir, out) {
+  if (!existsSync(dir)) return;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(e.name)) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) walkFiles(p, out);
+    else if (
+      e.name.endsWith('.html') ||
+      (e.name.endsWith('.ts') &&
+        !e.name.endsWith('.d.ts') &&
+        !/\.(spec|test)\.ts$/.test(e.name))
+    )
+      out.push(p);
+  }
+}
+
+/** Context about the file a template came from (its source and its .ts). */
+function fileContext(path, src) {
+  const tsPath = path.endsWith('.html') ? path.replace(/\.html$/, '.ts') : path;
+  const ts =
+    tsPath === path ? src : existsSync(tsPath) ? readFileSync(tsPath, 'utf8') : '';
+  return { path, ts };
+}
+
+/**
+ * Runs `rule` over the repository and enforces its allowlist.
+ * rule: { name, title, doc, needle?: string, check(el, ancestors, file) }.
+ */
+export function main(rule, argv = process.argv) {
+  const files = [];
+  for (const r of SCAN_ROOTS) walkFiles(join(repoRoot, r), files);
+  files.sort();
+  const counts = new Map();
+  const details = new Map();
+  const failures = [];
+  for (const f of files) {
+    const rel = relative(repoRoot, f).split('\\').join('/');
+    const src = readFileSync(f, 'utf8');
+    const needle = rule.needle ?? '<ion-';
+    const templates = f.endsWith('.html')
+      ? [{ text: src, lineOffset: 0 }]
+      : src.includes(needle)
+        ? inlineTemplates(src, rel)
+        : [];
+    const ctx = fileContext(f, src);
+    ctx.rel = rel;
+    const violations = [];
+    for (const t of templates) {
+      const r = runRule(rule, t.text, rel, t.lineOffset, ctx);
+      violations.push(...r.violations);
+      if (r.parseErrors.length)
+        failures.push(`PARSE error in ${rel}: ${r.parseErrors[0]}`);
+    }
+    if (violations.length) {
+      counts.set(rel, violations.length);
+      details.set(rel, violations);
+    }
+  }
+  if (argv.includes('--print-allowlist')) {
+    for (const [file, n] of counts) console.log(`${file}: ${n} # <reason>`);
+    return 0;
+  }
+  const listName = `tools/${rule.name}-allowlist.txt`;
+  const listPath = join(repoRoot, listName);
+  const allow = existsSync(listPath)
+    ? parseAllowlist(readFileSync(listPath, 'utf8'))
+    : new Map();
+  const problems = [...failures, ...compare(counts, allow, listName)];
+  const baseIdx = argv.indexOf('--base-allowlist');
+  if (baseIdx > 0)
+    problems.push(
+      ...compareToBase(
+        allow,
+        parseAllowlist(readFileSync(argv[baseIdx + 1], 'utf8')),
+      ),
+    );
+  for (const p of problems) console.error(p);
+  for (const [file, vs] of details)
+    if ((allow.get(file)?.count ?? 0) < vs.length)
+      for (const v of vs) console.error(`  ${file}:${v.line}  ${v.reason}`);
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  const allowed = [...allow.values()].reduce(
+    (a, b) => a + (Number.isInteger(b.count) ? b.count : 0),
+    0,
+  );
+  console.log(
+    `check:${rule.name} scanned ${files.length} files; ${total} violation(s) in ${counts.size} file(s), ${allowed} allowlisted.`,
+  );
+  if (problems.length) {
+    console.error(rule.doc);
+    return 1;
+  }
+  return 0;
+}
+
+/** Runs `main` when the importing script is the entry point. */
+export function runIfMain(metaUrl, rule) {
+  if (process.argv[1] && fileURLToPath(metaUrl) === process.argv[1])
+    process.exitCode = main(rule);
+}
