@@ -219,6 +219,26 @@
             }
           ]
         },
+        "first-cloud-project-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.first-cloud-project-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
         "watch-cloud-e2e": {
           "optimization": false,
           "extractLicenses": false,
@@ -302,6 +322,9 @@
         },
         "sso-e2e": {
           "buildTarget": "datatug-app:build:sso-e2e"
+        },
+        "first-cloud-project-e2e": {
+          "buildTarget": "datatug-app:build:first-cloud-project-e2e"
         },
         "business-preview": {
           "buildTarget": "datatug-app:build:business-preview",
@@ -441,6 +464,14 @@
       "outputs": ["{workspaceRoot}/coverage/apps/datatug-cloud-logs"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.cloud-logs.config.ts --forbid-only"
+      }
+    },
+    "e2e-first-cloud-project": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-first-cloud-project"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.first-cloud-project.config.ts --forbid-only"
       }
     },
     "e2e-hosted-incidents": {
