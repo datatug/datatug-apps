@@ -1,4 +1,31 @@
 import { productFeedbackAllowed, QUERYDOCK_FEEDBACK } from './product-feedback';
+import { SAMPLE_SNAPSHOT } from './sample';
+
+it.each(['/sql/#q=vessels', '/en/#q=count', '/ru/#q=1'])(
+  'admits validated local query selection %s',
+  (address) => {
+    expect(
+      productFeedbackAllowed(
+        new URL(address, 'https://querydock.run'),
+        SAMPLE_SNAPSHOT,
+      ),
+    ).toBe(true);
+  },
+);
+it.each([
+  '/sql/#q=private',
+  '/sql/#q=vessels&token=private',
+  '/sql/#q=vessels&q=count',
+  '/sql/#s=private&q=vessels',
+  '/sql/#q=%E0%A4%A',
+])('excludes unvalidated or mixed fragment context %s', (address) => {
+  expect(
+    productFeedbackAllowed(
+      new URL(address, 'https://querydock.run'),
+      SAMPLE_SNAPSHOT,
+    ),
+  ).toBe(false);
+});
 
 it.each([
   '/en/',

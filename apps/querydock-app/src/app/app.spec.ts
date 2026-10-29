@@ -126,6 +126,36 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it('retains feedback and draft SQL through real local query selection and cold selected-query routes', async () => {
+    history.replaceState(null, '', '/sql/#q=count');
+    const { component, controller, fixture } = await mounted();
+    expect(component.feedbackAllowed()).toBe(true);
+    expect(controller.snapshot().activeQueryId).toBe('count');
+    component.setQuery('SELECT 17 AS retained_local_edit;');
+    await controller.drafts.flush();
+    const sqlBefore = exportSnapshot(controller.snapshot());
+    component.selectQuery('vessels');
+    await fixture.whenStable();
+    expect(location.hash).toBe('#q=vessels');
+    expect(component.feedbackAllowed()).toBe(true);
+    const feedback = fixture.debugElement.query(
+      By.directive(ImproveItFeedbackComponent),
+    ).componentInstance as ImproveItFeedbackComponent;
+    expect(feedback.disabled()).toBe(false);
+    expect(JSON.parse(exportSnapshot(controller.snapshot())).queries).toEqual(
+      JSON.parse(sqlBefore).queries,
+    );
+    expect(controller.snapshot().activeQueryId).toBe('vessels');
+    expect(
+      controller.snapshot().queries.find((query) => query.id === 'count')?.sql,
+    ).toBe('SELECT 17 AS retained_local_edit;');
+    history.replaceState(null, '', '/sql/#s=private&q=vessels');
+    component.onQueryHashChange();
+    await fixture.whenStable();
+    expect(component.feedbackAllowed()).toBe(false);
+    expect(feedback.disabled()).toBe(true);
+    fixture.destroy();
+  });
   it.each([
     'complete',
     'cancel',

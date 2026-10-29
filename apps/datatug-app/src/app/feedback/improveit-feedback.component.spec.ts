@@ -1,52 +1,96 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Window as BrowserWindow } from 'happy-dom';
+import { DOCUMENT } from '@angular/common';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { PRODUCT_PROFILE, PRODUCT_PROFILES } from '@datatug/product-profiles';
-import { ImproveItFeedbackComponent } from '@datatug/product-profiles';
+import {
+  PRODUCT_PROFILES,
+  ImproveItFeedbackComponent,
+} from '@datatug/product-profiles';
 
+const source = readFileSync(
+  resolve(
+    process.cwd(),
+    'libs/datatug/product-profiles/src/lib/feedback/improveit-widget.production.fixture.txt',
+  ),
+  'utf8',
+);
+let browser: BrowserWindow;
+let doc: Document;
+let roots: ShadowRoot[];
 beforeEach(() => {
-  const append = document.head.append.bind(document.head);
-  vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
+  browser = new BrowserWindow({
+    url: 'https://datatug.app/home',
+    settings: {
+      disableJavaScriptFileLoading: true,
+      disableIframePageLoading: true,
+    },
+  });
+  doc = browser.document as unknown as Document;
+  roots = [];
+  const append = doc.head.append.bind(doc.head);
+  vi.spyOn(doc.head, 'append').mockImplementation((...nodes) => {
     for (const node of nodes) {
-      if (node instanceof HTMLScriptElement) node.type = 'application/json';
+      if (node instanceof browser.HTMLScriptElement)
+        node.type = 'application/json';
     }
     append(...nodes);
   });
-});
-
-afterEach(() => {
-  TestBed.resetTestingModule();
-  document.head.innerHTML = '';
-  document.body.innerHTML = '';
-  delete (window as Window & { ImproveIt?: unknown }).ImproveIt;
-  vi.restoreAllMocks();
-});
-
-it('repaints asynchronously after load, opens accessibly, and hides on protected SPA routes', async () => {
-  vi.spyOn(window, 'location', 'get').mockReturnValue({
-    origin: 'https://datatug.app',
-  } as Location);
-  const widget = { open: vi.fn(), close: vi.fn() };
-  Object.assign(window, { ImproveIt: widget });
+  const attach = browser.HTMLElement.prototype.attachShadow;
+  vi.spyOn(browser.HTMLElement.prototype, 'attachShadow').mockImplementation(
+    function (options) {
+      const root = attach.call(this, options);
+      roots.push(root as unknown as ShadowRoot);
+      return root;
+    },
+  );
   TestBed.configureTestingModule({
     imports: [ImproveItFeedbackComponent],
     providers: [
       provideZonelessChangeDetection(),
-      { provide: PRODUCT_PROFILE, useValue: PRODUCT_PROFILES.datatug },
+      { provide: DOCUMENT, useValue: doc },
     ],
   });
-  const fixture = TestBed.createComponent(ImproveItFeedbackComponent);
-  fixture.componentRef.setInput('config', PRODUCT_PROFILES.datatug.feedback);
-  await fixture.whenStable();
-  expect(fixture.nativeElement.querySelector('button')).toBeNull();
-  const host = document.createElement('div');
-  host.dataset['improveitHost'] = '';
-  document.body.append(host);
-  const script = document.querySelector<HTMLScriptElement>(
+});
+afterEach(() => {
+  TestBed.resetTestingModule();
+  vi.restoreAllMocks();
+  browser.close();
+});
+const script = () =>
+  doc.querySelector<HTMLScriptElement>(
     'script[src="https://improveit.now/widget.js"]',
   );
-  expect(script).not.toBeNull();
-  script?.dispatchEvent(new Event('load'));
-  // No detectChanges call: the async signal write must schedule zoneless rendering.
+function load() {
+  const pending = script();
+  if (!pending) throw new Error('Widget download was not started');
+  const current = vi
+    .spyOn(doc, 'currentScript', 'get')
+    .mockReturnValue(pending);
+  try {
+    new Function('window', 'document', 'location', source)(
+      browser,
+      doc,
+      browser.location,
+    );
+  } finally {
+    current.mockRestore();
+  }
+  pending.dispatchEvent(new Event('load'));
+}
+function create() {
+  const fixture = TestBed.createComponent(ImproveItFeedbackComponent);
+  fixture.componentRef.setInput('config', PRODUCT_PROFILES.datatug.feedback);
+  return fixture;
+}
+
+it('repaints after real script initialization, opens accessibly, and reuses the widget across routes and remounts', async () => {
+  const fixture = create();
+  await fixture.whenStable();
+  expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  load();
+  // No detectChanges call: async signals must schedule zoneless rendering.
   await fixture.whenStable();
   const trigger: HTMLButtonElement =
     fixture.nativeElement.querySelector('button');
@@ -54,38 +98,43 @@ it('repaints asynchronously after load, opens accessibly, and hides on protected
   expect(trigger.type).toBe('button');
   expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
   trigger.click();
-  expect(widget.open).toHaveBeenCalledOnce();
+  expect(roots[0].querySelector('dialog')?.open).toBe(true);
+  const host = doc.querySelector('[data-improveit-host]');
   fixture.componentRef.setInput('disabled', true);
   await fixture.whenStable();
   expect(fixture.nativeElement.querySelector('button')).toBeNull();
-  expect(host.isConnected).toBe(false);
+  expect(host?.isConnected).toBe(false);
   fixture.componentRef.setInput('disabled', false);
   await fixture.whenStable();
   expect(fixture.nativeElement.querySelector('button')).not.toBeNull();
-  expect(
-    document.querySelectorAll('script[src="https://improveit.now/widget.js"]'),
-  ).toHaveLength(1);
+  fixture.destroy();
+  const next = create();
+  await next.whenStable();
+  expect(next.nativeElement.querySelector('button')?.textContent).toContain(
+    'Suggest an improvement',
+  );
+  expect(host?.isConnected).toBe(true);
+  expect(doc.querySelectorAll('script')).toHaveLength(1);
+  expect(roots).toHaveLength(1);
 });
 
-it('renders no inactive button if the script fails', async () => {
-  vi.spyOn(window, 'location', 'get').mockReturnValue({
-    origin: 'https://datatug.app',
-  } as Location);
-  TestBed.configureTestingModule({
-    imports: [ImproveItFeedbackComponent],
-    providers: [
-      provideZonelessChangeDetection(),
-      { provide: PRODUCT_PROFILE, useValue: PRODUCT_PROFILES.datatug },
-    ],
-  });
-  const fixture = TestBed.createComponent(ImproveItFeedbackComponent);
-  fixture.componentRef.setInput('config', PRODUCT_PROFILES.datatug.feedback);
+it('offers a useful explicit retry after download failure and initializes the real widget on success', async () => {
+  const fixture = create();
   await fixture.whenStable();
-  const script = document.querySelector(
-    'script[src="https://improveit.now/widget.js"]',
-  );
-  expect(script).not.toBeNull();
-  script?.dispatchEvent(new Event('error'));
+  script()?.dispatchEvent(new Event('error'));
   await fixture.whenStable();
+  const retry: HTMLButtonElement =
+    fixture.nativeElement.querySelector('button');
+  expect(retry.textContent).toContain('Retry feedback');
+  expect(retry.hasAttribute('aria-haspopup')).toBe(false);
+  expect(script()).toBeNull();
+  retry.click();
+  await fixture.whenStable();
+  expect(script()).not.toBeNull();
   expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  load();
+  await fixture.whenStable();
+  expect(fixture.nativeElement.querySelector('button')?.textContent).toContain(
+    'Suggest an improvement',
+  );
 });

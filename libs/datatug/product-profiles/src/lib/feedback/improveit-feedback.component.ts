@@ -19,6 +19,10 @@ import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
       <button type="button" aria-haspopup="dialog" (click)="open()">
         {{ russian ? 'Предложить улучшение' : 'Suggest an improvement' }}
       </button>
+    } @else if (failed()) {
+      <button type="button" (click)="retry()">
+        {{ russian ? 'Повторить загрузку обратной связи' : 'Retry feedback' }}
+      </button>
     }
   `,
   styles: `
@@ -65,6 +69,7 @@ export class ImproveItFeedbackComponent {
   readonly config = input<FeedbackConfig>();
   readonly disabled = input(false);
   protected readonly ready = signal(false);
+  protected readonly failed = signal(false);
   private readonly doc = inject(DOCUMENT);
   protected readonly russian = [
     this.doc.documentElement.lang,
@@ -84,6 +89,7 @@ export class ImproveItFeedbackComponent {
           this.doc.defaultView,
           config,
           (ready) => this.ready.set(ready),
+          (failed) => this.failed.set(failed),
         );
       }
       this.embed?.setEnabled(!!config && !this.disabled());
@@ -93,5 +99,9 @@ export class ImproveItFeedbackComponent {
 
   protected open(): void {
     this.embed?.open();
+  }
+
+  protected retry(): void {
+    this.embed?.retry();
   }
 }

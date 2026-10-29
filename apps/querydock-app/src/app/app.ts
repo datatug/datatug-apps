@@ -196,6 +196,11 @@ export class App extends LocalWorkspaceController {
   );
   constructor() {
     super(inject(QUERYDOCK_WORKSPACE), inject(AlertController));
+    effect(() =>
+      this.feedbackAllowed.set(
+        productFeedbackAllowed(location, this.snapshot()),
+      ),
+    );
     void this.workspace.initialize().then(() => this.openRoute());
     void this.publication.initialize();
     effect(() => {
@@ -362,7 +367,7 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:hashchange')
   onQueryHashChange(): void {
-    this.feedbackAllowed.set(productFeedbackAllowed(location));
+    this.feedbackAllowed.set(productFeedbackAllowed(location, this.snapshot()));
     if (
       sourceAddress(location.href) === this.#querySource &&
       this.#queryRouteReady
@@ -577,7 +582,7 @@ export class App extends LocalWorkspaceController {
     }
   }
   private applyLocalRoute(): void {
-    this.feedbackAllowed.set(productFeedbackAllowed(location));
+    this.feedbackAllowed.set(productFeedbackAllowed(location, this.snapshot()));
     this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
     if (match) {

@@ -1,62 +1,110 @@
+import { createHash } from 'node:crypto';
+import { Window as BrowserWindow } from 'happy-dom';
 import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
 
-beforeEach(() => {
-  const append = document.head.append.bind(document.head);
-  vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
-    for (const node of nodes) {
-      if (node instanceof HTMLScriptElement) node.type = 'application/json';
-    }
-    append(...nodes);
-  });
-});
-
+// Exact deployed 2026-10-29 script supplied for the integration review, including its global/host guard.
+import source from './improveit-widget.production.fixture.txt?raw';
 const config: FeedbackConfig = {
   space: 'ao58m',
   app: '6ab80540f38eed0c2824cda29c3fcd2d',
   origins: ['https://datatug.app'],
 };
-
-function setup(origin = 'https://datatug.app', language = 'en-US') {
-  const widget = { open: vi.fn(), close: vi.fn() };
-  const win = {
-    location: { origin },
-    navigator: { language },
-    ImproveIt: widget,
-  } as unknown as Window;
-  const ready = vi.fn();
-  const embed = new ImproveItEmbed(document, win, config, ready);
+const windows: BrowserWindow[] = [];
+function setup(url = 'https://datatug.app/sql/#s=private') {
+  const browser = new BrowserWindow({
+    url,
+    settings: {
+      disableJavaScriptFileLoading: true,
+      disableIframePageLoading: true,
+    },
+  });
+  windows.push(browser);
+  const win = browser as unknown as Window & {
+    ImproveIt?: { open(): void; close(): void };
+  };
+  const doc = browser.document as unknown as Document;
+  const append = doc.head.append.bind(doc.head);
+  vi.spyOn(doc.head, 'append').mockImplementation((...nodes) => {
+    for (const node of nodes) {
+      if (node instanceof browser.HTMLScriptElement)
+        node.type = 'application/json';
+    }
+    append(...nodes);
+  });
+  const ready = vi.fn(),
+    failed = vi.fn();
+  const embed = new ImproveItEmbed(doc, win, config, ready, failed);
   const script = () =>
-    document.querySelector<HTMLScriptElement>(
+    doc.querySelector<HTMLScriptElement>(
       'script[src="https://improveit.now/widget.js"]',
     );
+  const roots: ShadowRoot[] = [];
+  const attach = browser.HTMLElement.prototype.attachShadow;
+  vi.spyOn(browser.HTMLElement.prototype, 'attachShadow').mockImplementation(
+    function (options) {
+      const root = attach.call(this, options);
+      roots.push(root as unknown as ShadowRoot);
+      return root;
+    },
+  );
   const load = () => {
-    const host = document.createElement('div');
-    host.dataset['improveitHost'] = '';
-    document.body.append(host);
-    script()?.dispatchEvent(new Event('load'));
+    const pending = script();
+    if (!pending) throw new Error('No pending widget script');
+    const current = vi
+      .spyOn(doc, 'currentScript', 'get')
+      .mockReturnValue(pending);
+    try {
+      new Function('window', 'document', 'location', source)(
+        win,
+        doc,
+        win.location,
+      );
+    } finally {
+      current.mockRestore();
+    }
+    const host = doc.querySelector<HTMLElement>('[data-improveit-host]');
+    pending.dispatchEvent(new browser.Event('load') as unknown as Event);
     return host;
   };
-  return { embed, widget, ready, script, load };
+  return { win, doc, embed, ready, failed, script, load, roots };
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
-  document.head.innerHTML = '';
-  document.body.innerHTML = '';
-  document.documentElement.lang = 'en';
+  for (const win of windows.splice(0)) win.close();
 });
 
-it('does not load a third party on a protected cold boot or an unregistered origin', () => {
+it('pins the actual deployed initialization contract fixture', () => {
+  expect(createHash('sha256').update(source).digest('hex')).toBe(
+    '78f8e2096524b804fa118144ec17d73a58f316124fc5f9bdf64c3fc11994cc65',
+  );
+});
+it('loads no script for protected cold boots or unregistered origins', () => {
   const protectedPage = setup();
   protectedPage.embed.setEnabled(false);
   expect(protectedPage.script()).toBeNull();
-  const otherOrigin = setup('https://incidentius.app');
-  otherOrigin.embed.setEnabled(true);
-  expect(otherOrigin.script()).toBeNull();
+  const other = setup('https://incidentius.app/');
+  other.embed.setEnabled(true);
+  expect(other.script()).toBeNull();
 });
-
-it('uses only registered product identity and a static app screen, with no page context', () => {
-  const { embed, script } = setup();
+it.each([
+  ['ru-RU', 'ru'],
+  ['fr-FR', 'en'],
+])('maps %s to %s in the actual widget', (language, expected) => {
+  const { win, embed, script, load, roots } = setup();
+  vi.spyOn(win.navigator, 'language', 'get').mockReturnValue(language);
+  embed.setEnabled(true);
+  expect(script()?.dataset['lang']).toBe(expected);
+  load();
+  embed.open();
+  expect(
+    new URL(roots[0].querySelector('iframe')?.src ?? '').searchParams.get(
+      'lang',
+    ) ?? 'en',
+  ).toBe(expected);
+});
+it('initializes the real lazy widget with identity/static screen only and opens its real dialog', () => {
+  const { embed, script, load, ready, roots } = setup();
   embed.setEnabled(true);
   expect(script()?.dataset).toMatchObject({
     space: config.space,
@@ -73,69 +121,103 @@ it('uses only registered product identity and a static app screen, with no page 
     'space',
   ]);
   expect(script()?.referrerPolicy).toBe('no-referrer');
-  expect(document.querySelector('iframe')).toBeNull();
-});
-
-it.each([
-  ['ru-RU', 'ru'],
-  ['fr-FR', 'en'],
-])('maps %s to %s', (language, expected) => {
-  const { embed, script } = setup('https://datatug.app', language);
-  embed.setEnabled(true);
-  expect(script()?.dataset['lang']).toBe(expected);
-});
-
-it('retains one script and host across public SPA navigation and protected route round trips', () => {
-  const { embed, script, load, ready, widget } = setup();
-  embed.setEnabled(true);
-  const originalScript = script();
   expect(ready).not.toHaveBeenCalledWith(true);
-  const host = load();
-  embed.setEnabled(true);
+  load();
+  expect(ready).toHaveBeenLastCalledWith(true);
+  const frame = roots[0].querySelector('iframe');
+  const dialog = roots[0].querySelector('dialog');
+  expect(frame?.getAttribute('src')).toBeNull();
   embed.open();
-  expect(widget.open).toHaveBeenCalledOnce();
-  expect(document.querySelectorAll('[data-improveit-host]')).toHaveLength(1);
-  embed.setEnabled(false);
-  expect(widget.close).toHaveBeenCalled();
-  expect(host.isConnected).toBe(false);
-  embed.open();
-  expect(widget.open).toHaveBeenCalledOnce();
-  embed.setEnabled(true);
-  expect(host.isConnected).toBe(true);
-  expect(script()).toBe(originalScript);
-  expect(document.querySelectorAll('script')).toHaveLength(1);
+  expect(dialog?.open).toBe(true);
+  expect(frame?.referrerPolicy).toBe('no-referrer');
+  expect([...new URL(frame?.src ?? '').searchParams.entries()]).toEqual([
+    ['app', config.app],
+    ['space', config.space],
+    ['screen', 'app'],
+  ]);
 });
-
-it('detaches a host whose script finishes after navigation to a protected route', () => {
+it('reuses the real guarded runtime after destroy/recreate without adding a message listener or script', () => {
+  const { doc, win, embed, ready, load } = setup();
+  const events = vi.spyOn(win, 'addEventListener');
+  embed.setEnabled(true);
+  const host = load();
+  const api = win.ImproveIt;
+  embed.destroy();
+  expect(host?.isConnected).toBe(false);
+  const nextReady = vi.fn();
+  const next = new ImproveItEmbed(doc, win, config, nextReady);
+  next.setEnabled(true);
+  expect(nextReady).toHaveBeenLastCalledWith(true);
+  expect(host?.isConnected).toBe(true);
+  expect(win.ImproveIt).toBe(api);
+  expect(doc.querySelectorAll('script')).toHaveLength(1);
+  expect(events.mock.calls.filter(([type]) => type === 'message')).toHaveLength(
+    1,
+  );
+  expect(ready).toHaveBeenLastCalledWith(false);
+  next.setEnabled(false);
+  expect(host?.isConnected).toBe(false);
+  next.setEnabled(true);
+  expect(host?.isConnected).toBe(true);
+});
+it('reuses a pending download after destroy/recreate and notifies only its current owner', () => {
+  const { doc, win, embed, ready, load } = setup();
+  embed.setEnabled(true);
+  embed.destroy();
+  const nextReady = vi.fn();
+  const next = new ImproveItEmbed(doc, win, config, nextReady);
+  next.setEnabled(true);
+  const host = load();
+  expect(nextReady).toHaveBeenLastCalledWith(true);
+  expect(ready).not.toHaveBeenCalledWith(true);
+  expect(host?.isConnected).toBe(true);
+  expect(doc.querySelectorAll('script')).toHaveLength(1);
+});
+it('detaches a completed download when its owner is destroyed or enters a protected route', () => {
   const { embed, load, ready } = setup();
   embed.setEnabled(true);
   embed.setEnabled(false);
   const host = load();
-  expect(host.isConnected).toBe(false);
+  expect(host?.isConnected).toBe(false);
   expect(ready).not.toHaveBeenCalledWith(true);
   embed.setEnabled(true);
-  expect(host.isConnected).toBe(true);
+  expect(host?.isConnected).toBe(true);
+  embed.destroy();
+  expect(host?.isConnected).toBe(false);
 });
-
-it('keeps the trigger unavailable after a blocked script or unsupported widget browser', () => {
-  const { embed, script, ready } = setup();
+it('retries only after an explicit request, deduplicates concurrent attempts, then initializes the actual script', () => {
+  const { embed, script, doc, failed, load, ready } = setup();
   embed.setEnabled(true);
-  script()?.dispatchEvent(new Event('error'));
-  expect(ready).toHaveBeenLastCalledWith(false);
-  expect(ready).not.toHaveBeenCalledWith(true);
+  const first = script();
+  first?.dispatchEvent(new Event('error'));
+  expect(failed).toHaveBeenLastCalledWith(true);
+  expect(first?.isConnected).toBe(false);
+  embed.setEnabled(false);
+  embed.setEnabled(true);
+  expect(script()).toBeNull();
+  embed.retry();
+  const retry = script();
+  expect(retry).not.toBeNull();
+  expect(retry).not.toBe(first);
+  embed.retry();
+  expect(doc.querySelectorAll('script')).toHaveLength(1);
+  load();
+  expect(ready).toHaveBeenLastCalledWith(true);
+  expect(failed).toHaveBeenLastCalledWith(false);
 });
-
-it('removes the host and script on destruction, including a late load', () => {
-  const { embed, script, ready } = setup();
+it('never replaces or closes a foreign global or host', () => {
+  const { embed, win, doc, script, ready } = setup();
+  const foreign = { open: vi.fn(), close: vi.fn() };
+  win.ImproveIt = foreign;
+  const host = doc.createElement('div');
+  host.dataset['improveitHost'] = '';
+  doc.body.append(host);
   embed.setEnabled(true);
-  const pending = script();
-  if (!pending) throw new Error('The widget script was not mounted');
+  embed.retry();
   embed.destroy();
   expect(script()).toBeNull();
-  const host = document.createElement('div');
-  host.dataset['improveitHost'] = '';
-  document.body.append(host);
-  pending.dispatchEvent(new Event('load'));
-  expect(host.isConnected).toBe(false);
   expect(ready).not.toHaveBeenCalledWith(true);
+  expect(win.ImproveIt).toBe(foreign);
+  expect(host.isConnected).toBe(true);
+  expect(foreign.close).not.toHaveBeenCalled();
 });
