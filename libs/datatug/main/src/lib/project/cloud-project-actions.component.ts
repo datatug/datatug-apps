@@ -74,6 +74,8 @@ const isNotEmptyRefusal = (error: unknown): boolean =>
 export class CloudProjectActionsComponent {
   readonly projectRef = input<IProjectRef>();
   readonly projectTitle = input('');
+  /** The environments the page loaded; undefined while loading. Delete needs a loaded, empty list. */
+  readonly environmentCount = input<number | undefined>(undefined);
 
   private readonly projects = inject(ProjectService);
   // Resolved only for a personal cloud project: constructing these touches Firestore.
@@ -111,7 +113,11 @@ export class CloudProjectActionsComponent {
     );
   });
 
-  /** Whether the project holds no saved queries (a personal project can hold nothing else); checked when the menu opens. */
+  /**
+   * Whether the root query folder is empty, the client's half of the server's check (`delete_project`): an emptied
+   * queries/~ document counts as empty there too. Environments come from the page; the server checks the rest
+   * (boards, entities, other folders) and answers 409 if any exist. Read when the menu opens.
+   */
   private projectIsEmpty(ref: IProjectRef): Promise<boolean> {
     return firstValueFrom(
       this.injector
@@ -133,7 +139,8 @@ export class CloudProjectActionsComponent {
     const ref = this.projectRef();
     if (!isPersonalCloud(ref) || this.busy()) return;
     this.busy.set(true);
-    const empty = await this.projectIsEmpty(ref);
+    const empty =
+      this.environmentCount() === 0 && (await this.projectIsEmpty(ref));
     this.busy.set(false);
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
@@ -161,8 +168,7 @@ export class CloudProjectActionsComponent {
   async confirmDelete(): Promise<void> {
     const alert = await this.alerts.create({
       header: `Delete "${this.projectTitle() || 'this project'}"?`,
-      message:
-        'The project is empty and will be removed permanently. This cannot be undone.',
+      message: 'It will be removed permanently. This cannot be undone.',
       buttons: [
         { text: 'Cancel', role: 'cancel' },
         {
@@ -189,6 +195,12 @@ export class CloudProjectActionsComponent {
         this.busy.set(false);
         if (isNotEmptyRefusal(error)) {
           void this.offerArchiveInstead();
+          return;
+        }
+        if (error instanceof HttpErrorResponse && error.status === 404) {
+          // Already gone (deleted in another tab, or no longer shared with this user).
+          void this.toast('This project no longer exists.');
+          void this.router.navigateByUrl('/', { replaceUrl: true });
           return;
         }
         this.errorLogger.logError(error, 'Failed to delete the project');

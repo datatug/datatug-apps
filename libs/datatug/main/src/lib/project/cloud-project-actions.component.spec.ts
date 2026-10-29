@@ -30,6 +30,7 @@ async function harness(options: {
   ref?: IProjectRef;
   archived?: boolean;
   folder?: unknown;
+  environmentCount?: number | null;
 }) {
   let folder: unknown = options.folder ?? null;
   const projects = {
@@ -89,6 +90,12 @@ async function harness(options: {
   const fixture = TestBed.createComponent(CloudProjectActionsComponent);
   fixture.componentRef.setInput('projectRef', options.ref ?? personal);
   fixture.componentRef.setInput('projectTitle', 'Sales');
+  fixture.componentRef.setInput(
+    'environmentCount',
+    options.environmentCount === null
+      ? undefined
+      : (options.environmentCount ?? 0),
+  );
   fixture.detectChanges();
   await fixture.whenStable();
   const open = async () => {
@@ -159,6 +166,40 @@ describe('CloudProjectActionsComponent', () => {
     // A query saved since: the next open no longer offers Delete.
     h.setFolder({ items: [{ id: 'q1' }], folders: [] });
     expect(await h.open()).toEqual(['Archive project', 'Cancel']);
+  });
+
+  it('never offers Delete while environments exist or are still loading', async () => {
+    expect(await (await harness({ environmentCount: 1 })).open()).toEqual([
+      'Archive project',
+      'Cancel',
+    ]);
+    TestBed.resetTestingModule();
+    expect(await (await harness({ environmentCount: null })).open()).toEqual([
+      'Archive project',
+      'Cancel',
+    ]);
+  });
+
+  it('treats an emptied root query folder as empty, like the server', async () => {
+    const h = await harness({ folder: { id: '~', items: [], folders: [] } });
+    expect(await h.open()).toContain('Delete project');
+  });
+
+  it('takes a 404 as already deleted: says so and leaves for home', async () => {
+    const h = await harness({ folder: null });
+    h.projects.deleteCloudProject.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 404 })),
+    );
+    await h.fixture.componentInstance.delete();
+    await vi.waitFor(() =>
+      expect(h.router.navigateByUrl).toHaveBeenCalledWith('/', {
+        replaceUrl: true,
+      }),
+    );
+    expect(h.toasts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'This project no longer exists.' }),
+    );
+    expect(h.logger.logError).not.toHaveBeenCalled();
   });
 
   it('never offers Delete for a project with saved queries', async () => {
