@@ -2,10 +2,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   Injector,
+  afterNextRender,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -268,6 +271,27 @@ export class WatchPageComponent {
     this.touched.update((fields) =>
       fields.includes(field) ? fields : [...fields, field],
     );
+  }
+  private readonly saveErrorRef = viewChild<ElementRef<HTMLElement>>('saveError');
+  /** Whether the create/edit form (and so the error beside its Save) is shown. */
+  protected formOpen(): boolean {
+    return !!this.identity() && (this.isNew || this.editing());
+  }
+  /** Brings the error next to Save Watch into view after a failed save. */
+  private revealSaveError(): void {
+    if (!this.error() || !this.formOpen()) return;
+    afterNextRender(
+      () =>
+        this.saveErrorRef()?.nativeElement.scrollIntoView?.({
+          block: 'center',
+          behavior: 'smooth',
+        }),
+      { injector: this.injector },
+    );
+  }
+  /** Advanced settings open by themselves when one of their fields is invalid. */
+  protected advancedHasError(): boolean {
+    return !!(this.fieldError('interval') || this.fieldError('cooldown'));
   }
   protected fieldError(field: string): string {
     if (!this.submitted() && !this.touched().includes(field)) return '';
@@ -933,6 +957,14 @@ export class WatchPageComponent {
     }
   }
   protected async save() {
+    try {
+      await this.saveWatch();
+    } finally {
+      this.revealSaveError();
+    }
+  }
+
+  private async saveWatch() {
     const user = this.identity(),
       check = this.selectedCheck(),
       f = this.form(),

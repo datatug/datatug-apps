@@ -489,4 +489,175 @@ describe('CasesPageComponent Case creation HTTP payload', () => {
     await saving;
     http.verify();
   });
+
+  it('flushes a typed but not yet added context value on Save Case instead of dropping it', async () => {
+    const route = {
+      snapshot: {
+        paramMap: convertToParamMap({}),
+        queryParamMap: convertToParamMap({}),
+      },
+      paramMap: of(convertToParamMap({})),
+      queryParamMap: of(convertToParamMap({})),
+    };
+    await TestBed.configureTestingModule({
+      imports: [CasesPageComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: DatatugApiService,
+          useValue: { get: vi.fn(), post: vi.fn() },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of({
+              ref: { storeId: 'localhost:18980', projectId: 'detective-demo' },
+            }),
+            currentEnv: of(undefined),
+          },
+        },
+        {
+          provide: AgentContextService,
+          useValue: {
+            contextFor: () => ({ securityContextId: signal('session-7') }),
+          },
+        },
+        {
+          provide: SneatAuthStateService,
+          useValue: { authState: of({ user: { uid: 'actor-1' } }) },
+        },
+        {
+          provide: InvestigationContextService,
+          useValue: { scope: signal(undefined), items: signal([]) },
+        },
+        { provide: ActivatedRoute, useValue: route },
+        {
+          provide: Router,
+          useValue: { navigateByUrl: vi.fn().mockResolvedValue(true) },
+        },
+      ],
+    })
+      .overrideComponent(CasesPageComponent, { set: { template: '' } })
+      .compileComponents();
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http
+      .expectOne((request) => request.url.endsWith('/datatug/detective/state'))
+      .flush(state);
+    const page = fixture.componentInstance as unknown as {
+      startNew(): void;
+      updateDraft(patch: Partial<DetectiveCase>): void;
+      pastedText: { set(value: string): void };
+      proposeFromPaste(): void;
+      confirmProposal(index: number): void;
+      contextName: { set(value: string): void };
+      contextType: { set(value: 'date'): void };
+      contextCardinality: { set(value: 'range'): void };
+      contextText: { set(value: string): void };
+      contextEnd: { set(value: string): void };
+      addContext(): void;
+      save(): Promise<void>;
+      error(): string;
+    };
+    page.startNew();
+    page.updateDraft({ id: 'invoice-investigation', title: 'One invoice' });
+    page.contextName.set('invoice_id');
+    page.contextText.set('7');
+    const saving = page.save();
+    const request = http.expectOne((item) =>
+      item.url.endsWith('/datatug/detective/action'),
+    );
+    expect(request.request.body.case.context).toEqual({
+      invoice_id: { type: 'string', value: '7' },
+    });
+    request.flush({ case: { ...savedCase, id: 'invoice-investigation' } });
+    await Promise.resolve();
+    http
+      .expectOne((item) => item.url.endsWith('/datatug/detective/state'))
+      .flush(state);
+    await saving;
+    http.verify();
+  });
+
+  it('does not save when the unflushed context value is invalid, and says why', async () => {
+    const route = {
+      snapshot: {
+        paramMap: convertToParamMap({}),
+        queryParamMap: convertToParamMap({}),
+      },
+      paramMap: of(convertToParamMap({})),
+      queryParamMap: of(convertToParamMap({})),
+    };
+    await TestBed.configureTestingModule({
+      imports: [CasesPageComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: DatatugApiService,
+          useValue: { get: vi.fn(), post: vi.fn() },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of({
+              ref: { storeId: 'localhost:18980', projectId: 'detective-demo' },
+            }),
+            currentEnv: of(undefined),
+          },
+        },
+        {
+          provide: AgentContextService,
+          useValue: {
+            contextFor: () => ({ securityContextId: signal('session-7') }),
+          },
+        },
+        {
+          provide: SneatAuthStateService,
+          useValue: { authState: of({ user: { uid: 'actor-1' } }) },
+        },
+        {
+          provide: InvestigationContextService,
+          useValue: { scope: signal(undefined), items: signal([]) },
+        },
+        { provide: ActivatedRoute, useValue: route },
+        {
+          provide: Router,
+          useValue: { navigateByUrl: vi.fn().mockResolvedValue(true) },
+        },
+      ],
+    })
+      .overrideComponent(CasesPageComponent, { set: { template: '' } })
+      .compileComponents();
+    const fixture = TestBed.createComponent(CasesPageComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http
+      .expectOne((request) => request.url.endsWith('/datatug/detective/state'))
+      .flush(state);
+    const page = fixture.componentInstance as unknown as {
+      startNew(): void;
+      updateDraft(patch: Partial<DetectiveCase>): void;
+      pastedText: { set(value: string): void };
+      proposeFromPaste(): void;
+      confirmProposal(index: number): void;
+      contextName: { set(value: string): void };
+      contextType: { set(value: 'date'): void };
+      contextCardinality: { set(value: 'range'): void };
+      contextText: { set(value: string): void };
+      contextEnd: { set(value: string): void };
+      addContext(): void;
+      save(): Promise<void>;
+      error(): string;
+    };
+    page.startNew();
+    page.updateDraft({ id: 'invoice-investigation', title: 'One invoice' });
+    page.contextText.set('7');
+    await page.save();
+    expect(page.error()).toMatch(/Context name must start with a letter/u);
+    http.expectNone((item) => item.url.endsWith('/datatug/detective/action'));
+    http.verify();
+  });
 });

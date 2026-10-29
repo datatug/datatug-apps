@@ -40,6 +40,11 @@
   gap: 8px;
   margin-top: 16px;
 }
+.form-actions {
+  display: grid;
+  gap: 4px;
+  margin-top: 16px;
+}
 .endpoint,
 code {
   overflow-wrap: anywhere;

@@ -24,6 +24,7 @@ import {
   IonNote,
   IonSelect,
   IonSelectOption,
+  IonSpinner,
   IonTextarea,
 } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
@@ -106,6 +107,7 @@ function editFromValue(value: DetectiveInputValue): InputEdit {
     IonNote,
     IonSelect,
     IonSelectOption,
+    IonSpinner,
     IonTextarea,
   ],
   templateUrl: './detective-ai-panel.component.html',

@@ -44,7 +44,8 @@
       @if (loading()) {
         <div class="busy-line"><ion-spinner name="dots" /> Loading Checks…</div>
       }
-      @if (error()) {
+      <!-- While a Check is being edited its errors show next to Save Check. -->
+      @if (error() && !draft()) {
         <p class="feedback error" role="alert">{{ error() }}</p>
       }
       @if (retainedPending()) {
@@ -1147,13 +1148,31 @@
                 }
               </section>
             }
-            <div class="actions">
-              <ion-button
-                [disabled]="busy() || !state()?.capabilities?.canWrite"
-                (click)="save()"
-                >Save Check</ion-button
-              >
-            </div>
+            <!-- Errors sit next to Save (scrolled into view on a failed save);
+                 Save stays disabled until the required fields are valid. -->
+            @if (error()) {
+              <p class="feedback error" role="alert" #saveError>
+                {{ error() }}
+              </p>
+            } @else if (draftRequiredProblem(); as problem) {
+              <p class="muted" role="status">{{ problem }}</p>
+            }
+            <ion-button
+              expand="block"
+              fill="solid"
+              color="primary"
+              [disabled]="
+                busy() ||
+                !state()?.capabilities?.canWrite ||
+                !!draftRequiredProblem()
+              "
+              (click)="save()"
+            >
+              @if (busy()) {
+                <ion-spinner name="dots" slot="start" />
+              }
+              Save Check</ion-button
+            >
           </ion-card-content>
         </ion-card>
       } @else if (checkId()) {
