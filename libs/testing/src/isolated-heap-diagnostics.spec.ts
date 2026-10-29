@@ -8,6 +8,20 @@ const diagnostics = createRequire(import.meta.url)(
 const root = '/fixture-repository';
 const canary = 'PRIVATE_CANARY_VALUE_729';
 describe('isolated heap diagnostics metadata boundary', () => {
+  it('constructs inert startup hooks and brackets compilation with one collector', () => {
+    const calls: string[] = [];
+    const collector = { mark: (phase: string) => calls.push(phase), sample: () => calls.push('sample'), stop: () => calls.push('stop') };
+    const plugins = diagnostics.startupPlugins(() => { calls.push('install'); return collector; });
+    expect(calls).toEqual([]);
+    expect(plugins.map((plugin: { buildStart: { order: string; sequential: boolean } }) => [plugin.buildStart.order, plugin.buildStart.sequential])).toEqual([['pre', true], ['post', true]]);
+    plugins[0].buildStart.handler();
+    calls.push('compiler');
+    plugins[1].buildStart.handler();
+    plugins[0].closeBundle();
+    expect(calls).toEqual(['install', 'startup-before', 'sample', 'compiler', 'startup-after', 'sample', 'stop']);
+    expect(JSON.parse(diagnostics.encodeEvent({ phase: 'startup-after' })).phase).toBe('startup-after');
+  });
+
   it('emits locations and numeric allocations without dynamic names or values', () => {
     const result = diagnostics.profileSummary({
       head: {

@@ -13,6 +13,7 @@ export default defineConfig(() => {
   const previousReporters = config.test?.reporters ?? ['default'];
   return {
     ...config,
+    plugins: [...diagnostics.startupPlugins(), ...(config.plugins ?? [])],
     test: {
       ...config.test,
       logHeapUsage: true,

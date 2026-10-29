@@ -6,7 +6,8 @@ const inspector = require('node:inspector');
 const v8 = require('node:v8');
 const { setInterval, clearInterval, setTimeout, clearTimeout } = require('node:timers');
 const ROOT = path.resolve(__dirname, '../..');
-const BASE = path.join(ROOT, 'coverage/libs/datatug/main-isolated/heap-diagnostics');
+// Coverage initialization removes its reportsDirectory after server startup.
+const BASE = path.join(ROOT, 'coverage/diagnostics/datatug-main-isolated-heap');
 const KEY = Symbol.for('datatug-isolated-heap-diagnostics');
 const LIMITS = { events: 128, eventBytes: 512, profileBytes: 256 * 1024, nodes: 2000, depth: 64, pids: 32 };
 let warned = false;
@@ -52,7 +53,7 @@ function profileSummary(profile, root = ROOT) {
   }
   return { available: !!profile?.head && typeof profile.head === 'object', rows, visited, omittedLocations: omitted, truncated };
 }
-const PHASES = new Set(['entry', 'memory', 'queued', 'collected', 'start', 'end', 'worker-setup', 'run-end', 'exit', 'sampling-unavailable', 'capture-limit', 'pid-cap', 'io-unavailable']);
+const PHASES = new Set(['entry', 'startup-before', 'startup-after', 'reporter-init', 'memory', 'queued', 'collected', 'start', 'end', 'worker-setup', 'run-end', 'exit', 'sampling-unavailable', 'capture-limit', 'pid-cap', 'io-unavailable']);
 function encodeEvent(input, root = ROOT) {
   const row = { phase: PHASES.has(input.phase) ? input.phase : 'io-unavailable' };
   for (const key of ['pid', 'ppid', 'coordinatorPid', 'workerId', 'poolId', 'timeMs', 'heapUsed', 'heapTotal', 'rss', 'external', 'heapLimit']) {
@@ -186,6 +187,29 @@ function install(role) {
   process.once('exit', () => { mark('exit'); stop(); });
   return state;
 }
+// Constructing plugins is inert during Nx config discovery. Only actual server
+// buildStart installs the collector; sequential pre/post hooks bracket startup.
+function startupPlugins(begin = () => install('coordinator')) {
+  let state;
+  return [
+    {
+      name: 'isolated-heap-startup-before',
+      buildStart: { order: 'pre', sequential: true, handler() {
+        state = begin();
+        state?.mark('startup-before');
+        state?.sample();
+      } },
+      closeBundle() { state?.stop(); },
+    },
+    {
+      name: 'isolated-heap-startup-after',
+      buildStart: { order: 'post', sequential: true, handler() {
+        state?.mark('startup-after');
+        state?.sample();
+      } },
+    },
+  ];
+}
 function reporter(selected, projectRoot) {
   let state;
   const mark = (phase, module) => {
@@ -196,6 +220,8 @@ function reporter(selected, projectRoot) {
     onInit(context) {
       state = install('coordinator');
       if (!state) return;
+      state.mark('reporter-init');
+      state.sample();
       context.onClose(() => state.stop());
       try {
         const files = selected.filter((file) => typeof file === 'string').map((file) => location(path.resolve(projectRoot, file))).filter(Boolean);
@@ -226,4 +252,4 @@ function moduleSummary(modules, errors, root = ROOT) {
   }
   return { modules: rows, count: modules.length, truncated: modules.length > 128, unhandledErrors: finite(errors) };
 }
-module.exports = { LIMITS, location, profileSummary, encodeEvent, recorder, moduleSummary, install, reporter };
+module.exports = { LIMITS, location, profileSummary, encodeEvent, recorder, moduleSummary, install, startupPlugins, reporter };
