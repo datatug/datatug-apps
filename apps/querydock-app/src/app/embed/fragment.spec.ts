@@ -308,3 +308,39 @@ describe('workspace fragment helpers', () => {
     expect(withoutEmbedFields('#s=abc&theme=dark')).toBe('');
   });
 });
+
+describe('cross-repository parity', () => {
+  // The same golden fragment is pinned by datatug/websites
+  // apps/app/tests/unit/querydock-embed.test.mjs, whose build-time encoder
+  // mirrors this one for DataTug Learn SQL articles. Change both together.
+  const GOLDEN =
+    "#engine=sqlite&title=Fleet+%26+%22tonnage%22+%E2%80%94+%D1%83%D1%80%D0%BE%D0%BA&schema=CREATE+TABLE+t(a+TEXT);&seed=INSERT+INTO+t+VALUES('x%2By'),+('50%25+%231');&query=SELECT+a,+100+AS+p+FROM+t%0AWHERE+a+%3C%3E+'z=1%26q';+--+$+,+;+:+@+/+?";
+  it('emits exactly the golden readable fragment the website mirror pins', async () => {
+    const source: QueryDockSnapshot = {
+      format: 'querydock-fiddle/1',
+      language: 'sql',
+      engine: 'sqlite',
+      engineVersion: QUERYDOCK_ENGINE_VERSIONS.sqlite,
+      title: 'Fleet & "tonnage" — урок',
+      schemaSql: 'CREATE TABLE t(a TEXT);',
+      seed: { format: 'sql', sql: "INSERT INTO t VALUES('x+y'), ('50% #1');" },
+      queries: [
+        {
+          id: 'main',
+          name: 'Query',
+          sql: "SELECT a, 100 AS p FROM t\nWHERE a <> 'z=1&q'; -- $ , ; : @ / ?",
+          parameters: {},
+        },
+      ],
+      activeQueryId: 'main',
+    };
+    expect(await encodeEmbedFragment(source)).toEqual({
+      kind: 'fragment',
+      fragment: GOLDEN,
+      form: 'readable',
+    });
+    expect(exportSnapshot((await decodeEmbedFragment(GOLDEN)).snapshot)).toBe(
+      exportSnapshot(source),
+    );
+  });
+});
