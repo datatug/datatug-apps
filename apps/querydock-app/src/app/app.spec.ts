@@ -1262,8 +1262,17 @@ it('A then B publication selects B for Resolve/Delete and never falls back to an
   expect(component.publication.currentMetadata().receipts[a].id).toBe(idA);
 });
 
-it('copies escaped iframe markup only for the exact current saved snapshot', async () => {
+it('Embed is always enabled and offers a short link only for the exact current saved snapshot', async () => {
   const { component, fixture, controller } = await mounted();
+  const embed = () =>
+    fixture.nativeElement.querySelector(
+      '[data-action="embed"]',
+    ) as HTMLElement & { disabled?: boolean };
+  expect(embed().textContent).toContain(component.p('embed'));
+  expect(embed().disabled).toBeFalsy();
+  expect(component.embedShortUrl()).toBeNull();
+  embed().click();
+  expect(component.embedOpen()).toBe(true);
   const current = controller.drafts.workspace().activeFiddleId;
   const saved = {
     id: 'abcdefghijklmnop',
@@ -1274,36 +1283,54 @@ it('copies escaped iframe markup only for the exact current saved snapshot', asy
   component.publication.metadata.set({
     [current]: { receipts: { owner: saved }, attempts: [], deletions: [] },
   });
+  await vi.waitFor(() =>
+    expect(component.embedShortUrl()).toBe(saved.canonicalUrl),
+  );
+  controller.update((snapshot) => ({
+    ...snapshot,
+    queries: snapshot.queries.map((query) => ({
+      ...query,
+      parameters: {
+        ...query.parameters,
+        minimum: { type: 'number', value: 99 },
+      },
+    })),
+  }));
   await fixture.whenStable();
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+  expect(component.embedShortUrl()).toBeNull();
+  // Signed out: the dialog never starts sign-in or an online save.
+  const save = vi.spyOn(component.publication, 'save');
+  component.saveForShortLink();
+  expect(save).not.toHaveBeenCalled();
+  fixture.destroy();
+});
+
+it('imports a readable embed fragment as a new local draft without running it', async () => {
+  const hash =
+    "#engine=sqlite&title=Ships&schema=CREATE+TABLE+ship(name+TEXT,+tons+INTEGER);&seed=INSERT+INTO+ship+VALUES('Aurora',+7);&query=SELECT+name+FROM+ship+WHERE+tons+%3E+:min&p.min:number=5&theme=dark";
+  history.replaceState(null, '', '/sql/');
+  const { component, controller, fixture, run } = await mounted();
+  const before = controller.drafts.workspace().drafts.map((d) => d.id);
+  history.replaceState(null, '', '/sql/' + hash);
+  await component.openRoute();
+  await vi.waitFor(() => expect(controller.snapshot().title).toBe('Ships'));
+  expect(controller.snapshot().queries[0].parameters).toEqual({
+    min: { type: 'number', value: 5 },
   });
-  try {
-    await component.shareOnline(true);
-    expect(writeText).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'src="https://querydock.run/sql/abcdefghijklmnop/3/embed"',
-      ),
-    );
-    controller.update((snapshot) => ({
-      ...snapshot,
-      queries: snapshot.queries.map((query) => ({
-        ...query,
-        parameters: {
-          ...query.parameters,
-          minimum: { type: 'number', value: 99 },
-        },
-      })),
-    }));
-    await fixture.whenStable();
-    writeText.mockClear();
-    await component.shareOnline(true);
-    expect(writeText).not.toHaveBeenCalled();
-  } finally {
-    if (old) Object.defineProperty(navigator, 'clipboard', old);
-    else Reflect.deleteProperty(navigator, 'clipboard');
-  }
+  const after = controller.drafts.workspace().drafts.map((d) => d.id);
+  expect(after).toEqual(expect.arrayContaining(before));
+  expect(after.length).toBe(before.length + 1);
+  // The private example leaves the address once the local draft is saved.
+  await vi.waitFor(() => expect(location.hash).not.toContain('engine='));
+  expect(run).not.toHaveBeenCalled();
+  history.replaceState(null, '', '/sql/#engine=mysql&query=1');
+  await component.openRoute();
+  await vi.waitFor(() =>
+    expect(component.publicNotice()).toMatch(
+      /(Unable to open this link|Не удалось открыть ссылку).*Unsupported engine "mysql"/,
+    ),
+  );
+  expect(controller.drafts.workspace().drafts.length).toBe(after.length);
+  history.replaceState(null, '', '/sql/');
+  fixture.destroy();
 });

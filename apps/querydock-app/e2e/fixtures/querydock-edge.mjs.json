@@ -1,6 +1,6 @@
 {
   "source": "datatug/querydock-run/worker.mjs",
-  "base": "6e3d0b3949d1153131cfd8f1e5d6201db9efd642",
-  "change": "Reviewed tool homepage, clean localized engine entries and canonical aliases; byte-identical owning source",
-  "sha256": "5464317713a854947c08a83907a3fdcd512503553b86a628bd5c0feec460986b"
+  "base": "32578fa823ef8bbd581f73147dc805eb90e038c5",
+  "change": "Account-free /sql/embed route is frameable with the pinned-embed headers; also carries main's API no-store, must-revalidate cache policy; byte-identical owning source (querydock-run branch querydock-hash-embed, pending review)",
+  "sha256": "71049352c206df6293a402188a4958ef0f3c38a532a0f0d20e0afa2f4e4080b1"
 }
