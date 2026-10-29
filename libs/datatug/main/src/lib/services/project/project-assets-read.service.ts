@@ -93,8 +93,9 @@ export class ProjectAssetsReadService {
   }
 
   /**
-   * A personal DataTug cloud project (Firestore, no Space). The API serves Firestore assets only for Space
-   * projects and answers 400 to a read without `spaceID`, so its boards, entities and environments are empty.
+   * A personal DataTug cloud project (Firestore, no Space). The API keeps Firestore boards, entities and
+   * environments only for Space projects: `all_boards`, `all_entities` and `environments/state` answer 400 without
+   * `spaceID` (and `all_environments` 501), and nothing saves them for a personal project, so its lists are empty.
    */
   private isPersonalCloud(ref: IProjectRef): boolean {
     return (
@@ -301,6 +302,8 @@ export class ProjectAssetsReadService {
   }
 
   environments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
+    // Before the environment state read, which would ask the API for a Space-only contract.
+    if (this.isPersonalCloud(ref)) return of([]);
     return this.environmentState
       .watch(ref, () => this.legacyEnvironments(ref))
       .pipe(map((view) => view.items));

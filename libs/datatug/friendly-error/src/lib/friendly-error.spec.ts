@@ -323,6 +323,14 @@ describe('friendlyError', () => {
     expect(e.hint).toMatch(/support/);
   });
 
+  it('keeps the check-your-input words for a refused submission (409, 422)', () => {
+    for (const status of [409, 422]) {
+      expect(friendlyError({ status }).hint).toBe(
+        'Go back and check what was entered, then try again.',
+      );
+    }
+  });
+
   it('copies the words shown on screen with the code', () => {
     const e = friendlyError({ status: 400 }, 'this project');
     const report = errorReport(e).split('\n');

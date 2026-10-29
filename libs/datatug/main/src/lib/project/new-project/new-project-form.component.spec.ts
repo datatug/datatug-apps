@@ -232,6 +232,19 @@ describe('project created notice', () => {
     );
     await vi.waitFor(() => expect(h.toast.present).toHaveBeenCalled());
   });
+
+  it('does not claim a creation when it only opens an already pending setup', async () => {
+    const h = await harness();
+    h.component.title.set('Draft typed in the form');
+    (h.component as unknown as { dismissAndGo(ref: object): void }).dismissAndGo({
+      storeId: 'github.com',
+      projectId: 'owner/repo/datatug',
+      projectApi: 'cloud',
+      branch: 'main',
+    });
+    expect(h.nav.goProject).toHaveBeenCalled();
+    expect(h.toasts.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('setup visit authorization scope', () => {

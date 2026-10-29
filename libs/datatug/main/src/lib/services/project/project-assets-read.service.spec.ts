@@ -66,7 +66,11 @@ describe('ProjectAssetsReadService', () => {
     const ref = { storeId: 'firestore', projectId: 'N4qxYiAK' };
     await expect(firstValueFrom(service.boards(ref))).resolves.toEqual([]);
     await expect(firstValueFrom(service.entities(ref))).resolves.toEqual([]);
+    const state = TestBed.inject(ProjectEnvironmentStateService);
+    const watch = vi.spyOn(state, 'watch');
     await expect(firstValueFrom(service.environments(ref))).resolves.toEqual([]);
+    // The environment state read is a Space-only contract the API refuses with 400 for a personal project.
+    expect(watch).not.toHaveBeenCalled();
     expect(api.boards).not.toHaveBeenCalled();
     expect(api.entities).not.toHaveBeenCalled();
     expect(api.environments).not.toHaveBeenCalled();

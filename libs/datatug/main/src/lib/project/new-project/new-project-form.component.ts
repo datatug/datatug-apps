@@ -664,7 +664,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         .subscribe({
           next: (projectId) => {
             clearNewProjectDraft();
-            this.dismissAndGo({ projectId, storeId: 'firestore' });
+            this.dismissAndGo({ projectId, storeId: 'firestore' }, this.title());
           },
           error: () => {
             this.isCreating.set(false);
@@ -876,12 +876,15 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             return;
           }
           clearNewProjectDraft();
-          this.dismissAndGo({
-            storeId: 'github.com',
-            projectId: projectID,
-            projectApi: 'cloud',
-            branch,
-          });
+          this.dismissAndGo(
+            {
+              storeId: 'github.com',
+              projectId: projectID,
+              projectApi: 'cloud',
+              branch,
+            },
+            resolvedRequest.title,
+          );
         }
       },
       error: (error: unknown) => {
@@ -1301,7 +1304,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.saveDraft();
     this.formError.set(failure.message);
   }
-  private dismissAndGo(ref: IProjectContext['ref']): void {
+  /** `createdTitle` is given only by the paths that just created the project, which then confirm it. */
+  private dismissAndGo(ref: IProjectContext['ref'], createdTitle?: string): void {
     const source = this.copySource();
     const actor = this.userID();
     const operation = this.operationID();
@@ -1325,12 +1329,11 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       undefined,
       { replaceUrl: true },
     );
-    this.announceCreated();
+    if (createdTitle !== undefined) this.announceCreated(createdTitle.trim());
   }
 
   /** Says the project exists, so a slow or failing section on its first page never reads as a failed create. */
-  private announceCreated(): void {
-    const title = this.title().trim();
+  private announceCreated(title: string): void {
     void this.toasts
       .create({
         message: title

@@ -436,14 +436,25 @@ function classify(error: unknown, what: string): Parts {
       code: `HTTP-${status}`,
     };
   }
-  if (status !== undefined && status >= 400) {
-    // 400, 409, 410, 422 ...: the service understood the request and refused it. Pressing Retry repeats it.
-    // Most of these come from a request DataTug made on its own (loading a page), not from anything typed, so
-    // the words name what was being loaded and never send the visitor back to check their input.
+  if (status === 400) {
+    // A malformed request: almost always one DataTug made on its own (loading a page), not anything typed, so
+    // the words name what was being loaded and never send the visitor back to check their input. Retry repeats it.
     return {
       kind: 'invalid',
       title: `${capitalize(service)} did not accept the request for ${what}`,
       hint: 'This is most likely a problem in DataTug, not something you did. If it keeps happening, copy Details and send them to support.',
+      retryable: false,
+      expected: true,
+      report: 'warning',
+      code: 'HTTP-400',
+    };
+  }
+  if (status !== undefined && status >= 400) {
+    // 409, 410, 422 ...: the service understood a submission and refused it. Pressing Retry repeats it.
+    return {
+      kind: 'invalid',
+      title: 'That request was not accepted',
+      hint: 'Go back and check what was entered, then try again.',
       retryable: false,
       expected: true,
       report: 'warning',
