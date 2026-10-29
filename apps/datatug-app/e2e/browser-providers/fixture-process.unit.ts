@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -121,4 +122,30 @@ test('a proxy that never becomes ready is stopped and leaves no owned process be
     true,
     'no owned process is left behind after a readiness failure',
   );
+});
+
+test('an unknown fixture selector is refused before binding and leaves no process behind', async () => {
+  const port = await freePort();
+  const result = spawnSync(
+    process.execPath,
+    [
+      script,
+      String(port),
+      'http://127.0.0.1:9',
+      '0',
+      'GET',
+      'unknown-route',
+      '--owner',
+      'datatug-browser-provider-3-proxy-test',
+    ],
+    { encoding: 'utf8', timeout: 1000 },
+  );
+
+  // A refused selector exits promptly instead of listening with a dynamic regexp.
+  assert.equal(result.error, undefined, 'the proxy exits on its own within the timeout');
+  assert.equal(result.status, 2, 'an unknown fixture selector exits with status 2');
+  assert.match(String(result.stderr), /refuses an unknown fixture selector/u);
+  assert.doesNotMatch(String(result.stderr), /unknown-route/u, 'the rejected selector is never echoed');
+  assert.ok(result.pid > 0);
+  assert.equal(alive(result.pid), false, 'the refused child does not linger');
 });

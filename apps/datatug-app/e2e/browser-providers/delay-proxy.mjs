@@ -12,21 +12,47 @@
  * request whose client went away is never forwarded at all. It therefore
  * cannot produce a vendor result after the browser cancelled the request.
  *
- * argv: listenPort targetOrigin delayMs matchMethod pathRegExp --owner <token>
+ * argv: listenPort targetOrigin delayMs matchMethod fixtureSelector --owner <token>
  * (the owner token is only an identity marker for teardown; it is never used
  * to route or alter traffic).
+ *
+ * fixtureSelector is one of the known fixture selectors in FIXTURE_SELECTORS
+ * below, never a user-supplied regular expression; an unknown or missing
+ * selector is refused before the server binds.
  */
 import { createServer, request as httpRequest } from 'node:http';
 
-const [, , port, target, delayMs, matchMethod, pathRegExp] = process.argv;
+const [, , port, target, delayMs, matchMethod, fixtureSelector] = process.argv;
 const ownerAt = process.argv.indexOf('--owner');
 const owner = ownerAt > 0 ? process.argv[ownerAt + 1] : '';
+
+/**
+ * The finite set of fixture selectors the browser-provider journeys use.
+ * Each maps to a static matcher; nothing here compiles a dynamic expression.
+ */
+const FIXTURE_SELECTORS = new Map([
+  ['/_find$', (pathname) => pathname.endsWith('/_find')],
+  ['^/orders$', (pathname) => pathname === '/orders'],
+  [
+    '^/rest/v1/browser_provider_records$',
+    (pathname) => pathname === '/rest/v1/browser_provider_records',
+  ],
+  ['^/v3/pipeline$', (pathname) => pathname === '/v3/pipeline'],
+]);
+
 if (!port || !target) {
-  console.error('usage: delay-proxy.mjs <port> <targetOrigin> <delayMs> <method> <pathRegex> [--owner <token>]');
+  console.error('usage: delay-proxy.mjs <port> <targetOrigin> <delayMs> <method> <fixtureSelector> [--owner <token>]');
+  process.exit(2);
+}
+const matchesPath = fixtureSelector
+  ? FIXTURE_SELECTORS.get(fixtureSelector)
+  : undefined;
+if (!matchesPath) {
+  // Fixed diagnostic: never echo the rejected selector back.
+  console.error('delay proxy refuses an unknown fixture selector');
   process.exit(2);
 }
 const targetUrl = new URL(target);
-const pattern = pathRegExp ? new RegExp(pathRegExp) : undefined;
 const delay = Number(delayMs || 0);
 
 /** Scoped, non-secret event line: the cancellation check reads these instead of a mock. */
@@ -48,8 +74,7 @@ const server = createServer((request, response) => {
     return;
   }
   const pathname = new URL(request.url || '/', 'http://proxy.invalid').pathname;
-  const delayed =
-    !!pattern && request.method === matchMethod && pattern.test(pathname);
+  const delayed = request.method === matchMethod && matchesPath(pathname);
 
   let upstream;
   let timer;
@@ -130,7 +155,7 @@ server.on('error', (error) => {
 });
 server.listen(Number(port), '127.0.0.1', () => {
   process.stdout.write(
-    `delay proxy listening on 127.0.0.1:${port} -> ${target} (delay ${delay}ms for ${matchMethod} ${pathRegExp})\n`,
+    `delay proxy listening on 127.0.0.1:${port} -> ${target} (delay ${delay}ms for ${matchMethod} ${fixtureSelector})\n`,
   );
 });
 
