@@ -335,6 +335,12 @@ jobs:
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm nx run datatug-main:typecheck-spec
 
+      # The opt-in whole-journey e2e (first-cloud-project-journey) needs a datatug-cloud binary to run, so CI only
+      # typechecks its spec and config.
+      - name: nx typecheck-spec app
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm nx run datatug-app:typecheck-spec
+
       - name: Cache Vite dependency pre-bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: actions/cache@v6
