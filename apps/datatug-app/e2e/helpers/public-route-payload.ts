@@ -16,9 +16,9 @@ import type {
  * total, and decoded sizes are recorded only where Chromium exposes the decoded body.
  *
  * A measurement that cannot be completed fails closed: an unavailable or negative size, a browser-cache hit,
- * a service-worker response, an unfinished one-shot request, a failed same-origin asset, zero scripts, or any
- * database-engine download (WASM, PGlite data, engine worker) is a violation. The report is still written and
- * attached so a failure names the exact resources.
+ * a service-worker response, an unfinished one-shot request, any failed one-shot request (whatever its origin),
+ * zero scripts, or any database-engine download (WASM, PGlite data, engine worker) is a violation. The report
+ * is still written and attached so a failure names the exact resources.
  */
 
 /** The approved cold-transfer budget for each public route. Never raise this automatically. */
@@ -370,32 +370,6 @@ export class PublicRoutePayloadMonitor {
       );
     }
 
-    for (const row of this.rows) {
-      if (row.outcome === 'failed' && (row.sameOrigin || row.category === 'engine')) {
-        violations.push(
-          `failed app asset/navigation ${describeRequest(row)}: ${row.failure ?? 'no failure detail'}`,
-        );
-      }
-      if (row.outcome === 'finished') {
-        if (!row.sizes) {
-          violations.push(
-            `no encoded transfer measurement for ${describeRequest(row)}${row.sizesError ? `: ${row.sizesError}` : ''}`,
-          );
-        } else if (row.invalidMeasurements.length) {
-          violations.push(
-            `unavailable/negative size for ${describeRequest(row)}: ${row.invalidMeasurements.join(', ')}`,
-          );
-        } else if (row.sameOrigin && row.status === 200 && responseTransferBytes(row.sizes) < 1) {
-          violations.push(
-            `zero encoded transfer for a same-origin 200 response: ${describeRequest(row)}`,
-          );
-        }
-        if (row.sameOrigin && typeof row.status === 'number' && row.status >= 400) {
-          violations.push(`same-origin response failed with HTTP ${row.status}: ${describeRequest(row)}`);
-        }
-      }
-    }
-
     const documents = this.rows.filter(
       (row) => row.category === 'document' && row.outcome === 'finished',
     );
@@ -419,15 +393,6 @@ export class PublicRoutePayloadMonitor {
     if (!scripts.length) violations.push('no JavaScript was loaded by the public route');
     else if (!scripts.some((row) => bytes(row.sizes?.responseBodySize) > 0)) {
       violations.push('every JavaScript response is zero bytes');
-    }
-
-    const engine = this.rows.filter((row) => row.category === 'engine');
-    if (engine.length) {
-      violations.push(
-        `database engine download/initialization on a public route: ${engine
-          .map(describeRequest)
-          .join(', ')}`,
-      );
     }
 
     // Decode only textual resources, and only after the encoded measurement is complete. A missing decoded
@@ -461,6 +426,45 @@ export class PublicRoutePayloadMonitor {
       if (!pending.includes(row)) {
         violations.push(`request started after the settle check: ${describeRequest(row)}`);
       }
+    }
+
+    // Validate terminal outcomes only after the last drain/decode await: a failure that arrives while a
+    // decoded body is being read must still fail closed. Every failed one-shot request is a violation,
+    // whatever its origin; long-lived websocket/eventsource connections are exempt. An engine request is
+    // forbidden regardless of its outcome, including one that appears late.
+    for (const row of this.rows) {
+      if (row.outcome === 'failed' && isOneShot(row.resourceType)) {
+        violations.push(
+          `failed one-shot request ${describeRequest(row)}: ${row.failure ?? 'no failure detail'}`,
+        );
+      }
+      if (row.outcome === 'finished') {
+        if (!row.sizes) {
+          violations.push(
+            `no encoded transfer measurement for ${describeRequest(row)}${row.sizesError ? `: ${row.sizesError}` : ''}`,
+          );
+        } else if (row.invalidMeasurements.length) {
+          violations.push(
+            `unavailable/negative size for ${describeRequest(row)}: ${row.invalidMeasurements.join(', ')}`,
+          );
+        } else if (responseTransferBytes(row.sizes) < 1) {
+          violations.push(
+            `zero encoded transfer for an HTTP response: ${describeRequest(row)}`,
+          );
+        }
+        if (row.sameOrigin && typeof row.status === 'number' && row.status >= 400) {
+          violations.push(`same-origin response failed with HTTP ${row.status}: ${describeRequest(row)}`);
+        }
+      }
+    }
+
+    const engine = this.rows.filter((row) => row.category === 'engine');
+    if (engine.length) {
+      violations.push(
+        `database engine download/initialization on a public route: ${engine
+          .map(describeRequest)
+          .join(', ')}`,
+      );
     }
 
     const categories = {

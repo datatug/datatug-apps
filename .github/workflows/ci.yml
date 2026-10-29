@@ -357,6 +357,7 @@ jobs:
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mutate-demodb-guard.mjs
           node --test tools/public-ovdb-proxy.unit.cjs
           node --test tools/serve-datatug-preview.test.mjs
+          node --test tools/public-route-payload.test.cjs
 
       - name: Upload main Vitest diagnostics
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (always()) }}
