@@ -202,7 +202,6 @@ export class AddDemoDbSheetComponent implements OnInit {
       await this.save(ref, demoDb, true);
       this.operations.delete(demoDb);
       this.added.update((list) => [...list, demoDb]);
-      this.api.notifyConnectionsChanged(ref);
       const result: AddDemoDbResult = { demoDb };
       await this.modal.dismiss(result);
     } catch (error) {

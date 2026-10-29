@@ -146,6 +146,11 @@ describe('ProjectIntroPanelComponent', () => {
     expect(stageLink('browse')?.getAttribute('href')).toBe(
       '/space/space_1/store/firestore/project/project_1/browser-db/chinook-sqlite',
     );
+    // The connection id is one path segment (array form, like the Databases tab's Browse link): an id that
+    // would split into several falls back to the Databases tab instead of a broken address.
+    fixture.componentRef.setInput('firstConnectionId', 'my db/1');
+    await fixture.whenStable();
+    expect(stageLink('browse')?.getAttribute('href')).toContain('#tab=databases');
 
     stageLink('new-query')?.click();
     expect(openNewQuery).toHaveBeenCalledWith(spaceRef);

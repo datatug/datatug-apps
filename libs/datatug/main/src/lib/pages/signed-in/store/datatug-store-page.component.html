@@ -133,15 +133,17 @@
         <ion-card-content>
           <ion-list>
             <ion-item>
-              <ion-label position="floating">Owner</ion-label>
               <ion-input
+                label="Owner"
+                labelPlacement="stacked"
                 [value]="githubOwner()"
                 (ionInput)="updateGithubField('owner', $event.detail.value)"
               />
             </ion-item>
             <ion-item>
-              <ion-label position="floating">Repository</ion-label>
               <ion-input
+                label="Repository"
+                labelPlacement="stacked"
                 [value]="githubRepository()"
                 (ionInput)="
                   updateGithubField('repository', $event.detail.value)
@@ -149,8 +151,9 @@
               />
             </ion-item>
             <ion-item>
-              <ion-label position="floating">Folder</ion-label>
               <ion-input
+                label="Folder"
+                labelPlacement="stacked"
                 [value]="githubFolder()"
                 (ionInput)="updateGithubField('folder', $event.detail.value)"
               />

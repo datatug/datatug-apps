@@ -210,6 +210,22 @@ describe('ProjectPage', () => {
     expect(page.sandboxHref()).toBeUndefined();
   });
 
+  it('never asks Delete to confirm a Space project by its id while the title is unknown', () => {
+    const page = component as unknown as {
+      project: { set(project: { ref: Record<string, string>; brief?: { title?: string } }): void };
+      actionsProjectTitle(): string;
+      projectTitle(): string;
+    };
+    page.project.set({ ref: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' } });
+    expect(page.projectTitle()).toBe('proj-1');
+    expect(page.actionsProjectTitle()).toBe('');
+    page.project.set({ ref: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, brief: { title: 'Sales' } });
+    expect(page.actionsProjectTitle()).toBe('Sales');
+    // Personal projects keep the existing fallback.
+    page.project.set({ ref: { storeId: 'firestore', projectId: 'personal-1' } });
+    expect(page.actionsProjectTitle()).toBe('personal-1');
+  });
+
   it('preserves project API and branch context in the public data URL tree', () => {
     const page = component as unknown as {
       project: { set(project: { ref: Record<string, string> }): void };

@@ -46,10 +46,16 @@ export function defaultsToBrowserSqlite(ref: IProjectRef, connection: QueryConne
 /**
  * The YAML document of a TugQL request: TugQL text goes through `browserTugqlDocument` (`tugqlToYaml`), so text that
  * merely looks like YAML (`WHERE tag = 'a: b'`) is never read as a YAML mapping; YAML bodies are re-serialized as they are.
+ * This only decorates an answer whose query already ran, so a conversion failure falls back to the raw text instead of
+ * throwing the answer away.
  */
 function tugqlYamlOf(request: ITextQueryRequest): string {
-  const document = browserTugqlDocument(request);
-  return stringifyYaml(typeof document === 'string' ? parseYaml(document) : document);
+  try {
+    const document = browserTugqlDocument(request);
+    return stringifyYaml(typeof document === 'string' ? parseYaml(document) : document);
+  } catch {
+    return request.text;
+  }
 }
 
 @Injectable({ providedIn: 'root' })

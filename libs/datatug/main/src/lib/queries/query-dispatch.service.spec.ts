@@ -10,6 +10,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { of, Subject } from 'rxjs';
 import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/definition/query-def';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { CloudProjectApiService } from '../services/project/cloud-project-api.service';
+import type { IProjectRef } from '../core/project-context';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
 import { DetectiveClientService } from '../detective/detective-client.service';
@@ -58,6 +60,7 @@ describe('QueryDispatchService transport boundary', () => {
       { provide: GithubProjectReaderService, useValue: { getRawJson: github } },
       { provide: BrowserSqliteQueryService, useValue: { execute: browser } },
       { provide: DetectiveClientService, useValue: { runHostedQuery: hosted } },
+      { provide: CloudProjectApiService, useValue: { connectionsChanged: new Subject<IProjectRef>() } },
     ] });
     service = TestBed.inject(QueryDispatchService);
     http = TestBed.inject(HttpTestingController);
@@ -679,6 +682,7 @@ describe('bounded board result assembly', () => {
 describe('QueryDispatchService Cloud project catalog memo', () => {
   let service: QueryDispatchService;
   const catalog = vi.fn();
+  let connectionsChanged: Subject<IProjectRef>;
   const spaceRef = { storeId: 'firestore', spaceID: 'space-1', projectId: 'p1' };
   const chinook = { id: 'chinook-sqlite', storage: 'sqlite' };
   const needing = (connectionId: string): QueryDispatchRequest => ({
@@ -688,14 +692,31 @@ describe('QueryDispatchService Cloud project catalog memo', () => {
 
   beforeEach(() => {
     catalog.mockReset();
+    connectionsChanged = new Subject<IProjectRef>();
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(),
       { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
       { provide: GithubProjectReaderService, useValue: { getRawJson: vi.fn() } },
       { provide: BrowserSqliteQueryService, useValue: { execute: vi.fn() } },
       { provide: DetectiveClientService, useValue: { runHostedQuery: vi.fn() } },
+      { provide: CloudProjectApiService, useValue: { connectionsChanged: connectionsChanged } },
     ] });
     service = TestBed.inject(QueryDispatchService);
+  });
+
+  it('drops a project\'s shared catalog read when the Cloud API announces a saved connection, before later listeners read', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    const reread: unknown[] = [];
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(1);
+    // A list that subscribes after the dispatcher re-reads through it and must see a fresh read.
+    connectionsChanged.subscribe(() => void service.connectionCatalog({ projectRef: spaceRef }).then((value) => reread.push(value)));
+    connectionsChanged.next({ ...spaceRef, projectId: 'other' });
+    await Promise.resolve();
+    expect(catalog).toHaveBeenCalledTimes(1);
+    connectionsChanged.next(spaceRef);
+    expect(catalog).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(reread).toHaveLength(2));
   });
 
   it('shares one read, and reads again once the project\'s catalog is invalidated', async () => {
@@ -736,6 +757,12 @@ describe('QueryDispatchService Cloud project catalog memo', () => {
     await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
       .rejects.toThrow('missing or ambiguous');
     // A memo hit without the connection: exactly one more read.
+    expect(catalog).toHaveBeenCalledTimes(2);
+    // That read is marked: every further widget asking for the missing connection reuses it.
+    for (let widget = 0; widget < 5; widget++) {
+      await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+        .rejects.toThrow('missing or ambiguous');
+    }
     expect(catalog).toHaveBeenCalledTimes(2);
   });
 });

@@ -251,6 +251,15 @@ export class ProjectPageComponent
     }
     return ref.projectId;
   });
+  /**
+   * The title the ⋯ menu's Delete asks the owner to type. A Space project's title comes only from its brief or
+   * summary, never the project id fallback above, so Delete can't ask for the id while the summary loads; an empty
+   * value lets the menu fall back to the user's brief.
+   */
+  protected readonly actionsProjectTitle = computed(() => {
+    const project = this.project();
+    return project?.ref?.spaceID ? (project.brief?.title ?? '') : this.projectTitle();
+  });
   protected readonly projectMetadata = computed((): readonly MetaBadge[] => {
     const project = this.project();
     if (!project) return [];

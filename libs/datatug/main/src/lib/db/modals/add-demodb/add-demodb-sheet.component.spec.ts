@@ -24,7 +24,6 @@ async function setup(
     void args;
     return of({});
   });
-  const notifyConnectionsChanged = vi.fn();
   const dismiss = vi.fn(() => Promise.resolve(true));
   await TestBed.configureTestingModule({
     imports: [AddDemoDbSheetComponent],
@@ -34,7 +33,6 @@ async function setup(
         useValue: {
           connectionCatalog,
           saveDemoConnection,
-          notifyConnectionsChanged,
         },
       },
       { provide: ModalController, useValue: { dismiss } },
@@ -49,7 +47,6 @@ async function setup(
     component: fixture.componentInstance,
     connectionCatalog,
     saveDemoConnection,
-    notifyConnectionsChanged,
     dismiss,
   };
 }
@@ -73,7 +70,7 @@ describe('Add database sheet of a DataTug Cloud project', () => {
     ).toBeNull();
   });
 
-  it('saves Chinook with save_connection {demoDb} and the revision read, then refreshes the lists and closes', async () => {
+  it('saves Chinook with save_connection {demoDb} and the revision read, then closes (the API announces the change itself)', async () => {
     const h = await setup();
     await h.component.pick('chinook');
     expect(h.saveDemoConnection).toHaveBeenCalledWith(ref, {
@@ -81,7 +78,6 @@ describe('Add database sheet of a DataTug Cloud project', () => {
       operationId: expect.any(String),
       ifMatch: '1',
     });
-    expect(h.notifyConnectionsChanged).toHaveBeenCalledWith(ref);
     expect(h.dismiss).toHaveBeenCalledWith({ demoDb: 'chinook' });
   });
 
