@@ -1064,103 +1064,12 @@
     </main>
   </ion-content>
   <ion-footer>
-    <div class="save-footer" [class.has-snippet-actions]="querydockActions()">
-      @if (querydockActions()) {
-        <div class="footer-snippet-actions" data-testid="footer-snippet-actions">
-          <ng-container [ngTemplateOutlet]="snippetActions" />
-        </div>
-      }
-      <button
-        type="button"
-        #storageSummary
-        class="storage-summary"
-        [attr.aria-label]="storageLabel()"
-        [class.error]="
-          c.workspace.drafts.status().phase === 'error' ||
-          !!c.workspace.validationError() ||
-          c.hasParameterError()
-        "
-        [attr.aria-expanded]="storageDetailsOpen()"
-        aria-controls="querydock-storage-details"
-        [title]="c.saveLabel() + '. ' + c.t('notice')"
-        (click)="storageDetailsOpen.set(!storageDetailsOpen())"
-      >
-        <span aria-hidden="true">ⓘ</span>
-        <span role="status">
-          <span class="storage-full">{{ storageLabel() }}</span>
-          <span class="storage-compact" aria-hidden="true">{{ storageLabel() === 'Только в браузере' ? 'Локально' : storageLabel() }}</span>
-        </span>
-      </button>
-      <section
-        id="querydock-storage-details"
-        class="storage-details"
-        tabindex="-1"
-        [hidden]="!storageDetailsOpen()"
-      >
-        <p>{{ c.saveLabel() }}</p>
-        <p>{{ c.t('notice') }}</p>
-        @if (c.workspace.drafts.status().phase === 'error') {
-          <details>
-            <summary>{{ c.t('rawError') }}</summary>
-            {{ c.workspace.drafts.status().message }}
-          </details>
-          <ion-button
-            size="small"
-            fill="clear"
-            (click)="c.workspace.drafts.retrySave()"
-            >{{ c.t('retry') }}</ion-button
-          >
-          <ion-button size="small" fill="clear" (click)="c.reload()">{{
-            c.t('reload')
-          }}</ion-button>
-        }
-        <ion-button size="small" fill="clear" (click)="c.exportRecovery()">{{
-          c.t('recovery')
-        }}</ion-button>
-        <ion-button
-          size="small"
-          fill="clear"
-          [attr.aria-label]="
-            c.locale() === 'ru'
-              ? 'Закрыть сведения о хранении'
-              : 'Close storage details'
-          "
-          (click)="closeStorageDetails()"
-          >{{ c.locale() === 'ru' ? 'Закрыть' : 'Close' }}</ion-button
-        >
-      </section>
-      <ion-button
-        class="footer-run"
-        [attr.aria-busy]="!!c.workspace.running()"
-        size="small"
-        [attr.aria-label]="
-          c.locale() === 'ru' ? 'Быстро выполнить' : 'Quick Run'
-        "
-        [disabled]="
-          !c.workspace.ready() ||
-          !!c.workspace.running() ||
-          !!c.workspace.validationError() ||
-          c.hasParameterError()
-        "
-        (click)="quickRun()"
-        fill="solid"
-      >
-        @if (c.workspace.running()) {
-          <ion-spinner name="dots" aria-hidden="true" />
-          <span class="footer-run-phase">{{
-            c.workspace.phase() === 'initializing'
-              ? c.locale() === 'ru'
-                ? 'Загрузка…'
-                : 'Loading…'
-              : c.locale() === 'ru'
-                ? 'Выполнение…'
-                : 'Running…'
-          }}</span>
-        } @else {
-          <span class="footer-run-label">{{ c.t('run') }}</span>
-          <span class="footer-run-compact" aria-hidden="true">{{ c.locale() === 'ru' ? 'Пуск' : 'Run' }}</span>
-        }
-      </ion-button>
-    </div>
+    <datatug-workspace-footer
+      [controller]="c"
+      [querydockActions]="querydockActions()"
+      (runRequested)="quickRun()"
+      (cloneRequested)="cloneRequested.emit()"
+      (handoffRequested)="handoffRequested.emit()"
+    />
   </ion-footer>
 </ion-app>

@@ -37,10 +37,12 @@ import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from './local-workspace-controller';
+import { WorkspaceFooterComponent } from './workspace-footer.component';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
     NgTemplateOutlet,
+    WorkspaceFooterComponent,
     ThemeSwitcherComponent,
     IonApp,
     IonButton,
@@ -100,7 +102,7 @@ export class LocalWorkspaceComponent {
       c.hasParameterError()
     )
       return;
-    this.storageDetailsOpen.set(false);
+    this.footer()?.closeDetailsWithoutFocus();
     const snapshot = c.snapshot();
     const completion = c.run();
     const generation = c.workspace.executionGeneration;
@@ -219,26 +221,7 @@ export class LocalWorkspaceComponent {
     this.mobileOpen.set(false);
   }
   readonly focused = signal(false);
-  readonly storageDetailsOpen = signal(false);
-  readonly storageSummary =
-    viewChild<ElementRef<HTMLButtonElement>>('storageSummary');
-  closeStorageDetails(): void {
-    this.storageDetailsOpen.set(false);
-    this.storageSummary()?.nativeElement.focus();
-  }
-  readonly storageLabel = computed(() => {
-    const c = this.controller();
-    if (!c.workspace.ready()) return c.t('loading');
-    if (
-      c.workspace.drafts.status().phase === 'error' ||
-      c.workspace.validationError() ||
-      c.hasParameterError()
-    )
-      return c.locale() === 'ru' ? 'Не сохранено' : 'Not saved';
-    if (c.workspace.drafts.status().phase === 'saving')
-      return c.locale() === 'ru' ? 'Сохранение…' : 'Saving…';
-    return c.locale() === 'ru' ? 'Только в браузере' : 'Local only';
-  });
+  readonly footer = viewChild(WorkspaceFooterComponent);
   readonly homeRequested = output<void>();
   readonly examplesRequested = output<void>();
   readonly cloneRequested = output<void>();
@@ -251,8 +234,8 @@ export class LocalWorkspaceComponent {
   @HostListener('document:keydown', ['$event']) onKey(
     event: KeyboardEvent,
   ): void {
-    if (event.key === 'Escape' && this.storageDetailsOpen()) {
-      this.closeStorageDetails();
+    if (event.key === 'Escape' && this.footer()?.storageDetailsOpen()) {
+      this.footer()?.closeStorageDetails();
       event.preventDefault();
       return;
     }
