@@ -14,7 +14,11 @@ import {
   throwError,
   toArray,
 } from 'rxjs';
-import { IProjectRef, isSharedProjectRef } from '../../core/project-context';
+import {
+  IProjectRef,
+  isPersonalCloudProjectRef,
+  isSharedProjectRef,
+} from '../../core/project-context';
 import { IProjBoard, IProjEntity } from '../../models/definition/project';
 import {
   IEnvironmentFull,
@@ -92,19 +96,6 @@ export class ProjectAssetsReadService {
     return ref.spaceID !== undefined || isSharedProjectRef(ref);
   }
 
-  /**
-   * A personal DataTug cloud project (Firestore, no Space). The API keeps Firestore boards, entities and
-   * environments only for Space projects: `all_boards`, `all_entities` and `environments/state` answer 400 without
-   * `spaceID` (and `all_environments` 501), and nothing saves them for a personal project, so its lists are empty.
-   */
-  private isPersonalCloud(ref: IProjectRef): boolean {
-    return (
-      ref.storeId === 'firestore' &&
-      ref.spaceID === undefined &&
-      ref.projectApi === undefined
-    );
-  }
-
   private isUnqualifiedLocal(ref: IProjectRef): boolean {
     return (
       ref.branch === undefined &&
@@ -152,7 +143,7 @@ export class ProjectAssetsReadService {
       return this.hosted.boards(ref, environment || '');
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
-    if (this.isPersonalCloud(ref)) return of([]);
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -245,7 +236,7 @@ export class ProjectAssetsReadService {
   entities(ref: IProjectRef): Observable<ProjectEntityBrief[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
-    if (this.isPersonalCloud(ref)) return of([]);
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -303,7 +294,7 @@ export class ProjectAssetsReadService {
 
   environments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
     // Before the environment state read, which would ask the API for a Space-only contract.
-    if (this.isPersonalCloud(ref)) return of([]);
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     return this.environmentState
       .watch(ref, () => this.legacyEnvironments(ref))
       .pipe(map((view) => view.items));
@@ -312,7 +303,7 @@ export class ProjectAssetsReadService {
   legacyEnvironments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
-    if (this.isPersonalCloud(ref)) return of([]);
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>

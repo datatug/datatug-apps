@@ -15,7 +15,11 @@ import {
   distinctUntilChanged,
 } from 'rxjs';
 import { IEnvironmentFull } from '../../models/definition/environments';
-import { equalProjectRef, IProjectRef } from '../../core/project-context';
+import {
+  equalProjectRef,
+  IProjectRef,
+  isPersonalCloudProjectRef,
+} from '../../core/project-context';
 import {
   EnvironmentState,
   EnvironmentMutation,
@@ -123,6 +127,15 @@ export class ProjectEnvironmentStateService {
     items: IEnvironmentFull[];
     reason?: string;
   }> {
+    // A personal cloud project has no environment state to read (the API answers 400 without a Space).
+    if (isPersonalCloudProjectRef(ref))
+      return legacy().pipe(
+        map((items) => ({
+          items,
+          reason:
+            'Environments are available for projects in a Space. Create the project in a Space to add environments.',
+        })),
+      );
     return this.read(ref).pipe(
       map((state) => ({ state, items: [...state.environments] })),
       catchError((error) => {
