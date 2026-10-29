@@ -354,7 +354,6 @@ async function spaceHarness(
   const alerts: {
     header: string;
     message: string;
-    inputs?: { name: string }[];
     buttons: (Omit<Button, 'handler'> & {
       handler?: (data?: unknown) => unknown;
     })[];
@@ -471,6 +470,8 @@ describe('CloudProjectActionsComponent for a Space project', () => {
       'p1',
       true,
     );
+    // Archive needs no confirmation dialog.
+    expect(h.alerts).toEqual([]);
     expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
     await vi.waitFor(() =>
       expect(h.toasts.create).toHaveBeenCalledWith(
