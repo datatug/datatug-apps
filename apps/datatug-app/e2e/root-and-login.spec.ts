@@ -40,7 +40,7 @@ async function installClientErrorChecks(page: Page): Promise<string[]> {
   return clientErrors;
 }
 
-test('renders the root page', async ({ page }) => {
+test('renders the root page', async ({ page }, testInfo) => {
   const clientErrors = await installClientErrorChecks(page);
 
   await page.goto('/');
@@ -64,6 +64,26 @@ test('renders the root page', async ({ page }) => {
   ).toBeHidden();
   await expect(page.locator('.home-header-brand')).toBeVisible();
   expect(clientErrors).toEqual([]);
+  // Diagnostic only: no raw resource URLs leave the page. This must show
+  // actual optimized dependency requests before claiming CI prebundling worked.
+  const dependencies = await page.evaluate(() => {
+    const entries = performance.getEntriesByType('resource');
+    const sampled = entries.slice(0, 512) as PerformanceResourceTiming[];
+    let scripts = 0, prebundledScripts = 0, parseFailures = 0;
+    for (const entry of sampled) {
+      if (entry.initiatorType !== 'script') continue;
+      scripts++;
+      try {
+        const url = new URL(entry.name, location.href);
+        const pathname = decodeURIComponent(url.pathname);
+        if (url.origin === location.origin && /\/\.angular\/cache\/[^/]+\/datatug-app\/vite\/deps\/[^/]+\.js$/.test(pathname)) prebundledScripts++;
+      } catch { parseFailures++; }
+    }
+    return { retainedResourceEntries: entries.length, sampledResourceEntries: sampled.length,
+      scripts, prebundledScripts, parseFailures, sampleTruncated: Number(entries.length > sampled.length) };
+  });
+  await testInfo.attach('dev-dependency-observation', { body: JSON.stringify(dependencies), contentType: 'application/json' });
+  process.stdout.write(`DATATUG_DEV_DEPENDENCY_OBSERVATION ${JSON.stringify(dependencies)}\n`);
 });
 
 test('renders the login page', async ({ page }) => {
