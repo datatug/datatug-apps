@@ -180,10 +180,14 @@ export class GraphActionsComponent {
   private metadataScopeIdentity: string | undefined;
   private readonly storageInvalidated = signal(false);
   private readonly viewerKey = signal<string | undefined>(undefined);
+  private readonly publicRepository = signal<string | undefined>(undefined);
   readonly canPublish = computed(() => {
     const ref = this.projectRef();
     return (
-      !!ref && !ref.projectApi && ['github', 'github.com'].includes(ref.storeId)
+      !!ref &&
+      !ref.projectApi &&
+      ['github', 'github.com'].includes(ref.storeId) &&
+      this.publicRepository() === JSON.stringify(ref)
     );
   });
   constructor() {
@@ -241,6 +245,7 @@ export class GraphActionsComponent {
     this.graph.set(undefined);
     this.error.set(interrupted || priorCancellation ? cancellation : '');
     this.message.set('');
+    this.publicRepository.set(undefined);
     this.publication.set(undefined);
     this.snapshotUrl.set('');
     this.markdown.set('');
@@ -270,6 +275,7 @@ export class GraphActionsComponent {
     this.pendingPopup = popup;
     if (popup)
       popup.document.body.textContent = 'Preparing your DataTug graph…';
+    this.publicRepository.set(undefined);
     this.busy.set(true);
     this.error.set('');
     this.message.set('');
@@ -296,6 +302,7 @@ export class GraphActionsComponent {
       )
         return;
       this.graph.set(graph);
+      void this.checkPublicRepository(ref, generation, signal);
       if (!popup || popup.closed)
         throw new Error('The graph window was blocked or closed.');
       handoffStarted = true;
@@ -339,6 +346,41 @@ export class GraphActionsComponent {
       this.publication()?.file ?? 'datatug-' + graph.kind + '-graph.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  private async checkPublicRepository(
+    ref: IProjectRef,
+    generation: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (ref.projectApi || !['github', 'github.com'].includes(ref.storeId))
+      return;
+    const address = this.service.address(ref);
+    if (!address) return;
+    try {
+      const response = await fetch(
+        'https://api.github.com/repos/' +
+          encodeURIComponent(address.org) +
+          '/' +
+          encodeURIComponent(address.repo),
+        {
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        },
+      );
+      if (!response.ok) return;
+      const repository = (await response.json()) as { private?: boolean };
+      if (
+        repository.private === false &&
+        !signal.aborted &&
+        generation === this.generation &&
+        JSON.stringify(ref) === JSON.stringify(this.projectRef())
+      )
+        this.publicRepository.set(JSON.stringify(ref));
+    } catch {
+      /* Unknown or private repositories have no publication action. */
+    }
   }
   async preparePublication(): Promise<void> {
     const ref = this.projectRef(),
@@ -392,6 +434,7 @@ export class GraphActionsComponent {
             .join('/'),
       });
     } catch {
+      if (generation === this.generation) this.publicRepository.set(undefined);
       if (generation === this.generation)
         this.error.set(
           'A public repository could not be verified. Download a private snapshot instead, or retry when repository access is available.',

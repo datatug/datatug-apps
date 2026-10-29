@@ -10,7 +10,11 @@ import { ProjectGraphService } from './project-graph.service';
 import { parseDataGraph } from './data-graph';
 import fixture from './contract.fixture.json';
 const ref = { storeId: 'github.com', projectId: 'data@acme@project' };
-async function harness(project: () => Promise<unknown>, projectRef = ref) {
+async function harness(
+  project: () => Promise<unknown>,
+  projectRef = ref,
+  address?: { org: string; repo: string },
+) {
   const auth = new BehaviorSubject({
       status: 'authenticated',
       user: { uid: 'user' },
@@ -22,7 +26,7 @@ async function harness(project: () => Promise<unknown>, projectRef = ref) {
     providers: [
       {
         provide: ProjectGraphService,
-        useValue: { project, address: () => undefined },
+        useValue: { project, address: () => address },
       },
       { provide: SneatAuthStateService, useValue: { authState: auth } },
       {
@@ -42,6 +46,7 @@ async function harness(project: () => Promise<unknown>, projectRef = ref) {
 }
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   TestBed.resetTestingModule();
 });
 describe('graph launch lifecycle', () => {
@@ -113,4 +118,58 @@ it('rejects cached storage after agent authorization rotates even when account a
   await fx.componentInstance.open();
   expect(popup).not.toHaveBeenCalled();
   expect(fx.componentInstance.error()).toContain('Reload this database');
+});
+
+it.each([true, false])(
+  'offers repository publication only after public status is verified (private=%s)',
+  async (isPrivate) => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ private: isPrivate }),
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    const { fx } = await harness(async () => parseDataGraph(fixture), ref, {
+      org: 'acme',
+      repo: 'data',
+    });
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    expect(fx.componentInstance.canPublish()).toBe(false);
+    await fx.componentInstance.open();
+    await fx.whenStable();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalled());
+    await fx.whenStable();
+    expect(fx.componentInstance.canPublish()).toBe(!isPrivate);
+    expect(
+      fx.nativeElement.textContent.includes('Save snapshot to repository'),
+    ).toBe(!isPrivate);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/data',
+      expect.objectContaining({ credentials: 'omit', redirect: 'error' }),
+    );
+  },
+);
+it('does not admit a delayed public-status response after account access changes', async () => {
+  let release: (value: unknown) => void = () => undefined;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    ),
+  );
+  const { fx, auth } = await harness(async () => parseDataGraph(fixture), ref, {
+    org: 'acme',
+    repo: 'data',
+  });
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  await fx.componentInstance.open();
+  auth.next({ status: 'authenticated', user: { uid: 'other' } });
+  release({ ok: true, json: async () => ({ private: false }) });
+  await fx.whenStable();
+  expect(fx.componentInstance.canPublish()).toBe(false);
+  expect(fx.nativeElement.textContent).not.toContain(
+    'Save snapshot to repository',
+  );
 });
