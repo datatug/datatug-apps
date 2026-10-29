@@ -146,7 +146,7 @@ interface QueryFolder {
     @if (notice()) {
       <p role="status">{{ notice() }}</p>
     }
-    @if (scope.admitted()) {
+    @if (scope.admitted() && !scope.cloudProject()) {
       <sneat-datatug-evidence-share-panel [environment]="scope.environment()" [disabled]="saving()" (selected)="evidenceSelection.set($event)" />
     }
     @if (scope.admitted() && parameters().length) {

@@ -83,6 +83,7 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
     identity: ReturnType<typeof signal<string>>;
     admitted: ReturnType<typeof signal<boolean>>;
     canWrite: ReturnType<typeof signal<boolean>>;
+    cloudProject: ReturnType<typeof signal<boolean>>;
     loading: ReturnType<typeof signal<boolean>>;
     error: ReturnType<typeof signal<string>>;
     environment: () => string;
@@ -115,6 +116,7 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
       identity: signal('sarah/space/training/demo'),
       admitted: signal(true),
       canWrite: signal(true),
+      cloudProject: signal(false),
       loading: signal(false),
       error: signal(''),
       environment: () => 'demo',
@@ -458,6 +460,20 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
     expect(f.nativeElement.textContent).toContain(
       'Canonical renderer Saved shipping',
     );
+  });
+  it('offers Incident evidence on a Detective Space project board, and not on a DataTug Cloud project board', async () => {
+    isNew = false;
+    const detective = await mount();
+    expect(
+      detective.nativeElement.querySelector('sneat-datatug-evidence-share-panel'),
+    ).not.toBeNull();
+    TestBed.resetTestingModule();
+    scope.cloudProject.set(true);
+    const cloud = await mount();
+    expect(cloud.nativeElement.querySelector('sneat-datatug-board')).not.toBeNull();
+    expect(
+      cloud.nativeElement.querySelector('sneat-datatug-evidence-share-panel'),
+    ).toBeNull();
   });
   it('stays editing after a failed save and keeps the original pending operation reachable without Cancel', async () => {
     isNew = false;
