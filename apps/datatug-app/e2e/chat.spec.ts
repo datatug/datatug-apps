@@ -192,7 +192,7 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
   await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
   await page.locator('ion-modal.chat-settings-modal .provider-select').click({ timeout: 5000 });
-  await page.getByRole('radio', { name: 'Your own provider (BYOK)…' }).click({ timeout: 5000 });
+  await page.getByRole('radio', { name: 'Add or edit providers…' }).click({ timeout: 5000 });
   await expect(page.getByText('API keys are stored in this browser origin')).toBeVisible();
   await expect(page.getByText('Key test-••••cret')).toBeVisible();
   await page.getByRole('button', { name: 'Edit' }).click();
@@ -219,8 +219,9 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
 test('composer can add a provider and restore it after reload', async ({ page }) => {
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
   await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
-  await page.locator('ion-modal.chat-settings-modal .provider-select').click();
-  await page.getByRole('radio', { name: 'Your own provider (BYOK)…' }).click();
+  // A fresh visitor starts on Managed AI: switch the mode, then add a provider.
+  await page.locator('ion-modal.chat-settings-modal ion-segment[aria-label="AI mode"] ion-segment-button[value="byok"]').click();
+  await page.locator('ion-modal.chat-settings-modal').getByRole('button', { name: 'Add AI provider', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Add AI provider' })).toBeVisible();
   await page.getByRole('button', { name: 'Add AI provider' }).click();
   await expect(page.getByText('Enter a name, base URL, model, and API key.')).toBeVisible();

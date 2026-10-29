@@ -239,6 +239,9 @@
       @if (sendBlockedReason(); as reason) {
         <p class="composer-hint" role="status" data-testid="composer-blocked-reason">
           {{ reason }}
+          @if (managed() && signedOut()) {
+            <ion-button size="small" fill="clear" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in</ion-button>
+          }
           <ion-button size="small" fill="clear" (click)="settingsOpen.set(true)">Open chat settings</ion-button>
         </p>
       }
@@ -266,15 +269,17 @@
         <ion-segment-button value="managed">Managed AI</ion-segment-button>
         <ion-segment-button value="byok">Your own provider (BYOK)</ion-segment-button>
       </ion-segment>
-      <ion-item>
-        <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
-              <ion-select-option value="__managed__">Managed AI</ion-select-option>
-              @for (provider of providers.providers(); track provider.id) {
-                <ion-select-option [value]="provider.id">{{ provider.name }} (BYOK)</ion-select-option>
-              }
-              <ion-select-option value="__add_provider__">Your own provider (BYOK)…</ion-select-option>
-            </ion-select>
-      </ion-item>
+      <!-- The segment chooses the mode; the provider list is for your own provider only. -->
+      @if (!managed() && providers.providers().length) {
+        <ion-item>
+          <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
+            @for (provider of providers.providers(); track provider.id) {
+              <ion-select-option [value]="provider.id">{{ provider.name }}</ion-select-option>
+            }
+            <ion-select-option value="__add_provider__">Add or edit providers…</ion-select-option>
+          </ion-select>
+        </ion-item>
+      }
       @if (!managed() && !providers.providers().length) {
         <div class="ion-padding-horizontal" role="status" aria-label="AI provider setup">
           <p>Add your own AI provider to send a question about this project. You’ll need a provider API key; requests go directly from this browser to that provider.</p>
@@ -284,7 +289,7 @@
       @if (managed() && signedOut()) {
         <div class="ion-padding-horizontal managed-signed-out" role="status" aria-label="Managed AI status">
           <p>Sign in to ask questions with Managed AI. It uses your DataTug allowance, so no provider API key is needed. You can also use your own provider (BYOK) without signing in.</p>
-          <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in</ion-button>
+          <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }" (click)="settingsOpen.set(false)">Sign in</ion-button>
         </div>
       } @else if (managed()) {
         <div class="ion-padding-horizontal" role="status" aria-label="Managed AI status">
@@ -333,9 +338,9 @@
   <ion-modal class="provider-modal" [isOpen]="providerModalOpen()" (didDismiss)="closeProviderModal()">
     <ng-template>
       <ion-header>
-        <ion-toolbar>
+        <ion-toolbar color="light">
           <ion-title>AI providers</ion-title>
-          <ion-buttons slot="end"><ion-button (click)="closeProviderModal()">Done</ion-button></ion-buttons>
+          <ion-buttons slot="end"><ion-button aria-label="Close" (click)="closeProviderModal()"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons>
         </ion-toolbar>
       </ion-header>
       <ion-content class="provider-modal-content ion-padding">
@@ -357,9 +362,10 @@
         <ion-item><ion-label position="stacked">Model</ion-label><ion-input aria-label="Model" [value]="draft().model" (ionInput)="updateDraft('model', $event.detail.value || '')" /></ion-item>
         <ion-item><ion-label position="stacked">API key</ion-label><ion-input aria-label="API key" type="password" [value]="draft().apiKey" (ionInput)="updateDraft('apiKey', $event.detail.value || '')" /></ion-item>
         @if (providerError()) { <ion-text color="danger"><p class="provider-error">{{ providerError() }}</p></ion-text> }
-        <ion-button class="save-provider" (click)="saveProvider()">{{ editingId() ? 'Save provider' : 'Add AI provider' }}</ion-button>
         <p class="storage-warning">API keys are stored in this browser origin’s local storage. Scripts running on this origin can read them. Chat requests go directly to the selected AI provider. Remove an endpoint here to delete its key.</p>
       </ion-content>
+      <!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
+      <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button (click)="closeProviderModal()">Cancel</ion-button><ion-button class="save-provider" color="primary" fill="solid" (click)="saveProvider()">{{ editingId() ? 'Save provider' : 'Add AI provider' }}</ion-button></ion-buttons></ion-toolbar></ion-footer>
     </ng-template>
   </ion-modal>
 </div>

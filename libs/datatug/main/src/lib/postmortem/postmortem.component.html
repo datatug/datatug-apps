@@ -79,11 +79,6 @@
         Keep verified facts, hypotheses and unknowns distinct. Citations refer
         to retained permitted evidence.
       </p>
-      @if (dirty()) {
-        <p role="status">
-          Unsaved changes. Save before generating or reviewing.
-        </p>
-      }
       <!-- Workflow actions are secondary (outline); the one solid button is
            Save report, right under the last section (UI bible forms.md). -->
       <div class="actions">
@@ -212,7 +207,9 @@
       @if (canEdit()) {
         <div class="save-row">
           @if (dirty()) {
-            <p role="status" class="muted">You have unsaved changes.</p>
+            <p role="status" class="muted">
+              Unsaved changes. Save before generating or reviewing.
+            </p>
           }
           <ion-button
             expand="block"
