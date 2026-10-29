@@ -255,17 +255,17 @@ export async function fillPreventionCheckExpectation(page: Page): Promise<void> 
   const part = 'check';
   await chooseSelect(
     page,
-    challengeControl(page, `challenge-check-scope-${part}`).getByRole('button'),
+    challengeControl(page, `challenge-check-scope-${part}`),
     'set',
   );
   await chooseSelect(
     page,
-    challengeControl(page, `challenge-check-kind-${part}`).getByRole('button'),
+    challengeControl(page, `challenge-check-kind-${part}`),
     'row-count',
   );
   await chooseSelect(
     page,
-    challengeControl(page, `challenge-check-severity-${part}`).getByRole('button'),
+    challengeControl(page, `challenge-check-severity-${part}`),
     'error',
   );
   await challengeControl(page, `challenge-check-count-${part}`).fill('0');
@@ -315,11 +315,11 @@ export async function fillChapterAnswers(
       grouped.set(choice.label, current);
     }
     for (const [label, chosen] of grouped) {
-      const trigger = labelledSelect(page, label);
+      const host = labelledSelect(page, label);
       if (chosen.length === 1) {
-        await chooseSelect(page, trigger, chosen[0] as string);
+        await chooseSelect(page, host, chosen[0] as string);
       } else {
-        await chooseMultiSelect(page, trigger, chosen);
+        await chooseMultiSelect(page, host, chosen);
       }
     }
   }

@@ -1475,30 +1475,30 @@ const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 /**
- * The accessible trigger button Ionic renders inside a labelled `ion-select`'s shadow root. The host
- * is not a reliable hit target (Ionic covers its clipped native button with a visual wrapper), so
- * tests operate the actual control a user or assistive technology activates. The name prefix stays
- * valid after a selection, when Ionic appends `, <selected text>` to the same trigger.
+ * The visible IonSelect host containing the genuinely labelled accessible trigger. The relative
+ * role lookup carries no ancestor scope, so it remains valid when resolved beneath each host.
+ * The name prefix stays valid when Ionic appends `, <selected text>` after a selection.
  */
 export function labelledSelect(page: Page, label: string): Locator {
-  return page.getByRole('button', {
-    name: new RegExp(`^${escapeRegExp(label)}(?:,|$)`, 'u'),
+  return page.locator('ion-select:visible').filter({
+    has: page.getByRole('button', {
+      name: new RegExp(`^${escapeRegExp(label)}(?:,|$)`, 'u'),
+    }),
   });
 }
 
 /** Opens a real IonSelect through its accessible trigger and returns the presented popover. */
 export async function openSelect(
   page: Page,
-  trigger: Locator,
+  host: Locator,
 ): Promise<Locator> {
-  await expect(
-    trigger,
-    'the real IonSelect trigger must be visible',
-  ).toBeVisible();
-  // Keyboard activation does not scroll an offscreen trigger into view. Establish an onscreen
-  // anchor before Ionic positions and opens the popover.
-  await trigger.scrollIntoViewIfNeeded({ timeout: UI_ACTION_TIMEOUT });
-  await expect(trigger, 'the IonSelect trigger must be in the viewport').toBeInViewport();
+  await expect(host, 'the real IonSelect host must be visible').toBeVisible();
+  // Keyboard activation does not scroll an offscreen host into view. Ionic positions its popover
+  // from this host, while its clipped native button need not intersect the viewport.
+  await host.scrollIntoViewIfNeeded({ timeout: UI_ACTION_TIMEOUT });
+  await expect(host, 'the IonSelect host must be in the viewport').toBeInViewport();
+  const trigger = host.getByRole('button');
+  await expect(trigger, 'the real IonSelect trigger must be visible').toBeVisible();
   // Ionic's trigger is a clipped native button covered by its own visual wrapper, so pointer
   // hit-testing resolves to that wrapper rather than the button. Activate the accessible button by
   // keyboard (Enter), exactly as an assistive-technology user operates it.
@@ -1511,10 +1511,10 @@ export async function openSelect(
 /** Clicks one real Ionic single-select radio; Ionic commits the value and closes the popover. */
 export async function chooseSelect(
   page: Page,
-  trigger: Locator,
+  host: Locator,
   option: string,
 ): Promise<void> {
-  const popover = await openSelect(page, trigger);
+  const popover = await openSelect(page, host);
   const choice = popover.getByText(option, { exact: true }).first();
   await expect(choice).toBeVisible();
   await choice.click({ timeout: UI_ACTION_TIMEOUT });
@@ -1528,10 +1528,10 @@ export async function chooseSelect(
  */
 export async function chooseMultiSelect(
   page: Page,
-  trigger: Locator,
+  host: Locator,
   options: readonly string[],
 ): Promise<void> {
-  const popover = await openSelect(page, trigger);
+  const popover = await openSelect(page, host);
   for (const option of options) {
     const choice = popover.getByText(option, { exact: true }).first();
     await expect(choice).toBeVisible();
