@@ -54,6 +54,25 @@ async function openParameters(page: Page): Promise<Locator> {
   return panel;
 }
 
+/**
+ * Navigate within this recipient's session instead of bootstrapping a second document.
+ */
+async function openCustomerTable(page: Page, tablePath: string): Promise<void> {
+  await page.getByRole('link', { name: 'Environments', exact: true }).click();
+  await activePage(page)
+    .getByTestId('environment-list-item')
+    .filter({ hasText: /\bLOCAL\b/ })
+    .click();
+  await activePage(page)
+    .getByTestId('environment-catalog')
+    .filter({ hasText: /^chinook-local$/ })
+    .click();
+  await activePage(page)
+    .locator('[tabulator-field="name"]', { hasText: /^Customer$/ })
+    .click();
+  await expect(page).toHaveURL(new URL(tablePath, page.url()).href);
+}
+
 function customerBindingRow(panel: Locator): Locator {
   return panel.locator('[data-parameter-id="CustomerId"]');
 }
@@ -339,7 +358,7 @@ test.describe('Epilogue B — share/replay', () => {
 
           // Reselect the value from the table to prove the recipient's own
           // selection provenance, as in REQ:parameter-auto-binding/J2.
-          await colleaguePage.goto(customerTableUrl);
+          await openCustomerTable(colleaguePage, customerTableUrl);
           await expect(activePage(colleaguePage).locator('.tabulator-row').first()).toBeVisible({
             timeout: 15_000,
           });
@@ -421,7 +440,7 @@ test.describe('Epilogue B — share/replay', () => {
             `/store/${adminStoreId}/`,
             `/store/${supportStoreId}/`,
           );
-          await supportColleaguePage.goto(supportCustomerTableUrl);
+          await openCustomerTable(supportColleaguePage, supportCustomerTableUrl);
           await expect(
             activePage(supportColleaguePage).locator('.tabulator-row').first(),
           ).toBeVisible({ timeout: 15_000 });
