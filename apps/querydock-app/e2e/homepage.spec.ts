@@ -13,8 +13,38 @@ async function ready(page: Page, path = '/') {
   ).toBeEnabled();
   await expect(page.locator('.cm-content')).toHaveCount(3);
 }
-for (const width of [1280, 800, 390])
-test(`homepage: root and English alias reserve styled first-paint geometry at ${width}px before scripts complete`, async ({ page }, info) => {
+const firstPaintCases: {
+  width: number;
+  scenario: string;
+  system: 'light' | 'dark';
+  stored?: 'light' | 'dark';
+  dark: boolean;
+  selected: 'System' | 'Light' | 'Dark';
+}[] = [
+  ...[1280, 800, 390].map((width) => ({
+    width, scenario: '', system: 'light' as const, dark: false, selected: 'System' as const,
+  })),
+  { width: 390, scenario: 'System dark', system: 'dark', dark: true, selected: 'System' },
+  { width: 1280, scenario: 'stored Dark overrides System light', system: 'light', stored: 'dark', dark: true, selected: 'Dark' },
+  { width: 800, scenario: 'stored Light overrides System dark', system: 'dark', stored: 'light', dark: false, selected: 'Light' },
+];
+for (const { width, scenario, system, stored, dark, selected } of firstPaintCases)
+test(`homepage: root and English alias reserve styled first-paint geometry at ${width}px before scripts complete${scenario ? ` (${scenario})` : ''}`, async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: system });
+  if (stored) {
+    await page.addInitScript((mode) => {
+      localStorage.setItem('datatug.theme.v1', mode);
+    }, stored);
+  }
+  const palette = dark ? {
+    background: 'rgb(11, 17, 27)', text: 'rgb(230, 237, 245)',
+    muted: 'rgb(189, 202, 220)', border: 'rgb(38, 51, 71)',
+    sidebar: 'rgb(17, 30, 42)', card: 'rgb(15, 23, 36)', link: 'rgb(255, 154, 77)',
+  } : {
+    background: 'rgb(249, 248, 243)', text: 'rgb(24, 59, 70)',
+    muted: 'rgb(82, 106, 107)', border: 'rgb(215, 223, 214)',
+    sidebar: 'rgb(238, 241, 233)', card: 'rgb(255, 255, 255)', link: 'rgb(23, 104, 102)',
+  };
   let releaseScripts!: () => void;
   let releaseStyles!: () => void;
   const scripts = new Promise<void>((resolve) => { releaseScripts = resolve; });
@@ -47,7 +77,20 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
     });
     const preboot = page.getByTestId('preboot-home');
     await expect(preboot.getByRole('heading', { name: 'Give your query a place to dock.' })).toBeVisible();
-    await expect(preboot).toHaveCSS('background-color', 'rgb(249, 248, 243)');
+    await expect(preboot).toHaveCSS('background-color', palette.background);
+    await expect(preboot).toHaveCSS('color', palette.text);
+    await expect(page.locator('html')).toHaveCSS('color-scheme', dark ? 'dark' : 'light');
+    await expect(preboot.locator('.home-hero')).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
+    await expect(preboot.locator('.home-hero')).toHaveCSS('font-size', '14px');
+    await expect(preboot.locator('.home-hero')).toHaveCSS('line-height', '21px');
+    await expect(preboot.locator('.home-hero > div > p:not(.eyebrow)')).toHaveCSS('color', palette.muted);
+    await expect(preboot.locator('.preboot-sidebar')).toHaveCSS('background-color', palette.sidebar);
+    await expect(preboot.locator('.preboot-sidebar')).toHaveCSS('border-right-color', palette.border);
+    await expect(preboot.locator('.preboot-panel').first()).toHaveCSS('background-color', palette.card);
+    await expect(preboot.locator('.preboot-panel').first()).toHaveCSS('border-top-color', palette.border);
+    await expect(preboot.getByRole('link', { name: 'See examples', exact: true })).toHaveCSS('color', palette.link);
+    await expect(preboot.locator('.hero-actions a').first()).toHaveCSS('background-color', 'rgb(232, 185, 67)');
+    await expect(preboot.locator('.hero-actions a').first()).toHaveCSS('color', 'rgb(35, 62, 63)');
     const before = await preboot.locator('.home-hero').boundingBox();
     const beforeWorkspace = await preboot.locator('.preboot-workspace').boundingBox();
     expect(before).not.toBeNull();
@@ -74,8 +117,20 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
     await expect(page.locator('querydock-root')).toHaveAttribute('ng-version', /^\d/);
     await expect(preboot).toHaveCount(0);
     await expect(page.locator('ion-header')).toHaveClass(/hydrated/);
-    await expect(page.getByRole('tab', { name: 'System', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: selected, exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true })).toBeEnabled();
+    await expect(page.locator('.querydock-home')).toHaveCSS('background-color', palette.background);
+    await expect(page.locator('.home-hero')).toHaveCSS('color', palette.text);
+    await expect(page.locator('.home-hero')).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
+    await expect(page.locator('.home-hero')).toHaveCSS('font-size', '14px');
+    await expect(page.locator('.home-hero')).toHaveCSS('line-height', '21px');
+    await expect(page.locator('.home-hero > div > p:not(.eyebrow)')).toHaveCSS('color', palette.muted);
+    await expect(page.locator('.home-sidebar')).toHaveCSS('background-color', palette.sidebar);
+    await expect(page.locator('.home-sidebar')).toHaveCSS('border-right-color', palette.border);
+    await expect(page.locator('.querydock-home ion-card').first()).toHaveCSS('background-color', palette.card);
+    await expect(page.locator('.querydock-home ion-card').first()).toHaveCSS('border-top-color', palette.border);
+    await expect(page.locator('.home-engines a').first()).toHaveCSS('color', palette.link);
+    await expect(page.locator('html')).toHaveCSS('color-scheme', dark ? 'dark' : 'light');
     const after = await page.locator('.home-hero').boundingBox();
     const afterWorkspace = await page.locator('.snippet-header').boundingBox();
     if (!before || !after || !beforeWorkspace || !afterWorkspace)
@@ -84,6 +139,7 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
       contentType: 'application/json',
       body: JSON.stringify({
         viewport: { width, height: 900 },
+        theme: { system, stored: stored ?? null, dark, selected },
         measured: {
           before: { hero: before, workspace: beforeWorkspace },
           after: { hero: after, workspace: afterWorkspace },
