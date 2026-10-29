@@ -108,6 +108,29 @@ function printableDiagnostics(error: unknown): string {
   return parts.join('\n');
 }
 
+for (const reply of ['malformed', 'in-band'] as const) {
+  test(`libsqlStatement keeps private diagnostics out of a ${reply} reply failure`, async () => {
+    const privateText = `${PRIVATE_BODY_TEXT} ${PRIVATE_SQL_TEXT} ${TOKEN}`;
+    const { url, server } = await start((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(reply === 'malformed'
+        ? `${JSON.stringify(privateText)} broken JSON`
+        : JSON.stringify({ results: [{ type: 'error', error: { message: privateText } }] }));
+    });
+    try {
+      await assert.rejects(libsqlStatement(url, TOKEN, PRIVATE_SQL_TEXT, [], true), (error: unknown) => {
+        assert.ok(error instanceof LibsqlStatementError);
+        const diagnostic = printableDiagnostics(error);
+        for (const secret of [TOKEN, PRIVATE_BODY_TEXT, PRIVATE_SQL_TEXT, url])
+          assert.equal(diagnostic.includes(secret), false);
+        return true;
+      });
+    } finally {
+      await stop(server);
+    }
+  });
+}
+
 test('libsqlStatement rejects a response whose headers never arrive within its deadline', async () => {
   const { url, server } = await start(() => {
     // Accept the connection and never write a status line or headers.
