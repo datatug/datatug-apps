@@ -1,10 +1,12 @@
 import { Injectable } from '@angular/core';
-import { isJoinedTugQLQuery, parseTugQLYaml, type StructuredQuery, type TugQLSchema } from '@dalgo/core';
+import { isJoinedTugQLQuery, parseTugQLYaml, tugqlToYaml, type StructuredQuery, type TugQLSchema } from '@dalgo/core';
+import { parse as parseYaml } from 'yaml';
 import { compileSqlQuery, type SqlDialect } from '@dalgo/sqlite-sql';
 import { decodeTypedValue, decodeSourceRightsEvidence, type BrowserSqliteChartRecordset, type TypedValue } from '@sneat/datatug-semantic';
 import type { FederatedQueryResult } from './federated-query-executor';
 import type { ITextQueryRequest } from '../models/definition/query-def';
 import { QueryType } from '../models/definition/query-def';
+import { isTugqlYamlRequest } from './tugql-representation';
 import { QueryDispatchError, type QueryDispatchPlan, type QueryDispatchRequest } from './query-dispatch';
 import { prepareDeclaredSqlBindings, type SqliteScalar } from './sql-bindings';
 import sourceAuthorities from './browser-sqlite-source-authorities.json';
@@ -80,15 +82,28 @@ export function browserSqliteTables(rows: readonly (readonly (string | number | 
 }
 
 /**
+ * The TugQL document of a request, for `parseTugQLYaml`: the YAML body as written, or TugQL text converted with
+ * `@dalgo/core` `tugqlToYaml` and unwrapped from its `tugqtree` envelope.
+ */
+export function browserTugqlDocument(request: ITextQueryRequest): unknown {
+  if (isTugqlYamlRequest(request)) return request.text;
+  const converted = tugqlToYaml(request.text);
+  if (!converted.yaml)
+    throw new QueryDispatchError(`This TugQL query cannot run on this database: ${converted.diagnostics[0]?.message ?? 'it is invalid'}.`);
+  const tree = parseYaml(converted.yaml) as { readonly format?: unknown; readonly query?: unknown } | null;
+  return tree?.format === 'tugqtree' ? tree.query : converted.yaml;
+}
+
+/**
  * Compiles one-table TugQL into SQLite SQL for a pinned fixture: `@dalgo/core` parses it against the fixture's own
  * tables and fields, and `@dalgo/sqlite-sql` (the compiler `@dalgo/sqlite-wasm` uses) writes the SQL with bound
  * values. The limit is the query's own, capped at the 1,000-row browser limit; it is a literal in the SQL.
  */
-export function compileBrowserTugQL(text: string, tables: readonly BrowserSqliteTableSchema[]): CompiledBrowserTugQL {
+export function compileBrowserTugQL(document: unknown, tables: readonly BrowserSqliteTableSchema[]): CompiledBrowserTugQL {
   const schema: TugQLSchema = { tables: tables.map(({ name, fields }) => ({ name, fields: [...fields] })) };
   let parsed: ReturnType<typeof parseTugQLYaml>;
   try {
-    parsed = parseTugQLYaml(text, schema, { maxLimit: MAX_BROWSER_ROWS });
+    parsed = parseTugQLYaml(document, schema, { maxLimit: MAX_BROWSER_ROWS });
   } catch (error) {
     throw new QueryDispatchError(`This TugQL query cannot run on this database: ${error instanceof Error ? error.message : 'it is invalid'}.`);
   }
@@ -389,7 +404,8 @@ export class BrowserSqliteQueryService {
     const target = normalizeFixture(plan.connection);
     const session = request.browserSqliteSession ?? new BrowserSqliteSession();
     try {
-      return compileBrowserTugQL((definition.request as ITextQueryRequest).text, await this.tables(target, session, request.signal));
+      const document = browserTugqlDocument(definition.request as ITextQueryRequest);
+      return compileBrowserTugQL(document, await this.tables(target, session, request.signal));
     } finally {
       if (session !== request.browserSqliteSession) session.close();
     }
@@ -458,7 +474,8 @@ export class BrowserSqliteQueryService {
     if (definition.request.queryType === QueryType.TugQL) {
       const tablesSession = request.browserSqliteSession ?? ownSession;
       if (!tablesSession) throw new QueryDispatchError('The browser SQLite session is unavailable.');
-      prepared = compileBrowserTugQL(text, await this.tables(target, tablesSession, request.signal));
+      const document = browserTugqlDocument(definition.request as ITextQueryRequest);
+      prepared = compileBrowserTugQL(document, await this.tables(target, tablesSession, request.signal));
     } else {
       // SQL binds an omitted optional input as NULL. It is not reported as a manual binding.
       const scalarValues = new Map(declared.map((parameter) => [

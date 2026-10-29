@@ -12,7 +12,7 @@ import { GithubProjectReaderService } from '../services/repo/github/github-proje
 import { DetectiveClientService } from '../detective/detective-client.service';
 import { isBrowserFixtureConnection, QueryDispatchError, type QueryConnectionDescriptor } from './query-dispatch';
 import { QueryDispatchService } from './query-dispatch.service';
-import { browserSqliteTables, compileBrowserTugQL } from './browser-sqlite-query.service';
+import { browserSqliteTables, browserTugqlDocument, compileBrowserTugQL } from './browser-sqlite-query.service';
 import { executeBrowserSqlite, type BrowserSqliteWorkerRequest } from './browser-sqlite-query.worker';
 
 // REQ browser-execution-target: a DataTug Cloud (Space) project's DemoDB.dev entry runs TugQL in the browser.
@@ -151,5 +151,15 @@ describe('browser SQLite TugQL on a DataTug Cloud project', () => {
     expect(workers).toBe(2);
     await dispatcher.execute({ projectRef: spaceRef, definition: draft, target: { kind: 'browser-sqlite' } });
     expect(workers).toBe(3);
+  });
+
+  it('runs TugQL text (not only YAML) by converting it with tugqlToYaml', async () => {
+    const text = tugql("FROM Customer\nWHERE Country = 'Brazil'\nORDER BY CustomerId DESC\nLIMIT 3");
+    const result = await dispatcher.execute({ projectRef: spaceRef, definition: text, target: { kind: 'browser-sqlite' } });
+    expect(result.recordset.rows.map((row) => row[0].value)).toEqual(['13', '12', '11']);
+    expect(() => browserTugqlDocument({ queryType: QueryType.TugQL, text: 'SELECT FROM' } as ITextQueryRequest))
+      .toThrow(/cannot run on this database/u);
+    expect(browserTugqlDocument({ queryType: QueryType.TugQL, text: 'from: { name: Customer }', representation: 'yaml' } as ITextQueryRequest))
+      .toBe('from: { name: Customer }');
   });
 });
