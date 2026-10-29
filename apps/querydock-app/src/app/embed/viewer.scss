@@ -1,0 +1,52 @@
+:host {
+  display: block;
+  height: 100%;
+}
+header,
+p[role='alert'],
+p[role='status'] {
+  margin: 12px;
+}
+h1 {
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 1rem;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0;
+}
+ion-card {
+  margin: 10px;
+  min-width: 0;
+}
+.results {
+  max-height: 360px;
+  overflow: auto;
+}
+table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid var(--ion-color-light-shade);
+  white-space: pre;
+  max-width: 320px;
+  overflow: auto;
+}
+small {
+  font-weight: normal;
+}
+ion-spinner {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}

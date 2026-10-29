@@ -123,8 +123,8 @@ jobs:
       build-github-app-client-id: Iv23li26w131Kv6u3IdM
       build-github-app-owner: datatug
       build-github-app-repositories: datatug-core
-      node-version: '24'
-      pnpm-version: '11.26.0'
+      node-version: '24.22.1'
+      pnpm-version: '12.15.0'
       cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     secrets:
       BUILD_GITHUB_APP_PRIVATE_KEY: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}

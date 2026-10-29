@@ -71,8 +71,13 @@
     @if (project()?.ref; as projectRef) {
       <sneat-datatug-github-reauthorization-banner
         [projectRef]="projectRef"
+        [requestFloor]="githubRequestFloor()"
         [publicRepository]="project()?.brief?.access === 'public'"
       />
+    }
+
+    @if (canListChallenges(project()?.ref)) {
+      <sneat-datatug-project-challenges [projectRef]="project()?.ref" />
     }
 
     @if (sandboxHref(); as href) {
@@ -100,6 +105,10 @@
       </sneat-datatug-notice-card>
     }
   </div>
+
+  @if (activeTab() !== 'databases') {
+    <sneat-source-entries class="overview-source-entries" />
+  }
 
   @if (!project()?.ref?.spaceID && !everythingFailed()) {
     <section class="overview-environments" aria-label="Project environments">
@@ -181,21 +190,8 @@
           [value]="tab.id"
           [attr.value]="tab.id"
           [attr.aria-label]="tab.label"
-          [attr.aria-description]="
-            tab.id === 'queries' && queryCount() !== undefined
-              ? queryCount() + ' queries'
-              : null
-          "
         >
           <ion-label>{{ tab.label }}</ion-label>
-          @if (tab.id === 'queries' && queryCount() !== undefined) {
-            <ion-badge
-              class="overview-tab-count"
-              color="medium"
-              [attr.aria-label]="queryCount() + ' queries'"
-              >{{ queryCount() }}</ion-badge
-            >
-          }
         </ion-segment-button>
       }
     </ion-segment>
@@ -254,7 +250,7 @@
         [titleHref]="sectionHref().boards"
         [filterable]="false"
       >
-        <ion-list
+        <ion-button listActions size="small" fill="outline" (click)="addItem('board')">+ Add</ion-button><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
               >Boards are unavailable for this project connection or
@@ -276,7 +272,7 @@
         [(filter)]="boardFilter"
         [(sort)]="boardSort"
         [(direction)]="boardDirection"
-        ><ion-list listRows>
+        ><ion-button listActions size="small" fill="outline" (click)="addItem('board')">+ Add</ion-button><ion-list listRows>
           @if (boardError()) {
             <sneat-datatug-error-state
               compact
@@ -322,13 +318,12 @@
       [projectRef]="project()?.ref"
     />
   } @else if (activeTab() === 'databases') {
-    <sneat-source-entries />
     @if (projectItemsUnsupported()) {
       <sneat-datatug-list-card
         cardTitle="Databases"
         [titleHref]="sectionHref().servers"
         [filterable]="false"
-        ><ion-list
+        ><ion-button listActions size="small" fill="outline" (click)="addItem('database')">+ Add</ion-button><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
               >Databases are unavailable for this project connection or
@@ -350,7 +345,7 @@
         cardTitle="Meanings"
         [titleHref]="sectionHref().entities"
         [filterable]="false"
-        ><ion-list
+        ><ion-button listActions size="small" fill="outline" (click)="addItem('meaning')">+ Add</ion-button><ion-list
           ><ion-item lines="none"
             ><ion-label role="status"
               >Meanings are unavailable for this project connection or
@@ -373,6 +368,7 @@
         [(sort)]="entitySort"
         [(direction)]="entityDirection"
       >
+        <ion-button listActions size="small" fill="outline" (click)="addItem('meaning')">+ Add</ion-button>
         <ion-list listRows>
           @if (entityError()) {
             <sneat-datatug-error-state

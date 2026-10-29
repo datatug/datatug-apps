@@ -219,11 +219,40 @@ describe('withSentryLinkPrivacy', () => {
 
   it('runs a hook that was already configured after scrubbing', () => {
     const beforeSend = vi.fn((e: ErrorEvent) => e);
-    const wrapped = withSentryLinkPrivacy({ beforeSend });
+    const wrapped = withSentryLinkPrivacy({
+      beforeSend,
+      dataCollection: {
+        userInfo: true,
+        cookies: true,
+        httpHeaders: true,
+        httpBodies: ['outgoingRequest'],
+        urlQueryParams: true,
+        graphQL: { document: true, variables: true },
+        genAI: { inputs: true, outputs: true },
+        mcp: { inputs: true, outputs: true },
+        databaseQueryData: true,
+        queues: true,
+        stackFrameVariables: true,
+        frameContextLines: 5,
+      },
+    });
     visit(LINK_PAGES[3], `#pk=${KEY}`);
     wrapped.beforeSend?.({ message: `x #pk=${KEY}` } as ErrorEvent, {});
     expect(beforeSend.mock.calls[0][0].message).toBe('x ');
-    expect(wrapped.sendDefaultPii).toBe(false);
+    expect(wrapped.dataCollection).toEqual({
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      frameContextLines: 0,
+    });
   });
 });
 

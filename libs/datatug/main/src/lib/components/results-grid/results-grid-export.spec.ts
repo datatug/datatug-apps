@@ -1,3 +1,4 @@
+import { resultCsvText } from './results-grid-export';
 import {
   createGrid,
   ModuleRegistry,
@@ -87,7 +88,7 @@ describe('native AG Excel serialization of raw result leaves', () => {
       theme: 'legacy',
       // Happy DOM does not implement the browser's innerText=null coercion for empty auto-group leaves.
       // This non-exported column's formatter leaves native workbook/CSV serialization untouched.
-      autoGroupColumnDef: { valueFormatter: p => String(p.value ?? '') },
+      autoGroupColumnDef: { valueFormatter: (p) => String(p.value ?? '') },
       ...(text ? { excelStyles: RAW_RESULT_EXCEL_STYLES } : {}),
       columnDefs: [
         { field: 'country', rowGroup: true, hide: true },
@@ -163,5 +164,19 @@ describe('native AG Excel serialization of raw result leaves', () => {
       '"9007199254740993"',
       '"-9007199254740993"',
     ]);
+  });
+});
+
+describe('explicit safe CSV text export', () => {
+  it('escapes headers/cells, quotes, CRLF and formula-like text while allowing exact raw export', () => {
+    const rows = [
+      ['=header', 'value'],
+      ['=1+2', 'a,"b"\r\nc'],
+      [' \t@SUM(A1)', '-1'],
+    ];
+    expect(resultCsvText(rows)).toBe(
+      '"\'=header","value"\r\n"\'=1+2","a,""b""\r\nc"\r\n"\' \t@SUM(A1)","\'-1"\r\n',
+    );
+    expect(resultCsvText([['=1+2']], false)).toBe('"=1+2"\r\n');
   });
 });

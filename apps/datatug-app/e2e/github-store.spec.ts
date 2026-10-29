@@ -8,6 +8,12 @@ import { join } from 'node:path';
 import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 import { activePage } from './journey/helpers/active-page';
+import { drainRoutes } from './helpers/drain-routes';
+
+// Stop producers before removing routes; draining with wait keeps real request
+// errors visible and lets the guard account for every in-flight request before
+// its automatic fixture summarizes this test's counters.
+test.afterEach(async ({ context }) => drainRoutes(context));
 
 /**
  * S136 (founder ruling 2026-09-11: "Not a single page is loading from side
@@ -158,30 +164,11 @@ function installErrorLoggerWatch(page: Page): string[] {
   return errors;
 }
 
-/**
- * `query-page.component.html` only renders a body EDITOR for
- * `queryState.queryType === "HTTP"` (`<sneat-datatug-http-query-editor />`)
- * — the SQL editor is commented out in the template and there is no TugQL
- * branch at all, so a SQL or TugQL query's own body text never appears
- * anywhere in the DOM for Playwright's text locators to find (confirmed
- * live, S136; pre-existing, applies to every store, not GitHub-specific —
- * well beyond this task's own scope to add a missing editor UI for). Reading
- * the loaded component's own `queryState.request.text` field directly is
- * how this suite still proves `GithubProjectReaderService.getQuery()`
- * actually fetched the sidecar body file content (deliverable: the body
- * came from the repo, not just the definition JSON, which never carries
- * `text`) without depending on that missing UI.
- */
-function getQueryBodyText(page: Page): Promise<string | undefined> {
-  return page.locator('sneat-datatug-sql-editor').evaluate((el) => {
-    const ng = (
-      window as unknown as { ng?: { getComponent(el: Element): unknown } }
-    ).ng;
-    const comp = ng?.getComponent(el) as
-      | { queryState?: { request?: { text?: string } } }
-      | undefined;
-    return comp?.queryState?.request?.text;
-  });
+/** Read the visible source editor, including in production without Angular debug APIs. */
+async function getQueryBodyText(page: Page): Promise<string> {
+  const editor = activePage(page);
+  await editor.getByTestId(/^workspace-(?:sql|tugql-yaml)-tab$/u).click();
+  return editor.getByTestId('query-body-text').locator('.cm-content').innerText();
 }
 
 /** Every request the page makes to the three hosts a GitHub project is read from. */
@@ -245,11 +232,22 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
   }) => {
     const github = watchGithubRequests(page);
     const errors = installErrorLoggerWatch(page);
+    const waitForQueryCatalog = async () => {
+      await projectOverviewButton(page, 'Queries').click();
+      const panel = activePage(page).getByTestId('overview-queries-panel');
+      // Boards and Meanings can render while the recursive query read is still
+      // running. Only this ready-state filter and a real row establish that
+      // the full catalog is available before we measure or reload it.
+      await expect(panel.getByRole('textbox', { name: 'Filter queries', exact: true }))
+        .toBeVisible({ timeout: 20_000 });
+      await expect(panel.locator('sneat-datatug-query-list-item').first()).toBeVisible();
+    };
 
     await page.goto(PROJECT_URL);
     await expect(projectOverviewButton(page, 'Boards')).toBeVisible({
       timeout: 20_000,
     });
+    await waitForQueryCatalog();
     // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
     // also discovers meaning graphs in other repositories, which this request budget does not cover.
     await projectOverviewButton(page, 'Meanings').click();
@@ -292,6 +290,7 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
     await expect(projectOverviewButton(page, 'Boards')).toBeVisible({
       timeout: 20_000,
     });
+    await waitForQueryCatalog();
     // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
     // also discovers meaning graphs in other repositories, which this request budget does not cover.
     await projectOverviewButton(page, 'Meanings').click();
@@ -376,7 +375,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     // A row opens its meaning; the meaning links to the project's entity definition (fields, types, preview).
     await entityFileRow(page, 'Album').click();
     await activePage(page).getByTestId('entity-file-link').click();
-    await expect(activePage(page).getByText('Title', { exact: true })).toBeVisible({
+    await expect(activePage(page).getByRole('heading', { name: 'Title', exact: true })).toBeVisible({
       timeout: 15_000,
     });
     await expect(
@@ -551,7 +550,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
     const topSpendCard = board.locator('ion-card', {
       hasText: 'Top customer spend',
     });
-    await topSpendCard.getByRole('button', { name: 'Run on board' }).click();
+    // The live demo uses chart cards backed by the same saved query; older
+    // pinned fixtures use query cards. Both actions must execute that source.
+    await topSpendCard.getByRole('button', { name: /^Run (?:on board|chart)(?: ·|$)/u }).click();
     await expect(topSpendCard).toContainText('Environment: dev');
     await expect(topSpendCard.getByText(/\d+ rows · \d+ columns/)).toBeVisible({
       timeout: 25_000,
@@ -732,8 +733,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     // The query BODY (from the .query.tugql.yaml sidecar file) — proves get_query's
     // GitHub equivalent actually read the file content, not just the
     // definition JSON (which never carries `text` for the folder-list view).
-    // See `getQueryBodyText()`'s own doc comment for why this reads
-    // component state instead of DOM text.
+    // Read the source tab rather than Angular debug state, so production is covered too.
     await expect
       .poll(() => getQueryBodyText(page), { timeout: 15_000 })
       .toMatch(/from:/);
@@ -774,8 +774,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await expect(
       activePage(page).getByRole('heading', { level: 1 }),
     ).toHaveText('Albums by title', { timeout: 20_000 });
-    // See `getQueryBodyText()`'s own doc comment: this query type has no
-    // body editor UI at all currently, so read component state instead.
+    // The visible source must contain the body loaded from the SQL sidecar.
     await expect
       .poll(() => getQueryBodyText(page), { timeout: 15_000 })
       .toMatch(/SELECT/);

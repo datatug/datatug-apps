@@ -218,6 +218,7 @@ export class DatatugNavService {
         },
         queryParams: {
           id: query.id,
+          ...(query.draft ? { draft: '1' } : {}),
           ...(project.ref.projectApi
             ? { projectApi: project.ref.projectApi, branch: project.ref.branch }
             : {}),

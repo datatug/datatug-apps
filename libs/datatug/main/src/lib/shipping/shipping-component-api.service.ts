@@ -7,11 +7,12 @@ import { SHIPPING_SOURCE, shippingScope } from './shipping-api.service';
 
 export const SHIPPING_COMPONENT = 'shipping-investigation';
 export const SHIPPING_COMPONENT_COMMIT =
-  'cb841345e88d01229857b2bdb51cc07f4ef4bec7';
+  'f97d71ea1b16e4494f4b57e42c5dbc43234930b9';
 export const SHIPPING_COMPONENT_QUERIES = [
   'shipping/assignment-outcome',
   'shipping/current-route',
   'shipping/events',
+  'shipping/events-comparison',
   'shipping/historical-route',
   'shipping/partner-enabled',
   'shipping/readiness',

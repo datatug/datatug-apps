@@ -6,12 +6,21 @@
   z-index: 10;
 }
 
+.overview-source-entries {
+  margin-inline: 16px;
+}
+
 .overview-environments {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0 4px;
   margin: 4px 16px;
+}
+@media (min-width: 992px) {
+  .overview-environments {
+    display: none;
+  }
 }
 .environment-strip {
   // Keep the neutral wrapper out of layout so shortcuts wrap with their label.
@@ -57,8 +66,11 @@
 }
 
 .overview-tabs {
-  margin: 8px 16px 0;
+  margin: 8px 16px -8px;
   width: auto;
+  padding: 6px 8px;
+  background: var(--ion-card-background, var(--ion-background-color, #fff));
+  border-radius: 8px 8px 0 0;
 
   // Four tabs stay on one row down to 320px: no upper-casing, tight padding,
   // and a label that clips instead of ellipsising "Databases".

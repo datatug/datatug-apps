@@ -28,19 +28,7 @@
         <span class="home-header-motto">{{ motto() }}</span>
       }
     </ion-title>
-    @if (authStatus() === 'notAuthenticated') {
-      <ion-buttons slot="end">
-        <ion-button
-          color="primary"
-          routerLink="/login"
-          routerDirection="forward"
-          style="text-transform: none"
-          data-testid="home-sign-in"
-        >
-          Sign in
-        </ion-button>
-      </ion-buttons>
-    }
+    <ion-buttons slot="end"><sneat-datatug-header-auth /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 
@@ -57,6 +45,7 @@
           </p>
         </div>
         <img
+          sneatImagePlaceholder
           class="hero-visual"
           src="assets/home/hero-data-panorama.webp"
           alt="A tugboat guiding a ship named DATA carrying shipping containers with server racks through blue harbour waters"
@@ -81,19 +70,27 @@
 
   <sneat-datatug-platform-block />
 
-  <ion-card>
-    <ion-item color="light" lines="full">
-      <ion-label>
-        <h2>Record an Incident in a private project</h2>
-      </ion-label>
-    </ion-item>
+  <ion-card class="incident-landing" data-testid="home-incident">
+    <ion-item-divider color="light">
+      <ion-label><h2>Record an Incident in a private project</h2></ion-label>
+    </ion-item-divider>
     <ion-card-content>
-      <p>
-        Sign in to set up a private project, then create an Incident first.
-        Start a separate Detective Case when you are ready to investigate.
-        No local agent or purchase is needed.
-      </p>
-      <sneat-datatug-detective-demo-starter destination="incidents" />
+      <div class="incident-copy">
+        <p>
+          Sign in to set up a private project, then create an Incident first.
+          Start a separate Detective Case when you are ready to investigate. No
+          local agent or purchase is needed.
+        </p>
+        <sneat-datatug-detective-demo-starter destination="incidents" />
+      </div>
+      <img
+        sneatImagePlaceholder
+        src="assets/home/demo-detective-pencil.webp"
+        alt=""
+        width="1536"
+        height="1024"
+        loading="lazy"
+      />
     </ion-card-content>
   </ion-card>
   <!--

@@ -15,7 +15,9 @@
 // never falls back to the mirror (or to an anonymous file-host read): those cannot prove the caller may see the bytes.
 // A cloud/API project store and local filesystem assets are NOT supported by this capability (they have no such
 // commit-addressed GitHub source); a future adapter must provide its own reader for them rather than pretend this one
-// can. Private bytes are kept in memory only, keyed by the identity of the credential that read them.
+// can. Private bytes are kept in memory only, keyed by the identity of the credential that read them. A caller may opt
+// out of that in-memory retention for one read (`cache: 'no-store'`); this is a decision of this service's cache only,
+// not an HTTP header, a transport directive or a browser-cache policy.
 
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import {
@@ -84,6 +86,16 @@ export interface IGithubBinaryAssetRequest {
   readonly timeoutMs?: number;
   /** Cancellation only; never a credential. */
   readonly signal?: AbortSignal;
+  /**
+   * Retention intent for THIS service's in-memory cache only. Omitted keeps the current behaviour: a read may be
+   * answered from that cache and its bytes may be kept in it. `'no-store'` skips the cache lookup, keeps no copy of
+   * this read's bytes, and returns the transport's own array so the caller owns and can account for it.
+   *
+   * This is not an HTTP `Cache-Control` header, a transport directive or a browser-cache policy: the request sent to
+   * GitHub is unchanged. The value is snapshotted during request normalization, so changing the request object after
+   * the read starts cannot change what is retained.
+   */
+  readonly cache?: 'no-store';
 }
 
 /** Where the bytes actually came from, and the pins a caller can record next to them. */
@@ -154,6 +166,8 @@ interface INormalizedRequest {
   readonly commit: string;
   readonly maxBytes: number;
   readonly timeoutMs: number;
+  /** The validated cache-retention intent; `undefined` is the default cache behaviour. */
+  readonly cache: 'no-store' | undefined;
   readonly rawUrl: string;
   readonly mirrorUrl: string;
   /** The Contents API address used only when the caller's identity has a token. */
@@ -234,6 +248,15 @@ export function normalizeGithubBinaryAssetRequest(
       'A binary asset read needs a positive request deadline.',
     );
   }
+  // Snapshot the retention intent here, before any await: an unsupported runtime value is refused before network, and
+  // a caller mutating its request object during a delayed read cannot change what this read retains.
+  const cache = (request as { readonly cache?: unknown }).cache;
+  if (cache !== undefined && cache !== 'no-store') {
+    throw new GithubBinaryAssetError(
+      'refused',
+      "A binary asset read cache option is either omitted or 'no-store'.",
+    );
+  }
   const { org, repo, folder } = reading.id;
   const repositoryPath = [
     ...(folder ? folder.split('/') : []),
@@ -250,6 +273,7 @@ export function normalizeGithubBinaryAssetRequest(
     commit: pinnedCommit,
     maxBytes,
     timeoutMs,
+    cache,
     rawUrl: `https://${GITHUB_RAW_HOST}/${org}/${repo}/${pinnedCommit}/${repositoryPath}`,
     mirrorUrl: `https://${GITHUB_MIRROR_HOST}/gh/${org}/${repo}@${pinnedCommit}/${repositoryPath}`,
     authenticatedUrl: `https://${GITHUB_API_HOST}/repos/${org}/${repo}/contents/${repositoryPath}?ref=${pinnedCommit}`,
@@ -358,7 +382,10 @@ export class GithubProjectBinaryReaderService {
     }
     const generation = this.generation;
     const key = this.cacheKey(identity, normalized);
-    const kept = this.cache.get(key);
+    // `no-store` bypasses the lookup entirely (it never reads or reorders what others kept) and never keeps this
+    // read's bytes; a default read is unchanged.
+    const kept =
+      normalized.cache === 'no-store' ? undefined : this.cache.get(key);
     if (kept) {
       if (kept.bytes.byteLength > normalized.maxBytes) {
         // A larger read may have cached it; this request's own cap still applies to what is served.
@@ -500,8 +527,11 @@ export class GithubProjectBinaryReaderService {
         bytes: outcome.bytes.byteLength,
         fromMirror,
       };
-      this.keep(key, outcome.bytes, source);
-      // The transport's array is already exact; the cache holds its own copy, so this one can be handed over.
+      if (normalized.cache !== 'no-store') {
+        this.keep(key, outcome.bytes, source);
+      }
+      // The transport's array is already exact; a default read's cache holds its own copy, so this one can be handed
+      // over either way. A `no-store` read hands over the only array, with no cache copy made.
       return { bytes: outcome.bytes, source: { ...source } };
     } finally {
       request.signal?.removeEventListener('abort', onCallerAbort);

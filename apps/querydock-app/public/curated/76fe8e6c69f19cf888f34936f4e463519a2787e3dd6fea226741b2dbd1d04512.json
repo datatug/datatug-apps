@@ -1,0 +1,1 @@
+{"id":"left","name":"LEFT JOIN: preserve unmatched customers","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName, i.InvoiceId, i.Total\nFROM Customer AS c\nLEFT JOIN Invoice AS i\n ON i.CustomerId = c.CustomerId AND i.Total > 20\nORDER BY c.CustomerId, i.InvoiceId;"}

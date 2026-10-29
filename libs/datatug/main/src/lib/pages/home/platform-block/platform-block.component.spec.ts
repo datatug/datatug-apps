@@ -44,6 +44,16 @@ describe('PlatformBlockComponent', () => {
     expect(part('agent').textContent).toContain('Claude Code');
   });
 
+  it('renders two sibling cards with light divider headers and an unboxed intro', () => {
+    expect(root.querySelector('ion-card ion-card')).toBeNull();
+    expect(root.querySelector('h2')?.closest('ion-card')).toBeNull();
+    expect(
+      Array.from(
+        root.querySelectorAll('ion-card > ion-item-divider[color="light"]'),
+      ).map((header) => header.textContent?.trim()),
+    ).toEqual(['Terminal / CLI', 'AI Agents']);
+  });
+
   it('marks CLI skills available and both MCP mechanisms planned', () => {
     expect(statuses('terminal')).toEqual(['available']);
     expect(statuses('agent')).toEqual(['available', 'planned', 'planned']);

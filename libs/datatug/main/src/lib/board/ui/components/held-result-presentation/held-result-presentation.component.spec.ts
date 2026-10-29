@@ -131,8 +131,31 @@ describe('held result presentation', () => {
     ]);
     expect(prepareCategoryBars(unsafe, fields)).toMatchObject({
       ok: false,
-      message: 'Row 1 has an unsupported count.',
+      message: 'Row 1 has an unsupported measure.',
     });
+  });
+
+  it('renders numeric identities and fractional measures while preserving exact source rows', async () => {
+    const held: Result = { ...result([]), recordset: {
+      columns: [{ name: 'CustomerId', type: 'integer' }, { name: 'Total', type: 'number' }],
+      rows: [
+        [{ type: 'integer', value: '2' }, { type: 'number', value: 0.0001 }],
+        [{ type: 'integer', value: '1' }, { type: 'number', value: 0.5 }],
+      ],
+    } };
+    const fields = { categoryColumn: 'CustomerId', measureColumn: 'Total', title: 'Customer billing', unit: 'currency units' };
+    const prepared = prepareCategoryBars(held, fields);
+    expect(prepared).toEqual({ ok: true, bars: [{ category: '1', value: 0.5, sourceRow: 1 }, { category: '2', value: 0.0001, sourceRow: 0 }] });
+    await TestBed.configureTestingModule({ imports: [HeldResultPresentationComponent] }).compileComponents();
+    const fixture = TestBed.createComponent(HeldResultPresentationComponent);
+    fixture.componentRef.setInput('fields', fields);
+    fixture.componentRef.setInput('result', held);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bars').textContent).toContain('0.0001');
+    expect(fixture.componentInstance.maxValue).toBe(0.5);
+    expect(fixture.componentInstance.result).toBe(held);
+    expect(prepareCategoryBars({ ...held, recordset: { ...held.recordset, rows: [[{ type: 'integer', value: '9007199254740993' }, { type: 'number', value: 1 }]] } }, fields).ok).toBe(false);
+    expect(prepareCategoryBars({ ...held, recordset: { ...held.recordset, rows: [[{ type: 'integer', value: '1' }, { type: 'number', value: Infinity }]] } }, fields).ok).toBe(false);
   });
 
   it.each([undefined, 'protected'] as const)(

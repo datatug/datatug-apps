@@ -1,7 +1,7 @@
 <ion-list>
   @for (group of groups(); track group.key) {
     <ion-item lines="full" [attr.data-testid]="'database-' + group.key">
-      <ion-icon name="server-outline" slot="start" color="primary" />
+      <ion-icon class="database-source-icon" name="server-outline" slot="start" color="primary" aria-hidden="true" />
       <ion-label>
         <h2>
           <strong class="database-name">{{ group.title }}</strong>
@@ -25,6 +25,11 @@
                 (click)="openTarget.emit(instance.target)"
                 >{{ instance.title }}</ion-button
               >
+            } @else if (sourceHref(instance.source); as source) {
+              <ion-button size="small" fill="clear" class="instance-action" [href]="source" target="_blank" rel="noopener noreferrer"
+                [attr.aria-label]="'Open source for ' + instance.title + ' (opens in a new tab)'">
+                {{ instance.title }}<ion-icon name="open-outline" slot="end" aria-hidden="true" />
+              </ion-button>
             } @else {
               <strong>{{ instance.title }}</strong>
             }
@@ -37,14 +42,14 @@
             }
             <span> · {{ instance.availability }}</span>
             </span>
-            @if (instance.source) {
+            @if (instance.target && sourceHref(instance.source); as source) {
               <ion-button
                 size="small"
                 fill="clear"
                 class="source-link"
                 target="_blank"
                 rel="noopener noreferrer"
-                [href]="instance.source"
+                [href]="source"
                 [attr.aria-label]="'Source for ' + instance.title"
                 (click)="$event.stopPropagation()"
                 >Source</ion-button

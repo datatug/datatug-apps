@@ -1,5 +1,6 @@
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
 import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
+import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { RouterModule, Routes } from '@angular/router';
 import { savedQueryIsMissing } from './project-query-exists.guard';
 import { NgModule } from '@angular/core';
@@ -107,6 +108,10 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.QuickSearchPageComponent,
       ),
   },
+  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(path => ({
+    path,
+    loadComponent: () => import('../pages/project-database/project-database.component').then(m => m.ProjectDatabaseComponent),
+  })),
   {
     path: 'browser-db/:connectionId/table/:table',
     loadComponent: () =>
@@ -457,6 +462,9 @@ export const datatugProjectRoutes: Routes = [
       ),
   },
   ...(ENABLE_EMPTY_SHELL_PAGES ? emptyShellProjectRoutes : []),
+  // Ordinary /1 walkthrough: the declaration is read from this project by its
+  // exact path; neither page opens a target or runs SQL/Check.
+  ...walkthroughRoutes,
   {
     // Any other address inside a project: a friendly 404 with a way back to its Boards and Queries, instead of
     // NG04002 and the crash-report dialog. Last on purpose; every page above is tried first.

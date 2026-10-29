@@ -43,6 +43,8 @@ export class SqlEditorComponent implements OnChanges, AfterViewInit {
   // TODO: Skipped for migration because:
   //  Your application code writes to the input. This prevents migration.
   readonly sql = input<string>();
+  /** SQL highlighting by default; JSON/CSV use this same lossless editor in plain-text mode. */
+  readonly language = input<'SQL' | 'JSON' | 'CSV'>('SQL');
   readonly lineNumbers = input(true);
   readonly readonly = input(true);
   readonly disabled = input(false);
@@ -86,7 +88,8 @@ export class SqlEditorComponent implements OnChanges, AfterViewInit {
       textChangedExternally ||
       changes['lineNumbers'] ||
       changes['autoCloseBrackets'] ||
-      changes['ariaLabel']
+      changes['ariaLabel'] ||
+      changes['language']
     ) {
       this.replaceInstance(value);
     }

@@ -118,3 +118,10 @@ th {
   --chart-ctl-fg: #f2f2f2;
   --chart-ctl-on: #34425a;
 }
+.board-runtime-footer {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ion-color-light-shade);
+  color: var(--ion-color-medium-shade);
+  font-size: 0.8rem;
+}

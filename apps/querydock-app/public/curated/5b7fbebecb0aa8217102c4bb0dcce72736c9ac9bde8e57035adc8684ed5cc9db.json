@@ -1,0 +1,1 @@
+{"id":"join-ex1","name":"Beginner solution","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName\nFROM Customer AS c\nWHERE EXISTS (\n SELECT 1 FROM Invoice AS i\n WHERE i.CustomerId = c.CustomerId AND i.Total > 20\n)\nORDER BY c.CustomerId;"}

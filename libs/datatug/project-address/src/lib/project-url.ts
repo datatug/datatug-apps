@@ -77,6 +77,9 @@ function sharedQueryPage(rest: string): boolean {
     rest === '/cards/new' ||
     /^\/card\/[A-Za-z0-9_-]{1,128}$/.test(rest) ||
     rest === '/checks' ||
+    /^\/walkthrough\/[A-Za-z0-9_-]{1,128}(?:\/[A-Za-z0-9_-]{1,128})?$/.test(
+      rest,
+    ) ||
     rest === '/watch' ||
     /^\/watch\/[A-Za-z0-9_-]{1,128}$/.test(rest) ||
     rest === '/detective' ||
@@ -246,6 +249,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'checks',
   'composer',
   'data-models',
+  'database',
   'dbmodel',
   'dbmodels',
   'demo-db-sandbox',
@@ -276,6 +280,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'start-chat',
   'tags',
   'variables',
+  'walkthrough',
   'watch',
   'widgets',
   'work',

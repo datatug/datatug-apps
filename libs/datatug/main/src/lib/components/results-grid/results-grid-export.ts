@@ -23,3 +23,22 @@ export function rawResultCell(p: ProcessCellForExportParams<GridRow>): string {
       : p.value;
   return value == null ? '' : String(value);
 }
+
+/** RFC-style CSV quoting plus an explicit spreadsheet-safe text option. Existing grid export defaults stay unchanged. */
+export function resultCsvText(
+  rows: readonly (readonly string[])[],
+  spreadsheetSafe = true,
+): string {
+  const cell = (text: string): string => {
+    let start = 0;
+    while (
+      start < text.length &&
+      (text.charCodeAt(start) <= 31 || /\s/u.test(text[start]))
+    )
+      start++;
+    const safe =
+      spreadsheetSafe && /^[=+@-]/u.test(text.slice(start)) ? "'" + text : text;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  };
+  return rows.map((row) => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}

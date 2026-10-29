@@ -1,0 +1,1 @@
+{"id":"aggregate-nulls","name":"Count rows versus known values","parameters":{},"sql":"SELECT COUNT(*) AS CustomerCount, COUNT(Company) AS KnownCompanies,\n       COUNT(*) - COUNT(Company) AS MissingCompanies\nFROM Customer;"}

@@ -1,0 +1,1 @@
+{"id":"filter-ex2","name":"Exercise solution: at least two invoices in 2025","parameters":{},"sql":"SELECT CustomerId, COUNT(*) AS InvoiceCount\nFROM Invoice\nWHERE InvoiceDate >= '2025-01-01' AND InvoiceDate < '2026-01-01'\nGROUP BY CustomerId\nHAVING COUNT(*) >= 2\nORDER BY CustomerId;"}

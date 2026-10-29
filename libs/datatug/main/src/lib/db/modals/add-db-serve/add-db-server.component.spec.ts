@@ -1,3 +1,4 @@
+import { ProjectContextService } from '../../../services/project/project-context.service';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ModalController } from '@ionic/angular';
@@ -17,6 +18,7 @@ describe('AddDbServerComponent', () => {
       imports: [AddDbServerComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },
         {
           provide: ModalController,
           useValue: { create: vi.fn(), dismiss: vi.fn() },
@@ -30,7 +32,8 @@ describe('AddDbServerComponent', () => {
           imports: [],
           template: '',
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
-          providers: [],
+          providers: [
+        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },],
         },
       })
       .compileComponents();
@@ -74,6 +77,7 @@ describe('AddDbServerComponent re-enables the submit button after a failed submi
       imports: [AddDbServerComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },
         {
           provide: ModalController,
           useValue: { create: vi.fn(), dismiss: vi.fn() },

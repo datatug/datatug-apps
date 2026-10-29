@@ -4,6 +4,7 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import { IProjectRef } from '../../core/project-context';
 import { of } from 'rxjs';
 import { isAgentStoreId } from '../../nav/nav-models';
+import { ProjectFavoritesService } from '../../services/project/project-favorites.service';
 
 export interface BoardChoices {
   readonly favorite: boolean;
@@ -13,6 +14,7 @@ export interface BoardChoices {
 /** Device preferences only. A saved choice never grants board or query access. */
 @Injectable({ providedIn: 'root' })
 export class BoardChoicesService {
+  readonly favorites = inject(ProjectFavoritesService);
   private readonly authState = toSignal(
     inject(SneatAuthStateService, { optional: true })?.authState ??
       of({ status: 'authenticating' as const }),
@@ -23,7 +25,7 @@ export class BoardChoicesService {
   private readonly revision = signal(0);
   readonly actor = computed(() => {
     const auth = this.authState();
-    if (auth?.status === 'authenticated') return auth.user?.uid || undefined;
+    if (auth?.status === 'authenticated') return auth.user?.isAnonymous ? 'anonymous' : auth.user?.uid || undefined;
     if (auth?.status === 'notAuthenticated') return 'anonymous';
     return undefined;
   });
@@ -58,20 +60,21 @@ export class BoardChoicesService {
     if (!ref || !boardId) return { favorite: false };
     const key = this.key(ref, boardId);
     if (!key) return { favorite: false };
+    const accountFavorite = this.actor() !== 'anonymous' && this.favorites.contains(ref, 'board', boardId);
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(key) || 'null');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-        return { favorite: false };
+        return { favorite: accountFavorite };
       const value = raw as Record<string, unknown>;
       return {
-        favorite: value['favorite'] === true,
+        favorite: this.actor() === 'anonymous' ? value['favorite'] === true : accountFavorite,
         ...(typeof value['selectedQueryId'] === 'string' &&
         value['selectedQueryId'].length <= 256
           ? { selectedQueryId: value['selectedQueryId'] }
           : {}),
       };
     } catch {
-      return { favorite: false };
+      return { favorite: accountFavorite };
     }
   }
 
@@ -88,6 +91,7 @@ export class BoardChoicesService {
   }
 
   setFavorite(ref: IProjectRef, boardId: string, favorite: boolean): boolean {
+    if (this.actor() !== 'anonymous') return false;
     return this.save(ref, boardId, { ...this.read(ref, boardId), favorite });
   }
 

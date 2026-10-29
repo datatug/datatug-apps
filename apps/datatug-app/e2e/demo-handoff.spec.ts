@@ -1373,23 +1373,32 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
     expect(leaks(external)).toEqual([]);
   });
 
-  test('the folder and ref forms are the page too; only the demo project at its default branch and root echoes the question', async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const origin = new URL(baseURL ?? '').origin;
-    await stubExternal(context, (o) => o === origin);
-    for (const [path, echoes] of [
-      [`${TRUSTED_ROOT}/tree/HEAD/-/start-chat`, true],
-      [`${TRUSTED_ROOT}/tree/0123abcd4567ef89/-/start-chat`, false],
-      [`${TRUSTED_ROOT}/tree/HEAD/some/dir/-/start-chat`, false],
-      [`${OTHER_ROOT}/tree/HEAD/dir/-/start-chat`, false],
-      [`${TRUSTED_ROOT}/start-chat?ref=0123abcd4567ef89`, false],
-      [`${OTHER_ROOT}/dir/-/start-chat`, false],
-      ['/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat?ref=main', false],
-      ['/project/github.com/datatug/chinook-demo-evil/start-chat', false],
-    ] as const) {
+  // Keep a separate unchanged test budget per route, and prime each rejection in its own context
+  // with a trusted question so a previously stored hand-off cannot escape the no-echo assertions.
+  for (const [name, path, echoes] of [
+    ['default branch at root', `${TRUSTED_ROOT}/tree/HEAD/-/start-chat`, true],
+    ['pinned commit', `${TRUSTED_ROOT}/tree/0123abcd4567ef89/-/start-chat`, false],
+    ['default branch in a folder', `${TRUSTED_ROOT}/tree/HEAD/some/dir/-/start-chat`, false],
+    ['another project with branch and folder', `${OTHER_ROOT}/tree/HEAD/dir/-/start-chat`, false],
+    ['commit query parameter', `${TRUSTED_ROOT}/start-chat?ref=0123abcd4567ef89`, false],
+    ['another project in a folder', `${OTHER_ROOT}/dir/-/start-chat`, false],
+    ['another demo project with main ref', '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat?ref=main', false],
+    ['lookalike project name', '/project/github.com/datatug/chinook-demo-evil/start-chat', false],
+  ] as const) {
+    test(`the folder and ref forms are the page too; only the demo project at its default branch and root echoes the question: ${name}`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      const origin = new URL(baseURL ?? '').origin;
+      await stubExternal(context, (o) => o === origin);
+      if (!echoes) {
+        await page.goto(`${TRUSTED_ROOT}/start-chat#msg=${enc}`);
+        await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
+        expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash).toBe(
+          CANONICAL_START_CHAT,
+        );
+      }
       await page.goto(`${path}#msg=${enc}`);
       await expect(page.locator('#demo-holding-message'), path).toBeVisible({ timeout: 20_000 });
       if (echoes) await expect(page.locator('blockquote'), path).toHaveText(MARKER);
@@ -1400,8 +1409,8 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
       expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash, path).toBe(
         echoes ? CANONICAL_START_CHAT : path,
       );
-    }
-  });
+    });
+  }
 
   // Chosen where the design is silent (6.5 has no row for it): a bare start-chat is the same page, with nothing to
   // confirm. It does not open the project chat, which for a GitHub project shows a data error until G-A7.
@@ -1625,9 +1634,9 @@ test.describe('a question on a project address that is not a hand-off address is
       await expect
         .poll(() => url().searchParams.get('x'))
         .toBe(path.endsWith('/queries') ? '1' : null);
-      // The queries page and hand-off capture clear the fragment; the old root alias also
-      // redirects to the shared project without carrying the fragment forward.
-      await expect.poll(() => url().hash).toBe('');
+      // Queries preserves ordinary fragments now that folder view uses the hash.
+      // Hand-off capture and the old root redirect still clear their fragments.
+      await expect.poll(() => url().hash).toBe(path.endsWith('/queries') ? '#frag' : '');
       expect(page.url()).not.toContain(MARKER);
       await expectDiagnosticsWithoutOptionalTracking(page, external);
       const leaked = external.filter((request) =>

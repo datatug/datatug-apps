@@ -72,9 +72,14 @@ test('an unbounded query exposes all 59 customers for result paging', async ({ p
 
 test('missing or unsupported type never auto-executes', async ({ page }) => {
   await page.goto(link('SELECT 1;', 'chinook-sqlite', 'graphql'));
+  // A document load precedes the lazy Angular page. Match the neighboring cold-load
+  // readiness budget before checking validation with the unchanged assertion timeout.
+  const title = page.getByRole('heading', { name: 'Query', exact: true });
+  await expect(title).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('public-sql-handoff-error')).toContainText('unsupported');
   const missing = new URL(link('SELECT 1;'), 'http://localhost'); missing.searchParams.delete('queryType');
   await page.goto(missing.pathname + missing.search);
+  await expect(title).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('public-sql-handoff-error')).toContainText('queryType');
   await expect(page.locator('sneat-datatug-results-grid').filter({ visible: true })).toHaveCount(0);
 });

@@ -184,8 +184,12 @@ async function goToCatalogTables(
   envId: string,
   catalogId: string,
 ): Promise<void> {
-  // The project overview lists each environment as a shortcut in its
-  // "Project environments" strip (no Environments tab to open first).
+  // The overview shortcut is available in the compact layout, independent of
+  // whether the sidebar has a current environment selected.
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width >= 992) {
+    await page.setViewportSize({ ...viewport, width: 900 });
+  }
   const environment = activePage(page)
     .getByRole('region', { name: 'Project environments' })
     .getByRole('button', {
@@ -193,6 +197,7 @@ async function goToCatalogTables(
     });
   await expect(environment).toBeVisible({ timeout: 15_000 });
   await environment.click();
+  if (viewport && viewport.width >= 992) await page.setViewportSize(viewport);
 
   const catalog = activePage(page)
     .getByTestId('environment-catalog')
@@ -300,19 +305,24 @@ test.describe('J1 — first useful result (the null-action path)', () => {
     const albumRow = catalogTableRow(page, 'Album');
     await expect(albumRow).toBeVisible({ timeout: 15_000 });
     await albumRow.click();
+    await expect
+      .poll(() => new URL(page.url()).pathname, { timeout: 15_000 })
+      .toBe(
+        `${projectUrl}/env/${DEMO_ENV_ID}/db/${DEMO_DB_CATALOG_ID}/table/main.Album`,
+      );
+    // The outgoing catalog also has grid rows during the Ionic transition.
+    // Only the incoming table page can prove that Album data rendered after
+    // this real navigation.
+    const tablePage = page.locator(
+      'ion-router-outlet > sneat-datatug-env-db-table.ion-page:not(.ion-page-hidden)',
+    );
 
     // "rows render in the grid" — @sneat/datagrid renders rows as Tabulator
-    // does, via the stable `.tabulator-row` class. Scoped to the active page
-    // (S104, helpers/active-page.ts) — a grid is one of the element
-    // categories more than one project page can render.
-    await expect(
-      activePage(page).locator('.tabulator-row').first(),
-    ).toBeVisible({
+    // does, via the stable `.tabulator-row` class, scoped to the owning table page.
+    await expect(tablePage.locator('.tabulator-row').first()).toBeVisible({
       timeout: 15_000,
     });
-    expect(
-      await activePage(page).locator('.tabulator-row').count(),
-    ).toBeGreaterThan(0);
+    expect(await tablePage.locator('.tabulator-row').count()).toBeGreaterThan(0);
 
     // "the agent log shows the select request under /datatug/" — mechanism,
     // not just outcome (AC:first-result-two-clicks, REQ:agent-path-contract).

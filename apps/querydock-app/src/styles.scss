@@ -1,0 +1,30 @@
+@use '../../../libs/querydock-ui/src/lib/palette';
+@use './homepage.scss';
+@import '@ionic/angular/css/core.css';
+@import '@ionic/angular/css/normalize.css';
+@import '@ionic/angular/css/structure.css';
+@import '@ionic/angular/css/typography.css';
+@import '@ionic/angular/css/palettes/dark.class.css';
+html,
+body {
+  min-width: 0;
+  margin: 0;
+}
+// Ionic suppresses native selection on mobile app shells. QueryDock is a text
+// workspace: retain CodeMirror/controls' own selection rules, and restore iOS's
+// long-press menu for its content instead of inheriting the global callout ban.
+html.plt-mobile querydock-root ion-app {
+  -webkit-user-select: text;
+  user-select: text;
+}
+querydock-root * {
+  -webkit-touch-callout: default;
+}
+querydock-root .cm-gutters,
+querydock-root .cm-gutters *,
+querydock-root .cm-selectionLayer,
+querydock-root .cm-cursorLayer {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
