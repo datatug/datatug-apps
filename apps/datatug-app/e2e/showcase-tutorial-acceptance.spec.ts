@@ -194,6 +194,12 @@ test('tutorial country selection follows the present chart and clears on restart
     exact: true,
   });
   await expect(canada).toBeVisible();
+  await Promise.all([
+    ledger.answered('customer-northwind'),
+    ledger.answered('customer-chinook'),
+  ]);
+  expect(ledger.posts.filter((kind) => kind === 'customer-northwind')).toHaveLength(1);
+  expect(ledger.posts.filter((kind) => kind === 'customer-chinook')).toHaveLength(1);
   const storage = await page.evaluate(() =>
     JSON.stringify({ ...sessionStorage }),
   );

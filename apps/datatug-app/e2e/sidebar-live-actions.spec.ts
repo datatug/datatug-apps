@@ -12,6 +12,8 @@ test('project sidebar offers active queries and a working saved-query path at wi
     const projectPage = page.locator(
       'sneat-datatug-project:not(.ion-page-hidden)',
     );
+    // Document load precedes Angular bootstrap and the lazy route host becoming attached.
+    await expect(projectPage).toBeAttached();
     await expect(
       projectPage.getByRole('heading', {
         name: 'DataTug Demo Project',
