@@ -97,18 +97,42 @@ describe('ProjectIntroPanelComponent', () => {
     expect(stageLink('boards')?.getAttribute('href')).toBe(
       '/space/space_1/store/firestore/project/project_1/boards',
     );
-    // Space-project chat has no address until REQ space-project-routes-and-overview: text, not a dead link.
-    expect(stageLink('chat')).toBeNull();
-    expect(
-      root().querySelector('li[data-stage="chat"]')?.textContent,
-    ).toContain('Ask chat about the data');
+    expect(stageLink('chat')?.getAttribute('href')).toBe(
+      '/space/space_1/store/firestore/project/project_1/chat',
+    );
     expect(stageLink('share')?.getAttribute('href')).toBe(
       '/space/space_1/store/firestore/project/project_1/share',
     );
-    expect(stageLink('cli')?.getAttribute('href')).toBe(
-      'https://datatug.io/apps/cli/',
+    // The CLI stage is the shared CLI pointer (REQ cli-pointer), with no follow-up film unless one is configured.
+    const cli = root().querySelector('li[data-stage="cli"]');
+    expect(cli?.querySelector('sneat-datatug-cli-pointer')).not.toBeNull();
+    expect(
+      cli?.querySelector('[data-testid=cli-pointer-docs]')?.getAttribute('href'),
+    ).toBe('https://datatug.io/apps/cli/');
+    expect(cli?.querySelectorAll('code').length).toBe(3);
+    expect(cli?.querySelector('[data-testid=cli-pointer-follow-up]')).toBeNull();
+  });
+
+  it('shows the configured follow-up CLI film in the pointer, loading nothing before the click', async () => {
+    setup({
+      ...films,
+      cliFollowUp: { en: { ...INTRO_VIDEO_EN, id: 'cliFollowEN' } },
+    });
+    await create();
+    const cli = root().querySelector('li[data-stage="cli"]');
+    const next = cli?.querySelector<HTMLElement>(
+      '[data-testid=cli-pointer-follow-up]',
     );
-    expect(stageLink('cli')?.textContent).toContain('Use the DataTug CLI');
+    expect(next?.textContent).toContain(
+      'Next: use the web UI with the CLI server',
+    );
+    expect(root().querySelector('iframe')).toBeNull();
+    expect(root().innerHTML).not.toContain('youtube-nocookie');
+    next?.click();
+    await fixture.whenStable();
+    expect(root().querySelector('iframe')?.getAttribute('src')).toBe(
+      'https://www.youtube-nocookie.com/embed/cliFollowEN?autoplay=1',
+    );
   });
 
   it('takes the first database as an input, making no catalog read, and opens New query', async () => {
@@ -119,9 +143,8 @@ describe('ProjectIntroPanelComponent', () => {
     );
     fixture.componentRef.setInput('firstConnectionId', 'chinook-sqlite');
     await fixture.whenStable();
-    // `browser-db/…` has no Space-project address until REQ space-project-routes-and-overview: Databases tab.
-    expect(stageLink('browse')?.getAttribute('href')).toContain(
-      '#tab=databases',
+    expect(stageLink('browse')?.getAttribute('href')).toBe(
+      '/space/space_1/store/firestore/project/project_1/browser-db/chinook-sqlite',
     );
 
     stageLink('new-query')?.click();

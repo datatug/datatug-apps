@@ -27,6 +27,7 @@ import {
 } from '../../../../core/project-context';
 import { projectPageHref } from '../../../../nav/project-page-href';
 import { QueriesUiService } from '../../../../queries/queries-ui.service';
+import { CliPointerComponent } from '../../../../components/cli-pointer/cli-pointer.component';
 import { currentUiLanguage } from '../../../home/intro-video';
 import { VideoThumbComponent } from '../../../home/video-thumb/video-thumb.component';
 import { ProjectIntroPanelStateService } from './project-intro-panel-state.service';
@@ -38,15 +39,13 @@ import {
 
 addIcons({ chevronDownOutline, chevronUpOutline, closeOutline });
 
-/** The CLI docs the CLI stage links to (the same page the rest of the app links). */
-export const DATATUG_CLI_DOCS_URL = 'https://datatug.io/apps/cli/';
-
 interface IntroStage {
   readonly id: string;
   readonly label: string;
   readonly link?: UrlTree;
-  readonly href?: string;
   readonly action?: () => void;
+  /** The stage is the shared CLI pointer (journey REQ cli-pointer), not a link. */
+  readonly cliPointer?: true;
 }
 
 /**
@@ -69,6 +68,7 @@ interface IntroStage {
     IonItemDivider,
     IonLabel,
     VideoThumbComponent,
+    CliPointerComponent,
   ],
   styles: `
     .intro-body {
@@ -144,12 +144,10 @@ interface IntroStage {
             <ol class="stages" start="2" data-testid="project-intro-stages">
               @for (stage of stages(); track stage.id) {
                 <li [attr.data-stage]="stage.id">
-                  @if (stage.link) {
+                  @if (stage.cliPointer) {
+                    <sneat-datatug-cli-pointer />
+                  } @else if (stage.link) {
                     <a [routerLink]="stage.link">{{ stage.label }}</a>
-                  } @else if (stage.href) {
-                    <a [href]="stage.href" target="_blank" rel="noopener">{{
-                      stage.label
-                    }}</a>
                   } @else if (stage.action) {
                     <a
                       role="button"
@@ -207,8 +205,7 @@ export class ProjectIntroPanelComponent {
   protected readonly stages = computed((): readonly IntroStage[] => {
     const ref = this.projectRef();
     if (!ref) return [];
-    // A page the project address does not support yet resolves to '/': such a stage shows as text, not a dead link.
-    // (`chat` and `browser-db/…` for Space projects arrive with REQ space-project-routes-and-overview.)
+    // A page the project address does not support resolves to '/': such a stage shows as text, not a dead link.
     const page = (path: string) => {
       const href = projectPageHref(ref, path);
       return href === '/' ? undefined : this.router.parseUrl(href);
@@ -240,7 +237,7 @@ export class ProjectIntroPanelComponent {
         id: 'cli',
         label:
           'Local Postgres, MS SQL Server, Oracle, MySQL or SQLite? Use the DataTug CLI',
-        href: DATATUG_CLI_DOCS_URL,
+        cliPointer: true,
       },
       {
         id: 'share',

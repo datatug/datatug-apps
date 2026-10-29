@@ -10,10 +10,20 @@ import { DomSanitizer } from '@angular/platform-browser';
 import { IonButton, IonIcon } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { checkmarkOutline, copyOutline } from 'ionicons/icons';
+import { currentUiLanguage } from '../../pages/home/intro-video';
+import {
+  PROJECT_INTRO_VIDEOS,
+  configuredIntroVideoSet,
+  introVideoFromSet,
+  type IntroVideoSet,
+} from '../../pages/signed-in/project/intro-panel/project-intro-videos';
 
 addIcons({ checkmarkOutline, copyOutline });
 
-/** The follow-up film on the web UI with the CLI server; the pointer shows its link only when one is set. */
+/**
+ * The follow-up film on the web UI with the CLI server; the pointer shows its link only when one is set. By default it
+ * is the app's configured `PROJECT_INTRO_VIDEOS.cliFollowUp` film in the UI language (journey REQ video-panel-config).
+ */
 export interface CliPointerVideo {
   readonly youtubeId: string;
   readonly title: string;
@@ -29,6 +39,15 @@ export const CLI_POINTER_COMMANDS = [
 ] as const;
 
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+
+function configuredFollowUpVideo(
+  configured: IntroVideoSet | undefined,
+): CliPointerVideo | undefined {
+  const set = configuredIntroVideoSet(configured);
+  if (!set) return undefined;
+  const film = introVideoFromSet(set, currentUiLanguage());
+  return { youtubeId: film.id, title: film.title };
+}
 
 /**
  * Points to the DataTug CLI for local and private databases (journey REQ cli-pointer). One shared component for the
@@ -163,7 +182,11 @@ const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 })
 export class CliPointerComponent {
   private readonly sanitizer = inject(DomSanitizer);
-  /** The follow-up film; its link is absent when unset or invalid. */
+  /** The app's configured follow-up film in the UI language (EN, or RU when configured), if any. */
+  private readonly configuredFollowUp = configuredFollowUpVideo(
+    inject(PROJECT_INTRO_VIDEOS, { optional: true })?.cliFollowUp,
+  );
+  /** Overrides the configured follow-up film; its link is absent when neither is set, or the id is invalid. */
   readonly followUpVideo = input<CliPointerVideo | undefined>(undefined);
   protected readonly docsUrl = CLI_DOCS_URL;
   protected readonly commands = CLI_POINTER_COMMANDS;
@@ -171,7 +194,7 @@ export class CliPointerComponent {
   protected readonly copyFailed = signal(false);
   protected readonly playing = signal(false);
   protected readonly video = computed(() => {
-    const film = this.followUpVideo();
+    const film = this.followUpVideo() ?? this.configuredFollowUp;
     return film && YOUTUBE_ID.test(film.youtubeId) ? film : undefined;
   });
   /** Built only from a validated id on the fixed privacy-enhanced host. */

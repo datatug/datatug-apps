@@ -1,15 +1,24 @@
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { INTRO_VIDEO_EN, INTRO_VIDEO_RU } from '../../pages/home/intro-video';
+import {
+  provideProjectIntroVideos,
+  type ProjectIntroVideosConfig,
+} from '../../pages/signed-in/project/intro-panel/project-intro-videos';
 import {
   CLI_DOCS_URL,
   CLI_POINTER_COMMANDS,
   CliPointerComponent,
 } from './cli-pointer.component';
 
-async function setup(video?: { youtubeId: string; title: string }) {
+async function setup(
+  video?: { youtubeId: string; title: string },
+  films?: ProjectIntroVideosConfig,
+) {
   TestBed.resetTestingModule();
   await TestBed.configureTestingModule({
     imports: [CliPointerComponent],
+    providers: films ? [provideProjectIntroVideos(films)] : [],
   }).compileComponents();
   const fixture = TestBed.createComponent(CliPointerComponent);
   if (video) fixture.componentRef.setInput('followUpVideo', video);
@@ -19,6 +28,9 @@ async function setup(video?: { youtubeId: string; title: string }) {
 }
 
 describe('CLI pointer (first-cloud-project-journey REQ cli-pointer)', () => {
+  // The copy tests stub `navigator`; the language tests below read the real one.
+  afterEach(() => vi.unstubAllGlobals());
+
   it('shows the copy, the docs link and the three commands, including serve --project', async () => {
     const fixture = await setup();
     const html = fixture.nativeElement.innerHTML as string;
@@ -123,5 +135,65 @@ describe('CLI pointer (first-cloud-project-journey REQ cli-pointer)', () => {
         '[data-testid=cli-pointer-follow-up]',
       ),
     ).toBeNull();
+  });
+
+  describe('the configured follow-up film (REQ video-panel-config)', () => {
+    const films: ProjectIntroVideosConfig = {
+      cliFollowUp: {
+        en: { ...INTRO_VIDEO_EN, id: 'cliFollowEN', title: 'CLI server (EN)' },
+        ru: { ...INTRO_VIDEO_RU, id: 'cliFollowRU', title: 'CLI server (RU)' },
+      },
+    };
+    const followUp = (fixture: { nativeElement: HTMLElement }) =>
+      fixture.nativeElement.querySelector<HTMLElement>(
+        '[data-testid=cli-pointer-follow-up]',
+      );
+
+    it('shows the EN film from PROJECT_INTRO_VIDEOS with no input, loading it only on click', async () => {
+      const fixture = await setup(undefined, films);
+      expect(fixture.nativeElement.innerHTML).not.toMatch(/youtube/);
+      followUp(fixture)?.click();
+      await fixture.whenStable();
+      const frame = fixture.nativeElement.querySelector('iframe');
+      expect(frame?.getAttribute('src')).toBe(
+        'https://www.youtube-nocookie.com/embed/cliFollowEN?autoplay=1',
+      );
+      expect(frame?.getAttribute('title')).toBe('CLI server (EN)');
+    });
+
+    it('plays the RU film when the UI language is Russian', async () => {
+      const languages = vi
+        .spyOn(globalThis.navigator, 'languages', 'get')
+        .mockReturnValue(['ru-RU']);
+      try {
+        const fixture = await setup(undefined, films);
+        followUp(fixture)?.click();
+        await fixture.whenStable();
+        expect(
+          fixture.nativeElement.querySelector('iframe')?.getAttribute('src'),
+        ).toBe('https://www.youtube-nocookie.com/embed/cliFollowRU?autoplay=1');
+      } finally {
+        languages.mockRestore();
+      }
+    });
+
+    it('lets the followUpVideo input override the configured film', async () => {
+      const fixture = await setup(
+        { youtubeId: 'abcdefghijk', title: 'Override' },
+        films,
+      );
+      followUp(fixture)?.click();
+      await fixture.whenStable();
+      expect(
+        fixture.nativeElement.querySelector('iframe')?.getAttribute('src'),
+      ).toBe('https://www.youtube-nocookie.com/embed/abcdefghijk?autoplay=1');
+    });
+
+    it('has no link when the follow-up film is not configured', async () => {
+      const fixture = await setup(undefined, {
+        overview: { en: { ...INTRO_VIDEO_EN, id: 'overviewEN1' } },
+      });
+      expect(followUp(fixture)).toBeNull();
+    });
   });
 });
