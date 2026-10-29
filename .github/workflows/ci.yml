@@ -722,7 +722,7 @@ jobs:
         run: |
           set -euo pipefail
           projects="$(pnpm exec nx show projects --affected --json)"
-          querydock_affected="$(PROJECTS_JSON="$projects" node -e 'process.stdout.write(JSON.parse(process.env.PROJECTS_JSON).includes("querydock-app") ? "true" : "false")')"
+          querydock_affected="$(PROJECTS_JSON="$projects" node -e 'const projects = JSON.parse(process.env.PROJECTS_JSON); if (!Array.isArray(projects) || !projects.every((project) => typeof project === "string")) throw new Error("Expected an array of affected project names"); process.stdout.write(projects.includes("querydock-app") ? "true" : "false")')"
           if [[ "$querydock_affected" == true ]]; then
             pnpm nx run querydock-app:e2e -- --project=chromium --workers=2
             # Nx reuses the build already prepared by the basic e2e target.
