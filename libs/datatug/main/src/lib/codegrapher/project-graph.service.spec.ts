@@ -1,0 +1,203 @@
+import { AgentLinkApiService } from '../agent-links/agent-link-api.service';
+import { TestBed } from '@angular/core/testing';
+import { of, throwError } from 'rxjs';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ProjectGraphService } from './project-graph.service';
+import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
+import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+import { QueriesService } from '../queries/queries.service';
+import { QueryDispatchService } from '../queries/query-dispatch.service';
+import { ProjectMeaningsService } from '../meanings/project-meanings.service';
+import { DetectiveClientService } from '../detective/detective-client.service';
+const ref = {
+  storeId: 'github',
+  projectId: 'datatug-demo-project@datatug@demo-project-1',
+  branch: 'release',
+};
+afterEach(() => TestBed.resetTestingModule());
+function setup() {
+  const github = {
+    listDirectory: vi.fn(),
+    getRawJson: vi.fn(),
+    visitEpoch: () => 1,
+  };
+  const agent = { tableSchema: vi.fn() };
+  const api = { summary: vi.fn() };
+  const dispatch = { connectionCatalog: vi.fn() };
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: AgentLinkApiService, useValue: agent },
+      { provide: GithubProjectReaderService, useValue: github },
+      { provide: ProjectQueryApiService, useValue: api },
+      { provide: QueryDispatchService, useValue: dispatch },
+      ...[
+        ProjectAssetsReadService,
+        QueriesService,
+        ProjectMeaningsService,
+        DetectiveClientService,
+      ].map((provide) => ({ provide, useValue: {} })),
+    ],
+  });
+  return {
+    service: TestBed.inject(ProjectGraphService),
+    agent,
+    github,
+    api,
+    dispatch,
+    signal: new AbortController().signal,
+  };
+}
+it('reads all declared connection catalogs and logs at the selected project revision', async () => {
+  const { service, github, signal } = setup();
+  github.listDirectory.mockReturnValue(
+    of(
+      ['demo-db.json', 'shipping.json', 'logs.json'].map((name) => ({
+        type: 'file',
+        name,
+      })),
+    ),
+  );
+  github.getRawJson.mockImplementation((_address: string, path: string) =>
+    of(
+      path.endsWith('logs.json')
+        ? { format: 'datatug-log-sources/v1', sources: [{ id: 'logs' }] }
+        : {
+            format: 'datatug-demo-connections/v1',
+            connections: [
+              { id: path.includes('shipping') ? 'shipping' : 'chinook' },
+            ],
+          },
+    ),
+  );
+  expect((await service.connections(ref, signal)).map((c) => c.id)).toEqual([
+    'chinook',
+    'shipping',
+    'logs',
+  ]);
+  expect(github.listDirectory).toHaveBeenCalledWith(
+    expect.stringContaining('release'),
+    'connections',
+    { requireComplete: true },
+  );
+  expect(github.getRawJson).toHaveBeenCalledTimes(3);
+});
+it('does not turn an incomplete repository tree into a successful empty source list', async () => {
+  const { service, github, signal } = setup();
+  github.listDirectory.mockReturnValue(
+    throwError(() => new Error('Truncated tree')),
+  );
+  await expect(service.connections(ref, signal)).rejects.toThrow(
+    'Truncated tree',
+  );
+});
+it('rechecks current project access instead of trusting the previously displayed summary', async () => {
+  const { service, api, signal } = setup();
+  const privateRef = {
+    storeId: 'firestore',
+    projectId: 'private',
+    spaceID: 'owner-space',
+    projectApi: 'cloud' as const,
+  };
+  api.summary
+    .mockReturnValueOnce(of({ title: 'Readable' }))
+    .mockReturnValueOnce(of(undefined));
+  await service.requireReadable(privateRef, signal);
+  await expect(service.requireReadable(privateRef, signal)).rejects.toThrow(
+    'Project access',
+  );
+  expect(api.summary).toHaveBeenNthCalledWith(2, privateRef);
+});
+
+it('enriches stored catalog identities using existing columns and composite reference metadata without row requests', async () => {
+  const { service, github, signal } = setup();
+  github.getRawJson.mockImplementation((_address: string, path: string) =>
+    of(
+      path.endsWith('.db.json')
+        ? { dbModel: 'chinook' }
+        : path.endsWith('.refs.json')
+          ? {
+              foreignKeys: [
+                {
+                  name: 'composite',
+                  table: { schema: 'main', name: 'Invoice' },
+                  columns: ['CustomerId', 'TenantId'],
+                  refTable: { schema: 'main', name: 'Customer' },
+                  refColumns: ['CustomerId', 'TenantId'],
+                },
+              ],
+            }
+          : {
+              columns: [
+                { name: 'CustomerId', dbType: 'INTEGER', isNullable: false },
+              ],
+            },
+    ),
+  );
+  const storage = await service.enrichStorage(
+    ref,
+    {
+      storedCatalog: true,
+      source: 'db',
+      environment: 'local',
+      catalog: 'chinook',
+      name: 'Schema',
+      observedAt: new Date().toISOString(),
+      tables: [{ schema: 'main', name: 'Invoice', dbType: 'BASE TABLE' }],
+      tableHref: () => '',
+    },
+    signal,
+  );
+  expect(storage.tables[0].columns?.[0].name).toBe('CustomerId');
+  expect(storage.tables[0].foreignKeys?.[0].columns).toEqual([
+    'CustomerId',
+    'TenantId',
+  ]);
+  expect(storage.observedAt).toBeUndefined();
+  expect(github.getRawJson.mock.calls.map((call) => call[1])).toEqual([
+    'environments/local/catalogs/chinook/chinook.db.json',
+    'dbmodels/chinook/chinook.refs.json',
+    'dbmodels/chinook/main/tables/Invoice/main.Invoice.columns.json',
+  ]);
+});
+
+it('loads native agent schema through its existing metadata operation without guessing missing nullability', async () => {
+  const { service, agent, signal } = setup();
+  agent.tableSchema.mockReturnValue(
+    of({
+      columns: [{ name: 'Id', type: 'INTEGER' }],
+      primaryKey: ['Id'],
+      foreignKeys: [],
+      referencedBy: [],
+    }),
+  );
+  const input = {
+    storedCatalog: true,
+    source: 'catalog',
+    environment: 'qa',
+    catalog: 'catalog',
+    name: 'DB',
+    tables: [{ schema: 'dbo', name: 'Thing', dbType: 'BASE TABLE' }],
+    tableHref: () => '',
+  };
+  const storage = await service.enrichStorage(
+    { storeId: 'localhost:8989', projectId: 'private' },
+    input,
+    signal,
+  );
+  expect(agent.tableSchema).toHaveBeenCalledWith({
+    storeId: 'localhost:8989',
+    project: 'private',
+    env: 'qa',
+    source: 'catalog',
+    table: { schema: 'dbo', name: 'Thing' },
+  });
+  expect(storage.tables[0].columns?.[0].isNullable).toBeUndefined();
+  expect(storage.tables[0].primaryKey?.columns).toEqual(['Id']);
+  await service.enrichStorage(
+    { storeId: 'localhost:8989', projectId: 'private', branch: 'other' },
+    input,
+    signal,
+  );
+  expect(agent.tableSchema).toHaveBeenCalledTimes(1);
+});

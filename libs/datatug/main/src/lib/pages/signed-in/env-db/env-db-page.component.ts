@@ -1,3 +1,6 @@
+import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
+import { StorageGraphInput } from '../../../codegrapher/graph-projection';
+import { projectPageHref, withQuery } from '../../../nav/project-page-href';
 import {
   ChangeDetectorRef,
   Injector,
@@ -119,6 +122,7 @@ interface IRecordsetInfo {
   selector: 'sneat-datatug-env-db',
   templateUrl: './env-db-page.component.html',
   imports: [
+    GraphActionsComponent,
     // `ProjectService` (injected below) is now `providedIn: 'root'` too
     // (nav-context-root-singletons), same as `EnvironmentService` (Task 17
     // item A.2/B.1, S121 — getCatalogTables()) and `StoreApiService`.
@@ -173,6 +177,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
 
   @ViewChild('grid', { static: false }) gridElRef?: ElementRef;
 
+  readonly graphStorage = signal<StorageGraphInput | undefined>(undefined);
   readonly loading = signal(true);
   readonly loadError = signal<string | undefined>(undefined);
   private reads = new Subscription();
@@ -254,6 +259,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     this.reads.unsubscribe();
     this.reads = new Subscription();
     this.envDb = undefined;
+    this.graphStorage.set(undefined);
     this.env = undefined;
     this.projectFull = undefined;
     this.allRows = {};
@@ -312,6 +318,21 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
           next: (catalogTables) => {
             const loaded = { id: dbId, ...catalogTables };
             this.envDb = loaded;
+            this.graphStorage.set({
+              metadataToken: loaded,
+              storedCatalog: true,
+              source: dbId,
+              environment: envId,
+              catalog: dbId,
+              name: dbId,
+              tables: [...catalogTables.tables, ...catalogTables.views],
+              observedAt: new Date().toISOString(),
+              tableHref: (schema, name, kind) =>
+                new URL(
+                  withQuery(projectPageHref(projectRef, ['env', envId, 'db', dbId, kind, name]), new URLSearchParams({schema}).toString()),
+                  'https://datatug.app',
+                ).href,
+            });
             this.loading.set(false);
             this.changeDetectorRef.markForCheck();
             // Measure only after Angular unhides the retained grid element.

@@ -11,8 +11,9 @@ import type { IProjectSummary } from '../../models/definition/project';
 
 async function setup(getSummary: ReturnType<typeof vi.fn>) {
   const params = new BehaviorSubject(convertToParamMap({ databaseId: 'one' }));
+  const query = new BehaviorSubject(convertToParamMap({env:'qa'}));
   TestBed.configureTestingModule({ providers: [
-    { provide: ActivatedRoute, useValue: { paramMap: params, snapshot: { paramMap: params.value } } },
+    { provide: ActivatedRoute, useValue: { paramMap: params, queryParamMap: query, snapshot: { paramMap: params.value, queryParamMap: query.value } } },
     { provide: DatatugNavContextService, useValue: { currentProject: of({ ref: { storeId: 'github.com', projectId: 'repo@owner@folder' } }) } },
     { provide: ProjectService, useValue: { getSummary } },
     { provide: QueryEditorStateService, useValue: {} },
@@ -22,7 +23,7 @@ async function setup(getSummary: ReturnType<typeof vi.fn>) {
   TestBed.overrideComponent(ProjectDatabaseComponent, { set: { imports: [], template: '' } });
   const fixture = TestBed.createComponent(ProjectDatabaseComponent);
   await fixture.whenStable();
-  return { fixture, params, component: fixture.componentInstance };
+  return { fixture, params, query, component: fixture.componentInstance };
 }
 describe('project database load lifetime', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -47,4 +48,14 @@ describe('project database load lifetime', () => {
     expect(fetcher.mock.calls[0][0]).toBe('https://public.example/v1/databases/two');
     await vi.waitFor(() => expect(component.connection()?.databaseId).toBe('two'));
   });
+});
+
+it('keeps reactive environment and exact schema in database graph return links', async () => {
+  const {fixture, component, query} = await setup(vi.fn(() => of(undefined)));
+  component.connection.set({id:'one',databaseId:'one',title:'DB',descriptor:{id:'one',collections:[]}} as never);
+  expect(component.graphStorage()?.environment).toBe('qa');
+  expect(component.graphStorage()?.tableHref('schema.with.dots','Invoice','table')).toContain('schema=schema.with.dots&env=qa');
+  query.next(convertToParamMap({env:'prod'})); await fixture.whenStable();
+  expect(component.graphStorage()?.environment).toBe('prod');
+  expect(component.graphStorage()?.tableHref('other','Invoice','table')).toContain('env=prod');
 });

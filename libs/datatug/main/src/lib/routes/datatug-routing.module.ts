@@ -28,6 +28,7 @@ const loadDatatugHomePage = () =>
   );
 
 export const datatugRoutes: Routes = [
+  { path: 'graph-return/:returnId', loadComponent: () => import('../codegrapher/graph-return.component').then(m => m.GraphReturnComponent) },
   {
     path: 'postmortems/shared',
     canMatch: [
