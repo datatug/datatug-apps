@@ -41,4 +41,16 @@ describe('NewCardDialogComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('does not create a card from a type tap until a title is entered', () => {
+    const modal = TestBed.inject(ModalController);
+    component.selectCardType('sql');
+    expect(modal.dismiss).not.toHaveBeenCalled();
+    component.cardTitle.set('  Orders  ');
+    component.selectCardType('sql');
+    expect(modal.dismiss).toHaveBeenCalledWith({
+      cardType: 'sql',
+      title: 'Orders',
+    });
+  });
 });

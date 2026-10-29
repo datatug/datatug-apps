@@ -1,4 +1,4 @@
-import { Component, ViewChild, inject } from '@angular/core';
+import { Component, ViewChild, inject, signal } from '@angular/core';
 import {
   IonButton,
   IonButtons,
@@ -35,7 +35,8 @@ export class NewCardDialogComponent {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly modalCtrl = inject(ModalController);
 
-  public cardTitle?: string;
+  /** The title typed so far; a card type can be chosen only once it is set. */
+  public readonly cardTitle = signal('');
 
   @ViewChild(IonInput) inputTitle?: IonInput;
 
@@ -50,8 +51,10 @@ export class NewCardDialogComponent {
   }
 
   selectCardType(cardType: 'sql' | 'http'): void {
+    const title = this.cardTitle().trim();
+    if (!title) return;
     this.modalCtrl
-      .dismiss({ cardType, title: this.cardTitle })
+      .dismiss({ cardType, title })
       .catch(this.errorLogger.logErrorHandler('Failed to dismiss modal'));
   }
 

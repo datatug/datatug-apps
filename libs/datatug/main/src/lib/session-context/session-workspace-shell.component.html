@@ -103,7 +103,8 @@
 
 <ion-modal [isOpen]="drawerOpen()" (didDismiss)="drawerOpen.set(false); onMappedFieldPickerDismiss()" cssClass="context-bag-drawer">
   <ng-template>
-    <ion-header><ion-toolbar><ion-title>Context Bag</ion-title><ion-buttons slot="end"><ion-button (click)="drawerOpen.set(false)" [disabled]="!canDismissContextBag()">Done</ion-button></ion-buttons></ion-toolbar></ion-header>
+    <!-- One confirm action: Apply Context (solid, footer). Closing is the header X; saving an entry is a secondary outline button. -->
+    <ion-header><ion-toolbar color="light"><ion-title>Context Bag</ion-title><ion-buttons slot="end"><ion-button aria-label="Close" (click)="drawerOpen.set(false)" [disabled]="!canDismissContextBag()"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons></ion-toolbar></ion-header>
     <ion-content>
       @if (workspace.snapshot(); as snapshot) {
         <ion-item lines="full"><ion-label><h2>{{ snapshot.session.title }}</h2><p>{{ snapshot.session.databaseId }} · {{ snapshot.session.state }}</p></ion-label></ion-item>
@@ -139,7 +140,7 @@
             <ion-item><ion-select label="Type" [value]="valueType()" (ionChange)="valueType.set($event.detail.value)">@for (type of types; track type) { <ion-select-option [value]="type">{{ type }}</ion-select-option> }</ion-select></ion-item>
             <ion-item><ion-textarea label="Value" labelPlacement="stacked" [autoGrow]="true" [ngModel]="valueDraft()" (ngModelChange)="valueDraft.set($event)" /></ion-item>
             @if (entryError()) { <ion-item color="danger" role="alert"><ion-label>{{ entryError() }}</ion-label></ion-item> }
-            <ion-item><ion-button (click)="saveEntry()" [disabled]="workspace.busy() || mappedFieldPickerOpen()">{{ entryEditing() ? 'Save revision' : 'Add entry' }}</ion-button></ion-item>
+            <ion-item lines="none"><ion-button fill="outline" (click)="saveEntry()" [disabled]="workspace.busy() || mappedFieldPickerOpen()">{{ entryEditing() ? 'Save revision' : 'Add entry' }}</ion-button></ion-item>
           }
           <ion-item lines="none"><ion-button color="danger" fill="outline" (click)="clearOpen.set(true)" [disabled]="!workspace.canExecute() || !bag.entryIds.length">Clear context</ion-button></ion-item>
         }
@@ -151,7 +152,7 @@
         }
       }
     </ion-content>
-    <ion-footer><ion-toolbar><ion-note class="ion-padding-start">{{ workspace.hasPendingSelection() ? 'Changes not applied' : 'Applied selection is current' }}</ion-note><ion-buttons slot="end"><ion-button fill="solid" (click)="workspace.apply()" [disabled]="mappedFieldPickerOpen() || !workspace.canExecute() || !workspace.hasPendingSelection()">Apply Context</ion-button></ion-buttons></ion-toolbar></ion-footer>
+    <ion-footer><ion-toolbar><ion-note class="ion-padding-start">{{ workspace.hasPendingSelection() ? 'Changes not applied' : 'Applied selection is current' }}</ion-note><ion-buttons slot="end"><ion-button color="primary" fill="solid" (click)="workspace.apply()" [disabled]="mappedFieldPickerOpen() || !workspace.canExecute() || !workspace.hasPendingSelection()">Apply Context</ion-button></ion-buttons></ion-toolbar></ion-footer>
   </ng-template>
 </ion-modal>
 
@@ -266,13 +267,13 @@
       }
       @if (workspace.error()) { <ion-item color="danger" role="alert"><ion-label>{{ workspace.error() }}</ion-label></ion-item> }
     </ion-content>
-    <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button fill="solid" (click)="importLegacy()" [disabled]="!canImportLegacy() || legacyImportLoading() || workspace.busy()">@if (workspace.busy()) { <ion-spinner slot="start" /> }Import to a new session</ion-button></ion-buttons></ion-toolbar></ion-footer>
+    <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button color="primary" fill="solid" (click)="importLegacy()" [disabled]="!canImportLegacy() || legacyImportLoading() || workspace.busy()">@if (workspace.busy()) { <ion-spinner slot="start" /> }Import to a new session</ion-button></ion-buttons></ion-toolbar></ion-footer>
   </ng-template>
 </ion-modal>
 
 <ion-modal #sessionCreate [isOpen]="createOpen() || addBagOpen() || !!renameTarget()" (didPresent)="createPresented.set(true)" (didDismiss)="createPresented.set(false); createOpen.set(false); addBagOpen.set(false); renameTarget.set(undefined)">
   <ng-template>
-    <ion-header><ion-toolbar><ion-title>{{ renameTarget() ? 'Rename ' + renameTarget() : addBagOpen() ? 'New bag' : 'New session' }}</ion-title><ion-buttons slot="end"><ion-button (click)="createOpen.set(false); addBagOpen.set(false); renameTarget.set(undefined)">Cancel</ion-button></ion-buttons></ion-toolbar></ion-header>
+    <ion-header><ion-toolbar color="light"><ion-title>{{ renameTarget() ? 'Rename ' + renameTarget() : addBagOpen() ? 'New bag' : 'New session' }}</ion-title><ion-buttons slot="end"><ion-button aria-label="Close" (click)="createOpen.set(false); addBagOpen.set(false); renameTarget.set(undefined)"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons></ion-toolbar></ion-header>
     <ion-content>
       <ion-item><ion-input label="Title" [ngModel]="titleDraft()" (ngModelChange)="titleDraft.set($event)" /></ion-item>
       @if (!renameTarget()) { <ion-item><ion-select label="Environment" [value]="scopeDraft()" (ionChange)="scopeDraft.set($event.detail.value)">
@@ -280,8 +281,9 @@
       </ion-select></ion-item> }
       @if (formError()) { <ion-item color="danger" role="alert"><ion-label>{{ formError() }}</ion-label></ion-item> }
       @if (workspace.error()) { <ion-item color="danger" role="alert"><ion-label>{{ workspace.error() }}</ion-label></ion-item> }
-      <ion-item><ion-button (click)="saveCreate(addBagOpen())" [disabled]="workspace.busy()">{{ renameTarget() ? 'Save title' : addBagOpen() ? 'Create bag' : 'Create session' }}</ion-button></ion-item>
     </ion-content>
+    <!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
+    <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button (click)="createOpen.set(false); addBagOpen.set(false); renameTarget.set(undefined)">Cancel</ion-button><ion-button color="primary" fill="solid" (click)="saveCreate(addBagOpen())" [disabled]="workspace.busy() || !titleDraft().trim()">@if (workspace.busy()) { <ion-spinner slot="start" /> }{{ renameTarget() ? 'Save title' : addBagOpen() ? 'Create bag' : 'Create session' }}</ion-button></ion-buttons></ion-toolbar></ion-footer>
   </ng-template>
 </ion-modal>
 <ion-alert [isOpen]="clearOpen()" (didDismiss)="clearOpen.set(false)" header="Clear context?" [message]="'Empty ' + (workspace.selectedBag()?.title || 'this bag') + '? Its applied binding and unsent attachments are removed. Other bags and saved history are retained.'" [buttons]="clearButtons" />

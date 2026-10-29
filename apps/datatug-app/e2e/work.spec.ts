@@ -372,7 +372,7 @@ test('real Work HTTP: Incident, delegated Case, context isolation and remediatio
   ).toBeVisible();
   await bob
     .locator('ion-modal:visible')
-    .getByRole('button', { name: 'Done', exact: true })
+    .getByRole('button', { name: 'Close', exact: true })
     .click();
   await expect(
     bob.getByRole('button', { name: /Context · 1 applied/ }),

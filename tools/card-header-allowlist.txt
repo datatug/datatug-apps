@@ -13,7 +13,6 @@ libs/datatug/main/src/lib/agent-links/table-metadata/table-metadata.component.ts
 libs/datatug/main/src/lib/agent-links/table-record/table-record.page.html: 3
 libs/datatug/main/src/lib/agent-links/table-records/table-records.page.html: 2
 libs/datatug/main/src/lib/board/ui/components/board-card/board-card.component.html: 1
-libs/datatug/main/src/lib/board/ui/modals/new-card-dialog/new-card-dialog.component.html: 1
 libs/datatug/main/src/lib/components/project/project-menu/project-menu.component.html: 1
 libs/datatug/main/src/lib/detective/detective-ai-panel.component.html: 2
 libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 3
