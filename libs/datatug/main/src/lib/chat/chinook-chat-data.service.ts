@@ -12,6 +12,7 @@ interface Fixture {
   readonly tables: Readonly<Record<string, readonly Record<string, unknown>[]>>;
 }
 export const CHINOOK_FIXTURE_VERSION = 'chinook-sqlite-6334395117e2478a2712e083be614721341c26c9-all-11-v2';
+const SEED_WRITE_BATCH_SIZE = 128;
 const tableKeys = {
   Artist: 'ArtistId',
   Album: 'AlbumId',
@@ -68,15 +69,32 @@ export class ChinookChatDataService {
       if (!Array.isArray(fixture.tables?.[table])) throw new Error(`The local Chinook fixture is missing ${table}.`);
     }
     await database.runReadwriteTransaction(async (transaction) => {
-      for (const [table, primaryKey] of Object.entries(tableKeys)) {
-        for (const record of fixture.tables[table]) {
-          const id = primaryKey === 'PlaylistId:TrackId'
-            ? `${record['PlaylistId']}:${record['TrackId']}`
-            : Number(record[primaryKey]);
-          await transaction.set(key(`main.${table}`, id), record);
+      const pending: Promise<void>[] = [];
+      const flush = async (): Promise<void> => {
+        // Settle the whole bounded batch before queuing more or propagating an error.
+        const results = await Promise.allSettled(pending.splice(0));
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason;
         }
+      };
+      try {
+        for (const [table, primaryKey] of Object.entries(tableKeys)) {
+          for (const record of fixture.tables[table]) {
+            const id = primaryKey === 'PlaylistId:TrackId'
+              ? `${record['PlaylistId']}:${record['TrackId']}`
+              : Number(record[primaryKey]);
+            pending.push(transaction.set(key(`main.${table}`, id), record));
+            if (pending.length === SEED_WRITE_BATCH_SIZE) await flush();
+          }
+        }
+        await flush();
+        // The marker belongs to the same atomic transaction and follows every row.
+        await transaction.set(key('main._meta', 'chinook-version'), { version: CHINOOK_FIXTURE_VERSION });
+      } catch (error) {
+        // A synchronous key/enqueue failure can leave an unfinished partial batch.
+        await Promise.allSettled(pending);
+        throw error;
       }
-      await transaction.set(key('main._meta', 'chinook-version'), { version: CHINOOK_FIXTURE_VERSION });
     });
   }
 
