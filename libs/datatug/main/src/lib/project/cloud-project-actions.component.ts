@@ -52,9 +52,6 @@ const isSpaceCloud = (
 const spaceProjectBriefKey = (spaceID: string, projectID: string): string =>
   `${spaceID}:${projectID}`;
 
-/** A Space project's brief also carries the user's role in it (`IProjectBrief.role` once the Space listing lands). */
-type ProjectBriefWithRole = IProjectBrief & { readonly role?: string };
-
 const errorCode = (error: unknown): string | undefined =>
   error instanceof HttpErrorResponse
     ? (error.error as { error?: { code?: string } } | null)?.error?.code
@@ -133,7 +130,7 @@ export class CloudProjectActionsComponent {
   );
 
   /** The user's own brief of this project: keyed by project id, or by `spaceID:projectID` for a Space project. */
-  private readonly brief = computed((): ProjectBriefWithRole | undefined => {
+  private readonly brief = computed((): IProjectBrief | undefined => {
     const ref = this.projectRef();
     if (!ref) return undefined;
     const key = isSpaceCloud(ref)
