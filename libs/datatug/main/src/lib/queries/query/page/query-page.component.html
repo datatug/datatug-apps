@@ -99,7 +99,7 @@
     </ion-card>
   }
   @if (project?.ref; as projectRef) {
-    <sneat-datatug-github-reauthorization-banner [projectRef]="projectRef" [requestFloor]="githubRequestFloor()" [publicRepository]="project?.brief?.access === 'public' || project?.summary?.access === 'public'" />
+    <sneat-datatug-github-reauthorization-banner [projectRef]="projectRef" [requestFloor]="githubRequestFloor()" [publicRepository]="project.brief?.access === 'public' || project.summary?.access === 'public'" />
   }
   @if (savedResultBanner(); as savedResult) {
     <sneat-datatug-saved-result-banner

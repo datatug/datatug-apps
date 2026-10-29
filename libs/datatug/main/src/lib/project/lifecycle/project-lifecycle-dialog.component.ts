@@ -25,7 +25,7 @@ import { lifecycleGroupLabel, lifecycleObjectLabel, ProjectLifecycleAction, Proj
     <ion-content>
       <div class="summary">
         <h2>{{ title || object?.id }}</h2>
-        @if (permissionContext?.environment) { <p>Environment: {{ permissionContext?.environment }}</p> }
+        @if (permissionContext?.environment) { <p>Environment: {{ permissionContext.environment }}</p> }
         @if (unavailableReason) { <p role="status">{{ unavailableReason }}</p> }
         @if (loading()) { <p role="status"><ion-spinner name="dots" /> Checking project usage…</p> }
         @else if (error()) { <p role="alert">{{ error() }}</p> @if (!uncertain()) { <ion-button fill="outline" (click)="load()">Retry usage check</ion-button> } }

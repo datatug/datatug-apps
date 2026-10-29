@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { IonButton, IonButtons, IonContent, IonFooter, IonHeader, IonItem, IonLabel, IonSelect, IonSelectOption, IonSpinner, IonTitle, IonToolbar, ModalController } from '@ionic/angular';
+import { IonButton, IonButtons, IonContent, IonFooter, IonHeader, IonItem, IonSelect, IonSelectOption, IonSpinner, IonTitle, IonToolbar, ModalController } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
 import { IProjectRef } from '../../core/project-context';
 import { ProjectDatabase } from '../../models/definition/project';
@@ -11,7 +11,7 @@ import { PUBLIC_OVDB_CONNECTION_RECOVERY, PendingPublicOvdbConnection, PublicOvd
 @Component({
   selector: 'sneat-datatug-public-ovdb-connection-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonButtons, IonContent, IonFooter, IonHeader, IonItem, IonLabel, IonSelect, IonSelectOption, IonSpinner, IonTitle, IonToolbar],
+  imports: [IonButton, IonButtons, IonContent, IonFooter, IonHeader, IonItem, IonSelect, IonSelectOption, IonSpinner, IonTitle, IonToolbar],
   styles: ['ion-button { min-width: 44px; min-height: 44px; } ion-label { white-space: normal; } ion-footer { padding: 8px 12px; } ion-footer ion-buttons { justify-content: flex-end; flex-wrap: wrap; gap: 8px; }'],
   template: `
     <ion-header><ion-toolbar color="light"><ion-title>Add connection</ion-title><ion-buttons slot="end"><ion-button (click)="close()" [disabled]="busy()">Close</ion-button></ion-buttons></ion-toolbar></ion-header>
