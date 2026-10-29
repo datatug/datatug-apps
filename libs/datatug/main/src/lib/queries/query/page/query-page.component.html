@@ -574,7 +574,7 @@
     </ion-card>
   }
 
-  @if(isHostedProject && selectedWorkingCopy() === 'project' && isNativeSqlWorkspace()) {
+  @if(isHostedProject && !usesBrowserFixture() && selectedWorkingCopy() === 'project' && isNativeSqlWorkspace()) {
     <p class="ion-padding-horizontal">Hosted saved SQL query · source {{ queryDef()?.connectionId || 'not specified by this definition' }}. Current server admission controls execution.</p>
   }
   @if (canChoosePublicSqliteSource() && !isTugqlAuthorJourney() && !isQueryReadOnly()) {
@@ -1429,7 +1429,11 @@
           }
         </p>
       }
-      @if (isHostedProject) {
+      @if (isHostedProject && usesBrowserFixture()) {
+        <p class="ion-padding-horizontal" data-testid="browser-fixture-runtime-note">
+          Runs in your browser on the {{ browserFixtureConnection()?.title || browserFixtureConnection()?.id }} snapshot. Nothing is sent to the server, and drafts run without saving.
+        </p>
+      } @else if (isHostedProject) {
         <ion-item>
           <ion-label>Hosted environment</ion-label>
           <ion-select

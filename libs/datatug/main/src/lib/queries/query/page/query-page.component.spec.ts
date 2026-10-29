@@ -3451,6 +3451,22 @@ select (
       expect(component.nativeRunBlock()?.message).toBe('Run is off: this project does not allow you to run queries.');
     });
 
+    it('fails closed when the catalog cannot be read, and checks again on Run', async () => {
+      const offline = Promise.reject(new Error('offline'));
+      offline.catch(() => undefined);
+      const dispatch = await open(customers, false, offline);
+      await vi.waitFor(() => expect(component.browserFixtureLookupFailed()).toBe(true));
+      dispatch.connectionCatalog.mockImplementation(async () => [chinook] as never);
+      component.runQuery();
+      expect(fx.dispatchStart).not.toHaveBeenCalled();
+      expect(component.runError()).toContain('could not be checked');
+      await vi.waitFor(() => expect(component.usesBrowserFixture()).toBe(true));
+      fx.dispatchBrowserResponse.mockReturnValue(rows);
+      component.runQuery();
+      await vi.waitFor(() => expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'browser-sqlite' } })));
+      expect(TestBed.inject(DetectiveClientService).runHostedQuery).not.toHaveBeenCalled();
+    });
+
     it('shows the compiled SQLite SQL in Preview SQL without running the query', async () => {
       const dispatch = await open(customers);
       await vi.waitFor(() => expect(component.browserFixtureTugql()).toBe(true));
@@ -3469,7 +3485,7 @@ select (
     it('offers Add to dashboard for a saved query only', async () => {
       await open(customers);
       expect(component.canAddToDashboard()).toBe(true);
-      expect(component.addToDashboardEnvironment()).toBe(component.envId || 'dev');
+      expect(component.addToDashboardEnvironment()).toBe('dev');
       component.queryState = { ...component.queryState, isNew: true };
       expect(component.canAddToDashboard()).toBe(false);
       component.project = { ref: { storeId: 'github.com', projectId: 'repo@owner@p' } };

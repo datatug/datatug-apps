@@ -29,10 +29,10 @@ const rows = {
 
 describe('BoardWidgetComponent on a DataTug Cloud board with a pinned browser fixture', () => {
   let fixture: ComponentFixture<BoardWidgetComponent>;
-  let run: ReturnType<typeof vi.fn>;
+  let run: ReturnType<typeof vi.fn<(request: QueryDispatchRequest) => Promise<typeof rows>>>;
   let catalog: ReturnType<typeof vi.fn>;
   beforeEach(async () => {
-    run = vi.fn(async () => rows);
+    run = vi.fn(async (_request: QueryDispatchRequest) => rows);
     catalog = vi.fn(async () => [chinook]);
     await TestBed.configureTestingModule({
       imports: [BoardWidgetComponent],
@@ -84,13 +84,17 @@ describe('BoardWidgetComponent on a DataTug Cloud board with a pinned browser fi
     expect(fixture.componentInstance.projectRuntimeLabel()).toBe('Shared cloud');
   });
 
-  it('keeps the hosted target when the catalog cannot be read', async () => {
+  it('fails closed when the catalog cannot be read: Run checks again and never uses the hosted target', async () => {
     catalog.mockRejectedValue(new Error('offline'));
     fixture.detectChanges();
-    await vi.waitFor(() => expect(catalog).toHaveBeenCalled());
-    await fixture.whenStable();
-    expect(fixture.componentInstance.browserFixtureTarget()).toBe(false);
+    await vi.waitFor(() => expect(fixture.componentInstance.browserFixtureTargetFailed()).toBe(true));
+    await fixture.componentInstance.run();
     expect(run).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.runError()).toBe('This widget’s database could not be checked. Try Run again.');
+    catalog.mockResolvedValue([chinook]);
+    await fixture.componentInstance.run();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(run.mock.calls[0][0].target).toEqual({ kind: 'browser-sqlite' });
   });
 
   it('does not consult the catalog outside a hosted Cloud board', async () => {

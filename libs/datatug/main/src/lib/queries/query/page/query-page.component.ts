@@ -2585,9 +2585,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
-  /** The environment whose boards the sheet reads and writes: the page's, else the project's `dev` environment. */
+  /** The environment whose boards the sheet reads and writes: the project's `dev` environment (REQ add-to-dashboard). */
   public addToDashboardEnvironment(): string {
-    return this.envId || 'dev';
+    return 'dev';
   }
 
   /** A hosted project query that runs on the server: not one whose connection is a pinned browser fixture. */
@@ -2717,6 +2717,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private browserFixtureLookup?: { readonly key: string; readonly controller: AbortController };
   /** A Space project query's catalog entry is still being read: Run waits, so it never falls back to the server. */
   public readonly browserFixtureLookupPending = signal(false);
+  /** The catalog entry could not be read: Run stays off the server and checks again instead (fails closed). */
+  public readonly browserFixtureLookupFailed = signal(false);
   /** Whether Run, Preview SQL and the run gates use browser SQLite instead of the hosted saved-query runtime. */
   public readonly usesBrowserFixture = computed(() => {
     const type = this.queryDef()?.request.queryType;
@@ -7016,13 +7018,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     // REQ browser-execution-target: find out whether this Space project query's connection is a pinned browser fixture.
     effect(() => {
       this.backTarget();
-      const definition = this.queryDef();
-      // A federation plan or an HTTP request never runs on a connection's browser fixture.
-      const type = definition?.request.queryType;
-      const connectionId =
-        !definition?.federation && (type === QueryType.SQL || type === QueryType.TugQL)
-          ? definition?.connectionId
-          : undefined;
+      const connectionId = this.browserFixtureConnectionId(this.queryDef());
       untracked(() => this.loadBrowserFixtureConnection(connectionId));
     });
     // Preview SQL of a browser-fixture TugQL query shows the SQL it compiles to; it never runs the query.
@@ -8153,6 +8149,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
   }
 
+  /** The connection whose catalog entry decides the runtime; a federation plan or HTTP request has none. */
+  private browserFixtureConnectionId(definition: IQueryDef | undefined): string | undefined {
+    const type = definition?.request.queryType;
+    return !definition?.federation && (type === QueryType.SQL || type === QueryType.TugQL)
+      ? definition?.connectionId
+      : undefined;
+  }
+
   private loadBrowserFixtureConnection(connectionId: string | undefined): void {
     const ref = this.project?.ref;
     const key =
@@ -8164,6 +8168,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.browserFixtureLookup = undefined;
     this.browserFixtureConnection.set(undefined);
     this.browserFixtureLookupPending.set(false);
+    this.browserFixtureLookupFailed.set(false);
     if (!key || !ref) return;
     const lookup = { key, controller: new AbortController() };
     this.browserFixtureLookup = lookup;
@@ -8183,7 +8188,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         );
       })
       .catch(() => {
-        // An unreadable catalog leaves the hosted runtime, whose Run reports its own failure.
+        // Fail closed: without the entry, Run must not guess the hosted runtime. The next Run reads it again.
+        if (current()) this.browserFixtureLookupFailed.set(true);
       })
       .finally(() => {
         if (current()) this.browserFixtureLookupPending.set(false);
@@ -10922,6 +10928,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     if (this.browserFixtureLookupPending()) {
       this.runError.set('The query’s database is still loading. Run again in a moment.');
+      return;
+    }
+    if (this.browserFixtureLookupFailed()) {
+      this.browserFixtureLookup = undefined;
+      this.loadBrowserFixtureConnection(this.browserFixtureConnectionId(this.queryDef()));
+      this.runError.set('This query’s database could not be checked. Checking again; run again in a moment.');
       return;
     }
     this.historySelection++;

@@ -680,6 +680,8 @@ export class BoardWidgetComponent {
   readonly browserFixtureTarget = signal(false);
   /** Set while the per-widget target of the loaded definition is being checked; Run waits for it. */
   private readonly browserFixtureTargetCheck = signal<Promise<void> | undefined>(undefined);
+  /** The catalog entry could not be read: Run fails closed (never the board's hosted target) and checks again. */
+  readonly browserFixtureTargetFailed = signal(false);
   /** The target this widget dispatches with: the per-widget browser override, else the board's. */
   readonly effectiveExecutionTarget = computed<QueryRuntimeTarget | undefined>(() =>
     this.browserFixtureTarget() ? { kind: 'browser-sqlite' } : this.boardContext()?.executionTarget,
@@ -894,6 +896,7 @@ export class BoardWidgetComponent {
       const generation = this.generation;
       this.definition.set(undefined);
       this.browserFixtureTarget.set(false);
+      this.browserFixtureTargetFailed.set(false);
       this.workingCopies.set([]);
       if (!this.resultSnapshot()) this.ownSnapshot.set(undefined);
       this.runError.set(undefined);
@@ -1018,12 +1021,15 @@ export class BoardWidgetComponent {
         const matches = (
           await this.dispatcher.connectionCatalog({ projectRef: ref, signal })
         ).filter((connection) => connection.id === connectionId);
-        if (this.generation === generation && !signal.aborted)
+        if (this.generation === generation && !signal.aborted) {
+          this.browserFixtureTargetFailed.set(false);
           this.browserFixtureTarget.set(
             matches.length === 1 && isBrowserFixtureConnection(matches[0]),
           );
+        }
       } catch {
-        // The catalog is unavailable: the widget keeps the board's target, and Run reports any failure.
+        // Fail closed: without the entry the widget must not guess the board's hosted target.
+        if (this.generation === generation && !signal.aborted) this.browserFixtureTargetFailed.set(true);
       } finally {
         if (this.browserFixtureTargetCheck() === check) this.browserFixtureTargetCheck.set(undefined);
       }
@@ -1153,6 +1159,15 @@ export class BoardWidgetComponent {
     // A Run started while the per-widget target is still being checked waits for it, so it never goes to the server.
     const targetCheck = this.browserFixtureTargetCheck();
     if (targetCheck) await targetCheck;
+    const failedDefinition = this.browserFixtureTargetFailed() ? this.definition() : undefined;
+    if (failedDefinition && ref) {
+      const retry = new AbortController();
+      await this.resolveBrowserFixtureTarget(ref, failedDefinition, this.generation, retry.signal);
+      if (this.browserFixtureTargetFailed()) {
+        this.runError.set('This widget’s database could not be checked. Try Run again.');
+        return;
+      }
+    }
     if (
       !ref ||
       !boardId ||
