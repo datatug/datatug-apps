@@ -3,9 +3,12 @@ import {
   Component,
   OnDestroy,
   OnInit,
+  computed,
   inject,
   signal,
 } from '@angular/core';
+import { addIcons } from 'ionicons';
+import { archiveOutline, chevronDown, chevronUp } from 'ionicons/icons';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   IonBackButton,
@@ -147,6 +150,11 @@ function resolveStateStoreId(ref: IStoreRef): string {
   return ref.url || ref.type;
 }
 
+addIcons({ archiveOutline, chevronDown, chevronUp });
+
+const isArchived = (project: IProjectBase): boolean =>
+  !!(project as { archived?: boolean }).archived;
+
 @Component({
   selector: 'sneat-datatug-store-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -212,6 +220,14 @@ export class DatatugStorePageComponent
 
   public readonly storeId = signal<string | null | undefined>(undefined);
   public readonly projects = signal<IProjectBase[] | undefined>(undefined);
+  /** Archived personal cloud projects are listed apart, under a collapsed "Archived" row. */
+  protected readonly activeProjects = computed(() =>
+    this.projects()?.filter((project) => !isArchived(project)),
+  );
+  protected readonly archivedProjects = computed(
+    () => this.projects()?.filter(isArchived) ?? [],
+  );
+  protected readonly showArchived = signal(false);
   public readonly error = signal<{ readonly message: string } | undefined>(
     undefined,
   );

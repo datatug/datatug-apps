@@ -89,6 +89,7 @@ import {
 import { ListCardComponent } from '../../../components/list-card/list-card.component';
 import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
+import { CloudProjectActionsComponent } from '../../../project/cloud-project-actions.component';
 import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
@@ -119,6 +120,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   templateUrl: './project-page.component.html',
   styleUrls: ['./project-page.component.scss'],
   imports: [
+    CloudProjectActionsComponent,
     SharedEvidenceLinkComponent,
     SourceEntriesComponent,
     ProjectChallengesComponent,
