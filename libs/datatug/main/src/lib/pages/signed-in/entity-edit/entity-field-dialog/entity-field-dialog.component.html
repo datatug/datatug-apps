@@ -3,11 +3,21 @@
 </ion-header>
 <ion-list>
   <ion-item>
-    <ion-input placeholder="Field ID" name="id" [(ngModel)]="fieldId" />
+    <ion-input
+      label="Field ID"
+      labelPlacement="stacked"
+      name="id"
+      [(ngModel)]="fieldId"
+    />
   </ion-item>
   <ion-item>
-    <ion-label>Type</ion-label>
-    <ion-select name="type" interface="popover" [(ngModel)]="fieldType">
+    <ion-select
+      label="Type"
+      labelPlacement="stacked"
+      name="type"
+      interface="popover"
+      [(ngModel)]="fieldType"
+    >
       <ion-select-option value="boolean">Boolean</ion-select-option>
       <ion-select-option value="string">String</ion-select-option>
       <ion-select-option value="text">Text</ion-select-option>
@@ -19,12 +29,23 @@
     </ion-select>
   </ion-item>
   <ion-item>
-    <ion-label position="stacked">Names pattern (regexp)</ion-label>
-    <ion-input [(ngModel)]="regexPattern" />
+    <ion-input
+      label="Names pattern (regexp)"
+      labelPlacement="stacked"
+      [(ngModel)]="regexPattern"
+    />
   </ion-item>
 </ion-list>
 
 <div class="ion-padding">
-  <ion-button (click)="complete()">Add property</ion-button>
-  <ion-button (click)="cancel()" color="medium">Cancel</ion-button>
+  <ion-button
+    expand="block"
+    data-testid="add-property"
+    [disabled]="!canAdd()"
+    (click)="complete()"
+    >Add property</ion-button
+  >
+  <ion-button expand="block" fill="clear" color="medium" (click)="cancel()"
+    >Cancel</ion-button
+  >
 </div>

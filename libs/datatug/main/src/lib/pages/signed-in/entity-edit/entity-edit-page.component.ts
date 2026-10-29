@@ -21,9 +21,11 @@ import {
   IonIcon,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
+  IonSpinner,
   IonText,
   IonTitle,
   IonToolbar,
@@ -37,6 +39,8 @@ import { IProjectContext } from '../../../nav/nav-models';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
+import { DatatugServicesStoreModule } from '../../../services/repo/datatug-services-store.module';
+import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { EntityService } from '../../../services/unsorted/entity.service';
 import { EntityFieldDialogComponent } from './entity-field-dialog/entity-field-dialog.component';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
@@ -45,6 +49,10 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
   selector: 'sneat-datatug-entity-edit',
   templateUrl: './entity-edit-page.component.html',
   imports: [
+    // `EntityService` is a plain `@Injectable()` provided by these modules (it needs `StoreApiService`), and no
+    // ancestor route supplies them: without them opening this page threw NG0201 (see entity-page.component.ts).
+    DatatugServicesStoreModule,
+    DatatugServicesUnsortedModule,
     FormsModule,
     SneatErrorCardComponent,
     IonHeader,
@@ -56,6 +64,7 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
     IonTitle,
     IonCard,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonInput,
     IonList,
@@ -63,6 +72,7 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
     IonIcon,
     JsonPipe,
     IonBadge,
+    IonSpinner,
     IonText,
   ],
 })
@@ -90,6 +100,11 @@ export class EntityEditPageComponent implements OnDestroy {
   @ViewChild('nameInput') nameInput?: IonInput;
   public error: unknown;
   public showNewPropForm = false;
+  /** The name field was left or a create was tried: only then is a missing name reported. */
+  readonly nameTouched = signal(false);
+  readonly creating = signal(false);
+  readonly createError = signal<string | undefined>(undefined);
+  readonly nameValid = () => !!this.entity().title?.trim();
   private readonly destroyed = new Subject<void>();
 
   constructor() {
@@ -138,13 +153,24 @@ export class EntityEditPageComponent implements OnDestroy {
   }
 
   createEntity(): void {
+    this.nameTouched.set(true);
     const project = this.project();
-    if (!project) {
+    const title = this.entity().title?.trim();
+    if (!project || !title || this.creating()) {
+      return;
+    }
+    this.creating.set(true);
+    this.createError.set(undefined);
+    // The agent keys an entity file by its ID: the name without spaces or punctuation (`Customer orders` → `CustomerOrders`).
+    const id = entityIdFromTitle(title);
+    if (!id) {
+      this.creating.set(false);
+      this.createError.set('Use letters or digits in the name.');
       return;
     }
     try {
       this.entityService
-        .createEntity(project.ref, this.entity())
+        .createEntity(project.ref, { ...this.entity(), id, title })
         .subscribe({
           next: (value) => {
             this.datatugNavService.goEntity(project, {
@@ -152,14 +178,19 @@ export class EntityEditPageComponent implements OnDestroy {
               title: value.dbo?.title,
             });
           },
+          error: (e) => {
+            this.creating.set(false);
+            this.createError.set(
+              'The entity could not be created. Check the connection and try again.',
+            );
+            this.errorLogger.logError(e, 'Failed to create entity');
+          },
         });
     } catch (e) {
+      this.creating.set(false);
+      this.createError.set('The entity could not be created.');
       this.errorLogger.logError(e, 'Failed to create entity');
     }
-  }
-
-  saveEntityChanges(): void {
-    // TODO: Implement entity changes save logic
   }
 
   async addProperty(event: Event) {
@@ -168,9 +199,12 @@ export class EntityEditPageComponent implements OnDestroy {
       event,
     });
     popover.onDidDismiss().then((response) => {
+      // Cancel and backdrop dismissals carry no property: only a saved one is added.
+      const field = response.role === 'save' ? (response.data as IEntityFieldDef | undefined) : undefined;
+      if (!field) return;
       this.entity.update((entity) => ({
         ...entity,
-        fields: [...entity.fields, response.data as IEntityFieldDef],
+        fields: [...entity.fields, field],
       }));
     });
     return await popover.present();
@@ -185,5 +219,15 @@ export class EntityEditPageComponent implements OnDestroy {
 
   protected updateEntityTitle(title: string): void {
     this.entity.update((entity) => ({ ...entity, title }));
+    this.createError.set(undefined);
   }
+}
+
+/** `Customer orders` → `CustomerOrders`; empty when the name has no letter or digit. */
+export function entityIdFromTitle(title: string): string {
+  return title
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join('');
 }

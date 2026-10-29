@@ -5,7 +5,6 @@ import {
   IonHeader,
   IonInput,
   IonItem,
-  IonLabel,
   IonList,
   IonSelect,
   IonSelectOption,
@@ -25,7 +24,6 @@ import { DataType } from '../../../../models/definition/types';
     IonList,
     IonItem,
     IonInput,
-    IonLabel,
     IonSelect,
     IonSelectOption,
     FormsModule,
@@ -40,11 +38,16 @@ export class EntityFieldDialogComponent {
   protected fieldType?: DataType;
   protected regexPattern?: string;
 
+  /** A property needs both a Field ID and a Type. */
+  canAdd(): boolean {
+    return !!this.fieldType && !!this.fieldId.trim();
+  }
+
   complete(): void {
-    if (!this.fieldType) {
+    if (!this.fieldType || !this.canAdd()) {
       return;
     }
-    let data: IEntityFieldDef = { id: this.fieldId, type: this.fieldType };
+    let data: IEntityFieldDef = { id: this.fieldId.trim(), type: this.fieldType };
     if (this.regexPattern) {
       data = { ...data, namePattern: { regexp: this.regexPattern } };
     }

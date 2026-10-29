@@ -376,6 +376,12 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
         ),
       ).not.toBeNull();
     });
+    it('keeps New entity for a local-agent project with a read-only catalog, linking the entity-file page', async () => {
+      service.catalog.mockReturnValue(of({ ...catalog, writable: false }));
+      project.next({ ref: { storeId: 'localhost:8989', projectId: 'p1' } });
+      const fixture = await render();
+      expect(fixture.componentInstance.newEntityHref()).toMatch(/\/project\/p1\/new-entity$/);
+    });
   });
   it('loads a cold field URL and returns to its entity; folder query links retain their ID', async () => {
     data.next({ meaningMode: 'field' });
