@@ -160,33 +160,41 @@
                   placeholder="customer-id"
                   helperText="Lowercase letters and numbers, separated by hyphens. IDs stay stable."
                 />
+                @if (fieldError('conceptId'); as message) {
+                  <ion-label color="danger" role="alert">{{ message }}</ion-label>
+                }
                 <ion-input
                   label="Name"
                   labelPlacement="stacked"
                   formControlName="name"
                 />
+                @if (fieldError('name'); as message) {
+                  <ion-label color="danger" role="alert">{{ message }}</ion-label>
+                }
                 <ion-textarea
                   label="Description"
                   labelPlacement="stacked"
                   formControlName="description"
                   [autoGrow]="true"
                 />
-                @if (submitted() && form.invalid) {
-                  <p role="alert">
-                    Enter an ID, name and description. Use lowercase letters,
-                    numbers and hyphens for the ID.
-                  </p>
+                @if (fieldError('description'); as message) {
+                  <ion-label color="danger" role="alert">{{ message }}</ion-label>
                 }
-                <div class="actions">
-                  <ion-button
-                    fill="clear"
-                    [routerLink]="link(backHref())"
-                    [disabled]="pending()"
-                    >Cancel</ion-button
-                  ><ion-button type="submit" [disabled]="pending()">{{
-                    pending() ? 'Saving…' : 'Create'
-                  }}</ion-button>
-                </div>
+                <ion-button
+                  type="submit"
+                  expand="block"
+                  class="ion-margin-top"
+                  [disabled]="pending()"
+                  >{{ pending() ? 'Saving…' : 'Create' }}</ion-button
+                >
+                <ion-button
+                  expand="block"
+                  fill="clear"
+                  color="medium"
+                  [routerLink]="link(backHref())"
+                  [disabled]="pending()"
+                  >Cancel</ion-button
+                >
               </fieldset>
             </form>
           </ion-card>
