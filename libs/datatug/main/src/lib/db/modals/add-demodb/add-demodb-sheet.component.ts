@@ -24,6 +24,7 @@ import { checkmarkCircleOutline, closeOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import type { IProjectRef } from '../../../core/project-context';
 import type { QueryConnectionDescriptor } from '../../../queries/query-dispatch';
+import { CliPointerComponent } from '../../../components/cli-pointer/cli-pointer.component';
 import {
   CLOUD_DEMO_DB_PICKS,
   CloudProjectApiService,
@@ -36,6 +37,9 @@ addIcons({ checkmarkCircleOutline, closeOutline });
 export interface AddDemoDbResult {
   readonly demoDb: CloudDemoDb;
 }
+
+const LIST_UNREADABLE =
+  "Couldn't read this project's database list. Reload and try again.";
 
 function statusOf(error: unknown): number | undefined {
   const status = (error as { status?: unknown })?.status;
@@ -73,6 +77,7 @@ function hasDemoDb(
     IonItem,
     IonLabel,
     IonSpinner,
+    CliPointerComponent,
   ],
   template: `
     <ion-header>
@@ -110,7 +115,8 @@ function hasDemoDb(
             } @else {
               <ion-button
                 slot="end"
-                [disabled]="!!saving() || loading()"
+                fill="outline"
+                [disabled]="!!saving() || loading() || listUnreadable()"
                 (click)="pick(sample.demoDb)"
               >
                 @if (saving() === sample.demoDb) {
@@ -132,6 +138,7 @@ function hasDemoDb(
           {{ message }}
         </p>
       }
+      <sneat-datatug-cli-pointer />
     </ion-content>
   `,
 })
@@ -145,6 +152,8 @@ export class AddDemoDbSheetComponent implements OnInit {
   protected readonly saving = signal<CloudDemoDb | undefined>(undefined);
   protected readonly added = signal<readonly CloudDemoDb[]>([]);
   protected readonly error = signal<string | undefined>(undefined);
+  /** The catalog or its revision could not be read: a save cannot be sent without `ifMatch`. */
+  protected readonly listUnreadable = signal(false);
   private revision?: string;
   /** One operation id per pick until it succeeds, so retrying a lost response replays the same save. */
   private readonly operations = new Map<CloudDemoDb, string>();
@@ -163,6 +172,9 @@ export class AddDemoDbSheetComponent implements OnInit {
     try {
       const catalog = await firstValueFrom(this.api.connectionCatalog(ref));
       this.revision = catalog.revision;
+      this.listUnreadable.set(!catalog.revision);
+      if (!catalog.revision) this.error.set(LIST_UNREADABLE);
+      else if (this.error() === LIST_UNREADABLE) this.error.set(undefined);
       this.added.set(
         this.picks
           .map((pick) => pick.demoDb)
@@ -170,6 +182,9 @@ export class AddDemoDbSheetComponent implements OnInit {
       );
       return catalog.connections;
     } catch {
+      this.revision = undefined;
+      this.listUnreadable.set(true);
+      this.error.set(LIST_UNREADABLE);
       return [];
     }
   }
@@ -180,6 +195,10 @@ export class AddDemoDbSheetComponent implements OnInit {
     this.saving.set(demoDb);
     this.error.set(undefined);
     try {
+      if (!this.revision) {
+        await this.readCatalog();
+        if (!this.revision) return; // The sheet says why; nothing is sent without a revision.
+      }
       await this.save(ref, demoDb, true);
       this.operations.delete(demoDb);
       this.added.update((list) => [...list, demoDb]);
@@ -188,6 +207,7 @@ export class AddDemoDbSheetComponent implements OnInit {
       await this.modal.dismiss(result);
     } catch (error) {
       const status = statusOf(error);
+      if (this.listUnreadable()) return;
       this.error.set(
         status === 403
           ? 'Adding a database needs the owner or contributor role on this project.'
@@ -210,13 +230,11 @@ export class AddDemoDbSheetComponent implements OnInit {
       operationId = crypto.randomUUID();
       this.operations.set(demoDb, operationId);
     }
+    const ifMatch = this.revision;
+    if (!ifMatch) throw new Error(LIST_UNREADABLE);
     try {
       await firstValueFrom(
-        this.api.saveDemoConnection(ref, {
-          demoDb,
-          operationId,
-          ...(this.revision ? { ifMatch: this.revision } : {}),
-        }),
+        this.api.saveDemoConnection(ref, { demoDb, operationId, ifMatch }),
       );
     } catch (error) {
       if (statusOf(error) !== 409 || !retryOnConflict) throw error;

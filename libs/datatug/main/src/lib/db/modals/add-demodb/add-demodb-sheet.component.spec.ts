@@ -67,7 +67,10 @@ describe('Add database sheet of a DataTug Cloud project', () => {
       ),
     ].map((el) => (el as HTMLElement).dataset['testid']);
     expect(picks).toEqual(['demodb-pick-chinook', 'demodb-pick-northwind']);
-    expect(text(h)).not.toMatch(/Host name|Port|SQL Server/);
+    expect(text(h)).not.toMatch(/Host name|>Port</);
+    expect(
+      h.fixture.nativeElement.querySelector('ion-input, ion-select'),
+    ).toBeNull();
   });
 
   it('saves Chinook with save_connection {demoDb} and the revision read, then refreshes the lists and closes', async () => {
@@ -189,5 +192,51 @@ describe('Add database sheet of a DataTug Cloud project', () => {
     pending.complete();
     await done;
     expect(h.dismiss).toHaveBeenCalled();
+  });
+
+  it('never sends a save without the catalog revision and says to reload', async () => {
+    const h = await setup([{ connections: [] }]);
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    expect(text(h)).toContain(
+      "Couldn't read this project's database list. Reload and try again.",
+    );
+    await h.component.pick('chinook');
+    await h.fixture.whenStable();
+    expect(h.saveDemoConnection).not.toHaveBeenCalled();
+    expect(h.dismiss).not.toHaveBeenCalled();
+    expect(text(h)).toContain("Couldn't read this project's database list");
+  });
+
+  it('says the same when the catalog read fails', async () => {
+    const h = await setup();
+    h.connectionCatalog.mockReturnValue(
+      throwError(() => ({ status: 503 })) as never,
+    );
+    await (
+      h.component as unknown as { readCatalog(): Promise<unknown> }
+    ).readCatalog();
+    await h.component.pick('northwind');
+    await h.fixture.whenStable();
+    expect(h.saveDemoConnection).not.toHaveBeenCalled();
+    expect(text(h)).toContain("Couldn't read this project's database list");
+  });
+
+  it('uses outline Add buttons and shows the CLI pointer below the picks', async () => {
+    const h = await setup();
+    const add = h.fixture.nativeElement.querySelector(
+      '[data-testid=demodb-pick-chinook] ion-button',
+    ) as HTMLElement;
+    expect(add.getAttribute('fill')).toBe('outline');
+    const pointer = h.fixture.nativeElement.querySelector(
+      'sneat-datatug-cli-pointer',
+    ) as HTMLElement;
+    expect(pointer).not.toBeNull();
+    const picks = h.fixture.nativeElement.querySelector(
+      '[data-testid=demodb-picks]',
+    ) as HTMLElement;
+    expect(
+      picks.compareDocumentPosition(pointer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

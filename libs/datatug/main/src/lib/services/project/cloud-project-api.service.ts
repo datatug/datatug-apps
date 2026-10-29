@@ -40,17 +40,32 @@ export const CLOUD_DEMO_DB_PICKS = [
 
 export type CloudDemoDb = (typeof CLOUD_DEMO_DB_PICKS)[number]['demoDb'];
 
-/** A Space project's own connection catalog, with the `connectionsRevision` its `ETag` carries. */
+/** A Space project's own connection catalog, with its `connectionsRevision`. */
 export interface ProjectConnectionCatalog {
   readonly connections: readonly QueryConnectionDescriptor[];
-  /** Absent when the server sent no readable `ETag`; a save then goes without `ifMatch`. */
+  /**
+   * The body's `connectionsRevision`, else the `ETag` (cross-origin reads see it only when the server exposes it).
+   * Absent when neither is readable: a save needs it as `ifMatch`, so none is sent.
+   */
   readonly revision?: string;
 }
 
 export interface SaveDemoConnectionRequest {
   readonly demoDb: CloudDemoDb;
   readonly operationId: string;
-  readonly ifMatch?: string;
+  /** The catalog revision read; the server refuses a save without it. */
+  readonly ifMatch: string;
+}
+
+/** The body's `connectionsRevision`: a positive whole number, sent back as the `ifMatch` string. */
+export function catalogRevisionFromBody(value: unknown): string | undefined {
+  if (typeof value === 'number')
+    return Number.isSafeInteger(value) && value >= 1
+      ? String(value)
+      : undefined;
+  return typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value)
+    ? value
+    : undefined;
 }
 
 /** `"7"` or `W/"7"` → `7`; anything else is no revision. */
@@ -123,23 +138,24 @@ export class CloudProjectApiService {
     return defer(() =>
       this.api.getResponse<{
         readonly connections?: readonly QueryConnectionDescriptor[];
+        readonly connectionsRevision?: number;
       }>(
         'datatug/projects/connection_catalog',
         new HttpParams({ fromObject: spaceScope(ref) }),
       ),
     ).pipe(
       map((response) => {
-        const body =
-          response instanceof HttpResponse
-            ? response.body
-            : (response as unknown as { connections?: unknown });
+        const body = (
+          response instanceof HttpResponse ? response.body : response
+        ) as { connections?: unknown; connectionsRevision?: unknown } | null;
         const connections = Array.isArray(body?.connections)
           ? (body.connections as readonly QueryConnectionDescriptor[])
           : [];
         const revision =
-          response instanceof HttpResponse
+          catalogRevisionFromBody(body?.connectionsRevision) ??
+          (response instanceof HttpResponse
             ? catalogRevisionFromETag(response.headers.get('ETag'))
-            : undefined;
+            : undefined);
         return { connections, ...(revision ? { revision } : {}) };
       }),
     );
@@ -154,7 +170,7 @@ export class CloudProjectApiService {
       this.api.post<unknown>('datatug/connections/save_connection', {
         ...spaceScope(ref),
         operationId: request.operationId,
-        ...(request.ifMatch !== undefined ? { ifMatch: request.ifMatch } : {}),
+        ifMatch: request.ifMatch,
         demoDb: request.demoDb,
       }),
     );

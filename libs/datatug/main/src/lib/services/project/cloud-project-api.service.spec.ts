@@ -1,11 +1,12 @@
 import { HttpHeaders, HttpParams, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom, of } from 'rxjs';
+import { type Observable, firstValueFrom, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { DatatugApiService } from '../base/datatug-api.service';
 import {
   CLOUD_DEMO_DB_PICKS,
   CloudProjectApiService,
+  catalogRevisionFromBody,
   catalogRevisionFromETag,
 } from './cloud-project-api.service';
 
@@ -15,19 +16,24 @@ function setup(response: unknown = {}) {
     void body;
     return of(response);
   });
-  const getResponse = vi.fn((endpoint: string, params: HttpParams) => {
-    void endpoint;
-    void params;
-    return of(
-      new HttpResponse({
-        body: {
-          format: 'datatug-demo-connections/v1',
-          connections: [{ id: 'chinook-sqlite' }],
-        },
-        headers: new HttpHeaders({ ETag: '"3"' }),
-      }),
-    );
-  });
+  const getResponse = vi.fn(
+    (
+      endpoint: string,
+      params: HttpParams,
+    ): Observable<HttpResponse<unknown>> => {
+      void endpoint;
+      void params;
+      return of<HttpResponse<unknown>>(
+        new HttpResponse({
+          body: {
+            format: 'datatug-demo-connections/v1',
+            connections: [{ id: 'chinook-sqlite' }],
+          },
+          headers: new HttpHeaders({ ETag: '"3"' }),
+        }),
+      );
+    },
+  );
   TestBed.configureTestingModule({
     providers: [
       { provide: DatatugApiService, useValue: { post, getResponse } },
@@ -86,6 +92,43 @@ describe('CloudProjectApiService', () => {
     );
   });
 
+  it('prefers the body connectionsRevision over the ETag', async () => {
+    const h = setup();
+    h.getResponse.mockReturnValueOnce(
+      of(
+        new HttpResponse({
+          body: { connections: [], connectionsRevision: 5 },
+          headers: new HttpHeaders({ ETag: '"3"' }),
+        }),
+      ),
+    );
+    expect(await firstValueFrom(h.service.connectionCatalog(ref))).toEqual({
+      connections: [],
+      revision: '5',
+    });
+  });
+
+  it('has no revision when neither the body nor a readable ETag carries one', async () => {
+    const h = setup();
+    h.getResponse.mockReturnValueOnce(
+      of(new HttpResponse({ body: { connections: [] } })),
+    );
+    expect(await firstValueFrom(h.service.connectionCatalog(ref))).toEqual({
+      connections: [],
+    });
+  });
+
+  it.each([
+    [7, '7'],
+    ['7', '7'],
+    [0, undefined],
+    [1.5, undefined],
+    ['07', undefined],
+    [undefined, undefined],
+  ])('reads body revision %j as %j', (value, revision) => {
+    expect(catalogRevisionFromBody(value)).toBe(revision);
+  });
+
   it('saves a DemoDB pick through save_connection with the revision read', async () => {
     const h = setup();
     await firstValueFrom(
@@ -111,7 +154,7 @@ describe('CloudProjectApiService', () => {
       firstValueFrom(
         h.service.saveDemoConnection(
           { storeId: 'firestore', projectId: 'p' },
-          { demoDb: 'chinook', operationId: 'o' },
+          { demoDb: 'chinook', operationId: 'o', ifMatch: '1' },
         ),
       ),
     ).rejects.toThrow('own Space');
