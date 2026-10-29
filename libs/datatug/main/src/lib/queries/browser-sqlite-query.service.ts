@@ -86,8 +86,9 @@ export function browserSqliteTables(rows: readonly (readonly (string | number | 
  * `@dalgo/core` `tugqlToYaml` and unwrapped from its `tugqtree` envelope.
  */
 export function browserTugqlDocument(request: ITextQueryRequest): unknown {
-  if (isTugqlYamlRequest(request)) return request.text;
-  const converted = tugqlToYaml(request.text);
+  const text = request.text;
+  if (isTugqlYamlRequest(request)) return text;
+  const converted = tugqlToYaml(text);
   if (!converted.yaml)
     throw new QueryDispatchError(`This TugQL query cannot run on this database: ${converted.diagnostics[0]?.message ?? 'it is invalid'}.`);
   const tree = parseYaml(converted.yaml) as { readonly format?: unknown; readonly query?: unknown } | null;
