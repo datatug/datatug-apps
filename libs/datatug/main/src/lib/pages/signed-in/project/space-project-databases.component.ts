@@ -5,6 +5,7 @@ import {
   effect,
   inject,
   input,
+  output,
   signal,
   untracked,
 } from '@angular/core';
@@ -27,6 +28,12 @@ import { ProjectItemCreationService } from '../../../services/project/project-it
 import { findDemoSqliteDataset } from '../../../queries/demo-sqlite-catalog';
 
 addIcons({ serverOutline });
+
+/** What the tab read: the project's first database, or undefined when it has none. */
+export interface FirstProjectConnection {
+  readonly projectRef: IProjectRef;
+  readonly connectionId: string | undefined;
+}
 
 /** One row of the Databases tab: a connection of the project's own catalog and where it opens. */
 interface DatabaseRow {
@@ -145,6 +152,11 @@ export class SpaceProjectDatabasesComponent {
   private readonly api = inject(CloudProjectApiService);
   private readonly creation = inject(ProjectItemCreationService);
   readonly projectRef = input<IProjectRef | undefined>(undefined);
+  /**
+   * The first database each successful catalog read finds, so the Overview's intro panel can link its Browse stage
+   * with no catalog read of its own (journey REQ video-panel).
+   */
+  readonly firstConnection = output<FirstProjectConnection>();
   protected readonly rows = signal<readonly DatabaseRow[] | undefined>(
     undefined,
   );
@@ -184,11 +196,14 @@ export class SpaceProjectDatabasesComponent {
     this.read = this.api.connectionCatalog(ref).subscribe({
       next: (catalog) => {
         if (!equalProjectRef(ref, this.projectRef())) return;
-        this.rows.set(
-          catalog.connections
-            .map((connection) => databaseRow(ref, connection))
-            .filter((row): row is DatabaseRow => !!row),
-        );
+        const rows = catalog.connections
+          .map((connection) => databaseRow(ref, connection))
+          .filter((row): row is DatabaseRow => !!row);
+        this.rows.set(rows);
+        this.firstConnection.emit({
+          projectRef: ref,
+          connectionId: rows[0]?.id,
+        });
       },
       error: (error: unknown) => {
         if (!equalProjectRef(ref, this.projectRef())) return;

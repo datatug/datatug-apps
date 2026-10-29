@@ -115,7 +115,10 @@
 
     <!-- first-cloud-project-journey: Share and the "What you can do and where to start" panel (Space projects only). -->
     <sneat-datatug-project-share-action [projectRef]="project()?.ref" />
-    <sneat-datatug-project-intro-panel [projectRef]="project()?.ref" />
+    <sneat-datatug-project-intro-panel
+      [projectRef]="project()?.ref"
+      [firstConnectionId]="firstConnectionId()"
+    />
 
     @if (activeTab() !== 'databases') {
       <sneat-source-entries class="overview-source-entries" />
@@ -350,7 +353,10 @@
       />
     } @else if (activeTab() === 'databases') {
       @if (cloudProject()) {
-        <sneat-datatug-space-project-databases [projectRef]="project()?.ref" />
+        <sneat-datatug-space-project-databases
+          [projectRef]="project()?.ref"
+          (firstConnection)="firstConnectionRead.set($event)"
+        />
       } @else if (projectItemsUnsupported()) {
         <sneat-datatug-list-card
           cardTitle="Databases"

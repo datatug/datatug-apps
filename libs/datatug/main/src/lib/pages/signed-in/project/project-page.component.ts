@@ -69,7 +69,10 @@ import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatu
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { qualifiedLocalReadVersionGuidance } from '../../../services/project/project-query-api.service';
 import { DemoDbConnectionsComponent } from './demo-db-connections.component';
-import { SpaceProjectDatabasesComponent } from './space-project-databases.component';
+import {
+  type FirstProjectConnection,
+  SpaceProjectDatabasesComponent,
+} from './space-project-databases.component';
 import { ProjectIntroPanelComponent } from './intro-panel/project-intro-panel.component';
 import { ProjectShareActionComponent } from '../../../sharing/project-share-action.component';
 import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
@@ -204,6 +207,17 @@ export class ProjectPageComponent
   protected readonly cloudProject = computed(
     () => this.spaceOverview() && this.project()?.summary?.dedicatedSpace === true,
   );
+  /** The first database the Databases tab last read; kept when the tab is left, dropped for another project. */
+  protected readonly firstConnectionRead = signal<
+    FirstProjectConnection | undefined
+  >(undefined);
+  /** The intro panel's Browse stage target, from the Databases tab's own read: no catalog read of its own. */
+  protected readonly firstConnectionId = computed(() => {
+    const read = this.firstConnectionRead();
+    return read && equalProjectRef(read.projectRef, this.project()?.ref)
+      ? read.connectionId
+      : undefined;
+  });
   private spaceBoardsRequested = false;
   private spaceCancel?: Observable<unknown>;
 

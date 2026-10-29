@@ -1,3 +1,4 @@
+import { By } from '@angular/platform-browser';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
 import { HttpClient } from '@angular/common/http';
 import { CUSTOM_ELEMENTS_SCHEMA, Provider } from '@angular/core';
@@ -1230,6 +1231,27 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     // Environments stay a personal/GitHub section; a Space project has no environment strip.
     expect(fixture.nativeElement.querySelector('.overview-environments')).toBeNull();
     expect(doubles.logError).not.toHaveBeenCalled();
+  });
+
+  it('hands the Databases tab\'s first database to the intro panel, for this project only', async () => {
+    const { fixture } = await createSpacePage();
+    const panel = () =>
+      fixture.nativeElement.querySelector('sneat-datatug-project-intro-panel') as { firstConnectionId?: string };
+    const databases = fixture.debugElement.query(By.css('sneat-datatug-space-project-databases'));
+    expect(panel().firstConnectionId).toBeUndefined();
+    databases.triggerEventHandler('firstConnection', {
+      projectRef: { storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' },
+      connectionId: 'chinook-sqlite',
+    });
+    await fixture.whenStable();
+    expect(panel().firstConnectionId).toBe('chinook-sqlite');
+    // A late read of another project never leaks into this one's panel.
+    databases.triggerEventHandler('firstConnection', {
+      projectRef: { storeId: 'firestore', projectId: 'other', spaceID: 'space-1' },
+      connectionId: 'northwind-sqlite',
+    });
+    await fixture.whenStable();
+    expect(panel().firstConnectionId).toBeUndefined();
   });
 
   it('reads Boards from the dev environment and Queries from the shared tree', async () => {
