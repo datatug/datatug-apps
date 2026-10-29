@@ -228,23 +228,23 @@ importers:
         specifier: 6.43.15
         version: 6.43.15
       '@dalgo/core':
-        specifier: github:dal-go/dalgo-js#436bc975524048b21de9886a498e3598aa730065
-        version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
+        specifier: github:dal-go/dalgo-js#c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+        version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       '@dalgo/firestore':
-        specifier: github:dal-go/dalgo-http-adapters#03fc4fadbd06c29f3d93df7a9d259de02860c0bf&path:/packages/firestore
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03fc4fadbd06c29f3d93df7a9d259de02860c0bf#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)(firebase@13.1.0)
+        specifier: github:dal-go/dalgo-http-adapters#57188a11fa7f202b32b6775962412d5496db0a2f&path:/packages/firestore
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)
       '@dalgo/indexeddb':
         specifier: github:dal-go/dalgo-http-adapters#519665be7bab21bae3c388eb2395afb8b6df1be9&path:/packages/indexeddb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/ovdb':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/ovdb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/sqlite-sql':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-sql
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/sqlite-wasm':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-wasm
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065))(@sqlite.org/sqlite-wasm@3.54.1-build1)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@sqlite.org/sqlite-wasm@3.54.1-build1)
       '@duckdb/duckdb-wasm':
         specifier: 1.33.1-dev57.0
         version: 1.33.1-dev57.0
@@ -289,7 +289,7 @@ importers:
         version: 1.2.5
       '@openvaultdb/inprocess':
         specifier: github:openvaultdb/openvaultdb-ts#2824d393cc4e7f5b5a11dc54c53f955c41d07387&path:/packages/inprocess
-        version: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)
+        version: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@pgsql/parser':
         specifier: 1.6.2
         version: 1.6.2
@@ -2340,13 +2340,13 @@ packages:
   '@dabh/diagnostics@2.0.8':
     resolution: {integrity: sha512-R4MSXTVnuMzGD7bzHdW2ZhhdPC/igELENcq5IjEverBvq5hn1SXCWcsi6eSsdWP0/Ur+SItRRjAktmdoX/8R/Q==}
 
-  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065':
-    resolution: {gitHosted: true, integrity: sha512-H/HSAIdgd6sifJTzBiRlFqTTNgVNkr+WdVDwc4lcpRMFb2Z3KtijS2tWMhD++SHi9jumlZaCqrYnM29jNyNr2A==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065}
+  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7':
+    resolution: {gitHosted: true, integrity: sha512-AuHjjKVxMJckOvSy/2haTpJb92OypxlIAst4nVQkNgMkGpx60uMwztyQvL+JEeT5748QR2Ni1275SgKkzr4Ltg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7}
     version: 0.8.0
     engines: {node: '>=20'}
 
-  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03fc4fadbd06c29f3d93df7a9d259de02860c0bf#path:/packages/firestore':
-    resolution: {gitHosted: true, integrity: sha512-QbWZf/FqDrdWFqI2W0HnCPPolq6kdwMS9LYlJvfi5vGcueMgD1SGChDWGF7RVeuX2l1wKHDsP63H4unNU0AF5Q==, path: /packages/firestore, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03fc4fadbd06c29f3d93df7a9d259de02860c0bf}
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f#path:/packages/firestore':
+    resolution: {gitHosted: true, integrity: sha512-jP57fHDG2H9QExshp1n6lAd0blUB+csKuDXH3BJ975lA1hf9tK4S3c31Ms9makXhaR+rgCESF9gEnq775pjFhw==, path: /packages/firestore, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f}
     version: 0.3.0
     engines: {node: '>=20'}
     peerDependencies:
@@ -13706,32 +13706,32 @@ snapshots:
       enabled: 2.0.0
       kuler: 2.0.0
 
-  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065':
+  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7':
     dependencies:
       yaml: 2.9.1
 
-  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03fc4fadbd06c29f3d93df7a9d259de02860c0bf#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)(firebase@13.1.0)':
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       firebase: 13.1.0
 
-  '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)':
+  '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)':
+  '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       yaml: 2.9.1
 
-  '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)':
+  '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
+  '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
-      '@dalgo/sqlite-sql': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      '@dalgo/sqlite-sql': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
     optionalDependencies:
       '@sqlite.org/sqlite-wasm': 3.54.1-build1
 
@@ -15462,9 +15462,9 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.39.0': {}
 
-  '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065)':
+  '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/436bc975524048b21de9886a498e3598aa730065
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       yaml: 2.9.1
 
   '@oslojs/encoding@1.1.0': {}
