@@ -249,10 +249,11 @@ The Overview gets a Share action at the `share` route. Share and join follow the
    - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Nothing is written, and the invite stays pending.
 6. When allowed, the server claims the invite through the invitus facade, writes the project role edge from the pending record, and turns the project `protected` on the first join.
 
-**Invites are product-gated** (founder, 2026-10-29: "Gate the invites"). DataTug's join page is the only way in. `create_cloud_project` gates the project's dedicated Space (`inviteGate: "datatug.project_join"`), so every invite into it, whichever Sneat route mints it, is refused by Sneat's generic accept and decline (`403 invite_gated`, nothing written). Only `join_project` claims it, after its plan check. The DataTug app never calls `accept_personal_invite` for a DataTug invite. If the link is opened in another Sneat app's join page, that page shows the refusal until it maps `invite_gated` to a hint to open the link in DataTug (a Sneat app follow-up). Backend REQ share-and-join and sneat-core-modules feature `invite-product-gate` hold the server rules.
 7. It returns the project ref. The page navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
 
 The DataTug join page does not use `JoinSpacePageComponent`. That component calls `accept_personal_invite` directly and then navigates away.
+
+**Invites are product-gated** (founder, 2026-10-29: "Gate the invites"). DataTug's join page is the only way in. `create_cloud_project` gates the project's dedicated Space (`inviteGate: "datatug.project_join"`), so every invite into it, whichever Sneat route mints it, is refused by Sneat's generic accept and decline (`403 invite_gated`, nothing written). Only `join_project` claims it, after its plan check. The DataTug app never calls `accept_personal_invite` for a DataTug invite. If the link is opened in another Sneat app's join page, that page shows the refusal until it maps `invite_gated` to a hint to open the link in DataTug (a Sneat app follow-up). Backend REQ share-and-join and sneat-core-modules feature `invite-product-gate` hold the server rules.
 
 **Owner view.** The Share view lists members and pending invites from `GET /v0/datatug/projects/project_access`. A pending invite shows why it is waiting. The copy comes from one mapping of the backend `wouldJoin` value: `needs_pro` reads "Needs Pro: yours or your friend's", `owner_quota_full` reads "Your Pro quota is full", and `allowed` reads "Not accepted yet". The reason is computed when read; nothing records it.
 
@@ -332,7 +333,7 @@ This feature stays away from the Overview toolbar and those two calls. Delete an
 
 ### REQ: space-project-delete-archive
 
-**Delete is postponed; archive ships** (founder, 2026-10-29: "Let's postpone delete. Archive only"). The Space-project ⋯ menu offers Archive/Unarchive only (commit `cb9c2d1e`; reverting it restores Delete), and datatug-cloud binds an archive-only lifecycle service, so a Space `delete_project` answers `503`. Personal cloud projects keep Delete-when-empty (#628). AC space-project-delete is deferred.
+**Delete is postponed; archive ships** (founder, 2026-10-29: "Let's postpone delete. Archive only"). The Space-project ⋯ menu offers Archive/Unarchive only (commit `cb9c2d1e`; reverting it restores Delete), and datatug-cloud binds an archive-only lifecycle service (branch `fcp-cloud-wiring`, landing with this feature), so a Space `delete_project` answers `503`. Personal cloud projects keep Delete-when-empty (#628). AC space-project-delete is deferred.
 
 **Owner.** The "DataTug project creation error handling" session (task `cloud-project-delete-archive`) builds this as its follow-up after `datatug/datatug-apps#628` (founder, 2026-10-29: "Yes, hand it over"). This feature's builders implement only three parts of it:
 
@@ -344,9 +345,9 @@ This feature stays away from the Overview toolbar and those two calls. Delete an
 
 - **Client.** Reuse `CloudProjectActionsComponent` from #628. It gates on `isPersonalCloud(ref)` and calls two `ProjectService` methods. Add a branch on `ref.spaceID` that calls the Space-project endpoints. The actions show for the project role `owner` only, and they work even when the owner's paid plan has ended.
 - **Archive.** Archive hides the project from every member's lists, reversibly, by setting the `archived` flag on their briefs. The Space, its members, the role edges and pending invites stay. Restore brings it back. Archive releases no quota.
-- **Delete.** Delete needs a confirmation that names the project. It removes the project and all its DataTug data, removes every member's access and brief, and releases the project's quota. Retained history does not block it.
+- **Delete (postponed, not shipping).** Delete needs a confirmation that names the project. It removes the project and all its DataTug data, removes every member's access and brief, and releases the project's quota. Retained history does not block it.
 - **Invites.** Pending invites of a deleted or archived project are refused by `join_project`. Revoking them in invitus needs a new public revoke facade in `sneat-co/sneat-core-modules`.
-- **The Space on delete.** The Space is deleted only when two things are both true:
+- **The Space on delete (postponed).** The Space is deleted only when two things are both true:
   - the project record carries `dedicatedSpace: true`, which Delete reads before it removes the record. Spaces themselves carry no dedicated marker, since `GroupKind` is only general, friends, event or housemates;
   - the Space holds nothing but this project's own data and its own contactus and invitus records (its members and invites).
 
@@ -455,6 +456,8 @@ Given a Free owner and a Free friend, when the friend presses Join, then:
 
 Given a DataTug invite link, when the friend joins on DataTug's join page, then the app checks with `POST join_eligibility` (pin in the body, never in a URL) and joins with `join_project`; it never calls Sneat's `accept_personal_invite`. Given the same invite claimed through Sneat's generic `accept_personal_invite`, then the claim is refused with `403 invite_gated`, the friend does not become a Space member, and the invite stays pending for `join_project`.
 
+Verifies: app `libs/datatug/main/src/lib/sharing/project-sharing.service.spec.ts` (POST with the pin in the body, no pin in any URL) and `apps/datatug-app/src/app/join/datatug-join-page.component.spec.ts` (its `InviteService` stub offers only `getSpaceJoinInfo`, so an accept call would throw); the generic refusal is verified on the server by backend AC invite-gated-generic-accept-refused.
+
 ### AC: video-panel-privacy-and-states
 
 Given a configured Overview film, when the Overview loads, then no request goes to any YouTube host until the poster is clicked, and the click opens `youtube-nocookie.com`. The poster `img` has `width` and `height`. With an `ru` UI language, the RU film plays.
@@ -507,7 +510,8 @@ It runs in two variants:
 - GitHub-store and agent-served projects.
 - Recording and publishing the film.
 - Moving existing personal cloud projects into Spaces.
-- Building delete and archive. They are specified here, but the `cloud-project-delete-archive` session builds them ([REQ:space-project-delete-archive](#req-space-project-delete-archive)).
+- Building archive, which the `cloud-project-delete-archive` session builds ([REQ:space-project-delete-archive](#req-space-project-delete-archive)).
+- Space-project delete: postponed (founder, 2026-10-29). Its rules stay specified there for when it returns.
 
 ## Later
 
@@ -524,7 +528,9 @@ These are cut to keep the film's path lean. Each is a separate follow-up.
 
 ## Open Questions
 
-None at this time.
+- **Lapsed Pro keeps direct read.** A friend who joined on their own Pro keeps Space-level direct read of the project after that Pro ends; DataTug's API refuses them. Accepted for v1 (founder, 2026-10-29, "Gate the invites", option A: Firestore rules unchanged).
+- **Sneat app join page.** A DataTug link opened in another Sneat app's join page shows a bare refusal. Recommendation: Sneat's `JoinSpacePage` maps `invite_gated` to "open this invite in DataTug" (a Sneat app follow-up). The invitee also cannot decline a gated invite there.
+- **Owner-configured SSO.** If a Pro owner turns on paid SSO for a project's Space, SSO users join without `join_project` and skip the owner-quota charge. Out of scope for v1; see backend Open Questions.
 
 ---
 *This document follows the https://specscore.md/feature-specification*
