@@ -297,10 +297,11 @@ export const datatugProjectRoutes: Routes = [
     redirectTo: 'meanings',
   },
   {
-    // The old orphan "New entity" page is gone; meanings/new-entity is the one create-entity form.
     path: 'new-entity',
-    pathMatch: 'full',
-    redirectTo: 'meanings/new-entity',
+    loadComponent: () =>
+      import('../pages/signed-in/entity-edit/entity-edit-page.component').then(
+        (m) => m.EntityEditPageComponent,
+      ),
   },
   {
     path: 'environments',
