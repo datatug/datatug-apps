@@ -11,7 +11,7 @@ import { ProjectQueryApiService } from '../services/project/project-query-api.se
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { DetectiveClientService } from '../detective/detective-client.service';
 import { isBrowserFixtureConnection, QueryDispatchError, type QueryConnectionDescriptor } from './query-dispatch';
-import { QueryDispatchService } from './query-dispatch.service';
+import { QueryDispatchService, runnableEnvironment } from './query-dispatch.service';
 import { browserSqliteTables, browserTugqlDocument, compileBrowserTugQL } from './browser-sqlite-query.service';
 import { executeBrowserSqlite, type BrowserSqliteWorkerRequest } from './browser-sqlite-query.worker';
 
@@ -43,13 +43,15 @@ describe('browser SQLite TugQL on a DataTug Cloud project', () => {
   let fetches: string[];
   let workers: number;
   let statements: string[];
+  let catalogReads: number;
   beforeEach(async () => {
+    catalogReads = 0;
     fetches = [];
     workers = 0;
     statements = [];
     const SQL = await initSqlJs();
     TestBed.configureTestingModule({ providers: [provideHttpClient(),
-      { provide: ProjectQueryApiService, useValue: { connectionCatalog: () => of({ connections: [chinook, northwind] }) } },
+      { provide: ProjectQueryApiService, useValue: { connectionCatalog: () => { catalogReads++; return of({ connections: [chinook, northwind] }); } } },
       { provide: GithubProjectReaderService, useValue: {} },
       { provide: DetectiveClientService, useValue: { runHostedQuery: () => { throw new Error('Hosted execution must not be used.'); } } },
     ] });
@@ -132,6 +134,14 @@ describe('browser SQLite TugQL on a DataTug Cloud project', () => {
     await expect(run({ ...draft, connectionId: 'missing' })).rejects.toThrow(QueryDispatchError);
   });
 
+  it('falls back to the fixture environment for TugQL only on the browser-sqlite target', () => {
+    expect(runnableEnvironment('prod', chinook, draft, { kind: 'browser-sqlite' })).toBe('dev');
+    expect(runnableEnvironment(undefined, chinook, draft, { kind: 'browser-sqlite' })).toBe('dev');
+    // A working copy of the same entry keeps the requested environment, so an unserved one still errors.
+    expect(runnableEnvironment('prod', chinook, draft)).toBe('prod');
+    expect(runnableEnvironment('prod', chinook, { ...draft, request: { queryType: QueryType.SQL, text: 'SELECT 1' } as ITextQueryRequest })).toBe('dev');
+  });
+
   it('builds tables in primary-key order and refuses an oversized or malformed schema', () => {
     expect(browserSqliteTables([['T', 'b', 2, 'INTEGER'], ['T', 'a', 1, 'TEXT'], ['T', 'c', 0, 'blob'], ['U', 'x', null, '']])).toEqual([
       { name: 'T', fields: ['b', 'a', 'c'], primaryKey: ['a', 'b'], blobFields: ['c'] },
@@ -159,6 +169,11 @@ describe('browser SQLite TugQL on a DataTug Cloud project', () => {
     await dispatcher.compileBrowserTugQL({ projectRef: spaceRef, definition: draft });
     expect(workers).toBe(3);
     expect(fetches.filter((path) => path.endsWith('.sqlite'))).toHaveLength(1);
+    // One Cloud project's catalog read is shared by the runs and the preview that follow it within seconds.
+    expect(catalogReads).toBe(1);
+    await dispatcher.connectionCatalog({ projectRef: { ...spaceRef, projectId: 'other' } });
+    await dispatcher.connectionCatalog({ projectRef: spaceRef });
+    expect(catalogReads).toBe(3);
   });
 
   it('runs Northwind tables with BLOB columns and views, which have no primary key', async () => {
