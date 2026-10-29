@@ -36,7 +36,11 @@ import { DatatugNavService } from '../services/nav/datatug-nav.service';
 import { DatatugStoreService } from '../services/repo/datatug-store.service';
 import { IProjectBase } from '../models/definition/project';
 import { Subscription } from 'rxjs';
-import { IDatatugUser, projectsBriefFromDictToFlatList } from '../models/interfaces';
+import {
+  IDatatugUser,
+  projectBriefRef,
+  projectsBriefFromDictToFlatList,
+} from '../models/interfaces';
 
 interface ProjectChoice {
   readonly id: string;
@@ -140,13 +144,7 @@ export class MenuProjectSelectorComponent implements OnChanges, OnDestroy {
     const savedProjects = projectsBriefFromDictToFlatList(projectsById);
     const savedChoices: ProjectChoice[] = savedProjects.map((project) => ({
       ...project,
-      ref: {
-        projectId: project.id,
-        storeId: storeId ?? '',
-        ...(project.projectApi
-          ? { projectApi: project.projectApi, branch: project.branch }
-          : {}),
-      },
+      ref: projectBriefRef(storeId ?? '', project.id, project),
     }));
     this.projectListRequest?.unsubscribe();
     const requestId = ++this.projectListRequestId;

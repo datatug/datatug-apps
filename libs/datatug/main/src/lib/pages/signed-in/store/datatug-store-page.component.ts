@@ -41,7 +41,11 @@ import {
 import { merge, Subject } from 'rxjs';
 import { filter, takeUntil, tap } from 'rxjs/operators';
 import { IProjectBase } from '../../../models/definition/project';
-import { projectsBriefFromDictToFlatList } from '../../../models/interfaces';
+import {
+  type IProjectBrief,
+  projectBriefRef,
+  projectsBriefFromDictToFlatList,
+} from '../../../models/interfaces';
 import {
   DEMO_PROJECT_REF,
   formatGithubProjectId,
@@ -428,7 +432,7 @@ export class DatatugStorePageComponent
     const storeId = this.storeId();
     if (!storeId) return;
     const projectContext: IProjectContext = {
-      ref: { projectId: project.id, storeId },
+      ref: projectBriefRef(storeId, project.id, project as Partial<IProjectBrief>),
       store: { ref: parseDatatugStoreRef(storeId) },
       brief: {
         access: project.access,
@@ -448,7 +452,7 @@ export class DatatugStorePageComponent
   protected projectLink(project: IProjectBase): string {
     const storeId = this.storeId();
     return projectPageHref(
-      storeId ? { storeId, projectId: project.id } : undefined,
+      storeId ? projectBriefRef(storeId, project.id, project as Partial<IProjectBrief>) : undefined,
     );
   }
 
