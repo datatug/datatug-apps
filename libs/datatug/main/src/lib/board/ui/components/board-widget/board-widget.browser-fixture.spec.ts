@@ -32,7 +32,7 @@ describe('BoardWidgetComponent on a DataTug Cloud board with a pinned browser fi
   let run: ReturnType<typeof vi.fn<(request: QueryDispatchRequest) => Promise<typeof rows>>>;
   let catalog: ReturnType<typeof vi.fn>;
   beforeEach(async () => {
-    run = vi.fn(async (_request: QueryDispatchRequest) => rows);
+    run = vi.fn<(request: QueryDispatchRequest) => Promise<typeof rows>>(async () => rows);
     catalog = vi.fn(async () => [chinook]);
     await TestBed.configureTestingModule({
       imports: [BoardWidgetComponent],
