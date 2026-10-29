@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   descriptorTables,
+  parseStorageMeanings,
   graphIdentity,
   projectGraph,
   storageGraph,
@@ -169,4 +170,98 @@ describe('row-free graph projections', () => {
     ]);
     expect(graph.edges.some((e) => e.kind === 'foreign key')).toBe(false);
   });
+});
+
+it('binds one declared meaning across explicitly authorized sources without guessing same-name columns or routes', () => {
+  const meanings = parseStorageMeanings({
+    version: 1,
+    meanings: [
+      {
+        id: 'country',
+        label: 'Country',
+        definition: {
+          href:
+            'https://github.com/meaninggraph/core/blob/' +
+            'b'.repeat(40) +
+            '/country.md',
+          revision: 'b'.repeat(40),
+        },
+        bindings: [
+          {
+            source: 'crm',
+            environment: 'dev',
+            catalog: 'crm',
+            schema: 'public',
+            table: 'Customer',
+            column: 'Country',
+          },
+          {
+            source: 'billing',
+            environment: 'prod',
+            catalog: 'billing',
+            schema: 'public',
+            table: 'Customer',
+            column: 'Country',
+          },
+        ],
+      },
+    ],
+  });
+  const qualifiedHref = vi.fn(() => undefined);
+  const graph = storageGraph(context, {
+    source: 'crm',
+    environment: 'dev',
+    catalog: 'crm',
+    name: 'Authorized schema metadata',
+    tableHref,
+    qualifiedTableHref: qualifiedHref,
+    meanings,
+    tables: [
+      {
+        schema: 'public',
+        name: 'Customer',
+        dbType: 'BASE TABLE',
+        columns: [{ name: 'Country', dbType: 'text' }],
+      },
+      {
+        source: 'billing',
+        environment: 'prod',
+        catalog: 'billing',
+        schema: 'public',
+        name: 'Customer',
+        dbType: 'BASE TABLE',
+        columns: [{ name: 'Country', dbType: 'text' }],
+      },
+      {
+        schema: 'public',
+        name: 'Unbound',
+        dbType: 'BASE TABLE',
+        columns: [{ name: 'Country', dbType: 'text' }],
+      },
+    ],
+  });
+  expect(meanings[0].bindings[1].source).toBe('billing');
+  const tables = graph.nodes.filter((n) => n.kind === 'table');
+  expect(new Set(tables.map((n) => n.id)).size).toBe(3);
+  const bindings = graph.edges.filter((e) => e.kind === 'binding');
+  expect(bindings).toHaveLength(2);
+  expect(new Set(bindings.map((e) => e.source)).size).toBe(2);
+  expect(new Set(bindings.map((e) => e.target)).size).toBe(1);
+  expect(
+    bindings.some(
+      (e) => e.source === tables.find((n) => n.label === 'public.Unbound')?.id,
+    ),
+  ).toBe(false);
+  expect(graph.edges.some((e) => e.kind === 'foreign key')).toBe(false);
+  expect(qualifiedHref).toHaveBeenCalledWith({
+    source: 'billing',
+    environment: 'prod',
+    catalog: 'billing',
+    schema: 'public',
+    name: 'Customer',
+    kind: 'table',
+  });
+  expect(
+    tables.find((n) => n.label.includes('billing/'))?.href,
+  ).toBeUndefined();
 });

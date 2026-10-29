@@ -1,5 +1,7 @@
 import {
   DATA_GRAPH_FORMAT,
+  GRAPH_MAX_NODES,
+  GRAPH_MAX_EDGES,
   DataGraph,
   DataGraphEdge,
   DataGraphNode,
@@ -24,11 +26,28 @@ export interface GraphAsset {
   href?: string;
   uses?: { kind: NodeKind; id: string; binding?: boolean }[];
 }
+export interface StorageScope {
+  /** Connection declaration identity, never a connection string. */
+  source: string;
+  environment: string;
+  catalog: string;
+}
+export interface StorageTable extends ITableFull, Partial<StorageScope> {}
+export interface StorageTableIdentity extends StorageScope {
+  schema: string;
+  name: string;
+  kind: 'table' | 'view';
+}
+export interface StorageMeaningBinding extends Partial<StorageScope> {
+  schema: string;
+  table: string;
+  column?: string;
+}
 export interface StorageMeaning {
   id: string;
   label: string;
   definition: { href: string; revision: string };
-  bindings: { schema: string; table: string; column?: string }[];
+  bindings: StorageMeaningBinding[];
 }
 export interface StorageGraphInput {
   diagnostics?: readonly string[];
@@ -39,7 +58,8 @@ export interface StorageGraphInput {
   environment: string;
   catalog: string;
   name: string;
-  tables: readonly ITableFull[];
+  tables: readonly StorageTable[];
+  qualifiedTableHref?: (table: StorageTableIdentity) => string | undefined;
   tableHref: (schema: string, name: string, kind: string) => string;
   observedAt?: string;
 }
@@ -122,25 +142,50 @@ export function storageGraph(
   input: StorageGraphInput,
   diagnostics: string[] = [],
 ): DataGraph {
-  const id = (
-    schema: string,
-    name: string,
-    kind: string,
-    catalog = input.catalog,
-  ) =>
+  if (
+    input.tables.length > GRAPH_MAX_NODES ||
+    (input.meanings?.length ?? 0) > GRAPH_MAX_NODES
+  )
+    throw new Error('Schema metadata exceeds the 5000-node limit.');
+  const relationshipCount =
+    input.tables.reduce(
+      (total, table) => total + (table.foreignKeys?.length ?? 0),
+      0,
+    ) +
+    (input.meanings ?? []).reduce(
+      (total, meaning) => total + meaning.bindings.length,
+      0,
+    );
+  if (relationshipCount > GRAPH_MAX_EDGES)
+    throw new Error(
+      'Declared schema relationships exceed the 20000-edge metadata limit.',
+    );
+  const scope = (value: Partial<StorageScope>): StorageScope => ({
+    source: value.source ?? input.source,
+    environment: value.environment ?? input.environment,
+    catalog: value.catalog ?? input.catalog,
+  });
+  const kind = (table: ITableFull): 'table' | 'view' =>
+    table.type === 'view' || table.dbType === 'VIEW' ? 'view' : 'table';
+  const identity = (table: StorageTable): StorageTableIdentity => ({
+    ...scope(table),
+    schema: table.schema,
+    name: table.name,
+    kind: kind(table),
+  });
+  const id = (table: StorageTableIdentity): string =>
     graphIdentity(
       context.id,
-      input.source,
-      input.environment,
-      catalog,
-      schema,
-      kind,
-      name,
+      table.source,
+      table.environment,
+      table.catalog,
+      table.schema,
+      table.kind,
+      table.name,
     );
   diagnostics = [...diagnostics, ...(input.diagnostics ?? [])];
   const nodes: DataGraphNode[] = input.tables.map((table) => {
-    const kind =
-      table.type === 'view' || table.dbType === 'VIEW' ? 'view' : 'table';
+    const address = identity(table);
     if (table.foreignKeys === undefined)
       diagnostics.push(
         'Foreign-key completeness is unknown for ' +
@@ -169,25 +214,55 @@ export function storageGraph(
         ?.filter((c) => (c.pkPosition ?? 0) > 0)
         .sort((a, b) => (a.pkPosition ?? 0) - (b.pkPosition ?? 0))
         .map((c) => c.name);
+    const local =
+      address.source === input.source &&
+      address.environment === input.environment &&
+      address.catalog === input.catalog;
+    const href = local
+      ? input.tableHref(table.schema, table.name, address.kind)
+      : input.qualifiedTableHref?.(address);
+    const name = table.schema ? table.schema + '.' + table.name : table.name;
     return {
-      id: id(table.schema, table.name, kind),
-      kind,
-      label: table.schema ? table.schema + '.' + table.name : table.name,
-      href: input.tableHref(table.schema, table.name, kind),
+      id: id(address),
+      kind: address.kind,
+      label: local
+        ? name
+        : address.source +
+          '/' +
+          address.environment +
+          '/' +
+          address.catalog +
+          ': ' +
+          name,
+      ...(href ? { href } : {}),
       columns,
       primaryKey,
     };
   });
-  const edges: DataGraphEdge[] = [];
-  for (const table of input.tables)
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const edges: DataGraphEdge[] = [],
+    edgeIds = new Set<string>();
+  const addEdge = (edge: DataGraphEdge): void => {
+    if (!edgeIds.has(edge.id)) {
+      edgeIds.add(edge.id);
+      edges.push(edge);
+    }
+  };
+  for (const table of input.tables) {
+    const address = identity(table);
+    let ordinal = 0;
     for (const fk of table.foreignKeys ?? []) {
-      const target = id(
-        fk.refTable.schema,
-        fk.refTable.name,
-        fk.refTable.type === 'view' ? 'view' : 'table',
-        fk.refTable.catalog ?? input.catalog,
-      );
-      if (!nodes.some((n) => n.id === target)) {
+      ordinal++;
+      const ref = fk.refTable as typeof fk.refTable & Partial<StorageScope>;
+      const target = id({
+        source: ref.source ?? address.source,
+        environment: ref.environment ?? address.environment,
+        catalog: ref.catalog ?? address.catalog,
+        schema: ref.schema,
+        name: ref.name,
+        kind: ref.type === 'view' ? 'view' : 'table',
+      });
+      if (!byId.has(target)) {
         diagnostics.push(
           'An out-of-scope or unavailable foreign-key target was not included.',
         );
@@ -200,35 +275,28 @@ export function storageGraph(
         diagnostics.push(
           'Target-column mapping is unknown for ' + fk.name + '.',
         );
-      edges.push({
-        id: graphIdentity(
-          'fk',
-          id(
-            table.schema,
-            table.name,
-            table.type === 'view' || table.dbType === 'VIEW' ? 'view' : 'table',
-          ),
-          fk.name,
-        ),
-        source: id(
-          table.schema,
-          table.name,
-          table.type === 'view' || table.dbType === 'VIEW' ? 'view' : 'table',
-        ),
+      const name = fk.name || 'Foreign key ' + ordinal;
+      addEdge({
+        id: graphIdentity('fk', id(address), name),
+        source: id(address),
         target,
         kind: 'foreign key',
-        label: fk.name,
+        label: name,
         columns: [...fk.columns],
         ...(declared ? { referencedColumns: [...declared] } : {}),
       });
     }
+  }
   for (const meaning of input.meanings ?? []) {
     const bound = meaning.bindings.flatMap((binding) => {
-      const target = nodes.find(
-        (n) =>
-          n.id === id(binding.schema, binding.table, 'table') ||
-          n.id === id(binding.schema, binding.table, 'view'),
-      );
+      const address = {
+        ...scope(binding),
+        schema: binding.schema,
+        name: binding.table,
+      };
+      const target =
+        byId.get(id({ ...address, kind: 'table' })) ??
+        byId.get(id({ ...address, kind: 'view' }));
       if (
         !target ||
         (binding.column &&
@@ -240,6 +308,8 @@ export function storageGraph(
       return [{ target, binding }];
     });
     if (!bound.length) continue;
+    if (nodes.length >= GRAPH_MAX_NODES)
+      throw new Error('Schema graph exceeds the 5000-node limit.');
     const key = graphIdentity(context.id, 'meaning', meaning.id);
     nodes.push({
       id: key,
@@ -248,7 +318,7 @@ export function storageGraph(
       definition: meaning.definition,
     });
     for (const { target, binding } of bound)
-      edges.push({
+      addEdge({
         id: graphIdentity('binding', target.id, key, binding.column ?? ''),
         source: target.id,
         target: key,
@@ -383,13 +453,22 @@ export function parseStorageMeanings(value: unknown): StorageMeaning[] {
           !b ||
           typeof b.schema !== 'string' ||
           typeof b.table !== 'string' ||
-          (b.column !== undefined && typeof b.column !== 'string')
+          (b.column !== undefined && typeof b.column !== 'string') ||
+          ['source', 'environment', 'catalog'].some((key) => {
+            const value = b[key as keyof StorageMeaningBinding];
+            return value !== undefined && typeof value !== 'string';
+          })
         )
           throw new Error('Invalid native binding.');
         return {
           schema: b.schema,
           table: b.table,
           ...(b.column === undefined ? {} : { column: b.column }),
+          ...(b.source === undefined ? {} : { source: b.source }),
+          ...(b.environment === undefined
+            ? {}
+            : { environment: b.environment }),
+          ...(b.catalog === undefined ? {} : { catalog: b.catalog }),
         };
       }),
     };

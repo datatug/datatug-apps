@@ -202,6 +202,7 @@ export function parseDataGraph(value: unknown): DataGraph {
       kind,
       label: str(e['label']),
     };
+    if (ids.has(edge.id)) throw new Error('Duplicate graph element identity.');
     if (!edge.id || !ids.has(edge.source) || !ids.has(edge.target))
       throw new Error('Unresolved graph relationship.');
     if (e['columns'] !== undefined) edge.columns = strings(e['columns']);

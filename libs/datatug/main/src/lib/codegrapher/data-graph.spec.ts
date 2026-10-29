@@ -94,3 +94,12 @@ it('rejects mutable or mismatched definition links despite a valid-looking revis
     ).toThrow(/immutable/);
   }
 });
+
+it('rejects an edge reusing a node identity before rendering', () => {
+  expect(() =>
+    parseDataGraph({
+      ...fixture,
+      edges: [{ ...fixture.edges[0], id: fixture.nodes[0].id }],
+    }),
+  ).toThrow('Duplicate graph element identity');
+});
