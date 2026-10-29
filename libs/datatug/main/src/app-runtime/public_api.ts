@@ -1,0 +1,43 @@
+// Workspace public entrypoint for the app shell. Keep feature values behind
+// their own dynamic imports: the primary barrel exports unrelated page graphs.
+export { PUBLIC_SQLITE_COMPARE_WASM_PIN } from '../lib/queries/public-sqlite-comparison-pin.token';
+
+export const loadDatatugRoutingModule = () =>
+  import('../lib/routes/datatug-routing.module').then(
+    (module) => module.DatatugRoutingModule,
+  );
+
+export const loadDatatugMenu = () =>
+  import('../lib/menu/datatug-menu.component').then(
+    (module) => module.DatatugMenuComponent,
+  );
+
+export const loadDatatugHeaderAuth = () =>
+  import('../lib/menu/datatug-header-auth.component').then(
+    (module) => module.DatatugHeaderAuthComponent,
+  );
+
+export const loadWalkthroughSessionHost = () =>
+  import('../lib/walkthroughs/walkthrough-session-host.component').then(
+    (module) => module.WalkthroughSessionHostComponent,
+  );
+
+export const loadDemoSqlitePage = () =>
+  import('../lib/pages/demo-sqlite/demo-sqlite-page.component').then(
+    (module) => module.DemoSqlitePageComponent,
+  );
+
+export const loadDemoOvdbPage = () =>
+  import('../lib/pages/demo-ovdb/demo-ovdb-page.component').then(
+    (module) => module.DemoOvdbPageComponent,
+  );
+
+export const loadDemoLogsPage = () =>
+  import('../lib/pages/demo-logs/demo-logs-page.component').then(
+    (module) => module.DemoLogsPageComponent,
+  );
+
+export const loadNotFoundPage = () =>
+  import('../lib/routes/project-not-found-page.component').then(
+    (module) => module.ProjectNotFoundPageComponent,
+  );

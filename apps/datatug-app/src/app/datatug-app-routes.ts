@@ -400,20 +400,24 @@ export const routes: Routes = [
     // DataTug profile only: app.incidentius.com serves the same bundle and has no demo.
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.loadDemoSqlitePage()),
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadDemoSqlitePage(),
+      ),
   },
   {
     matcher: demoOvdbMatcher,
     // DataTug profile only, like /demo/sqlite.
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.loadDemoOvdbPage()),
+      import('@sneat/datatug-main/app-runtime').then((m) =>
+        m.loadDemoOvdbPage(),
+      ),
   },
   {
     path: 'demo/logs',
     canMatch: [checkoutOrRoot],
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.loadDemoLogsPage()),
+      import('@sneat/datatug-main/app-runtime').then((m) => m.loadDemoLogsPage()),
   },
   {
     matcher: legacyChinookDemoMatcher,
@@ -460,12 +464,12 @@ export const routes: Routes = [
     path: '',
     outlet: 'menu',
     loadComponent: () =>
-      import('@sneat/datatug-main').then((m) => m.DatatugMenuComponent),
+      import('@sneat/datatug-main/app-runtime').then((m) => m.loadDatatugMenu()),
   },
   {
     path: '',
     loadChildren: async () => {
-      const main = await import('@sneat/datatug-main');
+      const main = await import('@sneat/datatug-main/app-runtime');
       return [
         {
           path: '',
@@ -480,7 +484,7 @@ export const routes: Routes = [
               }),
             },
           ],
-          loadChildren: () => main.DatatugRoutingModule,
+          loadChildren: () => main.loadDatatugRoutingModule(),
         },
       ];
     },
@@ -505,5 +509,5 @@ export const routes: Routes = [
 export const notFoundRoute: Routes[number] = {
   path: '**',
   loadComponent: () =>
-    import('@sneat/datatug-main').then((m) => m.loadNotFoundPage()),
+    import('@sneat/datatug-main/app-runtime').then((m) => m.loadNotFoundPage()),
 };
