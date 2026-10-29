@@ -20,15 +20,15 @@ export function localizedDocument(html, locale, kind = 'home', engine = '') {
   const description =
     kind === 'engine'
       ? ru
-        ? `Бесплатная SQL-песочница для ${engineName}. ${engine === 'postgres' ? 'Запускайте PostgreSQL-совместимые запросы через PGlite' : 'Запускайте SQL'} в браузере без регистрации. Для онлайн-сохранения и ссылок нужен вход.`
-        : `Free ${engineName} playground. ${engine === 'postgres' ? 'Run PostgreSQL-compatible SQL with PGlite' : 'Run SQL'} in your browser without sign-up. Sign in to save online and share.`
+        ? `Бесплатная SQL-песочница для ${engineName}. ${engine === 'postgres' ? 'Запускайте PostgreSQL-совместимые запросы через PGlite' : 'Запускайте SQL'} в браузере без регистрации. Для онлайн-сохранения нужен вход.`
+        : `Free ${engineName} playground. ${engine === 'postgres' ? 'Run PostgreSQL-compatible SQL with PGlite' : 'Run SQL'} in your browser without sign-up. Sign in to save online.`
       : kind === 'examples'
         ? ru
-          ? 'Бесплатные примеры SQL для PGlite (PostgreSQL), SQLite и DuckDB. Запускайте и клонируйте без регистрации. Для онлайн-сохранения и ссылок нужен вход.'
-          : 'Free SQL examples for PGlite (PostgreSQL), SQLite and DuckDB. Run and clone examples in your browser without sign-up. Sign in to save online and share.'
+          ? 'Бесплатные примеры SQL для PGlite (PostgreSQL), SQLite и DuckDB. Запускайте и клонируйте без регистрации. Для онлайн-сохранения нужен вход.'
+          : 'Free SQL examples for PGlite (PostgreSQL), SQLite and DuckDB. Run and clone examples in your browser without sign-up. Sign in to save online.'
         : ru
-          ? 'Бесплатная SQL-песочница с PGlite (PostgreSQL), SQLite и DuckDB. Запускайте запросы в браузере без регистрации. Для онлайн-сохранения и ссылок нужен вход.'
-          : 'Free SQL playground with PGlite (PostgreSQL), SQLite and DuckDB. Run queries in your browser without sign-up. Sign in to save online and share.';
+          ? 'Бесплатная SQL-песочница с PGlite (PostgreSQL), SQLite и DuckDB. Запускайте запросы в браузере без регистрации. Для онлайн-сохранения нужен вход.'
+          : 'Free SQL playground with PGlite (PostgreSQL), SQLite and DuckDB. Run queries in your browser without sign-up. Sign in to save online.';
   const intro =
     kind === 'examples'
       ? ru
