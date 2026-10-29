@@ -135,7 +135,7 @@ describe('WorkFormComponent', () => {
     await fixture.whenStable();
     expect(fixture.nativeElement.textContent).toContain('Team Lead');
   });
-  it('keeps optional fields behind More options on create and opens them on edit', async () => {
+  it('keeps optional fields behind More options on create, and opens them on edit or when the draft prefills them', async () => {
     const fixture = TestBed.createComponent(WorkFormComponent);
     fixture.componentRef.setInput('members', workDetailFixture().members);
     fixture.detectChanges();
@@ -146,6 +146,34 @@ describe('WorkFormComponent', () => {
     (el.querySelector('ion-item.more-options') as HTMLElement).click();
     await fixture.whenStable();
     expect(el.querySelector('[formControlName="ownerId"]')).not.toBeNull();
+    const prefilled = TestBed.createComponent(WorkFormComponent);
+    prefilled.componentRef.setInput('actor', 'lead');
+    prefilled.componentRef.setInput('initial', {
+      type: 'case',
+      title: 'Delegated',
+      priority: 'normal',
+      assigneeIds: ['lead'],
+      criteria: 'Link a remediation task.',
+    });
+    prefilled.detectChanges();
+    await prefilled.whenStable();
+    expect(
+      prefilled.nativeElement.querySelector('[formControlName="criteria"]'),
+    ).not.toBeNull();
+    const defaults = TestBed.createComponent(WorkFormComponent);
+    defaults.componentRef.setInput('actor', 'lead');
+    defaults.componentRef.setInput('initial', {
+      type: 'task',
+      title: 'Plain',
+      priority: 'normal',
+      assigneeIds: ['lead'],
+      ownerId: 'lead',
+    });
+    defaults.detectChanges();
+    await defaults.whenStable();
+    expect(
+      defaults.nativeElement.querySelector('[formControlName="criteria"]'),
+    ).toBeNull();
     const edit = TestBed.createComponent(WorkFormComponent);
     edit.componentRef.setInput('editing', true);
     edit.detectChanges();

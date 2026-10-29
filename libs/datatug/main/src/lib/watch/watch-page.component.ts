@@ -1,3 +1,4 @@
+import { formDisclosure } from '../core/disclosure';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -88,6 +89,18 @@ interface WatchForm {
   cooldown: number;
   inputs: Record<string, { value: string; end: string }>;
   requirements: string;
+}
+/** Whether any Advanced settings field differs from a new Watch's default. */
+function advancedNonDefault(form: WatchForm): boolean {
+  const d = emptyForm();
+  return (
+    form.interval !== d.interval ||
+    form.initial !== d.initial ||
+    form.mode !== d.mode ||
+    form.recovery !== d.recovery ||
+    form.cooldown !== d.cooldown ||
+    !!form.requirements.trim()
+  );
 }
 const emptyForm = (): WatchForm => ({
   title: '',
@@ -289,10 +302,19 @@ export class WatchPageComponent {
       { injector: this.injector },
     );
   }
-  /** Advanced settings open by themselves when one of their fields is invalid. */
+  /** Whether an Advanced settings field currently shows an error. */
   protected advancedHasError(): boolean {
     return !!(this.fieldError('interval') || this.fieldError('cooldown'));
   }
+  /**
+   * Advanced settings: open when one of its fields has an error or holds a
+   * non-default value (an existing Watch's schedule); the details' own toggle
+   * writes it, and fixing an error never closes it.
+   */
+  protected readonly advancedOpen = formDisclosure({
+    error: () => this.advancedHasError(),
+    nonDefault: () => advancedNonDefault(this.form()),
+  });
   protected fieldError(field: string): string {
     if (!this.submitted() && !this.touched().includes(field)) return '';
     const form = this.form();

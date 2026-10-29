@@ -3,7 +3,6 @@ import {
   Component,
   effect,
   input,
-  linkedSignal,
   output,
 } from '@angular/core';
 import {
@@ -23,6 +22,7 @@ import {
   IonSpinner,
   IonTextarea,
 } from '@ionic/angular';
+import { formDisclosure } from '../core/disclosure';
 import { SessionScope } from '../session-context/session-context-contract';
 import {
   WorkDraft,
@@ -84,8 +84,16 @@ export class WorkFormComponent {
     contextScope: SessionScope;
   }>();
   readonly cancelled = output<void>();
-  /** Optional fields stay collapsed on create; an edit opens them. */
-  readonly showMore = linkedSignal(() => this.editing());
+  /**
+   * "More options" (owner, assignees, priority, due date, criteria): open when
+   * editing or when the initial draft prefills any of them (a delegated or
+   * Watch-handoff draft), otherwise collapsed; the user's toggle writes it.
+   */
+  readonly showMore = formDisclosure({
+    error: () => false,
+    nonDefault: () =>
+      this.editing() || hasOptionalValues(this.initial(), this.actor()),
+  });
   readonly form = new FormGroup({
     type: new FormControl<WorkType>('task', { nonNullable: true }),
     title: new FormControl('', {
@@ -204,6 +212,19 @@ export class WorkFormComponent {
       },
     });
   }
+}
+/** Whether a draft prefills an optional field with something other than its default. */
+export function hasOptionalValues(draft: WorkDraft | undefined, actor: string): boolean {
+  if (!draft) return false;
+  const assignees = draft.assigneeIds ?? [];
+  return (
+    !!draft.criteria?.trim() ||
+    !!draft.dueAt ||
+    (!!draft.ownerId && draft.ownerId !== actor) ||
+    assignees.some((id) => id !== actor) ||
+    (!!draft.primaryAssigneeId && draft.primaryAssigneeId !== actor) ||
+    (!!draft.priority && draft.priority !== 'normal')
+  );
 }
 export function localDateInput(value?: string): string {
   if (!value) return '';
