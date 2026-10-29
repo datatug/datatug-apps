@@ -58,7 +58,7 @@ The end-to-end story, in the user's words. Each stage names its **observable goo
    - **Action:** Home → New project. "DataTug Cloud" is the default, so the user types only a title (`My first project`) and presses Create. A signed-out user signs in at Create, and the draft survives.
    - **Good result:** the browser is on `/space/{spaceID}/store/firestore/project/{projectID}/overview`. The toast `Project "My first project" was successfully created.` (added by #626) shows. A new `group` Space called `My first project` exists, with the user as owner. With nothing else done, the Overview shows the video panel above the tabs and an empty Databases tab offering "Add database". There is no 400, no error card and no reload.
 2. **"I add the Chinook sample from DemoDB.dev."**
-   - **Action:** Databases → Add database, then pick Chinook from the six DemoDB.dev samples (Chinook, Northwind, Pubs, Sakila, AdventureWorks, Employees).
+   - **Action:** Databases → Add database, then pick Chinook from the two DemoDB.dev samples offered in v1 (Chinook, Northwind).
    - **Good result:** a `Chinook` entry appears in the Databases tab without a reload. With nothing else done, opening it lists Chinook's eleven tables (`Album`, `Artist`, `Customer`, …).
 3. **"I browse tables and rows, then follow Related."**
    - **Action:** Chinook → `Customer`, then Related on a customer row → `Invoice`.
@@ -123,20 +123,20 @@ UI bible rules apply: no card inside a card, and every card header is an `ion-it
 
 ### REQ: add-demodb-database
 
-On a Space project, both the Databases tab and "+ Add" open an Add database sheet. The sheet offers six one-click picks for the DemoDB.dev samples: `chinook`, `northwind`, `pubs`, `sakila`, `adventureworks` and `employees`. It does not show the SQL Server Host/Port form.
+On a Space project, both the Databases tab and "+ Add" open an Add database sheet. The sheet offers two one-click picks for the DemoDB.dev samples, `chinook` and `northwind`: the two whose pinned entries carry a `browserFixture`, so they run in the browser. It does not show the SQL Server Host/Port form.
 
 A pick calls the backend `save_connection` endpoint with `{demoDb: "<dataset>"}`. The server copies the matching pinned `<dataset>-sqlite` entry of `demo-db.json` into the project, including:
 
 - `descriptor`
 - `fixtureSha256`
-- `browserFixture` (where the pinned entry has one)
+- `browserFixture`
 - `source`
 - `query: "ovdb-read"`
 - `environments: ["dev"]`
 
-The existing runtimes therefore run it unchanged, with no agent. The client never writes Firestore (`writes-go-through-sneat-go-endpoints`).
+Every surface then runs it in the browser SQLite runtime ([REQ:browser-execution-target](#req-browser-execution-target)), with no agent and no server execution. The client never writes Firestore (`writes-go-through-sneat-go-endpoints`).
 
-Chinook and Northwind carry a browser SQLite fixture. The other four carry only `fixtureSha256` and `descriptor`, and run through the OVDB execution path. The plan verifies that each pick runs and leaves out any pick that does not.
+The other four samples (Pubs, Sakila, AdventureWorks, Employees) have no `browserFixture`. On a fresh project they have no runnable path: `ovdb-connection` needs a `runtimeBinding` that only `LocalDemoDbService` registers (`queries/query-dispatch.ts:187-194`), and `browser-sqlite` refuses entries without a fixture (:221-224). They are Later.
 
 Below the picks sits the CLI pointer of [REQ:cli-pointer](#req-cli-pointer).
 
@@ -145,6 +145,14 @@ Below the picks sits the CLI pointer of [REQ:cli-pointer](#req-cli-pointer).
 This is new work. `ProjectBrowserDbComponent` gains a catalog-backed mode for Space refs. It shows the table list and the rows of a table from the project's own catalog entry, opened through the same OVDB reader the demo uses, keyed by the entry's pinned `fixtureSha256`. It needs no `demoContinuation` token and no in-memory demo session. "Query this table" keeps working in this mode. The demo-continuation mode stays as it is.
 
 Related is also new. On a row, it lists the tables linked by a foreign key in the entry's `descriptor`, using the same join candidates as the chat's "Related tables" (`pages/signed-in/chat/chat-page.component.ts:717`). Choosing one opens that table filtered to the row's key value.
+
+### REQ: browser-execution-target
+
+For a Space project's catalog entry that carries `browserFixture`, every surface in this journey executes in the `browser-sqlite` runtime. None of them sends `queries/run_query`. That route runs only structured TugQL against operator-pinned origins under a paid admission (`datatug/backend` `facade4datatug/detective.go:306-317`), and it stays refused on `private` projects.
+
+- **Query page.** It already forces `browser-sqlite` for SQL on Space refs (`queries/query/page/query-page.component.ts:177-178`). No change.
+- **Board widgets.** `board/ui/pages/board/board-page.component.ts:585-603` sets `executionTarget: {kind: 'hosted-cloud'}` for every firestore ref with a `spaceID`, and `board/ui/components/board-widget/board-widget.component.ts` dispatches with it. Change: when a widget's saved query targets a connection with `browserFixture`, that widget dispatches with the `browser-sqlite` target. Other widgets keep `hosted-cloud`. Saving and loading boards stays on `HostedBoardWorkspaceComponent` and `save_board`.
+- **Chat.** `chat/project-ai.service.ts:87-89` marks Space refs `serverOwned`, so the default runtime is `saved-query`, which refuses SQL. Change: for a Space ref whose selected connection is `storage: "sqlite"` with `browserFixture`, the default runtime is `browser-sqlite`, as an explicit `browser-sqlite` selection already is (:84, :88).
 
 ### REQ: first-query-save
 
@@ -172,7 +180,7 @@ The app then opens the board, which renders the widget with no further action. T
 
 ### REQ: chat-on-cloud-project
 
-`chat` opens for a Space ref, and its connection picker lists the project's own connections. A signed-in user gets Managed AI by default, with no key to enter.
+`chat` opens for a Space ref, and its connection picker lists the project's own connections. Queries run in `browser-sqlite` ([REQ:browser-execution-target](#req-browser-execution-target)). A signed-in user gets Managed AI by default, with no key to enter.
 
 Eligibility comes from `projects/ai_eligibility`, extended in the backend feature:
 
@@ -219,9 +227,9 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 
 **Join.** The friend opens the link.
 
-1. DataTug's own join page (`apps/datatug-app`) shows the Space and project from `POST /v0/space/join_info`, read through `InviteService` from `@sneat/extension-contactus`.
-2. The friend signs in at Join.
-3. The page calls `GET /v0/datatug/projects/join_eligibility` to show an upgrade prompt early. This call has no side effects.
+1. DataTug's own join page (`apps/datatug-app`) shows the Space and the inviter from `POST /v0/space/join_info`. That route is `sneat-core-modules` `spaceus/api4spaceus/routes.go:20`, with facade `invitus/facade4invitus/join_info.go`. The page reads it anonymously through `InviteService.getSpaceJoinInfo` from `@sneat/extension-contactus`. `join_info` carries no project, and a non-member cannot read the project summary.
+2. The friend signs in at Join. The sign-in round trip returns to the same join URL with `id`, `project` and the `#pin` fragment intact. The page keeps them in `sessionStorage`, keyed by invite id, across the redirect.
+3. The page calls `GET /v0/datatug/projects/join_eligibility`. This call has no side effects. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
 4. Join calls `POST /v0/datatug/projects/join_project`.
 5. The server checks the plan before any write:
    - **Joiner has their own Pro:** allowed, and consumes no quota.
@@ -232,11 +240,11 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 
 The DataTug join page does not use `JoinSpacePageComponent`. That component calls `accept_personal_invite` directly and then navigates away.
 
-**Owner view.** The Share view lists members and pending invites from `GET /v0/datatug/projects/project_access`. A pending invite shows why it is waiting, for example "Needs Pro: yours or your friend's" for a Free owner, or "Your Pro quota is full". This reason is computed when read; nothing records it.
+**Owner view.** The Share view lists members and pending invites from `GET /v0/datatug/projects/project_access`. A pending invite shows why it is waiting. The copy comes from one mapping of the backend `wouldJoin` value: `needs_pro` reads "Needs Pro: yours or your friend's", `owner_quota_full` reads "Your Pro quota is full", and `allowed` reads "Not accepted yet". The reason is computed when read; nothing records it.
 
 **Files changed.**
 
-- `apps/datatug-app/src/app/datatug-app-routes.ts`: register `join/:spaceType` before the `space/:spaceType/:spaceId` redirect.
+- `apps/datatug-app/src/app/datatug-app-routes.ts`: register `join/:spaceType` before `notFoundRoute` (`**`, :506). Its order relative to the `space/:spaceType/:spaceId` redirect does not matter, because they share no first segment.
 - A new DataTug join page component under `apps/datatug-app/src/app/`.
 - The Share page and sheet in `libs/datatug/main`.
 
@@ -299,7 +307,25 @@ What #626 does not do: touch `project-page.component.*`, `project.service.ts` or
 - `models/interfaces.ts` (`IProjectBrief.archived`)
 - `project.service.ts` (two API calls)
 
-This feature stays away from the Overview toolbar and those two calls. Delete and archive of Space-keyed projects is a dependency requested from that work, not part of this feature.
+This feature stays away from the Overview toolbar and those two calls. Delete and archive of Space-backed projects are specified in [REQ:space-project-delete-archive](#req-space-project-delete-archive). That session builds them; this feature's builders do not.
+
+### REQ: space-project-delete-archive
+
+**Owner.** The "DataTug project creation error handling" session (task `cloud-project-delete-archive`) builds this as its follow-up after `datatug/datatug-apps#628` (founder, 2026-10-29: "Yes, hand it over"). This feature's builders implement only one thing: `create_cloud_project` marks the Space as dedicated to the project (backend REQ dedicated-space-mark).
+
+#628 and `datatug/backend#127` cover only personal `ext/datatug/projects/{id}`. Space-backed cloud projects get the same project ⋯ menu:
+
+- **Client.** Reuse `CloudProjectActionsComponent` from #628. It gates on `isPersonalCloud(ref)` and calls two `ProjectService` methods. Add a branch on `ref.spaceID` that calls the Space-project endpoints (backend REQ space-project-delete-archive).
+- **Archive.** Archive hides the project from project lists for everyone, reversibly. The Space, its members, the role edges and pending invites stay. Restore brings it back.
+- **Delete.** Only the owner can delete, after a confirmation that names the project. Delete removes the project, removes every member's project role so all members lose access, and revokes pending invites.
+- **The Space on delete.**
+  - The Space is deleted too only when it carries the dedicated-Space mark for this project and holds nothing else.
+  - A missing mark means never delete the Space.
+  - Spaces carry no billing, because plans belong to users, so there is nothing to cancel.
+- **Quota.**
+  - Archive releases nothing: it is reversible, and members keep access.
+  - Delete releases the project's shared-project slot and its owner-quota collaborator slots.
+- Restoring after delete is out of scope.
 
 ## Acceptance Criteria
 
@@ -321,7 +347,7 @@ Given a signed-out visitor on `/new-project`, when they type a title and press C
 
 ### AC: add-demodb-sample
 
-Given the new Space project, when the user picks Chinook, then `save_connection` is called with `{demoDb: "chinook"}`, and `Chinook` appears in Databases without a reload. With no further action, opening it lists 11 tables. The entry returned by `connection_catalog` carries `fixtureSha256` and `browserFixture`.
+Given the new Space project, when the user picks Chinook, then `save_connection` is called with `{demoDb: "chinook"}`, and `Chinook` appears in Databases without a reload. With no further action, opening it lists 11 tables. The entry returned by `connection_catalog` carries `fixtureSha256` and `browserFixture`. The sheet offers exactly Chinook and Northwind.
 
 ### AC: browse-and-related
 
@@ -339,7 +365,7 @@ New query leads to the same result through `query/:id`.
 
 ### AC: add-to-dashboard
 
-Given the saved `Customers` query, when the user picks Add to dashboard → New dashboard `Sales` → Table, then `save_board` is called in `dev` with `ifNoneMatch: true` and a widget bound to the query id only. The board opens and shows rows with no further action.
+Given the saved `Customers` query, when the user picks Add to dashboard → New dashboard `Sales` → Table, then `save_board` is called in `dev` with `ifNoneMatch: true` and a widget bound to the query id only. The board opens and shows rows with no further action, executed in `browser-sqlite`, with no `queries/run_query` request.
 
 Adding a Chart to the existing `Sales` sends `ifMatch` with the revision that was read. A `409` re-reads the board and does not overwrite it.
 
@@ -348,6 +374,7 @@ Adding a Chart to the existing `Sales` sends `ifMatch` with the revision that wa
 Given the project with Chinook and a test double for the Managed AI gateway response (as in `apps/datatug-app/e2e/chat-canonical-demo.spec.ts`), when a signed-in owner asks "Show the first three customers", then:
 
 - the request goes to the Managed AI path with the Space project scope;
+- the answer's query runs in `browser-sqlite`, and no `queries/run_query` request is sent;
 - the grid shows three rows from the Chinook connection, with no key entered;
 - a bookmark of the result survives a reload.
 
@@ -376,6 +403,10 @@ Given an owner (Free or Pro) with Chinook, `Customers` and `Sales`, and a Pro fr
 - the friend cannot save a query (Viewer);
 - the owner's Share view lists the friend as a Viewer member.
 
+### AC: join-sign-in-keeps-invite
+
+Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id`, `project` and `pin` intact. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
+
 ### AC: join-under-owner-quota
 
 Given a Pro owner with quota left and a Free friend, when the friend joins, then the join succeeds and owner quota is consumed once. Given the owner's quota is full, the same Join shows the upgrade prompt.
@@ -400,13 +431,32 @@ Given the panel, when the user collapses it, then a one-line bar remains. After 
 
 Given an existing personal cloud project (firestore, no `spaceID`), when it opens, then #626's behavior holds: no 400 reads, empty lists and read-only reasons. This feature's Space routes, panel and endpoints are not used for it.
 
+### AC: space-project-archive-restore
+
+This AC is owned by `cloud-project-delete-archive`. Given a Space project with a member, when the owner archives it, then it disappears from both users' project lists, and the member still has access by link. When the owner restores it, it reappears for both. No quota changes.
+
+### AC: space-project-delete
+
+This AC is owned by `cloud-project-delete-archive`.
+
+Given a project created by `create_cloud_project`, with a member and a pending invite, when the owner confirms Delete, then:
+
+- the project is gone;
+- the member's project role is removed, so their reads are denied;
+- the pending invite no longer validates;
+- the owner's shared-project slot and collaborator slots are released;
+- the dedicated Space is deleted, because it held nothing else.
+
+Given a project in a Space without the dedicated mark, the same Delete leaves the Space in place. A non-owner sees no Delete action.
+
 ### AC: whole-journey-e2e
 
-Given the Firebase emulator, an Overview film configured through the environment token, the DemoDB.dev fixtures served by the e2e harness and a test double for the Managed AI gateway, a Playwright test in `apps/datatug-app/e2e/` walks stages 1–8 in one owner page and one friend page. There is no reload and no `page.goto` between steps, except the friend's single opening of the invite URL. It asserts each stage's good result as written in the Journey, including the null-action ones: tables listed with nothing else done, the widget rendering with nothing else done, and the friend landing on the project.
+Given the Firebase emulator, an Overview film configured through the environment token, the DemoDB.dev fixtures served by the e2e harness and a test double for the Managed AI gateway, a Playwright test in `apps/datatug-app/e2e/` walks stages 1–8 in one owner page and one friend page. There is no reload and no `page.goto` between steps, except the friend's single opening of the invite URL and its sign-in round trip. It asserts each stage's good result as written in the Journey, including the null-action ones: tables listed with nothing else done, the widget rendering with nothing else done, and the friend landing on the project.
 
 It also asserts the mechanism:
 
 - the `create_cloud_project`, `save_connection`, `save_query`, `save_board`, `create_invite` and `join_project` requests;
+- no `queries/run_query` request during stages 4–6, so a silent fallback to server execution fails the test;
 - no browser write to Firestore, by asserting that the emulator's write and commit endpoints received no request from the page (Playwright request log).
 
 It runs in two variants:
@@ -421,7 +471,7 @@ It runs in two variants:
 - GitHub-store and agent-served projects.
 - Recording and publishing the film.
 - Moving existing personal cloud projects into Spaces.
-- Delete and archive (see [REQ:coordination](#req-coordination)).
+- Building delete and archive. They are specified here, but the `cloud-project-delete-archive` session builds them ([REQ:space-project-delete-archive](#req-space-project-delete-archive)).
 
 ## Later
 
@@ -433,6 +483,7 @@ These are cut to keep the film's path lean. Each is a separate follow-up.
 - Pasting an arbitrary OVDB address. This would need an unpinned-manifest runtime mode with its own security requirement.
 - `servers` and `database/:databaseId` routes for Space projects.
 - Removing a connection (`remove_connection`).
+- The Pubs, Sakila, AdventureWorks and Employees samples. They need a fixture-backed `browserFixture` or a runtime binding for OVDB execution.
 - Email invites, until `invitus` accepts a DataTug host and template.
 
 ## Open Questions
