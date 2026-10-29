@@ -3,14 +3,19 @@
 // (`pnpm run test:check-forms-ux`, wired into CI next to check:card-headers.)
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parseTemplate } from '@angular/compiler';
 import {
+  PLACEHOLDER_REASON,
   compare,
   compareToBase,
+  declaredSelectors,
+  modalHostedTags,
+  modalOpenedComponents,
   parseAllowlist,
   runRule,
 } from '../forms-ux-guard.mjs';
 import { rule as toolbarFill } from '../check-submit-in-toolbar-needs-solid-fill.mjs';
-import { rule as pageFooter, isModalFile } from '../check-no-submit-in-page-footer.mjs';
+import { rule as pageFooter } from '../check-no-submit-in-page-footer.mjs';
 import { rule as colour } from '../check-submit-colour-semantics.mjs';
 import { rule as nestedCard } from '../check-nested-card.mjs';
 
@@ -67,27 +72,48 @@ describe('no-submit-in-page-footer', () => {
     assert.equal(count(pageFooter, `<ion-footer><button type="submit">Go</button></ion-footer>`), 1);
   });
 
-  test('inline modals, modal files and composer footers pass', () => {
-    assert.equal(count(pageFooter, `<ion-modal><ng-template>${footer('<ion-button fill="solid">Save</ion-button>')}</ng-template></ion-modal>`), 0);
-    assert.equal(count(pageFooter, footer('<ion-button>Save</ion-button>'), { rel: 'libs/a/edit-modal.component.html', ts: '' }), 0);
-    assert.equal(
-      count(pageFooter, footer('<ion-button>Save</ion-button>'), {
-        rel: 'libs/a/a.component.html',
-        ts: 'class A { save() { this.modalCtrl.dismiss(); } }',
-      }),
-      0,
-    );
+  test('a label that is only interpolation in a page footer fails', () => {
+    assert.equal(count(pageFooter, footer('<ion-button>{{ submitLabel() }}</ion-button>')), 1);
+  });
+
+  test('"Next" and "Add …" in a page footer fail', () => {
+    assert.equal(count(pageFooter, footer('<ion-button>Next</ion-button>')), 1);
+    assert.equal(count(pageFooter, footer('<ion-button>Add member</ion-button>')), 1);
+    assert.equal(count(pageFooter, footer('<ion-button>Cancel</ion-button><ion-button aria-label="Close"><ion-icon name="close" /></ion-button>')), 0);
+  });
+
+  test('a Save or Create in a routed page header fails, a header link does not', () => {
+    const header = (b) => `<ion-header><ion-toolbar><ion-buttons slot="end">${b}</ion-buttons></ion-toolbar></ion-header>`;
+    assert.equal(count(pageFooter, header('<ion-button fill="solid">Save</ion-button>')), 1);
+    assert.equal(count(pageFooter, header('<ion-button fill="solid" (click)="create()">Create</ion-button>')), 1);
+    assert.equal(count(pageFooter, header('<ion-button [fill]="f" (click)="saveChanges()"><span>{{ saveButtonLabel() }}</span></ion-button>')), 1);
+    assert.equal(count(pageFooter, header('<ion-button fill="solid" [routerLink]="createHref()">Create work</ion-button>')), 0);
+    assert.equal(count(pageFooter, header('<ion-button (click)="addDbServer()">Add DB server</ion-button>')), 0);
+  });
+
+  test('modal exemption is per element: ion-modal, ng-template or a modal-opened component', () => {
+    const save = footer('<ion-button fill="solid">Save</ion-button>');
+    assert.equal(count(pageFooter, `<ion-modal><ng-template>${save}</ng-template></ion-modal>`), 0);
+    assert.equal(count(pageFooter, `<ng-template #dialog>${save}</ng-template>`), 0);
+    assert.equal(count(pageFooter, save, { rel: 'libs/a/a.component.html', ts: '', modalOpened: true }), 0);
+    // A dismissModal( call or a "dialog" path is no longer an exemption.
+    assert.equal(count(pageFooter, save, { rel: 'libs/a/edit-dialog.component.html', ts: 'dismissModal(); this.modalCtrl.dismiss()' }), 1);
     assert.equal(count(pageFooter, `<ion-footer class="composer-footer"><ion-toolbar><ion-buttons><ion-button>Send</ion-button></ion-buttons></ion-toolbar></ion-footer>`), 0);
   });
 
-  test('a summary footer "Add" and dismiss buttons pass', () => {
-    assert.equal(count(pageFooter, footer('<ion-button>Add member</ion-button><ion-button>Cancel</ion-button>')), 0);
-  });
-
-  test('modal file detection', () => {
-    assert.equal(isModalFile({ rel: 'libs/x/new-card-dialog.component.html' }), true);
-    assert.equal(isModalFile({ rel: 'libs/x/x.component.html', ts: 'extends SneatBaseModalComponent' }), true);
-    assert.equal(isModalFile({ rel: 'libs/x/x-page.component.html', ts: 'this.modalController.create()' }), false);
+  test('modal-opened components: ModalController.create and inline ion-modal hosts', () => {
+    const opened = modalOpenedComponents([
+      `class P { constructor(private m: ModalController) {} open() { return this.m.create({ component: AddDbServerComponent, componentProps: {} }); } }`,
+      `class Q { open() { return this.popover.create({ component: NotAModalComponent }); } }`,
+    ]);
+    assert.deepEqual([...opened], ['AddDbServerComponent']);
+    const { nodes } = parseTemplate(
+      `<ion-modal [isOpen]="o"><ng-template><sneat-add-to-dashboard /></ng-template></ion-modal><sneat-page-part />`,
+      'x.html',
+      {},
+    );
+    assert.deepEqual([...modalHostedTags([nodes])], ['sneat-add-to-dashboard']);
+    assert.deepEqual(declaredSelectors(`@Component({ selector: 'sneat-add-to-dashboard' })`), ['sneat-add-to-dashboard']);
   });
 });
 
@@ -103,6 +129,12 @@ describe('submit-colour-semantics', () => {
     assert.equal(count(colour, `<ion-button color="danger" type="submit">Remove member</ion-button>`), 0);
     assert.equal(count(colour, `<ion-button color="primary">Create incident</ion-button>`), 0);
     assert.equal(count(colour, `<ion-button [color]="c">Create</ion-button>`), 0);
+    assert.equal(count(colour, `<ion-button color="danger">{{ busy ? 'Revoking access…' : 'Confirm revocation' }}</ion-button>`), 0);
+  });
+
+  test('a destructive word later in the label does not excuse danger', () => {
+    assert.equal(count(colour, `<ion-button color="danger">Start release</ion-button>`), 1);
+    assert.equal(count(colour, `<ion-button color="danger">Create and reset</ion-button>`), 1);
   });
 });
 
@@ -136,6 +168,19 @@ describe('engine', () => {
     assert.match(compare(new Map([['libs/a.html', 3]]), allow, 'list')[0], /NEW violation/);
     assert.match(compare(new Map([['libs/a.html', 1]]), allow, 'list')[0], /STALE/);
     assert.match(compare(new Map([['libs/b.html', 1]]), allow, 'list').join('\n'), /NEW violation: libs\/b/);
+  });
+
+  test('the --print-allowlist placeholder reason fails until a human edits it', () => {
+    const problems = compare(new Map([['libs/a.html', 1]]), parseAllowlist(`libs/a.html: 1 # ${PLACEHOLDER_REASON}`), 'list');
+    assert.ok(problems.some((p) => /MALFORMED/.test(p)));
+    assert.ok(problems.some((p) => /NEW violation/.test(p)));
+  });
+
+  test('a malformed base entry is an error, not an unlimited allowance', () => {
+    const base = parseAllowlist('libs/a.html: x # r\n');
+    const problems = compareToBase(parseAllowlist('libs/a.html: 5 # r'), base);
+    assert.ok(problems.some((p) => /MALFORMED base/.test(p)));
+    assert.ok(problems.some((p) => /ALLOWLIST GREW/.test(p)));
   });
 
   test('shrink-only against the base allowlist', () => {

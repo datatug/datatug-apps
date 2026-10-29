@@ -18,7 +18,6 @@ import { runIfMain } from './forms-ux-guard.mjs';
 
 export const rule = {
   name: 'nested-card',
-  needle: '<ion-card',
   doc: 'See tools/check-nested-card.mjs and the UI bible README.md hard rule 1: never a card inside a card.',
   check(el, ancestors) {
     if (el.name !== 'ion-card') return undefined;

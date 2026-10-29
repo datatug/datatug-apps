@@ -6,9 +6,10 @@
  * for destructive actions only. A submit-like `ion-button` (label starting
  * Save/Create/Submit/Add/Apply/Send/Run/... or `type="submit"`; quoted
  * strings in an interpolated label count) with a static `color="danger"`
- * fails unless its label names a destructive action (delete, remove, clear,
- * discard, revoke, reset, abandon, disconnect, archive, ...). Example fixed
- * 2026-10-29: "Create incident" was red.
+ * fails unless its label STARTS with a destructive verb, optionally after
+ * "Confirm"/"Yes," (Delete, Remove, Clear, Discard, Revoke, Reset, Abandon,
+ * Disconnect, Archive, ...): "Start release" is not destructive. Example
+ * fixed 2026-10-29: "Create incident" was red.
  *
  * Engine, allowlist format and flags: tools/forms-ux-guard.mjs.
  * Allowlist: tools/submit-colour-semantics-allowlist.txt.
@@ -30,8 +31,8 @@ export const rule = {
     if (staticAttr(el, 'color') !== 'danger') return undefined;
     if (!looksLikeSubmit(el)) return undefined;
     const { text, literals } = buttonLabel(el);
-    const label = [text, ...literals].join(' ');
-    if (DESTRUCTIVE_LABEL.test(label)) return undefined;
+    if ([text, ...literals].some((label) => label && DESTRUCTIVE_LABEL.test(label)))
+      return undefined;
     return `non-destructive "${labelFor(el)}" uses color="danger"; use primary`;
   },
 };
