@@ -20,7 +20,7 @@ import { captureQueryDispatchRequest, resolveQueryDispatchPlan, serverOwnsSource
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
-import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
+import { BrowserSqliteQueryService, type CompiledBrowserTugQL } from './browser-sqlite-query.service';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { FederatedQueryService } from './federated-query.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../detective/detective-client.service';
@@ -83,7 +83,8 @@ export function runnableEnvironment(
   definition: QueryDispatchRequest['definition'],
 ): string | undefined {
   const fixtureEnvironment = connection.storage === 'sqlite' && connection.browserFixture &&
-    definition.request.queryType === QueryType.SQL && connection.environment === undefined &&
+    (definition.request.queryType === QueryType.SQL || definition.request.queryType === QueryType.TugQL) &&
+    connection.environment === undefined &&
     connection.environments?.length === 1 ? connection.environments[0] : undefined;
   if (!fixtureEnvironment) return requested;
   return requested && connection.environments?.includes(requested) ? requested : fixtureEnvironment;
@@ -153,6 +154,16 @@ export class QueryDispatchService {
     const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition) : captured.environment;
     const boundRequest = { ...captured, ...(environment ? { environment } : {}), ...(binding ? { runtimeBinding: binding } : {}) };
     return { request: boundRequest, plan: resolveQueryDispatchPlan(boundRequest, connection ? { connections: [connection] } : undefined) };
+  }
+
+  /**
+   * The SQLite SQL a TugQL query compiles to for its connection's pinned browser fixture (Preview SQL). It plans the
+   * `browser-sqlite` target and reads the fixture schema, and never runs the query.
+   */
+  async compileBrowserTugQL(request: Omit<QueryDispatchRequest, 'target'>): Promise<CompiledBrowserTugQL> {
+    const { request: captured, plan } = await this.plan({ ...request, target: { kind: 'browser-sqlite' } });
+    if (captured.signal?.aborted) throw abortError();
+    return this.browserSqlite.compileTugQL(plan, captured);
   }
 
   async execute(request: QueryDispatchRequest, options?: { readonly maxRows: number }): Promise<FederatedQueryResult> {

@@ -1,4 +1,6 @@
 import { Injectable } from '@angular/core';
+import { isJoinedTugQLQuery, parseTugQLYaml, type StructuredQuery, type TugQLSchema } from '@dalgo/core';
+import { compileSqlQuery, type SqlDialect } from '@dalgo/sqlite-sql';
 import { decodeTypedValue, decodeSourceRightsEvidence, type BrowserSqliteChartRecordset, type TypedValue } from '@sneat/datatug-semantic';
 import type { FederatedQueryResult } from './federated-query-executor';
 import type { ITextQueryRequest } from '../models/definition/query-def';
@@ -9,6 +11,10 @@ import sourceAuthorities from './browser-sqlite-source-authorities.json';
 const MAX_FIXTURE_BYTES = 10 * 1024 * 1024;
 const FIXTURE_READ_TIMEOUT_MS = 10_000;
 const WORKER_TIMEOUT_MS = 10_000;
+const MAX_BROWSER_ROWS = 1000;
+/** Reads the pinned fixture's own tables, columns and primary-key positions (the same SELECT chat uses). */
+const SCHEMA_SQL = "SELECT m.name AS tableName, p.name AS columnName, p.pk AS primaryKeyPosition FROM sqlite_schema AS m " +
+  "JOIN pragma_table_info(m.name) AS p WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, p.cid LIMIT 1000";
 const SAFE_WORKER_ERRORS = new Set([
   'Use one read-only SELECT statement of at most 64 KiB.',
   'Use one read-only SELECT statement.',
@@ -32,6 +38,81 @@ interface WorkerReply {
   readonly ok: boolean;
   readonly result?: { readonly columns: readonly string[]; readonly rows: readonly (readonly (string | number | bigint | null)[])[] };
   readonly error?: string;
+}
+
+/** One table of a pinned fixture: its fields and primary key, in key order. */
+export interface BrowserSqliteTableSchema {
+  readonly name: string;
+  readonly fields: readonly string[];
+  readonly primaryKey: readonly string[];
+}
+
+/** SQL compiled from a one-table TugQL query for the pinned fixture, with its bound values. */
+export interface CompiledBrowserTugQL {
+  readonly sql: string;
+  readonly bindings: readonly SqliteScalar[];
+}
+
+const SQLITE_DIALECT: SqlDialect = {
+  name: 'SQLite',
+  unsupported: (capability: string) => new QueryDispatchError(`Browser SQLite does not support ${capability}.`),
+};
+
+/** Builds the table list from the rows of {@link SCHEMA_SQL}. */
+export function browserSqliteTables(rows: readonly (readonly (string | number | bigint | null)[])[]): readonly BrowserSqliteTableSchema[] {
+  if (rows.length >= MAX_BROWSER_ROWS)
+    throw new QueryDispatchError('This SQLite fixture has more than 1,000 columns. TugQL is unavailable for it in the browser.');
+  const tables = new Map<string, { fields: string[]; keys: { name: string; position: number }[] }>();
+  for (const [tableName, columnName, position] of rows) {
+    if (typeof tableName !== 'string' || typeof columnName !== 'string')
+      throw new QueryDispatchError('The SQLite fixture schema could not be read.');
+    let table = tables.get(tableName);
+    if (!table) { table = { fields: [], keys: [] }; tables.set(tableName, table); }
+    table.fields.push(columnName);
+    const keyPosition = Number(position ?? 0);
+    if (keyPosition > 0) table.keys.push({ name: columnName, position: keyPosition });
+  }
+  return Object.freeze([...tables].map(([name, table]) => Object.freeze({
+    name,
+    fields: Object.freeze([...table.fields]),
+    primaryKey: Object.freeze(table.keys.sort((a, b) => a.position - b.position).map((key) => key.name)),
+  })));
+}
+
+/**
+ * Compiles one-table TugQL into SQLite SQL for a pinned fixture: `@dalgo/core` parses it against the fixture's own
+ * tables and fields, and `@dalgo/sqlite-sql` (the compiler `@dalgo/sqlite-wasm` uses) writes the SQL with bound
+ * values. The limit is the query's own, capped at the 1,000-row browser limit; it is a literal in the SQL.
+ */
+export function compileBrowserTugQL(text: string, tables: readonly BrowserSqliteTableSchema[]): CompiledBrowserTugQL {
+  const schema: TugQLSchema = { tables: tables.map(({ name, fields }) => ({ name, fields: [...fields] })) };
+  let parsed: ReturnType<typeof parseTugQLYaml>;
+  try {
+    parsed = parseTugQLYaml(text, schema, { maxLimit: MAX_BROWSER_ROWS });
+  } catch (error) {
+    throw new QueryDispatchError(`This TugQL query cannot run on this database: ${error instanceof Error ? error.message : 'it is invalid'}.`);
+  }
+  if (isJoinedTugQLQuery(parsed))
+    throw new QueryDispatchError('Browser SQLite runs plain one-table TugQL queries. Joined (or aliased) TugQL is not supported here; open the table and use Related to follow a foreign key.');
+  const query = parsed as StructuredQuery<Record<string, unknown>>;
+  const table = tables.find((item) => item.name === query.source.name);
+  if (!table) throw new QueryDispatchError('The TugQL table is not in this database.');
+  let compiled: ReturnType<typeof compileSqlQuery>;
+  try {
+    compiled = compileSqlQuery(SQLITE_DIALECT, {
+      table: table.name,
+      primaryKey: table.primaryKey,
+      columns: Object.fromEntries(table.fields.map((field) => [field, { column: field }])),
+    }, query, Math.min(query.limit ?? MAX_BROWSER_ROWS, MAX_BROWSER_ROWS));
+  } catch (error) {
+    if (error instanceof QueryDispatchError) throw error;
+    throw new QueryDispatchError(`This TugQL query cannot run on this database: ${error instanceof Error ? error.message : 'it is invalid'}.`);
+  }
+  const bindings = compiled.args.map((value): SqliteScalar => {
+    if (value === null || typeof value === 'string' || typeof value === 'number' && Number.isFinite(value)) return value;
+    throw new QueryDispatchError('Browser SQLite TugQL supports text, number and null values only.');
+  });
+  return Object.freeze({ sql: compiled.sql, bindings: Object.freeze(bindings) });
 }
 
 function abortError(): Error {
@@ -294,32 +375,102 @@ export class BrowserSqliteSession {
 
 @Injectable({ providedIn: 'root' })
 export class BrowserSqliteQueryService {
+  /** Each pinned fixture's tables, read once per fixture hash: the bytes are pinned, so the schema is too. */
+  private readonly schemas = new Map<string, Promise<readonly BrowserSqliteTableSchema[]>>();
+
+  /**
+   * The SQL a one-table TugQL query compiles to for this plan's pinned fixture (Preview SQL). It reads the fixture's
+   * schema in the browser and never executes the query itself.
+   */
+  async compileTugQL(plan: QueryDispatchPlan, request: QueryDispatchRequest): Promise<CompiledBrowserTugQL> {
+    const definition = request.definition;
+    if (plan.target.kind !== 'browser-sqlite' || !plan.connection || definition.federation || definition.request.queryType !== QueryType.TugQL)
+      throw new QueryDispatchError('The selected query is not TugQL for browser SQLite.');
+    const target = normalizeFixture(plan.connection);
+    const session = request.browserSqliteSession ?? new BrowserSqliteSession();
+    try {
+      return compileBrowserTugQL((definition.request as ITextQueryRequest).text, await this.tables(target, session, request.signal));
+    } finally {
+      if (session !== request.browserSqliteSession) session.close();
+    }
+  }
+
+  /**
+   * The fixture's tables. The bytes come through the caller's session (downloaded once per session); the schema
+   * statement runs on its own short-lived worker, so a cancelled caller never fails another caller's shared read.
+   */
+  private tables(target: NormalizedFixture, session: BrowserSqliteSession, signal?: AbortSignal): Promise<readonly BrowserSqliteTableSchema[]> {
+    const key = `${target.sha256}\u0000${target.bytes}`;
+    let tables = this.schemas.get(key);
+    if (!tables) {
+      const bytes = session.fixture(`${target.url}\u0000${target.sha256}`, () => readFixture(target));
+      tables = (async () => {
+        const schemaSession = new BrowserSqliteSession();
+        try {
+          const reply = await schemaSession.run({ sql: SCHEMA_SQL, bindings: [], fixture: (await bytes).slice() });
+          if (!reply.ok || !reply.result) throw new QueryDispatchError('The SQLite fixture schema could not be read.');
+          return browserSqliteTables(reply.result.rows);
+        } finally { schemaSession.close(); }
+      })();
+      tables.catch(() => this.schemas.delete(key));
+      this.schemas.set(key, tables);
+    }
+    return untilAborted(tables, signal);
+  }
+
   async execute(plan: QueryDispatchPlan, request: QueryDispatchRequest): Promise<FederatedQueryResult & BrowserSqliteChartRecordset> {
     const definition = request.definition;
-    if (plan.target.kind !== 'browser-sqlite' || !plan.connection || definition.federation || definition.request.queryType !== QueryType.SQL)
+    const queryType = definition.request.queryType;
+    if (plan.target.kind !== 'browser-sqlite' || !plan.connection || definition.federation || queryType !== QueryType.SQL && queryType !== QueryType.TugQL)
       throw new QueryDispatchError('The selected query is not supported by browser SQLite.');
     if (request.environment && plan.connection.environments && !plan.connection.environments.includes(request.environment))
       throw new QueryDispatchError('The selected SQLite connection is unavailable in this environment.');
     const target = normalizeFixture(plan.connection);
     const declared = definition.parameters ?? [];
     const values = request.parameters ?? {};
+    const tugql = queryType === QueryType.TugQL;
+    if (tugql && (declared.length || Object.keys(values).length))
+      throw new QueryDispatchError('Browser SQLite TugQL queries take no parameters. Put the values in the query.');
     const declaredIds = new Set(declared.map((parameter) => parameter.id));
     if (Object.keys(values).some((id) => !declaredIds.has(id)) ||
       declared.some((parameter) => parameter.isRequired !== false && values[parameter.id] === undefined))
       throw new QueryDispatchError('This browser SQLite source has missing required or undeclared parameters.');
     if (declared.some((parameter) => parameter.isMultiValue))
       throw new QueryDispatchError('This browser SQLite source supports scalar parameters only.');
-    const sql = (definition.request as ITextQueryRequest).text;
-    // SQL binds an omitted optional input as NULL. It is not reported as a manual binding.
-    const scalarValues = new Map(declared.map((parameter) => [
-      parameter.id, values[parameter.id] === undefined ? null : scalar(values[parameter.id]),
-    ] as const));
-    const prepared = declared.length
-      ? prepareDeclaredSqlBindings(sql, declared, scalarValues, declared.map((parameter) => scalarValues.get(parameter.id) ?? null))
-      : { sql, bindings: [] as SqliteScalar[] };
+    // TugQL reads the fixture schema before the query: a session shares one fixture download between them.
+    const ownSession = tugql && !request.browserSqliteSession ? new BrowserSqliteSession() : undefined;
+    try {
+      return await this.executePrepared(plan.connection, request, target, declared, values, ownSession);
+    } finally { ownSession?.close(); }
+  }
+
+  private async executePrepared(
+    connection: NonNullable<QueryDispatchPlan['connection']>,
+    request: QueryDispatchRequest,
+    target: NormalizedFixture,
+    declared: NonNullable<QueryDispatchRequest['definition']['parameters']>,
+    values: NonNullable<QueryDispatchRequest['parameters']>,
+    ownSession: BrowserSqliteSession | undefined,
+  ): Promise<FederatedQueryResult & BrowserSqliteChartRecordset> {
+    const definition = request.definition;
+    const text = (definition.request as ITextQueryRequest).text;
+    let prepared: { readonly sql: string; readonly bindings: readonly SqliteScalar[] };
+    if (definition.request.queryType === QueryType.TugQL) {
+      const tablesSession = request.browserSqliteSession ?? ownSession;
+      if (!tablesSession) throw new QueryDispatchError('The browser SQLite session is unavailable.');
+      prepared = compileBrowserTugQL(text, await this.tables(target, tablesSession, request.signal));
+    } else {
+      // SQL binds an omitted optional input as NULL. It is not reported as a manual binding.
+      const scalarValues = new Map(declared.map((parameter) => [
+        parameter.id, values[parameter.id] === undefined ? null : scalar(values[parameter.id]),
+      ] as const));
+      prepared = declared.length
+        ? prepareDeclaredSqlBindings(text, declared, scalarValues, declared.map((parameter) => scalarValues.get(parameter.id) ?? null))
+        : { sql: text, bindings: [] as SqliteScalar[] };
+    }
     let evidence: ReturnType<typeof decodeSourceRightsEvidence> = {};
     let unverifiedRightsPublication = false;
-    const publication = plan.connection.browserFixture?.sourceRights;
+    const publication = connection.browserFixture?.sourceRights;
     if (publication) {
       // Project catalogs may select a shipped publication, but cannot mint its
       // publisher authority. This registry is independently reviewed app data
@@ -337,7 +488,7 @@ export class BrowserSqliteQueryService {
         if (publication.bytes > 262144) throw new QueryDispatchError('The SQLite source-rights publication exceeds 256 KiB.');
         const rightsTarget = normalizeFixture({ fixtureSha256: publication.sha256,
           browserFixture: { url: publication.url, bytes: publication.bytes } }, 'json');
-        const session = request.browserSqliteSession;
+        const session = request.browserSqliteSession ?? ownSession;
         const rightsBytes = session
           ? await untilAborted(session.fixture(`${rightsTarget.url}\u0000${rightsTarget.sha256}`, () => readFixture(rightsTarget)), request.signal)
           : await readFixture(rightsTarget, request.signal);
@@ -354,7 +505,7 @@ export class BrowserSqliteQueryService {
           throw new QueryDispatchError('The SQLite source-rights publication does not bind this exact database snapshot.');
       }
     }
-    const session = request.browserSqliteSession;
+    const session = request.browserSqliteSession ?? ownSession;
     // A session downloads the fixture once, on its own lifetime: one cancelled search must not cancel the shared download.
     const fixture = session
       ? (await untilAborted(session.fixture(`${target.url}\u0000${target.sha256}`, () => readFixture(target)), request.signal)).slice()
@@ -404,7 +555,7 @@ export class BrowserSqliteQueryService {
       const columns = resultColumns(definition, reply.result);
       const observedAt = new Date().toISOString();
       const right = evidence.sourceRights?.[0];
-      const source = right?.source.databaseId ?? plan.connection.id ?? 'sqlite';
+      const source = right?.source.databaseId ?? connection.id ?? 'sqlite';
       const queryId = request.queryId ?? definition.id;
       const collection = definition.recordsets?.[0]?.name || queryId;
       const sourceId = right?.sourceId ?? `ovdb:${encodeURIComponent(location.origin)}/${encodeURIComponent(source)}`;
