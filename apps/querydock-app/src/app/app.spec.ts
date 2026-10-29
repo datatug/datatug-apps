@@ -5,6 +5,7 @@ import { SqlEditorComponent } from '@datatug/query-ui/sql-editor';
 import { ResultsGridComponent } from '@datatug/query-ui/results-grid';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { By } from '@angular/platform-browser';
+import { ImproveItFeedbackComponent } from '@datatug/product-profiles';
 import { TestBed, DeferBlockBehavior } from '@angular/core/testing';
 import { AlertController } from '@ionic/angular';
 import { describe, expect, it, vi } from 'vitest';
@@ -294,12 +295,19 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { component, fixture } = await mounted(login);
     const pending = component.signInOnline();
     await vi.waitFor(() => expect(login).toHaveBeenCalledOnce());
+    await fixture.whenStable();
+    const feedback = fixture.debugElement.query(
+      By.directive(ImproveItFeedbackComponent),
+    ).componentInstance as ImproveItFeedbackComponent;
+    expect(feedback.disabled()).toBe(true);
+    expect(component.feedbackAuthActive()).toBe(true);
     await component.signInOnline();
     expect(login).toHaveBeenCalledOnce();
     component.selectQuery('vessels');
     expect(location.hash).toBe('');
     result.resolve(null);
     await pending;
+    expect(component.feedbackAuthActive()).toBe(false);
     expect(location.hash).toBe('#q=vessels');
     component.selectQuery('count');
     expect(location.hash).toBe('#q=count');

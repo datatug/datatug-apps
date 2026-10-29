@@ -8,6 +8,8 @@ import {
 } from './query-fragment';
 import { WebsiteAnalytics } from './website-analytics/website-analytics';
 import { WebsiteConsentComponent } from './website-analytics/website-consent.component';
+import { ImproveItFeedbackComponent } from '@datatug/product-profiles';
+import { productFeedbackAllowed, QUERYDOCK_FEEDBACK } from './product-feedback';
 import { ThemeService, ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
@@ -95,6 +97,7 @@ export const QUERYDOCK_WORKSPACE =
   imports: [
     ThemeSwitcherComponent,
     WebsiteConsentComponent,
+    ImproveItFeedbackComponent,
     LocalWorkspaceComponent,
     IonButton,
     IonCard,
@@ -107,6 +110,9 @@ export const QUERYDOCK_WORKSPACE =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly feedbackConfig = QUERYDOCK_FEEDBACK;
+  readonly feedbackAllowed = signal(productFeedbackAllowed(location));
+  readonly feedbackAuthActive = signal(false);
   readonly theme = inject(ThemeService);
   readonly themeLabels = computed(() =>
     this.locale() === 'ru'
@@ -356,6 +362,7 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:hashchange')
   onQueryHashChange(): void {
+    this.feedbackAllowed.set(productFeedbackAllowed(location));
     if (
       sourceAddress(location.href) === this.#querySource &&
       this.#queryRouteReady
@@ -533,6 +540,7 @@ export class App extends LocalWorkspaceController {
     const authQueryId = this.snapshot().activeQueryId;
     let removedQuery = false;
     this.#authActive = true;
+    this.feedbackAuthActive.set(true);
     try {
       const q = fragmentValues(location.hash, 'q');
       if (
@@ -559,6 +567,7 @@ export class App extends LocalWorkspaceController {
       return await this.#login(this.locale());
     } finally {
       this.#authActive = false;
+      this.feedbackAuthActive.set(false);
       if (
         (removedQuery || this.snapshot().activeQueryId !== authQueryId) &&
         sourceAddress(location.href) === authSource &&
@@ -568,6 +577,7 @@ export class App extends LocalWorkspaceController {
     }
   }
   private applyLocalRoute(): void {
+    this.feedbackAllowed.set(productFeedbackAllowed(location));
     this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
     if (match) {

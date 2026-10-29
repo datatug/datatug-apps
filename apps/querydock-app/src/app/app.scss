@@ -22,3 +22,10 @@
   margin-left: 12px;
   color: #176866;
 }
+.product-feedback {
+  position: fixed;
+  --product-feedback-bottom: calc(
+    var(--querydock-consent-banner-height, 0px) + 16px +
+      env(safe-area-inset-bottom, 0px)
+  );
+}
