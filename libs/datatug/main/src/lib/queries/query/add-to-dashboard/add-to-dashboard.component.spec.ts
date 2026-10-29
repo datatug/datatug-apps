@@ -81,7 +81,7 @@ describe('AddToDashboardComponent', () => {
     expect(write.ifMatch).toBeUndefined();
     expect(write.board.title).toBe('Sales');
     expect(write.board.rows?.[0].cards?.[0].widget).toEqual({ name: 'SQL', data: { sql: { queryId: 'Customers' } } });
-    expect(navigate).toHaveBeenCalledWith(`/space/space1/store/firestore/project/project1/board/${write.board.id}?environment=dev`);
+    expect(navigate).toHaveBeenCalledWith(`/space/space1/store/firestore/project/project1/board/${write.board.id}?environment=dev&env=dev`);
   });
 
   it('adds a chart to an existing board with ifMatch on the revision read in the sheet', async () => {
@@ -161,6 +161,15 @@ describe('AddToDashboardComponent', () => {
     readBoard.mockReturnValueOnce(of({ board: first.board, revision: 'r1' }));
     await component.confirm();
     expect((saveBoard.mock.calls[1][2] as BoardAssetWrite).operationId).toBe(first.operationId);
-    expect(navigate).toHaveBeenCalledWith(`/space/space1/store/firestore/project/project1/board/${first.board.id}?environment=dev`);
+    expect(navigate).toHaveBeenCalledWith(`/space/space1/store/firestore/project/project1/board/${first.board.id}?environment=dev&env=dev`);
+  });
+
+  it('shows the server reason when the save is refused', async () => {
+    const component = fixture.componentInstance;
+    component.newTitle.set('Sales');
+    saveBoard.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 403, error: { error: 'Only owners and contributors can save boards' } })));
+    await component.confirm();
+    expect(component.error()).toBe('The dashboard was not saved: Only owners and contributors can save boards.');
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

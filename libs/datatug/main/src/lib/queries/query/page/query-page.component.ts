@@ -2577,11 +2577,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
-  /** A saved query of a DataTug Cloud (Space) project can be put on one of its dashboards. */
+  /**
+   * A saved query of a DataTug Cloud project (created in its own Space; `project_summary.dedicatedSpace`) can be put
+   * on one of its dashboards by a user who can save there.
+   */
   public canAddToDashboard(): boolean {
     return (
       !!this.project &&
       isSharedProjectRef(this.project.ref) &&
+      this.project.summary?.dedicatedSpace === true &&
+      this.sharedQuerySaveAllowed() &&
       !!this.queryId &&
       !isDevicePersonalQuery(this.queryId) &&
       !this.queryState?.isNew

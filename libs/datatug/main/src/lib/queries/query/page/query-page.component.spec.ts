@@ -3490,8 +3490,14 @@ select (
       await vi.waitFor(() => expect(component.browserSqlPreview()?.error).toContain('one-table TugQL'));
     });
 
-    it('offers Add to dashboard for a saved query only', async () => {
+    it('offers Add to dashboard for a saved Cloud project query to a user who can save', async () => {
       await open(customers);
+      // No project_summary.dedicatedSpace: not a Cloud project created in its own Space.
+      expect(component.canAddToDashboard()).toBe(false);
+      component.project = { ref, summary: { id: 'first', title: 'First', access: 'private', dedicatedSpace: true } };
+      component.sharedQuerySaveAllowed.set(false);
+      expect(component.canAddToDashboard()).toBe(false);
+      component.sharedQuerySaveAllowed.set(true);
       expect(component.canAddToDashboard()).toBe(true);
       expect(component.addToDashboardEnvironment()).toBe('dev');
       component.queryState = { ...component.queryState, isNew: true };

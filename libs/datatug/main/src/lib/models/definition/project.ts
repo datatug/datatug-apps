@@ -57,6 +57,8 @@ export interface IProjectFull extends IProjectBase {
 }
 
 export interface IProjectSummary extends IProjectBase {
+  /** `project_summary`: the project was created in its own Space by `create_cloud_project` (absent means false). */
+  readonly dedicatedSpace?: boolean;
   readonly boards?: IProjBoard[];
   readonly dbModels?: IProjDbModelBrief[];
   readonly entities?: IProjEntity[];

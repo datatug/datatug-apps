@@ -15,7 +15,9 @@ import {
   IonButton,
   IonButtons,
   IonContent,
+  IonFooter,
   IonHeader,
+  IonIcon,
   IonInput,
   IonItem,
   IonItemDivider,
@@ -34,6 +36,8 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import type { Board } from '@datatug/board-models';
+import { addIcons } from 'ionicons';
+import { addOutline, closeOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 import type { IProjectRef } from '../../../core/project-context';
 import type { IProjBoard } from '../../../models/definition/project';
@@ -42,6 +46,7 @@ import {
   ProjectAssetsApiService,
   type BoardAssetWrite,
 } from '../../../services/project/project-assets-api.service';
+import { serverSaveReason } from '../../query-editor-state-service';
 import { addSavedQueryWidget, newDashboardBoard, type DashboardWidgetChoice } from './add-to-dashboard';
 
 const NEW_BOARD = 'new';
@@ -56,16 +61,18 @@ const NEW_BOARD = 'new';
   selector: 'sneat-datatug-add-to-dashboard',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent, IonList, IonItem, IonItemDivider, IonLabel,
+    IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent, IonFooter, IonIcon, IonList, IonItem, IonItemDivider, IonLabel,
     IonRadioGroup, IonRadio, IonInput, IonSegment, IonSegmentButton, IonSelect, IonSelectOption, IonSpinner, IonText,
     IonNote,
   ],
   template: `
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar color="light">
         <ion-title>Add to dashboard</ion-title>
         <ion-buttons slot="end">
-          <ion-button data-testid="add-to-dashboard-close" (click)="dismissed.emit()">Close</ion-button>
+          <ion-button data-testid="add-to-dashboard-close" aria-label="Close" (click)="dismissed.emit()">
+            <ion-icon name="close-outline" slot="icon-only" />
+          </ion-button>
         </ion-buttons>
       </ion-toolbar>
     </ion-header>
@@ -124,13 +131,18 @@ const NEW_BOARD = 'new';
       @if (error(); as message) {
         <p class="ion-padding-horizontal" role="alert" data-testid="add-to-dashboard-error"><ion-text color="danger">{{ message }}</ion-text></p>
       }
-      <div class="ion-padding-horizontal">
-        <ion-button expand="block" data-testid="add-to-dashboard-confirm" [disabled]="!canConfirm()" (click)="confirm()">
-          @if (saving()) { <ion-spinner name="dots" slot="start" /> }
-          Add to dashboard
-        </ion-button>
-      </div>
     </ion-content>
+    <ion-footer>
+      <ion-toolbar>
+        <ion-buttons slot="end">
+          <ion-button fill="outline" data-testid="add-to-dashboard-cancel" (click)="dismissed.emit()"><ion-label>Cancel</ion-label></ion-button>
+          <ion-button color="primary" fill="solid" data-testid="add-to-dashboard-confirm" [disabled]="!canConfirm()" (click)="confirm()">
+            @if (saving()) { <ion-spinner name="dots" slot="start" /> } @else { <ion-icon name="add-outline" slot="start" /> }
+            <ion-label>Add to dashboard</ion-label>
+          </ion-button>
+        </ion-buttons>
+      </ion-toolbar>
+    </ion-footer>
   `,
 })
 export class AddToDashboardComponent {
@@ -172,6 +184,7 @@ export class AddToDashboardComponent {
   );
 
   constructor() {
+    addIcons({ addOutline, closeOutline });
     effect(() => {
       const ref = this.projectRef();
       const environment = this.environment();
@@ -258,7 +271,8 @@ export class AddToDashboardComponent {
     const open = async (boardId: string) => {
       this.pending = undefined;
       await this.router.navigateByUrl(
-        withQuery(projectPageHref(ref, ['board', boardId]), 'environment=' + encodeURIComponent(environment)),
+        // `environment` selects the hosted board scope; `env` is the app-wide environment the widgets run in.
+        withQuery(projectPageHref(ref, ['board', boardId]), `environment=${encodeURIComponent(environment)}&env=${encodeURIComponent(environment)}`),
       );
       this.dismissed.emit();
     };
@@ -282,7 +296,10 @@ export class AddToDashboardComponent {
           this.error.set('A dashboard with this identity already exists. Confirm again to create a new one.');
         }
       } else {
-        this.error.set('The dashboard could not be saved. Your choice is kept; try again.');
+        const reason = serverSaveReason(error);
+        this.error.set(reason
+          ? `The dashboard was not saved: ${reason}`
+          : 'The dashboard could not be saved. Your choice is kept; try again.');
       }
     } finally {
       this.saving.set(false);
