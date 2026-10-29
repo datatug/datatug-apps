@@ -305,7 +305,18 @@ export class ProjectGraphService {
       read(
         'Query',
         () =>
-          this.read(this.queries.getQueriesFolder(ref, '~', 'shared'), signal),
+          this.read(
+            this.queries.getLoadedQueriesFolder(
+              githubRef(ref)
+                ? {
+                    ...ref,
+                    projectId: githubProjectAddressForRef(ref),
+                    branch: undefined,
+                  }
+                : ref,
+            ),
+            signal,
+          ),
         undefined,
       ),
       read('Source', () => this.connections(ref, signal), []),

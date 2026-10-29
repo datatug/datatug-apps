@@ -1,6 +1,6 @@
 import { AgentLinkApiService } from '../agent-links/agent-link-api.service';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectGraphService } from './project-graph.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
@@ -200,4 +200,39 @@ it('loads native agent schema through its existing metadata operation without gu
     signal,
   );
   expect(agent.tableSchema).toHaveBeenCalledTimes(1);
+});
+
+it('awaits the actual authorized cloud query folder instead of a synthetic empty UI loading state', () => {
+  const response = new Subject<unknown>(),
+    received: unknown[] = [];
+  const cloud = {
+    storeId: 'firestore',
+    projectId: 'p',
+    spaceID: 's',
+    projectApi: 'cloud' as const,
+  };
+  const folder = vi.fn(() => response);
+  const source = QueriesService.prototype.getLoadedQueriesFolder.call(
+    { injector: { get: () => ({ folder }) } } as never,
+    cloud,
+  );
+  const subscription = source.subscribe((value) => received.push(value));
+  expect(received).toEqual([]);
+  response.next({
+    id: '~',
+    folders: [],
+    items: [
+      {
+        id: 'saved',
+        title: 'Saved cloud query',
+        type: 'SQL',
+        connectionId: 'warehouse',
+      },
+    ],
+  });
+  expect(received).toMatchObject([
+    { items: [{ id: 'saved', connectionId: 'warehouse' }] },
+  ]);
+  expect(folder).toHaveBeenCalledWith(cloud);
+  subscription.unsubscribe();
 });
