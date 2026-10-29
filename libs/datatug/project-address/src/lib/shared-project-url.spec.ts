@@ -88,6 +88,11 @@ describe('Space-qualified metadata addresses', () => {
     expect(url).toBe('/space/S1/store/firestore/project/same/browser-db/northwind-sqlite/table/Order%20Details');
     expect(parseProjectUrl(url as string)).toMatchObject({ ok: true, ...ref });
     expect(tryProjectUrl(ref, ['browser-db', 'northwind-sqlite', 'table', 'a/b'])).toMatchObject({ ok: false });
+    // The same table-name rule as the Space route's matcher.
+    expect(tryProjectUrl(ref, ['browser-db', 'c', 'table', 'price$'])).toBe('/space/S1/store/firestore/project/same/browser-db/c/table/price%24');
+    for (const bad of ['-lead', ' lead', '$x', 'a.b', 'x'.repeat(129)])
+      expect(tryProjectUrl(ref, ['browser-db', 'c', 'table', bad])).toMatchObject({ ok: false });
+    expect(parseProjectUrl('/space/S1/store/firestore/project/same/browser-db/c/table/Order+Details')).toMatchObject({ ok: false });
   });
   it('keeps a folder-qualified query id as one encoded page segment', () => {
     const url = tryProjectUrl(ref, ['query', 'folder/q']);

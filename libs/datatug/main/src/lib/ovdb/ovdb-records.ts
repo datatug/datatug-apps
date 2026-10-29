@@ -77,6 +77,9 @@ export async function listOvdbRows(
   limit = OVDB_PAGE_SIZE,
   filter?: OvdbRowFilter,
 ): Promise<readonly OvdbRow[]> {
+  // A filter names a field of the table's declared schema, never arbitrary text from a URL.
+  if (filter && !Object.hasOwn(ovdbCollectionSchema(connection.descriptor, collection)?.fields ?? {}, filter.field))
+    throw new TypeError(`The table ${collection} has no field ${filter.field}.`);
   if (ovdbReadsWithTugql(connection.descriptor)) {
     if (filter) throw new UnsupportedError('This database cannot filter rows in the browser.');
     return listOvdbRowsWithTugql(connection, collection, limit);

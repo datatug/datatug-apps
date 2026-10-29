@@ -12,6 +12,10 @@ import {
 } from '../core/datatug-routing-params';
 import { githubProjectRoutes } from './github-project-routes';
 import { isSharedProjectRef } from '../core/project-context';
+import {
+  BROWSER_DB_CONNECTION_ID,
+  BROWSER_DB_TABLE_NAME,
+} from '@datatug/project-address';
 import { projectPageHref } from '../nav/project-page-href';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
 import { admitSessionWorkspace } from '../session-context/session-route.guard';
@@ -278,12 +282,12 @@ export const datatugRoutes: Routes = [
             ['chat', 'query'].includes(segments[6].path)) ||
           (segments.length === 8 &&
             segments[6].path === 'browser-db' &&
-            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+            BROWSER_DB_CONNECTION_ID.test(segments[7].path)) ||
           (segments.length === 10 &&
             segments[6].path === 'browser-db' &&
-            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path) &&
+            BROWSER_DB_CONNECTION_ID.test(segments[7].path) &&
             segments[8].path === 'table' &&
-            /^[A-Za-z0-9_][A-Za-z0-9_ $-]{0,127}$/.test(segments[9].path)) ||
+            BROWSER_DB_TABLE_NAME.test(segments[9].path)) ||
           (segments[6]?.path === 'sessions' &&
             (segments.length === 7 ||
               (/^[A-Za-z0-9_-]{1,128}$/.test(segments[7]?.path ?? '') &&
