@@ -3434,6 +3434,7 @@ select (
       await open({ ...customers, id: 'draft-1' }, true, new Promise((resolve) => { resolveCatalog = resolve; }));
       await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(true));
       expect(component.nativeRunBlock()?.message).toBe('Run is off while the query’s database loads.');
+      expect(component.nativeRunDisabled()).toBe(true);
       component.runQuery();
       expect(fx.dispatchStart).not.toHaveBeenCalled();
       resolveCatalog([chinook]);
@@ -3449,6 +3450,7 @@ select (
       await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(false));
       expect(component.usesBrowserFixture()).toBe(false);
       expect(component.nativeRunBlock()?.message).toBe('Run is off: this project does not allow you to run queries.');
+      expect(component.nativeRunDisabled()).toBe(true);
     });
 
     it('fails closed when the catalog cannot be read, and checks again on Run', async () => {
@@ -3456,6 +3458,12 @@ select (
       offline.catch(() => undefined);
       const dispatch = await open(customers, false, offline);
       await vi.waitFor(() => expect(component.browserFixtureLookupFailed()).toBe(true));
+      // The hosted gates (no run rights loaded, unsaved state) must not hide the recovery: Run stays enabled.
+      component.queryState = { ...component.queryState, isNew: true };
+      expect(component.nativeRunBlock()).toEqual({
+        message: 'This query’s database could not be checked. Press Run to check again.', runEnabled: true });
+      expect(component.nativeRunDisabled()).toBe(false);
+      component.queryState = { ...component.queryState, isNew: false };
       dispatch.connectionCatalog.mockImplementation(async () => [chinook] as never);
       component.runQuery();
       expect(fx.dispatchStart).not.toHaveBeenCalled();

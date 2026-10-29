@@ -2350,11 +2350,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return undefined;
   });
 
-  /** Why Run is off for a saved SQL/TugQL query, in the visitor's words, for
-   * every cause `nativeRunDisabled()` checks; `action` names the Parameters
-   * recovery when parameters are the cause. */
+  /** Why Run is off for a saved SQL/TugQL query, in the visitor's words.
+   * `nativeRunDisabled()` is derived from it; `action` names the Parameters
+   * recovery when parameters are the cause, and `runEnabled` marks a notice
+   * whose recovery is pressing Run itself. */
   public nativeRunBlock():
-    | { readonly message: string; readonly action?: string }
+    | { readonly message: string; readonly action?: string; readonly runEnabled?: true }
     | undefined {
     if (this.challengeActive()) {
       const challenge = this.challengeCoordinator;
@@ -2393,6 +2394,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       };
     if (this.browserFixtureLookupPending())
       return { message: 'Run is off while the query’s database loads.' };
+    if (this.browserFixtureLookupFailed())
+      return {
+        message: 'This query’s database could not be checked. Press Run to check again.',
+        runEnabled: true,
+      };
     if (this.usesHostedRun) {
       if (!this.hostedDetectiveState()?.capabilities?.canRun)
         return { message: 'Run is off: this project does not allow you to run queries.' };
@@ -2471,7 +2477,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.queryTitleChanged(new CustomEvent('ionChange', { detail: { value: title } }));
   }
 
-  /** Whether Run is unavailable for a saved SQL/TugQL query right now. */
+  /** Whether Run is unavailable for a saved SQL/TugQL query right now: the
+   * same causes as `nativeRunBlock()`, so a shown recovery is never disabled. */
   public nativeRunDisabled(): boolean {
     if (this.challengeActive()) {
       const challenge = this.challengeCoordinator;
@@ -2485,26 +2492,22 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         challenge.submitting()
       );
     }
-    return (
-      this.running() ||
-      this.queryLoadError() !== undefined ||
-      this.demoDraftLoading() ||
-      !!this.demoDraftRecovery() ||
-      this.unavailableWorkingCopy() ||
-      !this.queryId ||
-      !this.project ||
-      this.hasBlockedBindings() ||
-      this.browserFixtureLookupPending() ||
-      (this.usesHostedRun &&
-        (!this.hostedDetectiveState()?.capabilities?.canRun ||
-          !this.hostedEnvironment() ||
-          !!this.queryState.isNew ||
-          !!this.queryState.isSaving ||
-          this.isChanged)) ||
-      (!this.queryDef()?.connectionId &&
-        this.availableTargets().length > 0 &&
-        !this.selectedSource())
-    );
+    if (this.running() || this.queryLoadError() !== undefined) return true;
+    // The bounded author journey has its own readiness panel; nativeRunBlock() says nothing for it.
+    if (this.isTugqlAuthorJourney())
+      return (
+        this.demoDraftLoading() ||
+        !!this.demoDraftRecovery() ||
+        this.unavailableWorkingCopy() ||
+        !this.queryId ||
+        !this.project ||
+        this.hasBlockedBindings() ||
+        (!this.queryDef()?.connectionId &&
+          this.availableTargets().length > 0 &&
+          !this.selectedSource())
+      );
+    const block = this.nativeRunBlock();
+    return !!block && !block.runEnabled;
   }
 
   /** Saved HTTP record lookups, labelled so the HTTP step is visible. */
@@ -2592,7 +2595,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   /** A hosted project query that runs on the server: not one whose connection is a pinned browser fixture. */
   private get usesHostedRun(): boolean {
-    return this.isHostedProject && !this.usesBrowserFixture();
+    // A failed lookup is not a hosted query: Run stays enabled and checks the entry again.
+    return this.isHostedProject && !this.usesBrowserFixture() && !this.browserFixtureLookupFailed();
   }
 
   public hostedScenarioTarget():
