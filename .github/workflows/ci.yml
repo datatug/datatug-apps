@@ -249,6 +249,14 @@ jobs:
           AG_GRID_LICENSE_KEY: ${{ vars.AG_GRID_LICENSE_KEY }}
         run: pnpm nx affected --target=build --base=${{ env.NX_BASE }} --parallel=8
 
+      - name: Verify packaged semantic worker entry
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx run datatug-semantic:build
+          node tools/verify-semantic-worker-package.mjs
+
       - name: Find affected datatug-app target
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         id: affected-app

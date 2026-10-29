@@ -50,6 +50,7 @@
         "./libs/datatug/main/src/app-runtime/public_api.ts"
       ],
       "@sneat/datatug-semantic": ["./libs/datatug/semantic/src/public_api.ts"],
+      "@sneat/datatug-semantic/worker-contract": ["./libs/datatug/semantic/src/public_worker_api.ts"],
       "@sneat/datatug-semantic/fixtures/client-only-source-rights.json": [
         "./libs/datatug/semantic/src/contract/fixtures/client-only-source-rights.json"
       ],
