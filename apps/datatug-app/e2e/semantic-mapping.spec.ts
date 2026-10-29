@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from './helpers/demodb-guard';
 import { loadPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
@@ -28,6 +29,7 @@ test('column meaning saves a complete personal copy, stays visible and survives 
     await route.continue();
   });
   await page.goto(queryURL);
+  await waitForAngularRoot(page);
   const author = activePage(page);
   await author.getByTestId('workspace-parameters-tab').click();
   await author.getByTestId('author-customer-id').locator('input').fill('1');
@@ -126,6 +128,7 @@ test('column meaning saves a complete personal copy, stays visible and survives 
     animations: 'disabled',
   });
   await page.reload();
+  await waitForAngularRoot(page);
   await expect(page.getByRole('grid')).toHaveCount(0);
   await expect(page.getByTestId('query-save-state')).toContainText(
     'Saved on this device',
@@ -311,6 +314,7 @@ test('column meaning saves a complete personal copy, stays visible and survives 
   await expect(badge).toContainText('Invoice · Shared reference');
   const firstPersonalURL = page.url();
   await page.goto(queryURL);
+  await waitForAngularRoot(page);
   const independent = activePage(page);
   await independent.getByTestId('workspace-parameters-tab').click();
   await independent
@@ -349,6 +353,7 @@ test('column meaning saves a complete personal copy, stays visible and survives 
   // Direct reuse from a saved query requires no files and remains independent.
   const importedPersonalURL = page.url();
   await page.goto(queryURL);
+  await waitForAngularRoot(page);
   const direct = activePage(page);
   await direct.getByTestId('workspace-parameters-tab').click();
   await direct.getByTestId('author-customer-id').locator('input').fill('1');
@@ -392,6 +397,7 @@ test('column meaning saves a complete personal copy, stays visible and survives 
   ).toContainText('Invoice · Independent reference');
   for (const sourceURL of [firstPersonalURL, importedPersonalURL]) {
     await page.goto(sourceURL);
+    await waitForAngularRoot(page);
     const unchangedSource = activePage(page);
     await unchangedSource.getByTestId('workspace-parameters-tab').click();
     await unchangedSource

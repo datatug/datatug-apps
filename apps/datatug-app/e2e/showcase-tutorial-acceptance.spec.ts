@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { type Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { readFileSync } from 'node:fs';
@@ -311,6 +312,7 @@ test('guided trend, source and race views replay one held result with reduced mo
   ).toHaveValue('5');
   expect(ledger.posts).toEqual(baseline);
   await page.reload();
+  await waitForAngularRoot(page);
   await expect(tutorial).toBeVisible();
   await expect(race).toContainText('830 source orders');
   await expect(

@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -275,6 +276,7 @@ test('configured source inspection repaints asynchronously, explains missing map
 }, testInfo) => {
   const traffic = await installMetadata(page);
   await page.goto(`${project}/public-data?${ref}`);
+  await waitForAngularRoot(page);
   await expect(
     activePage(page).getByRole('button', {
       name: 'Load configured sources',
@@ -362,6 +364,7 @@ test('reopening a saved pending plan keeps its pins without automatic metadata o
       response.url() === savedDefinitionUrl,
   );
   await page.goto(`${project}/query/pending?id=pending&${ref}`);
+  await waitForAngularRoot(page);
   const savedDefinition = await savedDefinitionResponse;
   expect(savedDefinition.status()).toBe(200);
   await savedDefinition.finished();
@@ -399,6 +402,7 @@ test('reopening a saved pending plan keeps its pins without automatic metadata o
   );
   await idleWithoutData(page, traffic);
   await page.reload();
+  await waitForAngularRoot(page);
   await expect(
     activePage(page).getByText('Saved public-data lookup', { exact: true }),
   ).toBeVisible();
@@ -422,6 +426,7 @@ async function showCapturedFixture(page: Page, evidence: unknown) {
 test('captured source rights render safely at result use and changing current metadata stays idle', async ({ page }, testInfo) => {
   const traffic = await installMetadata(page);
   await page.goto(`${project}/public-data?${ref}`);
+  await waitForAngularRoot(page);
   const view = activePage(page);
   await expect(view.getByRole('button', { name: 'Load configured sources', exact: true })).toBeEnabled();
   const right = { ...rightsWire.structured.sourceRights[0], attribution: { text: 'Fixture credit <img src=x onerror=alert(1)>' }, freeSource: { text: 'Fixture data freely available', url: 'https://example.org/free' }, transformations: ['XML restructured into rows'] };

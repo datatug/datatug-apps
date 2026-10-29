@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 
@@ -43,6 +44,7 @@ test('renders the root page', async ({ page }) => {
   const clientErrors = await installClientErrorChecks(page);
 
   await page.goto('/');
+  await waitForAngularRoot(page);
 
   // The first 'DataTug.app' text node is the hidden menu's brand link
   // (display:none panel while signed out on home) — assert the visible
@@ -68,6 +70,7 @@ test('renders the login page', async ({ page }) => {
   const clientErrors = await installClientErrorChecks(page);
 
   await page.goto('/login');
+  await waitForAngularRoot(page);
 
   await expect(page.getByText('Login @ DataTug.app')).toBeVisible();
   await expect(
@@ -110,6 +113,7 @@ for (const [fragment, returnPath] of [
     });
 
     await page.goto(`/login${fragment}`);
+    await waitForAngularRoot(page);
     await page
       .locator('sneat-email-login-form ion-segment-button')
       .filter({ hasText: 'Sign in' })
@@ -133,6 +137,7 @@ for (const [fragment, returnPath] of [
 test('keeps login controls inline on an iPhone viewport', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/login');
+  await waitForAngularRoot(page);
 
   const tabs = page.locator('sneat-email-login-form ion-segment-button');
   await expect(tabs).toHaveCount(2);

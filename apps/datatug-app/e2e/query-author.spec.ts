@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { existsSync, readFileSync } from 'node:fs';
@@ -2699,6 +2700,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // → Queries path to the Invoice Author query. Header navigation must not
   // execute either query; the later Preview/Run actions remain explicit.
   await page.goto(PLAYLIST_SQL_URL);
+  await waitForAngularRoot(page);
   await expect(
     activePage(page).locator('sneat-datatug-page-title'),
   ).toContainText('Playlist Composition', {
@@ -3470,6 +3472,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // Ionic chooses its mode during the first page bootstrap, so use a fresh
   // navigation to exercise the iOS header layout explicitly.
   await page.goto(`${AUTHOR_URL}&ionic:mode=ios`);
+  await waitForAngularRoot(page);
   const queryToolbar = activePage(page).locator('ion-toolbar:has(.query-mobile-title)');
   const authorPageTitle = activePage(page).locator('sneat-datatug-page-title');
   await expect(queryToolbar).toHaveClass(/\bios\b/u);
@@ -3520,6 +3523,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // Start from the saved unjoined source again, then choose Email explicitly.
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(AUTHOR_URL);
+  await waitForAngularRoot(page);
   const secondAuthor = page.getByTestId('tugql-author');
   await expect(secondAuthor).toBeVisible({ timeout: 20_000 });
   const workersBeforeSecondEmailApply = workersStarted;

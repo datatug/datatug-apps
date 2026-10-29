@@ -1,5 +1,9 @@
 import { expect, test } from './helpers/demodb-guard';
-import { chatDemoAgentMetadata } from './helpers/chat-demo-agent';
+import {
+  activeChatRoute,
+  chatDemoAgentMetadata,
+  waitForChatRoute,
+} from './helpers/chat-demo-agent';
 
 test.beforeEach(async ({ page }) => chatDemoAgentMetadata(page));
 
@@ -53,7 +57,8 @@ test('FK JOIN candidates execute against real Chinook, chain, persist, and accep
   });
 
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
+  await waitForChatRoute(page);
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
   await page.getByLabel('Ask about project data').fill('Show five invoices');
   await page.getByRole('button', { name: 'Send' }).click();
   const first = page.locator('.turn').first();
@@ -110,6 +115,7 @@ test('FK JOIN candidates execute against real Chinook, chain, persist, and accep
   const joinedRecordSetId = withEmployee?.id || '';
   expect(joinedRecordSetId).toBeTruthy();
   await page.reload();
+  await waitForChatRoute(page);
   await expect(third.getByRole('tab', { name: 'Rows 5' })).toBeVisible();
   await expect(third.locator('.join-candidates')).toContainText('Related tables');
   expect(providerCalls).toBe(1);
@@ -165,6 +171,7 @@ test('FK JOIN candidates execute against real Chinook, chain, persist, and accep
   });
   expect(joinedBookmarkId).toBeTruthy();
   await page.reload();
+  await waitForChatRoute(page);
   await workspace.locator('ion-segment-button[value="bookmarks"]').click();
   await expect(joinedBookmark).toContainText('joined');
   await joinedBookmark.getByRole('button', { name: 'Open' }).click();
@@ -196,6 +203,7 @@ test('FK JOIN candidates execute against real Chinook, chain, persist, and accep
   await expect(choices.getByRole('button')).toHaveCount(2);
   expect(providerCalls).toBe(callsBeforeAmbiguity);
   await page.reload();
+  await waitForChatRoute(page);
   await expect(choices.getByRole('button')).toHaveCount(2);
   await choices.getByRole('button', { name: /ReportsTo/ }).click();
   await expect(page.locator('.turn').last().getByRole('tab', { name: /Rows [1-9]/ })).toBeVisible();

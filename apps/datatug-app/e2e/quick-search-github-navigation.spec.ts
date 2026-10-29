@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { expect, test } from './helpers/demodb-guard';
 
 /** Real short GitHub routes, guard, boot script, overview submit and pinned file reader. HTTP alone is controlled. */
@@ -38,13 +39,16 @@ test('GitHub overview query survives navigation/reload and typed Checks open saf
     return route.fulfill({status:403,json:{error:'denied'},headers:cors});
   });
   await page.goto(base+'overview');
+  await waitForAngularRoot(page);
   const input=page.getByRole('combobox',{name:'Quick Search',exact:true});
   await expect(input).toBeVisible();await input.fill('customer');await input.press('Enter');
   await expect(page).toHaveURL(/\/quick-search\?q=customer$/);
   const active=page.locator('sneat-datatug-quick-search:not(.ion-page-hidden)');
   await expect(active.getByRole('searchbox',{name:'Search names, titles, tags and descriptions',exact:true})).toHaveValue('customer');
   await expect.poll(()=>queries.at(-1)).toBe('customer');
-  await page.reload();await expect(page).toHaveURL(/\/quick-search\?q=customer$/);
+  await page.reload();
+  await waitForAngularRoot(page);
+  await expect(page).toHaveURL(/\/quick-search\?q=customer$/);
   await expect(active.getByRole('searchbox',{name:'Search names, titles, tags and descriptions',exact:true})).toHaveValue('customer');
   // The ready index adds Checks, which the in-memory inventory does not list; only the matching one is shown.
   const checks=active.locator('ion-card.results-card ion-item',{hasText:'Customer freshness'});
@@ -61,7 +65,9 @@ test('GitHub overview query survives navigation/reload and typed Checks open saf
   await expect.poll(()=>page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
   await page.screenshot({path:testInfo.outputPath('check-metadata-mobile.png'),fullPage:true});
   await page.goBack();await expect(checks).toHaveCount(1);
-  await page.goto(base+'overview');await input.fill('order');await input.press('Enter');
+  await page.goto(base+'overview');
+  await waitForAngularRoot(page);
+  await input.fill('order');await input.press('Enter');
   await expect(page).toHaveURL(/\/quick-search\?q=order$/);await expect.poll(()=>queries.at(-1)).toBe('order');
   await active.locator('ion-card.results-card ion-item',{hasText:'Order freshness'}).click();
   await expect(detail.getByRole('heading',{name:'Order freshness',exact:true})).toBeVisible();
