@@ -91,7 +91,7 @@ export function dataTugHref(value: unknown): string {
   )
     throw new Error('Graph navigation must use a DataTug project route.');
   for (const key of url.searchParams.keys())
-    if (!['ref', 'branch', 'projectApi', 'env', 'schema'].includes(key))
+    if (!['ref', 'branch', 'projectApi', 'env', 'schema', 'id'].includes(key))
       throw new Error('Unsupported graph navigation parameter.');
   return url.href;
 }

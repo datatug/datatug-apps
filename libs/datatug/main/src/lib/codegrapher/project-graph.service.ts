@@ -34,7 +34,7 @@ import {
 } from '../detective/detective-client.service';
 import { isLocalProjectRef, type IProjectRef } from '../core/project-context';
 import type { IQueryFolder } from '../models/definition/query-def';
-import { projectPageHref } from '../nav/project-page-href';
+import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { DataGraph, snapshotDigest } from './data-graph';
 import {
   StorageGraphInput,
@@ -384,7 +384,10 @@ export class ProjectGraphService {
           kind: 'query',
           id,
           label: q.title || id,
-          href: href(['query', ...id.split('/')]),
+          href: withQuery(
+            href(['query', ...id.split('/')]),
+            new URLSearchParams({ id }).toString(),
+          ),
           uses: q.connectionId ? [{ kind: 'source', id: q.connectionId }] : [],
         });
       }
@@ -412,7 +415,7 @@ export class ProjectGraphService {
         kind: 'entity',
         id: entity.id,
         label: entity.title || entity.id,
-        href: href(['meanings']),
+        href: href(['entity', entity.id]),
       });
     for (const entity of meanings?.entities ?? []) {
       const id = entity.documentId + ':' + entity.conceptId;
@@ -420,7 +423,6 @@ export class ProjectGraphService {
         kind: 'meaning',
         id,
         label: entity.name,
-        href: href(['meanings']),
         uses: entity.resources
           .filter((r) => ['query', 'board'].includes(r.kind))
           .map((r) => ({
@@ -434,7 +436,6 @@ export class ProjectGraphService {
           kind: 'meaning',
           id: id + ':' + field.conceptId,
           label: entity.name + '.' + field.name,
-          href: href(['meanings']),
           uses: field.resources
             .filter((r) => ['query', 'board'].includes(r.kind))
             .map((r) => ({

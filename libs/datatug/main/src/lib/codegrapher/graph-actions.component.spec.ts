@@ -73,6 +73,12 @@ describe('graph launch lifecycle', () => {
     await pending;
     await fx.whenStable();
     expect(fx.componentInstance.graph()).toBeUndefined();
+    expect(fx.componentInstance.error()).toContain('context changed');
+    expect(
+      fx.nativeElement.querySelector(
+        'a[href="https://codegrapher.dev/datatug"]',
+      ),
+    ).not.toBeNull();
     expect(fx.nativeElement.textContent).not.toContain(
       'Download graph snapshot',
     );

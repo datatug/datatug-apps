@@ -236,3 +236,58 @@ it('awaits the actual authorized cloud query folder instead of a synthetic empty
   expect(folder).toHaveBeenCalledWith(cloud);
   subscription.unsubscribe();
 });
+
+it('uses native saved-query and entity item links and omits unsupported meaning item links', async () => {
+  const { service, api, dispatch, signal } = setup();
+  const privateRef = {
+    storeId: 'github.com',
+    projectId: 'repo@owner@folder',
+    projectApi: 'cloud' as const,
+    branch: 'release',
+  };
+  api.summary.mockReturnValue(of({ title: 'Project' }));
+  dispatch.connectionCatalog.mockResolvedValue([]);
+  Object.assign(TestBed.inject(ProjectAssetsReadService), {
+    environments: () => of([]),
+    boards: () => of([]),
+    entities: () => of([{ id: 'customer', title: 'Customer' }]),
+  });
+  Object.assign(TestBed.inject(QueriesService), {
+    getLoadedQueriesFolder: () =>
+      of({
+        id: '~',
+        folders: [{ id: 'sales', items: [{ id: 'orders', title: 'Orders' }] }],
+      }),
+  });
+  Object.assign(TestBed.inject(ProjectMeaningsService), {
+    catalog: () =>
+      of({
+        entities: [
+          {
+            documentId: 'project',
+            conceptId: 'customer',
+            name: 'Customer',
+            resources: [],
+            fields: [],
+          },
+        ],
+      }),
+  });
+  vi.spyOn(service, 'context').mockResolvedValue({
+    id: 'scope',
+    name: 'Project',
+    href: 'https://datatug.app/project/github.com/owner/repo/folder?ref=release',
+    provider: 'Cloud',
+    generatedAt: new Date().toISOString(),
+  });
+  const graph = await service.project(privateRef, signal);
+  const query = new URL(
+    graph.nodes.find((n) => n.kind === 'query')?.href as string,
+  );
+  expect(query.searchParams.get('id')).toBe('sales/orders');
+  expect(query.searchParams.get('branch')).toBe('release');
+  expect(graph.nodes.find((n) => n.kind === 'entity')?.href).toContain(
+    '/entity/customer',
+  );
+  expect(graph.nodes.find((n) => n.kind === 'meaning')?.href).toBeUndefined();
+});

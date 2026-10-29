@@ -12,6 +12,7 @@ import {
   inject,
   input,
   signal,
+  untracked,
 } from '@angular/core';
 import { IonButton, IonInput, IonTextarea } from '@ionic/angular';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -70,13 +71,16 @@ export const CODEGRAPHER_ORIGIN = new InjectionToken<string>(
         {{ error() }}
         @if (graph()) {
           Download this snapshot, then import it at
-          <a
-            href="https://codegrapher.dev/datatug"
-            target="_blank"
-            rel="noopener noreferrer"
-            >CodeGrapher</a
-          >.
+        } @else {
+          Reopen the graph with current access, or import a previously
+          downloaded snapshot at
         }
+        <a
+          href="https://codegrapher.dev/datatug"
+          target="_blank"
+          rel="noopener noreferrer"
+          >CodeGrapher</a
+        >.
       </p>
     }
     @if (publication(); as publication) {
@@ -225,13 +229,18 @@ export class GraphActionsComponent {
     });
   }
   private reset(): void {
+    const interrupted = untracked(() => this.busy() || !!this.graph());
     this.pendingPopup?.close();
     this.pendingPopup = null;
     this.generation++;
     this.abort.abort();
     this.abort = new AbortController();
     this.graph.set(undefined);
-    this.error.set('');
+    this.error.set(
+      interrupted
+        ? 'Project or access context changed. Reopen the graph from this DataTug page.'
+        : '',
+    );
     this.message.set('');
     this.publication.set(undefined);
     this.snapshotUrl.set('');

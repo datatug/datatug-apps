@@ -20,7 +20,7 @@
       "id": "q",
       "kind": "query",
       "label": "sales/orders",
-      "href": "https://datatug.app/project/github.com/acme/data/project/-/query/sales/orders?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "href": "https://datatug.app/project/github.com/acme/data/project/-/query/sales/orders?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&id=sales%2Forders"
     }
   ],
   "edges": [
