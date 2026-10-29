@@ -6,13 +6,184 @@ async function shot(page: Page, name: string) {
   await mkdir(evidence, { recursive: true });
   await page.screenshot({ path: `${evidence}/${name}.png`, fullPage: true });
 }
-async function ready(page: Page, path = '/en/') {
+async function ready(page: Page, path = '/') {
   await page.goto(path);
   await expect(
     page.getByRole('button', { name: /^Run|^Выполнить/ }),
   ).toBeEnabled();
   await expect(page.locator('.cm-content')).toHaveCount(3);
 }
+for (const width of [1280, 800, 390])
+test(`homepage: root and English alias reserve styled first-paint geometry at ${width}px before scripts complete`, async ({ page }, info) => {
+  let releaseScripts!: () => void;
+  let releaseStyles!: () => void;
+  const scripts = new Promise<void>((resolve) => { releaseScripts = resolve; });
+  const styles = new Promise<void>((resolve) => { releaseStyles = resolve; });
+  await page.route('**/*.js', async (route) => { await scripts; await route.continue(); });
+  await page.route('**/*.css', async (route) => { await styles; await route.continue(); });
+  try {
+    await page.setViewportSize({ width, height: 900 });
+    const stylesheet = page.waitForResponse((response) => response.request().resourceType() === 'stylesheet');
+    const response = await page.goto('/', { waitUntil: 'commit' });
+    expect(response?.status()).toBe(200);
+    // Normal render-blocking CSS is released before visible-paint assertions; Angular stays held.
+    releaseStyles();
+    const stylesheetResponse = await stylesheet;
+    expect(stylesheetResponse.status()).toBe(200);
+    await stylesheetResponse.finished();
+    const preboot = page.getByTestId('preboot-home');
+    await expect(preboot.getByRole('heading', { name: 'Give your query a place to dock.' })).toBeVisible();
+    await expect(preboot).toHaveCSS('background-color', 'rgb(249, 248, 243)');
+    const before = await preboot.locator('.home-hero').boundingBox();
+    const beforeWorkspace = await preboot.locator('.preboot-workspace').boundingBox();
+    expect(before).not.toBeNull();
+    expect((await preboot.locator('h1').evaluate((element) => parseFloat(getComputedStyle(element).fontSize)))).toBeGreaterThanOrEqual(25);
+    await expect(preboot.getByRole('link', { name: 'See examples', exact: true })).toHaveAttribute('href', '/en/examples/');
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://querydock.run/');
+    await expect(page.locator('link[hreflang="x-default"]')).toHaveAttribute('href', 'https://querydock.run/');
+    await expect(page.locator('link[rel="stylesheet"]')).toHaveCount(1);
+    await expect(page.locator('link[rel="stylesheet"]')).not.toHaveAttribute('media', 'print');
+    await page.screenshot({ path: info.outputPath('root-styled-before-angular.png') });
+    releaseScripts();
+    await expect(page.locator('querydock-root')).toHaveAttribute('ng-version', /^\d/);
+    await expect(preboot).toHaveCount(0);
+    await expect(page.locator('ion-header')).toHaveClass(/hydrated/);
+    await expect(page.getByRole('tab', { name: 'System', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true })).toBeEnabled();
+    const after = await page.locator('.home-hero').boundingBox();
+    const afterWorkspace = await page.locator('.snippet-header').boundingBox();
+    if (!before || !after || !beforeWorkspace || !afterWorkspace)
+      throw new Error('Home hero/workspace geometry is unavailable');
+    // The visible semantic shell reserves the real header/sidebar/hero, rather than a bare article.
+    expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(2);
+    expect(Math.abs((after.y + after.height) - (before.y + before.height))).toBeLessThanOrEqual(2);
+    expect(Math.abs(afterWorkspace.x - beforeWorkspace.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(afterWorkspace.y - beforeWorkspace.y)).toBeLessThanOrEqual(2);
+    await page.goto('/en/');
+    await expect(page.locator('querydock-root')).toHaveAttribute('ng-version', /^\d/);
+    await expect(page).toHaveURL(/\/en\/$/);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://querydock.run/');
+  } finally {
+    releaseStyles();
+    releaseScripts();
+  }
+});
+
+test('homepage: both snippet action placements are accessible and keep the header and footer usable at desktop and phone widths', async ({ page }) => {
+  for (const locale of ['en', 'ru']) {
+  for (const width of [1280, 1101, 1100, 800, 721, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await ready(page, locale === 'en' ? '/' : '/ru/');
+    const header = page.locator('ion-header');
+    const actionNames = locale === 'en' ? ['Clone', 'Open in DataTug'] : ['Клонировать', 'Открыть в DataTug'];
+    for (const name of actionNames)
+      await expect(header.getByRole('button', { name, exact: true })).toHaveCount(0);
+    const heading = await header.boundingBox();
+    const theme = await page.locator('.workspace-appearance').boundingBox();
+    const brand = await page.locator('.workspace-brand-group').boundingBox();
+    const brandContent = await page.locator('.workspace-brand').boundingBox();
+    const headerActions = await header.locator('.workspace-heading > ion-buttons').boundingBox();
+    if (!heading || !theme || !brand || !brandContent || !headerActions) throw new Error('Header geometry is unavailable');
+    expect(Math.abs((theme.x + theme.width / 2) - (heading.x + heading.width / 2))).toBeLessThanOrEqual(2);
+    expect(Math.abs((theme.y + theme.height / 2) - (heading.y + heading.height / 2))).toBeLessThanOrEqual(2);
+    expect(Math.abs((brand.y + brand.height / 2) - (theme.y + theme.height / 2))).toBeLessThanOrEqual(2);
+    expect(Math.abs((headerActions.y + headerActions.height / 2) - (theme.y + theme.height / 2))).toBeLessThanOrEqual(2);
+    type Bounds = { x: number; y: number; width: number; height: number };
+    const overlaps = (a: Bounds, b: Bounds) =>
+      a.x < b.x + b.width && b.x < a.x + a.width &&
+      a.y < b.y + b.height && b.y < a.y + a.height;
+    expect(overlaps(brand, theme)).toBe(false);
+    expect(overlaps(headerActions, theme)).toBe(false);
+    expect(overlaps(brand, headerActions)).toBe(false);
+    expect(brandContent.x + brandContent.width).toBeLessThanOrEqual(theme.x);
+    for (const group of [brand, theme, headerActions]) {
+      expect(group.x).toBeGreaterThanOrEqual(heading.x);
+      expect(group.x + group.width).toBeLessThanOrEqual(heading.x + heading.width);
+    }
+    const themeNames = locale === 'en' ? ['Light', 'Dark', 'System'] : ['Светлая', 'Тёмная', 'Системная'];
+    for (const name of themeNames)
+      await expect(header.getByRole('tab', { name, exact: true })).toBeVisible();
+    for (const control of [
+      ...(await header.getByRole('button').all()),
+      ...(await header.getByRole('tab').all()),
+    ]) {
+      const box = await control.boundingBox();
+      if (!box) throw new Error('Header control has no bounds');
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    const snippet = await page.locator('.snippet-header').boundingBox();
+    const engine = await page.getByTestId('snippet-engine').boundingBox();
+    if (!snippet || !engine) throw new Error('Snippet title/engine geometry is unavailable');
+    expect(engine.y).toBeGreaterThanOrEqual(snippet.y + snippet.height);
+    for (const id of ['snippet-actions', 'footer-snippet-actions']) {
+      const actions = page.getByTestId(id);
+      for (const name of actionNames) {
+        const action = actions.getByRole('button', { name, exact: true });
+        await expect(action).toBeEnabled();
+        const box = await action.boundingBox();
+        if (!box) throw new Error('Snippet action has no bounds');
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+    }
+    const footer = page.locator('ion-footer');
+    const actions = await page.getByTestId('footer-snippet-actions').boundingBox();
+    const run = await footer.getByRole('button', { name: locale === 'en' ? 'Quick Run' : 'Быстро выполнить', exact: true }).boundingBox();
+    const hint = await footer.locator('.storage-summary').boundingBox();
+    if (!actions || !run || !hint) throw new Error('Footer geometry is unavailable');
+    const footerBounds = await footer.boundingBox();
+    if (!footerBounds) throw new Error('Footer has no bounds');
+    expect(footerBounds.height).toBeLessThanOrEqual(60);
+    expect(Math.abs((hint.x + hint.width / 2) - (footerBounds.x + footerBounds.width / 2))).toBeLessThanOrEqual(2);
+    expect(actions.x + actions.width).toBeLessThanOrEqual(run.x);
+    expect(hint.x).toBeGreaterThanOrEqual(actions.x + actions.width);
+    expect(hint.x + hint.width).toBeLessThanOrEqual(run.x);
+    expect(Math.abs((hint.y + hint.height / 2) - (run.y + run.height / 2))).toBeLessThanOrEqual(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  }
+});
+
+test('homepage: local row deletion cancels safely, targets inactive drafts, replaces the last draft and survives reload without online writes', async ({ page, context }) => {
+  const writes: string[] = [];
+  context.on('request', (request) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(request.url());
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await ready(page);
+  await page.locator('.title-field input').fill('Keep this draft');
+  const original = await page.locator('[data-draft-id][aria-current="true"]').getAttribute('data-draft-id');
+  await page.getByTestId('footer-snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
+  await page.locator('.title-field input').fill('Delete this copy');
+  const active = await page.locator('[data-draft-id][aria-current="true"]').getAttribute('data-draft-id');
+  if (!original || !active) throw new Error('Local draft identities are unavailable');
+  await page.locator(`[data-delete-draft-id="${original}"]`).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('Online copies are unchanged');
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.locator('[data-draft-id]')).toHaveCount(2);
+  await page.locator(`[data-delete-draft-id="${original}"]`).click();
+  await confirm.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.locator(`[data-draft-id="${original}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-draft-id="${active}"]`)).toHaveAttribute('aria-current', 'true');
+  await page.reload();
+  await expect(page.locator('[data-draft-id]')).toHaveCount(1);
+  await expect(page.locator('.title-field input')).toHaveValue('Delete this copy');
+  await page.locator(`[data-delete-draft-id="${active}"]`).click();
+  await confirm.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.locator(`[data-draft-id="${active}"]`)).toHaveCount(0);
+  await expect(page.locator('[data-draft-id]')).toHaveCount(1);
+  const replacement = await page.locator('[data-draft-id]').getAttribute('data-draft-id');
+  await expect(page.getByRole('textbox', { name: 'Query', exact: true })).toHaveText('');
+  await expect(page.locator('ion-footer [role="status"]')).toContainText('Local only');
+  await page.reload();
+  await expect(page.locator('[data-draft-id]')).toHaveAttribute('data-draft-id', replacement ?? '');
+  expect(writes).toEqual([]);
+});
 async function exported(page: Page) {
   const options = page.locator('.file-options');
   const opened =
@@ -88,7 +259,7 @@ test('homepage: complete examples, independent Clone, history, privacy and real 
     .locator('[data-draft-id][aria-current="true"]')
     .getAttribute('data-draft-id');
   expect(original.queries).toHaveLength(2);
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
+  await page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
   await expect(page.locator('[data-draft-id]')).toHaveCount(count + 3);
   const clone = await exported(page);
   expect({ ...clone, title: original.title }).toEqual(original);
@@ -233,6 +404,12 @@ test('homepage: RU documents, examples refresh, exact engine entries and no auto
   await expect(page.locator('ion-footer')).toContainText(
     'Сохранено только в этом браузере',
   );
+  await page.locator('.sidebar-bottom').getByRole('button', { name: 'EN', exact: true }).click();
+  expect(new URL(page.url()).pathname).toBe('/');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/ru\/$/);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
   for (const engine of ['postgres', 'sqlite', 'duckdb']) {
     await ready(page, `/en/sql/${engine}/run/`);
     const data = await exported(page);

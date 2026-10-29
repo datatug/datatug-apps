@@ -1,4 +1,27 @@
 @let c = controller();
+<ng-template #snippetActions>
+  <ion-button
+    title="Create your own editable copy"
+    [attr.aria-label]="c.locale() === 'ru' ? 'Клонировать' : 'Clone'"
+    [disabled]="
+      !c.workspace.ready() || !!c.workspace.running() || !!c.deletingFiddle() ||
+      c.hasParameterError() || !!c.workspace.validationError()
+    "
+    (click)="cloneRequested.emit()"
+    ><span class="action-label">{{ c.locale() === 'ru' ? 'Клонировать' : 'Clone' }}</span>
+    <span class="action-compact" aria-hidden="true">⧉</span></ion-button
+  >
+  <ion-button
+    [attr.aria-label]="c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'"
+    [disabled]="
+      !c.workspace.ready() || !!c.workspace.running() || !!c.deletingFiddle() ||
+      c.hasParameterError() || !!c.workspace.validationError()
+    "
+    (click)="handoffRequested.emit()"
+    ><span class="action-label">{{ c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug' }}</span>
+    <span class="action-compact" aria-hidden="true">DataTug</span></ion-button
+  >
+</ng-template>
 <ion-app
   [class.querydock-home]="homepage()"
   [class.sidebar-collapsed]="collapsed()"
@@ -14,7 +37,7 @@
       <a
         class="home-brand"
         (click)="$event.preventDefault(); homeRequested.emit()"
-        [href]="'/' + c.locale() + '/'"
+        [href]="c.locale() === 'en' ? '/' : '/ru/'"
         ><img src="/_querydock/mark.svg" alt="" />QueryDock</a
       >
       <ion-button
@@ -45,6 +68,7 @@
       </h2>
       <nav class="recent-drafts">
         @for (draft of c.workspace.drafts.workspace().drafts; track draft.id) {
+          <div class="recent-draft-row">
           <button
             [attr.data-draft-id]="draft.id"
             [attr.aria-current]="
@@ -59,6 +83,15 @@
           >
             {{ draft.snapshot.title }}
           </button>
+          <button
+            type="button"
+            class="draft-delete"
+            [attr.aria-label]="(c.locale() === 'ru' ? 'Удалить локальный черновик ' : 'Delete local draft ') + draft.snapshot.title"
+            [attr.data-delete-draft-id]="draft.id"
+            [disabled]="!c.workspace.ready() || !!c.workspace.running() || !!c.deletingFiddle()"
+            (click)="c.deleteFiddle(draft.id)"
+          >×</button>
+          </div>
         }
       </nav>
       <div class="sidebar-bottom">
@@ -87,9 +120,10 @@
   }
   <ion-header>
     <ion-toolbar color="light">
+      <div class="workspace-heading">
+        <div class="workspace-brand-group">
       @if (homepage()) {
         <ion-button
-          slot="start"
           fill="clear"
           aria-label="Toggle sidebar"
           aria-controls="querydock-sidebar"
@@ -98,35 +132,15 @@
           >☰</ion-button
         >
       }
-      <div class="workspace-heading">
         <div class="workspace-brand">
-          <span class="brand-mark" aria-hidden="true">⚓</span> {{ brand()
-          }}<span class="brand-suffix">{{ suffix() }}</span>
+          <span class="brand-mark" aria-hidden="true">⚓</span>
+          <span class="brand-name">{{ brand() }}</span><span class="brand-suffix">{{ suffix() }}</span>
+        </div>
+        </div>
+        <div class="workspace-appearance">
+          <sneat-theme-switcher [labels]="themeLabels()" />
         </div>
         <ion-buttons>
-          @if (querydockActions()) {
-            <ion-button
-              title="Create your own editable copy"
-              [disabled]="
-                !c.workspace.ready() ||
-                c.hasParameterError() ||
-                !!c.workspace.validationError()
-              "
-              (click)="cloneRequested.emit()"
-              >{{ c.locale() === 'ru' ? 'Клонировать' : 'Clone' }}</ion-button
-            >
-            <ion-button
-              [disabled]="
-                !c.workspace.ready() ||
-                c.hasParameterError() ||
-                !!c.workspace.validationError()
-              "
-              (click)="handoffRequested.emit()"
-              >{{
-                c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
-              }}</ion-button
-            >
-          }
           @if (homepage()) {
             <ion-button (click)="toggleFocus()">{{
               focused()
@@ -141,9 +155,6 @@
         </ion-buttons>
       </div>
     </ion-toolbar>
-    <div class="workspace-appearance">
-      <sneat-theme-switcher [labels]="themeLabels()" />
-    </div>
   </ion-header>
   <ion-content #scrollViewport>
     <main class="workspace-shell">
@@ -191,6 +202,21 @@
           <img src="/_querydock/harbour.svg" alt="" />
         </section>
       }
+      <section class="snippet-header">
+      <ion-item class="title-field"
+        ><ion-input
+          [label]="c.t('title')"
+          labelPlacement="stacked"
+          [value]="c.snapshot().title"
+          [disabled]="!c.workspace.ready()"
+          (ionInput)="c.renameFiddle($event.detail.value ?? '')"
+      /></ion-item>
+        @if (querydockActions()) {
+          <div class="snippet-actions" data-testid="snippet-actions">
+            <ng-container [ngTemplateOutlet]="snippetActions" />
+          </div>
+        }
+      </section>
       <section
         class="workspace-controls"
         [attr.aria-label]="c.t('localFiddles')"
@@ -234,8 +260,7 @@
             fill="clear"
             color="danger"
             [disabled]="
-              !c.workspace.ready() ||
-              c.workspace.drafts.workspace().drafts.length === 1
+              !c.workspace.ready() || !!c.workspace.running() || !!c.deletingFiddle()
             "
             (click)="c.deleteFiddle()"
             >{{ c.t('delete') }}</ion-button
@@ -244,6 +269,7 @@
         <ion-item
           ><ion-select
             [label]="c.t('engine')"
+            data-testid="snippet-engine"
             interface="popover"
             [value]="c.snapshot().engine"
             [disabled]="!c.workspace.ready()"
@@ -280,14 +306,6 @@
         >
       </section>
       <ng-content />
-      <ion-item class="title-field"
-        ><ion-input
-          [label]="c.t('title')"
-          labelPlacement="stacked"
-          [value]="c.snapshot().title"
-          [disabled]="!c.workspace.ready()"
-          (ionInput)="c.renameFiddle($event.detail.value ?? '')"
-      /></ion-item>
       <details class="file-options import-export" [open]="!homepage()">
         <summary [hidden]="!homepage()">
           {{
@@ -1046,7 +1064,12 @@
     </main>
   </ion-content>
   <ion-footer>
-    <div class="save-footer">
+    <div class="save-footer" [class.has-snippet-actions]="querydockActions()">
+      @if (querydockActions()) {
+        <div class="footer-snippet-actions" data-testid="footer-snippet-actions">
+          <ng-container [ngTemplateOutlet]="snippetActions" />
+        </div>
+      }
       <button
         type="button"
         #storageSummary
@@ -1063,7 +1086,10 @@
         (click)="storageDetailsOpen.set(!storageDetailsOpen())"
       >
         <span aria-hidden="true">ⓘ</span>
-        <span role="status">{{ storageLabel() }}</span>
+        <span role="status">
+          <span class="storage-full">{{ storageLabel() }}</span>
+          <span class="storage-compact" aria-hidden="true">{{ storageLabel() === 'Только в браузере' ? 'Локально' : storageLabel() }}</span>
+        </span>
       </button>
       <section
         id="querydock-storage-details"
@@ -1121,7 +1147,7 @@
       >
         @if (c.workspace.running()) {
           <ion-spinner name="dots" aria-hidden="true" />
-          <span>{{
+          <span class="footer-run-phase">{{
             c.workspace.phase() === 'initializing'
               ? c.locale() === 'ru'
                 ? 'Загрузка…'
@@ -1131,7 +1157,8 @@
                 : 'Running…'
           }}</span>
         } @else {
-          {{ c.t('run') }}
+          <span class="footer-run-label">{{ c.t('run') }}</span>
+          <span class="footer-run-compact" aria-hidden="true">{{ c.locale() === 'ru' ? 'Пуск' : 'Run' }}</span>
         }
       </ion-button>
     </div>

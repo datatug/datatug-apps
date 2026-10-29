@@ -30,7 +30,7 @@ export function productFeedbackAllowed(
   return (
     !location.search &&
     ordinarySelection &&
-    (/^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+    (location.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
       location.pathname,
     ) ||
       /^\/sql(?:\/(?:postgres|sqlite|duckdb))?\/?$/.test(location.pathname) ||

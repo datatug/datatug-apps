@@ -35,6 +35,9 @@ export function safeWebsitePage(
     location.href !== `${ORIGIN}${location.pathname}`
   )
     return;
+  if (location.pathname === '/') return {
+    page_location: `${ORIGIN}/`, page_title: 'QueryDock website', page_referrer: ORIGIN,
+  };
   const route = /^\/(en|ru)\/(examples\/)?$/.exec(location.pathname);
   if (!route) return;
   return {
