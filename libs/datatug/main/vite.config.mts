@@ -21,6 +21,8 @@ export function createDatatugMainViteConfig(
 		...config,
 		test: {
 			...config.test,
+			// JIT external styles become ?inline imports; keep real Vite SCSS processing.
+			css: true,
 			reporters:
 				process.env['CI'] === 'true' && moduleSharing === 'shared'
 					? [
