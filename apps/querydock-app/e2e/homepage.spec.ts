@@ -38,6 +38,8 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
       return {
         box: { x: box.x, y: box.y, width: box.width, height: box.height },
         padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
+        margin: [style.marginTop, style.marginRight, style.marginBottom, style.marginLeft],
+        display: style.display,
         fontFamily: style.fontFamily,
         fontSize: style.fontSize,
         lineHeight: style.lineHeight,
@@ -62,6 +64,10 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
       header: await geometry(preboot.locator('.preboot-header')),
       theme: await geometry(preboot.locator('.preboot-theme')),
       heading: await geometry(preboot.locator('h1')),
+      paragraph: await geometry(preboot.locator('.home-hero > div > p:not(.eyebrow)')),
+      actions: await geometry(preboot.locator('.hero-actions')),
+      disclaimer: await geometry(preboot.locator('.home-hero small')),
+      workspaceHeading: await geometry(preboot.locator('.preboot-workspace > h2')),
     };
     await page.screenshot({ path: info.outputPath('root-styled-before-angular.png') });
     releaseScripts();
@@ -90,6 +96,9 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
           header: await geometry(page.locator('ion-header')),
           theme: await geometry(page.getByTestId('theme-switcher')),
           heading: await geometry(page.locator('.home-hero h1')),
+          paragraph: await geometry(page.locator('.home-hero > div > p:not(.eyebrow)')),
+          actions: await geometry(page.locator('.hero-actions')),
+          disclaimer: await geometry(page.locator('.home-hero small')),
         },
       }, null, 2),
     });

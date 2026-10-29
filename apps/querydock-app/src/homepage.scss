@@ -145,6 +145,7 @@
     margin: 12px 0 8px;
   }
   .hero-actions ion-button {
+    font-family: inherit;
     min-height: 44px;
     margin: 0;
   }
@@ -611,7 +612,9 @@
 .querydock-home .home-hero .eyebrow {
   display: none;
 }
+// Match the native first-paint shell instead of inheriting Ionic's body font metrics.
 .querydock-home .home-hero {
+  font: 14px/1.5 Arial, Helvetica, sans-serif;
   position: relative;
 }
 .querydock-home .home-hero > div {
