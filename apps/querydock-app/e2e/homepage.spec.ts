@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 const evidence = process.env['QUERYDOCK_HOMEPAGE_EVIDENCE'];
 async function shot(page: Page, name: string) {
@@ -31,6 +31,18 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
     const stylesheetResponse = await stylesheet;
     expect(stylesheetResponse.status()).toBe(200);
     await stylesheetResponse.finished();
+    // Geometry and computed typography only: no editor contents or URL payloads.
+    const geometry = (locator: Locator) => locator.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        box: { x: box.x, y: box.y, width: box.width, height: box.height },
+        padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+      };
+    });
     const preboot = page.getByTestId('preboot-home');
     await expect(preboot.getByRole('heading', { name: 'Give your query a place to dock.' })).toBeVisible();
     await expect(preboot).toHaveCSS('background-color', 'rgb(249, 248, 243)');
@@ -43,6 +55,14 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
     await expect(page.locator('link[hreflang="x-default"]')).toHaveAttribute('href', 'https://querydock.run/');
     await expect(page.locator('link[rel="stylesheet"]')).toHaveCount(1);
     await expect(page.locator('link[rel="stylesheet"]')).not.toHaveAttribute('media', 'print');
+    const beforeGeometry = {
+      hero: await geometry(preboot.locator('.home-hero')),
+      workspace: await geometry(preboot.locator('.preboot-workspace')),
+      shell: await geometry(preboot.locator('.workspace-shell')),
+      header: await geometry(preboot.locator('.preboot-header')),
+      theme: await geometry(preboot.locator('.preboot-theme')),
+      heading: await geometry(preboot.locator('h1')),
+    };
     await page.screenshot({ path: info.outputPath('root-styled-before-angular.png') });
     releaseScripts();
     await expect(page.locator('querydock-root')).toHaveAttribute('ng-version', /^\d/);
@@ -54,6 +74,25 @@ test(`homepage: root and English alias reserve styled first-paint geometry at ${
     const afterWorkspace = await page.locator('.snippet-header').boundingBox();
     if (!before || !after || !beforeWorkspace || !afterWorkspace)
       throw new Error('Home hero/workspace geometry is unavailable');
+    await info.attach('first-paint-geometry', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        viewport: { width, height: 900 },
+        measured: {
+          before: { hero: before, workspace: beforeWorkspace },
+          after: { hero: after, workspace: afterWorkspace },
+        },
+        before: beforeGeometry,
+        after: {
+          hero: await geometry(page.locator('.home-hero')),
+          workspace: await geometry(page.locator('.snippet-header')),
+          shell: await geometry(page.locator('.workspace-shell')),
+          header: await geometry(page.locator('ion-header')),
+          theme: await geometry(page.getByTestId('theme-switcher')),
+          heading: await geometry(page.locator('.home-hero h1')),
+        },
+      }, null, 2),
+    });
     // The visible semantic shell reserves the real header/sidebar/hero, rather than a bare article.
     expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(2);
