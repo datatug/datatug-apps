@@ -103,7 +103,7 @@ describe('AddToDashboardComponent', () => {
     await vi.waitFor(() => expect(component.loaded()?.revision).toBe('r1'));
     saveBoard.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })));
     const changed: Board = { ...sales, title: 'Sales (edited)' };
-    readBoard.mockReturnValueOnce(of({ board: changed, revision: 'r3' }));
+    readBoard.mockReturnValueOnce(of({ board: changed, revision: 'r3' })).mockReturnValueOnce(of({ board: changed, revision: 'r3' }));
     await component.confirm();
     expect(saveBoard).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
@@ -121,6 +121,7 @@ describe('AddToDashboardComponent', () => {
     await component.confirm();
     expect(component.error()).toContain('could not be saved');
     saveBoard.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })));
+    readBoard.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 404 })));
     await component.confirm();
     const [first, second] = saveBoard.mock.calls.map((call) => call[2] as BoardAssetWrite);
     expect(second.operationId).toBe(first.operationId);
@@ -148,5 +149,18 @@ describe('AddToDashboardComponent', () => {
     fixture.detectChanges();
     boards$.error(new Error('offline'));
     await vi.waitFor(() => expect(fixture.componentInstance.boardsError()).toContain('could not be loaded'));
+  });
+
+  it('treats a 409 on a replayed write whose board already holds this card as saved', async () => {
+    const component = fixture.componentInstance;
+    component.newTitle.set('Sales');
+    saveBoard.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await component.confirm();
+    const first = saveBoard.mock.calls[0][2] as BoardAssetWrite;
+    saveBoard.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })));
+    readBoard.mockReturnValueOnce(of({ board: first.board, revision: 'r1' }));
+    await component.confirm();
+    expect((saveBoard.mock.calls[1][2] as BoardAssetWrite).operationId).toBe(first.operationId);
+    expect(navigate).toHaveBeenCalledWith(`/space/space1/store/firestore/project/project1/board/${first.board.id}?environment=dev`);
   });
 });

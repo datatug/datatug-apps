@@ -220,6 +220,16 @@ export class AddToDashboardComponent {
     }
   }
 
+  /** Whether the board as stored now already holds this sheet's card. */
+  private async alreadySaved(boardId: string): Promise<boolean> {
+    try {
+      const current = await firstValueFrom(this.api.board(this.projectRef(), this.environment(), boardId));
+      return !!current.board.rows?.some((row) => row.cards?.some((card) => card.id === this.cardId));
+    } catch {
+      return false;
+    }
+  }
+
   async confirm(): Promise<void> {
     if (!this.canConfirm()) return;
     const ref = this.projectRef();
@@ -245,15 +255,23 @@ export class AddToDashboardComponent {
     }
     this.saving.set(true);
     this.error.set(undefined);
-    try {
-      const saved = await firstValueFrom(this.api.saveBoard(ref, environment, write));
+    const open = async (boardId: string) => {
       this.pending = undefined;
       await this.router.navigateByUrl(
-        withQuery(projectPageHref(ref, ['board', saved.boardId]), 'environment=' + encodeURIComponent(environment)),
+        withQuery(projectPageHref(ref, ['board', boardId]), 'environment=' + encodeURIComponent(environment)),
       );
       this.dismissed.emit();
+    };
+    try {
+      const saved = await firstValueFrom(this.api.saveBoard(ref, environment, write));
+      await open(saved.boardId);
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 409) {
+        // A replayed write whose first reply was lost may answer 409: if the board already holds this card, it landed.
+        if (await this.alreadySaved(write.board.id)) {
+          await open(write.board.id);
+          return;
+        }
         this.pending = undefined;
         if (existing) {
           // Never overwrite: show the current board and ask again.
