@@ -1,6 +1,7 @@
 import { graphFixtureMetadataTransport } from './public-data/native-graph.spec-helper';
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setImmediate as nextEventLoopTurn } from 'node:timers/promises';
 import fixture from './public-data/native-graph-fixture.json';
 import { graphFixturePlan, graphFixtureTransport } from './public-data/native-graph.spec-helper';
 import { NativeGraphExecution, nativeGraphRunResponse, graphStableIdentity, verifyNativeGraphPlan } from './public-data/native-graph-executor';
@@ -9,6 +10,7 @@ import { FederatedQueryService } from './federated-query.service';
 import type { FederatedQueryResult } from './federated-query-executor';
 import type { IQueryDef } from '../models/definition/query-def';
 import { saveRuntimePins } from './public-data/saved-runtime-pins';
+import { ownedWorkerHarness, ownedWorkerSelf } from './federated-native-graph-worker.spec-helper';
 const control = vi.hoisted(() => ({ commit: vi.fn(), rollback: vi.fn(), reserve: vi.fn(), read: vi.fn(), suspend: false, release: undefined as (() => void) | undefined, wireToken: undefined as string | undefined, wireRequests: [] as { from: { name: string }; where: { right: { values: string[] } } }[], fallbackFailure: false, initialPageLimit: 1000, stageFault: undefined as string | undefined }));
 
 // Exercise real engine -> actual Worker IndexedDB storage -> service result-set messages.
@@ -31,20 +33,22 @@ vi.mock('./federated-query-executor', async (original) => {
       return publish(150, 145, 115);
     }
     if (args[0].id !== 'native-graph-storage-fixture' && args[0].id !== 'native-graph-p1-storage-fixture') return module.runFederatedQuery(...args);
+    const wireToken = control.wireToken, wireRequests = control.wireRequests, stageFault = control.stageFault;
+    const fallbackFailure = control.fallbackFailure, initialPageLimit = control.initialPageLimit;
     const plan = args[0].federation?.nativeGraph ?? graphFixturePlan(), native = structuredClone(fixture.multiplicity);
     // Separate synthetic alias capacity extension; the pinned native witness remains unchanged.
     native.aliases.push(...Array.from({ length: 30 }, (_, i) => ({ ...native.aliases[0], alternate_name_id: 'synthetic-' + i })));
     const ordinary = graphFixtureTransport(plan, native);
     const transport = async (url: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
       const response = await ordinary(url, init), query = JSON.parse(String(init?.body));
-      control.wireRequests.push(query);
+      wireRequests.push(query);
       if (args[0].id !== 'native-graph-p1-storage-fixture' || query.from.name !== 'locations') return response;
       const text = await response.text();
-      if (control.stageFault === 'pins') return new Response(text, { headers: { ...Object.fromEntries(response.headers.entries()), 'ovdb-source-sha256': 'f'.repeat(64) } });
-      if (control.stageFault === 'malformed') return new Response('{records:', { headers: response.headers });
-      if (control.stageFault === 'duplicate') return new Response(text.replace('"geonames_id":4369596', '"geonames_id":4369596,"geonames_id":4369596'), { headers: response.headers });
-      if (control.stageFault === 'ordinal') return new Response(text.replace('"ordinal":0', '"ordinal":9007199254740993'), { headers: response.headers });
-      const raw = control.wireToken;
+      if (stageFault === 'pins') return new Response(text, { headers: { ...Object.fromEntries(response.headers.entries()), 'ovdb-source-sha256': 'f'.repeat(64) } });
+      if (stageFault === 'malformed') return new Response('{records:', { headers: response.headers });
+      if (stageFault === 'duplicate') return new Response(text.replace('"geonames_id":4369596', '"geonames_id":4369596,"geonames_id":4369596'), { headers: response.headers });
+      if (stageFault === 'ordinal') return new Response(text.replace('"ordinal":0', '"ordinal":9007199254740993'), { headers: response.headers });
+      const raw = wireToken;
       const changed = raw === undefined ? text.replace(',"geonames_id":4369596', '') : text.replace('"geonames_id":4369596', '"geonames_id":' + raw);
       return new Response(changed, { headers: response.headers });
     };
@@ -53,35 +57,80 @@ vi.mock('./federated-query-executor', async (original) => {
       await args[3]?.(output.recordset.rows);
       return nativeGraphRunResponse(execution, output, args[0].id, 'Explicit graph storage fixture');
     };
-    args[8]?.onRuntimeSession?.({ readPage: async (id, page) => adapt(await execution.continueStage(id as never, page)), close: () => execution.close(), commitOutput: () => execution.commitOutput(), rollbackOutput: () => execution.rollbackOutput(), reserveOutputMetadata: (bytes: number) => execution.reserveOutputMetadata(bytes), reserveOutputStorage: (bytes: number) => execution.reserveOutputStorage(bytes), commitOutputMetadata: () => execution.commitOutputMetadata(), rollbackOutputMetadata: () => execution.rollbackOutputMetadata(), prepareOutputMetadata: (sizer) => execution.prepareOutputMetadata((response) => control.fallbackFailure && Object.keys(response.nativeGraph?.coverage ?? {}).length ? 5242880 : sizer(response), args[0].id, 'Explicit graph storage fixture') });
-    return adapt(await execution.run(control.initialPageLimit));
+    args[8]?.onRuntimeSession?.({ readPage: async (id, page) => adapt(await execution.continueStage(id as never, page)), close: () => execution.close(), commitOutput: () => execution.commitOutput(), rollbackOutput: () => execution.rollbackOutput(), reserveOutputMetadata: (bytes: number) => execution.reserveOutputMetadata(bytes), reserveOutputStorage: (bytes: number) => execution.reserveOutputStorage(bytes), commitOutputMetadata: () => execution.commitOutputMetadata(), rollbackOutputMetadata: () => execution.rollbackOutputMetadata(), prepareOutputMetadata: (sizer) => execution.prepareOutputMetadata((response) => fallbackFailure && Object.keys(response.nativeGraph?.coverage ?? {}).length ? 5242880 : sizer(response), args[0].id, 'Explicit graph storage fixture') });
+    return adapt(await execution.run(initialPageLimit));
   } };
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+const fixtureCleanups = new Set<() => Promise<void>>();
+const fixtureReleases = new Set<() => void>();
+let cleanupTail = Promise.resolve();
+let fixtureOrdinal = 0;
+function cleanupWorkerFixtures(): Promise<void> {
+  cleanupTail = cleanupTail.then(async () => {
+    for (const release of fixtureReleases) release();
+    fixtureReleases.clear();
+    const cleanups = [...fixtureCleanups];
+    const results = await Promise.allSettled(cleanups.map((cleanup) => cleanup()));
+    const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+    if (errors.length) throw new AggregateError(errors, 'Worker fixture cleanup failed');
+    for (const cleanup of cleanups) fixtureCleanups.delete(cleanup);
+  });
+  return cleanupTail;
+}
+afterEach(async () => {
+  try { await cleanupWorkerFixtures(); }
+  finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
 async function workerFixture() {
+  // A failed/unfinished predecessor must drain before shared control changes.
+  // A rejected cleanup poisons this chain rather than admitting another case.
+  await cleanupWorkerFixtures();
   vi.resetModules(); control.commit.mockClear(); control.rollback.mockClear(); control.reserve.mockClear(); control.read.mockClear(); control.suspend = false; control.release = undefined; control.wireToken = undefined; control.wireRequests = []; control.fallbackFailure = false; control.stageFault = undefined; control.initialPageLimit = 1000;
   const posted: Record<string, unknown>[] = [];
-  const scope: { onmessage?: (event: { data: unknown }) => void; postMessage: (message: Record<string, unknown>) => void } = { postMessage: (data) => posted.push(data) };
-  class InProcessWorker {
-    onmessage?: (event: MessageEvent) => void;
-    listeners = new Set<(event: MessageEvent) => void>();
-    constructor() { scope.postMessage = (data) => { posted.push(data); const event = { data: structuredClone(data) } as MessageEvent; this.onmessage?.(event); for (const listener of this.listeners) listener(event); }; }
-    postMessage(data: unknown): void { scope.onmessage?.({ data: structuredClone(data) }); }
-    addEventListener(_type: string, listener: (event: MessageEvent) => void): void { this.listeners.add(listener); }
-    removeEventListener(_type: string, listener: (event: MessageEvent) => void): void { this.listeners.delete(listener); }
-    terminate(): void { /* In-process test surface only. */ }
-  }
-  vi.stubGlobal('self', scope); vi.stubGlobal('Worker', InProcessWorker);
-  await import('./federated-query.worker');
+  const ordinal = ++fixtureOrdinal;
+  const started = process.hrtime.bigint();
+  const phases: { phase: number; elapsedMs: number }[] = [];
+  let truncated = false;
+  const phase = (code: number) => {
+    if (phases.length >= 16) { truncated = true; return; }
+    phases.push({ phase: code, elapsedMs: Math.round(Number(process.hrtime.bigint() - started) / 1_000_000) });
+  };
+  phase(0);
+  vi.stubGlobal('self', ownedWorkerSelf);
+  const harness = await ownedWorkerHarness(() => import('./federated-query.worker'), posted);
+  vi.stubGlobal('Worker', harness.Worker);
+  phase(1);
   const http = vi.fn(); vi.stubGlobal('fetch', http);
-  return { service: new FederatedQueryService(), http, posted };
+  const service = new FederatedQueryService();
+  fixtureCleanups.add(async () => {
+    const errors: unknown[] = [];
+    phase(100);
+    control.release?.();
+    try { await service.dispose(); } catch (error) { errors.push(error); }
+    phase(101);
+    try { await harness.drain(); } catch (error) { errors.push(error); }
+    phase(102);
+    const storage = new Set(posted.filter((message) => message['type'] === 'storage')
+      .map((message) => message['name']).filter((name): name is string => typeof name === 'string' && name.startsWith('datatug-output-')));
+    for (const name of storage) {
+      try { await service.deleteLocalResult(name); } catch (error) { errors.push(error); }
+    }
+    phase(103);
+    // Fixed numeric phases only, at most32 records x16 rows for this file.
+    if (ordinal <= 32) process.stdout.write(`NATIVE_GRAPH_FIXTURE_PHASES ${JSON.stringify({ fixture: ordinal, phases, truncated: Number(truncated), cleanupErrors: errors.length })}\n`);
+    else if (ordinal === 33) process.stdout.write('NATIVE_GRAPH_FIXTURE_PHASES {"truncated":1}\n');
+    if (errors.length) throw new AggregateError(errors, 'Actual worker/service/storage cleanup failed');
+  });
+  return { service, http, posted, phase, harness };
 }
 const transactionDefinition = (): IQueryDef => ({ id: 'native-graph-history-transaction-fixture', request: { queryType: 'TugQL' }, federation: { ovdbBaseUrl: 'https://runtime.example', tables: [], nativeGraph: graphFixturePlan() } }) as unknown as IQueryDef;
 describe('native graph Worker/service/storage fixture integration, no publication claim', () => {
   it.each(['1', '9007199254740991', '1e0', '-0', '1.0', '1e3', '1.0000000000000001', '9007199254740990.5', '9007199254740993', '1e400', '-1e400', '0e400', '{"nested":[-0,1e3,9007199254740993]}', '[]', 'true', '"1"', 'null', undefined])('retains exact P1 wire evidence %s through actual Worker/IDB pages and reopen while a valid sibling continues', async (token) => {
-    const { service, http } = await workerFixture(); control.wireToken = token;
+    const { service, http, phase } = await workerFixture(); control.wireToken = token;
     const definition = { ...transactionDefinition(), id: 'native-graph-p1-storage-fixture' };
+    phase(2);
     const result = await service.run(definition), ref = result.localResult;
+    phase(3);
     if (!ref) throw new Error('Missing committed result reference.');
     const locations = result.relatedRecordsets?.find((set) => set.id === 'locations');
     expect(result.recordset.rows).toHaveLength(2); expect(locations?.totalRows).toBe(4);
@@ -97,14 +146,20 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
     expect(keys).toContain('4431780'); expect(keys).not.toContain('4369596'); expect(keys).not.toContain('1000');
     if (token === '1' || token === '9007199254740991') expect(keys).toContain(token);
     expect(http).not.toHaveBeenCalled();
+    phase(4);
     await service.associateLocalResult({ storeId: 'synthetic', projectId: 'p1' }, definition.id, ref);
+    phase(5);
     await service.dispose();
+    phase(6);
     const reopened = await service.openLocalResult(ref.id);
+    phase(7);
     expect(reopened.executedDefinition).toEqual(definition);
     expect(reopened.result.relatedRecordsets?.find((set) => set.id === 'locations')?.recordset.rows).toEqual(locations?.recordset.rows);
     expect(await service.getPage(0, 'locations', ref)).toEqual(locations?.recordset.rows);
     await expect(service.continueSource('locations', 100, 0)).rejects.toThrow(/unavailable|expired/);
+    phase(8);
     await service.deleteLocalResult(ref.id);
+    phase(9);
   });
 
   it.each(['pins', 'malformed', 'duplicate', 'ordinal'])('refuses general stage fault %s before any child request or committed artifact', async (fault) => {
@@ -264,5 +319,142 @@ describe('native graph Worker/service/storage fixture integration, no publicatio
       expect(control.commit).toHaveBeenCalledTimes(1); expect(control.read).toHaveBeenCalledTimes(1);
       expect(posted.filter((message) => message['type'] === 'source-result')).toEqual([]); expect(http).not.toHaveBeenCalled();
     } finally { if (original.localResult) await service.deleteLocalResult(original.localResult.id); }
+  });
+
+  it('drains actual worker and storage ownership after a forced action failure', async () => {
+    const { service, posted } = await workerFixture();
+    const original = await service.run(transactionDefinition());
+    control.suspend = true;
+    const pending = service.continueSource('locations', 100, 100);
+    const rejection = expect(pending).rejects.toThrow('cancelled');
+    await vi.waitFor(() => expect(control.release).toBeDefined());
+    const forced = new Error('Controlled fixture action failure');
+    await expect((async () => {
+      try { throw forced; }
+      finally { await cleanupWorkerFixtures(); }
+    })()).rejects.toBe(forced);
+    await rejection;
+    const names = posted.filter((packet) => packet['type'] === 'storage').map((packet) => packet['name']);
+    expect(names.length).toBeGreaterThan(0);
+    expect(posted.some((packet) => packet['type'] === 'closed')).toBe(true);
+    expect((await indexedDB.databases()).some((database) => names.includes(database.name))).toBe(false);
+    expect(original.localResult).toBeDefined();
+  });
+
+  it('keeps a terminated receiver isolated when its deferred message arrives after a new worker is installed', async () => {
+    vi.stubGlobal('self', ownedWorkerSelf);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const firstPackets: Record<string, unknown>[] = [];
+    const first = await ownedWorkerHarness(async () => {
+      let pending = Promise.resolve();
+      ownedWorkerSelf.onmessage = (event) => {
+        if (event.data.type === 'probe') pending = gate.then(() => ownedWorkerSelf.postMessage({ type: 'late-probe' }));
+        if (event.data.type === 'close') void pending.then(() => ownedWorkerSelf.postMessage({ type: 'closed' }));
+      };
+    }, firstPackets);
+    let second: Awaited<ReturnType<typeof ownedWorkerHarness>> | undefined;
+    try {
+      const oldWorker = new first.Worker();
+      const oldDelivery = vi.fn();
+      oldWorker.onmessage = oldDelivery;
+      oldWorker.postMessage({ type: 'probe' });
+      oldWorker.terminate();
+      const secondPackets: Record<string, unknown>[] = [];
+      second = await ownedWorkerHarness(async () => {
+        ownedWorkerSelf.onmessage = (event) => ownedWorkerSelf.postMessage({ type: event.data.type === 'close' ? 'closed' : 'current-probe' });
+      }, secondPackets);
+      const newWorker = new second.Worker();
+      const newDelivery = vi.fn();
+      newWorker.onmessage = newDelivery;
+      newWorker.postMessage({ type: 'probe' });
+      release();
+      await first.drain();
+      expect(firstPackets.map((packet) => packet['type'])).toEqual(['late-probe', 'closed']);
+      expect(oldDelivery).not.toHaveBeenCalled();
+      expect(secondPackets.map((packet) => packet['type'])).toEqual(['current-probe']);
+      expect(newDelivery).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      const results = await Promise.allSettled([first.drain(), ...(second ? [second.drain()] : [])]);
+      const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+      if (failures.length) throw new AggregateError(failures, 'Controlled transport cleanup failed');
+    }
+  });
+
+  it('keeps globals owned until a real stored-page callback finishes after closed', async () => {
+    const { service, posted, harness } = await workerFixture();
+    const result = await service.run(transactionDefinition());
+    if (!result.localResult) throw new Error('Missing actual stored result');
+    let release!: () => void, observedComplete!: () => void;
+    const releasePage = new Promise<void>((resolve) => { release = resolve; });
+    const nativeComplete = new Promise<void>((resolve) => { observedComplete = resolve; });
+    const transaction = IDBDatabase.prototype.transaction;
+    let holdNext = true;
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
+      this: IDBDatabase, names: Parameters<IDBDatabase['transaction']>[0],
+      mode?: Parameters<IDBDatabase['transaction']>[1], options?: Parameters<IDBDatabase['transaction']>[2],
+    ): IDBTransaction {
+      const tx = transaction.call(this, names, mode, options);
+      const stores = typeof names === 'string' ? [names] : Array.from(names);
+      if (holdNext && mode !== 'readwrite' && stores.includes('rows') && stores.includes('metadata')) {
+        holdNext = false;
+        let complete: IDBTransaction['oncomplete'] = null;
+        Object.defineProperty(tx, 'oncomplete', {
+          configurable: true,
+          set(listener: IDBTransaction['oncomplete']) { complete = listener; },
+          get() { return (event: Event) => {
+            observedComplete();
+            // Native data/transaction completion is real; hold only delivery
+            // of its callback, exactly where the worker's detached page waits.
+            void releasePage.then(() => complete?.call(tx, event));
+          }; },
+        });
+      }
+      return tx;
+    });
+    const worker = harness.latest();
+    let next: Awaited<ReturnType<typeof ownedWorkerHarness>> | undefined;
+    let draining: Promise<void> | undefined, restoring: Promise<void> | undefined;
+    const foreignDelivery = vi.fn();
+    fixtureReleases.add(release);
+    try {
+      worker.postMessage({ type: 'page', index: 0, requestId: 7001, localResult: result.localResult });
+      await nativeComplete;
+      await service.dispose();
+      await worker.whenClosed();
+      expect(posted.some((packet) => packet['type'] === 'closed')).toBe(true);
+      expect(posted.some((packet) => packet['type'] === 'page' && packet['requestId'] === 7001)).toBe(false);
+      let restored = false;
+      draining = harness.drain();
+      restoring = draining.then(() => { vi.stubGlobal('self', { postMessage: foreignDelivery }); restored = true; });
+      // A full event-loop turn lets a closed-only drain finish; the admitted
+      // stored-page descendant must still prevent this restoration boundary.
+      await nextEventLoopTurn();
+      expect(restored).toBe(false);
+      expect(globalThis.self).toBe(ownedWorkerSelf);
+      const nextPackets: Record<string, unknown>[] = [];
+      next = await ownedWorkerHarness(async () => {
+        ownedWorkerSelf.onmessage = (event) => ownedWorkerSelf.postMessage({ type: event.data.type === 'close' ? 'closed' : 'current-probe' });
+      }, nextPackets);
+      const successor = new next.Worker();
+      successor.postMessage({ type: 'probe' });
+      await next.drain();
+      release();
+      await restoring;
+      expect(restored).toBe(true);
+      expect(posted.find((packet) => packet['type'] === 'page' && packet['requestId'] === 7001)?.['rows'])
+        .toEqual(result.recordset.rows.slice(0, 100));
+      expect(nextPackets.map((packet) => packet['type'])).toEqual(['current-probe', 'closed']);
+      expect(foreignDelivery).not.toHaveBeenCalled();
+    } finally {
+      fixtureReleases.delete(release);
+      vi.stubGlobal('self', ownedWorkerSelf);
+      release();
+      const results = await Promise.allSettled([...(draining ? [draining] : []), ...(restoring ? [restoring] : []), ...(next ? [next.drain()] : [])]);
+      vi.stubGlobal('self', ownedWorkerSelf);
+      const failures = results.flatMap((entry) => entry.status === 'rejected' ? [entry.reason] : []);
+      if (failures.length) throw new AggregateError(failures, 'Stored-page regression cleanup failed');
+    }
   });
 });
