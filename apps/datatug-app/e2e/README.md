@@ -221,7 +221,7 @@ DATATUG_CLOUD_BIN=/abs/path/datatug-cloud pnpm nx run datatug-app:e2e-first-clou
 It owns Auth 9099, Firestore 8180 (`firebase.json`, Java 21), datatug-cloud on 8090 (the emulator build's Sneat and
 DataTug API base for a page on `localhost`) and the `first-cloud-project-e2e` build on `DATATUG_E2E_FCP_PORT` (4390).
 The page is served on `localhost`, because datatug-cloud admits any `http://localhost:<port>` origin. Without
-`DATATUG_CLOUD_BIN` it is skipped and starts nothing. `DATATUG_FCP_SHOTS=<dir>` saves a screenshot of each stage.
+`DATATUG_CLOUD_BIN` it is skipped and starts nothing: no server, and no DemoDB fixture or GitHub pin fetch. `DATATUG_FCP_SHOTS=<dir>` saves a screenshot of each stage.
 It is not in CI yet: a job needs a datatug-cloud build at a pinned commit (a private repository: checkout with the CI
 token, Go), Java 21 for the Firestore emulator and the pinned DemoDB fixtures.
 

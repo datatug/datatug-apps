@@ -17,7 +17,7 @@ import {
  * an emulator build served from 127.0.0.1), the app on DATATUG_E2E_FCP_PORT (4390). Outside CI, servers that are
  * already up are reused; in CI each one must start fresh.
  *
- * Without DATATUG_CLOUD_BIN the spec skips with that reason, and no server is started.
+ * Without DATATUG_CLOUD_BIN the spec skips with that reason: no server is started and no fixture is fetched.
  */
 const port = process.env['DATATUG_E2E_FCP_PORT'] || '4390';
 const cloudBin = process.env['DATATUG_CLOUD_BIN'];
@@ -41,7 +41,8 @@ export default defineConfig({
   outputDir: '../../coverage/apps/datatug-first-cloud-project/results',
   // Browse opens the Chinook file through the demo's OVDB reader (chinook.demodb.dev), answered from the
   // pinned local fixture (scripts/fetch-demodb-fixtures.mjs); Run uses the app's bundled browserFixture.
-  globalSetup: './e2e/helpers/demodb-fixtures-setup.ts',
+  // Without DATATUG_CLOUD_BIN the spec skips, so nothing is fetched: no DemoDB fixtures and no GitHub pins.
+  globalSetup: cloudBin ? './e2e/helpers/demodb-fixtures-setup.ts' : undefined,
   reporter: [['list'], demodbReporter],
   use: {
     // localhost, not 127.0.0.1: datatug-cloud admits any http://localhost:<port> origin (sneat-go-core
