@@ -78,8 +78,9 @@ export async function ownedWorkerHarness(load: () => Promise<unknown>, posted: P
 }> {
   const registration: Owner = { deliver: () => { throw new Error('Worker posted before construction'); } };
   await ownership.run(registration, load);
-  const handler = registration.onmessage;
-  if (!handler) throw new Error('Worker did not register its message handler');
+  const registeredHandler = registration.onmessage;
+  if (!registeredHandler) throw new Error('Worker did not register its message handler');
+  const handler: Handler = registeredHandler;
   const workers = new Set<InProcessWorker>();
   class InProcessWorker {
     onmessage?: Handler;
