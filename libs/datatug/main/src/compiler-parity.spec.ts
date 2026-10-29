@@ -1,8 +1,9 @@
 // @vitest-module-isolation
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { CSSStyleSheet as HappyDOMCSSStyleSheet } from 'happy-dom';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { dirname, isAbsolute, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   COMPILER_PARITY_OPTION, CompilerParityChild, CompilerParityDependency,
@@ -29,26 +30,39 @@ describe('main JIT compiler runtime parity', () => {
   });
 
   it('renders HTML and SCSS with required aliased inputs, transforms, outputs and signal queries', async () => {
-    TestBed.configureTestingModule({ imports: [CompilerParityHost] });
-    const fixture = TestBed.createComponent(CompilerParityHost);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    const child = fixture.componentInstance.child();
-    expect(child).toBeInstanceOf(CompilerParityChild);
-    expect(child.label()).toBe('Harbour');
-    expect(child.count()).toBe(7);
-    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
-    expect(button.textContent?.trim()).toBe('Harbour: 7');
-    expect(getComputedStyle(button).color).toBe('rgb(12, 34, 56)');
-    button.click();
-    await fixture.whenStable();
-    expect(fixture.componentInstance.selection()).toBe('Harbour');
-    expect(fixture.nativeElement.querySelector('p').textContent.trim()).toBe('Harbour');
-    expect(getComputedStyle(fixture.nativeElement.querySelector('p')).fontWeight).toBe('700');
-    fixture.componentInstance.label.set('Dock');
-    await fixture.whenStable();
-    expect(button.textContent?.trim()).toBe('Dock: 7');
-    fixture.destroy();
+    // Global setup stubs the window subclass's parser. This canary needs real
+    // <style>.sheet rules; the exported HappyDOM base implementation is intact.
+    const prototype = window.CSSStyleSheet.prototype;
+    const previous = Object.getOwnPropertyDescriptor(prototype, 'replaceSync');
+    let fixture: ComponentFixture<CompilerParityHost> | undefined;
+    Object.defineProperty(prototype, 'replaceSync', { configurable: true, writable: true, value: HappyDOMCSSStyleSheet.prototype.replaceSync });
+    try {
+      TestBed.configureTestingModule({ imports: [CompilerParityHost] });
+      fixture = TestBed.createComponent(CompilerParityHost);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const child = fixture.componentInstance.child();
+      expect(child).toBeInstanceOf(CompilerParityChild);
+      expect(child.label()).toBe('Harbour');
+      expect(child.count()).toBe(7);
+      const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+      expect(button.textContent?.trim()).toBe('Harbour: 7');
+      expect(getComputedStyle(button).color).toBe('rgb(12, 34, 56)');
+      button.click();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.selection()).toBe('Harbour');
+      expect(fixture.nativeElement.querySelector('p').textContent.trim()).toBe('Harbour');
+      expect(getComputedStyle(fixture.nativeElement.querySelector('p')).fontWeight).toBe('700');
+      fixture.componentInstance.label.set('Dock');
+      await fixture.whenStable();
+      expect(button.textContent?.trim()).toBe('Dock: 7');
+    } finally {
+      try { fixture?.destroy(); }
+      finally {
+        if (previous) Object.defineProperty(prototype, 'replaceSync', previous);
+        else Reflect.deleteProperty(prototype, 'replaceSync');
+      }
+    }
   });
 
   it('compiles a nested test-declared host in its own lexical scope', () => {
@@ -64,7 +78,9 @@ describe('main JIT compiler runtime parity', () => {
   it('executes both branches and maps a thrown stack to the original TS line', () => {
     expect(compilerParityBranch(1)).toBe('positive');
     expect(compilerParityBranch(0)).toBe('nonpositive');
-    const source = readFileSync(fileURLToPath(new URL('./compiler-parity.fixture.ts', import.meta.url)), 'utf8');
+    const testPath = expect.getState().testPath;
+    if (!testPath || !isAbsolute(testPath)) throw new Error('Compiler parity requires the actual absolute Vitest test path');
+    const source = readFileSync(join(dirname(testPath), 'compiler-parity.fixture.ts'), 'utf8');
     const line = source.split('\n').findIndex((text) => text.includes("throw new Error('compiler parity sentinel')")) + 1;
     expect(line).toBeGreaterThan(0);
     let thrown: unknown;
