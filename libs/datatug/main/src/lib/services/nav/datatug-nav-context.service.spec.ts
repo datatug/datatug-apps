@@ -7,7 +7,8 @@ import { datatugProjectRoutes } from '../../routes/datatug-routing-proj';
 import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import { resolveIncidentRouteScope } from '../../incidents/incident-route-context';
 import { ErrorLogger } from '@sneat/core';
-import { NEVER, Subject, of } from 'rxjs';
+import { NEVER, Observable, Subject, map, of, throwError } from 'rxjs';
+import { SUMMARY_READ_TIMEOUT_MS } from '../project/shared-project-summary.service';
 import { parseDatatugStoreRef } from '../../nav/nav-models';
 
 import { DatatugNavContextService } from './datatug-nav-context.service';
@@ -16,6 +17,24 @@ import { ProjectContextService } from '../project/project-context.service';
 import { ProjectService } from '../project/project.service';
 import { EnvironmentService } from '../unsorted/environment.service';
 import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
+
+/**
+ * A ProjectService stand-in for the summary watch: `watchProjectSummary` as given, and the status stream the
+ * navigation context reads, derived from it (a summary is `ready`, an empty emission `pending`).
+ */
+function summaries(
+  watch: (ref: never) => Observable<unknown>,
+): Record<string, unknown> {
+  return {
+    watchProjectSummary: watch,
+    watchProjectSummaryStatus: (ref: never) =>
+      (watch(ref) ?? NEVER).pipe(
+        map((summary) =>
+          summary ? { status: 'ready', summary } : { status: 'pending' },
+        ),
+      ),
+  };
+}
 
 describe('project Incident routes with the real router and navigation context', () => {
   @Component({ selector: 'sneat-incident-route-test', template: '' })
@@ -61,7 +80,7 @@ describe('project Incident routes with the real router and navigation context', 
         {
           provide: ProjectService,
           useValue: {
-            watchProjectSummary: vi.fn(() => NEVER),
+            ...summaries(vi.fn(() => NEVER)),
             getFull: vi.fn(() => NEVER),
           },
         },
@@ -234,7 +253,7 @@ describe('DatatugNavContextService', () => {
         { provide: Router, useValue: { events: of(), navigate: vi.fn() } },
         {
           provide: ProjectService,
-          useValue: { watchProjectSummary: vi.fn(), getFull: vi.fn() },
+          useValue: { ...summaries(vi.fn()), getFull: vi.fn() },
         },
         { provide: EnvironmentService, useValue: { getEnvSummary: vi.fn() } },
         provideMockErrorLogger(),
@@ -285,7 +304,7 @@ describe('DatatugNavContextService — environment persists across a reload with
         {
           provide: ProjectService,
           useValue: {
-            watchProjectSummary: vi.fn(() => of(undefined)),
+            ...summaries(vi.fn(() => of(undefined))),
             getFull: vi.fn(),
           },
         },
@@ -442,7 +461,7 @@ describe('DatatugNavContextService — a /project/ address with no /store/ segme
         {
           provide: ProjectService,
           useValue: {
-            watchProjectSummary: vi.fn(() => of(undefined)),
+            ...summaries(vi.fn(() => of(undefined))),
             getFull,
           },
         },
@@ -558,7 +577,7 @@ describe('DatatugNavContextService — a short GitHub project address opened by 
         },
         {
           provide: ProjectService,
-          useValue: { watchProjectSummary, getFull: vi.fn() },
+          useValue: { ...summaries(watchProjectSummary), getFull: vi.fn() },
         },
         {
           provide: EnvironmentService,
@@ -712,7 +731,7 @@ describe('DatatugNavContextService — reads the address with parseProjectUrl (G
           provide: ProjectService,
           // A table's project is never answered: the lookup of its metadata is no part of reading the address.
           useValue: {
-            watchProjectSummary: vi.fn(() => of(undefined)),
+            ...summaries(vi.fn(() => of(undefined))),
             getFull: vi.fn(() => NEVER),
           },
         },
@@ -905,7 +924,7 @@ describe('Space-scoped navigation metadata lifecycle', () => {
           },
         },
         { provide: Router, useValue: { events: NEVER } },
-        { provide: ProjectService, useValue: { watchProjectSummary: watch } },
+        { provide: ProjectService, useValue: summaries(watch) },
         { provide: EnvironmentService, useValue: env },
         provideMockErrorLogger(),
       ],
@@ -933,11 +952,148 @@ describe('Space-scoped navigation metadata lifecycle', () => {
     });
     reads[2].next({ id: 'same', title: 'Restored S2', access: 'protected' });
     reads[2].error(new Error('permission-denied'));
+    // A watch that errored has no summary to wait for: the context says so.
     expect(values.at(-1)).toEqual({
       ref: { ...p, spaceID: 'S2' },
       store: undefined,
+      summaryFailed: true,
     });
     expect(env.getEnvSummary).not.toHaveBeenCalled();
+  });
+
+});
+
+describe('Project summary status from the real SharedProjectSummaryService', () => {
+  const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'p' };
+  const authenticated = (uid: string) => ({
+    status: 'authenticated',
+    user: { uid },
+  });
+
+  async function setUp(backend: () => Observable<unknown>) {
+    const { BehaviorSubject } = await import('rxjs');
+    const { SneatAuthStateService } = await import('@sneat/auth-core');
+    const { SharedProjectSummaryService } = await import(
+      '../project/shared-project-summary.service'
+    );
+    const { DatatugStoreFirestoreService } = await import(
+      '../repo/datatug-store.service.firestore'
+    );
+    const { ProjectQueryApiService } = await import(
+      '../project/project-query-api.service'
+    );
+    const auth = new BehaviorSubject<unknown>({
+      status: 'authenticating',
+      user: null,
+    });
+    const firestore = new Subject<unknown>();
+    TestBed.configureTestingModule({
+      providers: [
+        DatatugNavContextService,
+        SharedProjectSummaryService,
+        { provide: SneatAuthStateService, useValue: { authState: auth } },
+        {
+          provide: DatatugStoreFirestoreService,
+          useValue: { getSharedProjectSummary: vi.fn(() => firestore) },
+        },
+        { provide: ProjectQueryApiService, useValue: { summary: backend } },
+        { provide: AppContextService, useValue: { currentApp: of(undefined) } },
+        {
+          provide: ProjectContextService,
+          useValue: {
+            current: undefined,
+            setCurrent: vi.fn(),
+            current$: of(undefined),
+          },
+        },
+        { provide: Router, useValue: { events: NEVER } },
+        {
+          provide: ProjectService,
+          useValue: {
+            watchProjectSummaryStatus: (r: never) =>
+              TestBed.inject(SharedProjectSummaryService).watchStatus(r),
+          },
+        },
+        { provide: EnvironmentService, useValue: { getEnvSummary: vi.fn() } },
+        provideMockErrorLogger(),
+      ],
+    });
+    const service = TestBed.inject(DatatugNavContextService);
+    const values: { summaryFailed?: boolean; summary?: unknown }[] = [];
+    service.currentProject.subscribe((v) => values.push(v as never));
+    service.setCurrentProject({ ref });
+    return { auth, firestore, values };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it('never reports a failure while auth restores (four states) and the token refreshes, only the summary arriving', async () => {
+    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    // Firebase restore: no user, user set, token null, token set - then a token refresh re-emits the state.
+    t.auth.next({ status: 'authenticating', user: { uid: 'u' } });
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: null });
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
+    t.firestore.next({ title: 'P', access: 'protected' });
+    expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't2' });
+    expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
+    // The refresh of the same user keeps the summary: the project never loses it.
+    expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
+    const afterRefresh = t.values.length;
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't3' });
+    expect(t.values.slice(afterRefresh).every((v) => !!v?.summary)).toBe(true);
+  });
+
+  it('drops the summary at once for another user or a sign-out', async () => {
+    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    t.firestore.next({ title: 'P', access: 'protected' });
+    expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
+    t.auth.next({ status: 'authenticated', user: { uid: 'other' }, token: 't1' });
+    expect(t.values.at(-1)?.summary).toBeUndefined();
+    expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
+    t.firestore.next({ title: 'Q', access: 'protected' });
+    t.auth.next({ status: 'notAuthenticated', user: null });
+    expect(t.values.at(-1)?.summary).toBeUndefined();
+  });
+
+  it('surfaces a failure for the same user after a refresh', async () => {
+    const t = await setUp(() => throwError(() => ({ status: 500 })));
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    t.firestore.next({ title: 'P', access: 'protected' });
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't2' });
+    t.firestore.error({ code: 'permission-denied' });
+    expect(t.values.at(-1)?.summaryFailed).toBe(true);
+  });
+
+  it('sets summaryFailed when the summary read really fails (Firestore refused and the backend failed)', async () => {
+    const t = await setUp(() => throwError(() => ({ status: 500 })));
+    t.auth.next(authenticated('u'));
+    expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
+    t.firestore.error({ code: 'permission-denied' });
+    expect(t.values.at(-1)?.summaryFailed).toBe(true);
+    expect(t.values.at(-1)?.summary).toBeUndefined();
+  });
+
+  it('falls back to the backend summary for a private Cloud project and never marks it failed', async () => {
+    const t = await setUp(() =>
+      of({ title: 'Mine', access: 'private', dedicatedSpace: true }),
+    );
+    t.auth.next(authenticated('u'));
+    t.firestore.error({ code: 'permission-denied' });
+    expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
+    expect(t.values.at(-1)?.summary).toMatchObject({ dedicatedSpace: true });
+  });
+
+  it('sets summaryFailed when no answer comes within the read timeout', async () => {
+    vi.useFakeTimers();
+    const t = await setUp(() => NEVER);
+    t.auth.next(authenticated('u'));
+    vi.advanceTimersByTime(SUMMARY_READ_TIMEOUT_MS - 1);
+    expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
+    vi.advanceTimersByTime(2);
+    expect(t.values.at(-1)?.summaryFailed).toBe(true);
   });
 });
 
@@ -972,7 +1128,7 @@ describe('DatatugNavContextService — the stored-result page', () => {
         {
           provide: ProjectService,
           useValue: {
-            watchProjectSummary: vi.fn(() => of(undefined)),
+            ...summaries(vi.fn(() => of(undefined))),
             getFull: vi.fn(),
           },
         },

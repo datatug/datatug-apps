@@ -33,7 +33,10 @@ import {
   formatGithubProjectId,
   readGithubProjectId,
 } from '@datatug/project-address';
-import { SharedProjectSummaryService } from './shared-project-summary.service';
+import {
+  ProjectSummaryStatus,
+  SharedProjectSummaryService,
+} from './shared-project-summary.service';
 import { DatatugStoreServiceFactory } from '../repo/datatug-store-service-factory.service';
 import type { ProjectBillingIntent } from './project-query-api.service';
 
@@ -84,9 +87,22 @@ export class ProjectService {
   public watchProjectSummary(
     projectRef: IProjectRef,
   ): Observable<IProjectSummary | undefined> {
-    return this.rawProjectSummary(projectRef).pipe(
-      switchMap((summary) => {
-        if (!summary) return of(undefined);
+    return this.watchProjectSummaryStatus(projectRef).pipe(
+      map((state) => (state.status === 'ready' ? state.summary : undefined)),
+    );
+  }
+
+  /**
+   * The project summary with its status, so a page can tell "not here yet" from "will not come". Only a shared
+   * (Space) project reports `failed`; every other kind is `pending` until its summary arrives.
+   */
+  public watchProjectSummaryStatus(
+    projectRef: IProjectRef,
+  ): Observable<ProjectSummaryStatus> {
+    return this.rawProjectSummaryStatus(projectRef).pipe(
+      switchMap((state): Observable<ProjectSummaryStatus> => {
+        if (state.status !== 'ready') return of(state);
+        const summary = state.summary;
         // Metadata authority does not authorize an environment inventory.
         const metadata = { ...summary, environments: undefined };
         return this.environmentState
@@ -99,13 +115,35 @@ export class ProjectService {
             ),
           )
           .pipe(
-            map((result) =>
-              result.status === 'ready'
-                ? { ...metadata, environments: result.view.items }
-                : metadata,
+            map(
+              (result): ProjectSummaryStatus => ({
+                status: 'ready',
+                summary:
+                  result.status === 'ready'
+                    ? { ...metadata, environments: result.view.items }
+                    : metadata,
+              }),
             ),
           );
       }),
+    );
+  }
+
+  private rawProjectSummaryStatus(
+    projectRef: IProjectRef,
+  ): Observable<ProjectSummaryStatus> {
+    if (
+      projectRef.projectApi !== 'cloud' &&
+      projectRef.spaceID !== undefined &&
+      isValidProjectRef(projectRef)
+    )
+      return this.injector
+        .get(SharedProjectSummaryService)
+        .watchStatus(projectRef);
+    return this.rawProjectSummary(projectRef).pipe(
+      map((summary): ProjectSummaryStatus =>
+        summary ? { status: 'ready', summary } : { status: 'pending' },
+      ),
     );
   }
 

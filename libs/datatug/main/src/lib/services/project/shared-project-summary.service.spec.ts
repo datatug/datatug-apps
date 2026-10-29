@@ -1,7 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import { SharedProjectSummaryService } from './shared-project-summary.service';
+import {
+  SharedProjectSummaryService,
+  SUMMARY_READ_TIMEOUT_MS,
+} from './shared-project-summary.service';
 import { DatatugStoreFirestoreService } from '../repo/datatug-store.service.firestore';
 import { IProjectSummary } from '../../models/definition/project';
 import { ProjectQueryApiService } from './project-query-api.service';
@@ -138,4 +141,77 @@ describe('shared metadata auth and scope isolation', () => {
       expect(values.at(-1)).toBeUndefined();
     });
   });
+  describe('watchStatus', () => {
+    it('is pending through the whole auth restore and a token refresh, ready on the summary', () => {
+      auth.next({ status: 'authenticating', user: null });
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      auth.next({ status: 'authenticating', user: { uid: 'u' } });
+      auth.next({ status: 'authenticated', user: null });
+      auth.next({ status: 'authenticated', user: { uid: 'u' } });
+      streams.at(-1)?.next({ id: 'same', title: 'A', access: 'protected' });
+      auth.next({ status: 'authenticated', user: { uid: 'u' } });
+      expect(states).not.toContain('failed');
+      // The refresh of the same user keeps the held summary instead of dropping back to pending.
+      expect(states.at(-1)).toBe('ready');
+      streams.at(-1)?.next({ id: 'same', title: 'A', access: 'protected' });
+      expect(states.at(-1)).toBe('ready');
+    });
+
+    it('keeps the held summary through a token refresh of the same user and surfaces a later failure', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+      expect(states).toEqual(['pending', 'ready']);
+      auth.next({ status: 'authenticated', user: { uid: 'alice', providerId: 'google.com' } });
+      auth.next({ status: 'authenticated', user: { uid: 'alice', providerId: 'google.com' } });
+      expect(states).toEqual(['pending', 'ready']);
+      streams.at(-1)?.error({ code: 'permission-denied' });
+      expect(states.at(-1)).toBe('failed');
+    });
+
+    it('drops the held summary for another user and for a sign-out', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+      auth.next({ status: 'authenticated', user: { uid: 'bob' } });
+      expect(states.at(-1)).toBe('pending');
+      streams.at(-1)?.next({ id: 'same', title: 'B', access: 'protected' });
+      expect(states.at(-1)).toBe('ready');
+      auth.next({ status: 'notAuthenticated', user: null });
+      expect(states.at(-1)).toBe('pending');
+      auth.next({ status: 'authenticated', user: { uid: 'bob' } });
+      expect(states.at(-1)).toBe('pending');
+    });
+
+    it('is failed when both the rules read and the backend read fail', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      expect(states).toEqual(['pending']);
+      streams[0].error({ code: 'permission-denied' });
+      expect(states.at(-1)).toBe('failed');
+    });
+
+    it('is failed when the project has no readable summary document', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].next(undefined);
+      expect(states.at(-1)).toBe('failed');
+    });
+
+    it('is failed when no answer comes within the read timeout', () => {
+      vi.useFakeTimers();
+      try {
+        const states: string[] = [];
+        service.watchStatus(a).subscribe((v) => states.push(v.status));
+        vi.advanceTimersByTime(SUMMARY_READ_TIMEOUT_MS - 1);
+        expect(states).toEqual(['pending']);
+        vi.advanceTimersByTime(2);
+        expect(states.at(-1)).toBe('failed');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
 });

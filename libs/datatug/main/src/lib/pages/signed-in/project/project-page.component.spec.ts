@@ -1209,8 +1209,9 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
   const summary: IProjectSummary = { id: 'proj-1', title: 'My first project', access: 'private', dedicatedSpace: true };
 
   const createSpacePage = async (
-    boards = vi.fn((...args: unknown[]) => { void args; return of([]); }),
+    boards = vi.fn((...args: unknown[]): Observable<{ id: string; title: string }[]> => { void args; return of([]); }),
     spaceSummary: IProjectSummary = summary,
+    boardsChanged = new Subject<void>(),
   ) => {
     const doubles: TestDoubles = { logError: vi.fn(), watchProjectSummary: vi.fn(() => of(spaceSummary)) };
     const getQueriesFolder = vi.fn(() => of({ id: '~', items: [], folders: [] }));
@@ -1220,7 +1221,7 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
       providers: [
         ...baseProviders(doubles, { spaceId: 'space-1', storeId: 'firestore', projectId: 'proj-1' }),
         { provide: QueriesService, useValue: { getQueriesFolder } },
-        { provide: ProjectAssetsReadService, useValue: { boards, environments: vi.fn(() => of([])), entities: vi.fn(() => of([])) } },
+        { provide: ProjectAssetsReadService, useValue: { boards, boardsChanged: vi.fn(() => boardsChanged), environments: vi.fn(() => of([])), entities: vi.fn(() => of([])) } },
         { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', record: { spaces: { 'space-1': { title: 'My first project Space' } } } }) } },
         { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
         { provide: Firestore, useValue: {} },
@@ -1274,6 +1275,27 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     const { boards, getQueriesFolder } = await createSpacePage();
     expect(boards).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, 'dev');
     expect(getQueriesFolder).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, '~', 'shared');
+  });
+
+  it('reads the boards again when one is saved, so the Overview count and list follow with no reload', async () => {
+    const saved = { id: 'sales', title: 'Sales dashboard' };
+    const changed = new Subject<void>();
+    let stored: { id: string; title: string }[] = [];
+    const boards = vi.fn((...args: unknown[]) => { void args; return of([...stored]); });
+    const { fixture } = await createSpacePage(boards, summary, changed);
+    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boards(): unknown[] | undefined };
+    page.selectTab('boards');
+    await fixture.whenStable();
+    expect(page.boards()).toEqual([]);
+    expect(fixture.nativeElement.innerHTML).toContain('No boards have been created yet.');
+    // "Add to dashboard" saves a board: the list is read again.
+    stored = [saved];
+    changed.next();
+    await fixture.whenStable();
+    expect(boards).toHaveBeenCalledTimes(2);
+    expect(page.boards()).toEqual([saved]);
+    expect(fixture.nativeElement.innerHTML).toContain('Sales dashboard');
+    expect(fixture.nativeElement.innerHTML).not.toContain('No boards have been created yet.');
   });
 
   it('names the Space and the project access in the header', async () => {
