@@ -41,7 +41,9 @@ import { IDatatugNavContext } from '../../nav/nav-models';
 // What follows the project in its address (`parseProjectUrl().rest`: `/env/<env>/db/<db>/table/<table>`, as typed).
 const reEnv = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/(.+?)(?:\/|$)/,
   reEnvDb = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/\w+\/db\/(.+?)(?:\/|$)/,
-  reTable = /\/table\/(.+?)(?:\/|$)/;
+  // Configured /database/:id/table and /browser-db/:id/table pages own their
+  // connection context; only this environment-qualified route uses env metadata.
+  reTable = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/[^/]+\/db\/[^/]+\/table\/(.+?)(?:\/|$)/;
 
 /** What an address names: the store, and (when it is a project address) the project and what follows it. */
 interface IAddressedLocation {
