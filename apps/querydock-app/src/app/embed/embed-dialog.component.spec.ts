@@ -41,11 +41,13 @@ describe('Embed dialog', () => {
     expect(text(fixture)).not.toContain('Sign in to save');
     dialog.selectTab('markdown');
     await fixture.whenStable();
-    expect(area(fixture)?.value).toMatch(
-      new RegExp(
-        `^\`\`\`sql\\n[\\s\\S]*\\n\`\`\`\\n\\n\\[▶ Run this query on QueryDock\\.run\\]\\(${PINNED.replace(/[./]/g, '\\$&')}\\)$`,
+    const markdown = area(fixture)?.value ?? '';
+    expect(markdown.startsWith('```sql\n')).toBe(true);
+    expect(
+      markdown.endsWith(
+        `\n\`\`\`\n\n[▶ Run this query on QueryDock.run](${PINNED})`,
       ),
-    );
+    ).toBe(true);
     dialog.selectTab('link');
     await fixture.whenStable();
     expect(area(fixture)?.value).toBe(PINNED);
