@@ -11,6 +11,7 @@ export function productFeedbackAllowed(
   location: Pick<Location, 'pathname'>,
 ): boolean {
   return (
+    location.pathname === '/' ||
     /^\/(en|ru)\/(?:examples\/)?$/.test(location.pathname) ||
     /^(?:\/(?:en|ru))?\/sql(?:\/(?:postgres|sqlite|duckdb)(?:\/run)?)?\/?$/.test(
       location.pathname,

@@ -1,6 +1,8 @@
 import { productFeedbackAllowed, QUERYDOCK_FEEDBACK } from './product-feedback';
 
 it.each([
+  '/',
+  '/?token=ROOT_QUERY_CANARY#ROOT_HASH_CANARY',
   '/en/',
   '/ru/',
   '/en/examples/',
@@ -33,9 +35,32 @@ it.each([
     productFeedbackAllowed(new URL(address, 'https://querydock.run')),
   ).toBe(false);
 });
-it('does not access search/hash or alter the address', () => {
+it.each(['/', '/sql/'])(
+  'does not access search/hash or alter the address on %s',
+  (pathname) => {
+    const location = {
+      pathname,
+      get search(): string {
+        throw new Error('Private query accessed');
+      },
+      get hash(): string {
+        throw new Error('Private fragment accessed');
+      },
+    };
+    expect(productFeedbackAllowed(location)).toBe(true);
+  },
+);
+it('uses QueryDock identity and only its registered origin', () => {
+  expect(QUERYDOCK_FEEDBACK).toEqual({
+    space: 'ao58m',
+    app: '68be5a2b72bb6213ed8378a2aa3814c0',
+    origins: ['https://querydock.run'],
+  });
+});
+
+it('keeps root to SQL to root eligibility without reading private URL fields', () => {
   const location = {
-    pathname: '/sql/',
+    pathname: '/',
     get search(): string {
       throw new Error('Private query accessed');
     },
@@ -43,12 +68,8 @@ it('does not access search/hash or alter the address', () => {
       throw new Error('Private fragment accessed');
     },
   };
-  expect(productFeedbackAllowed(location)).toBe(true);
-});
-it('uses QueryDock identity and only its registered origin', () => {
-  expect(QUERYDOCK_FEEDBACK).toEqual({
-    space: 'ao58m',
-    app: '68be5a2b72bb6213ed8378a2aa3814c0',
-    origins: ['https://querydock.run'],
-  });
+  for (const pathname of ['/', '/sql/', '/']) {
+    location.pathname = pathname;
+    expect(productFeedbackAllowed(location)).toBe(true);
+  }
 });
