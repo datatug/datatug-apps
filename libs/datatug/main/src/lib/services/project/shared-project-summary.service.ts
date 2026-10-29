@@ -10,6 +10,7 @@ import {
   startWith,
   switchMap,
   throwError,
+  timeout,
 } from 'rxjs';
 import {
   IProjectRef,
@@ -20,6 +21,22 @@ import { IProjectSummary } from '../../models/definition/project';
 import { DatatugStoreFirestoreService } from '../repo/datatug-store.service.firestore';
 import { ProjectQueryApiService } from './project-query-api.service';
 
+/**
+ * Where a project summary read stands. `pending` is every state before an answer (auth not settled, read in flight);
+ * `failed` is a settled "no summary": the backend read was refused or failed, the project has no readable document,
+ * or no answer came within `SUMMARY_READ_TIMEOUT_MS`. Only `failed` may be shown as an error.
+ */
+export type ProjectSummaryStatus =
+  | { readonly status: 'pending' }
+  | { readonly status: 'ready'; readonly summary: IProjectSummary }
+  | { readonly status: 'failed' };
+
+const PENDING: ProjectSummaryStatus = { status: 'pending' };
+const FAILED: ProjectSummaryStatus = { status: 'failed' };
+
+/** How long an authenticated summary read may take to answer before it counts as failed. */
+export const SUMMARY_READ_TIMEOUT_MS = 20_000;
+
 /** Rules-gated metadata only. Read success grants no mutation, execution or paid entitlement. */
 @Injectable({ providedIn: 'root' })
 export class SharedProjectSummaryService {
@@ -28,10 +45,21 @@ export class SharedProjectSummaryService {
   private readonly injector = inject(Injector);
   private readonly watches = new Map<
     string,
-    Observable<IProjectSummary | undefined>
+    Observable<ProjectSummaryStatus>
   >();
 
   watch(ref: IProjectRef): Observable<IProjectSummary | undefined> {
+    return this.watchStatus(ref).pipe(
+      map((state) => (state.status === 'ready' ? state.summary : undefined)),
+    );
+  }
+
+  /**
+   * The summary with its status. Auth states that are not yet an authenticated user (authenticating, a user with no
+   * token yet, signed out) are `pending`, never `failed`: failure is reported only by a read that was made and did
+   * not produce a summary.
+   */
+  watchStatus(ref: IProjectRef): Observable<ProjectSummaryStatus> {
     if (!isSharedProjectRef(ref))
       return throwError(() => new Error('Invalid shared project reference'));
     const frozenRef = Object.freeze({ ...ref });
@@ -45,12 +73,17 @@ export class SharedProjectSummaryService {
         switchMap((state) =>
           state.status === 'authenticated' && state.user?.uid
             ? this.store.getSharedProjectSummary(frozenRef).pipe(
-                startWith(undefined),
+                map(
+                  (summary): ProjectSummaryStatus =>
+                    summary ? { status: 'ready', summary } : FAILED,
+                ),
                 // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
                 // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
                 catchError(() => this.backendSummary(frozenRef)),
+                timeout({ first: SUMMARY_READ_TIMEOUT_MS, with: () => of(FAILED) }),
+                startWith(PENDING),
               )
-            : of(undefined),
+            : of(PENDING),
         ),
         finalize(() => {
           if (this.watches.get(key) === watch) this.watches.delete(key);
@@ -62,24 +95,28 @@ export class SharedProjectSummaryService {
     return watch;
   }
 
-  private backendSummary(ref: IProjectRef): Observable<IProjectSummary | undefined> {
+  private backendSummary(ref: IProjectRef): Observable<ProjectSummaryStatus> {
     return this.injector
       .get(ProjectQueryApiService)
       .summary(ref)
       .pipe(
-        map((summary) =>
-          summary && typeof summary.title === 'string'
-            ? {
-                id: ref.projectId,
-                title: summary.title,
-                access: summary.access,
-                ...(summary.dedicatedSpace === true
-                  ? { dedicatedSpace: true }
-                  : {}),
-              }
-            : undefined,
+        map(
+          (summary): ProjectSummaryStatus =>
+            summary && typeof summary.title === 'string'
+              ? {
+                  status: 'ready',
+                  summary: {
+                    id: ref.projectId,
+                    title: summary.title,
+                    access: summary.access,
+                    ...(summary.dedicatedSpace === true
+                      ? { dedicatedSpace: true }
+                      : {}),
+                  },
+                }
+              : FAILED,
         ),
-        catchError(() => of(undefined)),
+        catchError(() => of(FAILED)),
       );
   }
 }

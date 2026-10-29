@@ -95,25 +95,65 @@ export function isLoopbackAddress(url: string): boolean {
   return LOOPBACK.test(url);
 }
 
-/** The hosts DataTug Cloud is served from: the DataTug and Sneat domains and Cloud Run (`*.run.app`). */
-const CLOUD_API_HOST = /(^|\.)((datatug|sneat)\.(app|io|co|ai)|run\.app)$/;
 /** A hostname (as `URL` prints it) that is the visitor's own computer. */
 const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])$/;
 
+/** What a relative or protocol-relative address is resolved against: the page itself, or DataTug when there is none. */
+function resolutionBase(): string {
+  return (
+    (globalThis as { location?: { href?: string } }).location?.href ??
+    'https://datatug.app'
+  );
+}
+
+/** A configured DataTug Cloud API base: its host (with port) and its path prefix (`/v0/`). */
+interface CloudApiBase {
+  readonly host: string;
+  readonly path: string;
+}
+
+let cloudApiBases: readonly CloudApiBase[] = [];
+
 /**
- * Whether the address is the DataTug Cloud API: the Sneat and DataTug API base (`SneatApiBaseUrl`) always ends in
- * `/v0/`, on its production host and on the `127.0.0.1:8090` emulator build alike. The local agent serves under
- * `/datatug/` instead, so a loopback `/v0/` address is DataTug Cloud running locally, not the agent. The path alone
- * is not enough (GitHub and Firebase serve `/v0/` too): the host must be loopback, a DataTug or Sneat domain, or
- * Cloud Run, and an address with no host is relative to DataTug itself.
+ * Tells this library which origins are the DataTug Cloud API. The app calls it at bootstrap with the base URLs it
+ * actually configures (`SneatApiBaseUrl`, `DatatugApiBaseUrl`, `DatatugApiBaseUrls`, the ngrok base), so a `/v0/`
+ * address on any other service (GitHub, Firebase) is never named DataTug Cloud. A call replaces the earlier list;
+ * an empty list leaves only the loopback addresses. A base that is not a valid URL is ignored.
+ */
+export function registerCloudApiBases(urls: readonly string[]): void {
+  const bases: CloudApiBase[] = [];
+  for (const url of urls) {
+    try {
+      const parsed = new URL(url, resolutionBase());
+      bases.push({
+        host: parsed.host.toLowerCase(),
+        path: parsed.pathname.endsWith('/')
+          ? parsed.pathname
+          : `${parsed.pathname}/`,
+      });
+    } catch {
+      // Not an address: nothing to register.
+    }
+  }
+  cloudApiBases = bases;
+}
+
+/**
+ * Whether the address is the DataTug Cloud API: a path under one of the registered API bases
+ * (`registerCloudApiBases`), or any loopback address under `/v0/` (the `127.0.0.1:8090` emulator build). The local
+ * agent serves under `/datatug/` instead, so a loopback `/v0/` address is DataTug Cloud running locally, not the
+ * agent. The path alone is not enough (GitHub and Firebase serve `/v0/` too).
  */
 export function isCloudApiAddress(url: string): boolean {
   if (!url) return false;
   try {
-    const parsed = new URL(url, 'https://datatug.app');
+    const parsed = new URL(url, resolutionBase());
     if (!parsed.pathname.startsWith('/v0/')) return false;
-    const host = parsed.hostname.toLowerCase();
-    return LOOPBACK_HOST.test(host) || CLOUD_API_HOST.test(host);
+    if (LOOPBACK_HOST.test(parsed.hostname.toLowerCase())) return true;
+    const host = parsed.host.toLowerCase();
+    return cloudApiBases.some(
+      (base) => base.host === host && parsed.pathname.startsWith(base.path),
+    );
   } catch {
     return false;
   }

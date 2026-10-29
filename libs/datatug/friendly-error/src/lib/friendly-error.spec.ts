@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   cloudRefusalOf,
   errorReport,
@@ -9,8 +9,19 @@ import {
   markReported,
   redactErrorText,
   referenceFor,
+  registerCloudApiBases,
   reportLevelOf,
 } from './friendly-error';
+
+// The bases the app registers at bootstrap (the production API, the dev tunnel host and the Cloud Run preview).
+beforeEach(() =>
+  registerCloudApiBases([
+    'https://api.example-cloud.test/v0/',
+    '//tunnel.example-cloud.test/v0/',
+    'https://preview-abc-ew.a.run.app/v0/',
+  ]),
+);
+afterEach(() => registerCloudApiBases([]));
 
 const LEAKS = [
   /https?:\/\//i,
@@ -262,7 +273,7 @@ describe('friendlyError', () => {
   it('names a DataTug Cloud 403 refusal with its code on the production host too', () => {
     const e = friendlyError({
       status: 403,
-      url: 'https://api.sneat.app/v0/datatug/boards/all_boards',
+      url: 'https://api.example-cloud.test/v0/datatug/boards/all_boards',
       error: { error: { code: 'project_denied' } },
     });
     expect(e.kind).toBe('forbidden');
@@ -294,7 +305,7 @@ describe('friendlyError', () => {
 
   it('recognises the DataTug Cloud API by its /v0/ base path', () => {
     expect(isCloudApiAddress('http://127.0.0.1:8090/v0/datatug/x')).toBe(true);
-    expect(isCloudApiAddress('//api.sneat.app/v0/space/join_info')).toBe(true);
+    expect(isCloudApiAddress('//api.example-cloud.test/v0/space/join_info')).toBe(true);
     expect(isCloudApiAddress('http://localhost:8989/datatug/agent-info')).toBe(
       false,
     );
@@ -307,13 +318,34 @@ describe('friendlyError', () => {
       'https://raw.githubusercontent.com/v0/main/file.json',
       'https://hacker-news.firebaseio.com/v0/topstories.json',
       'https://example.com/localhost/v0/x',
+      // A host that is not registered, even on the Cloud Run suffix or a look-alike domain.
+      'https://other-service-xyz-ew.a.run.app/v0/x',
+      'https://api.example-cloud.test.evil.example/v0/x',
+      // A registered host, outside its API path.
+      'https://api.example-cloud.test/other/x',
     ])
       expect(isCloudApiAddress(url), url).toBe(false);
+  });
+
+  it('recognises loopback and every registered base, protocol-relative ones included', () => {
     expect(isCloudApiAddress('http://localhost:8090/v0/datatug/x')).toBe(true);
-    expect(isCloudApiAddress('https://api.sneat.app/v0/datatug/x')).toBe(true);
-    expect(isCloudApiAddress('https://datatug-api-abc-uc.a.run.app/v0/x')).toBe(
+    expect(isCloudApiAddress('https://api.example-cloud.test/v0/datatug/x')).toBe(
       true,
     );
+    expect(isCloudApiAddress('https://tunnel.example-cloud.test/v0/x')).toBe(
+      true,
+    );
+    expect(isCloudApiAddress('https://preview-abc-ew.a.run.app/v0/x')).toBe(
+      true,
+    );
+  });
+
+  it('knows no hosted base until the app registers one, and ignores invalid ones', () => {
+    registerCloudApiBases([]);
+    expect(isCloudApiAddress('https://api.example-cloud.test/v0/x')).toBe(false);
+    expect(isCloudApiAddress('http://127.0.0.1:8090/v0/x')).toBe(true);
+    registerCloudApiBases(['http://[bad', 'https://api.example-cloud.test/v0']);
+    expect(isCloudApiAddress('https://api.example-cloud.test/v0/x')).toBe(true);
   });
 
   it('names the real service, not DataTug Cloud, for a /v0/ URL on GitHub or Firebase', () => {
@@ -414,7 +446,7 @@ describe('friendlyError', () => {
 
   it('words a refused load by what was being loaded, never as a mistake the visitor typed', () => {
     const e = friendlyError(
-      { status: 400, url: 'https://api.sneat.app/v0/datatug/boards/all_boards' },
+      { status: 400, url: 'https://api.example-cloud.test/v0/datatug/boards/all_boards' },
       'this project',
     );
     expect(e.title).toBe(

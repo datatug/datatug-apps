@@ -248,16 +248,16 @@ export class DatatugNavContextService {
       this.projectContextService.setCurrent(projRef);
     }
     if (projectContext?.ref?.projectId) {
-      // The watch starts with an empty emission while the summary loads; a second empty one in a row means it ended
-      // without a summary (e.g. the backend read failed), so the summary is unavailable, not just late.
-      let previousEmpty = false;
       this.projectSummarySubscription = this.projectService
-        .watchProjectSummary(projRef)
+        .watchProjectSummaryStatus(projRef)
         .subscribe({
-          next: (summary) => {
-            this.onProjectSummaryChanged(projRef, summary, !summary && previousEmpty);
-            previousEmpty = !summary;
-          },
+          // `pending` (auth not settled, read in flight) leaves the summary empty; only `failed` is reported.
+          next: (state) =>
+            this.onProjectSummaryChanged(
+              projRef,
+              state.status === 'ready' ? state.summary : undefined,
+              state.status === 'failed',
+            ),
           error: (err) => {
             this.onProjectSummaryChanged(projRef, undefined, true);
             this.errorLogger.logError(
