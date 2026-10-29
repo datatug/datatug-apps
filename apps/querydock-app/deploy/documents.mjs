@@ -3,27 +3,44 @@ export function localizedDocument(html, locale, kind = 'home', engine = '') {
   const ru = locale === 'ru';
   const path = `/${locale}/${kind === 'examples' ? 'examples/' : kind === 'engine' ? `sql/${engine}/run/` : ''}`;
   const opposite = path.replace(`/${locale}/`, `/${ru ? 'en' : 'ru'}/`);
+  const engineName =
+    engine === 'postgres' ? 'PostgreSQL' : engine === 'sqlite' ? 'SQLite' : 'DuckDB';
   const title =
     kind === 'examples'
       ? ru
-        ? 'Примеры SQL — QueryDock'
-        : 'SQL examples — QueryDock'
+        ? 'Бесплатные примеры SQL — QueryDock'
+        : 'Free SQL examples — QueryDock'
       : kind === 'engine'
-        ? `${engine === 'postgres' ? 'PostgreSQL' : engine === 'sqlite' ? 'SQLite' : 'DuckDB'} — QueryDock`
+        ? ru
+          ? `${engineName} — бесплатная SQL-песочница QueryDock`
+          : `Free ${engineName} playground — QueryDock`
         : ru
-          ? 'QueryDock — ваша гавань для SQL'
-          : 'QueryDock — your harbour for SQL';
-  const description = ru
-    ? 'Создавайте схему, добавляйте данные и запускайте SQL в браузере. PostgreSQL, SQLite и DuckDB. Без регистрации.'
-    : 'Build a schema, add data and run SQL in your browser with PostgreSQL, SQLite and DuckDB. No sign-up required.';
+          ? 'Бесплатная SQL-песочница — QueryDock'
+          : 'Free SQL playground — QueryDock';
+  const description =
+    kind === 'engine'
+      ? ru
+        ? `Бесплатная SQL-песочница для ${engineName}. ${engine === 'postgres' ? 'Запускайте PostgreSQL-совместимые запросы через PGlite' : 'Запускайте SQL'} в браузере без регистрации. Для онлайн-сохранения и ссылок нужен вход.`
+        : `Free ${engineName} playground. ${engine === 'postgres' ? 'Run PostgreSQL-compatible SQL with PGlite' : 'Run SQL'} in your browser without sign-up. Sign in to save online and share.`
+      : kind === 'examples'
+        ? ru
+          ? 'Бесплатные примеры SQL для PGlite (PostgreSQL), SQLite и DuckDB. Запускайте и клонируйте без регистрации. Для онлайн-сохранения и ссылок нужен вход.'
+          : 'Free SQL examples for PGlite (PostgreSQL), SQLite and DuckDB. Run and clone examples in your browser without sign-up. Sign in to save online and share.'
+        : ru
+          ? 'Бесплатная SQL-песочница с PGlite (PostgreSQL), SQLite и DuckDB. Запускайте запросы в браузере без регистрации. Для онлайн-сохранения и ссылок нужен вход.'
+          : 'Free SQL playground with PGlite (PostgreSQL), SQLite and DuckDB. Run queries in your browser without sign-up. Sign in to save online and share.';
   const intro =
     kind === 'examples'
       ? ru
-        ? 'Полные примеры SQL с вымышленными данными.'
-        : 'Complete SQL examples with fictional data.'
-      : ru
-        ? 'Место для вашего запроса.'
-        : 'Give your query a place to dock.';
+        ? 'Откройте бесплатные примеры SQL с вымышленными данными и запускайте их в браузере без регистрации.'
+        : 'Open free SQL examples with fictional data and run them in your browser without signing up.'
+      : kind === 'engine'
+        ? ru
+          ? `Бесплатная песочница ${engineName}: запускайте запросы без регистрации.`
+          : `Free ${engineName} playground: no sign-up needed to run queries.`
+        : ru
+          ? 'Место для вашего запроса.'
+          : 'Give your query a place to dock.';
   const content = `<section><h2>${ru ? 'Выберите движок' : 'Choose your engine'}</h2><p>PostgreSQL · SQLite · DuckDB</p><nav aria-label="${ru ? 'Руководства по SQL' : 'SQL engine guides'}">${['postgres', 'sqlite', 'duckdb'].map((name) => `<a href="/${locale}/sql/${name}/">${name === 'postgres' ? 'PostgreSQL' : name === 'sqlite' ? 'SQLite' : 'DuckDB'}</a>`).join(' · ')}</nav></section><section><h2>${ru ? 'Гавань для экспериментов. Буксир для большого пути.' : 'A dock for experiments. A tug for the bigger journey.'}</h2><p>${ru ? 'QueryDock — SQL-песочница семейства DataTug. Когда вашим идеям нужно больше.' : 'QueryDock is a focused SQL playground, and part of the DataTug family — for when your ideas need to go further.'}</p><a href="https://datatug.app">DataTug</a></section>`;
   return html
     .replace(/<html\b[^>]*>/i, `<html lang="${locale}">`)
