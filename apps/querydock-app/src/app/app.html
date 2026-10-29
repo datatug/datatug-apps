@@ -148,8 +148,9 @@
       <ion-button
         size="small"
         fill="outline"
-        [disabled]="!publication.shareReceipt() || !!workspace.validationError() || hasParameterError()"
-        (click)="shareOnline(true)"
+        data-action="embed"
+        (click)="openEmbed()"
+        ><span class="embed-glyph" aria-hidden="true">&lt;/&gt;</span
         >{{p('embed')}}</ion-button
       >
       <ion-button
@@ -220,6 +221,28 @@
     >
     }
   </section>
+  @if (embedOpen()) {
+  <ion-modal
+    class="embed-modal"
+    [isOpen]="true"
+    [attr.aria-label]="p('embedTitle')"
+    (didDismiss)="embedOpen.set(false)"
+  >
+    <ng-template>
+      <querydock-embed-dialog
+        [snapshot]="snapshot()"
+        [shortUrl]="embedShortUrl()"
+        [signedIn]="signedIn()"
+        [saving]="publication.busy()"
+        [invalid]="embedInvalid()"
+        [message]="publication.message()"
+        [locale]="locale()"
+        (saveRequested)="saveForShortLink()"
+        (closed)="embedOpen.set(false)"
+      />
+    </ng-template>
+  </ion-modal>
+  }
 </datatug-local-workspace>
 
 }

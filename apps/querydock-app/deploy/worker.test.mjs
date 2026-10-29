@@ -68,6 +68,20 @@ test('deployment serves SPA and first-party assets; missing CDN fixture stays 40
       embedPolicy,
       /improveit|apis.google|auth.sneat|identitytoolkit|securetoken|\*|['"]unsafe-eval['"]/,
     );
+    assert.equal(embed.headers.get('x-robots-tag'), null);
+    for (const path of ['/sql/embed', '/sql/embed/']) {
+      const hashEmbed = await fetch(origin + path);
+      assert.equal(hashEmbed.status, 200, path);
+      assert.equal(
+        hashEmbed.headers.get('content-security-policy'),
+        embedPolicy,
+        path,
+      );
+      assert.equal(hashEmbed.headers.get('x-robots-tag'), 'noindex', path);
+      assert.match(await hashEmbed.text(), /<html/);
+    }
+    for (const path of ['/sql/embed/x', '/sql/embeds'])
+      assert.equal((await fetch(origin + path)).status, 404, path);
     const asset =
       '/_querydock/engines/duckdb/1.33.1-dev57.0/duckdb-blocking.mjs';
     const workerAsset = await fetch(origin + asset);
