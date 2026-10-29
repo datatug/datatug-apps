@@ -14,9 +14,13 @@
   <ion-list lines="full" class="project-list">
     @switch (authState?.status) {
       @case ('authenticating') {
-        <ion-item>
-          <ion-label color="medium">Authenticating...</ion-label>
-        </ion-item>
+        @if (skeletonRows.length) {
+          <ng-container *ngTemplateOutlet="skeleton" />
+        } @else {
+          <ion-item>
+            <ion-label color="medium">Authenticating...</ion-label>
+          </ion-item>
+        }
       }
       @case ('notAuthenticated') {
         <ion-item>
@@ -44,6 +48,8 @@
               >
             </ion-item>
           }
+        } @else if (skeletonRows.length) {
+          <ng-container *ngTemplateOutlet="skeleton" />
         } @else {
           <sneat-datatug-loading-items
             [authStatus]="authState.status"
@@ -61,6 +67,7 @@
       !projects?.length)
   ) {
     <img
+      sneatImagePlaceholder
       class="empty-project-visual"
       src="assets/home/empty-harbour-pencil.webp"
       alt=""
@@ -98,6 +105,7 @@
         @for (demo of demoOptions; track demo.project.id) {
           <section class="demo-details" [attr.data-demo-slot]="demo.provider">
             <img
+              sneatImagePlaceholder
               class="demo-visual"
               src="assets/home/demo-public-pencil.webp"
               alt=""
@@ -126,6 +134,7 @@
         }
         <section class="demo-details private-demo-entry">
           <img
+            sneatImagePlaceholder
             class="demo-visual"
             src="assets/home/demo-detective-pencil.webp"
             alt=""
@@ -149,3 +158,16 @@
     </ion-list>
   }
 </ion-card>
+
+<!-- A returning user's project rows, as placeholders: same row height as the real list, so nothing moves when it loads. -->
+<ng-template #skeleton>
+  <div aria-busy="true">
+    <span class="skeleton-label">Loading your projects…</span>
+    @for (row of skeletonRows; track row) {
+      <ion-item aria-hidden="true" class="project-skeleton">
+        <ion-icon name="file-tray-full-outline" slot="start" />
+        <span class="dt-skeleton"></span>
+      </ion-item>
+    }
+  </div>
+</ng-template>

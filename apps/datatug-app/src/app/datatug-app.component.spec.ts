@@ -1,5 +1,6 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, DeferBlockState, TestBed } from '@angular/core/testing';
+import { Location } from '@angular/common';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { MenuController } from '@ionic/angular/menu-controller';
@@ -498,5 +499,37 @@ describe('DatatugAppComponent — lazy walkthrough session host', () => {
         'sneat-datatug-walkthrough-session-host',
       ),
     ).toBeNull();
+  });
+});
+
+describe('DatatugAppComponent shell — first render on a direct /home load', () => {
+  it('hides the side panel from the first render, before the first navigation completes', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DatatugAppComponent],
+      providers: [
+        provideRouter([
+          { path: 'home', children: [] },
+          { path: '**', children: [] },
+        ]),
+        // The router has not navigated yet (router.url is '/'), but the address bar says /home.
+        { provide: Location, useValue: { path: () => '/home' } },
+        { provide: MenuController, useValue: { close: vi.fn() } },
+        authMock('notAuthenticated'),
+        {
+          provide: ErrorLogger,
+          useValue: {
+            logError: vi.fn(),
+            logErrorHandler: vi.fn(() => vi.fn()),
+          },
+        },
+      ],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+    }).compileComponents();
+    expect(TestBed.inject(Router).url).toBe('/');
+    const fixture = TestBed.createComponent(DatatugAppComponent);
+    fixture.detectChanges();
+    const c = peek(fixture.componentInstance);
+    expect(c.homePanelHidden()).toBe(true);
+    expect(c.paneWhen()).toBe(false);
   });
 });

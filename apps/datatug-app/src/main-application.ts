@@ -30,6 +30,7 @@ import {
   provideGithubRedirectCapture,
   provideGithubSignOutForget,
 } from './github-redirect-capture';
+import { provideHomeMemoryForget } from './home-memory-forget';
 import { TelegramAuthService } from '@sneat/auth-core';
 import {
   AUTH_PANEL_UI_CONFIG,
@@ -256,6 +257,8 @@ bootstrapApplication(DatatugAppComponent, {
     provideSneatAuthenticatedProviders(datatugAppEnvironmentConfig),
     // Sign-out and account switch remove the GitHub token (github-redirect-capture.ts).
     provideGithubSignOutForget(),
+    // Sign-out and account switch forget the Home page's remembered project count (home-memory-forget.ts).
+    provideHomeMemoryForget(),
     // DataTug: the shared AnalyticsService sends nothing without the same consent, never identifies, and starts no
     // PostHog of its own (register-posthog.ts is the one init, with the app's scrubber).
     provideConsentGatedAnalytics(

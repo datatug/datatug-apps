@@ -1,3 +1,4 @@
+import { ImagePlaceholderDirective } from './image-placeholder.directive';
 import { DatatugHeaderAuthComponent } from '../../menu/datatug-header-auth.component';
 import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -35,6 +36,7 @@ import { DetectiveDemoStarterComponent } from '../../detective/detective-demo-st
   templateUrl: 'datatug-home-page.component.html',
   styleUrl: './datatug-home-page.component.scss',
   imports: [
+    ImagePlaceholderDirective,
     // CoreModule,
     DatatugServicesNavModule,
     DatatugServicesStoreModule,
