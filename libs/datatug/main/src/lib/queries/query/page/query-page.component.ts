@@ -2270,6 +2270,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return 'Read-only: this project does not accept saves from here. You can still run this query.';
   }
 
+  /** Why a changed query cannot be saved right now; undefined while Save works. */
+  public saveDisabledReason(): string | undefined {
+    if (this.isQueryReadOnly() || !this.isChanged) return undefined;
+    if (this.queryState.isSaving || this.semanticSaving()) return undefined;
+    const problem = this.httpSaveProblem;
+    if (problem) return `Not saved yet: ${problem}`;
+    return undefined;
+  }
+
   /** The Save button carries the save state: "Saved" (done), "Save" (changes), "Saving". */
   public saveButtonLabel(): string {
     const state = this.querySaveState();

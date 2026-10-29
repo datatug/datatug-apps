@@ -221,6 +221,36 @@ jobs:
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm run test:check-card-headers
 
+      # Forms UX guards (UI bible forms.md / buttons.md / modals.md / README
+      # hard rule 1): a submit in ion-buttons is solid, a page submit is not
+      # in an ion-footer, danger only on destructive actions, no card in a
+      # card. Whole-repo template scans; each tools/<rule>-allowlist.txt may
+      # only shrink (new and stale entries both fail). See
+      # tools/forms-ux-guard.mjs.
+      - name: check:forms-ux (submit placement, fill, colour, nested cards)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run check:forms-ux
+
+      - name: forms-ux allowlists are shrink-only (vs base)
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          for rule in submit-in-toolbar-needs-solid-fill no-submit-in-page-footer submit-colour-semantics nested-card; do
+            list="tools/$rule-allowlist.txt"
+            if git cat-file -e "$BASE_SHA:$list" 2>/dev/null; then
+              git show "$BASE_SHA:$list" > "$RUNNER_TEMP/$rule-base.txt"
+              node "tools/check-$rule.mjs" --base-allowlist "$RUNNER_TEMP/$rule-base.txt"
+            else
+              echo "base has no $list yet; nothing to compare"
+            fi
+          done
+
+      - name: test:check-forms-ux (guards' own unit tests)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run test:check-forms-ux
+
       - name: test:stamp-ag-grid-license (optional AG Grid key stamping)
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm run test:stamp-ag-grid-license

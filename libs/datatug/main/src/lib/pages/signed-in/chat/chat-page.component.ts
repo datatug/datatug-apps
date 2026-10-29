@@ -165,6 +165,27 @@ export class ChatPageComponent {
   readonly submitting = signal(false);
   readonly workspaceActionBlocked = computed(() => this.submitting() || this.sessionBusy() || this.sessionState() !== 'ready');
   readonly providerModalOpen = signal(false);
+  /** Chat settings (AI mode, provider, environment, connection, runtime) open in a modal, not the composer footer. */
+  readonly settingsOpen = signal(false);
+  /** The footer's short label for the current AI choice; the button opens Chat settings. */
+  readonly settingsSummary = computed(() =>
+    this.managed() ? 'Managed AI' : this.selectedProvider()?.name || 'Set up AI',
+  );
+  /** Why Send is blocked by a chat setting, shown above the composer with a link to Chat settings. */
+  readonly sendBlockedReason = computed(() => {
+    if (!this.managed() && !this.selectedProvider())
+      return 'Add or choose your own AI provider to send a question.';
+    if (this.managed() && this.signedOut())
+      return 'Sign in to use Managed AI, or choose your own provider.';
+    const context = this.projectContext();
+    if (!context) return '';
+    const connection = this.connectionId();
+    if ((this.managed() || !this.demoProject() || connection) && !connection)
+      return 'Choose a connection to ask about.';
+    if (connection && !this.connectionAvailable(connection))
+      return 'Choose a connection available in the selected environment.';
+    return '';
+  });
   readonly providerChoice = signal(this.providers.selectedId() || '__managed__');
   readonly providerError = signal<string | undefined>(undefined);
   readonly editingId = signal<string | undefined>(undefined);
@@ -385,6 +406,7 @@ export class ChatPageComponent {
     if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.resetCurrentSession(true); return; }
     if (value === '__add_provider__') {
       this.choosePreset('DeepSeek');
+      this.settingsOpen.set(false);
       this.providerModalOpen.set(true);
       this.providerChoice.set('__add_provider__');
       queueMicrotask(() => this.providerChoice.set(this.providers.selectedId() || ''));

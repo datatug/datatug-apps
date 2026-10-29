@@ -27,7 +27,7 @@ type MutableDashboardWidgets = { -readonly [Key in keyof DashboardView['widgets'
   imports: [DatatugServicesStoreModule, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent,
     IonItem, IonLabel, IonSelect, IonSelectOption, IonSpinner, AgGridAngular, AgGridReadyDirective],
   template: `
-    <ion-header><ion-toolbar><ion-title>Invoice overview</ion-title><ion-buttons slot="end"><ion-button (click)="run()" [disabled]="busy() || !workspace.canExecuteFor(sessionId())">{{ view() ? 'Refresh' : 'Run' }}</ion-button></ion-buttons></ion-toolbar></ion-header>
+    <ion-header><ion-toolbar><ion-title>Invoice overview</ion-title><ion-buttons slot="end"><ion-button color="primary" fill="solid" (click)="run()" [disabled]="busy() || !workspace.canExecuteFor(sessionId())">{{ view() ? 'Refresh' : 'Run' }}</ion-button></ion-buttons></ion-toolbar></ion-header>
     @if (snapshot()) { <ion-content>
       <ion-item><ion-select label="Environment" [disabled]="busy()" [value]="scopeChoice()" (ionChange)="scopeChoice.set($event.detail.value)">
         @for (bag of snapshot()?.bags; track bag.id) { <ion-select-option [value]="scopeKey(bag.scope)">{{ bag.scope.environmentId }} · {{ bag.scope.identityDomain }}</ion-select-option> }

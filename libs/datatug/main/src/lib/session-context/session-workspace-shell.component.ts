@@ -5,7 +5,7 @@ import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AuthPanelComponent } from '@sneat/auth-ui';
 import {
-  IonAlert, IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader,
+  IonAlert, IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader, IonIcon,
   IonPopover, IonInput, IonItem, IonLabel, IonModal, IonNote, IonSelect, IonSelectOption,
   IonSpinner, IonTabBar, IonTabButton, IonTabs, IonTextarea, IonTitle, IonToolbar,
 } from '@ionic/angular';
@@ -29,7 +29,7 @@ import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
   imports: [FormsModule, AuthPanelComponent, IonTabs, IonTabBar, IonTabButton, IonItem, IonLabel,
     IonButton, IonButtons, IonSpinner, IonModal, IonHeader, IonToolbar, IonTitle,
     IonContent, IonFooter, IonPopover, IonInput, IonSelect, IonSelectOption, IonCheckbox,
-    IonTextarea, IonNote, IonAlert, PublicDemoInvestigationPreviewComponent],
+    IonTextarea, IonNote, IonAlert, IonIcon, PublicDemoInvestigationPreviewComponent],
 })
 export class SessionWorkspaceShellComponent {
   readonly workspace = inject(SessionWorkspaceService);

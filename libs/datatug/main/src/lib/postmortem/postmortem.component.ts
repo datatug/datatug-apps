@@ -28,6 +28,7 @@ import {
   IonLabel,
   IonSelect,
   IonSelectOption,
+  IonSpinner,
   IonTextarea,
 } from '@ionic/angular';
 import type { WorkDetail } from '../work/work.models';
@@ -68,6 +69,7 @@ import {
     IonLabel,
     IonSelect,
     IonSelectOption,
+    IonSpinner,
     IonTextarea,
   ],
   templateUrl: './postmortem.component.html',
@@ -80,6 +82,9 @@ import {
       display: flex;
       flex-wrap: wrap;
       gap: 0.3rem;
+    }
+    .save-row {
+      margin-top: 1rem;
     }
     pre {
       white-space: pre-wrap;

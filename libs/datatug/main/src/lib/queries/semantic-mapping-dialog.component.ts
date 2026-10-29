@@ -22,6 +22,8 @@ import {
   IonButtons,
   IonButton,
   IonContent,
+  IonFooter,
+  IonIcon,
   IonInput,
   IonSelect,
   IonSelectOption,
@@ -48,6 +50,8 @@ import {
     IonButtons,
     IonButton,
     IonContent,
+    IonFooter,
+    IonIcon,
     IonInput,
     IonSelect,
     IonSelectOption,
@@ -68,11 +72,14 @@ import {
   >
     <ng-template>
       <ion-header
-        ><ion-toolbar
+        ><ion-toolbar color="light"
           ><ion-title>Meaning of {{ columnName() }}</ion-title
           ><ion-buttons slot="end"
-            ><ion-button (click)="dismissed.emit()" [disabled]="saving()"
-              >Cancel</ion-button
+            ><ion-button
+              aria-label="Close"
+              (click)="dismissed.emit()"
+              [disabled]="saving()"
+              ><ion-icon slot="icon-only" name="close-outline" /></ion-button
             ></ion-buttons
           ></ion-toolbar
         ></ion-header
@@ -235,14 +242,8 @@ import {
           @if (importError()) {
             <p class="error" role="alert">{{ importError() }}</p>
           }
-          <div class="actions">
-            <ion-button (click)="submit()" [disabled]="saving() || !valid()">
-              @if (saving()) {
-                <ion-spinner name="dots" />
-              }
-              {{ saveLabel() }}</ion-button
-            >
-            @if (existing()) {
+          @if (existing()) {
+            <div class="actions">
               <ion-button
                 fill="outline"
                 color="danger"
@@ -250,8 +251,8 @@ import {
                 (click)="remove()"
                 >Remove mapping</ion-button
               >
-            }
-          </div>
+            </div>
+          }
           <details>
             <summary>Reuse and export meanings</summary>
             <p>
@@ -273,6 +274,27 @@ import {
             </div>
           </details>
         </div></ion-content
+      >
+      <!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible
+           modals.md), so Save is not lost mid-content. -->
+      <ion-footer
+        ><ion-toolbar
+          ><ion-buttons slot="end"
+            ><ion-button (click)="dismissed.emit()" [disabled]="saving()"
+              >Cancel</ion-button
+            ><ion-button
+              color="primary"
+              fill="solid"
+              (click)="submit()"
+              [disabled]="saving() || !valid()"
+            >
+              @if (saving()) {
+                <ion-spinner name="dots" slot="start" />
+              }
+              {{ saveLabel() }}</ion-button
+            ></ion-buttons
+          ></ion-toolbar
+        ></ion-footer
       >
     </ng-template>
   </ion-modal>`,
