@@ -89,7 +89,6 @@ import { detectiveErrorMessage } from '../../../../detective/detective-client.se
       [(sort)]="sort"
       [(direction)]="direction"
     >
-      <ion-button listActions size="small" fill="outline" [disabled]="!scope.canWrite()" [routerLink]="scope.canWrite() ? newHref() : undefined" [queryParams]="{ environment: scope.environment() }">+ New board</ion-button>
       @if (tagItems().length) { <sneat-datatug-selectable-chips listFilters groupLabel="Tags" [items]="tagItems()" [(selected)]="selectedTags" /> }
       <ion-list>
         <ion-item lines="full"

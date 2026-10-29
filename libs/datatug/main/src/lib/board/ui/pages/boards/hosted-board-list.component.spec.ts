@@ -152,14 +152,14 @@ describe('HostedBoardListComponent', () => {
     expect(text()).toContain('No boards yet.');
   });
 
-  it.each([true, false])('shows Create board only when the scope can write (canWrite=%s)', async (canWrite) => {
+  it.each([true, false])('leaves Create board to the owning page header without a duplicate list action (canWrite=%s)', async (canWrite) => {
     const scope = fakeScope();
     scope.canWrite.set(canWrite);
     const { el, respond } = await setup(scope);
     await respond([]);
     const create = Array.from(el.querySelectorAll('ion-button')).filter((node) => node.innerHTML.includes('New board'));
-    expect(create).toHaveLength(1);
-    expect(create[0].disabled).toBe(!canWrite);
+    expect(create).toHaveLength(0);
+    expect(scope.canWrite()).toBe(canWrite);
   });
 
   it('builds the new-board link from the project ref', async () => {

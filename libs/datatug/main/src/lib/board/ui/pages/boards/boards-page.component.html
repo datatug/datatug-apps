@@ -1,12 +1,12 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-back-button [defaultHref]="defaultHref" />
       <ion-menu-button />
     </ion-buttons>
     <!--			<ion-icon name="easel-outline" class="ion-padding-end"></ion-icon>-->
     <sneat-datatug-page-title pageTitle="Boards" />
-    @if (!hostedProject()) { <ion-buttons slot="end"><ion-button class="datatug-primary-action" aria-label="+ New board" (click)="newBoard()"><ion-icon name="add-outline" slot="start" aria-hidden="true" /><span class="action-label">New board</span><span class="action-label-short" aria-hidden="true">New</span></ion-button></ion-buttons> }
+    <ion-buttons slot="end"><ion-button class="datatug-primary-action" aria-label="+ New board" [disabled]="!canCreateBoard()" (click)="newBoard()"><ion-icon name="add-outline" slot="start" aria-hidden="true" /><span class="action-label">New board</span><span class="action-label-short" aria-hidden="true">New</span></ion-button></ion-buttons>
     <!--		<ion-segment value="boards">-->
     <!--			<ion-segment-button value="boards">Databoards</ion-segment-button>-->
     <!--		</ion-segment>-->

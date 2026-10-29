@@ -68,7 +68,7 @@ import { DatatugServicesStoreModule } from '../../../../services/repo/datatug-se
 import { DatatugServicesUnsortedModule } from '../../../../services/unsorted/datatug-services-unsorted.module';
 import { SneatDatatugPageTitleComponent } from '../../../../components/page-title/sneat-datatug-page-title.component';
 import { BoardChoicesService } from '../../../core/board-choices.service';
-import { projectPageHref } from '../../../../nav/project-page-href';
+import { projectPageHref, withQuery } from '../../../../nav/project-page-href';
 
 @Component({
   selector: 'sneat-datatug-boards',
@@ -143,7 +143,18 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
     finally { if (epoch === this.mutationEpoch) this.removing.set(''); }
   }
   private readonly creation = inject(ProjectItemCreationService);
-  newBoard(): void { void this.creation.open(this.project()?.ref, 'board'); }
+  newBoard(): void {
+    if (!this.canCreateBoard()) return;
+    if (this.hostedProject()) {
+      const action = this.hostedCreation();
+      if (action) void this.router.navigateByUrl(withQuery(action.href, 'environment=' + encodeURIComponent(action.environment)));
+      return;
+    }
+    void this.creation.open(this.project()?.ref, 'board');
+  }
+  canCreateBoard(): boolean {
+    return !!this.project()?.ref && (this.hostedProject() ? !!this.hostedCreation() : !this.unsupportedProject());
+  }
   private readonly datatugNavContextService = inject(DatatugNavContextService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly choices = inject(BoardChoicesService);
@@ -230,6 +241,13 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
   });
 
   private readonly hostedList = viewChild(HostedBoardListComponent);
+  // Read the current owning child directly; never retain a capability emitted by a previous scope.
+  private readonly hostedCreation = computed(() => {
+    const child = this.hostedList();
+    return child && equalProjectRef(this.project()?.ref, child.scope.page.ref()) && child.scope.admitted() && child.scope.canWrite() &&
+      !child.scope.loading() && !child.scope.error()
+      ? {href: child.newHref(), environment: child.scope.environment()} : undefined;
+  });
   ionViewWillEnter(): void {
     // Ionic retains routed pages. Re-entry must read the current authorized catalog.
     this.hostedList()?.reload();

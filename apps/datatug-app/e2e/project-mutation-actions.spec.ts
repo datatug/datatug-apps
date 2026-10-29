@@ -22,6 +22,11 @@ for (const [screen, action] of cases) {
     await page.goto(`${project}/-/${screen}`);
     const button = page.locator('ion-header').getByRole('button', {name: action, exact: true});
     await expect(button).toBeVisible({timeout: 25_000});
+    // getByRole resolves Ionic's shadow-native pointer target, not only its host.
+    const target = await button.boundingBox();
+    if (!target) throw new Error('Creation action has no visible pointer target');
+    expect(target.height).toBeGreaterThanOrEqual(44);
+    expect(target.width).toBeGreaterThanOrEqual(44);
     await button.click();
     const dialog = page.locator('ion-modal').filter({has: page.getByRole('link', {name: 'Fork on GitHub', exact: true})});
     await expect(dialog.getByRole('link', {name: 'Fork on GitHub', exact: true})).toBeVisible();

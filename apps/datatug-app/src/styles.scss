@@ -1158,6 +1158,14 @@ ion-content > ion-card {
   margin-inline: 16px;
 }
 
+// Ionic toolbar actions otherwise inherit a 32px minimum from ion-buttons.
+// Size both the host and the shadow pointer target consistently across creation controls.
+ion-header ion-toolbar ion-button,
+ion-header ion-toolbar ion-button::part(native) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 // Keep the page title readable beside creation and account controls on phones.
 .datatug-primary-action .action-label-short { display: none; }
 @media (max-width: 575px) {
