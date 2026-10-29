@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -249,6 +250,53 @@ class BaselineTest(unittest.TestCase):
         later[0]["updated_at"] = "unexpected"
         with self.assertRaises(ValueError):
             self.deploy_baseline(skipped)
+
+
+class WorkflowCancellationTest(unittest.TestCase):
+    def jobs(self):
+        source = (Path(__file__).parents[1] / "workflows" / "ci.yml").read_text()
+        jobs = {}
+        current = None
+        for line in source.splitlines():
+            match = re.fullmatch(r"  ([a-z0-9-]+):", line)
+            if match:
+                current = match.group(1)
+                jobs[current] = []
+            elif current:
+                jobs[current].append(line)
+        return {name: "\n".join(lines) for name, lines in jobs.items()}, source
+
+    def test_required_jobs_admit_failure_but_honor_workflow_cancellation(self):
+        jobs, source = self.jobs()
+        ordinary = " && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'"
+        expected = {name: ordinary for name in (
+            "e2e-checkout", "e2e-app", "e2e-querydock", "e2e-query-mobile",
+            "e2e-demo-sqlite", "e2e-demo-handoff", "deploy-gate", "journey",
+        )}
+        expected.update({"build": "", "test": "",
+            "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
+            "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
+        self.assertEqual(len(expected), 12)
+        for name, suffix in expected.items():
+            with self.subTest(job=name):
+                self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
+                                 ["${{ !cancelled()" + suffix + " }}"])
+        # Cancelling jobs must not erase the separate failure cleanup policies.
+        self.assertTrue(any(line.startswith("        if:") and "always()" in line
+                            for line in source.splitlines()))
+
+    def test_cancellable_deploy_gate_still_requires_every_original_lane(self):
+        jobs, _ = self.jobs()
+        gate = jobs["deploy-gate"]
+        needs = gate.split("    needs:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
+            "preflight", "build", "test", "e2e-checkout", "e2e-app", "e2e-querydock",
+            "e2e-query-mobile", "e2e-demo-sqlite", "e2e-demo-handoff", "journey",
+            "agent-links", "e2e-cloud-logs",
+        })
+        self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
+        self.assertIn('bad=1', gate)
+        self.assertIn('exit "$bad"', gate)
 
 
 if __name__ == "__main__":
