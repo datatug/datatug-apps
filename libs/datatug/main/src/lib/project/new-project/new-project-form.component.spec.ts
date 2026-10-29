@@ -8,7 +8,7 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
 import { addIcons } from 'ionicons';
-import { closeOutline, saveOutline } from 'ionicons/icons';
+import { addOutline, closeOutline } from 'ionicons/icons';
 import { type SpaceType } from '@sneat/core';
 import { SpaceService } from '@sneat/space-services';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
@@ -36,7 +36,7 @@ import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
 
 // The app registers its icon set in main.ts. Mirror the icons this real
 // template uses so happy-dom renders embedded SVGs instead of fetching them.
-addIcons({ closeOutline, saveOutline });
+addIcons({ addOutline, closeOutline });
 
 const repo = {
   id: 12,
@@ -222,7 +222,7 @@ describe('the primary submit sits right under the form', () => {
   const submit = (h: { fixture: { nativeElement: HTMLElement } }) =>
     h.fixture.nativeElement.querySelector('[data-testid=new-project-submit]') as HTMLElement | null;
 
-  it.each(['cloud', 'github'] as const)('renders a full-width primary button in the content, after the title, for the %s store', async (store) => {
+  it.each(['cloud', 'github'] as const)('renders a full-width primary button in the content, after the fields, for the %s store', async (store) => {
     const h = await harness();
     h.component.store.set(store);
     h.fixture.detectChanges();
@@ -233,10 +233,40 @@ describe('the primary submit sits right under the form', () => {
     expect(button?.closest('ion-content')).not.toBeNull();
     expect(button?.getAttribute('expand')).toBe('block');
     expect(button?.getAttribute('color')).toBe('primary');
-    const title = [...h.fixture.nativeElement.querySelectorAll('ion-input')].find((input) => (input as HTMLElement).getAttribute('placeholder') === 'is required') as HTMLElement;
+    const title = h.fixture.nativeElement.querySelector('[data-testid=new-project-title]') as HTMLElement;
     expect(title.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Hydrated Ionic labels report no textContent under happy-dom; the markup is what renders.
     expect(button?.querySelector('ion-label')?.innerHTML).toContain('Create new project');
+  });
+
+  it('puts Title first, as a labelled field, with a solid submit', async () => {
+    const h = await harness();
+    h.component.store.set('github');
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const inputs = [...h.fixture.nativeElement.querySelectorAll('ion-input, ion-select')] as HTMLElement[];
+    expect(inputs[0].getAttribute('data-testid')).toBe('new-project-title');
+    expect(inputs[0].getAttribute('label')).toBe('Title');
+    expect(inputs[0].hasAttribute('placeholder')).toBe(false);
+    expect(inputs[0].closest('ion-item')?.querySelector(':scope > ion-label')).toBeNull();
+    const button = submit(h);
+    expect(button?.getAttribute('fill')).toBeNull();
+    expect(button?.querySelector('ion-icon')?.getAttribute('name')).toBe('add-outline');
+  });
+
+  it('shows the title error only once the field was left or Create was pressed', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const error = () => h.fixture.nativeElement.querySelector('[data-testid=new-project-title-error]');
+    expect(error()).toBeNull();
+    h.component.create();
+    await h.fixture.whenStable();
+    expect(error()).not.toBeNull();
+    expect(h.createCloud).not.toHaveBeenCalled();
+    h.component.title.set('Ok title');
+    await h.fixture.whenStable();
+    expect(error()).toBeNull();
   });
 
   it('labels the submit Copy project on the copy path', async () => {
@@ -961,7 +991,7 @@ describe('New project through authenticated common API', () => {
     expect(h.component.store()).toBe('github');
     expect(h.connection.oauthRepositories).toHaveBeenCalledTimes(1);
     const titleInput = h.fixture.nativeElement.querySelector(
-      'ion-input[placeholder="is required"]',
+      '[data-testid=new-project-title]',
     ) as (HTMLElement & { value?: string }) | null;
     expect(titleInput?.value).toBe('My private draft');
   });

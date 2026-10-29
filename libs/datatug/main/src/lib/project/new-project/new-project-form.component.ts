@@ -6,6 +6,7 @@ import { projectPageHref } from '../../nav/project-page-href';
 import { readGithubProjectCopySource, type GithubProjectCopySource } from './github-project-copy-source';
 import {
   Component,
+  computed,
   Injector,
   ViewChild,
   inject,
@@ -26,6 +27,7 @@ import {
   IonContent,
   IonCheckbox,
   IonSpinner,
+  IonNote,
   IonItem,
   IonItemDivider,
   IonLabel,
@@ -70,6 +72,8 @@ import {
   saveBusinessGithubContinuation,
 } from './business-github-continuation';
 import { sha256Hex, isSha256Hex } from './sha256-hex';
+import { addIcons } from 'ionicons';
+import { addOutline } from 'ionicons/icons';
 
 interface NewProjectDraft {
   readonly demoContinuation?: string;
@@ -113,6 +117,8 @@ function newCloudCommandID(): string {
 const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
 
 
+addIcons({ addOutline });
+
 @Component({
   selector: 'sneat-datatug-new-project-form',
   templateUrl: 'new-project-form.component.html',
@@ -135,6 +141,7 @@ const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
     IonContent,
     IonCheckbox,
     IonSpinner,
+    IonNote,
     GitHubReauthorizationBannerComponent,
   ],
 })
@@ -162,6 +169,13 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly invalidCopySource = signal(false);
   private readonly requestedCopySource = signal<GithubProjectCopySource | undefined>(undefined);
   readonly title = signal('');
+  /** The title error shows only after the field was left or Create was pressed. */
+  readonly titleTouched = signal(false);
+  protected readonly titleError = computed(() =>
+    this.titleTouched() && this.title().trim().length < 2
+      ? 'Enter a title of 2 to 30 characters.'
+      : undefined,
+  );
   readonly githubFolder = signal('datatug');
   readonly spaceID = signal('');
   readonly billingIntent = signal<ProjectBillingIntent>('personal_pro');
@@ -634,6 +648,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       return;
     }
     if (this.isCreating() || this.isSetupLocked()) return;
+    this.titleTouched.set(true);
     if (this.createNeedsSameOperationRetry() && this.createConflictNeedsStatusCheck()) {
       this.refreshSetupStatus();
       return;
@@ -1285,10 +1300,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
    */
   private createCloudProject(): void {
     const title = this.title().trim();
-    if (!title) {
-      this.formError.set('Enter a title for the project.');
-      return;
-    }
+    if (title.length < 2) return; // The title field shows why.
     this.isCreating.set(true);
     this.cloudCreateAfterSignIn.set(false);
     this.saveDraft();
