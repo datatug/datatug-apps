@@ -205,11 +205,13 @@ describe('actual source adapter with neutral production route and owner discover
     const denied = TestBed.createComponent(SourceEntriesComponent);
     denied.detectChanges();
     await denied.whenStable();
+    // A denied source settles as unavailable and renders nothing: no link, no empty "Source actions" heading.
     await vi.waitFor(() =>
-      expect(denied.nativeElement.textContent).toContain('unavailable'),
+      expect(denied.componentInstance.unavailable()).toBe(true),
     );
+    denied.detectChanges();
     expect(denied.nativeElement.querySelector('a')).toBeNull();
-    expect(denied.nativeElement.textContent).toContain('unavailable');
+    expect(denied.nativeElement.textContent).not.toContain('Source actions');
     expect(denied.nativeElement.textContent).not.toContain(
       'private owner failure',
     );
