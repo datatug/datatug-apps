@@ -137,7 +137,10 @@ export class MenuProjectSelectorComponent implements OnChanges, OnDestroy {
     const projectsById = storeId
       ? this.datatugUser()?.datatug?.stores?.[storeId]?.projects
       : undefined;
-    const savedProjects = projectsBriefFromDictToFlatList(projectsById);
+    // Archived projects stay out of the selector; the open one is merged back in by mergeCurrentProject().
+    const savedProjects = projectsBriefFromDictToFlatList(projectsById).filter(
+      (project) => !project.archived,
+    );
     const savedChoices: ProjectChoice[] = savedProjects.map((project) => ({
       ...project,
       ref: {

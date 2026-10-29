@@ -308,6 +308,32 @@ export class ProjectService {
       )
       .pipe(map((response) => response.id));
   }
+
+  /**
+   * Permanently deletes an empty personal DataTug cloud project. The API refuses a project that holds queries or
+   * environments with 409 `project_not_empty`; archive that one instead.
+   */
+  public deleteCloudProject(projectId: string): Observable<void> {
+    return this.sneatApiService
+      .post<{ project: string }, unknown>(
+        'datatug/projects/delete_project?store=firestore',
+        { project: projectId },
+      )
+      .pipe(map(() => undefined));
+  }
+
+  /** Archives (sets aside in lists, keeps everything) or restores a personal DataTug cloud project. */
+  public setCloudProjectArchived(
+    projectId: string,
+    archived: boolean,
+  ): Observable<void> {
+    return this.sneatApiService
+      .post<{ project: string; archived: boolean }, unknown>(
+        'datatug/projects/archive_project?store=firestore',
+        { project: projectId, archived },
+      )
+      .pipe(map(() => undefined));
+  }
 }
 
 export interface ICreateProjectData {

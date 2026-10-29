@@ -14,6 +14,12 @@
       ><h1 class="project-title">{{ projectTitle() }}</h1>
       <sneat-datatug-business-clock
     /></ion-title>
+    <ion-buttons slot="end">
+      <sneat-datatug-cloud-project-actions
+        [projectRef]="project()?.ref"
+        [projectTitle]="projectTitle()"
+      />
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>
 

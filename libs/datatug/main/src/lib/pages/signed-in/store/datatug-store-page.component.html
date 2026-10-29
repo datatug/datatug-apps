@@ -50,8 +50,8 @@
             </ion-item>
           }
           @case ('authenticated') {
-            @if (projects()) {
-              @for (project of projects(); track project.id) {
+            @if (activeProjects(); as active) {
+              @for (project of active; track project.id) {
                 <ion-item
                   tappable
                   (click)="goProject(project, $event)"
@@ -63,8 +63,48 @@
                 </ion-item>
               } @empty {
                 <ion-item>
-                  <ion-label color="medium">No projects yet</ion-label>
+                  <ion-label color="medium">{{
+                    archivedProjects().length
+                      ? 'All projects here are archived.'
+                      : 'No projects yet'
+                  }}</ion-label>
                 </ion-item>
+              }
+              @if (archivedProjects().length) {
+                <ion-item
+                  button
+                  data-testid="archived-projects-toggle"
+                  [attr.aria-expanded]="showArchived()"
+                  (click)="showArchived.set(!showArchived())"
+                >
+                  <ion-icon name="archive-outline" slot="start" color="medium" />
+                  <ion-label color="medium"
+                    >Archived ({{ archivedProjects().length }})</ion-label
+                  >
+                  <ion-icon
+                    slot="end"
+                    color="medium"
+                    [name]="showArchived() ? 'chevron-up' : 'chevron-down'"
+                  />
+                </ion-item>
+                @if (showArchived()) {
+                  @for (project of archivedProjects(); track project.id) {
+                    <ion-item
+                      tappable
+                      (click)="goProject(project, $event)"
+                      [routerLink]="projectLink(project)"
+                    >
+                      <ion-icon
+                        name="archive-outline"
+                        slot="start"
+                        color="medium"
+                      />
+                      <ion-label color="medium">
+                        <h3>{{ project.title || project.id }}</h3>
+                      </ion-label>
+                    </ion-item>
+                  }
+                }
               }
             } @else {
               @if (isLoading()) {
