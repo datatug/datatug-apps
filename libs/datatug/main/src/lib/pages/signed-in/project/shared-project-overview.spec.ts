@@ -20,6 +20,7 @@ import { EntityService } from '../../../services/unsorted/entity.service';
 import { EnvironmentState } from '../../../models/definition/environment-state';
 import { SchemaService } from '../../../services/unsorted/schema.service';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
+import { DatatugUserService } from '../../../services/base/datatug-user-service';
 
 const { docMock, reads } = vi.hoisted(() => ({
   docMock: vi.fn((...args: unknown[]) => ({ path: args[1] })),
@@ -131,6 +132,11 @@ describe('real cold shared overview route and metadata read', () => {
         { provide: EnvironmentService, useValue: {} },
         { provide: EntityService, useValue: {} },
         { provide: SchemaService, useValue: {} },
+        // The ⋯ menu reads the user's brief of a Space project (owner role, archived flag).
+        {
+          provide: DatatugUserService,
+          useValue: { datatugUserState: of(undefined) },
+        },
       ],
     });
   });
