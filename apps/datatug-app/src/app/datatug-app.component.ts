@@ -15,7 +15,7 @@ import {
   effect,
   type Type,
 } from '@angular/core';
-import { NgComponentOutlet } from '@angular/common';
+import { Location, NgComponentOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map } from 'rxjs';
 import { isCheckoutShellAddress } from './checkout/checkout-privacy-state';
@@ -207,6 +207,17 @@ export class DatatugAppComponent {
     }
   });
   private readonly router = inject(Router);
+  // Before the first navigation completes `router.url` is still '/', so a direct
+  // load of /home would render the shell as for '/' (side panel revealed, content
+  // narrowed) and then collapse the panel when the route resolves: the whole page
+  // shifts sideways and reflows. The browser's address already names the target, so
+  // seed the first render from it; later navigations replace it as before.
+  private readonly bootUrl = (() => {
+    const routerUrl = this.router.url;
+    return routerUrl === '/'
+      ? inject(Location).path(true) || routerUrl
+      : routerUrl;
+  })();
   protected readonly checkout = toSignal(
     this.router.events.pipe(
       filter(
@@ -233,14 +244,14 @@ export class DatatugAppComponent {
             ),
       ),
     ),
-    { initialValue: isCheckoutShellAddress(this.router.url) },
+    { initialValue: isCheckoutShellAddress(this.bootUrl) },
   );
   private readonly currentUrl = toSignal(
     this.router.events.pipe(
       filter((event): event is NavigationEnd => event instanceof NavigationEnd),
       map((event) => event.urlAfterRedirects),
     ),
-    { initialValue: this.router.url },
+    { initialValue: this.bootUrl },
   );
   protected readonly checkoutAuth = computed(() =>
     /^\/(?:login|sso(?:\/callback)?|sign-in-from-email-link)\/?(?:[?#]|$)/.test(

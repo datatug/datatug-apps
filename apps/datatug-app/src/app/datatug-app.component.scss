@@ -104,3 +104,9 @@ ion-app.compact-header-mode:has(
   font-size: 0.8em;
   color: var(--dt-text-muted);
 }
+
+// Reserve the compact header's menu button slot (48px) before Ionic hydrates it, so the brand does not slide right.
+ion-app.compact-header-mode .compact-header ion-buttons[slot='start'] {
+  display: flex;
+  min-width: 48px;
+}
