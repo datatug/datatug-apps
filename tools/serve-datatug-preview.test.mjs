@@ -6,7 +6,7 @@
 // shutdown.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -21,6 +21,68 @@ const JS = 'console.log("fixture");';
 const BIG_JS = `${'console.log("compressible fixture line");\n'.repeat(120)}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
 const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+const PROJECT_MANIFEST = new URL('../apps/datatug-app/project.json', import.meta.url);
+
+test('keeps generic e2e scripts unoptimized while production stays fully optimized', async () => {
+  const manifest = JSON.parse(await readFile(PROJECT_MANIFEST, 'utf8'));
+  const build = manifest.targets.build;
+  const e2e = build.configurations['e2e-optimized'];
+
+  // Angular's application builder forces ngDevMode=false after user defines whenever scripts optimization is
+  // on; ng.getComponent and other dev metadata would disappear from every generic e2e spec.
+  assert.deepEqual(
+    e2e.optimization,
+    { scripts: false, styles: false, fonts: false },
+    'generic e2e must preserve Angular development metadata and styles/fonts behavior',
+  );
+  assert.equal(e2e.extractLicenses, false);
+  assert.deepEqual(
+    e2e.sourceMap,
+    { scripts: true, hidden: true },
+    'generic e2e hidden source maps must stay external',
+  );
+
+  const replacements = new Map(
+    e2e.fileReplacements.map(({ replace, with: replacement }) => [replace, replacement]),
+  );
+  assert.equal(
+    replacements.get('apps/datatug-app/src/build-info.ts'),
+    'apps/datatug-app/src/build-info.generated.ts',
+  );
+  assert.equal(
+    replacements.get('apps/datatug-app/src/ag-grid-license.ts'),
+    'apps/datatug-app/src/ag-grid-license.generated.ts',
+  );
+  assert.equal(
+    replacements.has('apps/datatug-app/src/environments/environment.ts'),
+    false,
+    'generic e2e must keep the development environment',
+  );
+
+  const production = build.configurations.production;
+  const productionOptimization = production.optimization;
+  if (typeof productionOptimization === 'object' && productionOptimization !== null) {
+    for (const key of ['scripts', 'styles', 'fonts']) {
+      assert.notEqual(
+        productionOptimization[key],
+        false,
+        `production must keep ${key} optimization for the public payload budget`,
+      );
+    }
+  } else {
+    assert.notEqual(
+      productionOptimization,
+      false,
+      'production must keep Angular full optimization for the public payload budget',
+    );
+  }
+  assert.equal(production.outputHashing, 'all');
+  assert.deepEqual(
+    production.sourceMap,
+    { scripts: true, hidden: true },
+    'production hidden source maps must stay external',
+  );
+});
 
 async function fixtureRoot(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'datatug-preview-'));

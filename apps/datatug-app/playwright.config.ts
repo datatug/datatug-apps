@@ -10,8 +10,8 @@ import {
 // Specs import `test` from ./e2e/helpers/demodb-guard, which serves *.demodb.dev from local fixtures (the app downloads
 // chinook.sqlite itself) and fails a test that sends a live request.
 const e2ePort = process.env.DATATUG_E2E_PORT || '4200';
-// Offline lanes run the optimized e2e build behind the owned static preview. Explicit live runs keep the
-// developer server because the preview refuses every public OVDB route instead of forwarding.
+// Offline lanes run the compressed e2e preview build behind the owned static preview. Explicit live runs keep
+// the developer server because the preview refuses every public OVDB route instead of forwarding.
 const liveDevServer = DEMODB_LIVE_MODE || GITHUB_LIVE_MODE;
 
 export default defineConfig({
@@ -21,7 +21,7 @@ export default defineConfig({
   // error-dialog.spec.ts (S167) needs the PRODUCTION build configuration
   // (real Sentry DSN, non-"localhost" hostname) to mean anything — this
   // config's offline webServer keeps the DEVELOPMENT environment and serves
-  // the optimized e2e build on "localhost", where Sentry capture is
+  // the e2e preview build on "localhost", where Sentry capture is
   // unconditionally skipped (`ErrorLoggerService.logError()`), so running it
   // here would pass vacuously rather than proving anything. Run it through
   // playwright.error-dialog.config.ts instead. demo-handoff.spec.ts (G-0) is
@@ -126,10 +126,10 @@ export default defineConfig({
         timeout: 120_000,
       }
     : {
-        // Offline lanes build once (development environment, generated build-info/license, optimized scripts
-        // with external hidden maps) and serve it through the owned foreground static preview. The preview
-        // binds loopback only, answers cold routes from index.html, and refuses public OVDB routes instead of
-        // forwarding them.
+        // Offline lanes build once (development environment, generated build-info/license, unoptimized scripts
+        // so Angular dev metadata stays available, external hidden maps) and serve it through the owned
+        // foreground static preview. The preview binds loopback only, answers cold routes from index.html, and
+        // refuses public OVDB routes instead of forwarding them.
         command: `pnpm nx run datatug-app:build:e2e-optimized && node tools/serve-datatug-preview.mjs`,
         cwd: '../..',
         // Readiness uses the literal loopback address so the probe cannot pick ::1; the browser-side

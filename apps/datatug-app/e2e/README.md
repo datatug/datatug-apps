@@ -319,9 +319,11 @@ matters, see that file's CORS comment) — the journey suite does not
 need its own dev server or any build-time/env-var wiring to "point" it at the
 agent. In the offline modes that block builds
 `datatug-app:build:e2e-optimized` (development environment, generated
-build-info/license, optimized scripts with external hidden maps) and then
-serves it from the owned foreground `tools/serve-datatug-preview.mjs`; that
-preview refuses public OVDB routes instead of forwarding them. The manual
+build-info/license, unoptimized scripts so Angular dev metadata such as
+`ng.getComponent` stays available, external hidden source maps, and
+Brotli/gzip delivery from the preview) and then serves it from the owned
+foreground `tools/serve-datatug-preview.mjs`; that preview refuses public OVDB
+routes instead of forwarding them. The manual
 `DEMODB_E2E_MODE=live` and `GITHUB_E2E_MODE=live` lanes keep the developer
 server, because only it has a live OVDB transport. The DataTug web app
 resolves which agent to talk to **at runtime**, from the `:storeId` route

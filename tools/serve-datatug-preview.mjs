@@ -1,8 +1,9 @@
 // Foreground static preview for the generic offline datatug-app e2e lanes.
 //
 // `playwright.config.ts` builds `datatug-app:build:e2e-optimized` and then runs this file from the workspace
-// root, so the browser gets one optimized bundle instead of the dev server's cold, unbundled module graph. The
-// build keeps the development environment and the generated build-info/license replacements, and its hidden
+// root, so the browser gets one bundled, compressed app instead of the dev server's cold, unbundled module graph.
+// Scripts stay unoptimized so Angular dev metadata (including `ng.getComponent`) matches development behavior.
+// The build keeps the development environment and the generated build-info/license replacements, and its hidden
 // script maps stay external (no inline source-map payload). This preview serves only GET/HEAD from 127.0.0.1 and
 // negotiates real Brotli/gzip transfer for compressible assets, so byte measurements match production delivery.
 //

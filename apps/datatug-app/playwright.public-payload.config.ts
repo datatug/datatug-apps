@@ -11,7 +11,7 @@ import {
  * Serves the real `datatug-app:build:production` output (the Nx `e2e-public-payload` target depends on that
  * build, so it finishes before this Playwright process starts the preview) from the owned loopback preview on
  * its own port. The spec is the only file discovered here, so the generic offline suites never run it against
- * the unoptimized development/e2e-optimized build. A production budget comparison against a development
+ * the unoptimized e2e preview build. A production budget comparison against a development
  * bundle would be meaningless.
  */
 process.env['DEMODB_FIXTURE_SETUP'] ??= 'skip';

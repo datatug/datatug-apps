@@ -185,7 +185,7 @@
         "e2e-optimized": {
           "statsJson": true,
           "optimization": {
-            "scripts": true,
+            "scripts": false,
             "styles": false,
             "fonts": false
           },
