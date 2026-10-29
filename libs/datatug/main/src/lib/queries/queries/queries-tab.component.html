@@ -48,19 +48,28 @@
           (ionInput)="newFolderName.set($any($event).detail.value ?? '')"
         />
       </ion-item>
+      @if (newFolderError(); as message) {
+        <ion-label color="danger" role="alert" data-testid="new-folder-error">{{ message }}</ion-label>
+      }
       <ion-button
         type="submit"
         expand="block"
         data-testid="new-folder-create"
-        [disabled]="!newFolderValid()"
+        [disabled]="!newFolderValid() || newFolderBusy()"
       >
-        Create folder
+        @if (newFolderBusy()) {
+          <ion-spinner name="lines-small" slot="start" />
+          Creating…
+        } @else {
+          Create folder
+        }
       </ion-button>
       <ion-button
         type="button"
         expand="block"
         fill="clear"
         color="medium"
+        [disabled]="newFolderBusy()"
         (click)="cancelNewFolder()"
       >
         Cancel

@@ -1,7 +1,7 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { QueriesTabComponent } from './queries-tab.component';
 import { IProjectContext } from '../../nav/nav-models';
@@ -562,6 +562,8 @@ describe('QueriesTabComponent — query type chips', () => {
       newFolderOpen: () => boolean;
       newFolderName: { set(v: string): void };
       newFolderValid: () => boolean;
+      newFolderBusy: () => boolean;
+      newFolderError: () => string | undefined;
       createFolder(): void;
       cancelNewFolder(): void;
     };
@@ -596,6 +598,28 @@ describe('QueriesTabComponent — query type chips', () => {
       form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledWith(expect.anything(), '~', 'sales');
       expect(form().newFolderOpen()).toBe(false);
+    });
+
+    it('guards against a second create while one is in flight, then shows a failure inline and allows a retry', () => {
+      const response = new Subject<unknown>();
+      createQueryFolder.mockReturnValue(response);
+      fixture.componentInstance.newFolder();
+      form().newFolderName.set('sales');
+      form().createFolder();
+      form().createFolder();
+      expect(createQueryFolder).toHaveBeenCalledOnce();
+      expect(form().newFolderBusy()).toBe(true);
+      form().cancelNewFolder();
+      expect(form().newFolderOpen()).toBe(true);
+      response.error(new Error('offline'));
+      expect(form().newFolderBusy()).toBe(false);
+      expect(form().newFolderError()).toContain('could not be created');
+      expect(form().newFolderOpen()).toBe(true);
+      createQueryFolder.mockReturnValue(of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
+      form().createFolder();
+      expect(createQueryFolder).toHaveBeenCalledTimes(2);
+      expect(form().newFolderOpen()).toBe(false);
+      expect(form().newFolderError()).toBeUndefined();
     });
 
     it('cancel closes the form without creating anything', () => {

@@ -22,6 +22,7 @@ import {
   IonItem,
   IonItemDivider,
   IonLabel,
+  IonSpinner,
   IonText,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -98,6 +99,7 @@ addIcons({ lockClosedOutline });
     IonButtons,
     IonItemDivider,
     IonBadge,
+    IonSpinner,
     IonText,
     TitleCasePipe,
   ],
@@ -702,6 +704,8 @@ export class QueriesTabComponent {
   /** The inline "New folder" form (replaces a blocking browser prompt). */
   protected readonly newFolderOpen = signal(false);
   protected readonly newFolderName = signal('');
+  protected readonly newFolderBusy = signal(false);
+  protected readonly newFolderError = signal<string | undefined>(undefined);
   protected readonly newFolderValid = computed(
     () => this.newFolderName().trim() !== '',
   );
@@ -710,16 +714,24 @@ export class QueriesTabComponent {
   newFolder(): void {
     if (!this.supportsFolderMutations()) return;
     this.newFolderName.set('');
+    this.newFolderError.set(undefined);
     this.newFolderOpen.set(true);
   }
 
   protected cancelNewFolder(): void {
+    if (this.newFolderBusy()) return;
+    this.closeNewFolder();
+  }
+
+  private closeNewFolder(): void {
     this.newFolderOpen.set(false);
     this.newFolderName.set('');
+    this.newFolderBusy.set(false);
+    this.newFolderError.set(undefined);
   }
 
   protected createFolder(): void {
-    if (!this.supportsFolderMutations()) return;
+    if (!this.supportsFolderMutations() || this.newFolderBusy()) return;
     const name = this.newFolderName().trim();
     if (!name) {
       return;
@@ -727,6 +739,8 @@ export class QueriesTabComponent {
     const parentFolder = this.currentFolder;
     const project = this.project();
     if (parentFolder && project) {
+      this.newFolderBusy.set(true);
+      this.newFolderError.set(undefined);
       this.queriesService
         .createQueryFolder(project.ref, parentFolder.path, name)
         .subscribe({
@@ -743,16 +757,22 @@ export class QueriesTabComponent {
                 parentFolder.folders = [folder];
               }
             }
-            this.cancelNewFolder();
+            this.closeNewFolder();
             this.cd(`${parentFolder.path}/${name}`);
             // Zoneless (this class's own `changeDetectorRef` doc comment):
             // this whole callback runs from an RxJS subscribe, not a
             // tracked DOM event.
             this.changeDetectorRef.markForCheck();
           },
-          error: this.errorLogger.logErrorHandler(
-            'Failed to create new folder',
-          ),
+          error: (error) => {
+            this.newFolderBusy.set(false);
+            this.newFolderError.set(
+              'The folder could not be created. Check the name and the connection, then try again.',
+            );
+            this.errorLogger.logErrorHandler('Failed to create new folder')(
+              error,
+            );
+          },
         });
     }
   }
