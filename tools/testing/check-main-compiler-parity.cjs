@@ -1,0 +1,64 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const FIXTURE = 'libs/datatug/main/src/compiler-parity.fixture.ts';
+
+function checkCoverage(report, source) {
+  const lines = source.split('\n');
+  const line = (marker) => {
+    const matches = lines.flatMap((text, index) => text.includes(marker) ? [index + 1] : []);
+    assert.equal(matches.length, 1, 'Compiler parity source marker missing or ambiguous');
+    return matches[0];
+  };
+  const branchFunction = line('export function compilerParityBranch(');
+  const ifLine = line('if (value > 0)');
+  const positive = line("return 'positive'");
+  const negative = line("return 'nonpositive'");
+  const throwFunction = line('export function compilerParityThrow(');
+  const thrown = line("throw new Error('compiler parity sentinel')");
+  const files = Object.entries(report).filter(([key, value]) =>
+    key.replaceAll('\\', '/').endsWith(FIXTURE) && value.path?.replaceAll('\\', '/').endsWith(FIXTURE));
+  assert.equal(files.length, 1, 'Original TS compiler parity fixture missing or ambiguous in coverage');
+  const coverage = files[0][1];
+  const executedFunction = (name, declarationLine, minimum) => {
+    const matches = Object.entries(coverage.fnMap).filter(([, fn]) => fn.name === name && fn.decl.start.line === declarationLine);
+    assert.equal(matches.length, 1, 'Compiler parity function not mapped to original TS declaration');
+    assert.ok(coverage.f[matches[0][0]] >= minimum, 'Compiler parity function did not execute');
+    return { name, declarationLine: matches[0][1].decl.start.line, hits: coverage.f[matches[0][0]] };
+  };
+  const functions = [executedFunction('compilerParityBranch', branchFunction, 2), executedFunction('compilerParityThrow', throwFunction, 1)];
+  const statements = [];
+  for (const expected of [positive, negative, thrown]) {
+    const statement = Object.entries(coverage.statementMap).find(([id, location]) =>
+      location.start.line === expected && location.end.line === expected && coverage.s[id] > 0);
+    assert.ok(statement, 'Compiler parity statement missing, unexecuted or mapped away from original TS');
+    statements.push({ line: statement[1].start.line, hits: coverage.s[statement[0]] });
+  }
+  const branches = Object.entries(coverage.branchMap).filter(([, branch]) => branch.type === 'if' && branch.loc.start.line === ifLine);
+  assert.equal(branches.length, 1, 'Compiler parity if branch missing or mapped away from original TS');
+  const [branchId, branch] = branches[0];
+  assert.equal(branch.locations.length, 2, 'Both compiler parity branch locations required');
+  const contains = (location, expected) => location.start.line <= expected && location.end.line >= expected;
+  assert.ok(contains(branch.locations[0], positive) && !contains(branch.locations[0], negative), 'Positive branch TS coordinates invalid');
+  assert.ok(contains(branch.locations[1], negative) && !contains(branch.locations[1], positive), 'Negative branch TS coordinates invalid');
+  assert.equal(coverage.b[branchId]?.length, 2, 'Both compiler parity branch counters required');
+  assert.ok(coverage.b[branchId].every((count) => count > 0), 'Both compiler parity branches must execute');
+  return { file: FIXTURE, functions, statements, ifLine: branch.loc.start.line,
+    branches: branch.locations.map((location, index) => ({ startLine: location.start.line, endLine: location.end.line, hits: coverage.b[branchId][index] })) };
+}
+
+if (require.main === module) {
+  const root = path.resolve(__dirname, '../..');
+  const bytes = fs.readFileSync(path.join(root, 'coverage/libs/datatug/main-isolated/coverage-final.json'));
+  const source = fs.readFileSync(path.join(root, FIXTURE), 'utf8');
+  const result = checkCoverage(JSON.parse(bytes.toString('utf8')), source);
+  const output = path.join(root, 'coverage/diagnostics/datatug-main-isolated-heap');
+  fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(path.join(output, 'compiler-parity-coverage.json'), JSON.stringify({ ...result,
+    sourceSha256: createHash('sha256').update(source).digest('hex'),
+    coverageSha256: createHash('sha256').update(bytes).digest('hex'),
+  }), { flag: 'wx' });
+  console.log('Compiler parity coverage verified: original TS functions/statements and both if branches executed.');
+}
+module.exports = { checkCoverage };

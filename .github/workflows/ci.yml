@@ -320,11 +320,13 @@ jobs:
 
       # The default reporter in CI prints no per-file times for the largest files; this keeps the slowest ones visible
       # (a large file that dominates a worker is the candidate to split).
-      - name: Slowest datatug-main spec files
+      - name: Main compiler parity and slowest spec files
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (always()) }}
         run: |
           f=coverage/libs/datatug/main/vitest-results.json
           if [ ! -f "$f" ]; then echo "No shared main results: target may be unaffected, not run, or have crashed; inspect isolated summaries and startup heap diagnostics when available."; exit 0; fi
+          # A completed main run must retain the isolated canary's executed original-source coverage.
+          node tools/testing/check-main-compiler-parity.cjs
           # shellcheck disable=SC2016 # the single-quoted text is JavaScript for node -e; the shell must not expand it
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults;

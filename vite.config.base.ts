@@ -7,6 +7,8 @@ export interface BaseViteConfigOptions {
   dirname: string;
   name: string;
   reportsDirectory?: string;
+  /** Opt-in for a test project's syntax-local JIT emitter; other projects keep the TS-program emitter. */
+  fastCompile?: boolean;
   /**
    * `shared`: run spec files without a fresh module graph per file (`isolate: false`), so Angular, Ionic and
    * the app's own modules are evaluated once per worker instead of once per file, which is most of a TestBed
@@ -105,6 +107,7 @@ export function createBaseViteConfig(
     plugins: [
       angular({
         jit: true,
+        fastCompile: options.fastCompile ?? false,
         tsconfig: './tsconfig.spec.json',
       }),
     ],

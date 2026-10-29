@@ -14,6 +14,8 @@ export function createDatatugMainViteConfig(
 				? '../../../coverage/libs/datatug/main-isolated'
 				: undefined,
 		moduleSharing,
+		// Isolated runtime canaries and CI check JIT behavior and original-source coverage.
+		fastCompile: true,
 	});
 	return {
 		...config,
