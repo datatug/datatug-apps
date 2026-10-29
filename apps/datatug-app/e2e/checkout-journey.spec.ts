@@ -613,6 +613,11 @@ test('Business recovery: delayed reconciliation and permission retry never repay
   const fake = await paymentFake(page),
     email = await seed(page, true);
   await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
+  // Document load precedes Angular bootstrap and the checkout route's auth redirect.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
   await expect(page).toHaveURL(/\/checkout\/sign-in\?/);
   await expect(page).toHaveTitle('Complete your DataTug subscription');
   await expect(
