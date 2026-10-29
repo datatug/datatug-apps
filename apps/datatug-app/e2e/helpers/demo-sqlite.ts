@@ -13,7 +13,8 @@ export function trackDemodbRequests(context: BrowserContext): string[] {
 /** Whether this browser context gives pages OPFS (asked of the browser itself, on the app's origin). */
 export async function hasOpfs(page: Page): Promise<boolean> {
   await page.goto('/demo/sqlite');
-  await expect(page.getByTestId('demo-sqlite-datasets')).toBeVisible();
+  // Usually the run's first navigation: a cold page load on a busy 2-vCPU CI runner can take longer than the 5 s default.
+  await expect(page.getByTestId('demo-sqlite-datasets')).toBeVisible({ timeout: 30_000 });
   return page.evaluate(async () => {
     try {
       await navigator.storage.getDirectory();
