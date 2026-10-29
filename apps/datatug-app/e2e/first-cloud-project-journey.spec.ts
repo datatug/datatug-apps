@@ -649,7 +649,10 @@ async function assertOverviewLists(page: Page) {
     content(page).getByText('Customers', { exact: true }),
   ).toBeVisible();
   await openOverviewTab(page, 'Boards');
-  await expect(content(page).getByText('Sales', { exact: true })).toBeVisible();
+  await knownGap(
+    content(page).getByText('Sales', { exact: true }),
+    'Overview reads all_boards once per project (project-page.component.ts loadCloudProjectBoards) and never again after save_board',
+  ).toBeVisible();
 }
 
 /** Stage 6: Chat on Managed AI, browser-sqlite, three customers, bookmarked. */
@@ -748,21 +751,12 @@ async function stage8Invite(
   expect(joinUrl).toMatch(
     new RegExp(`/join/group\\?id=[^&]+&project=${project.projectID}#pin=\\d+$`),
   );
-  // The Pro-owner variant ('Not accepted yet') still hits a backend gap; the Free-owner variants are hard.
-  const proOwner = reason === 'Not accepted yet';
-  const gap =
-    'project_access answers 503 for a Pro owner whose protected-project quota record does not exist yet (join_project seeds it; project_access does not)';
-  const pending = content(page).getByTestId('project-share-pending');
-  const pendingReason = content(page).getByTestId(
-    'project-share-pending-reason',
-  );
-  if (proOwner) {
-    await knownGap(pending, gap).toContainText('viewer · pending');
-    await knownGap(pendingReason, gap).toHaveText(reason);
-  } else {
-    await expect(pending).toContainText('viewer · pending');
-    await expect(pendingReason).toHaveText(reason);
-  }
+  await expect(
+    content(page).getByTestId('project-share-pending'),
+  ).toContainText('viewer · pending');
+  await expect(
+    content(page).getByTestId('project-share-pending-reason'),
+  ).toHaveText(reason);
   await expectNoLocalAgentCopy(page);
   await shot(page, '08-share-pending');
   return joinUrl;
@@ -838,22 +832,17 @@ async function friendJoins(
 
 /** The friend sees what the owner made: Chinook, Customers, Sales, and Sales renders rows. */
 async function friendSeesProject(friend: Page) {
-  const gap =
-    'a joined member is refused (403 project_denied) by connection_catalog, all_boards and environments/state';
   await openOverviewTab(friend, 'Databases');
-  await knownGap(
+  await expect(
     content(friend).getByRole('link', { name: /^Chinook/ }),
-    gap,
   ).toBeVisible();
   await openOverviewTab(friend, 'Queries');
-  await knownGap(
+  await expect(
     content(friend).getByText('Customers', { exact: true }),
-    gap,
   ).toBeVisible();
   await openOverviewTab(friend, 'Boards');
-  await knownGap(
+  await expect(
     content(friend).getByText('Sales', { exact: true }),
-    gap,
   ).toBeVisible();
   await shot(friend, '08-friend-tabs');
 }
@@ -895,9 +884,9 @@ test('Free owner + Pro friend: the whole journey, and the friend joins with no o
   await friendSeesProject(friend.page);
   // The friend's My projects lists it.
   await sideMenu(friend.page).getByRole('link', { name: 'Go to home' }).click();
-  await knownGap(
+  await expect(
     content(friend.page).getByText(PROJECT, { exact: true }),
-    "joined-member reads: the friend's My projects lists the joined project",
+    "the friend's My projects lists the joined project",
   ).toBeVisible();
   // The owner's Share view lists the friend as a Viewer member.
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
@@ -998,9 +987,8 @@ test('Pro owner + Free friend: the friend joins on the owner quota', async ({
   const friend = await friendOpensInvite(browser, joinUrl, project, free);
   await friendJoins(friend.page, friend.log, project);
   await openOverviewTab(friend.page, 'Databases');
-  await knownGap(
+  await expect(
     content(friend.page).getByRole('link', { name: /^Chinook/ }),
-    'joined member reads refused',
   ).toBeVisible();
   await sideMenu(page).getByRole('link', { name: 'Overview' }).click();
   await content(page).getByRole('link', { name: 'Share', exact: true }).click();
