@@ -27,6 +27,7 @@
       "@datatug/board-models": [
         "./libs/datatug/board-models/src/public_api.ts"
       ],
+      "@datatug/browser-provider": ["./libs/datatug/browser-provider/src/public_api.ts"],
       "@datatug/charts": ["./libs/datatug/charts/src/public_api.ts"],
       "@datatug/project-address": [
         "./libs/datatug/project-address/src/public_api.ts"

@@ -271,12 +271,12 @@ class WorkflowCancellationTest(unittest.TestCase):
         ordinary = " && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'"
         expected = {name: ordinary for name in (
             "e2e-checkout", "e2e-app", "e2e-querydock", "e2e-query-mobile",
-            "e2e-demo-sqlite", "e2e-demo-handoff", "deploy-gate", "journey",
+            "e2e-demo-sqlite", "e2e-demo-handoff", "deploy-gate", "journey", "e2e-browser-providers",
         )}
         expected.update({"build": "", "test": "",
             "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
             "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
-        self.assertEqual(len(expected), 12)
+        self.assertEqual(len(expected), 13)
         for name, suffix in expected.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
@@ -292,7 +292,7 @@ class WorkflowCancellationTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
             "preflight", "build", "test", "e2e-checkout", "e2e-app", "e2e-querydock",
             "e2e-query-mobile", "e2e-demo-sqlite", "e2e-demo-handoff", "journey",
-            "agent-links", "e2e-cloud-logs",
+            "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
         })
         self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
         self.assertIn('bad=1', gate)

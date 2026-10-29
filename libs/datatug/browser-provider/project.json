@@ -1,0 +1,31 @@
+{
+  "name": "datatug-browser-provider",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/datatug/browser-provider/src",
+  "prefix": "datatug",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/angular:ng-packagr-lite",
+      "outputs": ["{workspaceRoot}/dist/{projectRoot}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "project": "libs/datatug/browser-provider/ng-package.json",
+        "tsConfig": "libs/datatug/browser-provider/tsconfig.lib.json"
+      },
+      "configurations": {
+        "production": {
+          "tsConfig": "libs/datatug/browser-provider/tsconfig.lib.prod.json"
+        },
+        "development": {}
+      }
+    },
+    "test": {
+      "options": {
+        "cwd": ".",
+        "config": "libs/datatug/browser-provider/vite.config.mts"
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "incremental": false,
+    "allowImportingTsExtensions": true
+  },
+  "files": [],
+  "include": [
+    "playwright.browser-providers.config.ts",
+    "e2e/browser-providers/**/*.ts"
+  ]
+}
