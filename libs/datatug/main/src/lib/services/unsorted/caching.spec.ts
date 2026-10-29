@@ -71,4 +71,26 @@ describe('ProjectItemsByAgent', () => {
     expect(cache.getSubject(ref)).toBe(current);
     expect(current).toBeDefined();
   });
+
+  it('clearAll forgets every project; clearOn does it on the listed events until the owner is destroyed', () => {
+    cache.setItems$(ref, new Subject<string[]>());
+    cache.setItems$(otherRef, new Subject<string[]>());
+    cache.clearAll();
+    expect(cache.getSubject(ref)).toBeUndefined();
+    expect(cache.getSubject(otherRef)).toBeUndefined();
+
+    const target = new EventTarget();
+    let destroy = () => undefined as void;
+    const destroyRef = { onDestroy: (callback: () => void) => { destroy = callback; return () => undefined; } };
+    cache.clearOn(['signed-out', 'account-changed'], destroyRef, target);
+    for (const event of ['signed-out', 'account-changed', 'unrelated']) {
+      cache.setItems$(ref, new Subject<string[]>());
+      target.dispatchEvent(new Event(event));
+      expect(cache.getSubject(ref) === undefined, event).toBe(event !== 'unrelated');
+    }
+    destroy();
+    cache.setItems$(ref, new Subject<string[]>());
+    target.dispatchEvent(new Event('signed-out'));
+    expect(cache.getSubject(ref)).toBeDefined();
+  });
 });
