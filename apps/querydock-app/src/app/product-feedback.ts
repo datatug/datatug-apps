@@ -1,10 +1,4 @@
 import type { FeedbackConfig } from '@datatug/product-profiles';
-import type { QueryDockSnapshot } from '@datatug/querydock';
-import {
-  fragmentValues,
-  queryFromFragment,
-  withFragmentValue,
-} from './query-fragment';
 
 export const QUERYDOCK_FEEDBACK: FeedbackConfig = {
   space: 'ao58m',
@@ -12,28 +6,21 @@ export const QUERYDOCK_FEEDBACK: FeedbackConfig = {
   origins: ['https://querydock.run'],
 };
 
-/** Only the product's ordinary pages; no embedded/shared documents or pending URL context. */
+/** Local eligibility only. Search/hash are intentionally neither read nor passed to feedback. */
 export function productFeedbackAllowed(
-  location: Pick<Location, 'pathname' | 'search' | 'hash'>,
-  snapshot?: QueryDockSnapshot,
+  location: Pick<Location, 'pathname'>,
 ): boolean {
-  let ordinarySelection = !location.hash;
-  try {
-    ordinarySelection ||=
-      !!snapshot &&
-      fragmentValues(location.hash, 'q').length === 1 &&
-      !withFragmentValue(location.hash, 'q') &&
-      !!queryFromFragment(location.hash, snapshot);
-  } catch {
-    return false;
-  }
   return (
-    !location.search &&
-    ordinarySelection &&
-    (location.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+    location.pathname === '/' ||
+    /^\/(en|ru)\/(?:examples\/)?$/.test(location.pathname) ||
+    /^(?:\/(?:en|ru))?\/sql(?:\/(?:postgres|sqlite|duckdb)(?:\/run)?)?\/?$/.test(
       location.pathname,
     ) ||
-      /^\/sql(?:\/(?:postgres|sqlite|duckdb))?\/?$/.test(location.pathname) ||
-      /^\/sql\/example(?:\/.*)?$/.test(location.pathname))
+    /^\/sql\/[A-Za-z0-9_-]{16,128}(?:\/[1-9][0-9]*)?\/?$/.test(
+      location.pathname,
+    ) ||
+    /^\/sql\/example\/[a-f0-9]{64}\/[a-z][a-z0-9-]{0,127}\/[a-f0-9]{64}\/?$/.test(
+      location.pathname,
+    )
   );
 }

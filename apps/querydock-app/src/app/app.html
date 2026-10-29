@@ -6,6 +6,7 @@
 <datatug-improveit-feedback
   class="product-feedback"
   [config]="feedbackConfig"
+  [eligibility]="feedbackEligibility"
   [disabled]="!feedbackAllowed() || feedbackAuthActive()"
 />
 @if (examplesView()) {
