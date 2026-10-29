@@ -106,4 +106,31 @@ describe('VideoThumbComponent', () => {
     expect(dialog.close).toHaveBeenCalled();
     expect(root.querySelector('iframe')).toBeNull();
   });
+
+  it.each([
+    ['ctrl', { ctrlKey: true }],
+    ['meta', { metaKey: true }],
+    ['shift', { shiftKey: true }],
+    ['middle button', { button: 1 }],
+  ])('leaves a %s click to the browser (the plain link)', (_name, init) => {
+    create();
+    const dialog = el<HTMLDialogElement>('dialog');
+    dialog.showModal = vi.fn();
+    const event = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    el('a.video-thumb').dispatchEvent(event);
+    fixture.detectChanges();
+    expect(event.defaultPrevented).toBe(false);
+    expect(dialog.showModal).not.toHaveBeenCalled();
+    expect(root.querySelector('iframe')).toBeNull();
+  });
+
+  it('marks the language of the label and the dialog', () => {
+    create(INTRO_VIDEO_RU);
+    expect(el('a.video-thumb').getAttribute('lang')).toBe('ru');
+    expect(el('dialog').getAttribute('lang')).toBe('ru');
+  });
 });

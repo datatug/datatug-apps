@@ -63,7 +63,17 @@ export class VideoThumbComponent {
       : null;
   });
 
-  protected open(event: Event): void {
+  protected open(event: MouseEvent): void {
+    // Ctrl/Cmd/Shift/Alt or a non-primary button: the visitor wants the link itself (a new tab on YouTube).
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
     const dialog = this.dialog()?.nativeElement;
     if (!dialog || typeof dialog.showModal !== 'function') {
       return; // no dialog support: the link opens YouTube itself

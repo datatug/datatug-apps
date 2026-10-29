@@ -2,6 +2,7 @@
   class="video-thumb"
   [href]="watchUrl()"
   [attr.title]="video().play"
+  [attr.lang]="video().lang"
   data-testid="intro-video-thumb"
   (click)="open($event)"
 >
@@ -24,6 +25,7 @@
   #dialog
   class="video-dialog"
   [attr.aria-label]="video().player"
+  [attr.lang]="video().lang"
   (close)="playing.set(false)"
 >
   <button

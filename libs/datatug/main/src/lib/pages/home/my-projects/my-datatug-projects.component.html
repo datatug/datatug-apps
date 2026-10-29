@@ -161,7 +161,8 @@
 
 <!-- A returning user's project rows, as placeholders: same row height as the real list, so nothing moves when it loads. -->
 <ng-template #skeleton>
-  <div role="status" aria-label="Loading your projects">
+  <div aria-busy="true">
+    <span class="skeleton-label">Loading your projects…</span>
     @for (row of skeletonRows; track row) {
       <ion-item aria-hidden="true" class="project-skeleton">
         <ion-icon name="file-tray-full-outline" slot="start" />

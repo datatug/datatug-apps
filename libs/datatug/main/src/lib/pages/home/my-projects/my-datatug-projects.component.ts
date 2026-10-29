@@ -40,9 +40,16 @@ import { NewProjectService } from '../../../project/new-project/new-project.serv
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DEMO_PROJECT_REF } from '../../../nav/github-project-address';
 import { IProjectContext } from '../../../nav/nav-models';
-import { rememberedProjectCount, rememberProjectCount } from '../home-memory';
+import {
+  forgetProjectCount,
+  rememberedProjectCount,
+  rememberProjectCount,
+} from '../home-memory';
 import { LoadingItemsComponent } from '../loading-items-component';
 import { DetectiveDemoStarterComponent } from '../../../detective/detective-demo-starter.component';
+
+const skeletonRowsFor = (count: number): readonly number[] =>
+  Array.from({ length: count }, (_, i) => i);
 
 interface DemoProjectOption {
   readonly project: IDatatugProjectBriefWithIdAndStoreRef;
@@ -87,12 +94,12 @@ export class MyDatatugProjectsComponent implements OnDestroy {
   public authState?: ISneatAuthState;
 
   /**
-   * Skeleton rows shown while a returning user's record loads: as many as the projects they had last time,
-   * so the list keeps its final height. Empty when nothing is remembered (the usual loading row is shown).
+   * Skeleton rows shown while a returning user's record loads: as many as the projects that user had last
+   * time, so the list keeps its final height. Empty when nothing is remembered (the usual loading row is
+   * shown). Before auth settles it is the last remembered user's count; once the user is known, theirs.
    */
-  public readonly skeletonRows: readonly number[] = Array.from(
-    { length: rememberedProjectCount() },
-    (_, i) => i,
+  public skeletonRows: readonly number[] = skeletonRowsFor(
+    rememberedProjectCount(),
   );
 
   private readonly destroyed = new Subject<void>();
@@ -143,12 +150,20 @@ export class MyDatatugProjectsComponent implements OnDestroy {
             this.projects = allUserProjectsAsFlatList(record?.datatug?.stores);
           }
           if (datatugUserState.status === 'notAuthenticated') {
-            rememberProjectCount(undefined);
-          } else if (
-            datatugUserState.status === 'authenticated' &&
-            this.userRecordLoaded
-          ) {
-            rememberProjectCount(this.projects?.length);
+            forgetProjectCount();
+            this.skeletonRows = [];
+          } else if (datatugUserState.status === 'authenticated') {
+            const uid = datatugUserState.user?.uid;
+            if (this.userRecordLoaded) {
+              if (uid) {
+                rememberProjectCount(uid, this.projects?.length ?? 0);
+              }
+            } else {
+              // The user is known now: only their own remembered count may reserve space.
+              this.skeletonRows = skeletonRowsFor(
+                uid ? rememberedProjectCount(uid) : 0,
+              );
+            }
           }
           this.changeDetectorRef.markForCheck();
         },

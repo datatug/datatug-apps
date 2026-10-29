@@ -8,6 +8,7 @@ import { MyDatatugProjectsComponent } from './my-datatug-projects.component';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
 import { NewProjectService } from '../../../project/new-project/new-project.service';
+import { rememberedProjectCount, rememberProjectCount } from '../home-memory';
 import { DetectiveClientService } from '../../../detective/detective-client.service';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
@@ -267,7 +268,11 @@ describe('MyProjectsComponent', () => {
 });
 
 describe('MyProjectsComponent — reserves the list height for a returning user', () => {
-  let userState$: Subject<{ status: string; record?: unknown }>;
+  let userState$: Subject<{
+    status: string;
+    user?: { uid: string };
+    record?: unknown;
+  }>;
 
   const render = async () => {
     userState$ = new Subject();
@@ -298,6 +303,8 @@ describe('MyProjectsComponent — reserves the list height for a returning user'
     return fixture;
   };
 
+  const remember = rememberProjectCount;
+
   const threeProjects = {
     datatug: {
       stores: {
@@ -314,45 +321,89 @@ describe('MyProjectsComponent — reserves the list height for a returning user'
   afterEach(() => localStorage.clear());
 
   it('shows as many skeleton rows as the user had projects while the record loads, then the same number of real rows', async () => {
-    localStorage.setItem('datatug.home.projectCount', '3');
+    remember('u1', 3);
     const fixture = await render();
     const el: HTMLElement = fixture.nativeElement;
 
-    userState$.next({ status: 'authenticated' });
+    userState$.next({ status: 'authenticated', user: { uid: 'u1' } });
     fixture.detectChanges();
     expect(el.querySelectorAll('.project-list .project-skeleton')).toHaveLength(
       3,
     );
     expect(el.querySelector('sneat-datatug-loading-items')).toBeNull();
 
-    userState$.next({ status: 'authenticated', record: threeProjects });
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'u1' },
+      record: threeProjects,
+    });
     fixture.detectChanges();
     expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
     expect(el.querySelectorAll('.project-list ion-item[button]')).toHaveLength(
       3,
     );
-    expect(localStorage.getItem('datatug.home.projectCount')).toBe('3');
+    expect(rememberedProjectCount('u1')).toBe(3);
   });
 
   it('keeps the usual loading row when nothing is remembered, and remembers the count once loaded', async () => {
     const fixture = await render();
     const el: HTMLElement = fixture.nativeElement;
 
-    userState$.next({ status: 'authenticated' });
+    userState$.next({ status: 'authenticated', user: { uid: 'u1' } });
     fixture.detectChanges();
     expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
     expect(el.querySelector('sneat-datatug-loading-items')).not.toBeNull();
 
-    userState$.next({ status: 'authenticated', record: threeProjects });
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'u1' },
+      record: threeProjects,
+    });
     fixture.detectChanges();
-    expect(localStorage.getItem('datatug.home.projectCount')).toBe('3');
+    expect(rememberedProjectCount('u1')).toBe(3);
   });
 
   it('forgets the count when the user is signed out', async () => {
-    localStorage.setItem('datatug.home.projectCount', '3');
+    remember('u1', 3);
     const fixture = await render();
     userState$.next({ status: 'notAuthenticated' });
     fixture.detectChanges();
-    expect(localStorage.getItem('datatug.home.projectCount')).toBeNull();
+    expect(rememberedProjectCount()).toBe(0);
+  });
+
+  it('shows the remembered count before auth settles, but not for a different signed-in user', async () => {
+    remember('u1', 3);
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+
+    userState$.next({ status: 'authenticating' });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(3);
+
+    userState$.next({ status: 'authenticated', user: { uid: 'someone-else' } });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
+    expect(el.querySelector('sneat-datatug-loading-items')).not.toBeNull();
+  });
+
+  it('does not overwrite a remembered count when the user document read yields no projects', async () => {
+    remember('u1', 3);
+    const fixture = await render();
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'u1' },
+      record: { datatug: { stores: {} } },
+    });
+    fixture.detectChanges();
+    expect(rememberedProjectCount('u1')).toBe(3);
+  });
+
+  it('labels the skeleton for assistive technology', async () => {
+    remember('u1', 2);
+    const fixture = await render();
+    userState$.next({ status: 'authenticated', user: { uid: 'u1' } });
+    fixture.detectChanges();
+    const busy = fixture.nativeElement.querySelector('[aria-busy="true"]');
+    expect(busy?.textContent).toContain('Loading your projects');
   });
 });

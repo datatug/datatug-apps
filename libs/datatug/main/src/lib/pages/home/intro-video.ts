@@ -49,11 +49,25 @@ export function introVideoForLanguage(
     : INTRO_VIDEO_EN;
 }
 
-/** The app's UI language: the document's `lang`, else the browser's. */
+/**
+ * The language the Home page presents the intro film in. The UI itself is English only and
+ * `<html lang>` is a fixed "en", so it is the visitor's language that decides: an explicit
+ * `?lang=` in the address first, then the browser's preferred language, and the document's `lang`
+ * only when the browser reports none.
+ */
 export function currentUiLanguage(): string {
-  const docLang =
-    typeof document === 'undefined' ? '' : document.documentElement.lang;
+  try {
+    const fromAddress = new URLSearchParams(globalThis.location?.search).get(
+      'lang',
+    );
+    if (fromAddress) return fromAddress;
+  } catch {
+    // no usable address: fall through
+  }
+  const nav = typeof navigator === 'undefined' ? undefined : navigator;
   return (
-    docLang || (typeof navigator === 'undefined' ? '' : navigator.language)
+    nav?.languages?.[0] ||
+    nav?.language ||
+    (typeof document === 'undefined' ? '' : document.documentElement.lang)
   );
 }

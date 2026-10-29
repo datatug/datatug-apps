@@ -183,3 +183,13 @@ ion-item-divider h3 {
   --dt-img-placeholder-base: #f0f0f0;
   --dt-img-placeholder-highlight: rgb(0 0 0 / 0.1);
 }
+
+// Read by assistive technology only; the skeleton rows themselves are aria-hidden.
+.skeleton-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
