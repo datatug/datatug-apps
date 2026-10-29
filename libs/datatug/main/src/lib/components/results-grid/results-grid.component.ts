@@ -690,7 +690,6 @@ export class ResultsGridComponent {
   private statusTimer?: ReturnType<typeof setTimeout>;
   private autosizeTimer?: ReturnType<typeof setTimeout>;
   private layoutScope?: LayoutScope;
-  private appliedLayout?: { scope: LayoutScope; columns: string };
   private readonly autosizeOperation = signal<
     { scope: LayoutScope; remember: boolean } | undefined
   >(undefined);
@@ -777,7 +776,6 @@ export class ResultsGridComponent {
           this.layoutScope.signature !== signature
         ) {
           this.layoutScope = { key, signature, ids };
-          this.appliedLayout = undefined;
           clearTimeout(this.autosizeTimer);
           this.autosizeOperation.set(undefined);
         }
@@ -861,7 +859,6 @@ export class ResultsGridComponent {
       });
       this.layoutTouched.set(true);
     }
-    this.rememberAppliedLayout();
   }
 
   onLayoutChanged(event?: { source?: string; finished?: boolean }): void {
@@ -877,16 +874,12 @@ export class ResultsGridComponent {
       return;
     const columns = this.captureColumns();
     if (!columns) return;
-    // AG dispatches restore events asynchronously. Ignore only unchanged replay;
-    // changed API actions (including the column chooser) are still real changes.
-    const applied = this.appliedLayout;
-    if (
-      event?.source === 'api' &&
-      applied &&
-      applied.scope === this.layoutScope &&
-      applied.columns === JSON.stringify(columns)
-    )
-      return;
+    // `api` is the grid replaying state that this component itself applied, including
+    // the follow-up moves and visibility notifications of a definition replacement.
+    // A person's API-origin choices go through the public chooser methods below,
+    // which store their exact outcome in the same turn; a passive callback must not
+    // manufacture a choice or overwrite the remembered order with an intermediate.
+    if (event?.source === 'api') return;
     this.layoutTouched.set(true);
     this.saveLayout(columns);
   }
@@ -896,9 +889,6 @@ export class ResultsGridComponent {
     const operation = this.autosizeOperation();
     if (event.source === 'autosizeColumns') {
       this.autosizeOperation.set(undefined);
-      if (operation && operation.scope === this.layoutScope) {
-        if (!operation.remember) this.rememberAppliedLayout();
-      }
       return; // Initial fit is implicit; the explicit button owns its save.
     }
     // autoSizeAllColumns also emits intermediate API resize events before its
@@ -910,15 +900,6 @@ export class ResultsGridComponent {
     )
       return;
     this.onLayoutChanged(event);
-  }
-
-  private rememberAppliedLayout(): void {
-    const scope = this.layoutScope;
-    const columns = this.captureColumns();
-    this.appliedLayout =
-      scope && columns
-        ? { scope, columns: JSON.stringify(columns) }
-        : undefined;
   }
 
   private captureColumns(): StoredColumnState[] | undefined {
@@ -957,7 +938,6 @@ export class ResultsGridComponent {
         ? { sig: scope.signature, cols: columns }
         : {}),
     });
-    this.appliedLayout = { scope, columns: JSON.stringify(columns) };
   }
 
   resetColumns(): void {
@@ -969,7 +949,6 @@ export class ResultsGridComponent {
     this.saveLayout();
     api.resetColumnState();
     this.fitColumns(false);
-    this.rememberAppliedLayout();
     this.refreshChooser();
     this.say('Columns reset.');
   }
@@ -1108,19 +1087,26 @@ export class ResultsGridComponent {
   }
 
   setColumnVisible(colId: string, visible: boolean): void {
-    this.api?.setColumnsVisible([colId], visible);
+    if (!this.api) return;
+    this.api.setColumnsVisible([colId], visible);
+    this.saveChooserLayout();
   }
 
   showAllColumns(): void {
-    this.api?.setColumnsVisible(
+    if (!this.api) return;
+    this.api.setColumnsVisible(
       this.chooserColumns().map((c) => c.colId),
       true,
     );
+    this.saveChooserLayout();
   }
 
   togglePinned(colId: string): void {
+    const api = this.api;
+    if (!api) return;
     const col = this.chooserColumns().find((c) => c.colId === colId);
-    this.api?.setColumnsPinned([colId], col?.pinned ? null : 'left');
+    api.setColumnsPinned([colId], col?.pinned ? null : 'left');
+    this.saveChooserLayout();
   }
 
   /** Moves a column one place up (-1) or down (+1) among the chooser's columns. */
@@ -1133,7 +1119,16 @@ export class ResultsGridComponent {
     const toIndex = api
       .getAllGridColumns()
       .findIndex((c) => c.getColId() === neighbour.colId);
-    if (toIndex >= 0) api.moveColumns([colId], toIndex);
+    if (toIndex < 0) return;
+    api.moveColumns([colId], toIndex);
+    this.saveChooserLayout();
+  }
+
+  /** A completed chooser operation owns its durable state in this same turn. */
+  private saveChooserLayout(): void {
+    this.layoutTouched.set(true);
+    this.saveLayout();
+    this.refreshChooser();
   }
 
   autosizeAll(): void {
