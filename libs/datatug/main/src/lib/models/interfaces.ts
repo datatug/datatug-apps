@@ -163,6 +163,8 @@ export interface IProjectBrief {
   readonly titleOverride?: string;
   readonly projectApi?: 'cloud' | 'local';
   readonly branch?: string;
+  /** Set while a personal cloud project is archived: kept intact, listed apart. */
+  readonly archived?: boolean;
 }
 
 export interface IDatatugProjectBriefWithId extends IProjectBrief {

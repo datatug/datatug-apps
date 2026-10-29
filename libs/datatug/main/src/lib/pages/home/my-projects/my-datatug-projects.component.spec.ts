@@ -173,6 +173,59 @@ describe('MyProjectsComponent', () => {
     ).toBeNull();
   });
 
+  it('lists archived projects apart, under a collapsed Archived row', async () => {
+    userState$.next({
+      status: 'authenticated',
+      record: {
+        datatug: {
+          stores: {
+            firestore: {
+              title: 'DataTug cloud',
+              type: 'firestore',
+              projects: {
+                live: { title: 'Live project' },
+                old: { title: 'Old project', archived: true },
+              },
+            },
+          },
+        },
+      },
+    } as never);
+    await fixture.whenStable();
+    const text = () => fixture.nativeElement.textContent as string;
+    expect(text()).toContain('Live project');
+    expect(text()).toContain('Archived (1)');
+    expect(text()).not.toContain('Old project');
+    (
+      fixture.nativeElement.querySelector(
+        '[data-testid="archived-projects-toggle"]',
+      ) as HTMLElement
+    ).click();
+    await fixture.whenStable();
+    expect(text()).toContain('Old project');
+  });
+
+  it('says all projects are archived instead of offering a first project', async () => {
+    userState$.next({
+      status: 'authenticated',
+      record: {
+        datatug: {
+          stores: {
+            firestore: {
+              title: 'DataTug cloud',
+              type: 'firestore',
+              projects: { old: { title: 'Old project', archived: true } },
+            },
+          },
+        },
+      },
+    } as never);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'All your projects are archived.',
+    );
+  });
+
   it('uses the existing new-project navigation for authenticated users', () => {
     component.authState = { status: 'authenticated' } as never;
     component.addProject();
