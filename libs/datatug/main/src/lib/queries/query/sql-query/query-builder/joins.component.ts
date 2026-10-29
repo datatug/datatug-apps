@@ -11,11 +11,8 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   IonBadge,
-  IonButton,
-  IonButtons,
   IonCard,
   IonCheckbox,
-  IonIcon,
   IonItem,
   IonLabel,
   IonList,
@@ -47,9 +44,6 @@ import {
     IonSelect,
     IonSelectOption,
     IonBadge,
-    IonButtons,
-    IonButton,
-    IonIcon,
     IonText,
     JsonPipe,
   ],
@@ -91,9 +85,5 @@ export class JoinsComponent {
     // Parse and emit the toggled SQL, not the text from before the change.
     this.queryAst.set(sql ? sqlParser?.parseQuery(sql) : undefined);
     this.astChanged.emit({ sql: sql || '', ast: this.queryAst() || {} });
-  }
-
-  public addJoin(join: ICanJoin, type: 'left' | 'right' | 'inner'): void {
-    alert(`Not implemented yet ${join} ${type}`);
   }
 }

@@ -302,10 +302,12 @@ describe('HostedBoardWorkspaceComponent DOM authoring', () => {
     inputTitle(f, 'Shipping evidence dashboard');
     await f.whenStable();
     const parameter = f.nativeElement.querySelector(
-      'input[aria-label="Parameter ID"]',
-    ) as HTMLInputElement;
-    parameter.value = 'order_id';
-    parameter.dispatchEvent(new Event('input'));
+      'ion-input[label="Parameter ID"]',
+    ) as HTMLElement;
+    expect(parameter.getAttribute('labelPlacement')).toBe('stacked');
+    parameter.dispatchEvent(
+      new CustomEvent('ionInput', { detail: { value: 'order_id' }, bubbles: true }),
+    );
     await f.whenStable();
     button(f, 'Add or update required input').click();
     await f.whenStable();

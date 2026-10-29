@@ -1,9 +1,8 @@
 import { HttpHeaders, HttpParams, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { type Observable, firstValueFrom, of } from 'rxjs';
+import { type Observable, firstValueFrom, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { DatatugApiService } from '../base/datatug-api.service';
-import { QueryDispatchService } from '../../queries/query-dispatch.service';
 import {
   CLOUD_DEMO_DB_PICKS,
   CloudProjectApiService,
@@ -34,21 +33,13 @@ function setup(response: unknown = {}) {
       );
     },
   );
-  const invalidateConnectionCatalog = vi.fn();
   TestBed.configureTestingModule({
-    providers: [
-      { provide: DatatugApiService, useValue: { post, getResponse } },
-      {
-        provide: QueryDispatchService,
-        useValue: { invalidateConnectionCatalog },
-      },
-    ],
+    providers: [{ provide: DatatugApiService, useValue: { post, getResponse } }],
   });
   return {
     service: TestBed.inject(CloudProjectApiService),
     post,
     getResponse,
-    invalidateConnectionCatalog,
   };
 }
 
@@ -173,24 +164,16 @@ describe('CloudProjectApiService', () => {
     expect(h.post).not.toHaveBeenCalled();
   });
 
-  it('notifies listeners of saved connections', () => {
+  it('announces the project once a connection save succeeds, and not when it fails', async () => {
     const h = setup();
     const seen: unknown[] = [];
     h.service.connectionsChanged.subscribe((value) => seen.push(value));
-    h.service.notifyConnectionsChanged(ref);
+    const request = { demoDb: 'chinook', operationId: 'op-1', ifMatch: '3' } as const;
+    await firstValueFrom(h.service.saveDemoConnection(ref, request));
     expect(seen).toEqual([ref]);
-  });
-
-  it('drops the query dispatcher\'s shared catalog read before the lists re-read', () => {
-    const h = setup();
-    const order: string[] = [];
-    h.invalidateConnectionCatalog.mockImplementation(() =>
-      order.push('invalidate'),
-    );
-    h.service.connectionsChanged.subscribe(() => order.push('changed'));
-    h.service.notifyConnectionsChanged(ref);
-    expect(h.invalidateConnectionCatalog).toHaveBeenCalledWith(ref);
-    expect(order).toEqual(['invalidate', 'changed']);
+    h.post.mockReturnValueOnce(throwError(() => new Error('refused')));
+    await expect(firstValueFrom(h.service.saveDemoConnection(ref, request))).rejects.toThrow('refused');
+    expect(seen).toEqual([ref]);
   });
 
   it('offers exactly Chinook and Northwind', () => {

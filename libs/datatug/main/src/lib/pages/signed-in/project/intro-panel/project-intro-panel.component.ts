@@ -206,7 +206,7 @@ export class ProjectIntroPanelComponent {
     const ref = this.projectRef();
     if (!ref) return [];
     // A page the project address does not support resolves to '/': such a stage shows as text, not a dead link.
-    const page = (path: string) => {
+    const page = (path: string | string[]) => {
       const href = projectPageHref(ref, path);
       return href === '/' ? undefined : this.router.parseUrl(href);
     };
@@ -223,7 +223,7 @@ export class ProjectIntroPanelComponent {
       {
         id: 'browse',
         label: 'Browse its tables and rows',
-        link: (connection && page(`browser-db/${connection}`)) || databasesTab,
+        link: (connection && page(['browser-db', connection])) || databasesTab,
       },
       {
         id: 'new-query',

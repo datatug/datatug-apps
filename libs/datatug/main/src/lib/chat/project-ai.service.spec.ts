@@ -174,6 +174,46 @@ describe('ProjectAIService real generic project query execution', () => {
       expect(result.tugql).toBe("FROM Equipment\nWHERE assetTag = 'pump: 1'\nLIMIT 10");
     });
 
+    it('returns a YAML-body query\'s document as the answer\'s YAML', async () => {
+      gateway.chat.mockResolvedValue({ text: '{"queryId":"Customers"}' });
+      const result = await service.answer(space, 'prod', 'factory', 'Run Customers', [], new AbortController().signal);
+      expect(parseYaml(result.tugqlYaml)).toEqual({ from: { name: 'Equipment' }, limit: 100 });
+      expect(result.tugql).toBe('from:\n  name: Equipment\nlimit: 100\n');
+    });
+
+    it('keeps the answer, with the raw text as its YAML, when the TugQL conversion fails after the query ran', async () => {
+      const text: ProjectAIContext = { ...space, queries: [{ id: 'Pump', title: 'Pump', connectionId: 'factory',
+        request: { queryType: QueryType.TugQL, text: 'FROM Equipment\nLIMIT 10' } as ITextQueryRequest }] };
+      const ran = execute.getMockImplementation() as (request: QueryDispatchRequest) => Promise<unknown>;
+      execute.mockImplementation(async (request: QueryDispatchRequest) => {
+        const result = await ran(request);
+        // After the query ran, its text no longer converts: the answer must survive that.
+        if (request.definition.id === 'Pump') (request.definition.request as ITextQueryRequest).text = 'FROM';
+        return result;
+      });
+      gateway.chat.mockResolvedValue({ text: '{"queryId":"Pump"}' });
+      const result = await service.answer(text, 'prod', 'factory', 'Show pump', [], new AbortController().signal);
+      expect(result.rows).toEqual([{ assetTag: 'pump-1' }]);
+      expect(result.tugqlYaml).toBe('FROM');
+    });
+
+    it('answers from an AI TugQL JSON proposal on an open working copy, as YAML', async () => {
+      vi.spyOn(TestBed.inject(QueryRuntimeRegistry), 'candidates').mockReturnValue([{
+        selectionId: 'edited-copy', title: 'Edited equipment',
+        connection: { descriptor: { schemas: { collections: { Equipment: { source: { name: 'Equipment' }, fields: { assetTag: {} } } } } } } as unknown as import('../ovdb/ovdb-connection').OvdbConnection,
+      }]);
+      execute.mockImplementation(async (request: QueryDispatchRequest) => {
+        expect(request.runtimeSelectionId).toBe('edited-copy');
+        return { recordset: { columns: [{ name: 'assetTag', type: 'string' }], rows: [[{ type: 'string', value: 'pump-1' }]] } };
+      });
+      gateway.chat.mockResolvedValue({ text: JSON.stringify({ tugql: { from: { name: 'Equipment' }, limit: 10 } }) });
+      const result = await service.answer(space, 'prod', 'factory', 'Show equipment', [], new AbortController().signal, undefined, 'edited-copy');
+      expect(result.rows).toEqual([{ assetTag: 'pump-1' }]);
+      expect(parseYaml(result.tugqlYaml)).toEqual({ from: { name: 'Equipment' }, limit: 10 });
+      expect(JSON.parse(result.tugql)).toEqual({ from: { name: 'Equipment' }, limit: 10 });
+      expect(result.sql).toBe('');
+    });
+
     it('keeps the server runtime for a Space connection without a pinned fixture and for local agent projects', () => {
       expect(defaultsToBrowserSqlite(space.ref, space.connections[0])).toBe(true);
       expect(defaultsToBrowserSqlite(space.ref, { id: 'pg', storage: 'postgres' })).toBe(false);

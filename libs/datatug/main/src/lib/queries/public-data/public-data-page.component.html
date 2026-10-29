@@ -201,8 +201,7 @@
           </p>
         }
         @for (suggestion of data.suggestions; track $index) {
-          <ion-card
-            ><ion-card-content>
+          <section class="suggestion" data-testid="suggestion">
               <p>
                 {{
                   suggestion.provider['title'] ||
@@ -359,8 +358,7 @@
                   >Inspect this lookup</ion-button
                 >
               }
-            </ion-card-content></ion-card
-          >
+          </section>
         }
         <ion-item
           ><ion-input

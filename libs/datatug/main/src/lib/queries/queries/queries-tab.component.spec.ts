@@ -1,7 +1,7 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { QueriesTabComponent } from './queries-tab.component';
 import { IProjectContext } from '../../nav/nav-models';
@@ -555,5 +555,79 @@ describe('QueriesTabComponent — query type chips', () => {
     tab.clearFilter();
     expect(tab.selectedTypes.size).toBe(0);
     expect(tab.filteredItems?.length).toBe(2);
+  });
+
+  describe('inline New folder form (no browser prompt)', () => {
+    type FolderForm = {
+      newFolderOpen: () => boolean;
+      newFolderName: { set(v: string): void };
+      newFolderValid: () => boolean;
+      newFolderBusy: () => boolean;
+      newFolderError: () => string | undefined;
+      createFolder(): void;
+      cancelNewFolder(): void;
+    };
+    const form = () => fixture.componentInstance as unknown as FolderForm;
+    let createQueryFolder: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      createQueryFolder = vi.fn(() => of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
+      (TestBed.inject(QueriesService) as unknown as Record<string, unknown>)['createQueryFolder'] = createQueryFolder;
+      fixture.componentInstance.project.set({
+        ref: { storeId: 'localhost:8989', projectId: 'p1' },
+      } as IProjectContext);
+      fixture.componentInstance.currentFolder = { path: '~', id: '', folders: [], items: [] };
+    });
+
+    it('opens the form instead of calling prompt(), and cannot submit an empty name', () => {
+      const promptSpy = vi.fn();
+      vi.stubGlobal('prompt', promptSpy);
+      fixture.componentInstance.newFolder();
+      expect(promptSpy).not.toHaveBeenCalled();
+      expect(form().newFolderOpen()).toBe(true);
+      expect(form().newFolderValid()).toBe(false);
+      form().createFolder();
+      expect(createQueryFolder).not.toHaveBeenCalled();
+      form().newFolderName.set('   ');
+      expect(form().newFolderValid()).toBe(false);
+    });
+
+    it('creates the trimmed folder name under the current folder and closes the form', () => {
+      fixture.componentInstance.newFolder();
+      form().newFolderName.set(' sales ');
+      expect(form().newFolderValid()).toBe(true);
+      form().createFolder();
+      expect(createQueryFolder).toHaveBeenCalledWith(expect.anything(), '~', 'sales');
+      expect(form().newFolderOpen()).toBe(false);
+    });
+
+    it('guards against a second create while one is in flight, then shows a failure inline and allows a retry', () => {
+      const response = new Subject<unknown>();
+      createQueryFolder.mockReturnValue(response);
+      fixture.componentInstance.newFolder();
+      form().newFolderName.set('sales');
+      form().createFolder();
+      form().createFolder();
+      expect(createQueryFolder).toHaveBeenCalledOnce();
+      expect(form().newFolderBusy()).toBe(true);
+      form().cancelNewFolder();
+      expect(form().newFolderOpen()).toBe(true);
+      response.error(new Error('offline'));
+      expect(form().newFolderBusy()).toBe(false);
+      expect(form().newFolderError()).toContain('could not be created');
+      expect(form().newFolderOpen()).toBe(true);
+      createQueryFolder.mockReturnValue(of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
+      form().createFolder();
+      expect(createQueryFolder).toHaveBeenCalledTimes(2);
+      expect(form().newFolderOpen()).toBe(false);
+      expect(form().newFolderError()).toBeUndefined();
+    });
+
+    it('cancel closes the form without creating anything', () => {
+      fixture.componentInstance.newFolder();
+      form().newFolderName.set('x');
+      form().cancelNewFolder();
+      expect(form().newFolderOpen()).toBe(false);
+      expect(createQueryFolder).not.toHaveBeenCalled();
+    });
   });
 });
