@@ -129,6 +129,9 @@ test('column meaning saves a complete personal copy, stays visible and survives 
   });
   await page.reload();
   await waitForAngularRoot(page);
+  await expect(
+    activePage(page).getByTestId('author-customer-id'),
+  ).toBeAttached();
   await expect(page.getByRole('grid')).toHaveCount(0);
   await expect(page.getByTestId('query-save-state')).toContainText(
     'Saved on this device',
