@@ -41,6 +41,8 @@ for (const safeAreaTop of [0, 20]) {
 
 test('the cold login header returns to the home screen', async ({ page }) => {
   await page.goto('/login');
+  // Document load precedes Angular bootstrap and attachment of the lazy login page.
+  await expect(page.locator('sneat-login')).toBeAttached();
   await expect(page.getByText('Login @ DataTug.app')).toBeVisible();
   await expect(page.locator('.auth-brand')).toHaveCount(0);
   const back = page.locator('sneat-login ion-header ion-back-button');
