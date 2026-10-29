@@ -314,165 +314,204 @@ test.describe('Epilogue B — share/replay', () => {
     expect(lowerUrl).not.toMatch(/[?&]value=/);
     expect(lowerUrl).not.toContain('rows');
 
-    // --- A colleague opens that URL under a FRESH browser context pointed at
-    // the SAME agent (their own session, same agent as the sharer) ---
-    const colleagueContext = await newAgentContext(browser);
-    const colleaguePage = await colleagueContext.newPage();
-    await colleaguePage.goto(sharedUrl);
-    // "renders with the parameter unbound/needs-input" — a fresh tab has fresh
-    // sessionStorage, so InvestigationContextService's basket for this scope is
-    // empty (Epilogue A above already proves that mechanism); CustomerId
-    // (isRequired) shows the same blocked state J3 already covers.
-    const colleaguePageBinding = customerBindingRow(await openParameters(colleaguePage));
-    await expect(colleaguePageBinding).toContainText('required — no value supplied', { timeout: 10_000 });
-    await expect(colleaguePageBinding.getByRole('textbox', { name: 'CustomerId value' }))
-      .toHaveValue('');
-    const colleagueRunButton = activePage(colleaguePage).getByTestId('workspace-run');
-    await expect(colleagueRunButton).toHaveAttribute('disabled', '');
+    // These recipients use independent browser storage and agent sessions.
+    // Settle both flows before propagating failures or releasing shared fixtures.
+    const recipients = await Promise.allSettled([
+      (async () => {
+        // --- A colleague opens that URL under a FRESH browser context pointed at
+        // the SAME agent (their own session, same agent as the sharer) ---
 
-    // Reselect the value from the table to prove the recipient's own
-    // selection provenance, as in REQ:parameter-auto-binding/J2.
-    await colleaguePage.goto(customerTableUrl);
-    await expect(activePage(colleaguePage).locator('.tabulator-row').first()).toBeVisible({
-      timeout: 15_000,
-    });
-    const colleagueCell5 = activePage(colleaguePage)
-      .locator('.tabulator-row')
-      .locator('[tabulator-field="CustomerId"]')
-      .filter({ hasText: /^5$/ });
-    await expect(colleagueCell5).toBeVisible({ timeout: 10_000 });
-    await colleagueCell5.click();
-    await expect(activePage(colleaguePage).locator('sneat-datatug-context-panel')).toBeVisible({
-      timeout: 15_000,
-    });
-    await activePage(colleaguePage).getByText('customer-invoices', { exact: false }).click();
-    await expect(customerBindingRow(await openParameters(colleaguePage))).toContainText(
-      'from selection',
-      { timeout: 10_000 },
-    );
-    const colleagueRunResponsePromise = colleaguePage.waitForResponse(
-      (res) =>
-        res.url().includes('/datatug/exec/run_query') && res.request().method() === 'POST',
-      { timeout: 15_000 },
-    );
-    await activePage(colleaguePage).getByTestId('workspace-run').click();
-    const colleagueRunBody = (await (await colleagueRunResponsePromise).json()) as {
-      recordset?: { rows: unknown[] };
-    };
-    // "rows appear" — the exact row count is irrelevant here (no ACL is in
-    // play under the admin agent); only that a real run against a re-selected
-    // value succeeded.
-    expect(colleagueRunBody.recordset?.rows?.length).toBeGreaterThan(0);
-    await colleagueContext.close();
+        const colleagueContext = await newAgentContext(browser);
+        const errors: unknown[] = [];
+        try {
+          const colleaguePage = await colleagueContext.newPage();
+          await colleaguePage.goto(sharedUrl);
+          // "renders with the parameter unbound/needs-input" — a fresh tab has fresh
+          // sessionStorage, so InvestigationContextService's basket for this scope is
+          // empty (Epilogue A above already proves that mechanism); CustomerId
+          // (isRequired) shows the same blocked state J3 already covers.
+          const colleaguePageBinding = customerBindingRow(await openParameters(colleaguePage));
+          await expect(colleaguePageBinding).toContainText('required — no value supplied', { timeout: 10_000 });
+          await expect(colleaguePageBinding.getByRole('textbox', { name: 'CustomerId value' }))
+            .toHaveValue('');
+          const colleagueRunButton = activePage(colleaguePage).getByTestId('workspace-run');
+          await expect(colleagueRunButton).toHaveAttribute('disabled', '');
 
-    // --- Rewrite the store id to the SUPPORT agent's host:port (the
-    // colleague's OWN agent) and open it in another fresh context ---
-    const supportStoreId = `http-${supportAgentServer.host}:${supportAgentServer.port}`;
-    const rewrittenUrl = sharedUrl.replace(
-      `/store/${adminStoreId}/`,
-      `/store/${supportStoreId}/`,
-    );
-    expect(rewrittenUrl).not.toBe(sharedUrl);
+          // Reselect the value from the table to prove the recipient's own
+          // selection provenance, as in REQ:parameter-auto-binding/J2.
+          await colleaguePage.goto(customerTableUrl);
+          await expect(activePage(colleaguePage).locator('.tabulator-row').first()).toBeVisible({
+            timeout: 15_000,
+          });
+          const colleagueCell5 = activePage(colleaguePage)
+            .locator('.tabulator-row')
+            .locator('[tabulator-field="CustomerId"]')
+            .filter({ hasText: /^5$/ });
+          await expect(colleagueCell5).toBeVisible({ timeout: 10_000 });
+          await colleagueCell5.click();
+          await expect(activePage(colleaguePage).locator('sneat-datatug-context-panel')).toBeVisible({
+            timeout: 15_000,
+          });
+          await activePage(colleaguePage).getByText('customer-invoices', { exact: false }).click();
+          await expect(customerBindingRow(await openParameters(colleaguePage))).toContainText(
+            'from selection',
+            { timeout: 10_000 },
+          );
+          const colleagueRunResponsePromise = colleaguePage.waitForResponse(
+            (res) =>
+              res.url().includes('/datatug/exec/run_query') && res.request().method() === 'POST',
+            { timeout: 15_000 },
+          );
+          await activePage(colleaguePage).getByTestId('workspace-run').click();
+          const colleagueRunBody = (await (await colleagueRunResponsePromise).json()) as {
+            recordset?: { rows: unknown[] };
+          };
+          // "rows appear" — the exact row count is irrelevant here (no ACL is in
+          // play under the admin agent); only that a real run against a re-selected
+          // value succeeded.
+          expect(colleagueRunBody.recordset?.rows?.length).toBeGreaterThan(0);
+        } catch (error) {
+          errors.push(error);
+        } finally {
+          try {
+            await colleagueContext.close();
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+        if (errors.length) {
+          throw new AggregateError(errors, 'Admin recipient checks or cleanup failed');
+        }
+      })(),
+      (async () => {
+        // --- Rewrite the store id to the SUPPORT agent's host:port (the
+        // colleague's OWN agent) and open it in another fresh context ---
+        const supportStoreId = `http-${supportAgentServer.host}:${supportAgentServer.port}`;
+        const rewrittenUrl = sharedUrl.replace(
+          `/store/${adminStoreId}/`,
+          `/store/${supportStoreId}/`,
+        );
+        expect(rewrittenUrl).not.toBe(sharedUrl);
 
-    const supportColleagueContext = await newAgentContext(browser);
-    const supportColleaguePage = await supportColleagueContext.newPage();
-    // "renders under the support principal" — mechanism: the page's own first
-    // request actually reaches the REWRITTEN origin (store-id-scheme.spec.ts's
-    // own pattern), not the admin agent this link was originally captured
-    // from.
-    const firstSupportRequest = supportColleaguePage.waitForRequest(
-      (req) =>
-        req
-          .url()
-          .startsWith(`http://${supportAgentServer.host}:${supportAgentServer.port}/datatug/`),
-      { timeout: 15_000 },
-    );
-    await supportColleaguePage.goto(rewrittenUrl);
-    await firstSupportRequest;
-    const supportColleaguePageBinding = customerBindingRow(await openParameters(supportColleaguePage));
-    await expect(supportColleaguePageBinding).toContainText('required — no value supplied', { timeout: 10_000 });
-    await expect(supportColleaguePageBinding.getByRole('textbox', { name: 'CustomerId value' }))
-      .toHaveValue('');
+        const supportColleagueContext = await newAgentContext(browser);
+        const errors: unknown[] = [];
+        try {
+          const supportColleaguePage = await supportColleagueContext.newPage();
+          // "renders under the support principal" — mechanism: the page's own first
+          // request actually reaches the REWRITTEN origin (store-id-scheme.spec.ts's
+          // own pattern), not the admin agent this link was originally captured
+          // from.
+          const firstSupportRequest = supportColleaguePage.waitForRequest(
+            (req) =>
+              req
+                .url()
+                .startsWith(`http://${supportAgentServer.host}:${supportAgentServer.port}/datatug/`),
+            { timeout: 15_000 },
+          );
+          await supportColleaguePage.goto(rewrittenUrl);
+          await firstSupportRequest;
+          const supportColleaguePageBinding = customerBindingRow(await openParameters(supportColleaguePage));
+          await expect(supportColleaguePageBinding).toContainText('required — no value supplied', { timeout: 10_000 });
+          await expect(supportColleaguePageBinding.getByRole('textbox', { name: 'CustomerId value' }))
+            .toHaveValue('');
 
-    // Customer 3 (Canadian) is visible under `--as support`'s own ACL (same
-    // fixture/policy J4 already proves) — reselect it the same real way.
-    const supportCustomerTableUrl = customerTableUrl.replace(
-      `/store/${adminStoreId}/`,
-      `/store/${supportStoreId}/`,
-    );
-    await supportColleaguePage.goto(supportCustomerTableUrl);
-    await expect(
-      activePage(supportColleaguePage).locator('.tabulator-row').first(),
-    ).toBeVisible({ timeout: 15_000 });
-    const canadianCell = activePage(supportColleaguePage)
-      .locator('.tabulator-row')
-      .locator('[tabulator-field="CustomerId"]')
-      .filter({ hasText: /^3$/ });
-    await expect(canadianCell).toBeVisible({ timeout: 10_000 });
-    await canadianCell.click();
-    await expect(
-      activePage(supportColleaguePage).locator('sneat-datatug-context-panel'),
-    ).toBeVisible({ timeout: 15_000 });
-    await activePage(supportColleaguePage)
-      .getByText('customer-invoices', { exact: false })
-      .click();
-    await expect(customerBindingRow(await openParameters(supportColleaguePage))).toContainText(
-      'from selection',
-      { timeout: 10_000 },
-    );
-    const canadianRunResponsePromise = supportColleaguePage.waitForResponse(
-      (res) =>
-        res.url().includes('/datatug/exec/run_query') && res.request().method() === 'POST',
-      { timeout: 15_000 },
-    );
-    await activePage(supportColleaguePage).getByTestId('workspace-run').click();
-    const canadianRunBody = (await (await canadianRunResponsePromise).json()) as {
-      recordset?: { rows: unknown[] };
-      limitations?: { rowsFiltered: boolean }[];
-      provenance?: { executionProfile: string };
-    };
-    expect(canadianRunBody.recordset?.rows?.length).toBe(7);
-    expect(canadianRunBody.limitations).toEqual(
-      expect.arrayContaining([expect.objectContaining({ rowsFiltered: true })]),
-    );
-    expect(canadianRunBody.provenance?.executionProfile).toBe('protected');
-    await expect(
-      activePage(supportColleaguePage).locator('.author-results > sneat-datatug-limitation-header'),
-    ).toBeVisible({ timeout: 10_000 });
+          // Customer 3 (Canadian) is visible under `--as support`'s own ACL (same
+          // fixture/policy J4 already proves) — reselect it the same real way.
+          const supportCustomerTableUrl = customerTableUrl.replace(
+            `/store/${adminStoreId}/`,
+            `/store/${supportStoreId}/`,
+          );
+          await supportColleaguePage.goto(supportCustomerTableUrl);
+          await expect(
+            activePage(supportColleaguePage).locator('.tabulator-row').first(),
+          ).toBeVisible({ timeout: 15_000 });
+          const canadianCell = activePage(supportColleaguePage)
+            .locator('.tabulator-row')
+            .locator('[tabulator-field="CustomerId"]')
+            .filter({ hasText: /^3$/ });
+          await expect(canadianCell).toBeVisible({ timeout: 10_000 });
+          await canadianCell.click();
+          await expect(
+            activePage(supportColleaguePage).locator('sneat-datatug-context-panel'),
+          ).toBeVisible({ timeout: 15_000 });
+          await activePage(supportColleaguePage)
+            .getByText('customer-invoices', { exact: false })
+            .click();
+          await expect(customerBindingRow(await openParameters(supportColleaguePage))).toContainText(
+            'from selection',
+            { timeout: 10_000 },
+          );
+          const canadianRunResponsePromise = supportColleaguePage.waitForResponse(
+            (res) =>
+              res.url().includes('/datatug/exec/run_query') && res.request().method() === 'POST',
+            { timeout: 15_000 },
+          );
+          await activePage(supportColleaguePage).getByTestId('workspace-run').click();
+          const canadianRunBody = (await (await canadianRunResponsePromise).json()) as {
+            recordset?: { rows: unknown[] };
+            limitations?: { rowsFiltered: boolean }[];
+            provenance?: { executionProfile: string };
+          };
+          expect(canadianRunBody.recordset?.rows?.length).toBe(7);
+          expect(canadianRunBody.limitations).toEqual(
+            expect.arrayContaining([expect.objectContaining({ rowsFiltered: true })]),
+          );
+          expect(canadianRunBody.provenance?.executionProfile).toBe('protected');
+          await expect(
+            activePage(supportColleaguePage).locator('.author-results > sneat-datatug-limitation-header'),
+          ).toBeVisible({ timeout: 10_000 });
 
-    // Customer 1 (Brazilian) can never appear in this grid under `--as
-    // support` (Country/BillingCountry ACL filter — same journey.spec.ts J4
-    // finding), so there is no row to click, hence no UI path to reselect it.
-    // A direct, unintercepted request against this SAME running support
-    // agent, reusing journey.spec.ts's own J4 technique for the identical
-    // reason (see that test's comment on its equivalent request): not a
-    // fabricated workaround, the established pattern this suite already uses
-    // when the real UI cannot reach a row the ACL itself filters out.
-    const supportOrigin = `http://${supportAgentServer.host}:${supportAgentServer.port}`;
-    const supportAgentInfo = (await (
-      await request.get(`${supportOrigin}/datatug/agent-info`)
-    ).json()) as { securityContextId: string };
-    const brazilianRunBody = (await (
-      await request.post(`${supportOrigin}/datatug/exec/run_query`, {
-        data: {
-          project: DEMO_PROJECT_ID,
-          environment: DEMO_ENV_ID,
-          securityContextId: supportAgentInfo.securityContextId,
-          queryId: 'customers/customer-invoices',
-          parameters: { CustomerId: { type: 'integer', value: '1' } },
-          bindingOrigins: [{ parameterId: 'CustomerId', origin: 'manual' }],
-          mode: 'live',
-        },
-      })
-    ).json()) as {
-      recordset?: { rows: unknown[] };
-      limitations?: { rowsFiltered: boolean }[];
-    };
-    expect(brazilianRunBody.recordset?.rows).toEqual([]);
-    expect(brazilianRunBody.limitations).toEqual(
-      expect.arrayContaining([expect.objectContaining({ rowsFiltered: true })]),
+          // Customer 1 (Brazilian) can never appear in this grid under `--as
+          // support` (Country/BillingCountry ACL filter — same journey.spec.ts J4
+          // finding), so there is no row to click, hence no UI path to reselect it.
+          // A direct, unintercepted request against this SAME running support
+          // agent, reusing journey.spec.ts's own J4 technique for the identical
+          // reason (see that test's comment on its equivalent request): not a
+          // fabricated workaround, the established pattern this suite already uses
+          // when the real UI cannot reach a row the ACL itself filters out.
+          const supportOrigin = `http://${supportAgentServer.host}:${supportAgentServer.port}`;
+          const supportAgentInfo = (await (
+            await request.get(`${supportOrigin}/datatug/agent-info`)
+          ).json()) as { securityContextId: string };
+          const brazilianRunBody = (await (
+            await request.post(`${supportOrigin}/datatug/exec/run_query`, {
+              data: {
+                project: DEMO_PROJECT_ID,
+                environment: DEMO_ENV_ID,
+                securityContextId: supportAgentInfo.securityContextId,
+                queryId: 'customers/customer-invoices',
+                parameters: { CustomerId: { type: 'integer', value: '1' } },
+                bindingOrigins: [{ parameterId: 'CustomerId', origin: 'manual' }],
+                mode: 'live',
+              },
+            })
+          ).json()) as {
+            recordset?: { rows: unknown[] };
+            limitations?: { rowsFiltered: boolean }[];
+          };
+          expect(brazilianRunBody.recordset?.rows).toEqual([]);
+          expect(brazilianRunBody.limitations).toEqual(
+            expect.arrayContaining([expect.objectContaining({ rowsFiltered: true })]),
+          );
+        } catch (error) {
+          errors.push(error);
+        } finally {
+          try {
+            await supportColleagueContext.close();
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+        if (errors.length) {
+          throw new AggregateError(errors, 'Support recipient checks or cleanup failed');
+        }
+      })(),
+    ]);
+    const failures = recipients.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
     );
-
-    await supportColleagueContext.close();
+    if (failures.length) {
+      throw new AggregateError(failures, 'Shared-link recipient checks failed');
+    }
   });
 });
