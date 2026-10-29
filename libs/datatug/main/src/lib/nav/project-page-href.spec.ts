@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  projectHomePage,
   projectPageHref,
   projectPageInCurrentSession,
 } from './project-page-href';
@@ -58,6 +59,24 @@ describe('projectPageHref (G-A1c)', () => {
     ['a project without a store', { storeId: '', projectId: 'p1' }],
   ])('is the root for %s', (_name, ref) => {
     expect(projectPageHref(ref, 'queries')).toBe('/');
+  });
+});
+
+describe('projectHomePage (first-cloud-project-journey AC projects-listed)', () => {
+  const space = { storeId: 'firestore', spaceID: 'S1', projectId: 'p1' };
+  it('opens a Space project at its Overview when no page is named', () => {
+    expect(projectHomePage(space, undefined)).toBe('overview');
+    expect(projectPageHref(space)).toBe(
+      '/space/S1/store/firestore/project/p1/overview',
+    );
+  });
+  it('keeps a named page, and the bare address of every other project', () => {
+    expect(projectHomePage(space, 'queries')).toBe('queries');
+    expect(projectPageHref(space, 'queries')).toBe(
+      '/space/S1/store/firestore/project/p1/queries',
+    );
+    expect(projectHomePage({ storeId: 'firestore', projectId: 'p1' }, undefined)).toBeUndefined();
+    expect(projectHomePage({ storeId: 'localhost:8989', projectId: 'p1' }, undefined)).toBeUndefined();
   });
 });
 

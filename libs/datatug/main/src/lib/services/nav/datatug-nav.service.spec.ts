@@ -54,6 +54,13 @@ describe('DatatugNavService', () => {
       undefined,
     );
     navMock.navigateRoot?.mockClear();
+    // My projects names no page: a Space project still opens at its Overview (AC projects-listed).
+    service.goProject(project);
+    expect(navMock.navigateRoot).toHaveBeenCalledWith(
+      '/space/S1/store/firestore/project/same/overview',
+      undefined,
+    );
+    navMock.navigateRoot?.mockClear();
     service.goProject(project, 'queries');
     expect(navMock.navigateRoot).toHaveBeenCalledWith(
       '/space/S1/store/firestore/project/same/queries',
