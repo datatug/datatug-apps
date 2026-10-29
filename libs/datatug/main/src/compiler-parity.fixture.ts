@@ -17,8 +17,8 @@ export class CompilerParityService {
   constructor(
     // eslint-disable-next-line @angular-eslint/prefer-inject
     readonly dependency: CompilerParityDependency,
+    // eslint-disable-next-line @angular-eslint/prefer-inject -- This compiler canary requires decorator-based parameter DI.
     @Optional() @Inject(COMPILER_PARITY_OPTION)
-    // eslint-disable-next-line @angular-eslint/prefer-inject
     readonly option: string | null,
   ) {}
 }
@@ -33,6 +33,7 @@ export class CompilerParityInheritedService extends CompilerParityService {}
   styleUrls: ['./compiler-parity.fixture.scss'],
 })
 export class CompilerParityChild {
+  // eslint-disable-next-line @angular-eslint/no-input-rename -- This compiler canary verifies required-input alias metadata.
   readonly label = input.required<string>({ alias: 'dockLabel' });
   readonly count = input(0, { transform: numberAttribute });
   readonly selected = output<string>();
