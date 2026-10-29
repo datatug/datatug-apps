@@ -1,5 +1,5 @@
 import { IUserRecord } from '@sneat/auth-models';
-import { IProjectRef } from '../core/project-context';
+import { IProjectRef, isSharedProjectIdentifier } from '../core/project-context';
 import {
   IStoreRef,
   STORE_ID_GITHUB_COM,
@@ -123,19 +123,37 @@ export function allUserProjectsAsFlatList(
     for (const projectId in store.projects) {
       const project = { id: projectId, ...store.projects[projectId] };
       projects.push({
-        ref: {
-          projectId,
-          storeId,
-          ...(project.projectApi
-            ? { projectApi: project.projectApi, branch: project.branch }
-            : {}),
-        },
+        ref: projectBriefRef(storeId, projectId, project),
         store,
         project,
       });
     }
   }
   return projects;
+}
+
+/**
+ * The ref a project list opens a brief at. A Space project's brief (it carries `spaceID` and `projectID`) opens at
+ * `/space/{spaceID}/store/firestore/project/{projectID}`; every other brief keeps its key as the project id.
+ */
+export function projectBriefRef(
+  storeId: string,
+  key: string,
+  brief: Pick<IProjectBrief, 'spaceID' | 'projectID' | 'projectApi' | 'branch'>,
+): IProjectRef {
+  if (
+    storeId === 'firestore' &&
+    isSharedProjectIdentifier(brief.spaceID) &&
+    isSharedProjectIdentifier(brief.projectID)
+  )
+    return { storeId, projectId: brief.projectID, spaceID: brief.spaceID };
+  return {
+    projectId: key,
+    storeId,
+    ...(brief.projectApi
+      ? { projectApi: brief.projectApi, branch: brief.branch }
+      : {}),
+  };
 }
 
 export function projectsBriefFromDictToFlatList(
@@ -158,6 +176,14 @@ export interface IProjStoreRef extends IStoreRef {
 }
 
 export interface IProjectBrief {
+  /**
+   * Set on the brief of a DataTug Cloud project in its own Space (journey REQ space-project-listing): the brief's
+   * key includes the Space, so the project's own id is `projectID`, not the key.
+   */
+  readonly spaceID?: string;
+  readonly projectID?: string;
+  /** The reader's project role: `owner`, `contributor` or `viewer`. */
+  readonly role?: string;
   readonly access?: ProjectAccess;
   readonly title: string;
   readonly titleOverride?: string;

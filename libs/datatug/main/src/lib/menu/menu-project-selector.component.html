@@ -10,7 +10,7 @@
       labelPlacement="floating"
       interface="popover"
       [interfaceOptions]="projectSelectInterfaceOptions"
-      [value]="currentProjectId()"
+      [value]="selectedChoiceId()"
       [selectedText]="selectedProjectTitle()"
       (ionChange)="switchProject($event)"
     >

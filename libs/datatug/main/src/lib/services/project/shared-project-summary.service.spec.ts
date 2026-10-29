@@ -1,9 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { SharedProjectSummaryService } from './shared-project-summary.service';
 import { DatatugStoreFirestoreService } from '../repo/datatug-store.service.firestore';
 import { IProjectSummary } from '../../models/definition/project';
+import { ProjectQueryApiService } from './project-query-api.service';
 
 describe('shared metadata auth and scope isolation', () => {
   const a = { storeId: 'firestore', spaceID: 'S1', projectId: 'same' };
@@ -15,6 +16,7 @@ describe('shared metadata auth and scope isolation', () => {
   let streams: Subject<IProjectSummary | undefined>[];
   let read: ReturnType<typeof vi.fn>;
   let service: SharedProjectSummaryService;
+  let backendSummary: (...args: unknown[]) => unknown;
   beforeEach(() => {
     auth = new BehaviorSubject<{
       status: string;
@@ -29,9 +31,11 @@ describe('shared metadata auth and scope isolation', () => {
       streams.push(s);
       return s;
     });
+    backendSummary = vi.fn(() => throwError(() => ({ status: 403 })));
     TestBed.configureTestingModule({
       providers: [
         SharedProjectSummaryService,
+        { provide: ProjectQueryApiService, useValue: { summary: (...args: unknown[]) => backendSummary(...args) } },
         { provide: SneatAuthStateService, useValue: { authState: auth } },
         {
           provide: DatatugStoreFirestoreService,
@@ -114,5 +118,24 @@ describe('shared metadata auth and scope isolation', () => {
     service.watch(ref).subscribe({ error: (e) => (error = e) });
     expect(error).toBeTruthy();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  describe('a private DataTug Cloud project (not rules-readable metadata)', () => {
+    it('falls back to the backend project_summary and keeps dedicatedSpace', () => {
+      const summary = vi.fn(() => of({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true }));
+      backendSummary = summary;
+      const values: unknown[] = [];
+      service.watch(a).subscribe((v) => values.push(v));
+      streams[0].error({ code: 'permission-denied' });
+      expect(summary).toHaveBeenCalledWith(a);
+      expect(values.at(-1)).toEqual({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true });
+    });
+
+    it('stays unavailable when the backend refuses too', () => {
+      const values: unknown[] = [];
+      service.watch(a).subscribe((v) => values.push(v));
+      streams[0].error({ code: 'permission-denied' });
+      expect(values.at(-1)).toBeUndefined();
+    });
   });
 });

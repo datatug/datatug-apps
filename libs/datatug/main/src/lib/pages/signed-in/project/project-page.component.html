@@ -187,6 +187,8 @@
           />
         }
       </section>
+    }
+    @if (!everythingFailed() && (!project()?.ref?.spaceID || spaceOverview())) {
       <ion-segment
         class="overview-tabs"
         aria-label="Project overview sections"
@@ -226,7 +228,7 @@
 
     @if (everythingFailed()) {
       <!-- shown above -->
-    } @else if (project()?.ref?.spaceID) {
+    } @else if (project()?.ref?.spaceID && !spaceOverview()) {
       <ion-card>
         <ion-item-divider color="light">
           <ion-label
@@ -257,7 +259,7 @@
         }
       </ion-card>
     } @else if (activeTab() === 'boards') {
-      @if (projectAssetsUnsupported()) {
+      @if (projectAssetsUnsupported() && !cloudProject()) {
         <sneat-datatug-list-card
           cardTitle="Boards"
           [titleHref]="sectionHref().boards"
@@ -343,7 +345,9 @@
         [projectRef]="project()?.ref"
       />
     } @else if (activeTab() === 'databases') {
-      @if (projectItemsUnsupported()) {
+      @if (cloudProject()) {
+        <sneat-datatug-space-project-databases [projectRef]="project()?.ref" />
+      } @else if (projectItemsUnsupported()) {
         <sneat-datatug-list-card
           cardTitle="Databases"
           [titleHref]="sectionHref().servers"

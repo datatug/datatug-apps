@@ -38,6 +38,11 @@ describe('Space-qualified metadata addresses', () => {
     'incidents',
     'incidents/new',
     'incidents/detective-incidents-9c561d36/INC-1',
+    // A DataTug Cloud project's own pages (first-cloud-project-journey).
+    'chat',
+    'query',
+    'browser-db/chinook-sqlite',
+    'browser-db/chinook-sqlite/table/Customer',
   ])('round trips %s without losing Space ownership', (page) => {
     const url = tryProjectUrl(ref, page);
     expect(url).toBe(
@@ -53,8 +58,11 @@ describe('Space-qualified metadata addresses', () => {
     'watch/a/b',
     'watch/' + 'x'.repeat(129),
     'work/' + 'x'.repeat(129),
-    'query',
-    'chat',
+    'browser-db',
+    'browser-db/bad.id',
+    'browser-db/chinook-sqlite/table',
+    'browser-db/chinook-sqlite/rows/Customer',
+    'chat/extra',
     'env/local',
     'meanings/unknown',
     'meanings/entity/extra',
@@ -74,6 +82,17 @@ describe('Space-qualified metadata addresses', () => {
     expect(
       parseProjectUrl(`/space/S1/store/firestore/project/same/${page}`),
     ).toMatchObject({ ok: false });
+  });
+  it('writes a table name with a space as one encoded segment and reads it back', () => {
+    const url = tryProjectUrl(ref, ['browser-db', 'northwind-sqlite', 'table', 'Order Details']);
+    expect(url).toBe('/space/S1/store/firestore/project/same/browser-db/northwind-sqlite/table/Order%20Details');
+    expect(parseProjectUrl(url as string)).toMatchObject({ ok: true, ...ref });
+    expect(tryProjectUrl(ref, ['browser-db', 'northwind-sqlite', 'table', 'a/b'])).toMatchObject({ ok: false });
+    // The same table-name rule as the Space route's matcher.
+    expect(tryProjectUrl(ref, ['browser-db', 'c', 'table', 'price$'])).toBe('/space/S1/store/firestore/project/same/browser-db/c/table/price%24');
+    for (const bad of ['-lead', ' lead', '$x', 'a.b', 'x'.repeat(129)])
+      expect(tryProjectUrl(ref, ['browser-db', 'c', 'table', bad])).toMatchObject({ ok: false });
+    expect(parseProjectUrl('/space/S1/store/firestore/project/same/browser-db/c/table/Order+Details')).toMatchObject({ ok: false });
   });
   it('keeps a folder-qualified query id as one encoded page segment', () => {
     const url = tryProjectUrl(ref, ['query', 'folder/q']);
