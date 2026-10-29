@@ -438,10 +438,12 @@ function classify(error: unknown, what: string): Parts {
   }
   if (status !== undefined && status >= 400) {
     // 400, 409, 410, 422 ...: the service understood the request and refused it. Pressing Retry repeats it.
+    // Most of these come from a request DataTug made on its own (loading a page), not from anything typed, so
+    // the words name what was being loaded and never send the visitor back to check their input.
     return {
       kind: 'invalid',
-      title: 'That request was not accepted',
-      hint: 'Go back and check what was entered, then try again.',
+      title: `${capitalize(service)} did not accept the request for ${what}`,
+      hint: 'This is most likely a problem in DataTug, not something you did. If it keeps happening, copy Details and send them to support.',
       retryable: false,
       expected: true,
       report: 'warning',
@@ -506,9 +508,17 @@ export const isPageLevelError = (error: unknown): boolean =>
 export const reportLevelOf = (error: unknown): FriendlyError['report'] =>
   classify(error, 'this page').report;
 
-/** The text the Details disclosure copies for support: code, the reference when reported, and the cause. */
-export function errorReport(error: FriendlyError): string {
+/**
+ * The text the Details disclosure copies for support: the words shown (title and hint), the code, the reference
+ * when reported, and the cause. Pass the words the screen actually showed when a caller overrode them.
+ */
+export function errorReport(
+  error: FriendlyError,
+  shown: Pick<FriendlyError, 'title' | 'hint'> = error,
+): string {
   return [
+    shown.title,
+    shown.hint,
     `Code: ${error.code}`,
     ...(error.reported ? [`Reference: ${error.reference}`] : []),
     ...(error.detail ? [`Cause: ${error.detail}`] : []),

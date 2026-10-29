@@ -61,6 +61,17 @@ describe('ProjectAssetsReadService', () => {
     });
   });
 
+  it('answers a personal cloud project with empty lists instead of a read the API refuses without a Space', async () => {
+    const service = TestBed.inject(ProjectAssetsReadService);
+    const ref = { storeId: 'firestore', projectId: 'N4qxYiAK' };
+    await expect(firstValueFrom(service.boards(ref))).resolves.toEqual([]);
+    await expect(firstValueFrom(service.entities(ref))).resolves.toEqual([]);
+    await expect(firstValueFrom(service.environments(ref))).resolves.toEqual([]);
+    expect(api.boards).not.toHaveBeenCalled();
+    expect(api.entities).not.toHaveBeenCalled();
+    expect(api.environments).not.toHaveBeenCalled();
+  });
+
   it('reads unqualified local overview assets from the working copy without a branch probe', async () => {
     const ref = { storeId: 'http-127.0.0.1:44082', projectId: 'demo' };
     const service = TestBed.inject(ProjectAssetsReadService);
@@ -85,7 +96,6 @@ describe('ProjectAssetsReadService', () => {
         branch: 'topic',
         projectApi: 'local' as const,
       },
-      { storeId: 'firestore', projectId: 'demo' },
     ]) {
       await firstValueFrom(service.boards(ref));
       await firstValueFrom(service.environments(ref));

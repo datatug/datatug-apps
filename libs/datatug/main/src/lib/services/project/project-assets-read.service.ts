@@ -92,6 +92,18 @@ export class ProjectAssetsReadService {
     return ref.spaceID !== undefined || isSharedProjectRef(ref);
   }
 
+  /**
+   * A personal DataTug cloud project (Firestore, no Space). The API serves Firestore assets only for Space
+   * projects and answers 400 to a read without `spaceID`, so its boards, entities and environments are empty.
+   */
+  private isPersonalCloud(ref: IProjectRef): boolean {
+    return (
+      ref.storeId === 'firestore' &&
+      ref.spaceID === undefined &&
+      ref.projectApi === undefined
+    );
+  }
+
   private isUnqualifiedLocal(ref: IProjectRef): boolean {
     return (
       ref.branch === undefined &&
@@ -139,6 +151,7 @@ export class ProjectAssetsReadService {
       return this.hosted.boards(ref, environment || '');
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
+    if (this.isPersonalCloud(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -231,6 +244,7 @@ export class ProjectAssetsReadService {
   entities(ref: IProjectRef): Observable<ProjectEntityBrief[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
+    if (this.isPersonalCloud(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -295,6 +309,7 @@ export class ProjectAssetsReadService {
   legacyEnvironments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
+    if (this.isPersonalCloud(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>

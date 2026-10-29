@@ -313,6 +313,29 @@ describe('friendlyError', () => {
     }
   });
 
+  it('words a refused load by what was being loaded, never as a mistake the visitor typed', () => {
+    const e = friendlyError(
+      { status: 400, url: 'https://api.sneat.app/v0/datatug/boards/all_boards' },
+      'this project',
+    );
+    expect(e.title).toBe('DataTug did not accept the request for this project');
+    expect(e.hint).not.toMatch(/what was entered|go back/i);
+    expect(e.hint).toMatch(/support/);
+  });
+
+  it('copies the words shown on screen with the code', () => {
+    const e = friendlyError({ status: 400 }, 'this project');
+    const report = errorReport(e).split('\n');
+    expect(report[0]).toBe(e.title);
+    expect(report[1]).toBe(e.hint);
+    expect(report).toContain('Code: HTTP-400');
+    expect(
+      errorReport(e, { title: 'Boards failed', hint: 'Shown hint' })
+        .split('\n')
+        .slice(0, 2),
+    ).toEqual(['Boards failed', 'Shown hint']);
+  });
+
   it('reports outages as warnings, a crash as an error, a visitor situation not at all', () => {
     expect(reportLevelOf({ status: 503 })).toBe('warning');
     expect(reportLevelOf(new Error('Request timed out'))).toBe('warning');

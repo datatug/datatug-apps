@@ -33,6 +33,7 @@ import {
   IonSelectOption,
   IonTitle,
   IonToolbar,
+  ToastController,
 } from '@ionic/angular';
 import { SpaceService, SpaceServiceModule } from '@sneat/space-services';
 import {
@@ -144,6 +145,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly demoContinuations = inject(DemoProjectContinuationService);
   private demoContinuation?: string;
   private readonly nav = inject(DatatugNavService);
+  private readonly toasts = inject(ToastController);
   readonly store = signal<'cloud' | 'github'>('cloud');
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -1323,6 +1325,24 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       undefined,
       { replaceUrl: true },
     );
+    this.announceCreated();
+  }
+
+  /** Says the project exists, so a slow or failing section on its first page never reads as a failed create. */
+  private announceCreated(): void {
+    const title = this.title().trim();
+    void this.toasts
+      .create({
+        message: title
+          ? `Project "${title}" was successfully created.`
+          : 'Project was successfully created.',
+        color: 'success',
+        position: 'top',
+        duration: 10000,
+        buttons: [{ text: 'Close', role: 'cancel' }],
+      })
+      .then((toast) => toast.present())
+      .catch(() => undefined);
   }
 
   protected async signInToContinue(): Promise<void> {
