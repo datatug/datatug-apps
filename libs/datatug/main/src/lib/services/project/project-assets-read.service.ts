@@ -6,6 +6,7 @@ import {
   Observable,
   catchError,
   defer,
+  filter,
   from,
   mergeMap,
   map,
@@ -87,6 +88,24 @@ export class ProjectAssetsReadService {
   private readonly hosted = inject(ProjectAssetsApiService);
   private readonly project = inject(ProjectService);
   private readonly github = inject(GithubProjectReaderService);
+
+  /**
+   * Emits when a board is saved in this project and environment, so a list of its boards can be read again. A
+   * board saved in another project, Space, branch or environment does not emit.
+   */
+  boardsChanged(ref: IProjectRef, environment: string): Observable<void> {
+    return this.hosted.boardSaved$.pipe(
+      filter(
+        (saved) =>
+          saved.environment === environment &&
+          saved.ref.storeId === ref.storeId &&
+          saved.ref.spaceID === ref.spaceID &&
+          saved.ref.projectId === ref.projectId &&
+          saved.ref.branch === ref.branch,
+      ),
+      map(() => undefined),
+    );
+  }
 
   private githubProject(ref: IProjectRef): Observable<string> {
     return defer(() => of(githubProjectAddressForRef(ref)));

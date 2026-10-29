@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom, of } from 'rxjs';
 import { DatatugApiService } from '../base/datatug-api.service';
 
 import { EnvironmentService } from './environment.service';
@@ -51,5 +53,53 @@ describe('EnvironmentService DataTug API base URL', () => {
       } as CreateNamedRequest)
       .subscribe();
     expectDatatugApiRequest('POST', 'datatug/environment/create_environment');
+  });
+});
+
+describe('EnvironmentService.getEnvSummary for a project with no local agent', () => {
+  const storeGet = vi.fn(() => of({ id: 'dev', title: 'Dev', dbServers: [] }));
+  const http = { get: vi.fn(), post: vi.fn() };
+  const api = { get: vi.fn(), post: vi.fn() };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    TestBed.configureTestingModule({
+      providers: [
+        EnvironmentService,
+        { provide: ProjectContextService, useValue: { current: undefined, setCurrent: vi.fn() } },
+        { provide: DatatugApiService, useValue: api },
+        { provide: HttpClient, useValue: http },
+        { provide: ProjectService, useValue: {} },
+        { provide: StoreApiService, useValue: { get: storeGet } },
+      ],
+    });
+  });
+
+  it.each([
+    ['a Space project', { storeId: 'firestore', spaceID: 'space-1', projectId: 'p1' }],
+    ['a personal Cloud project', { storeId: 'firestore', projectId: 'p1' }],
+    ['a project on the cloud project API', { storeId: 'agent', projectId: 'p1', projectApi: 'cloud' as const }],
+  ])('makes no request, and none to localhost, for %s', async (_name, ref) => {
+    const summary = await firstValueFrom(
+      TestBed.inject(EnvironmentService).getEnvSummary(ref, 'dev'),
+    );
+    expect(summary).toEqual({ id: 'dev', title: 'dev' });
+    expect(storeGet).not.toHaveBeenCalled();
+    expect(http.get).not.toHaveBeenCalled();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('still asks the local agent for the environment summary of an agent project', async () => {
+    await firstValueFrom(
+      TestBed.inject(EnvironmentService).getEnvSummary(
+        { storeId: 'http-localhost:8989', projectId: 'p1' },
+        'dev',
+        true,
+      ),
+    );
+    expect(storeGet).toHaveBeenCalledWith(
+      'http-localhost:8989',
+      '/environment-summary',
+      { params: { proj: 'p1', env: 'dev' } },
+    );
   });
 });
