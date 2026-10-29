@@ -10,7 +10,10 @@ import {
   OnDestroy,
   inject,
   input,
+  signal,
 } from '@angular/core';
+import { addIcons } from 'ionicons';
+import { archiveOutline, chevronDown, chevronUp } from 'ionicons/icons';
 import {
   IonButton,
   IonButtons,
@@ -104,6 +107,9 @@ export class MyDatatugProjectsComponent implements OnDestroy {
 
   private readonly destroyed = new Subject<void>();
   public projects?: IProjectAndStore[];
+  /** Archived personal cloud projects, listed apart under a collapsed "Archived" row. */
+  protected readonly archivedProjects = signal<IProjectAndStore[]>([]);
+  protected readonly showArchived = signal(false);
   // The shared demo lives in datatug/datatug-demo-project/demo-project-1.
   // Its nested project id and address come from DEMO_PROJECT_REF.
   public demoProjects: IDatatugProjectBriefWithIdAndStoreRef[] = [
@@ -133,6 +139,7 @@ export class MyDatatugProjectsComponent implements OnDestroy {
   }
 
   constructor() {
+    addIcons({ archiveOutline, chevronDown, chevronUp });
     ensureImagePlaceholderStyles(inject(DOCUMENT));
     // OnPush + markForCheck: state is driven by an observable, so the component
     // is only re-checked when its own data emits (not when an unrelated change
@@ -147,7 +154,11 @@ export class MyDatatugProjectsComponent implements OnDestroy {
             !!datatugUserState?.record || datatugUserState.record === null;
           const { record } = datatugUserState;
           if (record || record == null) {
-            this.projects = allUserProjectsAsFlatList(record?.datatug?.stores);
+            const all = allUserProjectsAsFlatList(record?.datatug?.stores);
+            this.projects = all.filter((item) => !item.project.archived);
+            this.archivedProjects.set(
+              all.filter((item) => item.project.archived),
+            );
           }
           if (datatugUserState.status === 'notAuthenticated') {
             forgetProjectCount();
