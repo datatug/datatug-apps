@@ -80,9 +80,12 @@ test('malformed demo log entries explain and clear retained identifier filters',
   await expect(
     page.getByRole('status').filter({ hasText: 'No entries matched' }),
   ).toBeVisible();
-  await page
-    .getByRole('checkbox', { name: /Include untimed or malformed entries/ })
-    .check();
+  // An ion-checkbox updates aria-checked after its re-render, which Playwright's check() verifies too early.
+  const untimed = page.getByRole('checkbox', {
+    name: /Include untimed or malformed entries/,
+  });
+  await untimed.click();
+  await expect(untimed).toBeChecked();
   await expect(
     page.getByText(/Order ID, correlation, severity filters still apply/),
   ).toBeVisible();
