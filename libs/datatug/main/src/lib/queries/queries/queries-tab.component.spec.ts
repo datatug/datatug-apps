@@ -14,6 +14,9 @@ import {
   QueriesService,
 } from '../queries.service';
 import { IQueryFolder, QueryType } from '../../models/definition/query-def';
+import { ProjectMutationService } from '../../services/project/project-mutation.service';
+import { isReadOnlyDemoProject } from '../../services/project/project-mutation-policy';
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
@@ -54,6 +57,7 @@ describe('QueriesTabComponent', () => {
         { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(), deleteQueryFolder: vi.fn(() => of(undefined)), createQueryFolder: vi.fn() } },
         { provide: AlertController, useValue: {create: vi.fn()} },
         { provide: ProjectLifecycleService, useValue: lifecycle },
+        { provide: ProjectMutationService, useValue: {isDemo: isReadOnlyDemoProject, allow: vi.fn(async () => false)} },
         { provide: SneatAuthStateService, useValue: {authState: account} },
         { provide: AgentContextService, useValue: {contextFor: () => ({securityContextId: security})} },
         {
@@ -96,6 +100,51 @@ describe('QueriesTabComponent', () => {
     return response;
   }
   function root(folder: IQueryFolder): IQueryFolder { return {id: '~', items: [], folders: [folder]}; }
+  it.each([false, true])('binds shared Query Manage to the exact loaded row and full nested path (filtered=%s)', async filtered => {
+    const response = startFolderLoad();
+    const query = {id: 'q', title: 'Nested query', request: {queryType: QueryType.SQL}};
+    response.next(root({id: 'reports', items: filtered ? [] : [query], folders: [{id: 'nested', items: [query]}]}));
+    await fixture.whenStable();
+    const folders = filtered ? ['~', 'reports', 'nested'] : undefined;
+    expect(component.canManageQuery({...query}, folders)).toBe(false);
+    await component.manageQuery({...query}, folders); expect(lifecycle.manage).not.toHaveBeenCalled();
+    await component.manageQuery(query, folders);
+    expect(lifecycle.manage).toHaveBeenCalledWith({storeId: 'local', projectId: 'p'}, {kind: 'query', id: filtered ? 'reports/nested/q' : 'reports/q'}, 'Nested query', {scopeCurrent: expect.any(Function)});
+    expect(lifecycle.manage.mock.calls[0][3].scopeCurrent()).toBe(true);
+  });
+  it.each(['account', 'status', 'agent', 'read', 'folder', 'project', 'destroy'] as const)('discards Query Manage completion after %s changes', async change => {
+    const response = startFolderLoad(), query = {id: 'q', request: {queryType: QueryType.SQL}};
+    response.next(root({id: 'reports', items: [query], folders: []})); await fixture.whenStable();
+    let resolve!: (value: {refresh: boolean}) => void;
+    lifecycle.manage.mockImplementationOnce(() => new Promise(answer => {resolve = answer;}));
+    const pending = component.manageQuery(query), current = lifecycle.manage.mock.calls[0][3].scopeCurrent;
+    const retry = vi.spyOn(component, 'retryLoad');
+    if (change === 'account' || change === 'status') account.next({status: change === 'status' ? 'pending' : 'authenticated', user: {uid: change === 'account' ? 'bob' : 'alice'}});
+    if (change === 'agent') security.set('session-2');
+    if (change === 'read') component.retryLoad();
+    if (change === 'folder') component.currentFolder = {...component.currentFolder};
+    if (change === 'project') component.project.set({ref: {storeId: 'local', projectId: 'other'}} as IProjectContext);
+    if (change === 'destroy') fixture.destroy();
+    expect(current()).toBe(false); retry.mockClear(); resolve({refresh: true}); await pending;
+    expect(retry).not.toHaveBeenCalled();
+  });
+  it('never sends a personal Query identity to the shared lifecycle provider', async () => {
+    fixture.componentRef.setInput('rootFolder', 'personal');
+    const response = startFolderLoad(), query = {id: 'q', request: {queryType: QueryType.SQL}};
+    response.next(root({id: 'reports', items: [query]})); await fixture.whenStable();
+    expect(component.sharedQueryRows()).toBe(false); expect(component.canManageQuery(query)).toBe(false);
+    await component.manageQuery(query); expect(lifecycle.manage).not.toHaveBeenCalled();
+  });
+  it('routes explicit shared demo Edit through Fork while keeping ordinary row navigation and personal editing separate', () => {
+    const query = {id: 'q', request: {queryType: QueryType.SQL}};
+    component.project.set({ref: DEMO_PROJECT_REF} as IProjectContext);
+    const mutation = TestBed.inject(ProjectMutationService), navigation = TestBed.inject(DatatugNavService);
+    component.goQuery(query, 'edit'); expect(mutation.allow).toHaveBeenCalledWith(DEMO_PROJECT_REF, 'Edit query');
+    expect(navigation.goQuery).not.toHaveBeenCalled();
+    component.goQuery(query); expect(navigation.goQuery).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('rootFolder', 'personal'); component.goQuery(query, 'edit');
+    expect(navigation.goQuery).toHaveBeenCalledTimes(2); expect(mutation.allow).toHaveBeenCalledOnce();
+  });
   it('keeps the loaded folder and open review valid across unrelated transport and title updates', async () => {
     const status = signal('ready');
     const service = TestBed.inject(QueriesService);
@@ -662,6 +711,17 @@ describe('QueriesTabComponent — query type chips', () => {
       (c: Element) => c.textContent?.trim() === label,
     ) as HTMLElement;
 
+  it.each([false, true])('keeps Query Manage outside the row navigation in both folder views (filtered=%s)', async filtered => {
+    const tab = fixture.componentInstance, manage = vi.spyOn(tab, 'manageQuery').mockResolvedValue(undefined);
+    if (filtered) { fixture.nativeElement.querySelector('.folder-filter ion-input').dispatchEvent(new CustomEvent('ionInput', {detail: {value: 'Sql one'}, bubbles: true})); await fixture.whenStable(); }
+    const button = fixture.nativeElement.querySelector('ion-button[title="Manage query"]') as HTMLElement & {disabled: boolean};
+    expect(button).toBeTruthy(); expect(button.disabled).toBe(false);
+    expect(button.closest('.query-row-main')).toBeNull();
+    expect(button.style.minHeight).toBe('44px'); expect(button.style.minWidth).toBe('44px');
+    button.click();
+    expect(manage).toHaveBeenCalledWith(filtered ? folder.items.find(query => query.id === 'sql-one') : tab.typedItems[0], ...(filtered ? [['~']] : []));
+    expect(TestBed.inject(DatatugNavService).goQuery).not.toHaveBeenCalled();
+  });
   it('lists every query until a type chip is switched on, then only the chosen types', async () => {
     expect(rows()).toBe(2);
     chip('HTTP').click();

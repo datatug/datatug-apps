@@ -1,5 +1,5 @@
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
-import { projectServerId } from '../../../project/lifecycle/project-server-identity';
+import { projectServerKey, PROJECT_SERVER_LIFECYCLE_UNAVAILABLE } from '../../../project/lifecycle/project-server-identity';
 import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { ProjectDatabase } from '../../../models/definition/project';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
@@ -644,7 +644,7 @@ export class ServersPageComponent implements OnDestroy {
     const current = () => epoch === this.loadEpoch && this.target() === target && !!this.dbServers()?.includes(dbServer);
     this.setDeleting(id, true);
     try {
-      const result = await this.lifecycle.manage(target, {kind: 'server', id}, id, {scopeCurrent: current});
+      const result = await this.lifecycle.manage(target, {kind: 'server', id}, id, {scopeCurrent: current, unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE});
       if (current() && result?.refresh) this.loadDbServers(target, epoch);
     } catch (error) { if (epoch === this.loadEpoch) this.errorLogger.logError(error, 'Failed to open database server usage'); }
     finally { if (epoch === this.loadEpoch) this.setDeleting(id, false); }
@@ -948,8 +948,8 @@ export class ServersPageComponent implements OnDestroy {
   }
 }
 
-const serverId = projectServerId;
-const serverKey = projectServerId;
+const serverId = projectServerKey;
+const serverKey = projectServerKey;
 
 const serverLocation = (server: IDbServer): string =>
   server.path?.trim() ||

@@ -40,7 +40,7 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
 import { IProjectRef } from '../../../core/project-context';
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
 import { projectItemScope } from '../../../project/lifecycle/project-item-scope';
-import { projectServerId } from '../../../project/lifecycle/project-server-identity';
+import { projectServerKey, PROJECT_SERVER_LIFECYCLE_UNAVAILABLE } from '../../../project/lifecycle/project-server-identity';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { ellipsisVertical } from 'ionicons/icons';
 import { PageContentComponent } from '../../../components/page-content/page-content.component';
@@ -189,7 +189,7 @@ export class DbserverPageComponent implements OnDestroy {
     this.reads.add(this.dbServerService.getDbServers(project).subscribe({
       next: rows => {
         if (!current()) return;
-        const declared = rows.find(row => projectServerId(row.dbServer) === projectServerId(server));
+        const declared = rows.find(row => projectServerKey(row.dbServer) === projectServerKey(server));
         if (!declared) { this.declarationError.set('This server is not declared in this project. Return to Servers to choose one.'); return; }
         this.declaredServer.set(declared.dbServer); this.loadedScope.set(identity);
       },
@@ -207,8 +207,8 @@ export class DbserverPageComponent implements OnDestroy {
     const current = () => !this.destroyRef.destroyed && identity === this.scope() && server === this.declaredServer();
     this.managing.set(true); this.managementError.set('');
     try {
-      const id = projectServerId(server);
-      const result = await this.injector.get(ProjectLifecycleService).manage(project, {kind: 'server', id}, server.host || server.path || id, {scopeCurrent: current});
+      const id = projectServerKey(server);
+      const result = await this.injector.get(ProjectLifecycleService).manage(project, {kind: 'server', id}, server.host || server.path || id, {scopeCurrent: current, unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE});
       if (!current() || !result?.refresh) return;
       if (result.action === 'archive' || result.action === 'delete') this.injector.get(DatatugNavService).goProject({ref: project}, 'servers', {replaceUrl: true});
       else this.loadData();

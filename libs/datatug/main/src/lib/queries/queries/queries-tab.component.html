@@ -113,7 +113,7 @@
         [createdAt]="item.query.createdAt"
         [detail]="false"
         [loadText]="textLoader(item.query, item.folders)"
-        (opened)="goQuery(item.query, 'edit', item.folders)"
+        (opened)="goQuery(item.query, undefined, item.folders)"
       >
         @if (item.folders.length) {
           <p queryRowSubtitle>
@@ -125,6 +125,12 @@
             </code>
           </p>
         }
+        <ion-buttons slot="end" class="ion-no-margin" queryRowActions>
+          <ion-button color="medium" title="Edit" aria-label="Edit" style="min-width:44px;min-height:44px" (click)="$event.stopPropagation(); goQuery(item.query, 'edit', item.folders)"><ion-icon slot="icon-only" name="create-outline" /></ion-button>
+          @if (sharedQueryRows()) {
+            <ion-button color="medium" title="Manage query" aria-label="Manage query" style="min-width:44px;min-height:44px" [disabled]="!canManageQuery(item.query, item.folders)" (click)="$event.stopPropagation(); manageQuery(item.query, item.folders)"><ion-icon slot="icon-only" name="ellipsis-vertical" /></ion-button>
+          }
+        </ion-buttons>
       </sneat-datatug-query-list-item>
     }
   }
@@ -158,7 +164,11 @@
           }
         }
         <ion-buttons slot="end" class="ion-no-margin" queryRowActions>
+          @if (sharedQueryRows()) {
+            <ion-button color="medium" title="Manage query" aria-label="Manage query" style="min-width:44px;min-height:44px" [disabled]="!canManageQuery(query)" (click)="$event.stopPropagation(); manageQuery(query)"><ion-icon slot="icon-only" name="ellipsis-vertical" /></ion-button>
+          }
           <ion-button
+            style="min-width:44px;min-height:44px"
             color="medium"
             title="Edit"
             aria-label="Edit"

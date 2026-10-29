@@ -3,6 +3,8 @@ import { Router } from '@angular/router';
 import { ModalController } from '@ionic/angular';
 import { ProjectItemCreationService } from './project-item-creation.service';
 import { NewItemDestinationComponent } from '../../project/new-project/new-item-destination.component';
+import { LocalBoardCreateDialogComponent } from '../../project/new-project/local-board-create-dialog.component';
+import { ProjectContextService } from './project-context.service';
 import { AddDbServerComponent } from '../../db/modals/add-db-serve/add-db-server.component';
 
 describe('project item creation entry', () => {
@@ -20,4 +22,23 @@ describe('project item creation entry', () => {
     expect(navigateByUrl).toHaveBeenCalledWith('/space/s/store/firestore/project/p/meanings/new-entity');
     expect(present).toHaveBeenCalledTimes(2);
   });
+  it('owns a unique local board modal and blocks backdrop/Escape dismissals while its POST is pending', async () => {
+    const present = vi.fn(async () => undefined), create = vi.fn(async (options: unknown) => { expect(options).toBeDefined(); return {present}; });
+    const router = {url: '/store/localhost:8989/project/mine', navigateByUrl: vi.fn()};
+    TestBed.configureTestingModule({providers: [{provide: ModalController, useValue: {create}}, {provide: Router, useValue: router}]});
+    const ref = {storeId: 'localhost:8989', projectId: 'mine'};
+    TestBed.inject(ProjectContextService).setCurrent(ref);
+    await TestBed.inject(ProjectItemCreationService).open(ref, 'board');
+    const options = create.mock.calls[0][0] as {id: string; component: unknown; componentProps: {modalId: string; pendingChanged: (value: boolean) => void}; canDismiss: (_: unknown, role?: string) => Promise<boolean>};
+    expect(options.component).toBe(LocalBoardCreateDialogComponent);
+    expect(options.id).toMatch(/^local-board-create-/); expect(options.componentProps.modalId).toBe(options.id);
+    expect(await options.canDismiss(undefined, 'backdrop')).toBe(true);
+    options.componentProps.pendingChanged(true);
+    expect(await options.canDismiss(undefined, 'backdrop')).toBe(false);
+    expect(await options.canDismiss(undefined)).toBe(false);
+    expect(await options.canDismiss(undefined, 'created')).toBe(true);
+    options.componentProps.pendingChanged(false);
+    expect(await options.canDismiss(undefined, 'cancel')).toBe(true); expect(present).toHaveBeenCalledOnce();
+  });
+
 });

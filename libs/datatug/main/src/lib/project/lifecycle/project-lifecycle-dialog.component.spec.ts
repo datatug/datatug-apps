@@ -1,3 +1,4 @@
+import { PROJECT_SERVER_LIFECYCLE_UNAVAILABLE } from './project-server-identity';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { NavigationStart, Router } from '@angular/router';
@@ -110,6 +111,19 @@ describe('single-item project lifecycle review', () => {
       'scope-changed',
       'project-lifecycle-dialog',
     );
+  });
+  it('keeps legacy server UI keys unavailable without a guessed canonical lifecycle request', async () => {
+    api.lifecycleReview.mockClear(); api.lifecycleChange.mockClear();
+    const server = TestBed.runInInjectionContext(() => new ProjectLifecycleDialogComponent());
+    server.projectRef = component.projectRef;
+    server.object = {kind: 'server', id: 'sqlserver/db1///data/native.db'};
+    server.unavailableReason = PROJECT_SERVER_LIFECYCLE_UNAVAILABLE;
+    server.ngOnInit(); await server.load();
+    server.review.set({...review(), target: {ref: server.object, archived: true}, canArchive: true, canRestore: true, canDelete: true});
+    for (const action of ['archive', 'restore', 'delete'] as const) { server.confirming.set(action); await server.apply(); }
+    expect(api.lifecycleReview).not.toHaveBeenCalled(); expect(api.lifecycleChange).not.toHaveBeenCalled();
+    expect(server.canArchive()).toBe(false); expect(server.canRestore()).toBe(false); expect(server.canDelete()).toBe(false);
+    server.ngOnDestroy();
   });
   it('keeps unsupported external coordinator lifecycle unavailable without an API call', () => {
     api.lifecycleReview.mockClear();

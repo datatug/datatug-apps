@@ -2,6 +2,7 @@ import { AlertController } from '@ionic/angular';
 import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
 import { equalProjectRef } from '../../core/project-context';
 import { DemoMutationActionsComponent } from '../../project/new-project/demo-mutation-actions.component';
+import { ProjectMutationService } from '../../services/project/project-mutation.service';
 import { QueriesUiService } from '../queries-ui.service';
 import { ErrorStateComponent } from '../../components/error-state/error-state.component';
 import { TitleCasePipe } from '@angular/common';
@@ -158,6 +159,7 @@ export class QueriesTabComponent {
   readonly project = model<IProjectContext>();
 
   readonly managingFolder = signal(false);
+  readonly managingQuery = signal('');
   readonly creatingFolder = signal(false);
   /** Query types switched on in the chips; none selected means every type. */
   public selectedTypes: ReadonlySet<string> = new Set();
@@ -457,6 +459,11 @@ export class QueriesTabComponent {
   // this.currentFolder.path (always populated, the same "~"-prefixed path
   // the folder-tree walk already tracks) when the caller supplies nothing.
   goQuery(q: IQueryDef, action?: 'execute' | 'edit', folders?: string[]): void {
+    const ref = this.project()?.ref;
+    if (action === 'edit' && ref && this.rootFolder() !== 'personal' && this.rootFolder() !== 'bookmarked' && this.injector.get(ProjectMutationService).isDemo(ref)) {
+      void this.injector.get(ProjectMutationService).allow(ref, 'Edit query');
+      return;
+    }
     const segments = folders ?? this.currentFolder.path.split('/');
     const folderId = segments.filter((s) => s && s !== '~').join('/');
     q = { ...q, id: folderId ? `${folderId}/${q.id}` : q.id };
@@ -744,11 +751,37 @@ export class QueriesTabComponent {
     if (folder?.id !== this.currentFolder.id || folder?.items !== this.currentFolder.items || folder?.folders !== this.currentFolder.folders) return undefined;
     return folder;
   }
+  private loadedQueryId(query: IQueryDef, folders?: readonly string[]): string | undefined {
+    if (this.destroyRef.destroyed || (this.rootFolder() && this.rootFolder() !== 'shared') || !this.loadedCurrentFolder()) return undefined;
+    const segments = (folders ?? this.currentFolder.path.split('/')).filter(id => id !== '~');
+    if (segments.some(id => !id || id === '.' || id === '..' || id.includes('/')) || !query.id || ['.', '..'].includes(query.id) || query.id.includes('/')) return undefined;
+    let folder: IQueryFolder | undefined = this.loadedFolderTree()?.tree;
+    for (const id of segments) folder = folder?.folders?.find(child => child.id === id);
+    return folder?.items?.includes(query) ? [...segments, query.id].join('/') : undefined;
+  }
+  public canManageQuery(query: IQueryDef, folders?: readonly string[]): boolean {
+    return !!this.loadedQueryId(query, folders) && !this.managingQuery() && !this.managingFolder() && !this.creatingFolder();
+  }
+  public sharedQueryRows(): boolean { return !this.rootFolder() || this.rootFolder() === 'shared'; }
+  public async manageQuery(query: IQueryDef, folders?: readonly string[]): Promise<void> {
+    const project = this.project(), loaded = this.loadedFolderTree(), folder = this.currentFolder;
+    const id = this.loadedQueryId(query, folders), authority = this.folderAuthority();
+    if (!project || !id || !this.canManageQuery(query, folders)) return;
+    const current = () => !this.destroyRef.destroyed && authority === this.folderAuthority() &&
+      loaded === this.loadedFolderTree() && folder === this.currentFolder && this.loadedQueryId(query, folders) === id;
+    this.managingQuery.set(id); this.folderError.set('');
+    try {
+      const result = await this.injector.get(ProjectLifecycleService).manage(project.ref, {kind: 'query', id}, query.title || query.id, {scopeCurrent: current});
+      if (current() && result?.refresh) this.retryLoad();
+    } catch {
+      if (current()) this.folderError.set('Query usage could not be opened. Try again.');
+    } finally { if (!this.destroyRef.destroyed && this.managingQuery() === id) this.managingQuery.set(''); }
+  }
   public canManageFolder(): boolean {
-    return this.currentFolder.path !== '~' && !!this.loadedCurrentFolder() && !this.managingFolder() && !this.creatingFolder();
+    return this.currentFolder.path !== '~' && !!this.loadedCurrentFolder() && !this.managingFolder() && !this.creatingFolder() && !this.managingQuery();
   }
   public canCreateFolder(): boolean {
-    return this.supportsFolderMutations() && !!this.loadedCurrentFolder() && !this.creatingFolder() && !this.managingFolder();
+    return this.supportsFolderMutations() && !!this.loadedCurrentFolder() && !this.creatingFolder() && !this.managingFolder() && !this.managingQuery();
   }
   private readonly alerts = inject(AlertController);
   async newFolder(): Promise<void> {

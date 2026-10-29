@@ -1131,6 +1131,7 @@ describe("ServersPage clears the delete button's disabled state once deletion co
     expect(manage).not.toHaveBeenCalled();
     const pending = component.deleteDbServer(new Event('click'), dbServer);
     await Promise.resolve();
+    expect(manage.mock.calls[0][3].unavailableReason).toContain('no verified project-wide server identity');
     const guard = manage.mock.calls[0][3].scopeCurrent;
     expect(guard()).toBe(true);
     getDbServers.mockReturnValue(of([]));

@@ -6,6 +6,7 @@ import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { ProjectLifecycleService } from '../../../project/lifecycle/project-lifecycle.service';
+import { PROJECT_SERVER_LIFECYCLE_UNAVAILABLE } from '../../../project/lifecycle/project-server-identity';
 import { IProjectRef } from '../../../core/project-context';
 
 import { DbserverPageComponent } from './dbserver-page.component';
@@ -44,19 +45,20 @@ describe('saved DB server management admission', () => {
     declarations.next([{dbServer: summary, databasesCount: 0}]);
     return {fixture, component: fixture.componentInstance, project, params, query, account, security, manage, declarations, summary};
   }
-  it('retains the declared file path in the graph identity and fences a changed path selector', async () => {
+  it('retains the declared file path in its UI key while presenting lifecycle unavailable and fencing a changed selector', async () => {
     const h = await setup('/data/native.db');
     expect(h.component.dbServer()).toEqual({driver: 'sqlserver', host: 'db1', path: '/data/native.db'});
     expect({enabled: h.component.canManage(), error: h.component.declarationError()}).toEqual({enabled: true, error: ''});
     await h.component.manageServer();
     expect(h.manage.mock.calls[0][1]).toEqual({kind: 'server', id: 'sqlserver/db1///data/native.db'});
+    expect(h.manage.mock.calls[0][3]?.unavailableReason).toBe(PROJECT_SERVER_LIFECYCLE_UNAVAILABLE);
     h.query.next(convertToParamMap({serverPath: '/data/other.db'}));
     await h.component.manageServer(); expect(h.manage).toHaveBeenCalledOnce();
   });
   it('requires a successful declaration read before managing the exact project-wide server', async () => {
     const h = await setup();
     await h.component.manageServer();
-    expect(h.manage).toHaveBeenCalledWith(h.project.value, {kind: 'server', id: 'sqlserver/db1//'}, 'db1', expect.objectContaining({scopeCurrent: expect.any(Function)}));
+    expect(h.manage).toHaveBeenCalledWith(h.project.value, {kind: 'server', id: 'sqlserver/db1//'}, 'db1', expect.objectContaining({scopeCurrent: expect.any(Function), unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE}));
     const current = h.manage.mock.calls[0][3]?.scopeCurrent;
     expect(current?.()).toBe(true);
     h.params.next(convertToParamMap({dbDriver: 'sqlserver', dbServerId: 'db2'}));
