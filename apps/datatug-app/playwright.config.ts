@@ -63,6 +63,10 @@ export default defineConfig({
     // pinned commits and all three browsers: playwright.challenges.config.ts
     // (CI target e2e-challenges). Its specs never run under this config.
     'challenges/**',
+    // Real CouchDB/PostgREST/libSQL services behind Docker global setup: the
+    // dedicated e2e-browser-providers job and
+    // playwright.browser-providers.config.ts own these specs.
+    'browser-providers/**',
   ],
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
@@ -148,6 +152,8 @@ export default defineConfig({
         'journey/**',
         // Own production preview, pins and browser matrix (see the top-level list).
         'challenges/**',
+        // Dedicated e2e-browser-providers job owns their real services (see the top-level list).
+        'browser-providers/**',
       ],
       use: {
         ...devices['Desktop Chrome'],

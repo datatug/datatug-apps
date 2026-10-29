@@ -777,7 +777,7 @@ async function runToFirstPage(page: Page): Promise<void> {
 }
 
 async function assertNoRunFailure(page: Page): Promise<void> {
-  await expect(page.locator('ion-card[color="danger"]')).toHaveCount(0);
+  await expect(page.getByTestId('author-run-error')).toHaveCount(0);
 }
 
 async function storedProfileText(page: Page): Promise<string> {
@@ -2042,7 +2042,7 @@ test('Supabase: configured relations refuse a missing column, a duplicate, a NUL
       expect(response.status()).toBe(200);
       if (refusal.received)
         expect(await response.text()).toMatch(refusal.received);
-      const failure = page.locator('ion-card[color="danger"] [role="alert"]');
+      const failure = page.getByTestId('author-run-error');
       await expect(failure).toBeVisible();
       await expect(failure).toContainText(refusal.message);
       // A refused page is never shown as a successful result: no pager, and no
@@ -2429,7 +2429,7 @@ test('libSQL: configured relations refuse a missing column, a BLOB, an unsafe va
       const receivedText = await response.text();
       if (refusal.received) expect(receivedText).toMatch(refusal.received);
       refusal.wire?.(receivedText);
-      const failure = page.locator('ion-card[color="danger"] [role="alert"]');
+      const failure = page.getByTestId('author-run-error');
       await expect(failure).toBeVisible();
       await expect(failure).toContainText(refusal.message);
       await expect(page.locator('[aria-label="Result pages"]')).toHaveCount(0);
@@ -2597,6 +2597,20 @@ test('libSQL: an ordinary saved filter and order on the native identity pages ev
     expect(secondIds).toEqual(
       Array.from({ length: 50 }, (_, index) => String(201 + index)),
     );
+    // The 50-row page is virtualised: row 250 is in the data (proved by the CSV
+    // above) but its cells are absent from the DOM until the real grid viewport
+    // reaches it, exactly as a person scrolls down with the grid's own
+    // scrollbar. Only this native DOM scroll is added; every data assertion
+    // below stays unchanged.
+    const grid = resultsGrid(page);
+    await grid.locator('.ag-body-vertical-scroll-viewport').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(
+      grid
+        .locator(`.ag-cell[col-id="${identityColumn}"]`)
+        .filter({ hasText: /^250$/u }),
+    ).toBeVisible();
     const lastRow = await nativeRow(page, identityColumn, '250');
     await expect(
       lastRow.locator(`.ag-cell[col-id="${titleColumn}"]`),
