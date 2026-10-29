@@ -62,26 +62,38 @@ function httpFailure(
   if (typeof status !== 'number') return undefined;
   const fields =
     body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  // DataTug's error body nests the code: `{"error":{"code":"invite_invalid"}}`; flat shapes are read too.
+  const nested =
+    fields['error'] && typeof fields['error'] === 'object'
+      ? (fields['error'] as Record<string, unknown>)
+      : {};
   return {
     status,
-    codes: [fields['reason'], fields['error'], fields['code'], body],
+    codes: [
+      nested['code'],
+      nested['reason'],
+      fields['reason'],
+      fields['error'],
+      fields['code'],
+      body,
+    ],
   };
 }
 
-/** `join_project` answering that the caller is already a member (409 `already_member`). */
-export function isAlreadyMemberFailure(error: unknown): boolean {
-  return !!httpFailure(error)?.codes.includes('already_member');
-}
+/** 4xx answers that are about the moment, not the invite: a timeout (408) or a rate limit (429). */
+const RETRYABLE_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 429]);
 
 /**
- * `join_info` refusing the invite itself (a wrong or used pin, an expired or unknown invite: any 4xx). Trying again
- * cannot help, unlike an outage or a network failure.
+ * `join_info` refusing the invite itself (a wrong or used pin, an expired or unknown invite: a 4xx other than 408 and
+ * 429, or `invite_invalid`). Trying again cannot help, unlike an outage, a rate limit or a network failure.
  */
 export function isInviteGoneFailure(error: unknown): boolean {
   const failure = httpFailure(error);
   return (
     !!failure &&
-    ((failure.status >= 400 && failure.status < 500) ||
+    ((failure.status >= 400 &&
+      failure.status < 500 &&
+      !RETRYABLE_CLIENT_STATUSES.has(failure.status)) ||
       failure.codes.includes('invite_invalid'))
   );
 }

@@ -115,8 +115,10 @@ describe('ProjectSharingService', () => {
         () =>
           new HttpErrorResponse({
             status: 402,
+            // The backend's shape: nested code, plus reason and upgradeUrl at the top level.
             error: {
-              error: 'plan_required',
+              error: { code: 'plan_required' },
+              reason: 'plan_required',
               upgradeUrl: 'https://datatug.app/pro',
             },
           }),
@@ -143,7 +145,7 @@ describe('ProjectSharingService', () => {
         () =>
           new HttpErrorResponse({
             status: 403,
-            error: { error: 'invite_invalid' },
+            error: { error: { code: 'invite_invalid' } },
           }),
       ),
     );
@@ -263,5 +265,27 @@ describe('sharing copy', () => {
     expect(new JoinRefusedError('invite_invalid').message).toBe(
       'This invite is no longer valid.',
     );
+  });
+
+  it('reads the nested backend error code on a join', async () => {
+    const get = vi.fn();
+    const post = vi.fn().mockReturnValueOnce(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 403,
+            error: { error: { code: 'invite_invalid' } },
+          }),
+      ),
+    );
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [{ provide: DatatugApiService, useValue: { get, post } }],
+    });
+    const refused = await firstValueFrom(
+      TestBed.inject(ProjectSharingService).joinProject(invite),
+    ).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(JoinRefusedError);
+    expect((refused as JoinRefusedError).reason).toBe('invite_invalid');
   });
 });

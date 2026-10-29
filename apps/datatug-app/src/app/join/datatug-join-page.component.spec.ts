@@ -7,7 +7,6 @@ import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { DatatugJoinPageComponent } from './datatug-join-page.component';
 import {
   JOIN_PROJECT_API,
-  isAlreadyMemberFailure,
   isInviteGoneFailure,
   joinPageRefusal,
 } from './join-project-api';
@@ -288,30 +287,6 @@ describe('DatatugJoinPageComponent', () => {
     );
   });
 
-  it('opens the Overview when join_project says the caller is already a member', async () => {
-    authState.next(signedIn);
-    joinEligibility.mockReturnValueOnce(
-      of({ allowed: true, basis: 'joiner_pro' }),
-    );
-    joinProject.mockReturnValueOnce(
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 409,
-            error: { error: 'already_member' },
-          }),
-      ),
-    );
-    await create(link, 'pin=1234');
-    info.next(joinInfo);
-    await fixture.whenStable();
-    q('join-button')?.click();
-    await fixture.whenStable();
-    expect(navigateByUrl).toHaveBeenCalledWith(
-      '/space/space_1/store/firestore/project/project_1/overview',
-    );
-  });
-
   it('says the invite is no longer valid for a wrong pin, with no retry loop', async () => {
     authState.next(signedIn);
     joinEligibility.mockReturnValueOnce(
@@ -332,7 +307,7 @@ describe('DatatugJoinPageComponent', () => {
         () =>
           new HttpErrorResponse({
             status: 403,
-            error: { error: 'invite_invalid' },
+            error: { error: { code: 'invite_invalid' } },
           }),
       ),
     );
@@ -401,25 +376,26 @@ describe('join invite storage', () => {
 });
 
 describe('join failure helpers', () => {
-  it('tells an already-member answer and a refused invite from other failures', () => {
-    expect(
-      isAlreadyMemberFailure(
-        new HttpErrorResponse({
-          status: 409,
-          error: { code: 'already_member' },
-        }),
-      ),
-    ).toBe(true);
-    expect(isAlreadyMemberFailure(new HttpErrorResponse({ status: 409 }))).toBe(
-      false,
-    );
-    expect(isAlreadyMemberFailure('x')).toBe(false);
+  it('tells a refused invite from a retryable failure', () => {
     expect(isInviteGoneFailure(new HttpErrorResponse({ status: 404 }))).toBe(
       true,
     );
-    expect(isInviteGoneFailure(new HttpErrorResponse({ status: 503 }))).toBe(
-      false,
-    );
+    expect(
+      isInviteGoneFailure(
+        new HttpErrorResponse({
+          status: 400,
+          error: { error: { code: 'invite_invalid' } },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isInviteGoneFailure(
+        new HttpErrorResponse({
+          status: 500,
+          error: { error: { code: 'invite_invalid' } },
+        }),
+      ),
+    ).toBe(true);
     expect(
       isInviteGoneFailure(
         new HttpErrorResponse({
@@ -428,6 +404,10 @@ describe('join failure helpers', () => {
         }),
       ),
     ).toBe(true);
+    for (const status of [408, 429, 503])
+      expect(isInviteGoneFailure(new HttpErrorResponse({ status }))).toBe(
+        false,
+      );
     expect(isInviteGoneFailure(new Error('offline'))).toBe(false);
     expect(isInviteGoneFailure(undefined)).toBe(false);
   });

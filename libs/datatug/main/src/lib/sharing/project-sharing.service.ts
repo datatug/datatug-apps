@@ -161,9 +161,19 @@ export function joinRefusalOf(error: unknown): JoinRefusedError | undefined {
   if (error instanceof JoinRefusedError) return error;
   if (!(error instanceof HttpErrorResponse)) return undefined;
   const body = errorBody(error);
-  const code = [body['reason'], body['error'], body['code']].find(
-    (value) => typeof value === 'string',
-  );
+  // DataTug's error body nests the code (`{"error":{"code":"invite_invalid"}}`, `sharedProjectError`); flat shapes
+  // are read too.
+  const nested =
+    body['error'] && typeof body['error'] === 'object'
+      ? (body['error'] as Record<string, unknown>)
+      : {};
+  const code = [
+    nested['code'],
+    nested['reason'],
+    body['reason'],
+    body['error'],
+    body['code'],
+  ].find((value) => typeof value === 'string');
   if (error.status === 402 || code === 'plan_required')
     return new JoinRefusedError('plan_required', upgradeUrlOf(body));
   if (error.status === 410 || code === 'project_unavailable')

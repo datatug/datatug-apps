@@ -26,7 +26,6 @@ import type { IProjectInvite, JoinEligibility } from '@sneat/datatug-main';
 import {
   JOIN_PROJECT_API,
   JoinPageRefusal,
-  isAlreadyMemberFailure,
   isInviteGoneFailure,
   joinPageRefusal,
 } from './join-project-api';
@@ -405,10 +404,6 @@ export class DatatugJoinPageComponent {
     this.sharing.joinProject(invite).subscribe({
       next: (joined) => this.openProject(joined.spaceID, joined.projectID),
       error: (error: unknown) => {
-        if (isAlreadyMemberFailure(error)) {
-          this.openProject(invite.spaceID, invite.projectID);
-          return;
-        }
         const refusal = joinPageRefusal(error);
         if (refusal) {
           this.joinRefusal.set(refusal);

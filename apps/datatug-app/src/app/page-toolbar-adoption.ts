@@ -26,7 +26,7 @@ import {
   inject,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { IonButton } from '@ionic/angular/ion-button';
 import { IonMenuButton } from '@ionic/angular/ion-menu-button';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -44,14 +44,13 @@ export const BACK_SELECTOR = 'ion-back-button, .page-back-link';
 @Component({
   selector: 'sneat-datatug-adopted-sign-in',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, RouterLink],
+  imports: [IonButton],
   template: `
     @if (signedOut()) {
       <ion-button
         color="primary"
-        routerLink="/login"
-        [queryParams]="signInQueryParams"
         data-testid="page-sign-in"
+        (click)="signIn()"
       >
         Sign in
       </ion-button>
@@ -61,10 +60,16 @@ export const BACK_SELECTOR = 'ion-back-button, .page-back-link';
 export class AdoptedSignInComponent {
   private readonly authStatus = toSignal(inject(SneatAuthStateService).authStatus);
   protected readonly signedOut = computed(() => this.authStatus() === 'notAuthenticated');
-  /** Read once: the component is created when the page's toolbar is adopted, so this is that page's address. */
-  protected readonly signInQueryParams = signInQueryParamsFor(
-    inject(Router, { optional: true })?.url,
-  );
+  private readonly router = inject(Router, { optional: true });
+
+  /**
+   * The address is read at click time, not when the toolbar was adopted: the page may have changed it since (the join
+   * page restores its `#pin`, a project page switches tabs). Only the join page gets a `returnTo`.
+   */
+  protected signIn(): void {
+    const queryParams = signInQueryParamsFor(this.router?.url);
+    void this.router?.navigate(['/login'], queryParams ? { queryParams } : {});
+  }
 }
 
 /**

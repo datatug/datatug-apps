@@ -1,9 +1,10 @@
 import { ApplicationRef, EnvironmentInjector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { of } from 'rxjs';
 import {
+  AdoptedSignInComponent,
   PageToolbarAdoption,
   pageOwnToolbar,
   signInQueryParamsFor,
@@ -107,5 +108,36 @@ describe('signInQueryParamsFor', () => {
     expect(signInQueryParamsFor('/home')).toBeUndefined();
     expect(signInQueryParamsFor('/joined/x')).toBeUndefined();
     expect(signInQueryParamsFor(undefined)).toBeUndefined();
+  });
+});
+
+describe('AdoptedSignInComponent', () => {
+  it('reads the address when clicked, so a join page adopted earlier still returns to itself', async () => {
+    const router = { url: '/home', navigate: vi.fn().mockResolvedValue(true) };
+    TestBed.configureTestingModule({
+      imports: [AdoptedSignInComponent],
+      providers: [
+        { provide: Router, useValue: router },
+        {
+          provide: SneatAuthStateService,
+          useValue: { authStatus: of('notAuthenticated') },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(AdoptedSignInComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const button = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="page-sign-in"]',
+    ) as HTMLElement;
+
+    button.click();
+    expect(router.navigate).toHaveBeenLastCalledWith(['/login'], {});
+
+    router.url = '/join/group?id=invite_1&project=project_1#pin=1234';
+    button.click();
+    expect(router.navigate).toHaveBeenLastCalledWith(['/login'], {
+      queryParams: { returnTo: '/join/group?id=invite_1&project=project_1' },
+    });
   });
 });
