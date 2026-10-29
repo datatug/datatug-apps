@@ -26,6 +26,8 @@ import type { IProjectInvite, JoinEligibility } from '@sneat/datatug-main';
 import {
   JOIN_PROJECT_API,
   JoinPageRefusal,
+  isAlreadyMemberFailure,
+  isInviteGoneFailure,
   joinPageRefusal,
 } from './join-project-api';
 import { projectUrl } from '@datatug/project-address';
@@ -39,7 +41,13 @@ import {
 } from './join-invite-storage';
 
 type JoinPageState =
-  'invalid' | 'loading' | 'ready' | 'info-failed' | 'joining' | 'join-failed';
+  | 'invalid'
+  | 'invite-gone'
+  | 'loading'
+  | 'ready'
+  | 'info-failed'
+  | 'joining'
+  | 'join-failed';
 
 /**
  * DataTug's own join page for a project invite, `/join/:spaceType?id=<inviteID>&project=<projectID>#pin=<pin>`
@@ -98,15 +106,28 @@ type JoinPageState =
               </ion-card-content>
             </ion-card>
           }
-          @case ('info-failed') {
-            <ion-card data-testid="join-info-failed">
+          @case ('invite-gone') {
+            <ion-card data-testid="join-invite-gone">
               <ion-item-divider color="warning">
-                <ion-label>This invite could not be opened</ion-label>
+                <ion-label>This invite is no longer valid</ion-label>
               </ion-item-divider>
               <ion-card-content>
                 <p>
-                  It may have expired or already been used. Ask for a new invite
-                  link.
+                  It may have expired or already been used. Ask the person who
+                  invited you for a new invite link.
+                </p>
+              </ion-card-content>
+            </ion-card>
+          }
+          @case ('info-failed') {
+            <ion-card data-testid="join-info-failed">
+              <ion-item-divider color="warning">
+                <ion-label>The invite could not be loaded</ion-label>
+              </ion-item-divider>
+              <ion-card-content>
+                <p>
+                  DataTug could not be reached. Check your connection and try
+                  again.
                 </p>
                 <ion-button fill="outline" (click)="retry()"
                   >Try again</ion-button
@@ -147,6 +168,11 @@ type JoinPageState =
                         >Upgrade to Pro</ion-button
                       >
                     }
+                  } @else if (refused.reason === 'invite_invalid') {
+                    <p role="status" data-testid="join-invite-invalid">
+                      This invite is no longer valid. Ask the person who invited
+                      you for a new invite link.
+                    </p>
                   } @else {
                     <p role="status" data-testid="join-unavailable">
                       This project is no longer available.
@@ -267,7 +293,7 @@ export class DatatugJoinPageComponent {
       const signedIn = this.signedIn();
       const info = this.info();
       untracked(() => {
-        if (signedIn && info) this.checkEligibility();
+        if (signedIn && info) this.checkMembership();
       });
     });
   }
@@ -308,8 +334,39 @@ export class DatatugJoinPageComponent {
         this.info.set(info);
         this.state.set('ready');
       },
-      error: () => this.state.set('info-failed'),
+      error: (error: unknown) =>
+        this.state.set(
+          isInviteGoneFailure(error) ? 'invite-gone' : 'info-failed',
+        ),
     });
+  }
+
+  /** A member who opens the link again goes straight to the project; anyone else gets the eligibility check. */
+  private checkMembership(): void {
+    const invite = this.projectInvite();
+    if (!invite) return;
+    this.eligibilityRead?.unsubscribe();
+    this.eligibilityRead = this.sharing
+      .projectAccess({
+        storeId: 'firestore',
+        spaceID: invite.spaceID,
+        projectId: invite.projectID,
+      })
+      .subscribe({
+        next: () => this.openProject(invite.spaceID, invite.projectID),
+        error: () => this.checkEligibility(),
+      });
+  }
+
+  private openProject(spaceID: string, projectID: string): void {
+    const inviteID = this.inviteID;
+    if (inviteID) forgetJoinInvite(inviteID);
+    void this.router.navigateByUrl(
+      projectUrl(
+        { storeId: 'firestore', spaceID, projectId: projectID },
+        'overview',
+      ),
+    );
   }
 
   protected checkEligibility(): void {
@@ -346,20 +403,12 @@ export class DatatugJoinPageComponent {
     this.state.set('joining');
     this.joinRefusal.set(undefined);
     this.sharing.joinProject(invite).subscribe({
-      next: (joined) => {
-        forgetJoinInvite(invite.inviteID);
-        void this.router.navigateByUrl(
-          projectUrl(
-            {
-              storeId: 'firestore',
-              spaceID: joined.spaceID,
-              projectId: joined.projectID,
-            },
-            'overview',
-          ),
-        );
-      },
+      next: (joined) => this.openProject(joined.spaceID, joined.projectID),
       error: (error: unknown) => {
+        if (isAlreadyMemberFailure(error)) {
+          this.openProject(invite.spaceID, invite.projectID);
+          return;
+        }
         const refusal = joinPageRefusal(error);
         if (refusal) {
           this.joinRefusal.set(refusal);

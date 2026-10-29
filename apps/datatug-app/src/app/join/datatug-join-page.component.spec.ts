@@ -5,7 +5,12 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import { InviteService } from '@sneat/extension-contactus';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { DatatugJoinPageComponent } from './datatug-join-page.component';
-import { JOIN_PROJECT_API, joinPageRefusal } from './join-project-api';
+import {
+  JOIN_PROJECT_API,
+  isAlreadyMemberFailure,
+  isInviteGoneFailure,
+  joinPageRefusal,
+} from './join-project-api';
 import {
   forgetJoinInvite,
   pinFromFragment,
@@ -33,6 +38,7 @@ describe('DatatugJoinPageComponent', () => {
   const getSpaceJoinInfo = vi.fn();
   const joinEligibility = vi.fn();
   const joinProject = vi.fn();
+  const projectAccess = vi.fn();
   const navigate = vi.fn().mockResolvedValue(true);
   const navigateByUrl = vi.fn().mockResolvedValue(true);
 
@@ -70,13 +76,16 @@ describe('DatatugJoinPageComponent', () => {
     authState = new BehaviorSubject<unknown>(signedOut);
     info = new Subject();
     getSpaceJoinInfo.mockImplementation(() => info);
+    projectAccess.mockImplementation(() =>
+      throwError(() => new HttpErrorResponse({ status: 403 })),
+    );
     TestBed.configureTestingModule({
       imports: [DatatugJoinPageComponent],
       providers: [
         { provide: SneatAuthStateService, useValue: { authState } },
         {
           provide: JOIN_PROJECT_API,
-          useValue: { joinEligibility, joinProject },
+          useValue: { joinEligibility, joinProject, projectAccess },
         },
         {
           provide: Router,
@@ -262,6 +271,79 @@ describe('DatatugJoinPageComponent', () => {
     expect(getSpaceJoinInfo).not.toHaveBeenCalled();
   });
 
+  it('opens the Overview straight away for a caller who is already a member', async () => {
+    authState.next(signedIn);
+    projectAccess.mockReturnValueOnce(of({ you: 'viewer' }));
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(projectAccess).toHaveBeenCalledWith({
+      storeId: 'firestore',
+      spaceID: 'space_1',
+      projectId: 'project_1',
+    });
+    expect(joinEligibility).not.toHaveBeenCalled();
+    expect(navigateByUrl).toHaveBeenCalledWith(
+      '/space/space_1/store/firestore/project/project_1/overview',
+    );
+  });
+
+  it('opens the Overview when join_project says the caller is already a member', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'joiner_pro' }),
+    );
+    joinProject.mockReturnValueOnce(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { error: 'already_member' },
+          }),
+      ),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(navigateByUrl).toHaveBeenCalledWith(
+      '/space/space_1/store/firestore/project/project_1/overview',
+    );
+  });
+
+  it('says the invite is no longer valid for a wrong pin, with no retry loop', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: false, reason: 'invite_invalid' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(q('join-invite-invalid')?.textContent).toContain(
+      'This invite is no longer valid',
+    );
+    expect(q('join-button')).toBeNull();
+  });
+
+  it('says the invite is no longer valid when join_info refuses it, without "Try again"', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 403,
+            error: { error: 'invite_invalid' },
+          }),
+      ),
+    );
+    await create(link, 'pin=9999');
+    expect(q('join-invite-gone')).not.toBeNull();
+    expect(q('join-invite-gone')?.textContent).toContain(
+      'Ask the person who invited you for a new invite link.',
+    );
+    expect(root().textContent).not.toContain('Try again');
+  });
+
   it('says the invite could not be opened when join_info fails, and retries', async () => {
     getSpaceJoinInfo.mockReturnValueOnce(
       throwError(() => new Error('expired')),
@@ -315,6 +397,39 @@ describe('join invite storage', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('join failure helpers', () => {
+  it('tells an already-member answer and a refused invite from other failures', () => {
+    expect(
+      isAlreadyMemberFailure(
+        new HttpErrorResponse({
+          status: 409,
+          error: { code: 'already_member' },
+        }),
+      ),
+    ).toBe(true);
+    expect(isAlreadyMemberFailure(new HttpErrorResponse({ status: 409 }))).toBe(
+      false,
+    );
+    expect(isAlreadyMemberFailure('x')).toBe(false);
+    expect(isInviteGoneFailure(new HttpErrorResponse({ status: 404 }))).toBe(
+      true,
+    );
+    expect(isInviteGoneFailure(new HttpErrorResponse({ status: 503 }))).toBe(
+      false,
+    );
+    expect(
+      isInviteGoneFailure(
+        new HttpErrorResponse({
+          status: 500,
+          error: { reason: 'invite_invalid' },
+        }),
+      ),
+    ).toBe(true);
+    expect(isInviteGoneFailure(new Error('offline'))).toBe(false);
+    expect(isInviteGoneFailure(undefined)).toBe(false);
   });
 });
 

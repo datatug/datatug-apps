@@ -2,12 +2,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
-  effect,
   Injector,
   inject,
   input,
-  signal,
-  untracked,
 } from '@angular/core';
 import { Router, RouterLink, UrlTree } from '@angular/router';
 import {
@@ -24,14 +21,12 @@ import {
   chevronUpOutline,
   closeOutline,
 } from 'ionicons/icons';
-import { Subscription } from 'rxjs';
 import {
   IProjectRef,
   isSharedProjectRef,
 } from '../../../../core/project-context';
 import { projectPageHref } from '../../../../nav/project-page-href';
 import { QueriesUiService } from '../../../../queries/queries-ui.service';
-import { ProjectQueryApiService } from '../../../../services/project/project-query-api.service';
 import { currentUiLanguage } from '../../../home/intro-video';
 import { VideoThumbComponent } from '../../../home/video-thumb/video-thumb.component';
 import { ProjectIntroPanelStateService } from './project-intro-panel-state.service';
@@ -98,9 +93,6 @@ interface IntroStage {
     }
     .stages a {
       cursor: pointer;
-    }
-    .cli-follow-up {
-      margin: 8px 0 0;
     }
   `,
   template: `
@@ -172,20 +164,6 @@ interface IntroStage {
                 </li>
               }
             </ol>
-            @if (cliFollowUp(); as next) {
-              <p
-                class="cli-follow-up"
-                data-testid="project-intro-cli-follow-up"
-              >
-                Next: use the web UI with the CLI server
-                <a
-                  [href]="'https://youtu.be/' + next.id"
-                  target="_blank"
-                  rel="noopener"
-                  >{{ next.title }}</a
-                >
-              </p>
-            }
           </ion-card-content>
         }
       </ion-card>
@@ -198,24 +176,20 @@ export class ProjectIntroPanelComponent {
   private readonly router = inject(Router);
   /** Resolved on the New query click only: the Overview never builds the query UI for a panel it may not show. */
   private readonly injector = inject(Injector);
-  private readonly projectQueries = inject(ProjectQueryApiService);
 
   readonly projectRef = input<IProjectRef | undefined>();
+  /**
+   * The project's first database, for the "Browse its tables" stage, from the page that already reads the catalog;
+   * the Databases tab until it is known. The panel makes no catalog read of its own.
+   */
+  readonly firstConnectionId = input<string | undefined>();
 
   private readonly overviewSet = configuredIntroVideoSet(this.config.overview);
-  private readonly followUpSet = configuredIntroVideoSet(
-    this.config.cliFollowUp,
-  );
   private readonly language = currentUiLanguage();
 
   protected readonly film = computed(() =>
     this.overviewSet
       ? introVideoFromSet(this.overviewSet, this.language)
-      : undefined,
-  );
-  protected readonly cliFollowUp = computed(() =>
-    this.followUpSet
-      ? introVideoFromSet(this.followUpSet, this.language)
       : undefined,
   );
   /** GitHub and agent-served projects never show it: its stage links do not apply to them. */
@@ -229,9 +203,6 @@ export class ProjectIntroPanelComponent {
   protected readonly expanded = computed(
     () => this.panel.state() === 'expanded',
   );
-  /** The project's first database, for the "Browse its tables" stage; the Databases tab until it is known. */
-  private readonly firstConnectionId = signal<string | undefined>(undefined);
-  private catalogRead?: Subscription;
 
   protected readonly stages = computed((): readonly IntroStage[] => {
     const ref = this.projectRef();
@@ -278,31 +249,4 @@ export class ProjectIntroPanelComponent {
       },
     ];
   });
-
-  constructor() {
-    effect(() => {
-      const ref = this.projectRef();
-      const read = this.applies() && this.expanded();
-      untracked(() => this.readFirstConnection(read ? ref : undefined));
-    });
-  }
-
-  private readFirstConnection(ref: IProjectRef | undefined): void {
-    this.catalogRead?.unsubscribe();
-    this.catalogRead = undefined;
-    if (!ref) return;
-    this.catalogRead = this.projectQueries
-      .connectionCatalog<{ connections?: readonly { id?: unknown }[] }>(ref)
-      .subscribe({
-        next: (catalog) => {
-          const id = catalog?.connections?.find(
-            (entry) =>
-              typeof entry?.id === 'string' &&
-              /^[A-Za-z0-9_-]+$/.test(entry.id),
-          )?.id as string | undefined;
-          this.firstConnectionId.set(id);
-        },
-        error: () => this.firstConnectionId.set(undefined),
-      });
-  }
 }

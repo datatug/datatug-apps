@@ -1,6 +1,6 @@
 import { InjectionToken, Provider } from '@angular/core';
 
-/** A YouTube film as a click-to-load poster; structurally the same as datatug-main's home `IntroVideo`. */
+/** A YouTube film as a click-to-load poster; datatug-main's home `IntroVideo` is this same type. */
 export interface ProjectIntroVideo {
   readonly id: string;
   readonly lang: 'en' | 'ru';

@@ -85,8 +85,8 @@ describe('ProjectSharingService', () => {
     });
   });
 
-  it('checks join eligibility with the invite and pin, and passes the title through', async () => {
-    get.mockReturnValueOnce(
+  it('checks join eligibility by POST with the pin in the body only, and passes the title through', async () => {
+    post.mockReturnValueOnce(
       of({ allowed: true, basis: 'joiner_pro', title: 'My first project' }),
     );
     await expect(
@@ -96,18 +96,21 @@ describe('ProjectSharingService', () => {
       basis: 'joiner_pro',
       title: 'My first project',
     });
-    expect(get.mock.calls[0][0]).toBe('datatug/projects/join_eligibility');
-    expect(paramsOf(get.mock.calls[0])).toEqual({
+    // The pin goes in a POST body, never in a URL: no GET at all, and no request URL carries it.
+    expect(get).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith('datatug/projects/join_eligibility', {
       storage: 'firestore',
       spaceID: 'space_1',
       project: 'project_1',
       inviteID: 'invite_1',
       pin: '1234',
     });
+    for (const call of [...get.mock.calls, ...post.mock.calls])
+      expect(String(call[0])).not.toContain('1234');
   });
 
-  it('turns a 402 or 410 eligibility response into a refusal, and rethrows anything else', async () => {
-    get.mockReturnValueOnce(
+  it('turns a 402, 410 or 403 invite_invalid eligibility response into a refusal, and rethrows anything else', async () => {
+    post.mockReturnValueOnce(
       throwError(
         () =>
           new HttpErrorResponse({
@@ -126,7 +129,7 @@ describe('ProjectSharingService', () => {
       reason: 'plan_required',
       upgradeUrl: 'https://datatug.app/pro',
     });
-    get.mockReturnValueOnce(
+    post.mockReturnValueOnce(
       throwError(() => new HttpErrorResponse({ status: 410, error: 'gone' })),
     );
     await expect(
@@ -135,8 +138,20 @@ describe('ProjectSharingService', () => {
       allowed: false,
       reason: 'project_unavailable',
     });
+    post.mockReturnValueOnce(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 403,
+            error: { error: 'invite_invalid' },
+          }),
+      ),
+    );
+    await expect(
+      firstValueFrom(service.joinEligibility(invite)),
+    ).resolves.toEqual({ allowed: false, reason: 'invite_invalid' });
     const outage = new HttpErrorResponse({ status: 503 });
-    get.mockReturnValueOnce(throwError(() => outage));
+    post.mockReturnValueOnce(throwError(() => outage));
     await expect(firstValueFrom(service.joinEligibility(invite))).rejects.toBe(
       outage,
     );
@@ -242,5 +257,11 @@ describe('sharing copy', () => {
       joinRefusalOf(new HttpErrorResponse({ status: 402, error: 'not json' }))
         ?.reason,
     ).toBe('plan_required');
+  });
+
+  it('words an invalid invite', () => {
+    expect(new JoinRefusedError('invite_invalid').message).toBe(
+      'This invite is no longer valid.',
+    );
   });
 });

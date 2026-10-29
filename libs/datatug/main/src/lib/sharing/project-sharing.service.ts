@@ -46,7 +46,12 @@ export interface ICreateProjectInviteResponse {
   readonly joinUrl: string;
 }
 
-export type JoinRefusal = 'plan_required' | 'project_unavailable';
+/**
+ * Why a join cannot go ahead: no Pro on either side (402), a deleted or archived project (410), or an invite whose
+ * pin no longer matches (403 `invite_invalid`).
+ */
+export type JoinRefusal =
+  'plan_required' | 'project_unavailable' | 'invite_invalid';
 
 export type JoinEligibility =
   | {
@@ -84,7 +89,9 @@ export class JoinRefusedError extends Error {
     super(
       reason === 'plan_required'
         ? 'Joining this project needs a Pro plan.'
-        : 'This project is no longer available.',
+        : reason === 'invite_invalid'
+          ? 'This invite is no longer valid.'
+          : 'This project is no longer available.',
     );
     this.name = 'JoinRefusedError';
   }
@@ -161,6 +168,7 @@ export function joinRefusalOf(error: unknown): JoinRefusedError | undefined {
     return new JoinRefusedError('plan_required', upgradeUrlOf(body));
   if (error.status === 410 || code === 'project_unavailable')
     return new JoinRefusedError('project_unavailable');
+  if (code === 'invite_invalid') return new JoinRefusedError('invite_invalid');
   return undefined;
 }
 
@@ -212,19 +220,19 @@ export class ProjectSharingService {
     );
   }
 
-  /** `GET /v0/datatug/projects/join_eligibility`: no side effects; with a valid pin it also carries the title. */
+  /**
+   * `POST /v0/datatug/projects/join_eligibility`: no side effects; with a valid pin it also carries the title. A POST,
+   * not a GET, so the pin travels in the body and never in a URL (server and load-balancer logs, Sentry breadcrumbs).
+   */
   joinEligibility(invite: IProjectInvite): Observable<JoinEligibility> {
-    const params = new HttpParams({
-      fromObject: {
+    return this.api
+      .post<JoinEligibility>('datatug/projects/join_eligibility', {
         storage: 'firestore',
         spaceID: invite.spaceID,
         project: invite.projectID,
         inviteID: invite.inviteID,
         pin: invite.pin,
-      },
-    });
-    return this.api
-      .get<JoinEligibility>('datatug/projects/join_eligibility', params)
+      })
       .pipe(
         catchError((error: unknown) => {
           const refusal = joinRefusalOf(error);

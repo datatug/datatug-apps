@@ -26,7 +26,7 @@ import {
   inject,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { IonButton } from '@ionic/angular/ion-button';
 import { IonMenuButton } from '@ionic/angular/ion-menu-button';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -47,7 +47,12 @@ export const BACK_SELECTOR = 'ion-back-button, .page-back-link';
   imports: [IonButton, RouterLink],
   template: `
     @if (signedOut()) {
-      <ion-button color="primary" routerLink="/login" data-testid="page-sign-in">
+      <ion-button
+        color="primary"
+        routerLink="/login"
+        [queryParams]="signInQueryParams"
+        data-testid="page-sign-in"
+      >
         Sign in
       </ion-button>
     }
@@ -56,6 +61,23 @@ export const BACK_SELECTOR = 'ion-back-button, .page-back-link';
 export class AdoptedSignInComponent {
   private readonly authStatus = toSignal(inject(SneatAuthStateService).authStatus);
   protected readonly signedOut = computed(() => this.authStatus() === 'notAuthenticated');
+  /** Read once: the component is created when the page's toolbar is adopted, so this is that page's address. */
+  protected readonly signInQueryParams = signInQueryParamsFor(
+    inject(Router, { optional: true })?.url,
+  );
+}
+
+/**
+ * Where Sign in returns to. Only the DataTug join page asks to come back: to its own address without the fragment,
+ * so the `#pin` never goes into `returnTo` (the join page keeps it in sessionStorage across the round trip).
+ */
+export function signInQueryParamsFor(
+  url: string | undefined,
+): { returnTo: string } | undefined {
+  const address = url?.split('#')[0];
+  return address && /^\/join\/[A-Za-z0-9_-]+(?:\?|$)/.test(address)
+    ? { returnTo: address }
+    : undefined;
 }
 
 @Component({

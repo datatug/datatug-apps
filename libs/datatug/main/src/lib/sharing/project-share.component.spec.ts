@@ -192,5 +192,9 @@ describe('ProjectShareComponent', () => {
     vi.clearAllMocks();
     await create({ storeId: 'github.com', projectId: 'o/r' });
     expect(projectAccess).not.toHaveBeenCalled();
+    expect(q('project-share-unsupported')?.textContent).toContain(
+      'Sharing is for DataTug Cloud projects.',
+    );
+    expect(root().querySelector('ion-skeleton-text')).toBeNull();
   });
 });

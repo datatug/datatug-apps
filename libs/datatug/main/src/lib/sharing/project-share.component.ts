@@ -155,6 +155,10 @@ import {
             You are a {{ roleText(current.you) }} of this project. Only its
             owner can invite people and see who has access.
           </p>
+        } @else if (!supported()) {
+          <p role="status" data-testid="project-share-unsupported">
+            Sharing is for DataTug Cloud projects.
+          </p>
         } @else if (!accessFailure()) {
           <ion-skeleton-text animated aria-label="Loading access" />
         }
@@ -227,6 +231,11 @@ export class ProjectShareComponent {
   protected readonly createFailure = signal<unknown>(undefined);
   protected readonly status = signal<string | undefined>(undefined);
   protected readonly canInvite = computed(() => this.access()?.you === 'owner');
+  /** Only a DataTug Cloud Space project has members and invites; any other project gets a plain note, no read. */
+  protected readonly supported = computed(() => {
+    const ref = this.projectRef();
+    return !ref || isSharedProjectRef(ref);
+  });
   protected readonly members = computed(() => this.access()?.members ?? []);
   protected readonly pendingInvites = computed(
     () => this.access()?.pending ?? [],

@@ -1,9 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { Subject, throwError } from 'rxjs';
 import { IProjectRef } from '../../../../core/project-context';
 import { QueriesUiService } from '../../../../queries/queries-ui.service';
-import { ProjectQueryApiService } from '../../../../services/project/project-query-api.service';
 import { INTRO_VIDEO_EN, INTRO_VIDEO_RU } from '../../../home/intro-video';
 import { ProjectIntroPanelComponent } from './project-intro-panel.component';
 import {
@@ -31,8 +29,6 @@ const films: ProjectIntroVideosConfig = {
 
 describe('ProjectIntroPanelComponent', () => {
   let fixture: ComponentFixture<ProjectIntroPanelComponent>;
-  let catalog: Subject<{ connections?: { id?: unknown }[] }>;
-  const connectionCatalog = vi.fn();
   const openNewQuery = vi.fn();
 
   const root = () => fixture.nativeElement as HTMLElement;
@@ -47,7 +43,6 @@ describe('ProjectIntroPanelComponent', () => {
       providers: [
         provideRouter([]),
         provideProjectIntroVideos(config),
-        { provide: ProjectQueryApiService, useValue: { connectionCatalog } },
         { provide: QueriesUiService, useValue: { openNewQuery } },
       ],
     });
@@ -64,8 +59,6 @@ describe('ProjectIntroPanelComponent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    catalog = new Subject();
-    connectionCatalog.mockImplementation(() => catalog);
   });
 
   it('renders the film as a local poster with its size and no YouTube request before a click, plus stages 2-8', async () => {
@@ -116,30 +109,17 @@ describe('ProjectIntroPanelComponent', () => {
       'https://datatug.io/apps/cli/',
     );
     expect(stageLink('cli')?.textContent).toContain('Use the DataTug CLI');
-    expect(q('project-intro-cli-follow-up')).toBeNull();
   });
 
-  it('reads the first database for "Browse", keeping the Databases tab while its page has no address, and opens New query', async () => {
+  it('takes the first database as an input, making no catalog read, and opens New query', async () => {
     setup();
     await create();
-    expect(connectionCatalog).toHaveBeenCalledWith(spaceRef);
     expect(stageLink('browse')?.getAttribute('href')).toContain(
       '#tab=databases',
     );
-    catalog.next({
-      connections: [{ id: 'bad id!' }, { id: 'chinook-sqlite' }],
-    });
+    fixture.componentRef.setInput('firstConnectionId', 'chinook-sqlite');
     await fixture.whenStable();
-    expect(stageLink('browse')?.getAttribute('href')).toContain(
-      '#tab=databases',
-    );
-    expect(
-      (
-        fixture.componentInstance as unknown as { firstConnectionId(): string }
-      ).firstConnectionId(),
-    ).toBe('chinook-sqlite');
-    catalog.error(new Error('x'));
-    await fixture.whenStable();
+    // `browser-db/…` has no Space-project address until REQ space-project-routes-and-overview: Databases tab.
     expect(stageLink('browse')?.getAttribute('href')).toContain(
       '#tab=databases',
     );
@@ -180,7 +160,6 @@ describe('ProjectIntroPanelComponent', () => {
     setup({});
     await create();
     expect(q('project-intro-panel')).toBeNull();
-    expect(connectionCatalog).not.toHaveBeenCalled();
   });
 
   it('is absent for GitHub, agent and personal projects', async () => {
@@ -194,24 +173,6 @@ describe('ProjectIntroPanelComponent', () => {
       await create(ref);
       expect(q('project-intro-panel')).toBeNull();
     }
-    expect(connectionCatalog).not.toHaveBeenCalled();
-  });
-
-  it('shows the CLI follow-up film link only when configured', async () => {
-    setup({
-      ...films,
-      cliFollowUp: {
-        en: { ...INTRO_VIDEO_EN, id: 'cliFilmEN1', title: 'Web UI + CLI' },
-      },
-    });
-    await create();
-    const link = q('project-intro-cli-follow-up');
-    expect(link?.textContent).toContain(
-      'Next: use the web UI with the CLI server',
-    );
-    expect(link?.querySelector('a')?.getAttribute('href')).toBe(
-      'https://youtu.be/cliFilmEN1',
-    );
   });
 });
 
@@ -296,12 +257,6 @@ describe('ProjectIntroPanelComponent in Russian', () => {
         providers: [
           provideRouter([]),
           provideProjectIntroVideos(films),
-          {
-            provide: ProjectQueryApiService,
-            useValue: {
-              connectionCatalog: () => throwError(() => new Error('x')),
-            },
-          },
           { provide: QueriesUiService, useValue: { openNewQuery: vi.fn() } },
         ],
       });
