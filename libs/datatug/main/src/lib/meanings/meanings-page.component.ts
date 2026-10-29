@@ -63,7 +63,6 @@ import { NoticeCardComponent } from '../components/notice-card/notice-card.compo
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { IRecord } from '@sneat/data';
 import { IEntity } from '../models/definition/metapedia/entity';
-import { isAgentStoreId } from '../nav/nav-models';
 import { EntityService } from '../services/unsorted/entity.service';
 import { projectRefToString } from '../core/project-context';
 import { firstValueFrom } from 'rxjs';
@@ -366,20 +365,12 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         !!this.ref() &&
         this.entityFiles() === undefined),
   );
-  readonly canMutateEntityFiles = computed(() => {
-    const ref = this.ref();
-    return (
-      !!ref && !ref.projectApi && !ref.branch && isAgentStoreId(ref.storeId)
-    );
-  });
-  /** The "New entity" action: a meaning definition where the catalog is editable, else a project entity file. */
-  readonly newEntityHref = computed(() => {
-    if (this.mode() !== 'list') return undefined;
-    if (this.catalog()?.writable) return this.href('new-entity');
-    return this.canMutateEntityFiles()
-      ? projectPageHref(this.ref(), 'new-entity')
-      : undefined;
-  });
+  /** The "New entity" action: a meaning definition, offered only where the catalog is editable. */
+  readonly newEntityHref = computed(() =>
+    this.mode() === 'list' && this.catalog()?.writable
+      ? this.href('new-entity')
+      : undefined,
+  );
   readonly creating = computed(
     () => this.mode() === 'new-entity' || this.mode() === 'new-field',
   );

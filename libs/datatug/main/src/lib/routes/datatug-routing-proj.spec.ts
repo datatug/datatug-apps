@@ -439,6 +439,11 @@ describe('datatugProjectRoutes: the project-wide 404 does not shadow nested page
     expect(reached).toEqual(['env/:environmentId']);
   });
 
+  it('sends the retired bare new-entity address to the meanings create form', () => {
+    const redirect = datatugProjectRoutes.find((route) => route.path === 'new-entity');
+    expect(redirect).toMatchObject({ pathMatch: 'full', redirectTo: 'meanings/new-entity' });
+  });
+
   it('keeps the bare env address redirecting to the environments page', () => {
     const redirect = datatugProjectRoutes.find((route) => route.path === 'env');
     expect(redirect).toMatchObject({ pathMatch: 'full', redirectTo: 'environments' });
