@@ -5,6 +5,15 @@
   ion-toolbar {
     --background: var(--ion-background-color);
     --color: var(--ion-text-color);
+    // Reserve the same toolbar geometry in Ionic's iOS and Material modes.
+    --min-height: 56px;
+    --padding-top: 0;
+    --padding-bottom: 0;
+    --padding-start: 0;
+    --padding-end: 0;
+  }
+  .workspace-appearance ion-segment {
+    min-height: 56px;
   }
   ion-header {
     box-shadow: none;
@@ -98,7 +107,7 @@
     text-decoration: none;
     font-size: 14px;
   }
-  .workspace-shell {
+  ion-content .workspace-shell {
     max-width: 1440px;
     padding: 18px 26px;
   }
@@ -264,7 +273,7 @@
     .home-engines {
       display: none;
     }
-    .workspace-shell {
+    ion-content .workspace-shell {
       padding-top: 10px;
     }
   }
@@ -336,7 +345,7 @@
       width: 185px;
       padding: 20px 10px;
     }
-    .workspace-shell {
+    ion-content .workspace-shell {
       padding: 14px;
     }
     .home-hero img {
@@ -371,7 +380,7 @@
     .home-hero h1 {
       font-size: 30px;
     }
-    .workspace-shell {
+    ion-content .workspace-shell {
       padding: 12px;
     }
     .workspace-shell .editor-workspace {

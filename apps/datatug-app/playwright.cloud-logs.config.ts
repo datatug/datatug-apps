@@ -12,7 +12,7 @@ export default defineConfig({
   reporter: [['list'], demodbReporter],
   use: {
     baseURL: `http://127.0.0.1:${port}`,
-    trace: 'off',
+    trace: 'retain-on-failure',
     screenshot: 'off',
     video: 'off',
   },
