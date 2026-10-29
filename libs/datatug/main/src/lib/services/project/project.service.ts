@@ -335,28 +335,6 @@ export class ProjectService {
       .pipe(map(() => undefined));
   }
 
-  /**
-   * Permanently deletes a Space-backed DataTug cloud project, for every member. Owner only: the API answers 403
-   * `not_owner` otherwise, 400 `confirm_title_mismatch` when `confirmTitle` is not the project's exact title, and
-   * 404 `not_found` for a project that is gone. Success is 204 or 200 with `{spaceDeleted, purgePending}`.
-   */
-  public deleteSpaceProject(
-    spaceID: string,
-    projectID: string,
-    confirmTitle: string,
-  ): Observable<void> {
-    return this.sneatApiService
-      .post<
-        { spaceID: string; project: string; confirmTitle: string },
-        unknown
-      >('datatug/projects/delete_project?store=firestore', {
-        spaceID,
-        project: projectID,
-        confirmTitle,
-      })
-      .pipe(map(() => undefined));
-  }
-
   /** Archives (hides from every member's lists, keeps everything and everyone) or restores a Space project. Owner only. */
   public setSpaceProjectArchived(
     spaceID: string,

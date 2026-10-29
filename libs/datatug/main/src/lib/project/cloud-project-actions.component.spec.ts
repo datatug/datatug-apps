@@ -345,7 +345,6 @@ async function spaceHarness(
   const projects = {
     deleteCloudProject: vi.fn(() => of(undefined)),
     setCloudProjectArchived: vi.fn(() => of(undefined)),
-    deleteSpaceProject: vi.fn(() => of(undefined)),
     setSpaceProjectArchived: vi.fn(() => of(undefined)),
   };
   const queries = { getQueriesFolder: vi.fn(() => of(null)) };
@@ -419,16 +418,6 @@ async function spaceHarness(
   };
   const press = (buttons: Button[], text: string) =>
     buttons.find((b) => b.text === text)?.handler?.();
-  const confirmDelete = async () => {
-    await h.open();
-    h.press(h.sheets.at(-1) ?? [], 'Delete project');
-    await vi.waitFor(() => expect(alerts.length).toBeGreaterThan(0));
-    const alert = alerts[alerts.length - 1];
-    return (typed: string) =>
-      alert.buttons
-        .find((b) => b.text === 'Delete')
-        ?.handler?.({ title: typed });
-  };
   const h = {
     fixture,
     projects,
@@ -443,7 +432,6 @@ async function spaceHarness(
     menu,
     open,
     press,
-    confirmDelete,
   };
   return h;
 }
@@ -457,11 +445,8 @@ describe('CloudProjectActionsComponent for a Space project', () => {
         '[data-testid="project-archived-badge"]',
       ),
     ).toBeNull();
-    expect(await h.open()).toEqual([
-      'Archive project',
-      'Delete project',
-      'Cancel',
-    ]);
+    // Delete of a Space project is postponed: Archive only.
+    expect(await h.open()).toEqual(['Archive project', 'Cancel']);
     expect(h.sheetOptions[0].header).toBe('Sales');
     expect(h.sheetOptions[0].subHeader).toContain(
       "hides it from every member's lists",
@@ -524,94 +509,10 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     );
   });
 
-  it('refuses Delete until the typed title matches exactly', async () => {
-    const h = await spaceHarness({ role: 'owner' });
-    const pressDelete = await h.confirmDelete();
-    const alert = h.alerts[0];
-    expect(alert.header).toBe('Delete "Sales"?');
-    expect(alert.message).toContain('all its data for every member');
-    expect(alert.message).toContain('cannot be undone');
-    expect(alert.inputs?.[0].name).toBe('title');
-    for (const typed of ['', 'sales', 'Sales ', 'Sales (brief)']) {
-      expect(pressDelete(typed)).toBe(false);
-    }
-    expect(h.projects.deleteSpaceProject).not.toHaveBeenCalled();
-    expect(pressDelete('Sales')).toBe(true);
-    expect(h.projects.deleteSpaceProject).toHaveBeenCalledWith(
-      'S1',
-      'p1',
-      'Sales',
-    );
-    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
-    await vi.waitFor(() =>
-      expect(h.router.navigateByUrl).toHaveBeenCalledWith('/', {
-        replaceUrl: true,
-      }),
-    );
-    expect(h.toasts.create).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Project deleted.' }),
-    );
-  });
-
-  it('says so on a title mismatch from the server and stays', async () => {
-    const h = await spaceHarness({ role: 'owner' });
-    h.projects.deleteSpaceProject.mockReturnValue(
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 400,
-            error: { error: { code: 'confirm_title_mismatch' } },
-          }),
-      ),
-    );
-    await h.fixture.componentInstance.deleteSpace('Sales');
-    await vi.waitFor(() =>
-      expect(h.toasts.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message:
-            'The title did not match the project title. Nothing was deleted.',
-        }),
-      ),
-    );
-    expect(h.router.navigateByUrl).not.toHaveBeenCalled();
-    expect(h.logger.logError).not.toHaveBeenCalled();
-  });
-
-  it('takes a 404 as already deleted: says so and leaves for home', async () => {
-    const h = await spaceHarness({ role: 'owner' });
-    h.projects.deleteSpaceProject.mockReturnValue(
-      throwError(() => new HttpErrorResponse({ status: 404 })),
-    );
-    await h.fixture.componentInstance.deleteSpace('Sales');
-    await vi.waitFor(() =>
-      expect(h.router.navigateByUrl).toHaveBeenCalledWith('/', {
-        replaceUrl: true,
-      }),
-    );
-    expect(h.toasts.create).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'This project no longer exists.' }),
-    );
-    expect(h.logger.logError).not.toHaveBeenCalled();
-  });
-
-  it('logs any other delete failure and stays on the page', async () => {
-    const h = await spaceHarness({ role: 'owner' });
-    const failure = new HttpErrorResponse({ status: 500 });
-    h.projects.deleteSpaceProject.mockReturnValue(throwError(() => failure));
-    await h.fixture.componentInstance.deleteSpace('Sales');
-    expect(h.logger.logError).toHaveBeenCalledWith(
-      failure,
-      'Failed to delete the project',
-    );
-    expect(h.router.navigateByUrl).not.toHaveBeenCalled();
-  });
-
   it('never calls the Space endpoints for a contributor', async () => {
     const h = await spaceHarness({ role: 'contributor' });
     await h.fixture.componentInstance.setArchived(true);
-    await h.fixture.componentInstance.deleteSpace('Sales');
     expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
-    expect(h.projects.deleteSpaceProject).not.toHaveBeenCalled();
   });
 
   it('shows no menu for an owner brief of another Space with the same project id', async () => {
@@ -629,44 +530,6 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     ).not.toBeNull();
   });
 
-  it("asks for the brief's title only while the page has none", async () => {
-    const h = await spaceHarness({ role: 'owner' });
-    h.fixture.componentRef.setInput('projectTitle', '');
-    await h.fixture.whenStable();
-    const pressDelete = await h.confirmDelete();
-    expect(h.alerts[0].header).toBe('Delete "Sales (brief)"?');
-    expect(pressDelete('Sales')).toBe(false);
-    expect(pressDelete('Sales (brief)')).toBe(true);
-    expect(h.projects.deleteSpaceProject).toHaveBeenCalledWith(
-      'S1',
-      'p1',
-      'Sales (brief)',
-    );
-  });
-
-  it('says only the owner can delete on 403 not_owner, without logging', async () => {
-    const h = await spaceHarness({ role: 'owner' });
-    h.projects.deleteSpaceProject.mockReturnValue(
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 403,
-            error: { error: { code: 'not_owner' } },
-          }),
-      ),
-    );
-    await h.fixture.componentInstance.deleteSpace('Sales');
-    await vi.waitFor(() =>
-      expect(h.toasts.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: 'Only the project owner can archive or delete this project.',
-        }),
-      ),
-    );
-    expect(h.logger.logError).not.toHaveBeenCalled();
-    expect(h.router.navigateByUrl).not.toHaveBeenCalled();
-  });
-
   it('says only the owner can archive on 403 not_owner, without logging', async () => {
     const h = await spaceHarness({ role: 'owner' });
     h.projects.setSpaceProjectArchived.mockReturnValue(
@@ -682,7 +545,7 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     await vi.waitFor(() =>
       expect(h.toasts.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: 'Only the project owner can archive or delete this project.',
+          message: 'Only the project owner can archive this project.',
         }),
       ),
     );
