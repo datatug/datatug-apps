@@ -46,7 +46,7 @@ import {
 // being silently reintroduced.
 describe('DataTug app routes', () => {
   // This integration assertion cold-loads the entire lazy Angular feature graph.
-  // Shared CI runners can exceed Vitest's five-second unit-test default.
+  // Shared CI runners can take materially longer than the local dev machine.
   it('provides the verified compare WASM pin only in the lazy DataTug feature route', async () => {
     const featureRoute = routes.find((route) => route.path === '' && !route.outlet);
     if (!featureRoute?.loadChildren) {
@@ -74,7 +74,7 @@ describe('DataTug app routes', () => {
     }
     const feature = await wrapper.loadChildren();
     expect(feature).toHaveProperty('name', 'DatatugRoutingModule');
-  }, 20_000);
+  }, 60_000);
 
   // The route table exactly as the app registers it (no stand-ins): the shared Sneat login page's address for a saved
   // space is answered with DataTug's own home instead of NG04002.
