@@ -2,6 +2,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { CSSStyleSheet as HappyDOMCSSStyleSheet } from 'happy-dom';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,6 +11,79 @@ import {
   CompilerParityHost, CompilerParityInheritedService, CompilerParityService,
   compilerParityBranch, compilerParityThrow,
 } from './compiler-parity.fixture';
+
+// Failure-only observations: never serialize DOM, stylesheet text or caught errors.
+function observeCanaryStyles(root: HTMLElement, button: HTMLButtonElement): void {
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const record: Record<string, number | boolean | string | unknown[]> = { v: 1, status: 0, incomplete: false };
+  const incomplete = () => { record['incomplete'] = true; };
+  const expected = (value: string) => /rgb\(12,\s*34,\s*56\)|#0c2238/i.test(value);
+  try {
+    record['connected'] = root.isConnected;
+    record['buttonConnected'] = button.isConnected;
+    record['inBody'] = document.body.contains(button);
+    record['document'] = button.ownerDocument === document;
+    const owner = button.ownerDocument.defaultView;
+    record['window'] = owner === window;
+    record['computedFunction'] = getComputedStyle === window.getComputedStyle;
+    const colors = [getComputedStyle(button).color, window.getComputedStyle(button).color,
+      owner?.getComputedStyle(button).color];
+    record['colors'] = colors.map((color) => color === undefined ? [false] :
+      [true, color === '', color === 'rgb(12, 34, 56)', hash(color.slice(0, 128))]);
+    if (colors.some((color) => color !== undefined && color.length > 128)) incomplete();
+    record['inline700'] = getComputedStyle(root.querySelector('p')!).fontWeight === '700';
+    record['compiled'] = [CompilerParityChild, CompilerParityHost].map((component) => {
+      const styles = (component as unknown as { ɵcmp?: { styles?: unknown } }).ɵcmp?.styles;
+      if (!Array.isArray(styles)) { incomplete(); return [false]; }
+      if (styles.length > 2) incomplete();
+      return [true, styles.length, ...styles.slice(0, 2).map((style: unknown) => {
+        if (typeof style !== 'string') { incomplete(); return [false]; }
+        if (style.length > 4096) { incomplete(); return [true, style.length, false]; }
+        return [true, style.length, hash(style), style.includes('parity-resource'),
+          expected(style), style.includes('$parity-color'), style.includes('parity-inline'),
+          /font-weight:\s*700/.test(style)];
+      })];
+    });
+    const nodes = document.head.querySelectorAll('style');
+    record['headCount'] = nodes.length;
+    if (nodes.length > 64) incomplete();
+    const sheets: unknown[][] = [];
+    for (const node of Array.from(nodes).slice(0, 64)) {
+      const text = node.textContent ?? '';
+      if (text.length > 4096) { incomplete(); continue; }
+      if (!/parity-resource|parity-inline/.test(text)) continue;
+      if (sheets.length === 2) { incomplete(); break; }
+      const sheet = node.sheet;
+      const observation: unknown[] = [hash(text), node.isConnected,
+        node.ownerDocument === document, sheet !== null];
+      sheets.push(observation);
+      if (!sheet) continue;
+      observation.push(Object.getPrototypeOf(sheet) === window.CSSStyleSheet.prototype,
+        sheet.replaceSync === HappyDOMCSSStyleSheet.prototype.replaceSync);
+      try {
+        const rules = sheet.cssRules;
+        if (rules.length > 8) incomplete();
+        let matching = 0, declarations = 0, matchingColor = 0;
+        for (const rule of Array.from(rules).slice(0, 8)) {
+          if (!('selectorText' in rule) || !('style' in rule)) { incomplete(); continue; }
+          const styleRule = rule as CSSStyleRule;
+          const matches = button.matches(styleRule.selectorText);
+          if (matches) matching++;
+          if (expected(styleRule.style.color)) {
+            declarations++;
+            if (matches) matchingColor++;
+          }
+        }
+        observation.push(rules.length, Math.min(rules.length, 8), matching, declarations, matchingColor);
+      } catch { incomplete(); }
+    }
+    record['sheets'] = sheets;
+  } catch { record['status'] = 1; incomplete(); }
+  const output = JSON.stringify(record);
+  // A fixed overflow record preserves the original assertion even with unusual metadata.
+  console.info('compiler-parity-css-observation', Buffer.byteLength(output, 'utf8') <= 2048
+    ? output : '{"v":1,"status":2,"incomplete":true}');
+}
 
 describe('main JIT compiler runtime parity', () => {
   afterEach(() => TestBed.resetTestingModule());
@@ -47,7 +121,13 @@ describe('main JIT compiler runtime parity', () => {
       expect(child.count()).toBe(7);
       const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
       expect(button.textContent?.trim()).toBe('Harbour: 7');
-      expect(getComputedStyle(button).color).toBe('rgb(12, 34, 56)');
+      try {
+        expect(getComputedStyle(button).color).toBe('rgb(12, 34, 56)');
+      } catch (error) {
+        // Inspect only after the genuine failure: .sheet may lazily populate caches.
+        try { observeCanaryStyles(fixture.nativeElement, button); } catch { /* Preserve the original failure. */ }
+        throw error;
+      }
       button.click();
       await fixture.whenStable();
       expect(fixture.componentInstance.selection()).toBe('Harbour');
