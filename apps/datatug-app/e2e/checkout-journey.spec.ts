@@ -19,6 +19,11 @@ const situations = [
 ];
 
 async function readyCheckout(page: Page, kind: 'authentication' | 'purchase') {
+  // A cold document must bootstrap Angular before checkout pages are queried.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
   const checkout = page.locator(
     `datatug-checkout-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible):has([data-checkout-page="${kind}"])`,
   );

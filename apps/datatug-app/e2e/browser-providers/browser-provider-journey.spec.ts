@@ -2175,7 +2175,10 @@ function hranaNativeRows(
       readonly type?: string;
       readonly response?: {
         readonly result?: {
-          readonly cols?: readonly { readonly name?: string }[];
+          readonly cols?: readonly {
+            readonly name?: string;
+            readonly decltype?: string | null;
+          }[];
           readonly rows?: readonly (readonly HranaWireValue[])[];
         };
       };
@@ -2189,7 +2192,19 @@ function hranaNativeRows(
   ).toBeDefined();
   // The wire is a native column vector plus typed cells; never a manufactured
   // object row. Asserting it here proves the refusal below is about native data.
-  expect(result?.cols).toEqual(cols.map((name) => ({ name })));
+  // The ordered vector must match the exact projection; the protocol may attach
+  // optional `decltype` metadata, which must never replace the column names.
+  const resultCols = result?.cols ?? [];
+  expect(resultCols).toHaveLength(cols.length);
+  expect(resultCols.map((col) => col.name)).toEqual(cols);
+  for (const col of resultCols) {
+    if (col.decltype !== undefined && col.decltype !== null) {
+      expect(
+        typeof col.decltype,
+        'a present native column decltype is a string',
+      ).toBe('string');
+    }
+  }
   return result?.rows ?? [];
 }
 
