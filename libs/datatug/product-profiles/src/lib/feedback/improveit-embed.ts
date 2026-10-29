@@ -1,7 +1,13 @@
 import type { ProductProfile } from '../product-profile';
 
 export type FeedbackConfig = NonNullable<ProductProfile['feedback']>;
-type WidgetApi = { open(): void; close(): void };
+type WidgetApi = {
+  open(): void;
+  close(): void;
+  readonly sourceScript?: HTMLScriptElement;
+  readonly appID?: string;
+  readonly spaceID?: string;
+};
 type WidgetWindow = Window & { ImproveIt?: WidgetApi };
 type LoadState = 'idle' | 'loading' | 'ready' | 'failed' | 'unavailable';
 interface Owner {
@@ -13,7 +19,17 @@ interface Owner {
 // Retain its runtime for the document lifetime rather than trying to unload/re-execute it.
 const runtimes = new WeakMap<Document, DocumentWidget>();
 
+/** Equivalent copied configurations share one runtime; changing product or origin policy needs a new document. */
+export function feedbackConfigKey(config: FeedbackConfig): string {
+  return JSON.stringify([
+    config.app,
+    config.space,
+    [...new Set(config.origins)].sort(),
+  ]);
+}
+
 class DocumentWidget {
+  readonly configKey: string;
   readonly owners = new Set<Owner>();
   private state: LoadState = 'idle';
   private host: HTMLElement | undefined;
@@ -22,8 +38,10 @@ class DocumentWidget {
   constructor(
     private readonly doc: Document,
     private readonly win: WidgetWindow,
-    readonly config: FeedbackConfig,
-  ) {}
+    private readonly config: FeedbackConfig,
+  ) {
+    this.configKey = feedbackConfigKey(config);
+  }
 
   update(): void {
     const active = [...this.owners].some((owner) => owner.enabled);
@@ -86,11 +104,25 @@ class DocumentWidget {
       : 'en';
     const loaded = () => {
       script.removeEventListener('error', failed);
-      this.host =
-        this.doc.querySelector<HTMLElement>('[data-improveit-host]') ??
-        undefined;
-      this.api = this.win.ImproveIt;
-      this.state = this.host && this.api ? 'ready' : 'unavailable';
+      const candidate = this.win.ImproveIt;
+      // The SDK captures these at startup. Its exact script reference proves this
+      // completion created the runtime; DOM appearance alone cannot prove ownership.
+      if (
+        !candidate ||
+        candidate.sourceScript !== script ||
+        candidate.appID !== this.config.app ||
+        candidate.spaceID !== this.config.space
+      ) {
+        this.state = 'unavailable';
+        this.update();
+        return;
+      }
+      const host = this.doc.querySelector<HTMLElement>('[data-improveit-host]');
+      if (host) {
+        this.host = host;
+        this.api = candidate;
+        this.state = 'ready';
+      } else this.state = 'unavailable';
       this.update();
     };
     const failed = () => {
@@ -110,14 +142,22 @@ export class ImproveItEmbed {
   private runtime: DocumentWidget | undefined;
   private destroyed = false;
   private readonly owner: Owner;
+  private readonly config: FeedbackConfig;
+  private readonly configKey: string;
 
   constructor(
     private readonly doc: Document,
     private readonly win: WidgetWindow,
-    private readonly config: FeedbackConfig,
+    config: FeedbackConfig,
     ready: (ready: boolean) => void,
     failed: (failed: boolean) => void = () => undefined,
   ) {
+    this.config = Object.freeze({
+      app: config.app,
+      space: config.space,
+      origins: Object.freeze([...config.origins]),
+    });
+    this.configKey = feedbackConfigKey(this.config);
     this.owner = {
       enabled: false,
       notify: (isReady, isFailed) => {
@@ -137,11 +177,8 @@ export class ImproveItEmbed {
         runtime = new DocumentWidget(this.doc, this.win, this.config);
         runtimes.set(this.doc, runtime);
       }
-      // A second product configuration cannot take over this document's widget.
-      if (
-        runtime.config.app === this.config.app &&
-        runtime.config.space === this.config.space
-      ) {
+      // One product/origin policy per document. Unsupported structural changes fail closed.
+      if (runtime.configKey === this.configKey) {
         this.runtime = runtime;
         runtime.owners.add(this.owner);
       }

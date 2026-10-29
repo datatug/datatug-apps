@@ -9,7 +9,11 @@ import {
   signal,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
-import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
+import {
+  ImproveItEmbed,
+  feedbackConfigKey,
+  type FeedbackConfig,
+} from './improveit-embed';
 
 @Component({
   selector: 'datatug-improveit-feedback',
@@ -66,6 +70,10 @@ import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
   `,
 })
 export class ImproveItFeedbackComponent {
+  /**
+   * One product and origin policy per document. Structural changes disable feedback;
+   * a different policy needs a fresh document. Equivalent copies reuse the runtime.
+   */
   readonly config = input<FeedbackConfig>();
   readonly disabled = input(false);
   protected readonly ready = signal(false);
@@ -77,12 +85,19 @@ export class ImproveItFeedbackComponent {
   ].some((language) => /^ru(?:-|$)/i.test(language));
   private readonly rendered = signal(false);
   private embed: ImproveItEmbed | undefined;
+  private embedConfigKey: string | undefined;
 
   constructor() {
     afterNextRender(() => this.rendered.set(true));
     effect(() => {
       const config = this.config();
       if (!this.rendered()) return;
+      const key = config && feedbackConfigKey(config);
+      if (key !== this.embedConfigKey) {
+        this.embed?.destroy();
+        this.embed = undefined;
+        this.embedConfigKey = key;
+      }
       if (!this.embed && config && this.doc.defaultView) {
         this.embed = new ImproveItEmbed(
           this.doc,

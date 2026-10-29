@@ -138,3 +138,61 @@ it('offers a useful explicit retry after download failure and initializes the re
     'Suggest an improvement',
   );
 });
+
+it.each(['app', 'space', 'removed-origin', 'added-origin'] as const)(
+  'fails closed when the component %s configuration changes',
+  async (field) => {
+    const fixture = create();
+    await fixture.whenStable();
+    load();
+    await fixture.whenStable();
+    const trigger: HTMLButtonElement =
+      fixture.nativeElement.querySelector('button');
+    trigger.click();
+    const dialog = roots[0].querySelector('dialog');
+    const host = doc.querySelector('[data-improveit-host]');
+    expect(dialog?.open).toBe(true);
+    const original = PRODUCT_PROFILES.datatug.feedback;
+    if (!original) throw new Error('Product feedback configuration is missing');
+    const changed =
+      field === 'removed-origin'
+        ? { ...original, origins: ['https://other.example'] }
+        : field === 'added-origin'
+          ? {
+              ...original,
+              origins: [...original.origins, 'https://other.example'],
+            }
+          : { ...original, [field]: 'other-product' };
+    fixture.componentRef.setInput('config', changed);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('button')).toBeNull();
+    expect(dialog?.open).toBe(false);
+    expect(host?.isConnected).toBe(false);
+    trigger.click();
+    expect(dialog?.open).toBe(false);
+    expect(doc.querySelectorAll('script')).toHaveLength(1);
+  },
+);
+
+it('retains the current widget for equivalent copied configuration and reordered origins', async () => {
+  const fixture = create();
+  await fixture.whenStable();
+  load();
+  await fixture.whenStable();
+  const original = PRODUCT_PROFILES.datatug.feedback;
+  if (!original) throw new Error('Product feedback configuration is missing');
+  const host = doc.querySelector('[data-improveit-host]');
+  fixture.componentRef.setInput('config', {
+    ...original,
+    origins: [...original.origins].reverse(),
+  });
+  await fixture.whenStable();
+  const trigger: HTMLButtonElement =
+    fixture.nativeElement.querySelector('button');
+  expect(trigger.textContent).toContain('Suggest an improvement');
+  expect(host?.isConnected).toBe(true);
+  trigger.click();
+  expect(roots[0].querySelector('dialog')?.open).toBe(true);
+  expect(roots).toHaveLength(1);
+  expect(doc.querySelectorAll('script')).toHaveLength(1);
+});

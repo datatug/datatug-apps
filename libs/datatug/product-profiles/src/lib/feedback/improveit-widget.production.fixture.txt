@@ -23,15 +23,20 @@
  const button=document.createElement('button');button.className='launcher';button.type='button';button.hidden=hiddenLauncher;button.textContent=script.dataset.label||(ru?'✧ Улучшить':'✧ Improve it');button.setAttribute('aria-haspopup','dialog');
  const dialog=document.createElement('dialog');dialog.setAttribute('aria-label',ru?'Предложить улучшение':'Suggest an improvement');
  if(typeof dialog.showModal!=='function')return;
- let returnFocus=null;
+ let returnFocus=null,generation=0,frameReady=false;
  const bar=document.createElement('div');bar.className='bar';const title=document.createElement('span');title.textContent='ImproveIt.now';const close=document.createElement('button');close.className='close';close.textContent='×';close.type='button';close.setAttribute('aria-label',ru?'Закрыть':'Close');bar.append(title,close);
  const frame=document.createElement('iframe');frame.title=ru?'Обратная связь':'Product feedback';frame.referrerPolicy='no-referrer';frame.allow='';
  const url=new URL('/widget',endpoint);url.searchParams.set('app',app);url.searchParams.set('space',space);if(ru)url.searchParams.set('lang','ru');if(script.dataset.screen)url.searchParams.set('screen',script.dataset.screen.slice(0,80));
- window.addEventListener('message',event=>{if(event.origin===endpoint&&event.source===frame.contentWindow&&event.data?.type==='improveit:ready')frame.contentWindow.postMessage({type:'improveit:init'},endpoint);});
+ const initializeFrame=()=>frame.contentWindow.postMessage({type:'improveit:init',generation},endpoint);
+ window.addEventListener('message',event=>{
+  if(event.origin!==endpoint||event.source!==frame.contentWindow||!frame.src)return;
+  if(event.data?.type==='improveit:ready'){frameReady=true;if(dialog.open)initializeFrame();}
+  if(event.data?.type==='improveit:close'&&dialog.open&&generation>0&&event.data.generation===generation)closeWidget();
+ });
  dialog.append(bar,frame);root.append(style,button,dialog);document.body.append(host);
- const open=()=>{if(dialog.open)return;returnFocus=document.activeElement===host?button:document.activeElement;if(!frame.src)frame.src=url.toString();dialog.showModal();close.focus();};
+ const open=()=>{if(dialog.open||generation===Number.MAX_SAFE_INTEGER)return;returnFocus=document.activeElement===host?button:document.activeElement;generation++;if(!frame.src)frame.src=url.toString();dialog.showModal();if(frameReady)initializeFrame();close.focus();};
  const closeWidget=()=>{if(dialog.open)dialog.close();};
  button.addEventListener('click',open);close.addEventListener('click',closeWidget);
  dialog.addEventListener('close',()=>{const target=returnFocus?.isConnected&&!returnFocus.hidden&&returnFocus!==document.body&&returnFocus!==document.documentElement?returnFocus:!button.hidden?button:null;target?.focus();});
- window.ImproveIt=Object.freeze({open,close:closeWidget});
+ window.ImproveIt=Object.freeze({open,close:closeWidget,sourceScript:script,appID:app,spaceID:space});
 })();

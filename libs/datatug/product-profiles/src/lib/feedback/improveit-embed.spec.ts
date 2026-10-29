@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Window as BrowserWindow } from 'happy-dom';
 import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
 
-// Exact deployed 2026-10-29 script supplied for the integration review, including its global/host guard.
+// Frozen producer SDK contract. Producer deployment and exact-byte live verification precede this consumer release.
 import source from './improveit-widget.production.fixture.txt?raw';
 const config: FeedbackConfig = {
   space: 'ao58m',
@@ -20,7 +20,13 @@ function setup(url = 'https://datatug.app/sql/#s=private') {
   });
   windows.push(browser);
   const win = browser as unknown as Window & {
-    ImproveIt?: { open(): void; close(): void };
+    ImproveIt?: {
+      open(): void;
+      close(): void;
+      readonly sourceScript?: HTMLScriptElement;
+      readonly appID?: string;
+      readonly spaceID?: string;
+    };
   };
   const doc = browser.document as unknown as Document;
   const append = doc.head.append.bind(doc.head);
@@ -47,8 +53,11 @@ function setup(url = 'https://datatug.app/sql/#s=private') {
       return root;
     },
   );
-  const load = () => {
-    const pending = script();
+  const load = (
+    selected?: HTMLScriptElement,
+    beforeNotification?: () => void,
+  ) => {
+    const pending = selected ?? script();
     if (!pending) throw new Error('No pending widget script');
     const current = vi
       .spyOn(doc, 'currentScript', 'get')
@@ -63,6 +72,7 @@ function setup(url = 'https://datatug.app/sql/#s=private') {
       current.mockRestore();
     }
     const host = doc.querySelector<HTMLElement>('[data-improveit-host]');
+    beforeNotification?.();
     pending.dispatchEvent(new browser.Event('load') as unknown as Event);
     return host;
   };
@@ -74,9 +84,9 @@ afterEach(() => {
   for (const win of windows.splice(0)) win.close();
 });
 
-it('pins the actual deployed initialization contract fixture', () => {
+it('pins the frozen producer SDK contract fixture', () => {
   expect(createHash('sha256').update(source).digest('hex')).toBe(
-    '78f8e2096524b804fa118144ec17d73a58f316124fc5f9bdf64c3fc11994cc65',
+    'd08c13b6124ed09299b0783db646fb58eb2e6a3ef3d850232accc9315dbada23',
   );
 });
 it('loads no script for protected cold boots or unregistered origins', () => {
@@ -135,6 +145,68 @@ it('initializes the real lazy widget with identity/static screen only and opens 
     ['space', config.space],
     ['screen', 'app'],
   ]);
+});
+it.each([true, false])(
+  'cannot adopt, open, close, or detach another pending SDK (same identity: %s)',
+  (sameIdentity) => {
+    const { win, doc, embed, script, load, roots, ready } = setup();
+    embed.setEnabled(true);
+    const ours = script();
+    if (!ours) throw new Error('Our loader did not start');
+    const foreign = doc.createElement('script');
+    foreign.src = 'https://improveit.now/widget.js';
+    foreign.dataset['app'] = sameIdentity ? config.app : 'other-product';
+    foreign.dataset['space'] = sameIdentity ? config.space : 'other-space';
+    doc.head.append(foreign);
+    const foreignHost = load(foreign);
+    const foreignApi = win.ImproveIt;
+    expect(foreignApi?.sourceScript).toBe(foreign);
+    expect(foreignApi?.appID).toBe(foreign.dataset['app']);
+    expect(foreignApi?.spaceID).toBe(foreign.dataset['space']);
+    load(ours);
+    expect(ready).not.toHaveBeenCalledWith(true);
+    const foreignDialog = roots[0].querySelector('dialog');
+    embed.open();
+    expect(foreignDialog?.open).toBe(false);
+    foreignApi?.open();
+    expect(foreignDialog?.open).toBe(true);
+    embed.setEnabled(false);
+    embed.destroy();
+    expect(foreignDialog?.open).toBe(true);
+    expect(foreignHost?.isConnected).toBe(true);
+    expect(win.ImproveIt).toBe(foreignApi);
+  },
+);
+it.each(['app', 'space'] as const)(
+  'rejects an SDK whose startup %s does not match the expected configuration',
+  (field) => {
+    const { win, embed, script, load, roots, ready } = setup();
+    embed.setEnabled(true);
+    const pending = script();
+    if (!pending) throw new Error('Our loader did not start');
+    pending.dataset[field] = 'unexpected';
+    const host = load();
+    expect(win.ImproveIt?.sourceScript).toBe(pending);
+    expect(ready).not.toHaveBeenCalledWith(true);
+    embed.open();
+    expect(roots[0].querySelector('dialog')?.open).toBe(false);
+    embed.destroy();
+    expect(host?.isConnected).toBe(true);
+  },
+);
+it('rejects an SDK global missing ownership markers without removing its host', () => {
+  const { win, embed, load, roots, ready } = setup();
+  embed.setEnabled(true);
+  const host = load(undefined, () => {
+    const api = win.ImproveIt;
+    if (!api) throw new Error('SDK did not initialize');
+    win.ImproveIt = Object.freeze({ open: api.open, close: api.close });
+  });
+  expect(ready).not.toHaveBeenCalledWith(true);
+  embed.open();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  embed.destroy();
+  expect(host?.isConnected).toBe(true);
 });
 it('reuses the real guarded runtime after destroy/recreate without adding a message listener or script', () => {
   const { doc, win, embed, ready, load } = setup();
