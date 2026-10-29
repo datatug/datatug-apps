@@ -114,6 +114,27 @@ interface NewProjectDraft {
   readonly cloudRetryLocked?: boolean;
 }
 
+/** What decides whether Create (or Copy project) is enabled. */
+export interface NewProjectFormValidity {
+  readonly title: string;
+  readonly store: 'cloud' | 'github';
+  readonly signedIn: boolean;
+  readonly hasRepository: boolean;
+  readonly folderValid: boolean;
+  readonly hasSpace: boolean;
+}
+
+/**
+ * Create stays disabled until the form is complete (UI bible forms.md § Submit). Signed out, only the title counts:
+ * the repository list and the Spaces load after sign-in, and Create is what asks for it (signup-at-submit).
+ */
+export function isNewProjectFormValid(form: NewProjectFormValidity): boolean {
+  const title = form.title.trim();
+  if (title.length < 2 || title.length > 30) return false;
+  if (form.store !== 'github' || !form.signedIn) return true;
+  return form.hasRepository && form.folderValid && form.hasSpace;
+}
+
 const BRANCHES_UNAVAILABLE =
   'Branches could not be loaded. Check your repository access and retry.';
 const BRANCH_SELECTION_ERRORS: readonly string[] = [
@@ -187,19 +208,18 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly cloudCreateAfterSignIn = signal(false);
   private readonly cloudRetryLocked = signal(false);
   /** Create stays disabled until the form is complete (UI bible forms.md § Submit). */
-  protected readonly formValid = computed(() => {
-    const title = this.title().trim();
-    if (title.length < 2 || title.length > 30) return false;
-    if (this.store() !== 'github') return true;
-    const hasRepository =
-      this.githubRepos().some((repo) => repo.id === this.selectedRepo()) ||
-      !!parseGithubRepositoryURL(this.githubRepositoryURL());
-    return (
-      hasRepository &&
-      readNewProjectFolder(this.githubFolder()).ok &&
-      this.spaces().some((space) => space.id === this.spaceID())
-    );
-  });
+  protected readonly formValid = computed(() =>
+    isNewProjectFormValid({
+      title: this.title(),
+      store: this.store(),
+      signedIn: !!this.userID(),
+      hasRepository:
+        this.githubRepos().some((repo) => repo.id === this.selectedRepo()) ||
+        !!parseGithubRepositoryURL(this.githubRepositoryURL()),
+      folderValid: readNewProjectFolder(this.githubFolder()).ok,
+      hasSpace: this.spaces().some((space) => space.id === this.spaceID()),
+    }),
+  );
   readonly store = signal<'cloud' | 'github'>('cloud');
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -498,7 +518,12 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
   cancel(): void {
     if (this.isCreating()) return;
-    if (!this.isSetupLocked() && !this.createNeedsSameOperationRetry())
+    // An unconfirmed create keeps its draft: reopening retries the same command, never a second Space or setup.
+    if (
+      !this.isSetupLocked() &&
+      !this.createNeedsSameOperationRetry() &&
+      !this.cloudRetryLocked()
+    )
       clearNewProjectDraft();
     void this.router
       .navigateByUrl(this.returnUrl, { replaceUrl: true })

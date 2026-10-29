@@ -16,7 +16,7 @@ import { readGithubProjectId } from '@datatug/project-address';
 import type { IProjectRef } from '../../core/project-context';
 import { isValidProjectRef } from '../../core/project-context';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import { NewProjectFormComponent } from './new-project-form.component';
+import { NewProjectFormComponent, isNewProjectFormValid } from './new-project-form.component';
 import { sha256Hex } from './sha256-hex';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import { ProjectService } from '../../services/project/project.service';
@@ -291,6 +291,26 @@ describe('the primary submit sits right under the form', () => {
     const signIn = [...h.fixture.nativeElement.querySelectorAll('ion-button')].find((button) => (button as HTMLElement).innerHTML.includes('Sign in to continue')) as HTMLElement;
     expect(signIn.getAttribute('fill')).toBe('outline');
     expect(submit(h)?.getAttribute('fill')).toBeNull();
+  });
+
+  it.each([
+    ['github', undefined],
+    ['github', 'copy'],
+  ] as const)('lets a signed-out %s visitor (%s path) click Create and reach sign-in', async (store, path) => {
+    const h = await harness(false, {}, false);
+    h.component.store.set(store);
+    if (path === 'copy')
+      h.component.copySource.set({ kind: 'github-project', repositoryID: 1, owner: 'o', name: 'n', folder: 'f', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) } as never);
+    h.component.title.set('My first project');
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const button = submit(h) as HTMLElement & { disabled?: boolean };
+    expect(button.disabled).not.toBe(true);
+    button.click();
+    await h.fixture.whenStable();
+    expect(h.component['signInMessage']()).toContain('Sign in to create your project');
+    expect(h.fixture.nativeElement.innerHTML).toContain('Sign in to continue');
+    expect(h.create).not.toHaveBeenCalled();
   });
 
   it('labels the submit Copy project on the copy path', async () => {
@@ -2200,5 +2220,35 @@ describe('New project through authenticated common API', () => {
     expect(
       h.fixture.nativeElement.querySelector('a[href="https://github.com/new"]'),
     ).toBeTruthy();
+  });
+});
+
+describe('isNewProjectFormValid', () => {
+  const complete = { title: 'My project', store: 'github' as const, signedIn: true, hasRepository: true, folderValid: true, hasSpace: true };
+  it.each([
+    ['a complete GitHub form', complete, true],
+    ['a Cloud form with a title', { ...complete, store: 'cloud' as const, hasRepository: false, hasSpace: false }, true],
+    ['a short title', { ...complete, title: ' a ' }, false],
+    ['a title over 30 characters', { ...complete, title: 'x'.repeat(31) }, false],
+    ['no repository', { ...complete, hasRepository: false }, false],
+    ['an invalid folder', { ...complete, folderValid: false }, false],
+    ['no Space', { ...complete, hasSpace: false }, false],
+    ['signed out on GitHub: the title alone, so Create can ask for sign-in', { ...complete, signedIn: false, hasRepository: false, folderValid: false, hasSpace: false }, true],
+    ['signed out with no title', { ...complete, signedIn: false, title: '' }, false],
+  ])('%s → %s', (_name, form, valid) => {
+    expect(isNewProjectFormValid(form)).toBe(valid);
+  });
+});
+
+describe('Cancel after an unconfirmed Cloud create', () => {
+  it('keeps the draft, so reopening retries the same command instead of making a second Space', async () => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 503 })));
+    h.component.title.set('My first project');
+    h.component.create();
+    const commandID = h.createCloud.mock.calls[0][0].commandID;
+    h.component.cancel();
+    const draft = JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}');
+    expect(draft).toMatchObject({ cloudCommandID: commandID, cloudRetryLocked: true, title: 'My first project' });
   });
 });
