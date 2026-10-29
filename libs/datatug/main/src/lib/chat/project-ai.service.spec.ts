@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import initSqlJs from 'sql.js';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { of } from 'rxjs';
-import { ProjectAIService, ProjectAIContext } from './project-ai.service';
+import { ProjectAIService, ProjectAIContext, defaultsToBrowserSqlite } from './project-ai.service';
 import { ChatInterpretService } from './chat-interpret.service';
 import { ManagedAIGatewayService } from './managed-ai-gateway.service';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
@@ -10,7 +10,7 @@ import { ProjectQueryApiService } from '../services/project/project-query-api.se
 import { QueriesService } from '../queries/queries.service';
 import { QueryDispatchService } from '../queries/query-dispatch.service';
 import { QueryRuntimeRegistry } from '../queries/query-runtime-registry.service';
-import { ITextQueryRequest } from '../models/definition/query-def';
+import { ITextQueryRequest, QueryType } from '../models/definition/query-def';
 import { QueryDispatchRequest } from '../queries/query-dispatch';
 import { executeBrowserSqlite } from '../queries/browser-sqlite-query.worker';
 import { ChatProvider } from './chat.types';
@@ -119,5 +119,43 @@ describe('ProjectAIService real generic project query execution', () => {
     gateway.chat.mockImplementation(async () => { controller.abort(); return { text: '{"sql":"SELECT assetTag FROM Equipment LIMIT 5"}' }; });
     await expect(service.answer(context, 'prod', 'factory', 'Show equipment', [], controller.signal)).rejects.toThrow();
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  describe('on a DataTug Cloud (Space) project', () => {
+    // REQ browser-execution-target / chat-on-cloud-project: a pinned DemoDB.dev entry runs in browser-sqlite by default.
+    const space: ProjectAIContext = { ...context, ref: { storeId: 'firestore', spaceID: 'space1', projectId: 'project1' },
+      queries: [{ id: 'Customers', title: 'Customers', connectionId: 'factory',
+        request: { queryType: QueryType.TugQL, text: 'from:\n  name: Equipment\nlimit: 100\n' } as ITextQueryRequest }] };
+    beforeEach(() => {
+      execute.mockImplementation(async (request: QueryDispatchRequest) => {
+        expect(request.target).toEqual({ kind: 'browser-sqlite' });
+        if (request.definition.id === 'ai-schema')
+          return { recordset: { columns: [], rows: [[{ type: 'string', value: 'Equipment' }, { type: 'string', value: 'assetTag' }]] } };
+        return { recordset: { columns: [{ name: 'assetTag', type: 'string' }], rows: [[{ type: 'string', value: 'pump-1' }]] } };
+      });
+    });
+
+    it('defaults a fixture-backed connection to browser-sqlite for generated SQL, never the saved-query server runtime', async () => {
+      const result = await service.answer(space, 'prod', 'factory', 'Show the first three customers', [], new AbortController().signal);
+      expect(result.rows).toEqual([{ assetTag: 'pump-1' }]);
+      expect(JSON.parse(gateway.chat.mock.calls[0][0].context[0].text).runtime).toBe('browser-sqlite');
+      expect(execute).toHaveBeenCalledTimes(2);
+    });
+
+    it('runs a saved TugQL query the model picks in browser-sqlite too', async () => {
+      gateway.chat.mockResolvedValue({ text: '{"queryId":"Customers"}' });
+      const result = await service.answer(space, 'prod', 'factory', 'Run Customers', [], new AbortController().signal);
+      expect(result.rows).toEqual([{ assetTag: 'pump-1' }]);
+      expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ queryId: 'Customers', target: { kind: 'browser-sqlite' } }));
+    });
+
+    it('keeps the server runtime for a Space connection without a pinned fixture and for local agent projects', () => {
+      expect(defaultsToBrowserSqlite(space.ref, space.connections[0])).toBe(true);
+      expect(defaultsToBrowserSqlite(space.ref, { id: 'pg', storage: 'postgres' })).toBe(false);
+      expect(defaultsToBrowserSqlite(space.ref, { id: 'unpinned', storage: 'sqlite', browserFixture: { url: '/x.sqlite' } })).toBe(false);
+      expect(defaultsToBrowserSqlite(context.ref, context.connections[0])).toBe(true);
+      expect(defaultsToBrowserSqlite({ storeId: 'agent', projectId: 'p' }, context.connections[0])).toBe(false);
+      expect(defaultsToBrowserSqlite(space.ref, undefined)).toBe(false);
+    });
   });
 });

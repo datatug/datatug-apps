@@ -16,7 +16,7 @@ import {
 import { addIcons } from 'ionicons';
 import { addOutline, ellipsisVerticalOutline, sendOutline } from 'ionicons/icons';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
-import { ProjectAIService, type ProjectAIContext } from '../../../chat/project-ai.service';
+import { ProjectAIService, defaultsToBrowserSqlite, type ProjectAIContext } from '../../../chat/project-ai.service';
 import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.service';
 import { isChinookChatProject } from '../../../chat/chinook-chat-project';
 import { ChatInterpretService } from '../../../chat/chat-interpret.service';
@@ -93,6 +93,13 @@ export class ChatPageComponent {
   readonly runtimeId = signal(this.route.snapshot.queryParamMap?.get('aiRuntime') || '');
   readonly pinnedBrowserAvailable = computed(() => !!this.projectContext()?.connections.find((item) => item.id === this.connectionId())?.browserFixture);
   readonly serverProject = computed(() => !!this.projectRef() && (isLocalProjectRef(this.projectRef()) || isSharedProjectRef(this.projectRef() as IProjectRef)));
+  /** The default runtime's label: a DataTug Cloud project's pinned DemoDB.dev entry runs in the browser by default. */
+  readonly defaultRuntimeLabel = computed(() => {
+    const ref = this.projectRef();
+    const connection = this.projectContext()?.connections.find((item) => item.id === this.connectionId());
+    if (ref && defaultsToBrowserSqlite(ref as IProjectRef, connection)) return 'Project default (browser SQLite)';
+    return this.serverProject() ? 'Project server (saved queries)' : 'Project default (pinned source)';
+  });
   readonly workingCopies = computed(() => this.projectAssistant.workingCopies(this.projectContext(), this.connectionId()));
   readonly demoProject = computed(() => isChinookChatProject(this.storeId(), this.projectId()));
   private requestController?: AbortController;
