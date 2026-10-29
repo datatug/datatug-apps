@@ -326,6 +326,14 @@
         "command": "playwright test -c apps/datatug-app/playwright.config.ts"
       }
     },
+    "e2e-startup-cpu": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-startup-cpu"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.startup-cpu.config.ts --forbid-only"
+      }
+    },
     "e2e-agent-links": {
       "executor": "nx:run-commands",
       "cache": false,

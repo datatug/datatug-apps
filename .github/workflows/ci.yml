@@ -622,6 +622,23 @@ jobs:
           DATATUG_E2E_GITHUB_PINS: demo-independent
         run: pnpm nx run datatug-app:e2e-showcase-independent --skip-nx-cache
 
+      # Runs after acceptance: profiling cannot warm away its original cold startup.
+      # The existing 30-minute job budget also bounds this evidence collection.
+      - name: Bounded development startup CPU evidence
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache
+
+      - name: Upload numeric startup CPU evidence
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datatug-startup-cpu-numeric
+          path: coverage/apps/datatug-startup-cpu/numeric.json
+          if-no-files-found: warn
+
       - name: Save DemoDB fixtures
         if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
         uses: actions/cache/save@v6
