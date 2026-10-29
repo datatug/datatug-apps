@@ -18,7 +18,7 @@ import { QueryDispatchError, type
 } from './query-dispatch';
 import { captureQueryDispatchRequest, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
-import { isSharedProjectRef } from '../core/project-context';
+import { equalProjectRef, isSharedProjectRef, type IProjectRef } from '../core/project-context';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { BrowserSqliteQueryService, type CompiledBrowserTugQL } from './browser-sqlite-query.service';
@@ -97,6 +97,14 @@ export function runnableEnvironment(
   return requested && connection.environments?.includes(requested) ? requested : fixtureEnvironment;
 }
 
+/** One Cloud project's shared catalog read (`CATALOG_MEMO_MS`). */
+interface CatalogMemo {
+  readonly key: string;
+  readonly ref: IProjectRef;
+  readonly at: number;
+  readonly catalog: Promise<readonly QueryConnectionDescriptor[]>;
+}
+
 function abortError(): Error {
   const error = new Error('The query was cancelled because its execution context changed.');
   error.name = 'AbortError';
@@ -119,23 +127,39 @@ export class QueryDispatchService {
     return declaration ? this.queryRuntimes.candidates(declaration).map(({ selectionId, title }) => ({ selectionId, title })) : [];
   }
 
-  private catalogMemo?: { readonly key: string; readonly at: number; readonly catalog: Promise<readonly QueryConnectionDescriptor[]> };
+  private catalogMemo?: CatalogMemo;
 
   /**
    * Every connection the project's catalog declares (the same read a saved query's connection uses). A DataTug Cloud
    * (Space) project's read is shared for a few seconds by one project at a time; another project replaces it.
    */
   async connectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
-    if (!isSharedProjectRef(request.projectRef)) return this.readConnectionCatalog(request);
+    const { catalog } = this.sharedConnectionCatalog(request);
+    return request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
+  }
+
+  /**
+   * Forgets the shared catalog read of this project, so the next read sees a connection just saved to it
+   * (`CloudProjectApiService` calls it after a successful `save_connection`).
+   */
+  invalidateConnectionCatalog(ref: IProjectRef): void {
+    if (equalProjectRef(this.catalogMemo?.ref, ref)) this.catalogMemo = undefined;
+  }
+
+  /** The catalog read, and the memo entry it came from when it was a hit on an earlier read. */
+  private sharedConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): {
+    readonly catalog: Promise<readonly QueryConnectionDescriptor[]>;
+    readonly hit?: CatalogMemo;
+  } {
+    if (!isSharedProjectRef(request.projectRef)) return { catalog: this.readConnectionCatalog(request) };
     const key = JSON.stringify(request.projectRef);
     const memo = this.catalogMemo;
-    if (memo?.key === key && Date.now() - memo.at < CATALOG_MEMO_MS)
-      return request.signal ? awaitWithAbort(memo.catalog, request.signal) : memo.catalog;
+    if (memo?.key === key && Date.now() - memo.at < CATALOG_MEMO_MS) return { catalog: memo.catalog, hit: memo };
     const catalog = this.readConnectionCatalog({ projectRef: request.projectRef });
-    const entry = { key, at: Date.now(), catalog };
+    const entry: CatalogMemo = { key, ref: request.projectRef, at: Date.now(), catalog };
     this.catalogMemo = entry;
     catalog.catch(() => { if (this.catalogMemo === entry) this.catalogMemo = undefined; });
-    return request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
+    return { catalog };
   }
 
   private async readConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
@@ -154,7 +178,15 @@ export class QueryDispatchService {
   private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal' | 'target'>): Promise<QueryConnectionDescriptor | undefined> {
     const connectionId = request.definition.connectionId;
     if (!connectionId) return undefined;
-    const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+    const shared = this.sharedConnectionCatalog(request);
+    const read = (catalog: Promise<readonly QueryConnectionDescriptor[]>) =>
+      request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
+    let matches = (await read(shared.catalog)).filter((item) => item.id === connectionId);
+    if (!matches.length && shared.hit) {
+      // A memo hit that lacks the connection may predate its save: bypass the memo and read once more.
+      if (this.catalogMemo === shared.hit) this.catalogMemo = undefined;
+      matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+    }
     if (matches.length !== 1) throw new QueryDispatchError('The saved query connection is missing or ambiguous in this project.');
     const declaration = matches[0];
     const environment = runnableEnvironment(request.environment, declaration, request.definition, request.target);

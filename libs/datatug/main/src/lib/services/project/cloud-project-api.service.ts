@@ -1,5 +1,5 @@
 import { HttpParams, HttpResponse } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, inject } from '@angular/core';
 import { Observable, Subject, defer, map } from 'rxjs';
 import {
   isSharedProjectIdentifier,
@@ -7,6 +7,7 @@ import {
   type IProjectRef,
 } from '../../core/project-context';
 import type { QueryConnectionDescriptor } from '../../queries/query-dispatch';
+import { QueryDispatchService } from '../../queries/query-dispatch.service';
 import { DatatugApiService } from '../base/datatug-api.service';
 
 /** `POST datatug/projects/create_cloud_project` (backend `first-cloud-project-endpoints` REQ create-cloud-project). */
@@ -89,6 +90,8 @@ function spaceScope(ref: IProjectRef): {
 @Injectable({ providedIn: 'root' })
 export class CloudProjectApiService {
   private readonly api = inject(DatatugApiService);
+  /** Resolves the query dispatcher only when a save lands, so reading or creating a project never builds it. */
+  private readonly injector = inject(Injector);
   private readonly connectionsChangedSubject = new Subject<IProjectRef>();
   /** Emits the project whose connections were just saved, so its lists re-read without a reload. */
   readonly connectionsChanged = this.connectionsChangedSubject.asObservable();
@@ -157,7 +160,9 @@ export class CloudProjectApiService {
     );
   }
 
+  /** Called after a successful `save_connection`: drops the dispatcher's shared catalog read, then tells the lists. */
   notifyConnectionsChanged(ref: IProjectRef): void {
+    this.injector.get(QueryDispatchService).invalidateConnectionCatalog(ref);
     this.connectionsChangedSubject.next(ref);
   }
 }
