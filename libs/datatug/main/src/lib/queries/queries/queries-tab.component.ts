@@ -4,12 +4,14 @@ import { TitleCasePipe } from '@angular/common';
 import {
   ChangeDetectorRef,
   Component,
+  computed,
   effect,
   inject,
   Injector,
   input,
   model,
   signal,
+  viewChild,
 } from '@angular/core';
 import {
   IonBadge,
@@ -212,6 +214,10 @@ export class QueriesTabComponent {
   // makes the id-empty path a no-op instead of a race: `(id && ...) || '~'`
   // already resolves to the same `path: '~'` the field default already had.
   constructor() {
+    // Focus the folder name as soon as the inline form renders.
+    effect(() => {
+      void this.newFolderInput()?.setFocus();
+    });
     this.route.queryParamMap.subscribe({
       next: (queryParams) => {
         const id = queryParams.get('folder') || '';
@@ -693,9 +699,28 @@ export class QueriesTabComponent {
     );
   }
 
+  /** The inline "New folder" form (replaces a blocking browser prompt). */
+  protected readonly newFolderOpen = signal(false);
+  protected readonly newFolderName = signal('');
+  protected readonly newFolderValid = computed(
+    () => this.newFolderName().trim() !== '',
+  );
+  private readonly newFolderInput = viewChild<IonInput>('newFolderInput');
+
   newFolder(): void {
     if (!this.supportsFolderMutations()) return;
-    const name = prompt('Name of a new folder?');
+    this.newFolderName.set('');
+    this.newFolderOpen.set(true);
+  }
+
+  protected cancelNewFolder(): void {
+    this.newFolderOpen.set(false);
+    this.newFolderName.set('');
+  }
+
+  protected createFolder(): void {
+    if (!this.supportsFolderMutations()) return;
+    const name = this.newFolderName().trim();
     if (!name) {
       return;
     }
@@ -718,6 +743,7 @@ export class QueriesTabComponent {
                 parentFolder.folders = [folder];
               }
             }
+            this.cancelNewFolder();
             this.cd(`${parentFolder.path}/${name}`);
             // Zoneless (this class's own `changeDetectorRef` doc comment):
             // this whole callback runs from an RxJS subscribe, not a

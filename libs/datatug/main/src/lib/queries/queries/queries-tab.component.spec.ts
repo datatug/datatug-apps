@@ -556,4 +556,54 @@ describe('QueriesTabComponent — query type chips', () => {
     expect(tab.selectedTypes.size).toBe(0);
     expect(tab.filteredItems?.length).toBe(2);
   });
+
+  describe('inline New folder form (no browser prompt)', () => {
+    type FolderForm = {
+      newFolderOpen: () => boolean;
+      newFolderName: { set(v: string): void };
+      newFolderValid: () => boolean;
+      createFolder(): void;
+      cancelNewFolder(): void;
+    };
+    const form = () => fixture.componentInstance as unknown as FolderForm;
+    let createQueryFolder: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      createQueryFolder = vi.fn(() => of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
+      (TestBed.inject(QueriesService) as unknown as Record<string, unknown>)['createQueryFolder'] = createQueryFolder;
+      fixture.componentInstance.project.set({
+        ref: { storeId: 'localhost:8989', projectId: 'p1' },
+      } as IProjectContext);
+      fixture.componentInstance.currentFolder = { path: '~', id: '', folders: [], items: [] };
+    });
+
+    it('opens the form instead of calling prompt(), and cannot submit an empty name', () => {
+      const promptSpy = vi.fn();
+      vi.stubGlobal('prompt', promptSpy);
+      fixture.componentInstance.newFolder();
+      expect(promptSpy).not.toHaveBeenCalled();
+      expect(form().newFolderOpen()).toBe(true);
+      expect(form().newFolderValid()).toBe(false);
+      form().createFolder();
+      expect(createQueryFolder).not.toHaveBeenCalled();
+      form().newFolderName.set('   ');
+      expect(form().newFolderValid()).toBe(false);
+    });
+
+    it('creates the trimmed folder name under the current folder and closes the form', () => {
+      fixture.componentInstance.newFolder();
+      form().newFolderName.set(' sales ');
+      expect(form().newFolderValid()).toBe(true);
+      form().createFolder();
+      expect(createQueryFolder).toHaveBeenCalledWith(expect.anything(), '~', 'sales');
+      expect(form().newFolderOpen()).toBe(false);
+    });
+
+    it('cancel closes the form without creating anything', () => {
+      fixture.componentInstance.newFolder();
+      form().newFolderName.set('x');
+      form().cancelNewFolder();
+      expect(form().newFolderOpen()).toBe(false);
+      expect(createQueryFolder).not.toHaveBeenCalled();
+    });
+  });
 });
