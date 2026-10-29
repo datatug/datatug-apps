@@ -91,6 +91,14 @@ test('every guided stage opens the canonical full board without storing country 
     totalSteps = 1;
   for (let stage = 0; stage < totalSteps; stage++) {
     await openCountryBoard(page, true);
+    // A quiet network can precede the lazy board route's first rendered view.
+    // Admit that route before spending the unchanged control assertion budget.
+    await waitForAngularRoot(page);
+    await expect(
+      page.locator(
+        'ion-router-outlet#main-content > sneat-datatug-board-page.ion-page:not(.ion-page-hidden)',
+      ),
+    ).toBeVisible();
     const tutorial = page.locator('.tutorial-panel');
     await expect(
       tutorial.getByRole('button', { name: 'Restart', exact: true }),

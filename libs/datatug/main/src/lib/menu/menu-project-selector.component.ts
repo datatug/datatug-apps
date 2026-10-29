@@ -192,9 +192,12 @@ export class MenuProjectSelectorComponent implements OnChanges, OnDestroy {
             return;
           }
           this.projectListState.set('error');
+          // The selector retains its current choice and shows the list failure
+          // inline; a background read must not cover the active page with a toast.
           this.errorLogger.logError(
             error,
             'Failed to list projects in the selected store',
+            { show: false },
           );
         },
       });
