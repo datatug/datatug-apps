@@ -404,6 +404,11 @@ test('reopening a saved pending plan keeps its pins without automatic metadata o
   await page.reload();
   await waitForAngularRoot(page);
   await expect(
+    page.locator(
+      'ion-router-outlet#main-content > sneat-datatug-sql-editor.ion-page:not(.ion-page-hidden)',
+    ),
+  ).toBeVisible();
+  await expect(
     activePage(page).getByText('Saved public-data lookup', { exact: true }),
   ).toBeVisible();
   expect(traffic.metadata).toHaveLength(1);

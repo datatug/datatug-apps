@@ -79,7 +79,18 @@ test('route admission prevents absent loading labels from passing Chat readiness
 
 test('root admission fails at the normal assertion bound when bootstrap never arrives', async ({ page }) => {
   await page.setContent('<sneat-datatug-root></sneat-datatug-root>');
-  await expect(waitForAngularRoot(page)).rejects.toThrow(/ng-version/);
+  await expect(waitForAngularRoot(page)).rejects.toMatchObject({
+    matcherResult: {
+      name: 'toHaveAttribute',
+      pass: false,
+      expected: /^\d/,
+      timeout: 5_000,
+    },
+  });
+  await expect(page.locator('sneat-datatug-root')).not.toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
 });
 
 test('Chat admission rejects a cached hidden route when no active route arrives', async ({ page }) => {
