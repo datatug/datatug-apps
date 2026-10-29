@@ -1,3 +1,4 @@
+import type { DestroyRef } from '@angular/core';
 import { Subject } from 'rxjs';
 import { IProjectRef } from '../../core/project-context';
 import { ProjectItemsByAgent } from './caching';
@@ -81,7 +82,7 @@ describe('ProjectItemsByAgent', () => {
 
     const target = new EventTarget();
     let destroy = () => undefined as void;
-    const destroyRef = { onDestroy: (callback: () => void) => { destroy = callback; return () => undefined; } };
+    const destroyRef = { destroyed: false, onDestroy: (callback: () => void) => { destroy = callback; return () => undefined; } } as DestroyRef;
     cache.clearOn(['signed-out', 'account-changed'], destroyRef, target);
     for (const event of ['signed-out', 'account-changed', 'unrelated']) {
       cache.setItems$(ref, new Subject<string[]>());
