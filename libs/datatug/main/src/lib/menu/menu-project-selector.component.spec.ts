@@ -242,7 +242,7 @@ describe('MenuProjectSelectorComponent', () => {
     );
     const currentProject = new BehaviorSubject<IProjectContext | undefined>({
       ref: { storeId: 'http-localhost:8989', projectId: 'saved' },
-      summary: { id: 'saved', title: 'Saved project' },
+      summary: { id: 'saved', title: 'Saved project', access: 'private' },
     });
     const projects = new Subject<IProjectBase[]>();
     const requestPopup = vi.fn();
