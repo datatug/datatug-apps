@@ -43,7 +43,10 @@ import { MenuController } from '@ionic/angular/menu-controller';
 import { ErrorLogger } from '@sneat/core';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { ResizableMenuDirective } from '@sneat/ui';
-import { PRODUCT_PROFILE } from '@datatug/product-profiles';
+import {
+  PRODUCT_PROFILE,
+  ImproveItFeedbackComponent,
+} from '@datatug/product-profiles';
 import { PageToolbarAdoption } from './page-toolbar-adoption';
 
 /**
@@ -191,6 +194,7 @@ export class WalkthroughSessionHostSlotComponent {
     RouterOutlet,
     RouterLink,
     WalkthroughSessionHostSlotComponent,
+    ImproveItFeedbackComponent,
   ],
 })
 export class DatatugAppComponent {
