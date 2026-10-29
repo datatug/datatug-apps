@@ -7,6 +7,7 @@ import { ProjectAIService, ProjectAIContext, defaultsToBrowserSqlite } from './p
 import { ChatInterpretService } from './chat-interpret.service';
 import { ManagedAIGatewayService } from './managed-ai-gateway.service';
 import { ProjectAssetsReadService } from '../services/project/project-assets-read.service';
+import { ProjectAssetsApiService } from '../services/project/project-assets-api.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { QueriesService } from '../queries/queries.service';
 import { QueryDispatchService } from '../queries/query-dispatch.service';
@@ -29,6 +30,7 @@ describe('ProjectAIService real generic project query execution', () => {
   let captured: string[];
   let execute: ReturnType<typeof vi.fn>;
   let gateway: { chat: ReturnType<typeof vi.fn> };
+  let hostedAssets: { entities: ReturnType<typeof vi.fn>; entity: ReturnType<typeof vi.fn> };
   beforeEach(async () => {
     captured = [];
     const SQL = await initSqlJs();
@@ -49,7 +51,12 @@ describe('ProjectAIService real generic project query execution', () => {
       captured.push(body.context[0].text);
       return { text: JSON.stringify({ sql: 'SELECT assetTag FROM Equipment WHERE overdue = 1 LIMIT 100' }) };
     }) };
+    hostedAssets = {
+      entities: vi.fn(() => of([{ id: 'Equipment' }])),
+      entity: vi.fn(() => of({ entity: { id: 'Equipment', fields: [{ id: 'assetTag', type: 'string' }] }, revision: 'r1' })),
+    };
     TestBed.configureTestingModule({ providers: [ProjectAIService, ChatInterpretService, { provide: ProjectQueryApiService, useValue: {} }, { provide: AgentContextService, useValue: null },
+      { provide: ProjectAssetsApiService, useValue: hostedAssets },
       { provide: ProjectAssetsReadService, useValue: { environments: () => of([{ id: 'prod' }]), entities: () => of(context.entities) } },
       { provide: QueriesService, useValue: { getQueriesFolder: () => of({ id: '~', items: [] }) } },
       { provide: QueryDispatchService, useValue: { execute, connectionCatalog: () => Promise.resolve(context.connections) } },
@@ -134,6 +141,19 @@ describe('ProjectAIService real generic project query execution', () => {
           return { recordset: { columns: [], rows: [[{ type: 'string', value: 'Equipment' }, { type: 'string', value: 'assetTag' }]] } };
         return { recordset: { columns: [{ name: 'assetTag', type: 'string' }], rows: [[{ type: 'string', value: 'pump-1' }]] } };
       });
+    });
+
+    it('reads a Space project\'s entities from its dev environment, as all_entities and entity require one', async () => {
+      const assets = TestBed.inject(ProjectAssetsReadService) as unknown as { environments: () => unknown; entities: () => unknown };
+      assets.environments = () => of([{ id: 'prod' }, { id: 'dev' }]);
+      assets.entities = vi.fn(() => { throw new Error('the environment-less entity read answers 400 for a Space project'); });
+      const queries = TestBed.inject(QueriesService) as unknown as { getQueriesFolder: () => unknown };
+      queries.getQueriesFolder = () => of({ id: '~', items: [] }, { id: '~', items: [] });
+      const loaded = await service.context(space.ref, new AbortController().signal);
+      expect(hostedAssets.entities).toHaveBeenCalledWith(space.ref, 'dev');
+      expect(hostedAssets.entity).toHaveBeenCalledWith(space.ref, 'dev', 'Equipment');
+      expect(assets.entities).not.toHaveBeenCalled();
+      expect(loaded.entities).toEqual([{ id: 'Equipment', fields: [{ id: 'assetTag', type: 'string' }] }]);
     });
 
     it('defaults a fixture-backed connection to browser-sqlite for generated SQL, never the saved-query server runtime', async () => {

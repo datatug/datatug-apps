@@ -84,6 +84,20 @@ describe('AddToDashboardComponent', () => {
     expect(navigate).toHaveBeenCalledWith(`/space/space1/store/firestore/project/project1/board/${write.board.id}?environment=dev&env=dev`);
   });
 
+  it("ignores the title input's bubbling ionChange, so typing a title keeps New dashboard chosen", () => {
+    const component = fixture.componentInstance;
+    const group = document.createElement('ion-radio-group');
+    const input = document.createElement('ion-input');
+    group.appendChild(input);
+    group.addEventListener('ionChange', (event) => component.onTargetChange(event));
+    component.newTitle.set('Sales');
+    input.dispatchEvent(new CustomEvent('ionChange', { bubbles: true, detail: { value: 'Sales' } }));
+    expect(component.target()).toBe('new');
+    expect(component.canConfirm()).toBe(true);
+    group.dispatchEvent(new CustomEvent('ionChange', { detail: { value: 'board-sales' } }));
+    expect(component.target()).toBe('board-sales');
+  });
+
   it('adds a chart to an existing board with ifMatch on the revision read in the sheet', async () => {
     const component = fixture.componentInstance;
     component.chooseTarget('board-sales');

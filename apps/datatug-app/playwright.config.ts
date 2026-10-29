@@ -53,6 +53,8 @@ export default defineConfig({
     'demo-postgresql*.spec.ts',
     'northwind-logs.spec.ts',
     'hosted-cloud-logs.spec.ts',
+    // Real datatug-cloud + Auth/Firestore emulators: e2e-first-cloud-project.
+    'first-cloud-project-journey.spec.ts',
     'showcase-live-measurement.spec.ts',
     'showcase-routing-ab.spec.ts',
     'query-grid-enterprise.spec.ts',
@@ -140,6 +142,7 @@ export default defineConfig({
         'demo-postgresql*.spec.ts',
         'northwind-logs.spec.ts',
         'hosted-cloud-logs.spec.ts',
+        'first-cloud-project-journey.spec.ts',
         'showcase-live-measurement.spec.ts',
         'showcase-routing-ab.spec.ts',
         'query-grid-enterprise.spec.ts',

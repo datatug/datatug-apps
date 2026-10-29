@@ -56,8 +56,14 @@ function waitForAdapterExit(): Promise<void> {
 
 /** Picks an option of an `ion-select` (popover interface) by its visible label. */
 async function chooseOption(select: Locator, label: string): Promise<void> {
+  const page = select.page();
+  // The previous choice's popover is still leaving the DOM when the next select opens; click only in the open one,
+  // and wait until it has closed so the next choice does not hit a detached radio.
+  const popover = page.locator('ion-popover:not(.overlay-hidden)');
+  await expect(popover).toHaveCount(0);
   await select.click();
-  await select.page().getByRole('radio', { name: label, exact: true }).click();
+  await popover.getByRole('radio', { name: label, exact: true }).click();
+  await expect(popover).toHaveCount(0);
 }
 
 async function waitForAdapter(): Promise<void> {

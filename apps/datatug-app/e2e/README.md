@@ -201,6 +201,30 @@ when the identifier is absent; authentication requires dedicated credentials or 
 paid fixture it needs. Provider-form and return checks are manual opt-in gates,
 not part of the simulated CI suite.
 
+## First DataTug Cloud project (real datatug-cloud, opt-in)
+
+`first-cloud-project-journey.spec.ts` walks the first-cloud-project journey (spec
+`spec/features/first-cloud-project-journey`, AC whole-journey-e2e) against the real datatug-cloud HTTP service and
+the Firebase Auth and Firestore emulators: create a Cloud project in its own group Space, add the DemoDB.dev Chinook
+sample, browse it and follow Related, save a TugQL query, add it to a dashboard, ask chat, check the CLI pointer,
+invite a friend, then Archive. Three variants: Free owner + Pro friend, Free owner + Free friend (upgrade prompt,
+nothing written), Pro owner + Free friend (owner quota). Plans are seeded the way checkout reconciliation leaves them
+(paymentus account owner, plan application, `plan/current`); the Managed AI gateway and Sneat's `space/join_info`
+(served by sneat-go in production, not by datatug-cloud) are test doubles. Product gaps it found are `expect.soft`
+assertions marked `KNOWN GAP`.
+
+```sh
+# A datatug-cloud binary built from datatug/datatug-cloud (against the datatug/backend head under test):
+DATATUG_CLOUD_BIN=/abs/path/datatug-cloud pnpm nx run datatug-app:e2e-first-cloud-project
+```
+
+It owns Auth 9099, Firestore 8180 (`firebase.json`, Java 21), datatug-cloud on 8090 (the emulator build's Sneat and
+DataTug API base for a page on `localhost`) and the `first-cloud-project-e2e` build on `DATATUG_E2E_FCP_PORT` (4390).
+The page is served on `localhost`, because datatug-cloud admits any `http://localhost:<port>` origin. Without
+`DATATUG_CLOUD_BIN` it is skipped and starts nothing. `DATATUG_FCP_SHOTS=<dir>` saves a screenshot of each stage.
+It is not in CI yet: a job needs a datatug-cloud build at a pinned commit (a private repository: checkout with the CI
+token, Go), Java 21 for the Firestore emulator and the pinned DemoDB fixtures.
+
 ## Query authoring in mobile WebKit
 
 The query-only WebKit profile is a required CI check whenever Nx marks
