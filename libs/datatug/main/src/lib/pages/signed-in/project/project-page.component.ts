@@ -70,6 +70,8 @@ import { ProjectAssetsReadService } from '../../../services/project/project-asse
 import { qualifiedLocalReadVersionGuidance } from '../../../services/project/project-query-api.service';
 import { DemoDbConnectionsComponent } from './demo-db-connections.component';
 import { SpaceProjectDatabasesComponent } from './space-project-databases.component';
+import { ProjectIntroPanelComponent } from './intro-panel/project-intro-panel.component';
+import { ProjectShareActionComponent } from '../../../sharing/project-share-action.component';
 import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
@@ -134,6 +136,8 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DatatugServicesUnsortedModule,
     DemoDbConnectionsComponent,
     SpaceProjectDatabasesComponent,
+    ProjectIntroPanelComponent,
+    ProjectShareActionComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
     NoticeCardComponent,

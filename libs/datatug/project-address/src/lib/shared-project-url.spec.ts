@@ -35,6 +35,7 @@ describe('Space-qualified metadata addresses', () => {
     'detective',
     'detective/invoice-case',
     'detective/scenario/invoice-review',
+    'share',
     'incidents',
     'incidents/new',
     'incidents/detective-incidents-9c561d36/INC-1',
@@ -77,6 +78,7 @@ describe('Space-qualified metadata addresses', () => {
     'sources/' + 'x'.repeat(129),
     'sources/%2F',
     'public-data',
+    'share/more',
   ])('refuses unsupported %s', (page) => {
     expect(tryProjectUrl(ref, page)).toMatchObject({ ok: false });
     expect(

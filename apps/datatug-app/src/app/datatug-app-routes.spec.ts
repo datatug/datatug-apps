@@ -174,6 +174,7 @@ describe('DataTug app routes', () => {
       'chat',
       'hello-world',
       'debug',
+      'join/:spaceType', // DataTug's own join page for a project invite (first-cloud-project-journey)
       '',
       '',
       'space/:spaceType/:spaceId', // a Sneat space has no page in DataTug: the post-login target goes to the profile home

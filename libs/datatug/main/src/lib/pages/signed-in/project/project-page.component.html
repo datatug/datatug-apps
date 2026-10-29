@@ -113,6 +113,10 @@
       }
     </div>
 
+    <!-- first-cloud-project-journey: Share and the "What you can do and where to start" panel (Space projects only). -->
+    <sneat-datatug-project-share-action [projectRef]="project()?.ref" />
+    <sneat-datatug-project-intro-panel [projectRef]="project()?.ref" />
+
     @if (activeTab() !== 'databases') {
       <sneat-source-entries class="overview-source-entries" />
     }
