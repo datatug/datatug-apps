@@ -1,4 +1,5 @@
 import { expect, test } from './helpers/demodb-guard';
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { installFakeGithub } from './helpers/fake-github';
 import { demoProjectDeclaringLogs } from './helpers/log-sources-fixture';
 import { SIGN_IN_BUTTON } from './helpers/sign-in-button';
@@ -379,6 +380,7 @@ test('signed-in user connects, queries, removes a view and revokes the Google gr
 
   accessAllowed = true;
   await page.reload();
+  await waitForAngularRoot(page);
   await expect(
     page.getByRole('link', { name: 'Google Cloud log connections' }),
   ).toBeVisible();
