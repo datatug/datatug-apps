@@ -487,8 +487,8 @@ importers:
         specifier: 3.8.2
         version: 3.8.2
       '@sneat/build-info':
-        specifier: 0.27.44
-        version: 0.27.44
+        specifier: 0.27.45
+        version: 0.27.45
       '@swc-node/register':
         specifier: 1.12.1
         version: 1.12.1(@swc/core@1.16.20(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@10.2.2)(typescript@6.0.3)
@@ -5366,8 +5366,8 @@ packages:
       '@sneat/space-services': ^0.27.0
       firebase: '*'
 
-  '@sneat/build-info@0.27.44':
-    resolution: {integrity: sha512-WLbIXEQFY+3JPE08NmgxxE3KswDUFHmVGZukEgmONdBHEAz2Mnzl40FqVXuNrVBfgqG23nvICydDkAgjuAIa3w==}
+  '@sneat/build-info@0.27.45':
+    resolution: {integrity: sha512-2K8qLRSPKNBgygeQty0oPdzI5nJY3nSOb13ypfPtjig4FtJAyXcu1zGUUAw2Z05GIAZgy4RoYa6QmKuW8rBAqw==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -16329,7 +16329,7 @@ snapshots:
       ionicons: 8.1.0
       tslib: 2.8.1
 
-  '@sneat/build-info@0.27.44': {}
+  '@sneat/build-info@0.27.45': {}
 
   '@sneat/components@0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))':
     dependencies:
