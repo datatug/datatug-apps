@@ -4,7 +4,8 @@ import { PUBLIC_OVDB_DEV_TRANSPORT } from '@sneat/datatug-semantic';
 import { createPublicOvdbDevFetch } from './public-ovdb-dev-transport';
 import { executeSavedPublicChartQuery, isSavedPublicChartQueryId } from './public-data/public-chart-query';
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { DestroyRef, Injectable, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
 import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
@@ -21,6 +22,7 @@ import { GithubProjectReaderService } from '../services/repo/github/github-proje
 import { equalProjectRef, isSharedProjectRef, type IProjectRef } from '../core/project-context';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { CloudProjectApiService } from '../services/project/cloud-project-api.service';
 import { BrowserSqliteQueryService, type CompiledBrowserTugQL } from './browser-sqlite-query.service';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { FederatedQueryService } from './federated-query.service';
@@ -103,6 +105,8 @@ interface CatalogMemo {
   readonly ref: IProjectRef;
   readonly at: number;
   readonly catalog: Promise<readonly QueryConnectionDescriptor[]>;
+  /** Read again because an earlier read lacked a wanted connection: a further miss on it is final. */
+  rechecked?: true;
 }
 
 function abortError(): Error {
@@ -122,6 +126,13 @@ export class QueryDispatchService {
   private readonly queryRuntimes = inject(QueryRuntimeRegistry);
   readonly runtimeRevision = this.queryRuntimes.revision.asReadonly();
 
+  constructor() {
+    // A connection saved to a Cloud project drops that project's shared catalog read, so the next read sees it.
+    inject(CloudProjectApiService)
+      .connectionsChanged.pipe(takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe((ref) => this.invalidateConnectionCatalog(ref));
+  }
+
   async availableWorkingCopies(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<readonly QueryRuntimeOption[]> {
     const declaration = await this.connectionDeclaration(request);
     return declaration ? this.queryRuntimes.candidates(declaration).map(({ selectionId, title }) => ({ selectionId, title })) : [];
@@ -140,7 +151,7 @@ export class QueryDispatchService {
 
   /**
    * Forgets the shared catalog read of this project, so the next read sees a connection just saved to it
-   * (`CloudProjectApiService` calls it after a successful `save_connection`).
+   * (called when `CloudProjectApiService.connectionsChanged` fires after a successful `save_connection`).
    */
   invalidateConnectionCatalog(ref: IProjectRef): void {
     if (equalProjectRef(this.catalogMemo?.ref, ref)) this.catalogMemo = undefined;
@@ -150,6 +161,7 @@ export class QueryDispatchService {
   private sharedConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): {
     readonly catalog: Promise<readonly QueryConnectionDescriptor[]>;
     readonly hit?: CatalogMemo;
+    readonly entry?: CatalogMemo;
   } {
     if (!isSharedProjectRef(request.projectRef)) return { catalog: this.readConnectionCatalog(request) };
     const key = JSON.stringify(request.projectRef);
@@ -159,7 +171,7 @@ export class QueryDispatchService {
     const entry: CatalogMemo = { key, ref: request.projectRef, at: Date.now(), catalog };
     this.catalogMemo = entry;
     catalog.catch(() => { if (this.catalogMemo === entry) this.catalogMemo = undefined; });
-    return { catalog };
+    return { catalog, entry };
   }
 
   private async readConnectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
@@ -182,10 +194,13 @@ export class QueryDispatchService {
     const read = (catalog: Promise<readonly QueryConnectionDescriptor[]>) =>
       request.signal ? awaitWithAbort(catalog, request.signal) : catalog;
     let matches = (await read(shared.catalog)).filter((item) => item.id === connectionId);
-    if (!matches.length && shared.hit) {
-      // A memo hit that lacks the connection may predate its save: bypass the memo and read once more.
+    if (!matches.length && shared.hit && !shared.hit.rechecked) {
+      // A memo hit that lacks the connection may predate its save: bypass the memo and read once more. That read is
+      // marked, so the other widgets of a board asking for a connection that really is missing do not each read again.
       if (this.catalogMemo === shared.hit) this.catalogMemo = undefined;
-      matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+      const again = this.sharedConnectionCatalog(request);
+      if (again.entry) again.entry.rechecked = true;
+      matches = (await read(again.catalog)).filter((item) => item.id === connectionId);
     }
     if (matches.length !== 1) throw new QueryDispatchError('The saved query connection is missing or ambiguous in this project.');
     const declaration = matches[0];
