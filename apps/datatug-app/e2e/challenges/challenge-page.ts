@@ -1495,6 +1495,10 @@ export async function openSelect(
     trigger,
     'the real IonSelect trigger must be visible',
   ).toBeVisible();
+  // Keyboard activation does not scroll an offscreen trigger into view. Establish an onscreen
+  // anchor before Ionic positions and opens the popover.
+  await trigger.scrollIntoViewIfNeeded({ timeout: UI_ACTION_TIMEOUT });
+  await expect(trigger, 'the IonSelect trigger must be in the viewport').toBeInViewport();
   // Ionic's trigger is a clipped native button covered by its own visual wrapper, so pointer
   // hit-testing resolves to that wrapper rather than the button. Activate the accessible button by
   // keyboard (Enter), exactly as an assistive-technology user operates it.
