@@ -28,7 +28,8 @@ import {
   storeCanProvideListOfProjects,
 } from '@sneat/core';
 import { IProjectContext, parseDatatugStoreRef } from '../nav/nav-models';
-import { IProjectRef } from '../core/project-context';
+import { IProjectRef, equalProjectRef } from '../core/project-context';
+import { uniqueProjectsByRef, withCurrentProjectFirst } from '../models/project-list';
 import { readGithubProjectId } from '@datatug/project-address';
 import { NewProjectService } from '../project/new-project/new-project.service';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
@@ -82,9 +83,16 @@ export class MenuProjectSelectorComponent implements OnChanges, OnDestroy {
   @Output() projectChanged = new EventEmitter<IProjectContext>();
 
   readonly projects = signal<ProjectChoice[]>([]);
+  /** The option of the open project: matched by ref, since a Space project's brief key is not its project id. */
+  readonly selectedChoiceId = computed(
+    () =>
+      this.projects().find((project) =>
+        equalProjectRef(project.ref, this.currentProject()?.ref),
+      )?.id ?? this.currentProjectId(),
+  );
   readonly selectedProjectTitle = computed(
     () =>
-      this.projects().find((project) => project.id === this.currentProjectId())
+      this.projects().find((project) => project.id === this.selectedChoiceId())
         ?.title ?? this.currentProjectId(),
   );
   readonly projectListState = signal<'ready' | 'loading' | 'error'>('ready');
@@ -209,7 +217,7 @@ export class MenuProjectSelectorComponent implements OnChanges, OnDestroy {
     for (const project of listed) {
       if (!choices.has(project.id)) choices.set(project.id, project);
     }
-    return [...choices.values()];
+    return uniqueProjectsByRef([...choices.values()], (choice) => choice.ref);
   }
 
   private mergeCurrentProject(
@@ -221,14 +229,20 @@ export class MenuProjectSelectorComponent implements OnChanges, OnDestroy {
     const ref = project?.ref;
     if (!ref?.projectId || ref.storeId !== storeId) return choices;
     const current: ProjectChoice = {
-      id: ref.projectId,
+      // Keep the listed choice's id, so the select shows one option for the open project.
+      id:
+        choices.find((choice) => equalProjectRef(choice.ref, ref))?.id ??
+        ref.projectId,
       title: project.summary?.title || project.brief?.title || ref.projectId,
       ...(project.brief?.access ? { access: project.brief.access } : {}),
       ...(ref.projectApi ? { projectApi: ref.projectApi } : {}),
       ...(ref.branch ? { branch: ref.branch } : {}),
       ref,
     };
-    return [current, ...choices.filter((choice) => choice.id !== current.id)];
+    return withCurrentProjectFirst(
+      current,
+      choices.filter((choice) => choice.id !== current.id),
+    );
   }
 
   hasSavedProjects(): boolean {

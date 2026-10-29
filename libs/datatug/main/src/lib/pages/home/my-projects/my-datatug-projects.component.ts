@@ -29,6 +29,7 @@ import {
   IDatatugProjectBriefWithIdAndStoreRef,
   IProjectAndStore,
 } from '../../../models/interfaces';
+import { uniqueProjectsByRef } from '../../../models/project-list';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import {
   DatatugUserService,
@@ -154,7 +155,10 @@ export class MyDatatugProjectsComponent implements OnDestroy {
             !!datatugUserState?.record || datatugUserState.record === null;
           const { record } = datatugUserState;
           if (record || record == null) {
-            const all = allUserProjectsAsFlatList(record?.datatug?.stores);
+            const all = uniqueProjectsByRef(
+              allUserProjectsAsFlatList(record?.datatug?.stores),
+              (item) => item.ref,
+            );
             this.projects = all.filter((item) => !item.project.archived);
             this.archivedProjects.set(
               all.filter((item) => item.project.archived),

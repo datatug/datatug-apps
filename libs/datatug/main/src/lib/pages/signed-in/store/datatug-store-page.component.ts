@@ -49,6 +49,7 @@ import {
   projectBriefRef,
   projectsBriefFromDictToFlatList,
 } from '../../../models/interfaces';
+import { uniqueProjectsByRef } from '../../../models/project-list';
 import {
   DEMO_PROJECT_REF,
   formatGithubProjectId,
@@ -69,6 +70,7 @@ import {
   IAgentState,
 } from '../../../services/repo/agent-state.service';
 import { DatatugStoreService } from '../../../services/repo/datatug-store.service';
+import type { IProjectRef } from '../../../core/project-context';
 import { DatatugServicesStoreModule } from '../../../services/repo/datatug-services-store.module';
 
 /**
@@ -221,9 +223,15 @@ export class DatatugStorePageComponent
   public readonly storeId = signal<string | null | undefined>(undefined);
   public readonly projects = signal<IProjectBase[] | undefined>(undefined);
   /** Archived personal cloud projects are listed apart, under a collapsed "Archived" row. */
-  protected readonly activeProjects = computed(() =>
-    this.projects()?.filter((project) => !isArchived(project)),
-  );
+  protected readonly activeProjects = computed(() => {
+    const projects = this.projects();
+    return projects
+      ? uniqueProjectsByRef(
+          projects.filter((project) => !isArchived(project)),
+          (project) => this.projectRefOf(project),
+        )
+      : undefined;
+  });
   protected readonly archivedProjects = computed(
     () => this.projects()?.filter(isArchived) ?? [],
   );
@@ -448,7 +456,7 @@ export class DatatugStorePageComponent
     const storeId = this.storeId();
     if (!storeId) return;
     const projectContext: IProjectContext = {
-      ref: projectBriefRef(storeId, project.id, project as Partial<IProjectBrief>),
+      ref: this.projectRefOf(project),
       store: { ref: parseDatatugStoreRef(storeId) },
       brief: {
         access: project.access,
@@ -462,6 +470,11 @@ export class DatatugStorePageComponent
     this.newProjectService.navigateToNewProjectPage(
       this.isGithubStore ? 'github' : undefined,
     );
+  }
+
+  /** The ref a row opens: a Space project at its Space, whatever its brief key. */
+  private projectRefOf(project: IProjectBase): IProjectRef {
+    return projectBriefRef(this.storeId() ?? '', project.id, project as Partial<IProjectBrief>);
   }
 
   /** The address of a project of this store, for its row's link: a GitHub project at its short address. */
