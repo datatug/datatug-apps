@@ -28,6 +28,7 @@ it.each([
 });
 
 it.each([
+  '/',
   '/en/',
   '/ru/',
   '/en/examples/',
@@ -42,6 +43,8 @@ it.each([
   '/sql/abcdefghijklmnop/3',
   '/sql/abcdefghijklmnop/3/embed',
   '/login',
+  '/?token=private',
+  '/#q=private',
   '/sso/callback',
   '/en/?token=private',
   '/sql/#snapshot=private',

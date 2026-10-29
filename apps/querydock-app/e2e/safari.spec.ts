@@ -304,7 +304,7 @@ test('Safari: query tabs survive reload, numeric links and history without execu
   ).toHaveAttribute('aria-pressed', 'true');
   const selected = page.locator('[data-draft-id][aria-current="true"]');
   const originalId = await selected.getAttribute('data-draft-id');
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
+  await page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
   await expect(selected).not.toHaveAttribute('data-draft-id', originalId ?? '');
   const cloneId = await selected.getAttribute('data-draft-id');
   await page.reload();

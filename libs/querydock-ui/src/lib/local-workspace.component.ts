@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
   ChangeDetectionStrategy,
@@ -39,6 +40,7 @@ import { LocalWorkspaceController } from './local-workspace-controller';
 @Component({
   selector: 'datatug-local-workspace',
   imports: [
+    NgTemplateOutlet,
     ThemeSwitcherComponent,
     IonApp,
     IonButton,

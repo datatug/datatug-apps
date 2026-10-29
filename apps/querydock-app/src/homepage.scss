@@ -78,6 +78,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .recent-draft-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; }
+  .recent-drafts button { min-width: 0; min-height: 44px; }
+  .recent-drafts .draft-delete { text-align: center; font-size: 1.35rem; padding: 0; }
   .recent-drafts button.active {
     background: var(--qd-selected);
     color: var(--ion-text-color);
@@ -391,6 +394,7 @@
     }
     .hero-actions {
       gap: 6px;
+      flex-wrap: wrap;
     }
     .hero-actions ion-button {
       font-size: 13px;
@@ -427,20 +431,20 @@
   > * {
     grid-column: 1 / -1;
   }
-  > .title-field {
-    grid-column: 1;
+  > .snippet-header {
+    grid-column: 1 / -1;
     grid-row: 2;
     margin: 0;
   }
   > .workspace-controls {
-    grid-column: 2;
-    grid-row: 2;
-    justify-content: flex-end;
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: flex-start;
     margin: 0;
   }
   > .publication-panel {
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 4;
     align-self: center;
     border: 0;
     margin: 3px 0;
@@ -448,12 +452,12 @@
   }
   > .import-export {
     grid-column: 2;
-    grid-row: 3;
+    grid-row: 4;
     justify-content: flex-end;
     margin: 3px 0;
   }
   .home-hero {
-    padding-bottom: 16px;
+    padding-bottom: 22px;
   }
 }
 .querydock-home ion-button {
@@ -471,6 +475,9 @@
   color: var(--local-workspace-muted-color);
 }
 @media (max-width: 720px) {
+  .querydock-home .workspace-shell .home-hero {
+    padding: 8px 0 18px;
+  }
   .querydock-home .workspace-shell {
     display: block;
   }

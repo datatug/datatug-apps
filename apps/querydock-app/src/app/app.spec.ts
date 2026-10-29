@@ -126,6 +126,80 @@ async function mounted(
   };
 }
 describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => {
+  it('uses root English home with a retained internal alias and locale-safe navigation', async () => {
+    history.replaceState(null, '', '/en/');
+    const { component, fixture } = await mounted();
+    expect(component.homepage()).toBe(true);
+    expect(location.pathname).toBe('/en/');
+    component.navigateLocal(false, 'ru');
+    expect(location.pathname).toBe('/ru/');
+    expect(component.locale()).toBe('ru');
+    expect(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href')).toBe('https://querydock.run/');
+    component.navigateLocal(false, 'en');
+    expect(location.pathname).toBe('/');
+    expect(component.locale()).toBe('en');
+    expect(component.homepage()).toBe(true);
+    expect(document.title).toBe('Free SQL playground — QueryDock');
+    expect(document.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://querydock.run/');
+    expect(document.querySelector('link[hreflang="ru"]')?.getAttribute('href')).toBe('https://querydock.run/ru/');
+    component.navigateLocal(true);
+    expect(location.pathname).toBe('/en/examples/');
+    expect(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href')).toBe('https://querydock.run/en/examples/');
+    fixture.destroy();
+  });
+  it('deletes a captured inactive row without selecting it or losing invalid active buffers', async () => {
+    history.replaceState(null, '', '/sql/#keep=context&q=vessels');
+    const { component, controller, fixture } = await mounted();
+    const original = controller.drafts.activeDraft().id;
+    component.duplicateFiddle();
+    const active = controller.drafts.activeDraft().id;
+    const raw = controller.snapshot();
+    component.parameterBuffers.set({ minimum: 'not a number' });
+    component.parameterErrors.set({ minimum: 'Invalid number' });
+    component.mappingBuffer.set('{broken');
+    const confirm = vi.spyOn(component, 'confirm').mockResolvedValue(false);
+    await component.deleteFiddle(original);
+    expect(controller.drafts.workspace().drafts).toHaveLength(2);
+    confirm.mockResolvedValue(true);
+    await component.deleteFiddle(original);
+    expect(controller.drafts.activeDraft().id).toBe(active);
+    expect(controller.snapshot()).toBe(raw);
+    expect(component.parameterBuffers()).toEqual({ minimum: 'not a number' });
+    expect(component.mappingBuffer()).toBe('{broken');
+    expect(location.hash).toBe('#keep=context&q=vessels');
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Online copies are unchanged'));
+    fixture.destroy();
+  });
+  it('locks duplicate deletion and atomically replaces the last confirmed draft', async () => {
+    history.replaceState(null, '', '/sql/#keep=context&q=vessels');
+    const { component, controller, fixture } = await mounted();
+    const original = controller.drafts.activeDraft().id;
+    let answer!: (value: boolean) => void;
+    const confirm = vi.spyOn(component, 'confirm').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const pending = component.deleteFiddle(original);
+    await component.deleteFiddle(original);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    answer(true);
+    await pending;
+    expect(controller.drafts.workspace().drafts).toHaveLength(1);
+    expect(controller.drafts.activeDraft().id).not.toBe(original);
+    expect(controller.snapshot().queries[0].sql).toBe('');
+    expect(component.deletingFiddle()).toBeNull();
+    expect(location.hash).toBe('#keep=context&q=query-1');
+    await controller.drafts.flush();
+    fixture.destroy();
+  });
+  it('keeps the local draft and releases the deletion guard after a confirmation error', async () => {
+    history.replaceState(null, '', '/');
+    const { component, controller, fixture } = await mounted();
+    const before = controller.drafts.workspace();
+    vi.spyOn(component, 'confirm').mockRejectedValue(new Error('Confirmation unavailable'));
+    await component.deleteFiddle();
+    expect(controller.drafts.workspace()).toBe(before);
+    expect(component.deletingFiddle()).toBeNull();
+    expect(component.actionError()).toBe('Confirmation unavailable');
+    fixture.destroy();
+  });
   it('retains feedback and draft SQL through real local query selection and cold selected-query routes', async () => {
     history.replaceState(null, '', '/sql/#q=count');
     const { component, controller, fixture } = await mounted();

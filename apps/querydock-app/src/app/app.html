@@ -12,7 +12,7 @@
 <main class="examples-page">
   <header>
     <a
-      [href]="'/' + locale() + '/'"
+      [href]="locale() === 'en' ? '/' : '/ru/'"
       (click)="$event.preventDefault(); navigateLocal(false)"
       >← QueryDock</a
     >
