@@ -21,10 +21,32 @@ import {
   template: `
     @if (ready()) {
       <button type="button" aria-haspopup="dialog" (click)="open()">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <rect width="64" height="64" rx="18" fill="currentColor" />
+          <path
+            d="M18 46 46 18M20 18h26v26"
+            fill="none"
+            stroke="var(--feedback-mark-arrow, #202c2a)"
+            stroke-width="6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
         {{ russian ? 'Предложить улучшение' : 'Suggest an improvement' }}
       </button>
     } @else if (failed()) {
       <button type="button" (click)="retry()">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <rect width="64" height="64" rx="18" fill="currentColor" />
+          <path
+            d="M18 46 46 18M20 18h26v26"
+            fill="none"
+            stroke="var(--feedback-mark-arrow, #202c2a)"
+            stroke-width="6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
         {{ russian ? 'Повторить загрузку обратной связи' : 'Retry feedback' }}
       </button>
     }
@@ -32,7 +54,7 @@ import {
   styles: `
     :host {
       position: absolute;
-      inset-inline-end: max(16px, env(safe-area-inset-right, 0px));
+      right: max(16px, env(safe-area-inset-right, 0px));
       bottom: var(
         --product-feedback-bottom,
         calc(
@@ -42,18 +64,44 @@ import {
       );
       z-index: 100;
     }
+    :host {
+      --feedback-background: #eff7dc;
+      --feedback-foreground: #202c2a;
+      --feedback-border: #788d63;
+      --feedback-mark: #d4ef83;
+      --feedback-mark-arrow: #202c2a;
+    }
+    :host-context(.ion-palette-dark) {
+      --feedback-background: #344538;
+      --feedback-foreground: #e2edcf;
+      --feedback-border: #82976c;
+      --feedback-mark: #b4cb83;
+    }
     button {
-      min-height: 44px;
-      padding: 8px 16px;
-      border: 1px solid var(--ion-color-primary, #3880ff);
-      border-radius: 24px;
-      background: var(--ion-background-color, white);
-      color: var(--ion-color-primary, #3880ff);
-      font: 500 14px var(--ion-font-family, system-ui, sans-serif);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 48px;
+      padding: 8px 16px 8px 10px;
+      border: 1px solid var(--feedback-border);
+      border-radius: 28px;
+      background: var(--feedback-background);
+      color: var(--feedback-foreground);
+      font: 600 13px/1.4 var(--ion-font-family, system-ui, sans-serif);
+      box-shadow: 0 4px 16px #17291820;
       cursor: pointer;
     }
+    svg {
+      width: 28px;
+      height: 28px;
+      flex: none;
+      color: var(--feedback-mark);
+    }
+    button:hover {
+      filter: brightness(0.96);
+    }
     button:focus-visible {
-      outline: 2px solid currentColor;
+      outline: 3px solid var(--feedback-foreground);
       outline-offset: 3px;
     }
     @media (max-width: 991.98px) {

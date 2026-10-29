@@ -96,6 +96,12 @@ it('repaints after real script initialization, opens accessibly, and reuses the 
     fixture.nativeElement.querySelector('button');
   expect(trigger.textContent).toContain('Suggest an improvement');
   expect(trigger.type).toBe('button');
+  expect(trigger.querySelector('svg')?.getAttribute('aria-hidden')).toBe(
+    'true',
+  );
+  expect(trigger.querySelector('svg path')?.getAttribute('d')).toBe(
+    'M18 46 46 18M20 18h26v26',
+  );
   expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
   trigger.click();
   expect(roots[0].querySelector('dialog')?.open).toBe(true);
