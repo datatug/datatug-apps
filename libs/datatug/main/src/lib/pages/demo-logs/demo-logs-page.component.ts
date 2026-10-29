@@ -119,10 +119,10 @@ function friendlyLogError(error: unknown, fallback: string): string {
           }
           <div class="time-presets" role="group" aria-label="Time range presets">
             @if (declaredSource(); as source) {
-              <ion-button size="small" fill="outline" type="button" data-testid="preset-source-window" (click)="applySourceWindow(source.window)">Source window</ion-button>
+              <ion-button size="small" fill="outline" type="button" data-testid="preset-source-window" [color]="onSourceWindow() ? 'primary' : 'medium'" [attr.aria-pressed]="onSourceWindow()" (click)="applySourceWindow(source.window)">Source window</ion-button>
             }
             @for (preset of timePresets; track preset.hours) {
-              <ion-button size="small" fill="outline" type="button" (click)="applyTimePreset(preset.hours)">{{ preset.label }}</ion-button>
+              <ion-button size="small" fill="outline" color="medium" type="button" (click)="applyTimePreset(preset.hours)">{{ preset.label }}</ion-button>
             }
           </div>
           <ion-item><ion-input label="From (RFC3339 UTC)" labelPlacement="stacked" [value]="fromTime()" (ionInput)="fromTime.set(inputValue($event))" /></ion-item>
@@ -353,6 +353,11 @@ export class DemoLogsPageComponent {
     this.fromTime.set(utc(now - hours * 3_600_000));
     this.toTime.set(utc(now));
   }
+  /** The range is the one the source declares: the default, and the only one that holds data for the 2018 demo logs. */
+  readonly onSourceWindow = computed(() => {
+    const window = this.declaredSource()?.window;
+    return !!window && this.fromTime() === window.from && this.toTime() === window.to;
+  });
   applySourceWindow(window: { readonly from: string; readonly to: string }): void {
     this.fromTime.set(window.from);
     this.toTime.set(window.to);

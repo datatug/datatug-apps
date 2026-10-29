@@ -11,11 +11,8 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   IonBadge,
-  IonButton,
-  IonButtons,
   IonCard,
   IonCheckbox,
-  IonIcon,
   IonItem,
   IonLabel,
   IonList,
@@ -47,9 +44,6 @@ import {
     IonSelect,
     IonSelectOption,
     IonBadge,
-    IonButtons,
-    IonButton,
-    IonIcon,
     IonText,
     JsonPipe,
   ],

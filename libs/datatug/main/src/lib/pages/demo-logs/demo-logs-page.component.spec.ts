@@ -229,8 +229,11 @@ describe('DemoLogsPageComponent', () => {
     expect(where(requests.at(-1))).toContainEqual({ field: 'order_id', op: '==', value: 11038 });
   });
 
-  it('fills the time range from relative presets and restores the source window', async () => {
-    const { component, el } = await setup({ order: '11045' }, { rows: [shippingRow], expectRows: 1 });
+  it('opens on the source window, fills the range from relative presets and restores the source window', async () => {
+    const { component, el, fixture } = await setup({ order: '11045' }, { rows: [shippingRow], expectRows: 1 });
+    expect(component.onSourceWindow()).toBe(true);
+    fixture.detectChanges();
+    expect((el.querySelector('[data-testid="preset-source-window"]') as HTMLElement & { color?: string }).color).toBe('primary');
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(new Date('2026-03-05T10:20:30.456Z'));
@@ -241,7 +244,9 @@ describe('DemoLogsPageComponent', () => {
     } finally {
       vi.useRealTimers();
     }
+    expect(component.onSourceWindow()).toBe(false);
     (el.querySelector('[data-testid="preset-source-window"]') as HTMLElement).click();
+    expect(component.onSourceWindow()).toBe(true);
     expect([component.fromTime(), component.toTime()]).toEqual(['2018-04-01T00:00:00Z', '2018-05-21T00:00:00Z']);
   });
 
