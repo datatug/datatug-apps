@@ -324,7 +324,7 @@ jobs:
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (always()) }}
         run: |
           f=coverage/libs/datatug/main/vitest-results.json
-          if [ ! -f "$f" ]; then echo "no $f (datatug-main not affected)"; exit 0; fi
+          if [ ! -f "$f" ]; then echo "No shared main results: target may be unaffected, not run, or have crashed; inspect isolated results and heap diagnostics."; exit 0; fi
           # shellcheck disable=SC2016 # the single-quoted text is JavaScript for node -e; the shell must not expand it
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults;
@@ -345,7 +345,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: datatug-main-vitest-diagnostics
-          path: coverage/libs/datatug/main/vitest-results.json
+          path: |
+            coverage/libs/datatug/main/vitest-results.json
+            coverage/libs/datatug/main-isolated/heap-diagnostics/run-*/vitest-results.json
+            coverage/libs/datatug/main-isolated/heap-diagnostics/
           if-no-files-found: warn
           retention-days: 7
 
