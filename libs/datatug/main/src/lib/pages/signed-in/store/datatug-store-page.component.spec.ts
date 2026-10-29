@@ -279,6 +279,32 @@ describe('StorePageComponent', () => {
     });
   });
 
+  describe('archived cloud projects', () => {
+    it('are kept out of the main list and listed apart as archived', () => {
+      setHistoryState({
+        store: {
+          ref: { type: 'firestore' },
+          brief: {
+            type: 'firestore',
+            title: 'DataTug cloud',
+            projects: {
+              live: { title: 'Live' },
+              old: { title: 'Old', archived: true },
+            },
+          },
+        },
+      });
+      fixture = TestBed.createComponent(DatatugStorePageComponent);
+      component = fixture.componentInstance;
+      const view = component as unknown as {
+        activeProjects(): { id: string }[] | undefined;
+        archivedProjects(): { id: string }[];
+      };
+      expect(view.activeProjects()?.map((p) => p.id)).toEqual(['live']);
+      expect(view.archivedProjects().map((p) => p.id)).toEqual(['old']);
+    });
+  });
+
   describe('constructor with an agent store passed via window.history.state', () => {
     // Agent stores are explicitly unchanged: their project list has to come
     // from the live agent (the existing `watchAgentInfo`/`loadProjects` path
