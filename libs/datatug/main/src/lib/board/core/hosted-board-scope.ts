@@ -1,4 +1,12 @@
-import { computed, effect, inject, Injectable, Injector, signal } from '@angular/core';
+import {
+  computed,
+  effect,
+  inject,
+  Injectable,
+  Injector,
+  signal,
+  untracked,
+} from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { cloudRefusalOf } from '@datatug/friendly-error';
@@ -94,11 +102,16 @@ export class HostedBoardScope {
   constructor() {
     effect((onCleanup) => {
       this.revision();
-      const context = this.page.context();
+      // Keyed on the identity (project, Space, branch, user) and the kind of project, not on the context object: a
+      // token refresh re-emits the auth state with a new context object for the same user, which must not reset an
+      // open board's admission.
       const identity = this.page.identity();
       const kind = this.projectKind();
       const cloudProject = kind === 'cloud';
-      const ref = this.page.ref();
+      const { context, ref } = untracked(() => ({
+        context: this.page.context(),
+        ref: this.page.ref(),
+      }));
       this.stateIdentity.set(undefined);
       this.state.set(undefined);
       this.error.set('');

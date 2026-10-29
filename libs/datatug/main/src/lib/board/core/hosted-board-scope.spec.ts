@@ -5,7 +5,7 @@ import {
   convertToParamMap,
   provideRouter,
 } from '@angular/router';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
@@ -290,6 +290,129 @@ describe('HostedBoardScope on a DataTug Cloud project', () => {
     await t.f.whenStable();
     expect(t.f.componentInstance.scope.error()).toBe('');
     expect(t.f.nativeElement.textContent).toContain('Loading');
+  });
+});
+
+describe('HostedBoardScope across an auth token refresh (real SharedProjectSummaryService)', () => {
+  const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'p1' };
+  const signedIn = (uid: string, token: string) => ({
+    status: 'authenticated',
+    user: { uid },
+    token,
+  });
+
+  async function setUp() {
+    const { SharedProjectSummaryService } = await import(
+      '../../services/project/shared-project-summary.service'
+    );
+    const { DatatugStoreFirestoreService } = await import(
+      '../../services/repo/datatug-store.service.firestore'
+    );
+    const auth = new BehaviorSubject<unknown>(signedIn('owner', 't1'));
+    const summary = {
+      id: 'p1',
+      title: 'P',
+      access: 'protected',
+      dedicatedSpace: true,
+    };
+    // The first read answers at once; later reads (a token refresh, another user) stay open until the test answers.
+    const reads: Subject<unknown>[] = [];
+    const firestore = vi.fn(() => {
+      const read =
+        reads.length === 0
+          ? new BehaviorSubject<unknown>(summary)
+          : new Subject<unknown>();
+      reads.push(read);
+      return read;
+    });
+    const project = new BehaviorSubject<unknown>({ ref });
+    const environmentState = {
+      read: vi.fn(() => of({ environments: [{ id: 'dev' }] })),
+    };
+    const queryApi = {
+      capabilities: vi.fn(() => of({ queryRead: true, querySave: true })),
+      summary: vi.fn(() => throwError(() => ({ status: 500 }))),
+    };
+    await TestBed.configureTestingModule({
+      imports: [ScopeHost],
+      providers: [
+        provideRouter([]),
+        SharedProjectSummaryService,
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: new BehaviorSubject(
+              convertToParamMap({ environment: 'dev' }),
+            ),
+            snapshot: { queryParamMap: convertToParamMap({ environment: 'dev' }) },
+          },
+        },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: project,
+            currentEnv: new BehaviorSubject(undefined),
+          },
+        },
+        { provide: SneatAuthStateService, useValue: { authState: auth } },
+        { provide: AgentContextService, useValue: {} },
+        { provide: DetectiveClientService, useValue: { state: vi.fn() } },
+        {
+          provide: DatatugStoreFirestoreService,
+          useValue: { getSharedProjectSummary: firestore },
+        },
+        { provide: ProjectEnvironmentStateService, useValue: environmentState },
+        { provide: ProjectQueryApiService, useValue: queryApi },
+      ],
+    }).compileComponents();
+    // The navigation context publishes the project with the status of its summary, as the real service does.
+    TestBed.inject(SharedProjectSummaryService)
+      .watchStatus(ref)
+      .subscribe((state) =>
+        project.next(
+          state.status === 'ready' ? { ref, summary: state.summary } : { ref },
+        ),
+      );
+    const f = TestBed.createComponent(ScopeHost);
+    f.detectChanges();
+    await f.whenStable();
+    return { f, auth, reads, summary, environmentState, queryApi };
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('keeps an open Cloud board admitted through a token refresh, and reads nothing again', async () => {
+    const t = await setUp();
+    const scope = t.f.componentInstance.scope;
+    await vi.waitFor(() => expect(scope.admitted()).toBe(true));
+    expect(t.environmentState.read).toHaveBeenCalledTimes(1);
+    for (const token of ['t2', 't3']) {
+      t.auth.next(signedIn('owner', token));
+      await t.f.whenStable();
+      expect(scope.admitted(), token).toBe(true);
+      expect(scope.loading(), token).toBe(false);
+      expect(t.f.nativeElement.textContent).toContain('Admitted');
+    }
+    expect(t.environmentState.read).toHaveBeenCalledTimes(1);
+    expect(t.queryApi.capabilities).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the admission at once when another user signs in, and when the user signs out', async () => {
+    const t = await setUp();
+    const scope = t.f.componentInstance.scope;
+    await vi.waitFor(() => expect(scope.admitted()).toBe(true));
+    t.auth.next(signedIn('someone-else', 't9'));
+    await t.f.whenStable();
+    expect(scope.projectKind()).toBe('pending');
+    expect(scope.admitted()).toBe(false);
+    expect(t.f.nativeElement.textContent).toContain('Loading');
+    t.reads.at(-1)?.next(t.summary);
+    await t.f.whenStable();
+    await vi.waitFor(() => expect(scope.admitted()).toBe(true));
+    t.auth.next({ status: 'notAuthenticated', user: null });
+    await t.f.whenStable();
+    expect(scope.admitted()).toBe(false);
+    expect(scope.state()).toBeUndefined();
   });
 });
 

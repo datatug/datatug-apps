@@ -9,6 +9,7 @@ import {
   shareReplay,
   startWith,
   switchMap,
+  tap,
   throwError,
   timeout,
 } from 'rxjs';
@@ -68,23 +69,47 @@ export class SharedProjectSummaryService {
       return throwError(() => new Error('Invalid shared project reference'));
     let watch = this.watches.get(key);
     if (!watch) {
+      // The summary this watch last delivered, and for whom. A re-emitted auth state for the same user (a token
+      // refresh) keeps it, so an open page does not lose its admission every hour; any other user, a signed-out
+      // or not yet authenticated state, or a failed read drops it at once.
+      let held: { user: string; summary: IProjectSummary } | undefined;
       watch = this.auth.authState.pipe(
         // Every session/auth transition cancels old delivery and clears its replay, even for the same UID.
-        switchMap((state) =>
-          state.status === 'authenticated' && state.user?.uid
-            ? this.store.getSharedProjectSummary(frozenRef).pipe(
-                map(
-                  (summary): ProjectSummaryStatus =>
-                    summary ? { status: 'ready', summary } : FAILED,
-                ),
-                // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
-                // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
-                catchError(() => this.backendSummary(frozenRef)),
-                timeout({ first: SUMMARY_READ_TIMEOUT_MS, with: () => of(FAILED) }),
-                startWith(PENDING),
-              )
-            : of(PENDING),
-        ),
+        switchMap((state) => {
+          const uid = state.status === 'authenticated' && state.user?.uid;
+          if (!uid) {
+            held = undefined;
+            return of(PENDING);
+          }
+          const user = JSON.stringify([
+            uid,
+            (state.user as { providerId?: string }).providerId ?? '',
+          ]);
+          const kept = held?.user === user;
+          if (!kept) held = undefined;
+          const read$: Observable<ProjectSummaryStatus> = this.store
+            .getSharedProjectSummary(frozenRef)
+            .pipe(
+              map((summary): ProjectSummaryStatus =>
+                summary ? { status: 'ready', summary } : FAILED,
+              ),
+              // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
+              // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
+              catchError(() => this.backendSummary(frozenRef)),
+              timeout({
+                first: SUMMARY_READ_TIMEOUT_MS,
+                with: () => of(FAILED),
+              }),
+              tap((result) => {
+                held =
+                  result.status === 'ready'
+                    ? { user, summary: result.summary }
+                    : undefined;
+              }),
+            );
+          // The held summary stays the current value until the new read answers; nothing is emitted for it.
+          return kept ? read$ : read$.pipe(startWith(PENDING));
+        }),
         finalize(() => {
           if (this.watches.get(key) === watch) this.watches.delete(key);
         }),
@@ -100,21 +125,20 @@ export class SharedProjectSummaryService {
       .get(ProjectQueryApiService)
       .summary(ref)
       .pipe(
-        map(
-          (summary): ProjectSummaryStatus =>
-            summary && typeof summary.title === 'string'
-              ? {
-                  status: 'ready',
-                  summary: {
-                    id: ref.projectId,
-                    title: summary.title,
-                    access: summary.access,
-                    ...(summary.dedicatedSpace === true
-                      ? { dedicatedSpace: true }
-                      : {}),
-                  },
-                }
-              : FAILED,
+        map((summary): ProjectSummaryStatus =>
+          summary && typeof summary.title === 'string'
+            ? {
+                status: 'ready',
+                summary: {
+                  id: ref.projectId,
+                  title: summary.title,
+                  access: summary.access,
+                  ...(summary.dedicatedSpace === true
+                    ? { dedicatedSpace: true }
+                    : {}),
+                },
+              }
+            : FAILED,
         ),
         catchError(() => of(FAILED)),
       );

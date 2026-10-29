@@ -152,9 +152,36 @@ describe('shared metadata auth and scope isolation', () => {
       streams.at(-1)?.next({ id: 'same', title: 'A', access: 'protected' });
       auth.next({ status: 'authenticated', user: { uid: 'u' } });
       expect(states).not.toContain('failed');
-      expect(states.at(-1)).toBe('pending');
+      // The refresh of the same user keeps the held summary instead of dropping back to pending.
+      expect(states.at(-1)).toBe('ready');
       streams.at(-1)?.next({ id: 'same', title: 'A', access: 'protected' });
       expect(states.at(-1)).toBe('ready');
+    });
+
+    it('keeps the held summary through a token refresh of the same user and surfaces a later failure', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+      expect(states).toEqual(['pending', 'ready']);
+      auth.next({ status: 'authenticated', user: { uid: 'alice', providerId: 'google.com' } });
+      auth.next({ status: 'authenticated', user: { uid: 'alice', providerId: 'google.com' } });
+      expect(states).toEqual(['pending', 'ready']);
+      streams.at(-1)?.error({ code: 'permission-denied' });
+      expect(states.at(-1)).toBe('failed');
+    });
+
+    it('drops the held summary for another user and for a sign-out', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+      auth.next({ status: 'authenticated', user: { uid: 'bob' } });
+      expect(states.at(-1)).toBe('pending');
+      streams.at(-1)?.next({ id: 'same', title: 'B', access: 'protected' });
+      expect(states.at(-1)).toBe('ready');
+      auth.next({ status: 'notAuthenticated', user: null });
+      expect(states.at(-1)).toBe('pending');
+      auth.next({ status: 'authenticated', user: { uid: 'bob' } });
+      expect(states.at(-1)).toBe('pending');
     });
 
     it('is failed when both the rules read and the backend read fail', () => {

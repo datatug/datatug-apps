@@ -1038,6 +1038,33 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
     t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't2' });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
+    // The refresh of the same user keeps the summary: the project never loses it.
+    expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
+    const afterRefresh = t.values.length;
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't3' });
+    expect(t.values.slice(afterRefresh).every((v) => !!v?.summary)).toBe(true);
+  });
+
+  it('drops the summary at once for another user or a sign-out', async () => {
+    const t = await setUp(() => throwError(() => ({ status: 403 })));
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    t.firestore.next({ title: 'P', access: 'protected' });
+    expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
+    t.auth.next({ status: 'authenticated', user: { uid: 'other' }, token: 't1' });
+    expect(t.values.at(-1)?.summary).toBeUndefined();
+    expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
+    t.firestore.next({ title: 'Q', access: 'protected' });
+    t.auth.next({ status: 'notAuthenticated', user: null });
+    expect(t.values.at(-1)?.summary).toBeUndefined();
+  });
+
+  it('surfaces a failure for the same user after a refresh', async () => {
+    const t = await setUp(() => throwError(() => ({ status: 500 })));
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    t.firestore.next({ title: 'P', access: 'protected' });
+    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't2' });
+    t.firestore.error({ code: 'permission-denied' });
+    expect(t.values.at(-1)?.summaryFailed).toBe(true);
   });
 
   it('sets summaryFailed when the summary read really fails (Firestore refused and the backend failed)', async () => {
