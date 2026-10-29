@@ -39,6 +39,16 @@ import type { PublicReport } from './postmortem.models';
         <p>{{ summary }}</p>
       }
     }
+    <p>
+      <a
+        href="https://datatug.app/"
+        target="_blank"
+        rel="noopener noreferrer"
+        referrerpolicy="no-referrer"
+        >Feedback on DataTug (opens separately)</a
+      >
+      Use the feedback button on the public DataTug page.
+    </p>
   </main>`,
   styles: `
     :host {
@@ -66,6 +76,14 @@ import type { PublicReport } from './postmortem.models';
     p {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
+    }
+    a {
+      color: inherit;
+      text-underline-offset: 0.2em;
+    }
+    a:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 3px;
     }
     .classification {
       font-size: 0.85rem;

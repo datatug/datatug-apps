@@ -26,6 +26,7 @@ import {
   signal,
   effect,
   untracked,
+  viewChild,
 } from '@angular/core';
 import {
   AlertController,
@@ -120,8 +121,17 @@ export const QUERYDOCK_WORKSPACE =
 })
 export class App extends LocalWorkspaceController {
   readonly feedbackConfig = QUERYDOCK_FEEDBACK;
-  readonly feedbackAllowed = signal(productFeedbackAllowed(location));
-  readonly feedbackAuthActive = signal(false);
+  private readonly feedbackPageAllowed = signal(
+    productFeedbackAllowed(location),
+  );
+  readonly feedbackAllowed = this.feedbackPageAllowed.asReadonly();
+  private readonly feedbackAuthentication = signal(false);
+  readonly feedbackAuthActive = this.feedbackAuthentication.asReadonly();
+  private readonly feedbackView = viewChild(ImproveItFeedbackComponent);
+  readonly feedbackEligibility = () =>
+    this.feedbackAllowed() &&
+    !this.feedbackAuthActive() &&
+    productFeedbackAllowed(location);
   readonly theme = inject(ThemeService);
   readonly themeLabels = computed(() =>
     this.locale() === 'ru'
@@ -218,11 +228,6 @@ export class App extends LocalWorkspaceController {
   );
   constructor() {
     super(inject(QUERYDOCK_WORKSPACE), inject(AlertController));
-    effect(() =>
-      this.feedbackAllowed.set(
-        productFeedbackAllowed(location, this.snapshot()),
-      ),
-    );
     void this.workspace.initialize().then(() => this.openRoute());
     void this.publication.initialize();
     effect(() => {
@@ -389,7 +394,7 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:hashchange')
   onQueryHashChange(): void {
-    this.feedbackAllowed.set(productFeedbackAllowed(location, this.snapshot()));
+    this.updateFeedbackAllowed();
     if (
       sourceAddress(location.href) === this.#querySource &&
       this.#queryRouteReady
@@ -567,7 +572,7 @@ export class App extends LocalWorkspaceController {
     const authQueryId = this.snapshot().activeQueryId;
     let removedQuery = false;
     this.#authActive = true;
-    this.feedbackAuthActive.set(true);
+    this.setFeedbackAuthentication(true);
     try {
       const q = fragmentValues(location.hash, 'q');
       if (
@@ -594,7 +599,7 @@ export class App extends LocalWorkspaceController {
       return await this.#login(this.locale());
     } finally {
       this.#authActive = false;
-      this.feedbackAuthActive.set(false);
+      this.setFeedbackAuthentication(false);
       if (
         (removedQuery || this.snapshot().activeQueryId !== authQueryId) &&
         sourceAddress(location.href) === authSource &&
@@ -603,8 +608,17 @@ export class App extends LocalWorkspaceController {
         this.writeQueryFragment();
     }
   }
+  private setFeedbackAuthentication(active: boolean): void {
+    this.feedbackAuthentication.set(active);
+    if (active) this.feedbackView()?.cancel();
+  }
+  private updateFeedbackAllowed(): void {
+    const allowed = productFeedbackAllowed(location);
+    this.feedbackPageAllowed.set(allowed);
+    if (!allowed) this.feedbackView()?.cancel();
+  }
   private applyLocalRoute(): void {
-    this.feedbackAllowed.set(productFeedbackAllowed(location, this.snapshot()));
+    this.updateFeedbackAllowed();
     this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
     if (match) {

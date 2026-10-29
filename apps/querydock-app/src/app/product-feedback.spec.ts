@@ -1,31 +1,4 @@
 import { productFeedbackAllowed, QUERYDOCK_FEEDBACK } from './product-feedback';
-import { SAMPLE_SNAPSHOT } from './sample';
-
-it.each(['/sql/#q=vessels', '/en/#q=count', '/ru/#q=1'])(
-  'admits validated local query selection %s',
-  (address) => {
-    expect(
-      productFeedbackAllowed(
-        new URL(address, 'https://querydock.run'),
-        SAMPLE_SNAPSHOT,
-      ),
-    ).toBe(true);
-  },
-);
-it.each([
-  '/sql/#q=private',
-  '/sql/#q=vessels&token=private',
-  '/sql/#q=vessels&q=count',
-  '/sql/#s=private&q=vessels',
-  '/sql/#q=%E0%A4%A',
-])('excludes unvalidated or mixed fragment context %s', (address) => {
-  expect(
-    productFeedbackAllowed(
-      new URL(address, 'https://querydock.run'),
-      SAMPLE_SNAPSHOT,
-    ),
-  ).toBe(false);
-});
 
 it.each([
   '/en/',
@@ -34,21 +7,43 @@ it.each([
   '/ru/sql/sqlite/run/',
   '/sql/',
   '/sql/duckdb',
-  '/sql/example/joins',
-])('admits ordinary product page %s', (pathname) => {
-  expect(productFeedbackAllowed({ pathname, search: '', hash: '' })).toBe(true);
+  '/sql/abcdefghijklmnop',
+  '/sql/abcdefghijklmnop/3',
+  '/sql/?token=QUERY_CANARY#SQL_CANARY',
+  '/en/#q=private',
+  '/sql/#q=%E0%A4%A',
+  '/sql/#q=vessels&token=private',
+  `/sql/example/${'a'.repeat(64)}/joins/${'b'.repeat(64)}`,
+])('admits the local launcher on recognized full page %s', (address) => {
+  expect(
+    productFeedbackAllowed(new URL(address, 'https://querydock.run')),
+  ).toBe(true);
 });
 it.each([
-  '/sql/abcdefghijklmnop/3',
   '/sql/abcdefghijklmnop/3/embed',
+  '/sql/embed',
   '/login',
   '/sso/callback',
-  '/en/?token=private',
-  '/sql/#snapshot=private',
-  '/en/#q=private',
-])('excludes protected address %s', (address) => {
-  const location = new URL(address, 'https://querydock.run');
-  expect(productFeedbackAllowed(location)).toBe(false);
+  '/sql/example/joins',
+  '/sql/bad',
+  '/sql/abcdefghijklmnop/0',
+  '/unknown',
+])('keeps invalid routes and embed viewers excluded %s', (address) => {
+  expect(
+    productFeedbackAllowed(new URL(address, 'https://querydock.run')),
+  ).toBe(false);
+});
+it('does not access search/hash or alter the address', () => {
+  const location = {
+    pathname: '/sql/',
+    get search(): string {
+      throw new Error('Private query accessed');
+    },
+    get hash(): string {
+      throw new Error('Private fragment accessed');
+    },
+  };
+  expect(productFeedbackAllowed(location)).toBe(true);
 });
 it('uses QueryDock identity and only its registered origin', () => {
   expect(QUERYDOCK_FEEDBACK).toEqual({
