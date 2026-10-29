@@ -273,6 +273,17 @@ export const datatugRoutes: Routes = [
           (segments.length === 8 &&
             segments[6].path === 'query' &&
             /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(segments[7].path)) ||
+          // A DataTug Cloud project's own database and chat (first-cloud-project-journey REQ space-project-routes-and-overview).
+          (segments.length === 7 &&
+            ['chat', 'query'].includes(segments[6].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'browser-db' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 10 &&
+            segments[6].path === 'browser-db' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path) &&
+            segments[8].path === 'table' &&
+            /^[A-Za-z0-9_][A-Za-z0-9_ $-]{0,127}$/.test(segments[9].path)) ||
           (segments[6]?.path === 'sessions' &&
             (segments.length === 7 ||
               (/^[A-Za-z0-9_-]{1,128}$/.test(segments[7]?.path ?? '') &&
@@ -415,6 +426,27 @@ export const datatugRoutes: Routes = [
         loadComponent: () =>
           import('../board/ui/pages/boards/boards-page.component').then(
             (m) => m.BoardsPageComponent,
+          ),
+      },
+      {
+        path: 'browser-db/:connectionId/table/:table',
+        loadComponent: () =>
+          import('../pages/project-browser-db/project-browser-db.component').then(
+            (m) => m.ProjectBrowserDbComponent,
+          ),
+      },
+      {
+        path: 'browser-db/:connectionId',
+        loadComponent: () =>
+          import('../pages/project-browser-db/project-browser-db.component').then(
+            (m) => m.ProjectBrowserDbComponent,
+          ),
+      },
+      {
+        path: 'chat',
+        loadComponent: () =>
+          import('../pages/signed-in/chat/chat-page.component').then(
+            (m) => m.ChatPageComponent,
           ),
       },
       // The ordinary /1 walkthrough keeps the same explicit unavailable state
@@ -655,6 +687,15 @@ export const datatugRoutes: Routes = [
       {
         path: 'query',
         children: [
+          {
+            // An unsaved editor, such as the TugQL draft "Query this table" opens (`?demoDraft=`).
+            path: '',
+            pathMatch: 'full',
+            loadComponent: () =>
+              import('../queries/query/page/query-page.component').then(
+                (m) => m.QueryPageComponent,
+              ),
+          },
           {
             path: ':queryId',
             loadComponent: () =>

@@ -44,7 +44,7 @@ describe('DatatugNavService', () => {
     expect(service).toBeTruthy();
   });
 
-  it('navigates a shared reference to its scoped overview and queries while refusing chat and table pages', () => {
+  it('navigates a shared reference to its scoped overview, queries and chat while refusing table pages', () => {
     const project: IProjectContext = {
       ref: { storeId: 'firestore', spaceID: 'S1', projectId: 'same' },
     };
@@ -60,7 +60,13 @@ describe('DatatugNavService', () => {
       undefined,
     );
     navMock.navigateRoot?.mockClear();
+    // Chat opens for a DataTug Cloud project in its Space (first-cloud-project-journey REQ chat-on-cloud-project).
     service.goProject(project, 'chat');
+    expect(navMock.navigateRoot).toHaveBeenCalledWith(
+      '/space/S1/store/firestore/project/same/chat',
+      undefined,
+    );
+    navMock.navigateRoot?.mockClear();
     service.goTable({
       project,
       env: 'local',

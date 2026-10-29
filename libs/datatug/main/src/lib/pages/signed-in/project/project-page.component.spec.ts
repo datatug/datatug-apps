@@ -10,7 +10,7 @@ import {
   convertToParamMap,
 } from '@angular/router';
 import { NavController } from '@ionic/angular';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
 import { Firestore } from 'firebase/firestore';
 import { Observable, of, Subject, throwError } from 'rxjs';
@@ -1185,5 +1185,71 @@ describe('ProjectPage overview lists', () => {
       }),
       { id: 'Album' },
     );
+  });
+});
+
+describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-project-journey)', () => {
+  const summary: IProjectSummary = { id: 'proj-1', title: 'My first project', access: 'private' };
+
+  const createSpacePage = async (boards = vi.fn((...args: unknown[]) => { void args; return of([]); })) => {
+    const doubles: TestDoubles = { logError: vi.fn(), watchProjectSummary: vi.fn(() => of(summary)) };
+    const getQueriesFolder = vi.fn(() => of({ id: '~', items: [], folders: [] }));
+    await TestBed.configureTestingModule({
+      imports: [ProjectPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        ...baseProviders(doubles, { spaceId: 'space-1', storeId: 'firestore', projectId: 'proj-1' }),
+        { provide: QueriesService, useValue: { getQueriesFolder } },
+        { provide: ProjectAssetsReadService, useValue: { boards, environments: vi.fn(() => of([])), entities: vi.fn(() => of([])) } },
+        { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', record: { spaces: { 'space-1': { title: 'My first project Space' } } } }) } },
+        { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
+        { provide: Firestore, useValue: {} },
+        { provide: DatatugBoardService, useValue: {} },
+      ],
+    })
+      .overrideComponent(ProjectPageComponent, {
+        set: { imports: [RouterLink], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(ProjectPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    return { fixture, doubles, boards, getQueriesFolder };
+  };
+
+  it('shows the tab strip, opens on an empty Databases tab and no longer shows the single Shared project card', async () => {
+    const { fixture, doubles } = await createSpacePage();
+    const html = fixture.nativeElement.innerHTML as string;
+    expect(fixture.nativeElement.querySelector('ion-segment.overview-tabs')).not.toBeNull();
+    expect(html).not.toContain('Shared project');
+    const databases = fixture.nativeElement.querySelector('sneat-datatug-space-project-databases');
+    expect(databases).not.toBeNull();
+    // Environments stay a personal/GitHub section; a Space project has no environment strip.
+    expect(fixture.nativeElement.querySelector('.overview-environments')).toBeNull();
+    expect(doubles.logError).not.toHaveBeenCalled();
+  });
+
+  it('reads Boards from the dev environment and Queries from the shared tree', async () => {
+    const { boards, getQueriesFolder } = await createSpacePage();
+    expect(boards).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, 'dev');
+    expect(getQueriesFolder).toHaveBeenCalledWith({ storeId: 'firestore', projectId: 'proj-1', spaceID: 'space-1' }, '~', 'shared');
+  });
+
+  it('names the Space and the project access in the header', async () => {
+    const { fixture } = await createSpacePage();
+    const page = fixture.componentInstance as unknown as { projectMetadata(): readonly { label: string; value: string }[] };
+    expect(page.projectMetadata()).toEqual(expect.arrayContaining([
+      { label: 'Space', value: 'My first project Space' },
+      { label: 'Access', value: 'private' },
+    ]));
+  });
+
+  it('shows a boards read failure on the Boards tab instead of the old unavailable note', async () => {
+    const { fixture } = await createSpacePage(vi.fn(() => throwError(() => ({ status: 503 }))));
+    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boardError(): boolean };
+    page.selectTab('boards');
+    await fixture.whenStable();
+    expect(page.boardError()).toBe(true);
+    expect(fixture.nativeElement.innerHTML).not.toContain('Boards are unavailable');
   });
 });

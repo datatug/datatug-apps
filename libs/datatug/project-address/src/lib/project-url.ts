@@ -90,6 +90,10 @@ function sharedQueryPage(rest: string): boolean {
     /^\/(?:checks|detective)\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/detective\/scenario\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // A DataTug Cloud project's own database browser, chat and unsaved query editor (first-cloud-project-journey).
+    rest === '/chat' ||
+    rest === '/query' ||
+    /^\/browser-db\/[A-Za-z0-9_-]{1,128}(?:\/table\/(?:[A-Za-z0-9_$-]|%20){1,128})?$/.test(rest) ||
     rest === '/sessions' ||
     /^\/sessions\/[A-Za-z0-9_-]{1,128}(?:\/(?:overview|queries|invoice-overview|invoice-explorer|composer)|\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*)?$/.test(
       rest,

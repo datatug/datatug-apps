@@ -3,11 +3,11 @@ import { ProjectChallengesComponent } from '../../../challenges/project-challeng
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Component, Injector, OnDestroy, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { race, Subject, of, Observable } from 'rxjs';
 import { catchError, shareReplay, takeUntil } from 'rxjs/operators';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -35,7 +35,11 @@ import {
   ViewWillEnter,
 } from '@ionic/angular';
 import { DatatugCoreModule } from '../../../core/datatug-core.module';
-import { IProjectRef, equalProjectRef } from '../../../core/project-context';
+import {
+  IProjectRef,
+  equalProjectRef,
+  isSharedProjectRef,
+} from '../../../core/project-context';
 import { isCanonicalDemoDbProject } from '../../../core/demo-db-project';
 import { IEnvironmentFull } from '../../../models/definition/environments';
 import { environmentPresentation } from '../../../models/definition/environment-presentation';
@@ -65,6 +69,7 @@ import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatu
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { qualifiedLocalReadVersionGuidance } from '../../../services/project/project-query-api.service';
 import { DemoDbConnectionsComponent } from './demo-db-connections.component';
+import { SpaceProjectDatabasesComponent } from './space-project-databases.component';
 import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
 import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
@@ -99,6 +104,9 @@ import {
  * a quiet "sign in" note, a refused actor or a missing resource (403/404) says access is needed. Undefined for any
  * other failure, which the error state words itself.
  */
+/** The environment `create_cloud_project` makes, which board reads and saves of a Space project use. */
+const SPACE_PROJECT_ENVIRONMENT = 'dev';
+
 function refusedReadHint(error: unknown, what: string): string | undefined {
   if (isSignedOut(error)) return `Sign in to see ${what}.`;
   if (isHostedReadRefused(error))
@@ -123,6 +131,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DatatugServicesStoreModule,
     DatatugServicesUnsortedModule,
     DemoDbConnectionsComponent,
+    SpaceProjectDatabasesComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
     NoticeCardComponent,
@@ -170,6 +179,17 @@ export class ProjectPageComponent
     Observable<IQueryFolder | null | undefined> | undefined
   >(undefined);
   private readonly navController = inject(NavController);
+  private readonly injector = inject(Injector);
+  /** The title of a Space project's Space, from the signed-in user's `spaces` map; shown in the header. */
+  protected readonly spaceTitle = signal<string | undefined>(undefined);
+  /**
+   * A DataTug Cloud project in its Space (not a branch or project API view): its Overview has the tab strip, each tab
+   * reading through the Space-scoped backend reads (journey REQ space-project-routes-and-overview).
+   */
+  protected readonly spaceOverview = computed(() => {
+    const ref = this.project()?.ref;
+    return !!ref && isSharedProjectRef(ref) && !ref.projectApi && !ref.branch;
+  });
 
   // readonly DbModel = ProjectItem.dbModel as const;
 
@@ -210,7 +230,9 @@ export class ProjectPageComponent
         ? { label: 'Store', value: this.storeDisplayLabel(ref.storeId) }
         : undefined,
       ref.branch ? { label: 'Branch', value: ref.branch } : undefined,
-      ref.spaceID ? { label: 'Space', value: ref.spaceID } : undefined,
+      ref.spaceID
+        ? { label: 'Space', value: this.spaceTitle() || ref.spaceID }
+        : undefined,
       project.brief?.access
         ? { label: 'Access', value: project.brief.access }
         : undefined,
@@ -393,6 +415,7 @@ export class ProjectPageComponent
       this.boardError.set(false);
       this.boardErrorMessage.set(undefined);
       this.boardFailure.set(undefined);
+      this.spaceTitle.set(undefined);
       // These fixed-asset reads use the complete project ref so branch and
       // connection selectors stay aligned. Shared Space asset shortcuts remain
       // excluded because that API does not expose these asset collections.
@@ -477,6 +500,8 @@ export class ProjectPageComponent
                 .toSorted((a, b) => a.id.localeCompare(b.id)),
             ),
           );
+      } else if (this.spaceOverview()) {
+        this.loadSpaceOverview(ref, cancel$);
       }
       this.projectService
         .watchProjectSummary(ref)
@@ -517,6 +542,45 @@ export class ProjectPageComponent
     }
   };
 
+  /** Queries from `all_queries` and boards from `all_boards` in the project's `dev` environment. */
+  private loadSpaceOverview(ref: IProjectRef, cancel$: Observable<unknown>): void {
+    this.querySource.set(
+      this.queriesService
+        .getQueriesFolder(ref, '~', 'shared')
+        .pipe(shareReplay({ bufferSize: 1, refCount: true })),
+    );
+    this.projectAssets
+      .boards(ref, SPACE_PROJECT_ENVIRONMENT)
+      .pipe(
+        takeUntil(cancel$),
+        catchError((error) => {
+          this.boardError.set(true);
+          this.boardFailure.set(error);
+          this.boardErrorMessage.set(refusedReadHint(error, 'boards'));
+          if (!isSignedOut(error))
+            this.errorLogger.logError(error, 'Failed to load overview boards', {
+              show: false,
+            });
+          return of(undefined);
+        }),
+      )
+      .subscribe((items) => this.boards.set(items));
+    const spaceID = ref.spaceID;
+    if (!spaceID) return;
+    try {
+      this.injector
+        .get(SneatUserService)
+        .userState.pipe(takeUntil(cancel$))
+        .subscribe((state) =>
+          this.spaceTitle.set(
+            state?.record?.spaces?.[spaceID]?.title?.trim() || undefined,
+          ),
+        );
+    } catch {
+      // The Space name is a header nicety; the Space id stays in its place.
+    }
+  }
+
   ionViewWillEnter(): void {
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     this.isActiveView = true;
@@ -553,7 +617,11 @@ export class ProjectPageComponent
     const known = this.overviewTabs.find((candidate) => candidate.id === tab);
     this.activeTab.set(
       known?.id ??
-        (isCanonicalDemoDbProject(this.project()?.ref) ? 'queries' : 'boards'),
+        (isCanonicalDemoDbProject(this.project()?.ref)
+          ? 'queries'
+          : this.spaceOverview()
+            ? 'databases'
+            : 'boards'),
     );
   }
 
