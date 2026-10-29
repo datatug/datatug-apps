@@ -105,8 +105,29 @@ interface NewProjectDraft {
   readonly resolvedCreateRequest?: CreateGithubProject;
   /** The `create_cloud_project` command id minted when the form opened; every retry resends it. */
   readonly cloudCommandID?: string;
-  /** Set when Create asked a signed-out visitor to sign in: creation resumes once they are signed in. */
-  readonly cloudCreateAfterSignIn?: boolean;
+  /**
+   * Until when (epoch ms) a Create that asked a signed-out visitor to sign in may resume once they are signed in.
+   * Short-lived, so nothing is created later without a click.
+   */
+  readonly cloudCreateAfterSignInUntil?: number;
+  /** A Cloud create whose outcome is unknown (5xx, network): retry it unchanged, with the same command id. */
+  readonly cloudRetryLocked?: boolean;
+}
+
+const BRANCHES_UNAVAILABLE =
+  'Branches could not be loaded. Check your repository access and retry.';
+const BRANCH_SELECTION_ERRORS: readonly string[] = [
+  BRANCHES_UNAVAILABLE,
+  'Choose a repository and a valid relative folder.',
+];
+
+/** How long a Create that asked for sign-in may resume by itself after the sign-in completes. */
+const CLOUD_CREATE_AFTER_SIGN_IN_MS = 10 * 60 * 1000;
+
+/** No answer, or a server failure: the project may exist. A 4xx answer means nothing was created. */
+function isUncertainCreateFailure(error: unknown): boolean {
+  const status = (error as { status?: unknown })?.status;
+  return typeof status !== 'number' || status === 0 || status >= 500;
 }
 
 /** A fresh `create_cloud_project` command id (backend ValidateSharedProjectIdentifier: 1..128 of [A-Za-z0-9_-]). */
@@ -164,6 +185,21 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly cloudProjects = inject(CloudProjectApiService);
   private readonly cloudCommandID = signal(newCloudCommandID());
   private readonly cloudCreateAfterSignIn = signal(false);
+  private readonly cloudRetryLocked = signal(false);
+  /** Create stays disabled until the form is complete (UI bible forms.md § Submit). */
+  protected readonly formValid = computed(() => {
+    const title = this.title().trim();
+    if (title.length < 2 || title.length > 30) return false;
+    if (this.store() !== 'github') return true;
+    const hasRepository =
+      this.githubRepos().some((repo) => repo.id === this.selectedRepo()) ||
+      !!parseGithubRepositoryURL(this.githubRepositoryURL());
+    return (
+      hasRepository &&
+      readNewProjectFolder(this.githubFolder()).ok &&
+      this.spaces().some((space) => space.id === this.spaceID())
+    );
+  });
   readonly store = signal<'cloud' | 'github'>('cloud');
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -345,6 +381,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             clearNewProjectDraft();
             this.restoredDraft.set(undefined);
             this.cloudCreateAfterSignIn.set(false);
+            this.cloudRetryLocked.set(false);
             this.cloudCommandID.set(newCloudCommandID());
             this.billingIntent.set(this.route.snapshot.queryParamMap.get('billingIntent') === 'space_business' ? 'space_business' : 'personal_pro');
             this.title.set('');
@@ -442,7 +479,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     )
       queueMicrotask(() => this.refreshSetupStatus());
   }
-  ionViewWillLeave(): void { this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER); }
+  ionViewWillLeave(): void {
+    this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
+    // Leaving the page cancels a Create that waited for sign-in.
+    if (this.cloudCreateAfterSignIn()) {
+      this.cloudCreateAfterSignIn.set(false);
+      this.saveDraft();
+    }
+  }
   ionViewWillEnter(): void {
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
   }
@@ -627,13 +671,13 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             : '',
         );
         this.restoredDraft.set(undefined);
-        this.formError.set(undefined);
+        // A branch list clears only its own errors, never a create or storage error shown meanwhile.
+        if (BRANCH_SELECTION_ERRORS.includes(this.formError() ?? ''))
+          this.formError.set(undefined);
       },
       error: () => {
         if (generation === this.selectionGeneration)
-          this.formError.set(
-            'Branches could not be loaded. Check your repository access and retry.',
-          );
+          this.formError.set(BRANCHES_UNAVAILABLE);
       },
     });
   }
@@ -1161,7 +1205,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
 
   protected isCreateRetryLocked(): boolean {
-    return this.createNeedsSameOperationRetry();
+    return (
+      this.createNeedsSameOperationRetry() ||
+      (this.store() === 'cloud' && this.cloudRetryLocked())
+    );
   }
 
   private startGithubOAuth(
@@ -1318,13 +1365,25 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           this.isCreating.set(false);
           if ((error as { status?: unknown })?.status === 409) {
             // The same command id was used with another title: the next Create is a new project.
+            this.cloudRetryLocked.set(false);
             this.cloudCommandID.set(newCloudCommandID());
             this.saveDraft();
             this.formError.set(
-              'This project request was already sent with a different title. Press Create again to create a new project.',
+              'An earlier attempt of this request may already have created the project: check My projects first. Press Create to make a new one.',
             );
             return;
           }
+          if (isUncertainCreateFailure(error)) {
+            // The project may exist: lock the title and retry the very same command, never a second Space.
+            this.cloudRetryLocked.set(true);
+            this.saveDraft();
+            this.formError.set(
+              'We could not confirm the project was created. Retry the same request; it will not create a second project.',
+            );
+            return;
+          }
+          this.cloudRetryLocked.set(false);
+          this.saveDraft();
           this.formError.set(
             'The project could not be created. Please try again.',
           );
@@ -1398,6 +1457,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       await this.auth.signInWith('google.com');
       this.signInMessage.set(undefined);
     } catch {
+      // A failed sign-in must not leave a Create to fire later without a click.
+      this.cloudCreateAfterSignIn.set(false);
+      this.saveDraft();
       this.formError.set('Sign-in could not be completed. Please try again.');
     } finally {
       this.isSigningIn.set(false);
@@ -1466,7 +1528,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         oauthStateHash: this.oauthStateHash(),
         resolvedCreateRequest: this.resolvedCreateRequest(),
         cloudCommandID: this.cloudCommandID(),
-        cloudCreateAfterSignIn: this.cloudCreateAfterSignIn(),
+        ...(this.cloudCreateAfterSignIn()
+          ? { cloudCreateAfterSignInUntil: Date.now() + CLOUD_CREATE_AFTER_SIGN_IN_MS }
+          : {}),
+        cloudRetryLocked: this.cloudRetryLocked(),
       };
       this.restoredDraft.set(draft);
       sessionStorage.setItem(NEW_PROJECT_DRAFT_KEY, JSON.stringify(draft));
@@ -1552,7 +1617,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       this.billingIntent.set(draft.billingIntent ?? 'personal_pro');
     this.title.set(draft.title);
     if (draft.cloudCommandID) this.cloudCommandID.set(draft.cloudCommandID);
-    this.cloudCreateAfterSignIn.set(draft.cloudCreateAfterSignIn === true);
+    this.cloudCreateAfterSignIn.set(
+      (draft.cloudCreateAfterSignInUntil ?? 0) > Date.now(),
+    );
+    this.cloudRetryLocked.set(draft.cloudRetryLocked === true);
     this.githubFolder.set(draft.githubFolder);
     this.githubRepositoryURL.set(draft.githubRepositoryURL ?? '');
     this.ciEnabled.set(draft.ciEnabled ?? true);
@@ -1621,7 +1689,12 @@ function readNewProjectDraft(): NewProjectDraft | undefined {
         /^[A-Za-z0-9_-]{1,128}$/.test(draft.cloudCommandID)
           ? draft.cloudCommandID
           : undefined,
-      cloudCreateAfterSignIn: draft.cloudCreateAfterSignIn === true,
+      cloudCreateAfterSignInUntil:
+        typeof draft.cloudCreateAfterSignInUntil === 'number' &&
+        Number.isFinite(draft.cloudCreateAfterSignInUntil)
+          ? draft.cloudCreateAfterSignInUntil
+          : undefined,
+      cloudRetryLocked: draft.cloudRetryLocked === true,
       githubFolder:
         typeof draft.githubFolder === 'string'
           ? draft.githubFolder.slice(0, 256)

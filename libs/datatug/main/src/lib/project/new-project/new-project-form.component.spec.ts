@@ -269,6 +269,30 @@ describe('the primary submit sits right under the form', () => {
     expect(error()).toBeNull();
   });
 
+  it('keeps Create disabled until the form is valid', async () => {
+    const h = await harness();
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+    const disabled = () => (submit(h) as unknown as { disabled?: boolean }).disabled === true;
+    expect(disabled()).toBe(true);
+    h.component.title.set('My first project');
+    await h.fixture.whenStable();
+    expect(disabled()).toBe(false);
+    h.component.store.set('github');
+    await h.fixture.whenStable();
+    expect(disabled()).toBe(true);
+  });
+
+  it('makes Sign in to continue an outline button, so Create stays the one solid action', async () => {
+    const h = await harness(false, {}, false);
+    h.component.title.set('My first project');
+    h.component.create();
+    await h.fixture.whenStable();
+    const signIn = [...h.fixture.nativeElement.querySelectorAll('ion-button')].find((button) => (button as HTMLElement).innerHTML.includes('Sign in to continue')) as HTMLElement;
+    expect(signIn.getAttribute('fill')).toBe('outline');
+    expect(submit(h)?.getAttribute('fill')).toBeNull();
+  });
+
   it('labels the submit Copy project on the copy path', async () => {
     const h = await harness();
     h.component.copySource.set({ kind: 'github-project', repositoryID: 1, owner: 'o', name: 'n', folder: 'f', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) } as never);
@@ -1163,11 +1187,34 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('My first project');
     h.component.create();
     await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.textContent).toContain('The project could not be created');
+    expect(h.fixture.nativeElement.textContent).toContain('could not confirm the project was created');
+    // The outcome is unknown: the title locks and Create becomes a retry of the same command.
+    const page = h.component as unknown as { isCreateRetryLocked(): boolean };
+    expect(page.isCreateRetryLocked()).toBe(true);
+    expect(h.fixture.nativeElement.querySelector('[data-testid=new-project-submit] ion-label')?.innerHTML).toContain('Retry same project operation');
+    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}').cloudRetryLocked).toBe(true);
     h.component.create();
     expect(h.createCloud).toHaveBeenCalledTimes(2);
     expect(h.createCloud.mock.calls[1][0].commandID).toBe(h.createCloud.mock.calls[0][0].commandID);
     expect(h.nav.goProject).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, undefined])('treats a network failure (status %s) as uncertain and locks the retry', async (status) => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status })));
+    h.component.title.set('My first project');
+    h.component.create();
+    expect((h.component as unknown as { isCreateRetryLocked(): boolean }).isCreateRetryLocked()).toBe(true);
+  });
+
+  it('unlocks after a definitive 4xx refusal: nothing was created', async () => {
+    const h = await harness();
+    h.createCloud.mockReturnValueOnce(throwError(() => ({ status: 400 })));
+    h.component.title.set('My first project');
+    h.component.create();
+    await h.fixture.whenStable();
+    expect((h.component as unknown as { isCreateRetryLocked(): boolean }).isCreateRetryLocked()).toBe(false);
+    expect(h.fixture.nativeElement.textContent).toContain('The project could not be created');
   });
 
   it('keeps the Cloud command id in the saved draft across a reload', async () => {
@@ -1188,9 +1235,42 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('Renamed');
     h.component.create();
     await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.textContent).toContain('already sent with a different title');
+    expect(h.fixture.nativeElement.textContent).toContain('may already have created the project: check My projects');
     h.component.create();
     expect(h.createCloud.mock.calls[1][0].commandID).not.toBe(h.createCloud.mock.calls[0][0].commandID);
+  });
+
+  it('forgets the pending Create when sign-in fails, so nothing is created later without a click', async () => {
+    const h = await harness(false, {}, false);
+    h.signInWith.mockReturnValueOnce(Promise.reject(new Error('closed')));
+    h.component.title.set('My first project');
+    h.component.create();
+    await (h.component as unknown as { signInToContinue(): Promise<void> }).signInToContinue();
+    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: {} } });
+    await Promise.resolve();
+    expect(h.createCloud).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}').cloudCreateAfterSignInUntil).toBeUndefined();
+  });
+
+  it('forgets the pending Create when the visitor leaves the page', async () => {
+    const h = await harness(false, {}, false);
+    h.component.title.set('My first project');
+    h.component.create();
+    h.component.ionViewWillLeave();
+    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: {} } });
+    await Promise.resolve();
+    expect(h.createCloud).not.toHaveBeenCalled();
+  });
+
+  it('does not resume an expired pending Create restored from the draft', async () => {
+    sessionStorage.setItem('datatug:new-project:draft', JSON.stringify({
+      store: 'cloud', title: 'Old', githubFolder: 'datatug', spaceTitle: '',
+      cloudCommandID: 'cmd-1', cloudCreateAfterSignInUntil: Date.now() - 1,
+    }));
+    const h = await harness(false, {}, true, true);
+    h.fixture.detectChanges();
+    await Promise.resolve();
+    expect(h.createCloud).not.toHaveBeenCalled();
   });
 
   it('asks a signed-out visitor to sign in at Create and then creates without retyping', async () => {

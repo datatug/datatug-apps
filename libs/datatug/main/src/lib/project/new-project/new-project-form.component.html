@@ -268,7 +268,7 @@
     color="primary"
     data-testid="new-project-submit"
     (click)="create()"
-    [disabled]="isCreating()"
+    [disabled]="isCreating() || (!formValid() && !isCreateRetryLocked())"
   >
     @if (isCreating()) {
       <ion-spinner slot="start" name="crescent" aria-hidden="true" />
@@ -290,6 +290,7 @@
   <ion-item lines="none">
     <ion-label class="ion-text-wrap">{{ message }}</ion-label>
     <ion-button
+      fill="outline"
       (click)="signInToContinue()"
       [disabled]="isSigningIn()"
       >Sign in to continue</ion-button
