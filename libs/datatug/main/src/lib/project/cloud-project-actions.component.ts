@@ -20,9 +20,18 @@ import {
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { ellipsisVertical } from 'ionicons/icons';
-import { catchError, firstValueFrom, map, of, switchMap, take } from 'rxjs';
+import {
+  Observable,
+  catchError,
+  firstValueFrom,
+  map,
+  of,
+  switchMap,
+  take,
+} from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IProjectRef } from '../core/project-context';
+import { IProjectBrief } from '../models/interfaces';
 import { QueriesService } from '../queries/queries.service';
 import { DatatugUserService } from '../services/base/datatug-user-service';
 import { ProjectService } from '../services/project/project.service';
@@ -33,27 +42,44 @@ const isPersonalCloud = (ref: IProjectRef | undefined): ref is IProjectRef =>
   ref.spaceID === undefined &&
   ref.projectApi === undefined;
 
+/** A Space-backed DataTug cloud project: `/space/{spaceID}/store/firestore/project/{projectID}`. */
+const isSpaceCloud = (
+  ref: IProjectRef | undefined,
+): ref is IProjectRef & { readonly spaceID: string } =>
+  ref?.storeId === 'firestore' && !!ref.spaceID;
+
+/** The key of a Space project's brief in the user's index (backend `models4datatug.SpaceProjectBriefKey`). */
+const spaceProjectBriefKey = (spaceID: string, projectID: string): string =>
+  `${spaceID}:${projectID}`;
+
+const errorCode = (error: unknown): string | undefined =>
+  error instanceof HttpErrorResponse
+    ? (error.error as { error?: { code?: string } } | null)?.error?.code
+    : undefined;
+
 const isNotEmptyRefusal = (error: unknown): boolean =>
   error instanceof HttpErrorResponse &&
   error.status === 409 &&
-  (error.error as { error?: { code?: string } } | null)?.error?.code ===
-    'project_not_empty';
+  errorCode(error) === 'project_not_empty';
 
 /**
  * The project's ⋯ menu for a personal cloud project: Archive (or Unarchive) always, Delete only while the project
  * holds nothing. The server re-checks emptiness; a project that gained content in the meantime is offered Archive.
+ *
+ * For a Space-backed cloud project the menu shows only to the project's owner (the role on the user's brief):
+ * Archive (or Unarchive) and Delete, always. Delete asks for the exact project title; retained history never blocks.
  */
 @Component({
   selector: 'sneat-datatug-cloud-project-actions',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [IonBadge, IonButton, IonIcon],
   template: `
-    @if (personal()) {
-      @if (archived()) {
-        <ion-badge color="medium" data-testid="project-archived-badge"
-          >Archived</ion-badge
-        >
-      }
+    @if (archived()) {
+      <ion-badge color="medium" data-testid="project-archived-badge"
+        >Archived</ion-badge
+      >
+    }
+    @if (showActions()) {
       <ion-button
         aria-label="Project actions"
         data-testid="project-actions"
@@ -78,7 +104,7 @@ export class CloudProjectActionsComponent {
   readonly environmentCount = input<number | undefined>(undefined);
 
   private readonly projects = inject(ProjectService);
-  // Resolved only for a personal cloud project: constructing these touches Firestore.
+  // Resolved only for a cloud project (personal or Space): constructing these touches Firestore.
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly actionSheets = inject(ActionSheetController);
@@ -89,29 +115,64 @@ export class CloudProjectActionsComponent {
   protected readonly personal = computed(() =>
     isPersonalCloud(this.projectRef()),
   );
+  protected readonly space = computed(() => isSpaceCloud(this.projectRef()));
   protected readonly busy = signal(false);
 
-  /** Only a personal cloud project reads the user's project list; other projects never touch it. */
+  /** Only a cloud project (personal or Space) reads the user's project list; other projects never touch it. */
   private readonly user = toSignal(
-    toObservable(this.personal).pipe(
-      switchMap((personal) =>
-        personal
+    toObservable(computed(() => this.personal() || this.space())).pipe(
+      switchMap((cloud) =>
+        cloud
           ? this.injector.get(DatatugUserService).datatugUserState
           : of(undefined),
       ),
     ),
   );
 
-  /** From the user's own project list, so it flips as soon as the API updates the brief. */
-  readonly archived = computed(() => {
+  /** The user's own brief of this project: keyed by project id, or by `spaceID:projectID` for a Space project. */
+  private readonly brief = computed((): IProjectBrief | undefined => {
     const ref = this.projectRef();
-    return !!(
-      ref &&
-      this.user()?.record?.datatug?.stores?.[ref.storeId]?.projects?.[
-        ref.projectId
-      ]?.archived
-    );
+    if (!ref) return undefined;
+    const key = isSpaceCloud(ref)
+      ? spaceProjectBriefKey(ref.spaceID, ref.projectId)
+      : ref.projectId;
+    return this.user()?.record?.datatug?.stores?.[ref.storeId]?.projects?.[key];
   });
+
+  /** From the user's own project list, so it flips as soon as the API updates the brief. */
+  readonly archived = computed(() => !!this.brief()?.archived);
+
+  /** Only the owner of a Space project may archive or delete it; a member, or a user with no brief, sees no menu. */
+  protected readonly spaceOwner = computed(
+    () => this.space() && this.brief()?.role === 'owner',
+  );
+
+  protected readonly showActions = computed(
+    () => this.personal() || this.spaceOwner(),
+  );
+
+  /**
+   * The title Delete asks the owner to type: the page's, read from the project record the server compares with.
+   * The brief's is a snapshot from create or join time, used only while the page has none.
+   */
+  private readonly confirmTitle = computed(
+    () => this.projectTitle() || this.brief()?.title || '',
+  );
+
+  /** A 403 `not_owner` from a Space project endpoint: the brief's role was stale. Says so instead of logging. */
+  private notOwnerRefusal(error: unknown): boolean {
+    if (
+      !(error instanceof HttpErrorResponse) ||
+      error.status !== 403 ||
+      errorCode(error) !== 'not_owner'
+    ) {
+      return false;
+    }
+    void this.toast(
+      'Only the project owner can archive or delete this project.',
+    );
+    return true;
+  }
 
   /**
    * Whether the root query folder is empty, the client's half of the server's check (`delete_project`): an emptied
@@ -136,6 +197,10 @@ export class CloudProjectActionsComponent {
   }
 
   protected async openActions(): Promise<void> {
+    if (this.spaceOwner()) {
+      await this.openSpaceActions();
+      return;
+    }
     const ref = this.projectRef();
     if (!isPersonalCloud(ref) || this.busy()) return;
     this.busy.set(true);
@@ -208,11 +273,121 @@ export class CloudProjectActionsComponent {
     });
   }
 
+  private async openSpaceActions(): Promise<void> {
+    if (this.busy()) return;
+    const archived = this.archived();
+    const sheet = await this.actionSheets.create({
+      header: this.confirmTitle() || 'Project',
+      subHeader: archived
+        ? undefined
+        : "Archive hides it from every member's lists. Members keep access, and you can restore it.",
+      buttons: [
+        {
+          text: archived ? 'Unarchive project' : 'Archive project',
+          handler: () => void this.setArchived(!archived),
+        },
+        {
+          text: 'Delete project',
+          role: 'destructive',
+          handler: () => void this.confirmSpaceDelete(),
+        },
+        { text: 'Cancel', role: 'cancel' },
+      ],
+    });
+    await sheet.present();
+  }
+
+  /** Delete of a Space project: the owner types the exact title; the Delete button refuses anything else. */
+  async confirmSpaceDelete(): Promise<void> {
+    const title = this.confirmTitle();
+    const alert = await this.alerts.create({
+      header: `Delete "${title}"?`,
+      message:
+        'This removes the project and all its data for every member. It cannot be undone. Type the project title to confirm.',
+      inputs: [
+        {
+          name: 'title',
+          type: 'text',
+          placeholder: title,
+          attributes: { 'data-testid': 'delete-project-confirm-title' },
+        },
+      ],
+      buttons: [
+        { text: 'Cancel', role: 'cancel' },
+        {
+          text: 'Delete',
+          role: 'destructive',
+          handler: (data?: { title?: string }) => {
+            const typed = data?.title ?? '';
+            if (!title || typed !== title) {
+              void this.toast(
+                `Type the project title exactly ("${title}") to delete it.`,
+              );
+              return false; // Keeps the alert open: nothing is deleted.
+            }
+            void this.deleteSpace(typed);
+            return true;
+          },
+        },
+      ],
+    });
+    await alert.present();
+  }
+
+  async deleteSpace(confirmTitle: string): Promise<void> {
+    const ref = this.projectRef();
+    if (!isSpaceCloud(ref) || !this.spaceOwner() || this.busy()) return;
+    this.busy.set(true);
+    this.projects
+      .deleteSpaceProject(ref.spaceID, ref.projectId, confirmTitle)
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          void this.toast('Project deleted.');
+          void this.router.navigateByUrl('/', { replaceUrl: true });
+        },
+        error: (error: unknown) => {
+          this.busy.set(false);
+          if (
+            error instanceof HttpErrorResponse &&
+            error.status === 400 &&
+            errorCode(error) === 'confirm_title_mismatch'
+          ) {
+            void this.toast(
+              'The title did not match the project title. Nothing was deleted.',
+            );
+            return;
+          }
+          if (error instanceof HttpErrorResponse && error.status === 404) {
+            void this.toast('This project no longer exists.');
+            void this.router.navigateByUrl('/', { replaceUrl: true });
+            return;
+          }
+          if (this.notOwnerRefusal(error)) return;
+          this.errorLogger.logError(error, 'Failed to delete the project');
+        },
+      });
+  }
+
   async setArchived(archived: boolean): Promise<void> {
     const ref = this.projectRef();
-    if (!isPersonalCloud(ref) || this.busy()) return;
+    if (this.busy()) return;
+    let request: Observable<void>;
+    const space = isSpaceCloud(ref);
+    if (isSpaceCloud(ref)) {
+      if (!this.spaceOwner()) return;
+      request = this.projects.setSpaceProjectArchived(
+        ref.spaceID,
+        ref.projectId,
+        archived,
+      );
+    } else if (isPersonalCloud(ref)) {
+      request = this.projects.setCloudProjectArchived(ref.projectId, archived);
+    } else {
+      return;
+    }
     this.busy.set(true);
-    this.projects.setCloudProjectArchived(ref.projectId, archived).subscribe({
+    request.subscribe({
       next: () => {
         this.busy.set(false);
         void this.toast(
@@ -223,6 +398,7 @@ export class CloudProjectActionsComponent {
       },
       error: (error: unknown) => {
         this.busy.set(false);
+        if (space && this.notOwnerRefusal(error)) return;
         this.errorLogger.logError(
           error,
           archived
