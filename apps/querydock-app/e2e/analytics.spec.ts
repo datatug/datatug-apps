@@ -604,7 +604,7 @@ for (const locale of ['en', 'ru'] as const) {
     { width: 1280, height: 800 },
     { width: 390, height: 844 },
   ]) {
-    test(`analytics: ${locale} consent stays clickable above the footer at ${viewport.width}px`, async ({
+    test(`analytics: ${locale} consent and feedback leave Quick Run clickable at ${viewport.width}px`, async ({
       page,
       context,
       baseURL,
@@ -640,6 +640,42 @@ for (const locale of ['en', 'ru'] as const) {
           exact: true,
         }),
       ).toBeVisible();
+      const launcher = page.locator('datatug-improveit-feedback button');
+      await expect(launcher).toBeVisible();
+      await feedbackIdle(page, network);
+      const footer = page.locator('ion-footer');
+      const launcherBounds = await launcher.boundingBox();
+      const footerBounds = await footer.boundingBox();
+      if (!launcherBounds || !footerBounds)
+        throw new Error(
+          'Feedback launcher or workspace footer has no visible bounds',
+        );
+      expect(launcherBounds.x).toBeGreaterThanOrEqual(0);
+      expect(launcherBounds.y).toBeGreaterThanOrEqual(0);
+      expect(launcherBounds.x + launcherBounds.width).toBeLessThanOrEqual(
+        viewport.width,
+      );
+      expect(launcherBounds.y + launcherBounds.height).toBeLessThanOrEqual(
+        viewport.height,
+      );
+      expect(
+        launcherBounds.x + launcherBounds.width <= footerBounds.x ||
+          footerBounds.x + footerBounds.width <= launcherBounds.x ||
+          launcherBounds.y + launcherBounds.height <= footerBounds.y ||
+          footerBounds.y + footerBounds.height <= launcherBounds.y,
+        'Feedback launcher must not overlap the workspace footer',
+      ).toBe(true);
+      await footer
+        .getByRole('button', {
+          name: locale === 'ru' ? 'Быстро выполнить' : 'Quick Run',
+          exact: true,
+        })
+        .click();
+      await expect(page.locator('.result-summary')).toContainText(
+        locale === 'ru' ? '2 строк' : '2 rows',
+        { timeout: 65000 },
+      );
+      await feedbackIdle(page, network);
       expect(network.google).toEqual([]);
       expect(network.unexpected).toEqual([]);
     });

@@ -25,7 +25,7 @@
 .product-feedback {
   position: fixed;
   --product-feedback-bottom: calc(
-    var(--querydock-consent-banner-height, 0px) + 16px +
+    var(--querydock-consent-banner-height, 0px) + 72px +
       env(safe-area-inset-bottom, 0px)
   );
 }
