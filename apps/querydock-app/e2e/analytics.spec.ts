@@ -130,9 +130,10 @@ async function feedbackIdle(
     { url: FEEDBACK_SDK, method: 'GET', resourceType: 'script' },
   ]);
   expect(
-    page
-      .frames()
-      .filter((frame) => frame.url().startsWith('https://improveit.now')),
+    page.frames().filter((frame) => {
+      const url = frame.url();
+      return !!url && new URL(url).origin === 'https://improveit.now';
+    }),
   ).toEqual([]);
 }
 async function commands(page: Page) {
