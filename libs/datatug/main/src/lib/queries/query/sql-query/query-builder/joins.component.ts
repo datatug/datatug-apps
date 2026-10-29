@@ -92,8 +92,4 @@ export class JoinsComponent {
     this.queryAst.set(sql ? sqlParser?.parseQuery(sql) : undefined);
     this.astChanged.emit({ sql: sql || '', ast: this.queryAst() || {} });
   }
-
-  public addJoin(join: ICanJoin, type: 'left' | 'right' | 'inner'): void {
-    alert(`Not implemented yet ${join} ${type}`);
-  }
 }
