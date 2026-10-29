@@ -14,9 +14,12 @@ const MAX_FIXTURE_BYTES = 10 * 1024 * 1024;
 const FIXTURE_READ_TIMEOUT_MS = 10_000;
 const WORKER_TIMEOUT_MS = 10_000;
 const MAX_BROWSER_ROWS = 1000;
-/** Reads the pinned fixture's own tables, columns and primary-key positions (the same SELECT chat uses). */
-const SCHEMA_SQL = "SELECT m.name AS tableName, p.name AS columnName, p.pk AS primaryKeyPosition FROM sqlite_schema AS m " +
-  "JOIN pragma_table_info(m.name) AS p WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, p.cid LIMIT 1000";
+/** Reads the pinned fixture's own tables and views: columns, declared types and primary-key positions (as chat does). */
+const SCHEMA_SQL = "SELECT m.name AS tableName, p.name AS columnName, p.pk AS primaryKeyPosition, p.type AS declaredType " +
+  "FROM sqlite_schema AS m JOIN pragma_table_info(m.name) AS p WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' " +
+  "ORDER BY m.name, p.cid LIMIT 1000";
+/** Hash-verified fixture bytes kept for TugQL runs, so a board of N widgets downloads each fixture once. */
+const MAX_CACHED_FIXTURES = 4;
 const SAFE_WORKER_ERRORS = new Set([
   'Use one read-only SELECT statement of at most 64 KiB.',
   'Use one read-only SELECT statement.',
@@ -42,11 +45,13 @@ interface WorkerReply {
   readonly error?: string;
 }
 
-/** One table of a pinned fixture: its fields and primary key, in key order. */
+/** One table or view of a pinned fixture: its fields, primary key in key order, and its BLOB columns. */
 export interface BrowserSqliteTableSchema {
   readonly name: string;
   readonly fields: readonly string[];
   readonly primaryKey: readonly string[];
+  /** Columns declared BLOB: browser results cannot carry their values, so a plain query does not select them. */
+  readonly blobFields?: readonly string[];
 }
 
 /** SQL compiled from a one-table TugQL query for the pinned fixture, with its bound values. */
@@ -64,20 +69,22 @@ const SQLITE_DIALECT: SqlDialect = {
 export function browserSqliteTables(rows: readonly (readonly (string | number | bigint | null)[])[]): readonly BrowserSqliteTableSchema[] {
   if (rows.length >= MAX_BROWSER_ROWS)
     throw new QueryDispatchError('This SQLite fixture has more than 1,000 columns. TugQL is unavailable for it in the browser.');
-  const tables = new Map<string, { fields: string[]; keys: { name: string; position: number }[] }>();
-  for (const [tableName, columnName, position] of rows) {
+  const tables = new Map<string, { fields: string[]; keys: { name: string; position: number }[]; blobs: string[] }>();
+  for (const [tableName, columnName, position, declaredType] of rows) {
     if (typeof tableName !== 'string' || typeof columnName !== 'string')
       throw new QueryDispatchError('The SQLite fixture schema could not be read.');
     let table = tables.get(tableName);
-    if (!table) { table = { fields: [], keys: [] }; tables.set(tableName, table); }
+    if (!table) { table = { fields: [], keys: [], blobs: [] }; tables.set(tableName, table); }
     table.fields.push(columnName);
     const keyPosition = Number(position ?? 0);
     if (keyPosition > 0) table.keys.push({ name: columnName, position: keyPosition });
+    if (typeof declaredType === 'string' && /BLOB/iu.test(declaredType)) table.blobs.push(columnName);
   }
   return Object.freeze([...tables].map(([name, table]) => Object.freeze({
     name,
     fields: Object.freeze([...table.fields]),
     primaryKey: Object.freeze(table.keys.sort((a, b) => a.position - b.position).map((key) => key.name)),
+    ...(table.blobs.length ? { blobFields: Object.freeze([...table.blobs]) } : {}),
   })));
 }
 
@@ -104,7 +111,8 @@ export function compileBrowserTugQL(document: unknown, tables: readonly BrowserS
   const schema: TugQLSchema = { tables: tables.map(({ name, fields }) => ({ name, fields: [...fields] })) };
   let parsed: ReturnType<typeof parseTugQLYaml>;
   try {
-    parsed = parseTugQLYaml(document, schema, { maxLimit: MAX_BROWSER_ROWS });
+    // The parser only checks the limit is a positive integer; the browser cap is applied below as min(limit, 1000).
+    parsed = parseTugQLYaml(document, schema, { maxLimit: Number.MAX_SAFE_INTEGER });
   } catch (error) {
     throw new QueryDispatchError(`This TugQL query cannot run on this database: ${error instanceof Error ? error.message : 'it is invalid'}.`);
   }
@@ -119,7 +127,8 @@ export function compileBrowserTugQL(document: unknown, tables: readonly BrowserS
       table: table.name,
       primaryKey: table.primaryKey,
       columns: Object.fromEntries(table.fields.map((field) => [field, { column: field }])),
-    }, query, Math.min(query.limit ?? MAX_BROWSER_ROWS, MAX_BROWSER_ROWS));
+    }, query, Math.min(query.limit ?? MAX_BROWSER_ROWS, MAX_BROWSER_ROWS),
+    table.fields.filter((field) => !table.blobFields?.includes(field)));
   } catch (error) {
     if (error instanceof QueryDispatchError) throw error;
     throw new QueryDispatchError(`This TugQL query cannot run on this database: ${error instanceof Error ? error.message : 'it is invalid'}.`);
@@ -393,6 +402,20 @@ export class BrowserSqliteSession {
 export class BrowserSqliteQueryService {
   /** Each pinned fixture's tables, read once per fixture hash: the bytes are pinned, so the schema is too. */
   private readonly schemas = new Map<string, Promise<readonly BrowserSqliteTableSchema[]>>();
+  private readonly fixtures = new Map<string, Promise<Uint8Array>>();
+
+  /** The verified bytes of a pinned fixture, downloaded once for all TugQL runs (a few fixtures at most). */
+  private cachedFixture(target: NormalizedFixture): Promise<Uint8Array> {
+    const key = `${target.url}\u0000${target.sha256}`;
+    let bytes = this.fixtures.get(key);
+    if (!bytes) {
+      bytes = readFixture(target);
+      bytes.catch(() => this.fixtures.delete(key));
+      this.fixtures.set(key, bytes);
+      if (this.fixtures.size > MAX_CACHED_FIXTURES) this.fixtures.delete(this.fixtures.keys().next().value as string);
+    }
+    return bytes;
+  }
 
   /**
    * The SQL a one-table TugQL query compiles to for this plan's pinned fixture (Preview SQL). It reads the fixture's
@@ -420,7 +443,7 @@ export class BrowserSqliteQueryService {
     const key = `${target.sha256}\u0000${target.bytes}`;
     let tables = this.schemas.get(key);
     if (!tables) {
-      const bytes = session.fixture(`${target.url}\u0000${target.sha256}`, () => readFixture(target));
+      const bytes = session.fixture(`${target.url}\u0000${target.sha256}`, () => this.cachedFixture(target));
       tables = (async () => {
         const schemaSession = new BrowserSqliteSession();
         try {
@@ -525,8 +548,9 @@ export class BrowserSqliteQueryService {
     }
     const session = request.browserSqliteSession ?? ownSession;
     // A session downloads the fixture once, on its own lifetime: one cancelled search must not cancel the shared download.
+    const download = () => ownSession ? this.cachedFixture(target) : readFixture(target);
     const fixture = session
-      ? (await untilAborted(session.fixture(`${target.url}\u0000${target.sha256}`, () => readFixture(target)), request.signal)).slice()
+      ? (await untilAborted(session.fixture(`${target.url}\u0000${target.sha256}`, download), request.signal)).slice()
       : await readFixture(target, request.signal);
     if (request.signal?.aborted) throw abortError();
     const worker = session ? undefined : createSqliteWorker();
