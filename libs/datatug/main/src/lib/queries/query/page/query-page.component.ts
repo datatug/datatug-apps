@@ -147,6 +147,7 @@ import {
   createOutline,
   ellipsisHorizontal,
   globeOutline,
+  gridOutline,
   informationCircleOutline,
   openOutline,
   saveOutline,
@@ -586,7 +587,9 @@ import type {
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
-import type { QueryExecutionSession } from '../../query-dispatch';
+import type { QueryExecutionSession, QueryConnectionDescriptor } from '../../query-dispatch';
+import { isBrowserFixtureConnection } from '../../query-dispatch';
+import { AddToDashboardComponent } from '../add-to-dashboard/add-to-dashboard.component';
 import type { QueryRuntimeOption } from '../../query-runtime-registry.service';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import {
@@ -926,6 +929,7 @@ function declaredParameterDefault(
   templateUrl: './query-page.component.html',
   styleUrl: './query-page.component.scss',
   imports: [
+    AddToDashboardComponent,
     WorkArtifactLinksComponent,
     ErrorStateComponent,
     EvidenceCopyLinkComponent,
@@ -2182,12 +2186,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     readonly reviewGeneration: number;
     readonly schemaVersion: string;
   };
-  public readonly isTugqlAuthorJourney = computed(
-    () =>
+  public readonly isTugqlAuthorJourney = computed(() => {
+    // The bounded Chinook Invoice authoring profile belongs to the published GitHub demo. A DataTug Cloud (Space)
+    // project's own Chinook entry compiles ordinary TugQL in the browser instead (REQ browser-execution-target).
+    this.backTarget();
+    return (
       this.queryDef()?.connectionId === 'chinook-sqlite' &&
       this.queryDef()?.request.queryType === QueryType.TugQL &&
-      !this.isTugqlYamlWorkspace(),
-  );
+      !this.isTugqlYamlWorkspace() &&
+      !(this.project && isSharedProjectRef(this.project.ref))
+    );
+  });
 
   public parameters?: IParameter[];
 
@@ -2382,7 +2391,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         message: 'Run is off: confirm the highlighted parameter value first.',
         action: 'Review parameters',
       };
-    if (this.isHostedProject) {
+    if (this.browserFixtureLookupPending())
+      return { message: 'Run is off while the query’s database loads.' };
+    if (this.usesHostedRun) {
       if (!this.hostedDetectiveState()?.capabilities?.canRun)
         return { message: 'Run is off: this project does not allow you to run queries.' };
       if (!this.hostedEnvironment())
@@ -2483,7 +2494,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       !this.queryId ||
       !this.project ||
       this.hasBlockedBindings() ||
-      (this.isHostedProject &&
+      this.browserFixtureLookupPending() ||
+      (this.usesHostedRun &&
         (!this.hostedDetectiveState()?.capabilities?.canRun ||
           !this.hostedEnvironment() ||
           !!this.queryState.isNew ||
@@ -2560,6 +2572,27 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       isSharedProjectRef(this.project.ref) &&
       !isDevicePersonalQuery(this.queryId ?? '')
     );
+  }
+
+  /** A saved query of a DataTug Cloud (Space) project can be put on one of its dashboards. */
+  public canAddToDashboard(): boolean {
+    return (
+      !!this.project &&
+      isSharedProjectRef(this.project.ref) &&
+      !!this.queryId &&
+      !isDevicePersonalQuery(this.queryId) &&
+      !this.queryState?.isNew
+    );
+  }
+
+  /** The environment whose boards the sheet reads and writes: the page's, else the project's `dev` environment. */
+  public addToDashboardEnvironment(): string {
+    return this.envId || 'dev';
+  }
+
+  /** A hosted project query that runs on the server: not one whose connection is a pinned browser fixture. */
+  private get usesHostedRun(): boolean {
+    return this.isHostedProject && !this.usesBrowserFixture();
   }
 
   public hostedScenarioTarget():
@@ -2676,6 +2709,33 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   public queryFolderPath = '';
   private readonly backTarget = signal(0);
+  /**
+   * REQ browser-execution-target: the catalog entry of a Space project query's connection, when it is pinned to a
+   * browser SQLite fixture. Such a query (saved or draft) runs, previews and is saved without the hosted runtime.
+   */
+  public readonly browserFixtureConnection = signal<QueryConnectionDescriptor | undefined>(undefined);
+  private browserFixtureLookup?: { readonly key: string; readonly controller: AbortController };
+  /** A Space project query's catalog entry is still being read: Run waits, so it never falls back to the server. */
+  public readonly browserFixtureLookupPending = signal(false);
+  /** Whether Run, Preview SQL and the run gates use browser SQLite instead of the hosted saved-query runtime. */
+  public readonly usesBrowserFixture = computed(() => {
+    const type = this.queryDef()?.request.queryType;
+    return !!this.browserFixtureConnection() && (type === QueryType.SQL || type === QueryType.TugQL);
+  });
+  public readonly browserFixtureTugql = computed(
+    () => this.usesBrowserFixture() && this.queryDef()?.request.queryType === QueryType.TugQL,
+  );
+  /** Preview SQL for a browser-fixture TugQL query: the compiled SQLite SQL, or why it does not compile. */
+  public readonly browserSqlPreview = signal<
+    | { readonly key: string; readonly sql?: string; readonly bindings?: string; readonly error?: string }
+    | undefined
+  >(undefined);
+  private browserSqlPreviewController?: AbortController;
+  /** REQ add-to-dashboard: the "Add to dashboard" sheet of a saved DataTug Cloud project query. */
+  public readonly addToDashboardOpen = signal(false);
+  public readonly addToDashboardColumns = computed(
+    () => this.displayedRecordset()?.columns?.map((column) => column.name) ?? [],
+  );
 
   /** Where the back button goes with no history: the project's queries, in the folder of this query. */
   public get queriesBackHref(): string {
@@ -6953,6 +7013,25 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
       challenge.setProject(this.project?.ref);
     }
+    // REQ browser-execution-target: find out whether this Space project query's connection is a pinned browser fixture.
+    effect(() => {
+      this.backTarget();
+      const definition = this.queryDef();
+      // A federation plan or an HTTP request never runs on a connection's browser fixture.
+      const type = definition?.request.queryType;
+      const connectionId =
+        !definition?.federation && (type === QueryType.SQL || type === QueryType.TugQL)
+          ? definition?.connectionId
+          : undefined;
+      untracked(() => this.loadBrowserFixtureConnection(connectionId));
+    });
+    // Preview SQL of a browser-fixture TugQL query shows the SQL it compiles to; it never runs the query.
+    effect(() => {
+      const open = this.workspaceTab() === 'preview' && !this.isTugqlAuthorJourney();
+      const connection = this.browserFixtureConnection();
+      const definition = this.queryDef();
+      untracked(() => this.refreshBrowserSqlPreview(open, connection, definition));
+    });
     // public-demo REQ:demo-usage-analytics: when a run ends, only the kind of its outcome is recorded.
     let wasRunning = false;
     effect(() => {
@@ -7106,6 +7185,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       createOutline,
       ellipsisHorizontal,
       globeOutline,
+      gridOutline,
       informationCircleOutline,
       openOutline,
       saveOutline,
@@ -8071,6 +8151,88 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     } finally {
       this.agentRunEnvironmentsLoading.set(false);
     }
+  }
+
+  private loadBrowserFixtureConnection(connectionId: string | undefined): void {
+    const ref = this.project?.ref;
+    const key =
+      ref && connectionId && isSharedProjectRef(ref)
+        ? JSON.stringify([ref, connectionId])
+        : undefined;
+    if (key === this.browserFixtureLookup?.key) return;
+    this.browserFixtureLookup?.controller.abort();
+    this.browserFixtureLookup = undefined;
+    this.browserFixtureConnection.set(undefined);
+    this.browserFixtureLookupPending.set(false);
+    if (!key || !ref) return;
+    const lookup = { key, controller: new AbortController() };
+    this.browserFixtureLookup = lookup;
+    this.browserFixtureLookupPending.set(true);
+    const current = () => this.browserFixtureLookup === lookup;
+    void Promise.resolve()
+      .then(() =>
+        this.queryDispatch.connectionCatalog({ projectRef: ref, signal: lookup.controller.signal }),
+      )
+      .then((connections) => {
+        if (!current()) return;
+        const matches = connections.filter((item) => item.id === connectionId);
+        this.browserFixtureConnection.set(
+          matches.length === 1 && isBrowserFixtureConnection(matches[0])
+            ? matches[0]
+            : undefined,
+        );
+      })
+      .catch(() => {
+        // An unreadable catalog leaves the hosted runtime, whose Run reports its own failure.
+      })
+      .finally(() => {
+        if (current()) this.browserFixtureLookupPending.set(false);
+      });
+  }
+
+  private refreshBrowserSqlPreview(
+    open: boolean,
+    connection: QueryConnectionDescriptor | undefined,
+    definition: IQueryDef | undefined,
+  ): void {
+    const ref = this.project?.ref;
+    const key =
+      open && connection && ref && definition?.request.queryType === QueryType.TugQL
+        ? JSON.stringify([ref, connection.id, definition.request])
+        : undefined;
+    if (key && this.browserSqlPreview()?.key === key) return;
+    this.browserSqlPreviewController?.abort();
+    this.browserSqlPreviewController = undefined;
+    this.browserSqlPreview.set(undefined);
+    if (!key || !ref || !definition) return;
+    const controller = new AbortController();
+    this.browserSqlPreviewController = controller;
+    void Promise.resolve()
+      .then(() =>
+        this.queryDispatch.compileBrowserTugQL({
+          projectRef: ref,
+          definition: structuredClone(definition),
+          environment: this.envId,
+          signal: controller.signal,
+        }),
+      )
+      .then(
+        (compiled) => {
+          if (!controller.signal.aborted)
+            this.browserSqlPreview.set({
+              key,
+              sql: compiled.sql,
+              ...(compiled.bindings.length ? { bindings: JSON.stringify(compiled.bindings) } : {}),
+            });
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted)
+            this.browserSqlPreview.set({
+              key,
+              error: error instanceof Error ? error.message : 'This TugQL query could not be compiled.',
+            });
+        },
+      );
   }
 
   public isAgentRunProject(): boolean {
@@ -10758,11 +10920,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.runError.set(SAVED_SCENARIO_PUBLICATION_BLOCKER);
       return;
     }
+    if (this.browserFixtureLookupPending()) {
+      this.runError.set('The query’s database is still loading. Run again in a moment.');
+      return;
+    }
     this.historySelection++;
     this.queryRunTiming.set(undefined);
     if (
       projectRef &&
-      this.isHostedProject &&
+      this.usesHostedRun &&
       this.selectedWorkingCopy() === 'project'
     ) {
       void this.runHostedSavedQuery(
@@ -10964,7 +11130,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (
       isBrowserSqlProject(this.project?.ref) &&
       definition?.connectionId &&
-      definition.request.queryType === QueryType.SQL
+      (definition.request.queryType === QueryType.SQL ||
+        (definition.request.queryType === QueryType.TugQL &&
+          this.usesBrowserFixture()))
     ) {
       if (this.running()) return;
       const declared = definition.parameters ?? [];
