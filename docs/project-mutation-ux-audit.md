@@ -106,10 +106,10 @@ lifecycle support. Paths retain the exact project context on navigation.
 
 ## Verification and remaining limits
 
-- The earlier pre-Incident batch receipt (`apps-full-unit-final2.log`) records
-  211 isolated tests and 7,869 main tests, with four existing skips. Those counts
-  and the earlier build, typecheck, lint and review predate the saved Incident
-  controls and compact-dialog polish; they do not certify the current combined source.
+- The latest complete unit run passed 211 isolated tests and 7,894 main tests,
+  with four existing skips. It predates the final copy, compact-dialog and
+  compiler-warning follow-ups; affected checks are recorded separately. This
+  local run does not certify the final combined source or immutable-candidate CI.
 - Four paired-native folder/connection browser journeys pass at 390px and
   1440px, including nested creation, cold reload, exact environment assignment,
   restart recovery and no write replay. Mobile/desktop spacing was inspected.
