@@ -57,7 +57,10 @@ module.exports = [
 		// path runs user queries on the visitor's own Firebase session and must never
 		// import a Firestore write API. The @dalgo/firestore package root re-exports a
 		// module that imports runTransaction, so only its read-only /tugql subpath is allowed.
-		files: ['**/src/lib/queries/browser-firestore*.ts'],
+		files: [
+			'**/src/lib/queries/browser-firestore*.ts',
+			'**/src/lib/queries/context-variables/**/*.ts',
+		],
 		ignores: ['**/*.spec.ts'],
 		rules: {
 			'no-restricted-imports': [

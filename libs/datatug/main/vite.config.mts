@@ -28,6 +28,17 @@ export function createDatatugMainViteConfig(
 					: config.test?.reporters,
 			// The full suite can lose a VM thread before reporting results, so it runs in forks.
 			pool: 'forks',
+			server: {
+				...config.test?.server,
+				deps: {
+					...config.test?.server?.deps,
+					// Inlined so a spec can record the Firebase SDK calls of the read-only Firestore runner.
+					inline:
+						config.test?.server?.deps?.inline === true
+							? true
+							: [...(config.test?.server?.deps?.inline ?? []), /@dalgo\/firestore/],
+				},
+			},
 			coverage: {
 				...config.test?.coverage,
 				enabled: coverageEnabled,

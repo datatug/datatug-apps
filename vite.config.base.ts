@@ -153,8 +153,6 @@ export function createBaseViteConfig(
             '@angular/fire',
             /@angular\//,
             /@sneat\//,
-            // Inlined so a spec can record the Firebase SDK calls of the read-only Firestore runner.
-            /@dalgo\/firestore/,
             /@stencil\//,
             /tslib/,
           ],

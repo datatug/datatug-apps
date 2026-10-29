@@ -227,6 +227,14 @@ describe('QueryPage browser-firestore queries', () => {
     expect(text(fixture, 'workspace-run-readiness')).toBe(
       'Sign in to view your data',
     );
+    // The read-only banner must not claim the query can still run.
+    expect(fixture.componentInstance.queryReadOnlyReason()).toBe(
+      'Read-only: sign in to save changes and to run this query.',
+    );
+    expect(text(fixture, 'query-read-only-note')).toContain(
+      'Read-only: sign in to save changes and to run this query.',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain('You can still run this query');
     expect(fixture.componentInstance.nativeRunDisabled()).toBe(true);
     // The query text stays readable.
     expect(fixture.componentInstance.queryBodyText()).toContain(
@@ -280,5 +288,69 @@ describe('QueryPage browser-firestore queries', () => {
       expect(fixture.componentInstance.running()).toBe(false),
     );
     expect(fixture.componentInstance.runError()).toBeUndefined();
+  });
+
+  const rows = (value: string) => ({
+    recordset: {
+      columns: [{ name: '__key__', type: 'unknown' }],
+      rows: [[{ type: 'string', value }]],
+    },
+    limitations: [],
+    bindingsApplied: [],
+    truncated: false,
+    hasMore: false,
+    provenance: { source: 'My DataTug data', mode: 'live', observedAt: '2026-10-29T00:00:00Z' },
+  });
+  const signIn = (uid: string): ISneatAuthState => ({
+    status: 'authenticated',
+    user: { uid } as ISneatAuthState['user'],
+  });
+  const shownKeys = (fixture: { componentInstance: QueryPageComponent }) =>
+    JSON.stringify(fixture.componentInstance.displayedRecordset() ?? null);
+
+  it('discards user A rows once A signs out', async () => {
+    const { fixture, authState, execute } = await setup();
+    execute.mockResolvedValue(rows('a-project'));
+    authState.next(signIn('userA'));
+    await fixture.whenStable();
+    fixture.componentInstance.runQuery();
+    await vi.waitFor(() => expect(shownKeys(fixture)).toContain('a-project'));
+    authState.next({ status: 'notAuthenticated' });
+    await fixture.whenStable();
+    expect(shownKeys(fixture)).not.toContain('a-project');
+    expect(text(fixture, 'workspace-run-readiness')).toBe('Sign in to view your data');
+  });
+
+  it('never shows user A rows that arrive after the account switched to B', async () => {
+    const { fixture, authState, execute } = await setup();
+    let answer: (value: unknown) => void = () => undefined;
+    execute.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    authState.next(signIn('userA'));
+    await fixture.whenStable();
+    fixture.componentInstance.runQuery();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    authState.next(signIn('userB'));
+    await fixture.whenStable();
+    answer(rows('a-project'));
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shownKeys(fixture)).not.toContain('a-project');
+    expect(fixture.componentInstance.running()).toBe(false);
+  });
+
+  it('does not re-read the catalog, or turn the flag off, on a text edit', async () => {
+    const { fixture } = await setup();
+    const getRawJson = TestBed.inject(GithubProjectReaderService).getRawJson as ReturnType<typeof vi.fn>;
+    const reads = getRawJson.mock.calls.length;
+    const seen: boolean[] = [];
+    fixture.componentInstance.queryDef.set({
+      ...definition,
+      request: { ...definition.request, text: (definition.request as ITextQueryRequest).text + 'limit 5\n' } as ITextQueryRequest,
+    });
+    seen.push(fixture.componentInstance.browserFirestoreQuery());
+    await fixture.whenStable();
+    seen.push(fixture.componentInstance.browserFirestoreQuery());
+    expect(getRawJson.mock.calls.length).toBe(reads);
+    expect(seen).toEqual([true, true]);
   });
 });

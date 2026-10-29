@@ -3,7 +3,7 @@ import { parseTugQL, resolveTugQL, type TugQLTree } from '@dalgo/core';
 import { SneatUserService, type ISneatUserState } from '@sneat/auth-core';
 import type { IUserRecord } from '@sneat/auth-models';
 import { Subject } from 'rxjs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   QueryType,
   type IQueryDef,
@@ -19,6 +19,7 @@ import {
   ReservedParameterError,
   SIGN_IN_TO_VIEW_YOUR_DATA,
   usedContextVariables,
+  USER_RECORD_UNREADABLE,
 } from './datatug-context-variables';
 
 const MY_PROJECTS =
@@ -108,6 +109,30 @@ describe('DatatugContextVariablesService', () => {
       values: { SneatUserID: 'u1', SneatUserPersonalSpaceID: 'p9' },
       missing: {},
     });
+  });
+});
+
+describe('DatatugContextVariablesService timeout', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('names the unreadable user record when the user state never settles', async () => {
+    vi.useFakeTimers();
+    const userState = new Subject<ISneatUserState>();
+    TestBed.configureTestingModule({
+      providers: [{ provide: SneatUserService, useValue: { userState } }],
+    });
+    const pending = TestBed.inject(DatatugContextVariablesService).current();
+    const settled = expect(pending).rejects.toThrow(USER_RECORD_UNREADABLE);
+    userState.next({ status: 'authenticated', user: { uid: 'u1' } as ISneatUserState['user'], userRecordStatus: 'loading' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settled;
+  });
+});
+
+describe('usedContextVariables and string literals', () => {
+  it('ignores a string literal that looks like a variable', () => {
+    expect(usedContextVariables(tree("from users\nwhere title = '{SneatUserID}'\n"))).toEqual([]);
+    expect(usedContextVariables(tree("from users\nwhere title = '@SneatUserID'\n"))).toEqual([]);
   });
 });
 

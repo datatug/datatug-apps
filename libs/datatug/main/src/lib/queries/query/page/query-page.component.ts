@@ -2230,6 +2230,25 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   /** The saved query reads the app's own Firestore database on the visitor's session (`browser-firestore`). */
   public readonly browserFirestoreQuery = signal(false);
   private browserFirestoreLoad = 0;
+  /** The uid whose Firestore rows the page shows or is fetching; `undefined` when it shows none. */
+  private browserFirestoreResultUid: string | undefined;
+  /**
+   * What decides whether a query reads Firestore: its project, connection and type. A text edit does not change it,
+   * so the catalog is read again only when one of these does.
+   */
+  private readonly browserFirestoreKey = computed(() => {
+    const definition = this.queryDef();
+    // `project` is a plain field; every assignment of it also bumps `backTarget`.
+    this.backTarget();
+    const projectRef = this.project?.ref;
+    if (!definition?.connectionId || !projectRef || this.isTugqlAuthorJourney())
+      return '';
+    return JSON.stringify([
+      projectRef,
+      definition.connectionId,
+      definition.request.queryType,
+    ]);
+  });
   /** A browser-Firestore query opened by a signed-out visitor: sign in first; nothing runs. */
   public readonly firestoreSignInRequired = computed(
     () =>
@@ -2242,24 +2261,39 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     });
   }
 
-  private async loadBrowserFirestoreQuery(
-    definition: IQueryDef | undefined,
-  ): Promise<void> {
+  /** Settles `browserFirestoreQuery` for a new key; the previous value stays until the lookup answers. */
+  private async loadBrowserFirestoreQuery(key: string): Promise<void> {
     const load = ++this.browserFirestoreLoad;
+    // Rows shown from here on come from another query's run, not this one's.
+    this.browserFirestoreResultUid = undefined;
+    const definition = this.queryDef();
     const projectRef = this.project?.ref;
-    this.browserFirestoreQuery.set(false);
-    if (!definition?.connectionId || !projectRef || this.isTugqlAuthorJourney())
+    if (!key || !definition || !projectRef) {
+      this.browserFirestoreQuery.set(false);
       return;
+    }
+    let reads = false;
     try {
-      const reads = await this.queryDispatch.readsBrowserFirestore({
+      reads = await this.queryDispatch.readsBrowserFirestore({
         projectRef,
         definition,
       });
-      if (load === this.browserFirestoreLoad)
-        this.browserFirestoreQuery.set(reads);
     } catch {
       // The catalog read failed: Run reports the same failure if attempted.
     }
+    if (load === this.browserFirestoreLoad) this.browserFirestoreQuery.set(reads);
+  }
+
+  /** Discards Firestore rows (shown or in flight) that belong to a user who is no longer signed in. */
+  private discardOtherUsersFirestoreRows(uid: string): void {
+    const owner = this.browserFirestoreResultUid;
+    if (owner === undefined || owner === uid || !this.browserFirestoreQuery())
+      return;
+    this.browserFirestoreResultUid = undefined;
+    this.invalidateFederatedRun();
+    this.stopFederatedRun();
+    this.setDisplayedResult(undefined);
+    this.committedRun.set(undefined);
   }
 
   /** `true` when this visitor cannot save the query, so authoring actions
@@ -2293,7 +2327,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       !ref.projectApi &&
       this.authStatus() !== 'authenticated'
     )
-      return 'Read-only: sign in to save changes. You can still run this query here.';
+      // A browser-Firestore query reads the visitor's own data: it cannot run signed out either.
+      return this.browserFirestoreQuery()
+        ? 'Read-only: sign in to save changes and to run this query.'
+        : 'Read-only: sign in to save changes. You can still run this query here.';
     return 'Read-only: this project does not accept saves from here. You can still run this query.';
   }
 
@@ -7052,8 +7089,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       untracked(() => this.scheduleEntryRuntimeLoad());
     });
     effect(() => {
-      const definition = this.queryDef();
-      untracked(() => void this.loadBrowserFirestoreQuery(definition));
+      const key = this.browserFirestoreKey();
+      untracked(() => void this.loadBrowserFirestoreQuery(key));
+    });
+    effect(() => {
+      const uid = this.authUserId();
+      untracked(() => this.discardOtherUsersFirestoreRows(uid));
     });
     effect(() => {
       const hint = this.entryRuntimeHint();
@@ -11688,13 +11729,6 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
   }
 
-  /** api-contract.md "Bounded lookups and HTTP" — the user's explicit choice to view a
-   * recorded snapshot after a live `SOURCE_UNAVAILABLE` failure; never automatic. Reuses
-   * the same request the live attempt sent, flipping `mode` AND naming the exact
-   * `snapshotId` the server itself reported on the failed live attempt
-   * (`availableSnapshot()`, `handleRunError`) — never fabricated or guessed client-side;
-   * a request with no known snapshot id is refused rather than sent with an empty one
-   * (the server's own `req.Validate()` would reject that anyway). */
   /** Runs a TugQL query on the app's own Firestore database with the visitor's session (`browser-firestore`). */
   private runBrowserFirestoreQuery(
     projectRef: IProjectRef | undefined,
@@ -11718,8 +11752,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const dispatchScope = this.currentBrowserDispatchScope();
     const activity = this.captureQueryCompletionActivity(projectRef, queryId);
     const lifetime = ++this.federatedRunLifetime;
+    // The rows belong to this signed-in user: a sign-out or account switch discards them.
+    const uid = this.authUserId();
+    this.browserFirestoreResultUid = uid;
     const current = (): boolean =>
       lifetime === this.federatedRunLifetime &&
+      this.authUserId() === uid &&
       this.historyScope() === scope &&
       this.currentBrowserDispatchScope() === dispatchScope &&
       JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
@@ -11763,6 +11801,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       });
   }
 
+  /** api-contract.md "Bounded lookups and HTTP" — the user's explicit choice to view a
+   * recorded snapshot after a live `SOURCE_UNAVAILABLE` failure; never automatic. Reuses
+   * the same request the live attempt sent, flipping `mode` AND naming the exact
+   * `snapshotId` the server itself reported on the failed live attempt
+   * (`availableSnapshot()`, `handleRunError`) — never fabricated or guessed client-side;
+   * a request with no known snapshot id is refused rather than sent with an empty one
+   * (the server's own `req.Validate()` would reject that anyway). */
   public runSnapshot(): void {
     if (this.challengeActive()) return;
     if (this.contextSessionId()) {

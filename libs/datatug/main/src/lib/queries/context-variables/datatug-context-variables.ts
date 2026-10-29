@@ -3,7 +3,16 @@ import { parseTugQL, type TugQLTree } from '@dalgo/core';
 import { SneatUserService, type ISneatUserState } from '@sneat/auth-core';
 import type { IUserRecord } from '@sneat/auth-models';
 import { SpaceTypePersonal } from '@sneat/core';
-import { filter, firstValueFrom, map, timeout } from 'rxjs';
+import {
+  catchError,
+  filter,
+  firstValueFrom,
+  map,
+  throwError,
+  timeout,
+  TimeoutError,
+} from 'rxjs';
+import { QueryDispatchError } from '../query-dispatch';
 
 /** The DataTug context variables: supplied from the session, never typed by the user. */
 export const DATATUG_CONTEXT_VARIABLE_NAMES = [
@@ -15,6 +24,10 @@ export type DatatugContextVariableName =
   (typeof DATATUG_CONTEXT_VARIABLE_NAMES)[number];
 
 export const SIGN_IN_TO_VIEW_YOUR_DATA = 'Sign in to view your data';
+
+/** The session's user record never loaded, so the context variables are unknown. */
+export const USER_RECORD_UNREADABLE =
+  'Your user record could not be read. Reload the page and try again.';
 
 /**
  * The context variables of one session: a value for each one DataTug could
@@ -113,6 +126,13 @@ export class DatatugContextVariablesService {
         filter(settled),
         map(contextVariablesOf),
         timeout({ first: 10_000 }),
+        catchError((error: unknown) =>
+          throwError(() =>
+            error instanceof TimeoutError
+              ? new QueryDispatchError(USER_RECORD_UNREADABLE)
+              : error,
+          ),
+        ),
       ),
     );
   }
@@ -120,7 +140,8 @@ export class DatatugContextVariablesService {
 
 /**
  * The context variables a TugQL tree uses: as a bound value (`@name`) or as a
- * substituted path segment (`{name}`).
+ * substituted segment (`{name}`) of a source path (`schema`/`name`). String
+ * literals are data, never variable references.
  */
 export function usedContextVariables(
   tree: TugQLTree,
@@ -130,8 +151,11 @@ export function usedContextVariables(
     if (typeof value === 'string') {
       if (key === 'param' && isDatatugContextVariableName(value))
         used.add(value);
-      for (const match of value.matchAll(/\{([^{}/]+)\}/gu))
-        if (isDatatugContextVariableName(match[1])) used.add(match[1]);
+      if (key === 'schema' || key === 'name')
+        for (const segment of value.split('/')) {
+          const name = /^\{([^{}/]+)\}$/u.exec(segment)?.[1];
+          if (name && isDatatugContextVariableName(name)) used.add(name);
+        }
       return;
     }
     if (Array.isArray(value)) {
@@ -139,7 +163,8 @@ export function usedContextVariables(
       return;
     }
     if (value && typeof value === 'object')
-      for (const [name, item] of Object.entries(value)) visit(item, name);
+      for (const [name, item] of Object.entries(value))
+        if (name !== 'value') visit(item, name);
   };
   visit(tree.query);
   visit(tree.definitions);
