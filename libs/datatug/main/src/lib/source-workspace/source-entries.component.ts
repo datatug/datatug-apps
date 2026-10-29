@@ -42,17 +42,11 @@ import { SOURCE_ADAPTER_REGISTRATIONS } from './source-workspace-contract';
       margin: 0.25rem 0;
     }
   `,
-  template: `@if (registrations.length) {
+  // The section shows only when it has an action to offer: a heading over nothing (still checking, or no source
+  // applies to this project) reads as something broken.
+  template: `@if (entries()?.length) {
     <section aria-label="Source actions">
       <h2>Source actions</h2>
-      @if (loading()) {
-        <p role="status">Checking current source access…</p>
-      }
-      @if (unavailable()) {
-        <p role="status">
-          Source actions unavailable for the current project context.
-        </p>
-      }
       <ul>
         @for (entry of entries(); track entry.sourceId) {
           <li>
