@@ -36,6 +36,8 @@ describe('Embed dialog', () => {
     expect(dialog.form()).toBe('short');
     expect(area(fixture)?.value).toContain(`src="${PINNED}/embed"`);
     expect(text(fixture)).toContain('Short link · saved');
+    // The short link keeps every query, so no active-only note.
+    expect(text(fixture)).not.toContain('Only the active query');
     expect(text(fixture)).toContain('Links to saved revision 3.');
     expect(text(fixture)).not.toContain('Save first');
     expect(text(fixture)).not.toContain('Sign in to save');
@@ -110,9 +112,20 @@ describe('Embed dialog', () => {
     expect(text(fixture)).not.toContain('Short link · saved');
     expect(text(fixture)).not.toContain('Save first');
     const quiet = (fixture.nativeElement as HTMLElement).querySelectorAll(
-      '.quiet',
+      '.quiet:not(.active-only)',
     );
     expect(quiet).toHaveLength(1);
+    // The two-query sample stays readable: only its active query is embedded.
+    expect(area(fixture)?.value).toContain(
+      'src="https://querydock.run/sql/embed#engine=postgres&title=',
+    );
+    const note = (fixture.nativeElement as HTMLElement).querySelectorAll(
+      '.active-only',
+    );
+    expect(note).toHaveLength(1);
+    expect(note[0].textContent?.trim()).toBe(
+      'Only the active query is included.',
+    );
     expect(quiet[0].textContent?.trim()).toBe(
       'Sign in to save and get short links.',
     );

@@ -80,7 +80,9 @@
       }
     </div>
     <p class="note">{{ note() }}</p>
-    } } @if (quietSignIn()) {
+    @if (activeOnlyNote()) {
+    <p class="quiet active-only">{{ labels().activeOnly }}</p>
+    } } } @if (quietSignIn()) {
     <p class="quiet">{{ labels().signInQuiet }}</p>
     }
   </div>

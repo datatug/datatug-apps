@@ -253,7 +253,33 @@ describe('embed fragment generation', () => {
       activeQueryId: 'main',
     });
   });
-  it('falls back to s= for content the readable form cannot carry, decoding exactly', async () => {
+  it('keeps a multi-query draft readable by carrying only its active query', async () => {
+    const active = snapshot().queries[0];
+    const twoQueries = snapshot({
+      queries: [
+        {
+          id: 'other',
+          name: 'Other',
+          sql: 'SELECT 2 AS other',
+          parameters: {},
+        },
+        active,
+      ],
+    });
+    const result = await encodeEmbedFragment(twoQueries);
+    if (result.kind !== 'fragment') throw new Error('expected fragment');
+    expect(result.form).toBe('readable');
+    expect(result.activeOnly).toBe(true);
+    expect(result.fragment).not.toContain('other');
+    const decoded = (await decodeEmbedFragment(result.fragment)).snapshot;
+    expect(decoded.queries).toEqual([{ ...active, id: 'main', name: 'Query' }]);
+    expect(decoded.schemaSql).toBe(twoQueries.schemaSql);
+    expect(decoded.title).toBe(twoQueries.title);
+    // A single-query draft loses nothing.
+    const single = await encodeEmbedFragment(snapshot());
+    expect(single.kind === 'fragment' && single.activeOnly).toBe(false);
+  });
+  it('falls back to the complete s= snapshot only when the active query data cannot round-trip', async () => {
     const twoQueries = snapshot({
       queries: [
         snapshot().queries[0],
@@ -273,10 +299,12 @@ describe('embed fragment generation', () => {
         ],
       },
     });
-    for (const source of [twoQueries, mapped]) {
+    const mappedMulti = { ...mapped, queries: twoQueries.queries };
+    for (const source of [mapped, mappedMulti]) {
       const result = await encodeEmbedFragment(source);
       if (result.kind !== 'fragment') throw new Error('expected fragment');
       expect(result.form).toBe('compressed');
+      expect(result.activeOnly).toBe(false);
       expect(result.fragment.startsWith('#s=')).toBe(true);
       expect(
         exportSnapshot((await decodeEmbedFragment(result.fragment)).snapshot),
@@ -338,6 +366,7 @@ describe('cross-repository parity', () => {
       kind: 'fragment',
       fragment: GOLDEN,
       form: 'readable',
+      activeOnly: false,
     });
     expect(exportSnapshot((await decodeEmbedFragment(GOLDEN)).snapshot)).toBe(
       exportSnapshot(source),

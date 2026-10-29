@@ -333,6 +333,14 @@ function encodePart(text: string, name = false): string {
     );
 }
 
+/** The embed runs one query: the readable form carries the active query only. */
+function activeOnly(snapshot: QueryDockSnapshot): QueryDockSnapshot {
+  return {
+    ...snapshot,
+    queries: snapshot.queries.filter((q) => q.id === snapshot.activeQueryId),
+  };
+}
+
 function readableFragment(snapshot: QueryDockSnapshot): string | undefined {
   if (snapshot.queries.length !== 1) return;
   const [query] = snapshot.queries;
@@ -393,26 +401,43 @@ export type EmbedFragmentResult =
       readonly kind: 'fragment';
       readonly fragment: string;
       readonly form: 'readable' | 'compressed';
+      /** True when the readable form left out the draft's other (inactive) queries. */
+      readonly activeOnly: boolean;
     }
   | { readonly kind: 'too-large' };
 
-/** Readable when it is an exact equivalent within the link limit, else s=, never truncated. */
+/**
+ * Readable when it carries the active query and all of its inputs exactly within
+ * the link limit (other queries are left out, since an embed runs one); else the
+ * complete snapshot as s=; never truncated.
+ */
 export async function encodeEmbedFragment(
   snapshot: QueryDockSnapshot,
   signal?: AbortSignal,
 ): Promise<EmbedFragmentResult> {
-  const readable = readableFragment(snapshot);
+  const active = activeOnly(snapshot);
+  const readable = readableFragment(active);
   if (readable && readable.length <= SNAPSHOT_FRAGMENT_MAX_CHARS) {
     try {
       const decoded = await decodeEmbedFragment(readable, signal);
-      if (exportSnapshot(decoded.snapshot) === readableEquivalent(snapshot))
-        return { kind: 'fragment', fragment: readable, form: 'readable' };
+      if (exportSnapshot(decoded.snapshot) === readableEquivalent(active))
+        return {
+          kind: 'fragment',
+          fragment: readable,
+          form: 'readable',
+          activeOnly: snapshot.queries.length > 1,
+        };
     } catch (error) {
       if (signal?.aborted) throw error;
     }
   }
   const transfer = await encodeSnapshotFragment(snapshot, signal);
   return transfer.kind === 'fragment'
-    ? { kind: 'fragment', fragment: transfer.fragment, form: 'compressed' }
+    ? {
+        kind: 'fragment',
+        fragment: transfer.fragment,
+        form: 'compressed',
+        activeOnly: false,
+      }
     : { kind: 'too-large' };
 }

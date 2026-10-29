@@ -211,9 +211,11 @@ change), and Open in QueryDock opens `https://querydock.run/sql/#<same
 fragment>`, which the workspace imports as a new local draft.
 
 The workspace **Embed** button is always enabled. Its dialog has HTML, Markdown
-and Link tabs for two forms: _Full link · no account_ (the readable fragment when
-it represents the draft exactly — one query, derived seed columns, within the
-link limit — else `s=`) and _Short link · saved_ (the pinned revision, only when
+and Link tabs for two forms: _Full link · no account_ (the readable fragment
+carrying the active query and all of its inputs — other queries are left out,
+with a quiet "Only the active query is included." line — when that round-trips
+exactly within the link limit, else the complete snapshot as `s=`) and _Short
+link · saved_ (the pinned revision, only when
 the exact-digest check matches). Saved and unchanged opens on the short link;
 signed in but unsaved shows a "Save first" suggestion running the normal Save
 online flow; signed out never prompts sign-in.

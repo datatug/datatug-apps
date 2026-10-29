@@ -56,6 +56,7 @@ const en = {
   save: 'Save',
   saving: 'Saving…',
   signInQuiet: 'Sign in to save and get short links.',
+  activeOnly: 'Only the active query is included.',
   invalid: 'Fix the highlighted edits before embedding this query.',
   preparing: 'Preparing the link…',
   tooLarge:
@@ -86,6 +87,7 @@ const ru: typeof en = {
   save: 'Сохранить',
   saving: 'Сохранение…',
   signInQuiet: 'Войдите, чтобы сохранять и получать короткие ссылки.',
+  activeOnly: 'Включён только активный запрос.',
   invalid: 'Исправьте отмеченные ошибки, прежде чем встраивать запрос.',
   preparing: 'Готовим ссылку…',
   tooLarge:
@@ -142,6 +144,16 @@ export class EmbedDialogComponent {
   readonly suggestSave = computed(
     () => !this.shortUrl() && this.signedIn() && !this.invalid(),
   );
+  /** The full form left out the draft's other queries (the short form keeps them all). */
+  readonly activeOnlyNote = computed(() => {
+    const full = this.full();
+    return (
+      this.form() === 'full' &&
+      full?.kind === 'fragment' &&
+      full.activeOnly &&
+      !this.invalid()
+    );
+  });
   readonly quietSignIn = computed(() => !this.shortUrl() && !this.signedIn());
   readonly revision = computed(() => this.shortUrl()?.split('/').at(-1) ?? '');
   readonly note = computed(() =>
