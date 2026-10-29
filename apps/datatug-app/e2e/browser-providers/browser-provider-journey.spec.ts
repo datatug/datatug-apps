@@ -143,12 +143,32 @@ const CASES: readonly ProviderCase[] = [
   },
 ];
 
+/**
+ * The exact canonical endpoint the profile normalizer stores and the form
+ * displays: `URL#href`. It keeps an origin-only address (the libSQL origin)
+ * with the trailing slash a URL always serializes, while a path-bearing
+ * endpoint keeps its path. This is an exact expected value, not a relaxed
+ * pattern, and it never weakens the protocol/origin rules.
+ */
+function canonicalEndpoint(
+  provider: ProviderCase,
+  fixture: BrowserProviderFixtureState,
+): string {
+  return new URL(provider.endpoint(fixture)).href;
+}
+
 function scratchProject(): string {
   const directory = mkdtempSync(join(tmpdir(), 'datatug-browser-provider-project-'));
   execFileSync('git', ['clone', '--local', '--quiet', demoProjectPin().dir, directory]);
   const queries = join(directory, 'demo-project-1', 'queries', 'browser-provider');
   mkdirSync(queries, { recursive: true });
-  const query = (id: string, title: string, table: string, columns: { name: string; type: string }[]) => {
+  const query = (
+    id: string,
+    title: string,
+    table: string,
+    columns: { name: string; type: string }[],
+    yaml = `from: {name: ${table}}\nlimit: 250\n`,
+  ) => {
     writeFileSync(
       join(queries, `${id}.query.json`),
       `${JSON.stringify({
@@ -164,7 +184,7 @@ function scratchProject(): string {
       // This runtime executes one source table: a `columns` list is only valid
       // for a joined/aliased relation model, which the browser provider refuses
       // by design. The declared recordset columns above still shape the grid.
-      `from: {name: ${table}}\nlimit: 250\n`,
+      yaml,
     );
   };
   query('couch-orders', 'CouchDB orders', 'browser_provider_orders', [
@@ -203,6 +223,25 @@ function scratchProject(): string {
     { name: 'record_id', type: 'integer' },
     { name: 'title', type: 'string' },
   ]);
+  // An ordinary saved query that filters and orders on the native identity
+  // column. The person's YAML names `record_id`, never the adapter's internal
+  // key; the provider must remap only that field at its own boundary.
+  query(
+    'libsql-filtered-ordered',
+    'libSQL filtered and ordered',
+    'browser_provider_records',
+    [
+      { name: 'record_id', type: 'integer' },
+      { name: 'title', type: 'string' },
+    ],
+    [
+      'from: {name: browser_provider_records}',
+      'where: {op: ">=", left: {field: record_id}, right: {value: 101}}',
+      'orderBy: [{field: record_id}]',
+      'limit: 150',
+      '',
+    ].join('\n'),
+  );
   // The bounded negative relations are queried through the same normal UI; each
   // one really holds the duplicate, NULL or unsafe identity the provider must
   // refuse instead of rounding, coercing or dropping a row.
@@ -1009,6 +1048,41 @@ function assertBoundedCursorRequest(
 }
 
 /**
+ * The saved YAML named the selected identity `record_id`; the compiled SQL must
+ * therefore address the native key column and keep the WHERE and ORDER clauses
+ * the person really wrote. A continuation carries the same clauses plus the one
+ * opaque keyset handle the previous page returned.
+ */
+function assertFilteredOrderedRequest(
+  request: Request,
+  cursor: boolean,
+): void {
+  const statement = hranaSelect(request.postData() ?? undefined);
+  expect(statement, 'one bounded execute and close statement').toBeDefined();
+  const sql = statement?.sql ?? '';
+  expect(statement?.want_rows).toBe(true);
+  expect(sql).toMatch(/^SELECT /u);
+  expect(sql).toContain(' AS "__dalgo_key"');
+  expect(sql).toContain('WHERE t."record_id" >= ?');
+  expect(sql).toContain('ORDER BY t."record_id" ASC NULLS FIRST');
+  expect(sql.endsWith('LIMIT 100')).toBe(true);
+  // The person's real column name never leaks the adapter's internal key
+  // symbol into the SQL, and no excluded or metadata column is addressed.
+  expect(sql).not.toContain('__name__');
+  expect(sql).not.toContain('created_at');
+  expect(sql.toLowerCase()).not.toContain('pragma');
+  expect(sql.toLowerCase()).not.toContain('sqlite_master');
+  expect(statement?.args).toEqual(
+    cursor
+      ? [
+          { type: 'integer', value: '101' },
+          { type: 'integer', value: '200' },
+        ]
+      : [{ type: 'integer', value: '101' }],
+  );
+}
+
+/**
  * Cancels the request the browser actually started, through the normal editor
  * control, and requires the browser to report that same request aborted. It
  * never substitutes a mocked result.
@@ -1671,7 +1745,7 @@ async function journey(
   await expect(page.getByText(/Saved settings restored/u)).toBeVisible();
   await expect(
     page.getByTestId('browser-provider-endpoint').locator('input'),
-  ).toHaveValue(provider.endpoint(fixture));
+  ).toHaveValue(canonicalEndpoint(provider, fixture));
   for (const field of Object.keys(provider.goodCredential(fixture))) {
     await expect(
       page
@@ -1715,13 +1789,13 @@ async function journey(
     .first();
   await expect(reloaded).toBeVisible();
   await expect(reloaded).toContainText(provider.resource);
-  await expect(reloaded).toContainText(provider.endpoint(fixture));
+  await expect(reloaded).toContainText(canonicalEndpoint(provider, fixture));
   await reloaded.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page.getByTestId('browser-provider-form')).toBeVisible();
   await expect(page.getByText(/Saved settings restored/u)).toBeVisible();
   await expect(
     page.getByTestId('browser-provider-endpoint').locator('input'),
-  ).toHaveValue(provider.endpoint(fixture));
+  ).toHaveValue(canonicalEndpoint(provider, fixture));
   await expect(
     page.getByTestId('browser-provider-resource').locator('input'),
   ).toHaveValue(provider.resource);
@@ -2073,6 +2147,114 @@ function libsqlProviderCase(): ProviderCase {
   return provider;
 }
 
+/**
+ * One native Hrana scalar exactly as the real server serializes it: integers
+ * (including 64-bit ones) travel as decimal strings, text as text, NULL as a
+ * type-only cell. This is the wire shape, not a PostgREST object row.
+ */
+interface HranaWireValue {
+  readonly type?: string;
+  readonly value?: unknown;
+}
+
+function wireInteger(value: number): HranaWireValue {
+  return { type: 'integer', value: String(value) };
+}
+
+function wireText(value: string): HranaWireValue {
+  return { type: 'text', value };
+}
+
+/** Parses the real reply and returns its native rows under the exact projection. */
+function hranaNativeRows(
+  text: string,
+  cols: readonly string[] = ['__dalgo_key', 'title'],
+): readonly (readonly HranaWireValue[])[] {
+  const parsed = JSON.parse(text) as {
+    readonly results?: readonly {
+      readonly type?: string;
+      readonly response?: {
+        readonly result?: {
+          readonly cols?: readonly { readonly name?: string }[];
+          readonly rows?: readonly (readonly HranaWireValue[])[];
+        };
+      };
+    }[];
+  };
+  expect(parsed.results?.[0]?.type).toBe('ok');
+  const result = parsed.results?.[0]?.response?.result;
+  expect(
+    result,
+    'the real native reply must carry a statement result',
+  ).toBeDefined();
+  // The wire is a native column vector plus typed cells; never a manufactured
+  // object row. Asserting it here proves the refusal below is about native data.
+  expect(result?.cols).toEqual(cols.map((name) => ({ name })));
+  return result?.rows ?? [];
+}
+
+function expectMissingColumnWire(text: string): void {
+  const parsed = JSON.parse(text) as {
+    readonly results?: readonly { readonly type?: string }[];
+  };
+  // The pinned server refuses the compiled statement in-band (SQLITE_ERROR),
+  // so the refusal is the missing column itself, not an adapter-shaped error.
+  expect(parsed.results?.[0]?.type).toBe('error');
+}
+
+function expectBlobWire(text: string): void {
+  const rows = hranaNativeRows(text, ['__dalgo_key', 'payload']);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.map((cell) => cell.type)).toEqual(['integer', 'blob']);
+}
+
+function expectUnsafeValueWire(text: string): void {
+  const rows = hranaNativeRows(text, ['__dalgo_key', 'amount']);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toEqual([
+    wireInteger(1),
+    { type: 'integer', value: '9223372036854775807' },
+  ]);
+}
+
+function expectNullIdentityWire(text: string): void {
+  const rows = hranaNativeRows(text);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toEqual([{ type: 'null' }, wireText('null-identity')]);
+}
+
+function expectDuplicateIdentityWire(text: string): void {
+  const rows = hranaNativeRows(text);
+  expect(rows).toHaveLength(3);
+  // Every cell keeps its native typed shape: integer ids are decimal strings
+  // and text is text. The identity 1 really repeats beside `duplicate`.
+  expect(rows.map((row) => row.map((cell) => cell.type))).toEqual([
+    ['integer', 'text'],
+    ['integer', 'text'],
+    ['integer', 'text'],
+  ]);
+  expect(rows.map((row) => row[0])).toEqual([
+    wireInteger(1),
+    wireInteger(1),
+    wireInteger(2),
+  ]);
+  expect(rows.map((row) => row[1]?.value).sort()).toEqual([
+    'duplicate',
+    'first',
+    'third',
+  ]);
+}
+
+function expectUnsafeIdentityWire(text: string): void {
+  const rows = hranaNativeRows(text);
+  // The safe row 1 is the bounded Test row; this page really carries the exact
+  // 2^53+1 identity on the wire, which must never be rounded into a number.
+  expect(rows).toEqual([
+    [wireInteger(1), wireText('safe')],
+    [{ type: 'integer', value: '9007199254740993' }, wireText('unsafe')],
+  ]);
+}
+
 interface LibsqlRefusalCase {
   readonly title: string;
   readonly queryId: string;
@@ -2087,6 +2269,11 @@ interface LibsqlRefusalCase {
   readonly message: RegExp;
   /** Real response evidence that the refusal was about this native data. */
   readonly received?: RegExp;
+  /**
+   * Parses the real native wire reply and asserts its typed Hrana shape. It
+   * never manufactures an object row from the response.
+   */
+  readonly wire?: (text: string) => void;
 }
 
 const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
@@ -2099,6 +2286,7 @@ const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
     // The server itself refuses the compiled statement (in-band SQLITE_ERROR),
     // so Test fails before a success or a connection.
     message: /selected column/iu,
+    wire: expectMissingColumnWire,
   },
   {
     title: 'a BLOB value in a selected column',
@@ -2107,6 +2295,7 @@ const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
     fields: ['record_id', 'payload'],
     boundary: 'test',
     message: /BLOB/iu,
+    wire: expectBlobWire,
   },
   {
     title: 'an unsafe 64-bit integer value',
@@ -2115,6 +2304,7 @@ const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
     fields: ['record_id', 'amount'],
     boundary: 'test',
     message: /64-bit/iu,
+    wire: expectUnsafeValueWire,
   },
   {
     title: 'a row with a NULL identity',
@@ -2125,7 +2315,7 @@ const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
     // SQLite sorts NULL first ascending, so the bounded Test row is the NULL
     // identity itself and the adapter refuses to key a record from it.
     message: /identity/iu,
-    received: /"type":"null"/iu,
+    wire: expectNullIdentityWire,
   },
   {
     title: 'an identity the page observes twice',
@@ -2134,7 +2324,7 @@ const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
     fields: ['record_id', 'title'],
     boundary: 'run',
     message: /browser provider query failed|same identity/iu,
-    received: /"title":"duplicate"/u,
+    wire: expectDuplicateIdentityWire,
   },
   {
     title: 'a row with the unsafe 2^53+1 identity',
@@ -2145,7 +2335,7 @@ const LIBSQL_REFUSALS: readonly LibsqlRefusalCase[] = [
     // The safe row 1 is the Test row; the later page really carries the exact
     // 2^53+1 identity, which must never be rounded into a number.
     message: /browser provider query failed|64-bit/iu,
-    received: /"value":"9007199254740993"/u,
+    wire: expectUnsafeIdentityWire,
   },
 ];
 
@@ -2195,8 +2385,9 @@ test('libSQL: configured relations refuse a missing column, a BLOB, an unsafe va
         await page.getByTestId('browser-provider-test').click();
         const bounded = await response;
         expect(bounded.status()).toBe(200);
-        if (refusal.received)
-          expect(await bounded.text()).toMatch(refusal.received);
+        const boundedText = await bounded.text();
+        if (refusal.received) expect(boundedText).toMatch(refusal.received);
+        refusal.wire?.(boundedText);
         const error = page.getByTestId('browser-provider-error');
         await expect(error).toBeVisible();
         await expect(error).toContainText(refusal.message);
@@ -2235,8 +2426,9 @@ test('libSQL: configured relations refuse a missing column, a BLOB, an unsafe va
       assertBoundedCursorRequest(await started, relation, false);
       const response = await received;
       expect(response.status()).toBe(200);
-      if (refusal.received)
-        expect(await response.text()).toMatch(refusal.received);
+      const receivedText = await response.text();
+      if (refusal.received) expect(receivedText).toMatch(refusal.received);
+      refusal.wire?.(receivedText);
       const failure = page.locator('ion-card[color="danger"] [role="alert"]');
       await expect(failure).toBeVisible();
       await expect(failure).toContainText(refusal.message);
@@ -2328,6 +2520,99 @@ test('libSQL: a table with no rows reads an honest empty result', async ({
     ).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath('10-libsql-honest-empty-result.png'),
+      fullPage: true,
+    });
+    await assertNoSecrets(page, Object.values(credentials), '');
+    expect(
+      localApi.unexpected(),
+      'unexpected traffic left the page for the unowned local API origin',
+    ).toEqual([]);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('libSQL: an ordinary saved filter and order on the native identity pages every native row once', async ({
+  context,
+  page,
+}, testInfo) => {
+  const fixture = readFixtureState();
+  const provider = libsqlProviderCase();
+  const project = scratchProject();
+  try {
+    await installFakeGithub(context, [
+      { fullName: 'datatug/datatug-demo-project', dir: project },
+    ]);
+    const localApi = await guardLocalApi(page);
+    await signUpAndSignIn(page);
+    const relation: ProviderCase = {
+      ...provider,
+      queryId: 'browser-provider/libsql-filtered-ordered',
+      resource: 'browser_provider_records',
+      fields: ['record_id', 'title'],
+    };
+    const credentials = provider.goodCredential(fixture);
+    const traffic = recordProviderTraffic(page, provider.endpoint(fixture));
+    await page.goto(queryUrl(relation.queryId));
+    await expect(page.getByTestId('browser-provider-source')).toBeVisible();
+    await openConnectionDialog(page);
+    await chooseProvider(page, relation);
+    await fillInput(
+      page,
+      'browser-provider-endpoint',
+      provider.endpoint(fixture),
+    );
+    await configureKnownRelation(page, relation);
+    await fillCredentials(page, credentials);
+    await testGoodCredentials(page);
+    await connectWithSingleRelationRead(page, relation, fixture, traffic);
+
+    // The ordinary saved query filters and orders on the native identity. The
+    // first page is the ordered native subset 101..200, not a reordered or
+    // fabricated set.
+    const firstStarted = waitForNativeQueryStart(page, relation, fixture);
+    await page.getByTestId('workspace-run').click();
+    assertFilteredOrderedRequest(await firstStarted, false);
+    // The pager prints "of <total>" only when no further page exists, so the
+    // first page of 150 shows "Rows 1–100"; the last page below shows the total.
+    await expectPage(page, /Rows 1.*100/u, 100);
+    const firstIds = await exportIds(page);
+    expect(firstIds).toEqual(
+      Array.from({ length: 100 }, (_, index) => String(101 + index)),
+    );
+    const identityColumn = await gridColumnId(page, 'record_id');
+    const titleColumn = await gridColumnId(page, 'title');
+    const firstRow = await nativeRow(page, identityColumn, '101');
+    await expect(
+      firstRow.locator(`.ag-cell[col-id="${titleColumn}"]`),
+    ).toHaveText('Record 101');
+
+    // The continuation carries the same filter and order plus the opaque key
+    // handle: the retained page continues at 201 and ends the 150-row result.
+    const secondStarted = waitForNativeQueryStart(page, relation, fixture);
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    assertFilteredOrderedRequest(await secondStarted, true);
+    await expectPage(page, /Rows 101.*150.*of 150/u, 50);
+    const secondIds = await exportIds(page);
+    expect(secondIds).toEqual(
+      Array.from({ length: 50 }, (_, index) => String(201 + index)),
+    );
+    const lastRow = await nativeRow(page, identityColumn, '250');
+    await expect(
+      lastRow.locator(`.ag-cell[col-id="${titleColumn}"]`),
+    ).toHaveText('Record 250');
+
+    const allIds = [...firstIds, ...secondIds];
+    expect(allIds, 'no row is dropped across the continuation').toEqual(
+      Array.from({ length: 150 }, (_, index) => String(101 + index)),
+    );
+    expect(
+      new Set(allIds).size,
+      'no row is duplicated across the continuation',
+    ).toBe(150);
+    await assertNoRunFailure(page);
+    await page.screenshot({
+      path: testInfo.outputPath('11-libsql-filtered-ordered.png'),
       fullPage: true,
     });
     await assertNoSecrets(page, Object.values(credentials), '');

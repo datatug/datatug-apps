@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { parseTugQLYaml } from '@dalgo/core';
 import {
   BrowserProviderFailure,
   type BrowserProviderConnectRequest,
   type BrowserProviderConnectionRequest,
+  type BrowserProviderStructuredQuery,
 } from '@datatug/browser-provider';
 import {
   libsqlBrowserProviderFactory,
@@ -167,6 +169,47 @@ function hranaHandler(options: {
         : undefined;
     const remaining = (options.rows ?? nativeRows).filter(
       (row) => after === undefined || Number.isNaN(after) || keyOf(row) > after,
+    );
+    return executeResult(
+      orderedVectors(remaining).slice(0, Math.max(limit, 0)),
+    );
+  };
+}
+
+/**
+ * A real Hrana HTTP endpoint that answers the compiled native SQL's exact
+ * shapes: an optional `record_id >= ?` filter followed by the keyset's `> ?`
+ * continuation, ordered and sliced to the requested LIMIT. It exists only to
+ * carry the real adapter's compiled request; the compilation under test is the
+ * installed adapter's.
+ */
+function hranaRangeHandler(
+  rows: readonly FakeRow[],
+): (request: FixtureRequest) => FixtureResponse | undefined {
+  return (fixture) => {
+    if (fixture.method !== 'POST' || fixture.path !== '/v3/pipeline')
+      return undefined;
+    const body = JSON.parse(fixture.body) as HranaBody;
+    const statement = body.requests.find((entry) => entry.type === 'execute');
+    if (!statement?.stmt) return inBandError('MALFORMED');
+    const sql = statement.stmt.sql;
+    const args = statement.stmt.args;
+    const integerArg = (index: number): number | undefined => {
+      const arg = args[index];
+      return arg?.type === 'integer' ? Number(arg.value) : undefined;
+    };
+    const hasBound = /WHERE t\."record_id" >= \?/u.test(sql);
+    const bound = hasBound ? integerArg(0) : undefined;
+    const after = hasBound
+      ? args.length > 1
+        ? integerArg(args.length - 1)
+        : undefined
+      : integerArg(0);
+    const limit = Number(/LIMIT (\d+)/u.exec(sql)?.[1] ?? '0');
+    const remaining = rows.filter(
+      (row) =>
+        (bound === undefined || keyOf(row) >= bound) &&
+        (after === undefined || keyOf(row) > after),
     );
     return executeResult(
       orderedVectors(remaining).slice(0, Math.max(limit, 0)),
@@ -501,6 +544,111 @@ describe('configured libSQL production factory', () => {
         ),
       ).rejects.toThrow();
       expect(calls(server)).toHaveLength(afterDispose);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reads an ordinary saved YAML filter and order over the native identity through the real compiler', async () => {
+    const rows: readonly FakeRow[] = [1, 2, 3, 4, 5].map((sequence) => ({
+      record_id: int(sequence),
+      title: text(`R${sequence}`),
+      amount: real(sequence / 2),
+      nullable: sequence % 2 === 0 ? nil() : text(`n${sequence}`),
+    }));
+    const server = await startFixtureServer(hranaRangeHandler(rows));
+    try {
+      const candidate = await libsqlBrowserProviderFactory.connect(
+        connectRequest(server.origin),
+      );
+      expect(calls(server)).toHaveLength(1);
+      const parsed = parseTugQLYaml(
+        [
+          'from: {name: items}',
+          'where: {op: ">=", left: {field: record_id}, right: {value: 2}}',
+          'orderBy: [{field: record_id}]',
+          'limit: 2',
+          '',
+        ].join('\n'),
+        schema,
+        { maxLimit: 1000 },
+      );
+      // The ordinary saved YAML names the selected identity column; the
+      // adapter's own key field must never be written into the person's query.
+      expect(parsed.filters).toEqual([
+        { field: 'record_id', operator: '>=', value: 2 },
+      ]);
+      expect(parsed.orders).toEqual([
+        { field: 'record_id', direction: 'asc' },
+      ]);
+      const captured = parsed as BrowserProviderStructuredQuery;
+      const snapshot = JSON.stringify(captured);
+      try {
+        const query = queryWithSignalOf(candidate.executor);
+        const first = await query(captured, new AbortController().signal);
+        // RED before the vendor-boundary remap: the installed native compiler
+        // refuses `record_id` as a field outside its non-key allowlist before
+        // any request. GREEN: the real compile runs and the page is the
+        // ordered native subset.
+        expect(first.records.map((record) => record.data)).toEqual([
+          { record_id: 2, title: 'R2', amount: 1, nullable: null },
+          { record_id: 3, title: 'R3', amount: 1.5, nullable: 'n3' },
+        ]);
+        expect(first.nextCursor?.values).toHaveLength(1);
+        expect(
+          JSON.stringify(captured),
+          'the captured query must never be mutated by the vendor remap',
+        ).toBe(snapshot);
+        const [firstRequest] = selects(server).slice(-1);
+        const firstStatement = (
+          JSON.parse(firstRequest?.body ?? '{}') as HranaBody
+        ).requests[0]?.stmt;
+        const firstSql = firstStatement?.sql ?? '';
+        // The real SQL addresses the native key column, not a mapped field and
+        // not the adapter's internal key symbol.
+        expect(firstSql).toContain('WHERE t."record_id" >= ?');
+        expect(firstSql).toContain('ORDER BY t."record_id" ASC NULLS FIRST');
+        expect(firstSql).not.toContain('__name__');
+        expect(firstStatement?.args).toEqual([int(2)]);
+
+        const second = await query(
+          Object.freeze({
+            ...captured,
+            startAfter: first.nextCursor,
+          }),
+          new AbortController().signal,
+        );
+        expect(second.records.map((record) => record.data)).toEqual([
+          { record_id: 4, title: 'R4', amount: 2, nullable: null },
+          { record_id: 5, title: 'R5', amount: 2.5, nullable: 'n5' },
+        ]);
+        // The opaque cursor handle is forwarded unchanged and continues after
+        // the previous page's last native key: no repeat, no loss.
+        const [secondRequest] = selects(server).slice(-1);
+        const secondStatement = (
+          JSON.parse(secondRequest?.body ?? '{}') as HranaBody
+        ).requests[0]?.stmt;
+        expect(secondStatement?.args).toEqual([int(2), int(3)]);
+        expect(
+          new Set(
+            [...first.records, ...second.records].map(
+              (record) => record.data['record_id'],
+            ),
+          ),
+        ).toEqual(new Set([2, 3, 4, 5]));
+
+        const end = await query(
+          Object.freeze({
+            ...captured,
+            startAfter: second.nextCursor,
+          }),
+          new AbortController().signal,
+        );
+        expect(end.records).toEqual([]);
+        expect(end.nextCursor).toBeUndefined();
+      } finally {
+        await candidate.dispose?.();
+      }
     } finally {
       await server.close();
     }

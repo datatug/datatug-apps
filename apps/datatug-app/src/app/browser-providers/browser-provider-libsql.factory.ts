@@ -22,6 +22,7 @@ import {
   createLibsqlSession,
   libsqlCredentialHeaders,
   libsqlCredentialsOf,
+  libsqlNativeSource,
   libsqlOrigin,
   type LibsqlCredentials,
   type LibsqlKeyType,
@@ -371,7 +372,11 @@ async function connectLibsql(
   });
   try {
     const executor = browserProviderAdapterExecutor({
-      source: session.database,
+      // The executor forwards the person's structured query unchanged; this
+      // source remaps only the configured identity to the adapter's native key
+      // in filters/orders, preserving the captured query, other fields, cursor
+      // handles, the adapter receiver and the caller's AbortSignal.
+      source: libsqlNativeSource(session.database, relation.identity),
       schema,
       // The adapter owns the identity in record.key.id and removes it from the
       // row body; the executor restores it into the selected column with its

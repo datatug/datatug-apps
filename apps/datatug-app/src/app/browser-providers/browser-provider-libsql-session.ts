@@ -1,4 +1,9 @@
 import { NativeLibSQLDatabase } from '@dal-go/dalgo2libsql';
+import {
+  DOCUMENT_ID,
+  type QueryPage,
+  type StructuredQuery,
+} from '@dalgo/core';
 import { BrowserProviderFailure } from '@datatug/browser-provider';
 
 /**
@@ -159,6 +164,69 @@ export function libsqlTables(
       }),
       columns: Object.freeze(columns),
     }),
+  });
+}
+
+/**
+ * The adapter's own cancellable page-source contract, minus provider specifics.
+ * The generic browser executor reads through this shape.
+ */
+export interface LibsqlNativeQuerySource {
+  queryWithSignal(
+    query: StructuredQuery<Record<string, unknown>>,
+    signal: AbortSignal,
+  ): Promise<QueryPage<Record<string, unknown>>>;
+}
+
+/**
+ * Rewrites exact references to the person's configured identity column as the
+ * adapter's documented native key field (`DOCUMENT_ID`) in a query's filters
+ * and orders.
+ *
+ * The native libSQL mapping deliberately owns the key column in `record.key.id`
+ * and removes it from the non-key `columns` map, so a filter or order naming the
+ * selected identity reaches the adapter as a field outside its allowlist. Only
+ * exact identity references are rewritten: every other field, operator, value,
+ * limit, cursor handle and policy is passed through unchanged, and the caller's
+ * query object is never mutated. The person's saved YAML keeps naming the real
+ * column; this remap happens only at the vendor boundary.
+ */
+export function libsqlNativeQuery(
+  query: StructuredQuery<Record<string, unknown>>,
+  identity: string,
+): StructuredQuery<Record<string, unknown>> {
+  const filters = query.filters.some((filter) => filter.field === identity)
+    ? query.filters.map((filter) =>
+        filter.field === identity
+          ? Object.freeze({ ...filter, field: DOCUMENT_ID })
+          : filter,
+      )
+    : query.filters;
+  const orders = query.orders.some((order) => order.field === identity)
+    ? query.orders.map((order) =>
+        order.field === identity
+          ? Object.freeze({ ...order, field: DOCUMENT_ID })
+          : order,
+      )
+    : query.orders;
+  if (filters === query.filters && orders === query.orders) return query;
+  return Object.freeze({ ...query, filters, orders });
+}
+
+/**
+ * The source the generic browser executor reads through. It keeps the real
+ * `NativeLibSQLDatabase` receiver and the caller's own AbortSignal, and applies
+ * only the native-key remap above before delegating.
+ */
+export function libsqlNativeSource(
+  database: NativeLibSQLDatabase,
+  identity: string,
+): LibsqlNativeQuerySource {
+  return Object.freeze({
+    queryWithSignal: (
+      query: StructuredQuery<Record<string, unknown>>,
+      signal: AbortSignal,
+    ) => database.queryWithSignal(libsqlNativeQuery(query, identity), signal),
   });
 }
 

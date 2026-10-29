@@ -96,10 +96,71 @@ export interface LibsqlFetchResult {
 }
 
 /**
+ * The fixed diagnostic class of a failed statement exchange. Every message is a
+ * constant; the original transport/decode error is never rethrown or attached
+ * as a `cause`, because a malformed vendor reply can echo its own body (and a
+ * transport failure its URL or headers) through a JS engine message and a
+ * printable cause/inspection chain.
+ */
+export type LibsqlStatementFailure =
+  | 'deadline'
+  | 'caller-abort'
+  | 'transport'
+  | 'refusal';
+
+const LIBSQL_STATEMENT_FAILURE_MESSAGES: Readonly<
+  Record<LibsqlStatementFailure, string>
+> = {
+  deadline: 'the owned libSQL statement did not complete within its deadline',
+  'caller-abort': 'the owned libSQL statement was aborted by its caller',
+  transport: 'the owned libSQL statement exchange failed',
+  refusal: 'the owned libSQL statement was refused in-band',
+};
+
+/**
+ * The only error this fixture ever raises for a failed exchange. Its message is
+ * fixed (plus the numeric deadline for a timeout), so a caller can log or
+ * inspect it without ever exposing a vendor body, header, URL, credential,
+ * query or SQL text.
+ */
+export class LibsqlStatementError extends Error {
+  readonly failure: LibsqlStatementFailure;
+
+  constructor(failure: LibsqlStatementFailure, message?: string) {
+    super(message ?? LIBSQL_STATEMENT_FAILURE_MESSAGES[failure]);
+    this.name = 'LibsqlStatementError';
+    this.failure = failure;
+  }
+}
+
+/**
+ * One finite bound for a setup/seed statement exchange. It is deliberately far
+ * below Playwright's global timeout so a stalled or truncated loopback response
+ * fails setup and reaches exact-owned cleanup promptly. It bounds the whole
+ * exchange — connect, headers and body decoding — rather than each phase.
+ */
+const LIBSQL_STATEMENT_DEADLINE_MS = 10_000;
+
+export interface LibsqlStatementOptions {
+  /** A caller-owned abort, combined with the finite deadline below. */
+  readonly signal?: AbortSignal;
+  /** Overrides the finite whole-exchange bound (tests use a short one). */
+  readonly deadlineMs?: number;
+}
+
+/**
  * One real Hrana v3 statement against the owned server. It sends the real
  * writer/reader token and interprets the real JSON reply; nothing is routed or
  * fabricated. Only the status and the first result are exposed, so a caller
  * cannot accidentally log a provider body.
+ *
+ * The whole exchange has one finite deadline and also honours the caller's own
+ * abort. The same AbortSignal covers the body read (`response.json()`), so a
+ * stalled header set, a stalled body or a truncated exchange settles promptly
+ * and releases its socket instead of holding setup before owned cleanup.
+ * Failures never repeat the token, request headers, URL, query text or a vendor
+ * body: each one is reported as a fixed `LibsqlStatementError` class with no
+ * original error attached as a cause.
  */
 export async function libsqlStatement(
   origin: string,
@@ -107,39 +168,78 @@ export async function libsqlStatement(
   sql: string,
   args: readonly unknown[] = [],
   wantRows = false,
+  options: LibsqlStatementOptions = {},
 ): Promise<LibsqlFetchResult> {
-  const response = await fetch(`${origin}/v3/pipeline`, {
-    method: 'POST',
-    redirect: 'error',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      accept: 'application/json',
-    },
-    body: JSON.stringify({
-      baton: null,
-      requests: [
-        { type: 'execute', stmt: { sql, args, want_rows: wantRows } },
-        { type: 'close' },
-      ],
-    }),
-  });
-  if (!response.ok) return { status: response.status };
-  const body = (await response.json()) as {
-    readonly results?: readonly {
-      readonly type?: string;
-      readonly response?: { readonly result?: HranaStatementResult };
-    }[];
-  };
-  const first = body.results?.[0];
-  if (first?.type === 'error')
-    throw new Error(`the owned libSQL statement was refused in-band: ${sql}`);
-  return { status: response.status, result: first?.response?.result };
+  const deadlineMs = options.deadlineMs ?? LIBSQL_STATEMENT_DEADLINE_MS;
+  if (!Number.isFinite(deadlineMs) || deadlineMs <= 0)
+    throw new Error(
+      'the owned libSQL statement deadline must be a positive finite number of milliseconds',
+    );
+  const controller = new AbortController();
+  const state: { timedOut: boolean } = { timedOut: false };
+  const timer = setTimeout(() => {
+    state.timedOut = true;
+    controller.abort();
+  }, deadlineMs);
+  const forwardAbort = (): void => controller.abort();
+  options.signal?.addEventListener('abort', forwardAbort, { once: true });
+  if (options.signal?.aborted) controller.abort();
+  try {
+    const response = await fetch(`${origin}/v3/pipeline`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        baton: null,
+        requests: [
+          { type: 'execute', stmt: { sql, args, want_rows: wantRows } },
+          { type: 'close' },
+        ],
+      }),
+    });
+    if (!response.ok) {
+      // Consume or cancel the unread body so the owned connection is released.
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status };
+    }
+    const body = (await response.json()) as {
+      readonly results?: readonly {
+        readonly type?: string;
+        readonly response?: { readonly result?: HranaStatementResult };
+      }[];
+    };
+    const first = body.results?.[0];
+    if (first?.type === 'error')
+      throw new LibsqlStatementError('refusal');
+    return { status: response.status, result: first?.response?.result };
+  } catch (error) {
+    // Fixed, safe diagnostics only. The original transport/decode error is
+    // deliberately never rethrown or attached as a cause: a malformed reply
+    // can echo its own body, and a transport failure its URL or headers,
+    // through a printable message or cause/inspection chain.
+    if (error instanceof LibsqlStatementError) throw error;
+    if (state.timedOut)
+      throw new LibsqlStatementError(
+        'deadline',
+        `${LIBSQL_STATEMENT_FAILURE_MESSAGES.deadline} (${deadlineMs}ms)`,
+      );
+    if (options.signal?.aborted)
+      throw new LibsqlStatementError('caller-abort');
+    throw new LibsqlStatementError('transport');
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', forwardAbort);
+  }
 }
 
 /** The native column vector a Hrana row carries, in projection order. */
 export function libsqlRowValues(
-  result: LibsqlStatementResult | undefined,
+  result: HranaStatementResult | undefined,
 ): readonly (readonly unknown[])[] {
   return result?.rows ?? [];
 }
@@ -149,7 +249,11 @@ export function libsqlRowValues(
  * plus the negative relations the production admission must refuse, and one
  * table with no rows for the honest-empty result.
  */
-export async function seedLibsql(origin: string, writerToken: string): Promise<void> {
+export async function seedLibsql(
+  origin: string,
+  writerToken: string,
+  options: LibsqlStatementOptions = {},
+): Promise<void> {
   // One bounded insert per 50 rows keeps every statement well inside the
   // server's request bound while still producing real, ordinary rows.
   const insertRows = (from: number, to: number): string => {
@@ -207,7 +311,7 @@ export async function seedLibsql(origin: string, writerToken: string): Promise<v
     `INSERT INTO text_key_items (code, title) VALUES ('a-1', 'Alpha'), ('b-2', 'Beta')`,
   ];
   for (const sql of statements)
-    await libsqlStatement(origin, writerToken, sql);
+    await libsqlStatement(origin, writerToken, sql, [], false, options);
 }
 
 /** Verifies the pinned multi-arch image metadata before anything is started. */

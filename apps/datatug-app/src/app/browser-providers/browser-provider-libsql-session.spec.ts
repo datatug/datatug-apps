@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Key, UnsupportedError } from '@dalgo/core';
+import { DOCUMENT_ID, Key, UnsupportedError } from '@dalgo/core';
 import { BrowserProviderFailure } from '@datatug/browser-provider';
 import {
   startFixtureServer,
@@ -10,6 +10,7 @@ import {
   createLibsqlSession,
   libsqlCredentialHeaders,
   libsqlCredentialsOf,
+  libsqlNativeQuery,
   libsqlOrigin,
   libsqlTables,
   type LibsqlRelation,
@@ -107,6 +108,72 @@ describe('libSQL endpoint and credential contract', () => {
     // Non-key columns are conservatively nullable: a sample cannot prove NOT NULL.
     expect(Object.keys(table?.columns ?? {})).toEqual(['title', 'amount']);
     expect(table?.columns['title']).toEqual({ column: 'title', nullable: true });
+  });
+});
+
+describe('libSQL native query remap', () => {
+  it('rewrites only the configured identity in filters and orders without mutating the captured query', () => {
+    const cursor = Object.freeze({ values: Object.freeze(['opaque-handle']) });
+    const query = Object.freeze({
+      source: Object.freeze({ kind: 'collection' as const, name: 'items' }),
+      filters: Object.freeze([
+        Object.freeze({
+          field: 'record_id' as const,
+          operator: '>=' as const,
+          value: 5,
+        }),
+        Object.freeze({
+          field: 'title' as const,
+          operator: '==' as const,
+          value: 'x',
+        }),
+      ]),
+      orders: Object.freeze([
+        Object.freeze({
+          field: 'title' as const,
+          direction: 'asc' as const,
+        }),
+        Object.freeze({
+          field: 'record_id' as const,
+          direction: 'desc' as const,
+        }),
+      ]),
+      limit: 100,
+      startAfter: cursor,
+    });
+    const snapshot = JSON.stringify(query);
+    const remapped = libsqlNativeQuery(query, 'record_id');
+    // The captured query — including its opaque cursor handle, limit and
+    // source — is passed through and never mutated.
+    expect(remapped).not.toBe(query);
+    expect(remapped.filters).toEqual([
+      { field: DOCUMENT_ID, operator: '>=', value: 5 },
+      { field: 'title', operator: '==', value: 'x' },
+    ]);
+    expect(remapped.orders).toEqual([
+      { field: 'title', direction: 'asc' },
+      { field: DOCUMENT_ID, direction: 'desc' },
+    ]);
+    expect(remapped.limit).toBe(100);
+    expect(remapped.startAfter).toBe(cursor);
+    expect(remapped.source).toBe(query.source);
+    expect(JSON.stringify(query)).toBe(snapshot);
+  });
+
+  it('leaves a query that never names the identity untouched', () => {
+    const query = Object.freeze({
+      source: Object.freeze({ kind: 'collection' as const, name: 'items' }),
+      filters: Object.freeze([
+        Object.freeze({
+          field: 'title' as const,
+          operator: '==' as const,
+          value: 'x',
+        }),
+      ]),
+      orders: Object.freeze([]),
+      limit: 10,
+    });
+    expect(libsqlNativeQuery(query, 'record_id')).toBe(query);
   });
 });
 

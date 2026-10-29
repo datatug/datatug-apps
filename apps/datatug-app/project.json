@@ -22,6 +22,15 @@
         "command": "tsc --noEmit --project apps/datatug-app/tsconfig.showcase-e2e.json"
       }
     },
+    "typecheck-browser-provider-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": ["default"],
+      "outputs": [],
+      "options": {
+        "command": "tsc --noEmit --project apps/datatug-app/tsconfig.browser-provider-e2e.json"
+      }
+    },
     "stamp-build-info": {
       "executor": "nx:run-commands",
       "outputs": [
