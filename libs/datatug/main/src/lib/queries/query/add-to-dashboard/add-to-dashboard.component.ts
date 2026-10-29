@@ -79,7 +79,7 @@ const NEW_BOARD = 'new';
     <ion-content class="ion-padding-vertical">
       <ion-list>
         <ion-item-divider color="light"><ion-label>Dashboard</ion-label></ion-item-divider>
-        <ion-radio-group [value]="target()" (ionChange)="chooseTarget($event.detail.value)">
+        <ion-radio-group [value]="target()" (ionChange)="onTargetChange($event)">
           <ion-item>
             <ion-radio value="new" data-testid="add-to-dashboard-new">New dashboard</ion-radio>
           </ion-item>
@@ -199,6 +199,15 @@ export class AddToDashboardComponent {
       .then((boards) => this.boards.set(boards))
       .catch(() => this.boardsError.set('Your dashboards could not be loaded. You can still add this query to a new one.'))
       .finally(() => this.boardsLoading.set(false));
+  }
+
+  /**
+   * The radio group's own `ionChange`. The New dashboard title `ion-input` sits inside the group, and its
+   * `ionChange` (fired on blur) bubbles here too: taking that as a choice would make the typed title the target.
+   */
+  onTargetChange(event: Event): void {
+    if (event.target !== event.currentTarget) return;
+    this.chooseTarget((event as CustomEvent<{ value?: unknown }>).detail?.value);
   }
 
   chooseTarget(value: unknown): void {
