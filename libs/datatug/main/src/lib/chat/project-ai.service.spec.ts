@@ -149,6 +149,17 @@ describe('ProjectAIService real generic project query execution', () => {
       expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ queryId: 'Customers', target: { kind: 'browser-sqlite' } }));
     });
 
+    it('offers saved TugQL text queries too, not only TugQL YAML', async () => {
+      const text: ProjectAIContext = { ...space, queries: [{ id: 'TopEquipment', title: 'Top equipment', connectionId: 'factory',
+        request: { queryType: QueryType.TugQL, text: 'FROM Equipment\nLIMIT 10' } as ITextQueryRequest },
+      { id: 'Unbounded', connectionId: 'factory', request: { queryType: QueryType.TugQL, text: 'FROM Equipment' } as ITextQueryRequest }] };
+      gateway.chat.mockResolvedValue({ text: '{"queryId":"TopEquipment"}' });
+      const result = await service.answer(text, 'prod', 'factory', 'Top equipment', [], new AbortController().signal);
+      expect(result.rows).toEqual([{ assetTag: 'pump-1' }]);
+      const offered = JSON.parse(gateway.chat.mock.calls[0][0].context[0].text).queries.map((query: { id: string }) => query.id);
+      expect(offered).toEqual(['TopEquipment']);
+    });
+
     it('keeps the server runtime for a Space connection without a pinned fixture and for local agent projects', () => {
       expect(defaultsToBrowserSqlite(space.ref, space.connections[0])).toBe(true);
       expect(defaultsToBrowserSqlite(space.ref, { id: 'pg', storage: 'postgres' })).toBe(false);

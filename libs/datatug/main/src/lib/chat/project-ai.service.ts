@@ -9,6 +9,7 @@ import { ProjectAssetsReadService, githubProjectAddressForRef } from '../service
 import { QueriesService } from '../queries/queries.service';
 import { QueryDispatchService } from '../queries/query-dispatch.service';
 import { QueryConnectionDescriptor, isBrowserFixtureConnection } from '../queries/query-dispatch';
+import { browserTugqlDocument } from '../queries/browser-sqlite-query.service';
 import { IQueryDef, IQueryFolder, ITextQueryRequest, QueryType } from '../models/definition/query-def';
 import { ChatProvider, ChatTurn } from './chat.types';
 import { CompletedChatQuery } from './chat-session.service';
@@ -172,7 +173,12 @@ export class ProjectAIService {
   private readOnly(query: IQueryDef): boolean {
     if (query.parameters?.length || query.comparison || query.targets?.length) return false;
     if (query.request.queryType === QueryType.TugQL) {
-      try { const value = parseYaml((query.request as ITextQueryRequest).text) as { limit?: number }; return Number.isInteger(value?.limit) && !!value.limit && value.limit > 0 && value.limit <= 1000; } catch { return false; }
+      // TugQL text is converted to its YAML document first (tugqlToYaml), so both representations are offered.
+      try {
+        const document = browserTugqlDocument(query.request as ITextQueryRequest);
+        const value = (typeof document === 'string' ? parseYaml(document) : document) as { limit?: number } | null;
+        return Number.isInteger(value?.limit) && !!value?.limit && value.limit > 0 && value.limit <= 1000;
+      } catch { return false; }
     }
     // Browser SQLite executes SELECT through its existing read-only authorizer.
     return query.request.queryType === QueryType.SQL && !query.federation && /^\s*SELECT\b/iu.test((query.request as ITextQueryRequest).text);

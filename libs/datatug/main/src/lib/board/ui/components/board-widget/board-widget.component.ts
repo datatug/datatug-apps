@@ -1356,8 +1356,9 @@ export class BoardWidgetComponent {
         throw new Error(
           'This saved query changed. Reopen the board before running it.',
         );
-      const selection = context?.evidenceSelection;
       const executionTarget = this.effectiveExecutionTarget();
+      // Applied evidence belongs to hosted runs; a browser-fixture widget ignores the hosted board's selection.
+      const selection = this.browserFixtureTarget() ? undefined : context?.evidenceSelection;
       const hosted =
         executionTarget?.kind === 'hosted-cloud' &&
         isSharedProjectRef(ref);

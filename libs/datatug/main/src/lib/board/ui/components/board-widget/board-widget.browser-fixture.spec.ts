@@ -73,6 +73,15 @@ describe('BoardWidgetComponent on a DataTug Cloud board with a pinned browser fi
     expect(catalog).toHaveBeenCalledWith(expect.objectContaining({ projectRef: ref }));
   });
 
+  it('ignores the hosted board\'s applied evidence selection instead of refusing to run', async () => {
+    fixture.componentRef.setInput('boardContext', { mode: 'view', parameters: {}, environment: 'dev',
+      executionTarget: { kind: 'hosted-cloud' }, evidenceSelection: { environment: 'prod' } });
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(run.mock.calls[0][0].evidence).toBeUndefined();
+    expect(fixture.componentInstance.runError()).toBeUndefined();
+  });
+
   it('keeps the hosted target and waits for an explicit Run when the connection has no pinned fixture', async () => {
     catalog.mockResolvedValue([{ ...chinook, browserFixture: undefined }]);
     fixture.detectChanges();
