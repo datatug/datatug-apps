@@ -328,7 +328,7 @@ DATATUG_DEMO_DIR=~/projects/datatug/datatug-demo-project/demo-project-1 \
 
 Without `DATATUG_BIN` or `DATATUG_CLI_DIR` every test is skipped. CI runs it in the `agent-links` job when the
 repository variable `DATATUG_LINKS_CLI_REF` is set, against the release pinned by `DATATUG_CLI_REF` (the workflow-level `env:` of `ci.yml`,
-v0.113.0; the app speaks the TugQL wire contract since v0.109.0 and `environment-state/1` since v0.113.0); an older binary answers `dtql` and the result editor
+v0.128.0; the app speaks the TugQL wire contract since v0.109.0 and `environment-state/1` since v0.113.0); an older binary answers `dtql` and the result editor
 and Run again tests fail). It refuses to run when
 another DataTug API already listens on port 8989 (the daemon would adopt it). The https-to-loopback path of the
 hosted UI is not exercised here; that is the reach script of the plan.
@@ -345,7 +345,7 @@ editor: the column chooser (hide, order, pin, show all, reset), the layout and d
 keyboard and a 360 px wide screen. Its first test (the grid's columns in the table's order, with no `$key`) needs
 **datatug 0.102.1 or later** (datatug-cli #435) and is skipped against an older binary (the fixture reads `datatug
 version`). The numeric right-alignment test needs the column type metadata and is likewise skipped
-below **0.102.1** (`COLUMN_TYPES_CLI`). CI's pinned v0.113.0 runs them.
+below **0.102.1** (`COLUMN_TYPES_CLI`). CI's pinned v0.128.0 runs them.
 
 Running the suite on a computer that already has a real daemon on port 8989: the fixture's daemon would adopt it
 (see above). Run the binary through a wrapper that may not connect to that port, so the throwaway daemon picks
@@ -386,12 +386,11 @@ what was tried (see `fixtures/agent-server.ts`, `resolveBinary()` /
 `.github/workflows/ci.yml`'s `journey` job (needs: `build`) is what actually
 runs this suite in CI. It:
 
-1. Checks out this repo, plus `datatug/datatug-demo-project` at `main`
-   nested under the workspace (`actions/checkout`'s `path:` cannot escape the
-   primary checkout).
+1. Checks out this repo, then copies the immutable `demo-agent` GitHub pin into
+   a worker-writable checkout on a named local branch. The cached pin stays unchanged.
 2. Downloads the prebuilt `datatug` CLI binary from `datatug/datatug` at a
    **pinned release tag** (`DATATUG_CLI_REF` in the workflow-level `env:` at the
-   top of `ci.yml` — currently `v0.113.0`), verifies its SHA256 checksum against the published
+   top of `ci.yml` — currently `v0.128.0`), verifies its SHA256 checksum against the published
    checksums file, and sets `DATATUG_BIN` to that path.
 3. Fetches the Chinook SQLite fixture directly, keylessly, to
    `~/datatug/dbs/chinook-local.sqlite` — the exact path
@@ -409,13 +408,23 @@ runs this suite in CI. It:
    `webServer` starts the _dev_ server for the actual test run, so this
    is not a second server), then runs
    `playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1`.
-5. On failure, uploads the Playwright HTML report (`journey-e2e-playwright-report`,
+5. Runs the dedicated `datatug-app:e2e-meanings` target with that same verified CLI.
+   Its fixture owns its temporary Git repository, agent and teardown. Session continuity
+   then uses its independent `DATATUG_SESSION_CLI_REF` pin (also `v0.128.0`) and fixture.
+6. On failure, uploads the Playwright HTML report (`journey-e2e-playwright-report`,
    from `coverage/apps/datatug-app-e2e/report` — traces are embedded in the
-   report by Playwright's default HTML reporter behavior) and the agent's
+   report by Playwright's default HTML reporter behavior), the Meanings fixture's
+   screenshots, and the agent's
    captured stdout+stderr (`journey-e2e-agent-logs`, from
    `coverage/apps/datatug-app-e2e/journey/*.log` — one file per worker; the
    only way to see why `datatug serve` refused to start or what it logged
    for a request).
+
+The required `journey` project discovers `query-folders.spec.ts`,
+`public-ovdb-connection.spec.ts` and `incident-management.spec.ts` automatically at
+390 and 1440 pixels. Their native writes and lifecycle reads use the verified
+`DATATUG_BIN`; only Session continuity is excluded for its separate configuration.
+No mutation test is moved to the non-gating live-network step.
 
 Every setup step above (CLI build, fixture fetch) fails the job outright on
 error — none of them use `continue-on-error`, because a broken build or a
@@ -425,7 +434,10 @@ suite.
 #### Bumping the pinned CLI tag
 
 `DATATUG_CLI_REF` in the workflow-level `env:` of `.github/workflows/ci.yml` is the only
-place the tag is pinned; the `journey` and `agent-links` jobs both read it. It must be at least
+place the general agent tag is pinned; the `journey` and `agent-links` jobs both read it.
+Session continuity retains its independent `DATATUG_SESSION_CLI_REF` pin in the `journey` job.
+Both pins are `v0.128.0` for the native mutation and retained-usage contracts; keep them at least
+that release for this batch. The general pin must also satisfy
 `FIRST_CONTRACT_VERSION` in `libs/datatug/main/src/lib/services/project/project-environment-state.service.ts`
 (the first release with the `environment-state/1` contract, v0.113.0): an older agent shows local project
 environments read-only. To bump it:

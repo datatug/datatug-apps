@@ -25,9 +25,9 @@ permissions:
 # The datatug-cli release the real-agent lanes (`journey`, `agent-links`) download, checksum-verify and run. The one pin:
 # both jobs read it from here. It must be at least the first release with the `environment-state/1` contract
 # (FIRST_CONTRACT_VERSION in project-environment-state.service.ts, datatug-cli#472) and the TugQL wire contract
-# (v0.109.0+). Bump it with the app; see apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
+# (v0.109.0+), plus the native mutation/retained-usage contracts released in v0.128.0. Bump it with the app; see apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
 env:
-  DATATUG_CLI_REF: v0.113.0
+  DATATUG_CLI_REF: v0.128.0
 
 # A `labeled` event for any label other than run-e2e gets its own group, so it cannot cancel the real run.
 # Superseded PR runs are cancelled (a force-push or a new commit on the same pull request, a Renovate rebase), so they
@@ -1072,7 +1072,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       # DATATUG_CLI_REF (the pinned agent release) is set once, in the workflow-level `env:` at the top of this file.
       # Session continuity requires the authenticated local Session runtime.
-      DATATUG_SESSION_CLI_REF: v0.93.0
+      DATATUG_SESSION_CLI_REF: v0.128.0
     steps:
       - name: Require successful metadata preflight
         run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
@@ -1178,6 +1178,14 @@ jobs:
           DATATUG_E2E_GITHUB_PINS: demo-agent
         run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1
 
+      # Dedicated config owns its temporary Git project/agent and reuses the same verified CLI/browser setup.
+      # Keep native Meanings authoring/reference protection inside the required journey job.
+      - name: Run real native Meanings mutation journey
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: pnpm nx run datatug-app:e2e-meanings
+
       # The one journey test that needs a third-party service (J2b "with network": the agent fetches countriesnow.space).
       # The gated step above leaves @live-network out, so an outage there cannot block landing or deployment; this step
       # still runs it on every push and pull request, and a failure shows as this step's warning, not the job's.
@@ -1227,7 +1235,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: journey-e2e-playwright-report
-          path: coverage/apps/datatug-app-e2e/report
+          path: |
+            coverage/apps/datatug-app-e2e/report
+            coverage/apps/datatug-app-meanings-e2e
           if-no-files-found: ignore
           retention-days: 7
 
