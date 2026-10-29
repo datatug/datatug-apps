@@ -70,7 +70,7 @@
 </ion-item>
 @if (store() === 'cloud') {
   <ion-item-divider>
-    <i>DataTug cloud is free for personal use.</i>
+    <i>DataTug Cloud is free for personal use. The project gets its own Space, so you can share it later.</i>
   </ion-item-divider>
 }
 @if (store() === 'github') {
@@ -256,6 +256,23 @@
     maxlength="30"
   />
 </ion-item>
+<!-- The primary submit sits right under the last field (UI bible forms.md § Submit), never in a footer toolbar. -->
+<div class="ion-padding">
+  <ion-button
+    expand="block"
+    color="primary"
+    data-testid="new-project-submit"
+    (click)="create()"
+    [disabled]="isCreating()"
+  >
+    @if (isCreating()) {
+      <ion-spinner slot="start" name="crescent" aria-hidden="true" />
+    } @else {
+      <ion-icon name="save-outline" slot="start" />
+    }
+    <ion-label>{{ isCreateRetryLocked() ? 'Retry same project operation' : copySource() ? 'Copy project' : 'Create new project' }}</ion-label>
+  </ion-button>
+</div>
 }
 @if (formError(); as error) {
   <ion-item lines="none">
@@ -275,13 +292,3 @@
   </ion-item>
 }
 </ion-content>
-<ion-footer>
-  <ion-toolbar>
-    <ion-buttons slot="end">
-      @if (!isSetupLocked()) { <ion-button (click)="create()" [disabled]="isCreating()">
-        <ion-icon name="save-outline" slot="start" />
-        <ion-label>{{ isCreateRetryLocked() ? 'Retry same project operation' : copySource() ? 'Copy project' : 'Create new project' }}</ion-label>
-      </ion-button> }
-    </ion-buttons>
-  </ion-toolbar>
-</ion-footer>

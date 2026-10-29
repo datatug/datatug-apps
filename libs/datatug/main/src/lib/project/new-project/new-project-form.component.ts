@@ -20,12 +20,12 @@ import {
   ViewDidEnter,
   IonButton,
   IonButtons,
-  IonFooter,
   IonHeader,
   IonIcon,
   IonInput,
   IonContent,
   IonCheckbox,
+  IonSpinner,
   IonItem,
   IonItemDivider,
   IonLabel,
@@ -49,7 +49,7 @@ import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IProjectContext, parseDatatugStoreRef } from '../../nav/nav-models';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import { DatatugServicesProjectModule } from '../../services/project/datatug-services-project.module';
-import { ProjectService } from '../../services/project/project.service';
+import { CloudProjectApiService } from '../../services/project/cloud-project-api.service';
 import {
   GithubConnectionService,
   type ConnectedGithubRepository,
@@ -99,6 +99,15 @@ interface NewProjectDraft {
   /** SHA-256 hash of the OAuth state; the state itself is never stored. */
   readonly oauthStateHash?: string;
   readonly resolvedCreateRequest?: CreateGithubProject;
+  /** The `create_cloud_project` command id minted when the form opened; every retry resends it. */
+  readonly cloudCommandID?: string;
+  /** Set when Create asked a signed-out visitor to sign in: creation resumes once they are signed in. */
+  readonly cloudCreateAfterSignIn?: boolean;
+}
+
+/** A fresh `create_cloud_project` command id (backend ValidateSharedProjectIdentifier: 1..128 of [A-Za-z0-9_-]). */
+function newCloudCommandID(): string {
+  return crypto.randomUUID();
 }
 
 const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
@@ -125,13 +134,12 @@ const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
     IonInput,
     IonContent,
     IonCheckbox,
-    IonFooter,
+    IonSpinner,
     GitHubReauthorizationBannerComponent,
   ],
 })
 export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
-  private readonly projectService = inject(ProjectService);
   private readonly connection = inject(GithubConnectionService);
   private readonly queryApi = inject(ProjectQueryApiService);
   private readonly githubAuthorization = inject(GithubAuthorizationStateService);
@@ -146,6 +154,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private demoContinuation?: string;
   private readonly nav = inject(DatatugNavService);
   private readonly toasts = inject(ToastController);
+  private readonly cloudProjects = inject(CloudProjectApiService);
+  private readonly cloudCommandID = signal(newCloudCommandID());
+  private readonly cloudCreateAfterSignIn = signal(false);
   readonly store = signal<'cloud' | 'github'>('cloud');
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -319,6 +330,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             // A different account must not inherit another user's draft.
             clearNewProjectDraft();
             this.restoredDraft.set(undefined);
+            this.cloudCreateAfterSignIn.set(false);
+            this.cloudCommandID.set(newCloudCommandID());
             this.billingIntent.set(this.route.snapshot.queryParamMap.get('billingIntent') === 'space_business' ? 'space_business' : 'personal_pro');
             this.title.set('');
             this.githubFolder.set('datatug');
@@ -362,6 +375,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         }
         if (uid) this.loadPendingGithubSetups(uid);
         this.resolvePendingDraft(uid, state.status);
+        this.resumeCloudCreateAfterSignIn();
       });
   }
   ngOnInit(): void {
@@ -638,41 +652,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     }
     this.formError.set(undefined);
     if (!this.userID()) {
+      if (this.store() === 'cloud') this.cloudCreateAfterSignIn.set(true);
       this.requestSignIn(
         'Sign in to create your project. Your details are saved in this browser.',
       );
       return;
     }
     if (this.store() !== 'github') {
-      if (
-        this.billingIntent() === 'space_business' &&
-        !this.spaces().some((space) => space.id === this.spaceID())
-      ) {
-        this.formError.set(
-          'Choose a Business Space before creating the project.',
-        );
-        return;
-      }
-      this.isCreating.set(true);
-      this.projectService
-        .createNewProject('firestore', {
-          title: this.title(),
-          userIDs: [],
-          billingIntent: this.billingIntent(),
-          ...(this.spaceID() ? { spaceID: this.spaceID() } : {}),
-        })
-        .subscribe({
-          next: (projectId) => {
-            clearNewProjectDraft();
-            this.dismissAndGo({ projectId, storeId: 'firestore' }, this.title());
-          },
-          error: () => {
-            this.isCreating.set(false);
-            this.formError.set(
-              'The project could not be created. Please try again.',
-            );
-          },
-        });
+      this.createCloudProject();
       return;
     }
     const repo = this.githubRepos().find(
@@ -1291,6 +1278,48 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     });
   }
 
+  /**
+   * DataTug Cloud: one `create_cloud_project` command makes a dedicated `group` Space, the project in it and its `dev`
+   * environment (journey REQ cloud-project-in-own-space). The command id was minted when the form opened, so a retry
+   * after a lost response lands on the same Space and project.
+   */
+  private createCloudProject(): void {
+    const title = this.title().trim();
+    if (!title) {
+      this.formError.set('Enter a title for the project.');
+      return;
+    }
+    this.isCreating.set(true);
+    this.cloudCreateAfterSignIn.set(false);
+    this.saveDraft();
+    this.cloudProjects
+      .createCloudProject({ commandID: this.cloudCommandID(), title })
+      .subscribe({
+        next: ({ spaceID, projectID }) => {
+          clearNewProjectDraft();
+          this.dismissAndGo(
+            { projectId: projectID, storeId: 'firestore', spaceID },
+            title,
+          );
+        },
+        error: (error: unknown) => {
+          this.isCreating.set(false);
+          if ((error as { status?: unknown })?.status === 409) {
+            // The same command id was used with another title: the next Create is a new project.
+            this.cloudCommandID.set(newCloudCommandID());
+            this.saveDraft();
+            this.formError.set(
+              'This project request was already sent with a different title. Press Create again to create a new project.',
+            );
+            return;
+          }
+          this.formError.set(
+            'The project could not be created. Please try again.',
+          );
+        },
+      });
+  }
+
   private handleCreateFailure(error: unknown, previouslyUncertain = false): void {
     this.isCreating.set(false);
     const failure = githubProjectCreateFailure(error);
@@ -1326,7 +1355,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         ref,
         store: { ref: parseDatatugStoreRef(ref.storeId) },
       },
-      undefined,
+      ref.spaceID ? 'overview' : undefined,
       { replaceUrl: true },
     );
     if (createdTitle !== undefined) this.announceCreated(createdTitle.trim());
@@ -1350,6 +1379,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
 
   protected async signInToContinue(): Promise<void> {
     if (this.isSigningIn()) return;
+    if (this.store() === 'cloud') this.cloudCreateAfterSignIn.set(true);
     this.saveDraft();
     this.isSigningIn.set(true);
     try {
@@ -1360,6 +1390,20 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     } finally {
       this.isSigningIn.set(false);
     }
+  }
+
+  /** Create asked for sign-in (signup-at-submit): once signed in, creation completes without retyping. */
+  private resumeCloudCreateAfterSignIn(): void {
+    if (
+      !this.userID() ||
+      !this.cloudCreateAfterSignIn() ||
+      this.store() !== 'cloud' ||
+      this.isCreating()
+    )
+      return;
+    this.cloudCreateAfterSignIn.set(false);
+    this.signInMessage.set(undefined);
+    queueMicrotask(() => this.create());
   }
 
   private requestSignIn(message: string): void {
@@ -1409,6 +1453,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         setupPR: this.setupPR(),
         oauthStateHash: this.oauthStateHash(),
         resolvedCreateRequest: this.resolvedCreateRequest(),
+        cloudCommandID: this.cloudCommandID(),
+        cloudCreateAfterSignIn: this.cloudCreateAfterSignIn(),
       };
       this.restoredDraft.set(draft);
       sessionStorage.setItem(NEW_PROJECT_DRAFT_KEY, JSON.stringify(draft));
@@ -1493,6 +1539,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     if (!this.route.snapshot.queryParamMap.get('billingIntent'))
       this.billingIntent.set(draft.billingIntent ?? 'personal_pro');
     this.title.set(draft.title);
+    if (draft.cloudCommandID) this.cloudCommandID.set(draft.cloudCommandID);
+    this.cloudCreateAfterSignIn.set(draft.cloudCreateAfterSignIn === true);
     this.githubFolder.set(draft.githubFolder);
     this.githubRepositoryURL.set(draft.githubRepositoryURL ?? '');
     this.ciEnabled.set(draft.ciEnabled ?? true);
@@ -1556,6 +1604,12 @@ function readNewProjectDraft(): NewProjectDraft | undefined {
           : undefined,
       store: draft.store === 'github' ? 'github' : 'cloud',
       title: typeof draft.title === 'string' ? draft.title.slice(0, 30) : '',
+      cloudCommandID:
+        typeof draft.cloudCommandID === 'string' &&
+        /^[A-Za-z0-9_-]{1,128}$/.test(draft.cloudCommandID)
+          ? draft.cloudCommandID
+          : undefined,
+      cloudCreateAfterSignIn: draft.cloudCreateAfterSignIn === true,
       githubFolder:
         typeof draft.githubFolder === 'string'
           ? draft.githubFolder.slice(0, 256)
