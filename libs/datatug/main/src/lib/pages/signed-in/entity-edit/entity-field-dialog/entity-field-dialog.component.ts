@@ -5,6 +5,7 @@ import {
   IonHeader,
   IonInput,
   IonItem,
+  IonLabel,
   IonList,
   IonSelect,
   IonSelectOption,
@@ -23,6 +24,7 @@ import { DataType } from '../../../../models/definition/types';
     IonTitle,
     IonList,
     IonItem,
+    IonLabel,
     IonInput,
     IonSelect,
     IonSelectOption,
@@ -34,13 +36,21 @@ export class EntityFieldDialogComponent {
   private readonly popoverCtrl = inject(PopoverController);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
 
+  /** The IDs of the properties the entity already has (set by the page through `componentProps`). */
+  existingIds: readonly string[] = [];
   protected fieldId = '';
   protected fieldType?: DataType;
   protected regexPattern?: string;
 
   /** A property needs both a Field ID and a Type. */
   canAdd(): boolean {
-    return !!this.fieldType && !!this.fieldId.trim();
+    return !!this.fieldType && !!this.fieldId.trim() && !this.isDuplicate();
+  }
+
+  /** A property ID is unique within its entity (compared regardless of letter case). */
+  isDuplicate(): boolean {
+    const id = this.fieldId.trim().toLowerCase();
+    return !!id && this.existingIds.some((existing) => existing.toLowerCase() === id);
   }
 
   complete(): void {

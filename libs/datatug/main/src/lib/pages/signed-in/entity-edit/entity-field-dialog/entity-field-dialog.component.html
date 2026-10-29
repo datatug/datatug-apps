@@ -10,6 +10,13 @@
       [(ngModel)]="fieldId"
     />
   </ion-item>
+  @if (isDuplicate()) {
+    <ion-item lines="none">
+      <ion-label color="danger" role="alert" data-testid="duplicate-id"
+        >This entity already has a property with that ID.</ion-label
+      >
+    </ion-item>
+  }
   <ion-item>
     <ion-select
       label="Type"

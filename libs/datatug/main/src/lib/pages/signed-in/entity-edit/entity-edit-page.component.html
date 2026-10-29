@@ -29,14 +29,19 @@
         label="Name"
         labelPlacement="stacked"
         autofocus="autofocus"
+        maxlength="128"
         [ngModel]="entity().title"
         (ngModelChange)="updateEntityTitle($event)"
         (ionBlur)="nameTouched.set(true)"
       />
     </ion-item>
-    @if (nameTouched() && !nameValid()) {
+    @if (nameError(); as message) {
       <ion-item lines="none">
-        <ion-label color="danger" role="alert">Enter a name.</ion-label>
+        <ion-label color="danger" role="alert" data-testid="name-error">{{ message }}</ion-label>
+      </ion-item>
+    } @else if (entityId()) {
+      <ion-item lines="none">
+        <ion-note data-testid="entity-id">ID: {{ entityId() }}</ion-note>
       </ion-item>
     }
   </ion-card>
@@ -87,7 +92,7 @@
       <ion-button
         expand="block"
         data-testid="create-entity"
-        [disabled]="!nameValid() || creating()"
+        [disabled]="!canCreate()"
         (click)="createEntity()"
       >
         @if (creating()) {

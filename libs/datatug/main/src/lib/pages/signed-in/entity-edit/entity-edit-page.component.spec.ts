@@ -19,12 +19,14 @@ import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helpe
 describe('EntityEditPage create form (real template)', () => {
   const project: IProjectContext = { ref: { projectId: 'p1', storeId: 'localhost:8989' } };
   let createEntity: ReturnType<typeof vi.fn>;
+  let getAllEntities: ReturnType<typeof vi.fn>;
   let goEntity: ReturnType<typeof vi.fn>;
   let popover: { create: ReturnType<typeof vi.fn> };
   let dismissal: { role?: string; data?: unknown };
 
   async function mount(entityId: string | null = null) {
     createEntity = vi.fn();
+    getAllEntities = vi.fn(() => of([]));
     goEntity = vi.fn();
     dismissal = { role: 'cancel' };
     popover = {
@@ -45,7 +47,7 @@ describe('EntityEditPage create form (real template)', () => {
         provideMockErrorLogger(),
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => entityId } } } },
         { provide: DatatugNavContextService, useValue: { currentProject: of(project) } },
-        { provide: EntityService, useValue: { createEntity } },
+        { provide: EntityService, useValue: { createEntity, getAllEntities } },
         { provide: DatatugNavService, useValue: { goEntity } },
         { provide: PopoverController, useValue: popover },
       ],
@@ -117,6 +119,90 @@ describe('EntityEditPage create form (real template)', () => {
     expect(el(f).querySelector('[data-testid="create-error"]')?.outerHTML).toContain('could not be created');
     expect(createButton(f).disabled).toBe(false);
     expect(goEntity).not.toHaveBeenCalled();
+  });
+
+  it('shows the ID derived from the name under the field', async () => {
+    const f = await mount();
+    expect(el(f).querySelector('[data-testid="entity-id"]')).toBeNull();
+    await typeName(f, 'Customer orders');
+    expect(el(f).querySelector('[data-testid="entity-id"]')?.outerHTML).toContain('ID: CustomerOrders');
+  });
+
+  it.each([
+    ['Order', 'order'],
+    ['CustomerOrders', 'Customer orders'],
+    ['CustomerOrders', 'customer-orders'],
+  ])('refuses to overwrite the existing entity %s by creating "%s"', async (existingId, typed) => {
+    const f = await mount();
+    getAllEntities.mockReturnValue(of([{ id: existingId, dbo: {} }]));
+    await typeName(f, typed);
+    createButton(f).click();
+    await f.whenStable();
+    f.detectChanges();
+    expect(getAllEntities).toHaveBeenLastCalledWith(project.ref, true);
+    expect(createEntity).not.toHaveBeenCalled();
+    expect(el(f).querySelector('[data-testid="name-error"]')?.outerHTML).toContain(
+      `An entity with ID ${existingId} already exists`,
+    );
+    expect(createButton(f).disabled).toBe(true);
+    // another name is fine again
+    await typeName(f, 'Invoice');
+    expect(createButton(f).disabled).toBe(false);
+  });
+
+  it('reads the entity IDs again at create time, so an entity added since the page opened is found', async () => {
+    const f = await mount();
+    await typeName(f, 'Order');
+    getAllEntities.mockReturnValue(of([{ id: 'ORDER', dbo: {} }]));
+    createButton(f).click();
+    await f.whenStable();
+    f.detectChanges();
+    expect(createEntity).not.toHaveBeenCalled();
+    expect(el(f).querySelector('[data-testid="name-error"]')?.outerHTML).toContain('ID ORDER already exists');
+  });
+
+  it('creates nothing when the existing entities cannot be read', async () => {
+    const f = await mount();
+    await typeName(f, 'Order');
+    getAllEntities.mockReturnValue(throwError(() => new Error('offline')));
+    createButton(f).click();
+    await f.whenStable();
+    f.detectChanges();
+    expect(createEntity).not.toHaveBeenCalled();
+    expect(el(f).querySelector('[data-testid="create-error"]')?.outerHTML).toContain('nothing was created');
+    expect(createButton(f).disabled).toBe(false);
+  });
+
+  it('caps the name at 128 characters and rejects a name whose ID would be longer', async () => {
+    const f = await mount();
+    expect(el(f).querySelector('ion-input[label="Name"]')?.getAttribute('maxlength')).toBe('128');
+    await typeName(f, 'a'.repeat(129));
+    el(f).querySelector('ion-input[label="Name"]')?.dispatchEvent(new CustomEvent('ionBlur'));
+    f.detectChanges();
+    expect(f.componentInstance.entityId().length).toBeGreaterThan(128);
+    expect(el(f).querySelector('[data-testid="name-error"]')?.outerHTML).toContain('too long');
+    expect(createButton(f).disabled).toBe(true);
+  });
+
+  it('keeps Create disabled until the project is known', async () => {
+    const f = await mount();
+    await typeName(f, 'Customer');
+    expect(createButton(f).disabled).toBe(false);
+    f.componentInstance.project.set(undefined);
+    f.detectChanges();
+    expect(createButton(f).disabled).toBe(true);
+  });
+
+  it('tells a 400 from the agent apart from a connection failure', async () => {
+    const f = await mount();
+    createEntity.mockReturnValue(throwError(() => ({ status: 400, error: { message: 'entity ID is not valid' } })));
+    await typeName(f, 'Customer');
+    createButton(f).click();
+    await f.whenStable();
+    f.detectChanges();
+    const message = el(f).querySelector('[data-testid="create-error"]')?.outerHTML ?? '';
+    expect(message).toContain('did not accept this entity: entity ID is not valid');
+    expect(message).not.toContain('connection');
   });
 
   it('offers no Save for an existing entity, since saving is not implemented', async () => {
@@ -230,7 +316,7 @@ describe('EntityEditPage re-targets the back button once the project arrives (zo
             currentEnv: of(undefined),
           },
         },
-        { provide: EntityService, useValue: { createEntity: vi.fn() } },
+        { provide: EntityService, useValue: { createEntity: vi.fn(), getAllEntities: vi.fn(() => of([])) } },
         { provide: DatatugNavService, useValue: { goEntity: vi.fn() } },
         { provide: PopoverController, useValue: { create: vi.fn() } },
       ],

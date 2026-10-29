@@ -49,6 +49,19 @@ describe('EntityFieldDialogComponent (real template)', () => {
     expect(dismiss).toHaveBeenCalledWith({ id: 'Name', type: 'string' }, 'save');
   });
 
+  it('refuses a property ID the entity already has, regardless of case', async () => {
+    fixture.componentInstance.existingIds = ['Name'];
+    await fill('ion-select[label="Type"]', 'ionChange', 'string');
+    await fill('ion-input[label="Field ID"]', 'ionInput', 'name');
+    expect(el().querySelector('[data-testid="duplicate-id"]')?.outerHTML).toContain('already has a property');
+    expect(add().disabled).toBe(true);
+    add().click();
+    expect(dismiss).not.toHaveBeenCalled();
+    await fill('ion-input[label="Field ID"]', 'ionInput', 'Title');
+    expect(el().querySelector('[data-testid="duplicate-id"]')).toBeNull();
+    expect(add().disabled).toBe(false);
+  });
+
   it('does not add when clicked before a Type is chosen', async () => {
     await fill('ion-input[label="Field ID"]', 'ionInput', 'Name');
     add().click();
