@@ -55,6 +55,32 @@ describe('CLI pointer (first-cloud-project-journey REQ cli-pointer)', () => {
     expect(writeText).toHaveBeenCalledWith('datatug serve --project ./p');
   });
 
+  it('says it could not copy when the clipboard write fails', async () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: {
+        writeText: vi.fn(() => Promise.reject(new Error('denied'))),
+      },
+    });
+    const fixture = await setup();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid=cli-pointer-copy-failed]',
+      ),
+    ).toBeNull();
+    (
+      fixture.nativeElement.querySelector(
+        '[data-testid=cli-pointer-copy-0]',
+      ) as HTMLElement
+    ).click();
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid=cli-pointer-copy-failed]',
+      )?.textContent,
+    ).toContain("Couldn't copy");
+  });
+
   it('has no follow-up link and no frame when no film is configured', async () => {
     const fixture = await setup();
     expect(
@@ -75,6 +101,8 @@ describe('CLI pointer (first-cloud-project-journey REQ cli-pointer)', () => {
     const link = fixture.nativeElement.querySelector(
       '[data-testid=cli-pointer-follow-up]',
     ) as HTMLElement;
+    expect(link.tagName).toBe('BUTTON');
+    expect(link.getAttribute('type')).toBe('button');
     expect(link.textContent).toContain(
       'Next: use the web UI with the CLI server',
     );

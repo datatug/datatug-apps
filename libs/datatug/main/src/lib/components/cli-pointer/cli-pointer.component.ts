@@ -76,6 +76,15 @@ const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
           </li>
         }
       </ul>
+      @if (copyFailed()) {
+        <p
+          class="cli-pointer-copy-failed"
+          role="status"
+          data-testid="cli-pointer-copy-failed"
+        >
+          Couldn't copy. Select the command and copy it yourself.
+        </p>
+      }
       @if (video(); as film) {
         @if (playing()) {
           <div class="cli-pointer-player" data-testid="cli-pointer-player">
@@ -93,12 +102,14 @@ const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
           </div>
         } @else {
           <p>
-            <a
-              href="#"
+            <button
+              type="button"
+              class="cli-pointer-follow-up"
               data-testid="cli-pointer-follow-up"
-              (click)="$event.preventDefault(); playing.set(true)"
-              >Next: use the web UI with the CLI server</a
+              (click)="playing.set(true)"
             >
+              Next: use the web UI with the CLI server
+            </button>
           </p>
         }
       }
@@ -129,6 +140,18 @@ const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
     .cli-pointer-commands code {
       overflow-wrap: anywhere;
     }
+    .cli-pointer-follow-up {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--ion-color-primary);
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .cli-pointer-copy-failed {
+      color: var(--ion-color-danger);
+    }
     .cli-pointer-player iframe {
       width: 100%;
       max-width: 560px;
@@ -145,6 +168,7 @@ export class CliPointerComponent {
   protected readonly docsUrl = CLI_DOCS_URL;
   protected readonly commands = CLI_POINTER_COMMANDS;
   protected readonly copied = signal<string | undefined>(undefined);
+  protected readonly copyFailed = signal(false);
   protected readonly playing = signal(false);
   protected readonly video = computed(() => {
     const film = this.followUpVideo();
@@ -164,8 +188,10 @@ export class CliPointerComponent {
     try {
       await navigator.clipboard.writeText(command);
       this.copied.set(command);
+      this.copyFailed.set(false);
     } catch {
       this.copied.set(undefined);
+      this.copyFailed.set(true);
     }
   }
 }

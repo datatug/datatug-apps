@@ -43,10 +43,7 @@ export type CloudDemoDb = (typeof CLOUD_DEMO_DB_PICKS)[number]['demoDb'];
 /** A Space project's own connection catalog, with its `connectionsRevision`. */
 export interface ProjectConnectionCatalog {
   readonly connections: readonly QueryConnectionDescriptor[];
-  /**
-   * The body's `connectionsRevision`, else the `ETag` (cross-origin reads see it only when the server exposes it).
-   * Absent when neither is readable: a save needs it as `ifMatch`, so none is sent.
-   */
+  /** The body's `connectionsRevision`. Absent when unreadable: a save needs it as `ifMatch`, so none is sent. */
   readonly revision?: string;
 }
 
@@ -66,18 +63,6 @@ export function catalogRevisionFromBody(value: unknown): string | undefined {
   return typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value)
     ? value
     : undefined;
-}
-
-/** `"7"` or `W/"7"` → `7`; anything else is no revision. */
-export function catalogRevisionFromETag(
-  etag: string | null,
-): string | undefined {
-  const match = etag ? /^(?:W\/)?"([^"]{1,64})"$/.exec(etag.trim()) : null;
-  return match
-    ? match[1]
-    : etag && /^[0-9]{1,20}$/.test(etag.trim())
-      ? etag.trim()
-      : undefined;
 }
 
 function spaceScope(ref: IProjectRef): {
@@ -151,11 +136,7 @@ export class CloudProjectApiService {
         const connections = Array.isArray(body?.connections)
           ? (body.connections as readonly QueryConnectionDescriptor[])
           : [];
-        const revision =
-          catalogRevisionFromBody(body?.connectionsRevision) ??
-          (response instanceof HttpResponse
-            ? catalogRevisionFromETag(response.headers.get('ETag'))
-            : undefined);
+        const revision = catalogRevisionFromBody(body?.connectionsRevision);
         return { connections, ...(revision ? { revision } : {}) };
       }),
     );

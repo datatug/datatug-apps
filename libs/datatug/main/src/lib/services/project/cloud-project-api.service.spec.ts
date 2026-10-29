@@ -7,7 +7,6 @@ import {
   CLOUD_DEMO_DB_PICKS,
   CloudProjectApiService,
   catalogRevisionFromBody,
-  catalogRevisionFromETag,
 } from './cloud-project-api.service';
 
 function setup(response: unknown = {}) {
@@ -28,8 +27,8 @@ function setup(response: unknown = {}) {
           body: {
             format: 'datatug-demo-connections/v1',
             connections: [{ id: 'chinook-sqlite' }],
+            connectionsRevision: 3,
           },
-          headers: new HttpHeaders({ ETag: '"3"' }),
         }),
       );
     },
@@ -77,7 +76,7 @@ describe('CloudProjectApiService', () => {
     ).rejects.toThrow('without its address');
   });
 
-  it('reads the Space-scoped connection catalog with its ETag revision', async () => {
+  it('reads the Space-scoped connection catalog with its body revision', async () => {
     const h = setup();
     const catalog = await firstValueFrom(h.service.connectionCatalog(ref));
     expect(catalog).toEqual({
@@ -92,23 +91,22 @@ describe('CloudProjectApiService', () => {
     );
   });
 
-  it('prefers the body connectionsRevision over the ETag', async () => {
+  it('ignores an ETag: the revision comes from the body only', async () => {
     const h = setup();
     h.getResponse.mockReturnValueOnce(
       of(
         new HttpResponse({
-          body: { connections: [], connectionsRevision: 5 },
+          body: { connections: [] },
           headers: new HttpHeaders({ ETag: '"3"' }),
         }),
       ),
     );
     expect(await firstValueFrom(h.service.connectionCatalog(ref))).toEqual({
       connections: [],
-      revision: '5',
     });
   });
 
-  it('has no revision when neither the body nor a readable ETag carries one', async () => {
+  it('has no revision when the body carries none', async () => {
     const h = setup();
     h.getResponse.mockReturnValueOnce(
       of(new HttpResponse({ body: { connections: [] } })),
@@ -177,15 +175,5 @@ describe('CloudProjectApiService', () => {
       'chinook',
       'northwind',
     ]);
-  });
-
-  it.each([
-    ['"7"', '7'],
-    ['W/"7"', '7'],
-    ['12', '12'],
-    [null, undefined],
-    ['"a"b"', undefined],
-  ])('reads the revision of ETag %s as %s', (etag, revision) => {
-    expect(catalogRevisionFromETag(etag)).toBe(revision);
   });
 });
