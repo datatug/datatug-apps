@@ -4438,6 +4438,12 @@ test('expanding source metadata grows the author card without scrolling the cont
     const source = author.getByTestId('author-participating-source').first();
     await expect(source).toContainText('Invoice');
     await expect(source).toHaveAttribute('aria-expanded', 'false');
+    await expect(source).toBeVisible();
+    // Compare admitted metadata states: the loading status adds content to the collapsed card.
+    await expect(author.getByTestId('author-sources-refresh')).toBeEnabled();
+    await expect(
+      author.getByTestId('author-participating-sources').getByRole('status'),
+    ).toHaveCount(0);
     const editor = author.locator('.cm-content');
     const originalSource = await copyEditorSource(page, editor);
     const saveState = await saveStateText(page);
