@@ -296,7 +296,6 @@ ion-segment-button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(12rem, 20rem) minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 0.3rem 1rem;
   padding: 0.4rem 0.75rem;
 }
