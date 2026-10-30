@@ -71,7 +71,7 @@ test('startup target builds first and starts only the owned preview within exist
   assert.ok(setupIndex >= 0 && diagnosticIndex > setupIndex);
   const setup = job.steps[setupIndex];
   const diagnostic = job.steps[diagnosticIndex];
-  assert.equal(setup.uses, 'actions/download-artifact@v7');
+  assert.equal(setup.uses, 'actions/download-artifact@v8');
   assert.equal(setup.with.name, 'datatug-app-e2e-optimized');
   assert.equal(diagnostic['timeout-minutes'], 2);
   assert.equal(diagnostic.run, 'pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache --excludeTaskDependencies');
