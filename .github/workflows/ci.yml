@@ -366,6 +366,7 @@ jobs:
           node --test tools/public-ovdb-proxy.unit.cjs
           node --test tools/serve-datatug-preview.test.mjs
           node --test tools/public-route-payload.test.cjs
+          node --test tools/e2e-startup-contract.test.cjs
 
       - name: Upload main Vitest diagnostics
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (always()) }}
@@ -647,14 +648,27 @@ jobs:
           DATATUG_E2E_GITHUB_PINS: demo-independent
         run: pnpm nx run datatug-app:e2e-showcase-independent --skip-nx-cache
 
-      # Runs after acceptance: profiling cannot warm away its original cold startup.
-      # The existing 30-minute job budget also bounds this evidence collection.
-      - name: Bounded development startup CPU evidence
+      # Compilation has its own bounded setup step; the diagnostic's two-minute budget
+      # measures only Playwright and its owned static server, never a cold build.
+      - name: Prepare development startup preview
+        id: startup-preview-build
         if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        # No --skip-nx-cache here: the prerequisite uses the normal build cache.
+        run: pnpm nx run datatug-app:e2e-startup-preview-build
+
+      # Runs after acceptance: profiling cannot warm away its original cold startup.
+      # The existing 30-minute job budget also bounds setup and evidence collection.
+      - name: Bounded development startup CPU evidence
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.mode == 'full' && steps.startup-preview-build.outcome == 'success' }}
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
-        run: pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache
+        # The exact prerequisite just completed successfully above. Excluding it here
+        # avoids a second build inside the diagnostic deadline, regardless of cache inheritance.
+        run: pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache --excludeTaskDependencies
 
       - name: Upload numeric startup CPU evidence
         if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -668,7 +682,8 @@ jobs:
       # build target, no settings duplicated) and then serves it through the owned loopback preview. Runs
       # sequentially in this job, so the protected job count is unchanged.
       - name: Production public-route payload gate
-        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        # An unrelated acceptance/diagnostic failure must not suppress this independent gate.
+        if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
         run: pnpm nx run datatug-app:e2e-public-payload --skip-nx-cache

@@ -21,6 +21,11 @@ export default defineConfig({
   projects: [{ ...chromium, testIgnore: [], testMatch: 'startup-cpu.spec.ts' }],
   webServer: {
     ...appConfig.webServer,
+    // The Nx target completes the e2e build before Playwright starts. This
+    // deadline measures only the owned server startup, never compilation.
+    command: 'node tools/serve-datatug-preview.mjs',
+    cwd: '../..',
+    reuseExistingServer: false,
     timeout: 45_000,
     gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
   },

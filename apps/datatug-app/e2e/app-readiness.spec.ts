@@ -1,6 +1,7 @@
 import { expect, test } from './helpers/demodb-guard';
 import { waitForAngularRoot } from './helpers/app-readiness';
 import { activeChatRoute, waitForChatRoute } from './helpers/chat-demo-agent';
+import { activeCliChatRoute, waitForCliChatRoute } from './helpers/cli-chat-readiness';
 
 test('root admission waits for a late bootstrap attribute in controlled DOM', async ({ page }) => {
   await page.setContent('<sneat-datatug-root></sneat-datatug-root>');
@@ -103,4 +104,49 @@ test('Chat admission rejects a cached hidden route when no active route arrives'
     </sneat-datatug-root>
   `);
   await expect(waitForChatRoute(page)).rejects.toThrow(/sneat-datatug-chat-page/);
+});
+
+test('CLI Chat admission waits for its own active route', async ({ page }) => {
+  await page.setContent(`
+    <sneat-datatug-root ng-version="22.2.3">
+      <ion-router-outlet id="main-content">
+        <sneat-datatug-chat-page>Legacy Chat</sneat-datatug-chat-page>
+        <datatug-cli-chat-page class="ion-page-hidden" style="display:none">
+          Cached CLI Chat
+        </datatug-cli-chat-page>
+      </ion-router-outlet>
+    </sneat-datatug-root>
+  `);
+  let admitted = false;
+  const readiness = waitForCliChatRoute(page).then(() => {
+    admitted = true;
+  });
+  await expect(activeChatRoute(page)).toBeVisible();
+  await expect(activeCliChatRoute(page)).toHaveCount(0);
+  expect(admitted).toBe(false);
+
+  await page.locator('datatug-cli-chat-page').evaluate((route) => {
+    route.classList.remove('ion-page-hidden');
+    route.removeAttribute('style');
+  });
+  await readiness;
+  expect(admitted).toBe(true);
+  await expect(activeCliChatRoute(page)).toHaveText('Cached CLI Chat');
+});
+
+test('CLI Chat admission rejects legacy and hidden routes at the normal bound', async ({ page }) => {
+  await page.setContent(`
+    <sneat-datatug-root ng-version="22.2.3">
+      <ion-router-outlet id="main-content">
+        <sneat-datatug-chat-page>Legacy Chat</sneat-datatug-chat-page>
+        <datatug-cli-chat-page class="ion-page-hidden" style="display:none">
+        </datatug-cli-chat-page>
+      </ion-router-outlet>
+    </sneat-datatug-root>
+  `);
+  await expect(waitForCliChatRoute(page)).rejects.toMatchObject({
+    matcherResult: { name: 'toBeVisible', pass: false, timeout: 5_000 },
+  });
+  await expect(activeChatRoute(page)).toBeVisible();
+  await expect(activeCliChatRoute(page)).toHaveCount(0);
 });

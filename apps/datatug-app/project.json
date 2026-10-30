@@ -391,9 +391,17 @@
         "command": "playwright test -c apps/datatug-app/playwright.config.ts"
       }
     },
+    "e2e-startup-preview-build": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "pnpm nx run datatug-app:build:e2e-optimized"
+      }
+    },
     "e2e-startup-cpu": {
       "executor": "nx:run-commands",
       "cache": false,
+      "dependsOn": ["e2e-startup-preview-build"],
       "outputs": ["{workspaceRoot}/coverage/apps/datatug-startup-cpu"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.startup-cpu.config.ts --forbid-only"
