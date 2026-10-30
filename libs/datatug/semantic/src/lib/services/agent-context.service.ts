@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { Observable, finalize, map, shareReplay, tap, throwError } from 'rxjs';
 import { AgentInfo } from '../../contract/types';
-import { decodeAgentInfo } from '../../contract/decoders';
+import { decodeAgentInfo } from '@sneat/datatug-semantic/worker-contract';
 import { DATATUG_AGENT_BASE_URL } from '../tokens/datatug-agent-base-url.token';
 
 /** A cached, reactive identity view for one explicit DataTug agent base URL. */

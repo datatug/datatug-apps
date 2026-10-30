@@ -4,7 +4,7 @@ import { PUBLIC_OVDB_DEV_TRANSPORT } from '@sneat/datatug-semantic';
 import { createPublicOvdbDevFetch } from './public-ovdb-dev-transport';
 import { executeSavedPublicChartQuery, isSavedPublicChartQueryId } from './public-data/public-chart-query';
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, computed, inject } from '@angular/core';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
 import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
@@ -16,11 +16,12 @@ import { QueryDispatchError, type
   QueryExecutionSession,
   QueryConnectionDescriptor,
 } from './query-dispatch';
-import { captureQueryDispatchRequest, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
+import { captureQueryDispatchRequest, isBrowserFirestoreConnection, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { githubProjectAddressForRef } from '../services/project/project-assets-read.service';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
+import { BrowserFirestoreQueryService } from './browser-firestore-query.service';
 import { buildAgentUrl } from '../services/repo/agent-url';
 import { FederatedQueryService } from './federated-query.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../detective/detective-client.service';
@@ -28,6 +29,9 @@ import { QueryType, type ITextQueryRequest } from '../models/definition/query-de
 import { ovdbStreamCell } from './ovdb-stream-values';
 import { ovdbDatabaseUrl } from '../ovdb/ovdb-connection';
 import { QueryRuntimeRegistry, type QueryRuntimeOption } from './query-runtime-registry.service';
+import { BrowserProviderQueryService, type BrowserProviderExecutionSession } from './browser-provider-query.service';
+import { BrowserProviderRuntimeRegistry } from './browser-provider-runtime.service';
+import type { BrowserProviderScope } from './browser-provider-profile';
 
 const AGENT_STORES = new Set(['github', 'github.com', 'firestore']);
 const OVDB_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -102,9 +106,14 @@ export class QueryDispatchService {
   private readonly github = inject(GithubProjectReaderService);
   private readonly http = inject(HttpClient);
   private readonly browserSqlite = inject(BrowserSqliteQueryService);
+  // Resolved on first use: it needs the app's Firebase session, which other runtimes never touch.
+  private readonly injector = inject(Injector);
   private readonly detectiveClient = inject(DetectiveClientService);
   private readonly queryRuntimes = inject(QueryRuntimeRegistry);
-  readonly runtimeRevision = this.queryRuntimes.revision.asReadonly();
+  private readonly browserProviderRuntimes = inject(BrowserProviderRuntimeRegistry);
+  private readonly browserProvider = inject(BrowserProviderQueryService);
+  readonly runtimeRevision = computed(() =>
+    this.queryRuntimes.revision() + this.browserProviderRuntimes.revision());
 
   async availableWorkingCopies(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<readonly QueryRuntimeOption[]> {
     const declaration = await this.connectionDeclaration(request);
@@ -123,6 +132,18 @@ export class QueryDispatchService {
       : source).pipe(timeout({ first: 10_000 })));
     if (request.signal?.aborted) throw abortError();
     return catalog?.connections ?? [];
+  }
+
+  /**
+   * `true` when the saved query reads the app's own Firestore database in the browser (its connection declares
+   * `storage: "firestore"`): it runs on the visitor's Firebase session, so a signed-out visitor must sign in first.
+   */
+  async readsBrowserFirestore(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'signal'>): Promise<boolean> {
+    const connectionId = request.definition.connectionId;
+    if (!connectionId || request.definition.request.queryType !== QueryType.TugQL || serverOwnsSourceAdmission(request as QueryDispatchRequest))
+      return false;
+    const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
+    return matches.length === 1 && isBrowserFirestoreConnection(matches[0]);
   }
 
   private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<QueryConnectionDescriptor | undefined> {
@@ -145,13 +166,31 @@ export class QueryDispatchService {
     if (captured.signal?.aborted) throw abortError();
     const connection = serverOwnsSourceAdmission(captured) ? undefined : await this.connectionDeclaration(captured);
     if (captured.signal?.aborted) throw abortError();
-    const binding = captured.runtimeSelectionId
-      ? connection && this.queryRuntimes.resolve(captured.runtimeSelectionId, connection)
-      : captured.runtimeBinding;
-    if (captured.runtimeSelectionId && !binding)
-      throw new QueryDispatchError('The selected working copy is closed or no longer matches this project connection.');
+    const providerScope: BrowserProviderScope = {
+      principal: captured.principal ?? '',
+      projectRef: captured.projectRef,
+      environment: captured.environment ?? '',
+    };
+    const providerSelection = captured.runtimeSelectionId && captured.target?.kind === 'browser-provider'
+      ? this.browserProviderRuntimes.resolve(captured.runtimeSelectionId, providerScope)
+      : undefined;
+    const providerBinding = captured.browserProviderRuntime ?? providerSelection;
+    let ovdbBinding = captured.runtimeBinding;
+    if (!providerBinding && captured.runtimeSelectionId && captured.target?.kind !== 'browser-provider')
+      ovdbBinding = connection ? this.queryRuntimes.resolve(captured.runtimeSelectionId, connection) : undefined;
+    if (captured.runtimeSelectionId && !providerBinding && !ovdbBinding)
+      throw new QueryDispatchError(
+        captured.target?.kind === 'browser-provider'
+          ? 'The selected browser provider runtime is closed or no longer matches this principal, project and environment.'
+          : 'The selected working copy is closed or no longer matches this project connection.',
+      );
     const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition) : captured.environment;
-    const boundRequest = { ...captured, ...(environment ? { environment } : {}), ...(binding ? { runtimeBinding: binding } : {}) };
+    const boundRequest = {
+      ...captured,
+      ...(environment ? { environment } : {}),
+      ...(ovdbBinding ? { runtimeBinding: ovdbBinding } : {}),
+      ...(providerBinding ? { browserProviderRuntime: providerBinding } : {}),
+    };
     return { request: boundRequest, plan: resolveQueryDispatchPlan(boundRequest, connection ? { connections: [connection] } : undefined) };
   }
 
@@ -189,16 +228,21 @@ export class QueryDispatchService {
   start(request: QueryDispatchRequest): QueryExecutionSession {
     const controller = new AbortController();
     let federation: FederatedQueryService | undefined;
+    let provider: BrowserProviderExecutionSession | undefined;
+    let providerReady: Promise<void> | undefined;
     let terminal = false;
     let completedSuccessfully = false;
     let terminalPromise: Promise<void> | undefined;
     const endSession = (cancel = true): Promise<void> => {
       if (terminalPromise) return terminalPromise;
       terminal = true;
-      // Successful delivery is complete: normal disposal must not cancel its fetch.
+      // Successful delivery is complete: normal disposal must not cancel its
+      // first fetch. A browser provider session still aborts its own in-flight
+      // continuation from `provider.dispose()` below.
       if (cancel || !completedSuccessfully) controller.abort();
       request.signal?.removeEventListener('abort', relayAbort);
       terminalPromise = Promise.resolve().then(async () => {
+        try { await provider?.dispose(); } catch { /* Session teardown is best effort. */ }
         try { await federation?.dispose(); } catch { /* Session teardown is best effort. */ }
       });
       return terminalPromise;
@@ -211,12 +255,22 @@ export class QueryDispatchService {
     let result: Promise<FederatedQueryResult>;
     if (request.target?.kind === 'hosted-cloud' ||
       !request.target && !request.runtimeBinding && !request.runtimeSelectionId &&
+        !request.browserProviderRuntime &&
         request.projectRef.storeId === 'firestore' && !!request.projectRef.spaceID) {
       hostedResponse = this.plan(ownedRequest).then(({ request: captured, plan }) => {
         if (terminal || controller.signal.aborted) throw abortError();
         return this.executeHosted(plan, captured);
       });
       result = hostedResponse.then((response) => response.result);
+    } else if (this.isBrowserProviderRequest(request)) {
+      providerReady = this.plan(ownedRequest).then(({ request: captured, plan }) => {
+        if (terminal || controller.signal.aborted) throw abortError();
+        provider = this.browserProvider.start(captured, plan);
+      });
+      result = providerReady.then(() => {
+        if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+        return provider.result;
+      });
     } else {
       result = this.runOwned(ownedRequest, (service) => { federation = service; });
     }
@@ -232,19 +286,40 @@ export class QueryDispatchService {
       cancel: () => endSession(),
       dispose: () => endSession(false),
       getPage: async (index, resultSet, localResult) => {
+        if (providerReady) {
+          await providerReady;
+          if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+          return provider.getPage(index, resultSet);
+        }
         const service = await this.federationForResult(result, () => federation);
         return service.getPage(index, resultSet, localResult);
       },
-      continueSource: async (sourceId, limit, offset) => {
-        const service = await this.federationForResult(result, () => federation);
-        return service.continueSource(sourceId, limit, offset);
-      },
-      associateLocalResult: async (projectRef, queryId, localResult) => {
-        const service = await this.federationForResult(result, () => federation);
-        await service.associateLocalResult(projectRef, queryId, localResult);
-      },
+      ...(providerReady ? {
+        getPageWithMetadata: async (index, resultSet) => {
+          await providerReady;
+          if (!provider) throw new QueryDispatchError('The selected browser provider runtime is unavailable.');
+          return provider.getPageWithMetadata(index, resultSet);
+        },
+        abortPage: () => {
+          provider?.abortPage();
+        },
+      } : {}),
+      ...(providerReady ? {} : {
+        continueSource: async (sourceId, limit, offset) => {
+          const service = await this.federationForResult(result, () => federation);
+          return service.continueSource(sourceId, limit, offset);
+        },
+        associateLocalResult: async (projectRef, queryId, localResult) => {
+          const service = await this.federationForResult(result, () => federation);
+          await service.associateLocalResult(projectRef, queryId, localResult);
+        },
+      }),
     };
     return Object.freeze(session);
+  }
+
+  private isBrowserProviderRequest(request: QueryDispatchRequest): boolean {
+    return request.target?.kind === 'browser-provider' || !!request.browserProviderRuntime;
   }
 
   private async runOwned(
@@ -300,6 +375,8 @@ export class QueryDispatchService {
   private async executePlan(plan: QueryDispatchPlan, request: QueryDispatchRequest): Promise<FederatedQueryResult> {
     switch (plan.target.kind) {
       case 'browser-sqlite': return this.browserSqlite.execute(plan, request);
+      case 'browser-firestore': return this.injector.get(BrowserFirestoreQueryService).execute(plan, request);
+      case 'browser-provider': throw new QueryDispatchError('Browser provider execution requires its provider runtime session.');
       case 'local-agent': return this.executeLocalAgent(plan, request);
       case 'hosted-cloud': throw new QueryDispatchError('Hosted execution requires its hosted response session.');
       case 'ovdb-federation': throw new QueryDispatchError('Federated execution requires its per-run session.');

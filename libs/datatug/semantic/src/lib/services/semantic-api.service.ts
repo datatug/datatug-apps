@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
-import { decodeSourceRightsEvidence } from '../../contract/source-rights';
+import { decodeSourceRightsEvidence } from '@sneat/datatug-semantic/worker-contract';
 import { DATATUG_AGENT_BASE_URL } from '../tokens/datatug-agent-base-url.token';
 import {
   ApplicableQueriesRequest,

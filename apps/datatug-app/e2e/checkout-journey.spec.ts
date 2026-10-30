@@ -19,6 +19,11 @@ const situations = [
 ];
 
 async function readyCheckout(page: Page, kind: 'authentication' | 'purchase') {
+  // A cold document can load before Angular restores the checkout route/account.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
   const checkout = page.locator(
     `datatug-checkout-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible):has([data-checkout-page="${kind}"])`,
   );
@@ -533,6 +538,11 @@ for (const plan of ['pro', 'business'])
       expect(fake.seen.some((x) => x.path.includes('project'))).toBe(false);
       fake.confirm();
       await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
+      // The cold document must bootstrap Angular before checkout/auth interactivity.
+      await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+        'ng-version',
+        /^\d/,
+      );
       if (plan === 'business') {
         await readyCheckout(page, 'purchase');
         await expect(

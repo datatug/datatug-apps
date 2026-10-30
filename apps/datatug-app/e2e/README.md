@@ -14,6 +14,7 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
+| `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |
 | `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
 | `demo-sqlite-adventureworks.yml` (own workflow, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
@@ -25,6 +26,22 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
 skipped by an `if:` does not gate anything even if it is a required check; that is why the live-host lanes are kept
 out of `needs`.
+
+The `e2e-browser-providers` job runs `datatug-app:e2e-browser-providers` unconditionally in full mode (not through
+`nx affected`), with Playwright retries 0. It requires Docker with Compose and Java for the Firestore emulator, and it
+owns its CouchDB container, Compose project/volume, loopback ports, delay proxies, emulator ports and app server. The
+same owned Compose project also runs a dedicated PostgREST 16.5 instance capped at 37 rows behind a DB-less
+Kong 3.9.3 gateway: Kong's real key-auth + ACL refuse the exact OpenAPI metadata root to the public fixture key, keep
+the user bearer for PostgREST to verify, and add exact-origin CORS. Kong is an optional Supabase gateway, not a claim
+about every hosted or default deployment. A separate digest-pinned `ghcr.io/tursodatabase/libsql-server` 0.24.33
+container serves native SQLite tables over JSON Hrana v3 on a random loopback port with a per-run Ed25519 key pair:
+only the public key is written (inside the private runtime directory, 0644 for the unprivileged container user), the
+reader token really gets HTTP 403 for a write, and the pinned server's own any-origin CORS is proven, not an
+exact-origin libSQL policy. The four production-UI journeys (CouchDB, PostgREST, configured Supabase and configured
+libSQL) prove the physical cap continuation, cancellation, reopen and cold-reload paths. Its globalTeardown fails the
+run when any owned resource is not verified gone; CI adds no prune or delete of its own. A failed run uploads
+screenshots only: traces and `tmp/browser-providers` are never uploaded because they can carry the run's fixture
+credentials and raw proxy logs.
 
 ### Keeping every lane off DemoDB and the public OpenVaultDB API: five layers
 
@@ -296,17 +313,26 @@ Two kinds of e2e live here.
   are staying, this suite is the thing that actually proves the web ↔ agent
   contract.
 
-Both projects share the same Angular dev server (the `webServer` block in
+Both projects share the same app server (the `webServer` block in
 `playwright.config.ts`, `http://localhost:4200` — the literal hostname
 matters, see that file's CORS comment) — the journey suite does not
 need its own dev server or any build-time/env-var wiring to "point" it at the
-agent. The DataTug web app resolves which agent to talk to **at runtime**,
-from the `:storeId` route segment (`/store/<storeId>/...`): `getStoreUrl()`
+agent. In the offline modes that block builds
+`datatug-app:build:e2e-optimized` (development environment, generated
+build-info/license, unoptimized scripts so Angular dev metadata such as
+`ng.getComponent` stays available, external hidden source maps, and
+Brotli/gzip delivery from the preview) and then serves it from the owned
+foreground `tools/serve-datatug-preview.mjs`; that preview refuses public OVDB
+routes instead of forwarding them. The manual
+`DEMODB_E2E_MODE=live` and `GITHUB_E2E_MODE=live` lanes keep the developer
+server, because only it has a live OVDB transport. The DataTug web app
+resolves which agent to talk to **at runtime**, from the `:storeId` route
+segment (`/store/<storeId>/...`): `getStoreUrl()`
 in `@sneat/api` turns a `host:port`-shaped storeId into `//host:port`, which
 the browser resolves against the current page's protocol. So a journey test
 can point at any agent instance simply by navigating to
 `/store/127.0.0.1:<port>/...` — no source change, no env var baked into the
-dev server build. (If a future change to that resolution ever breaks this,
+build. (If a future change to that resolution ever breaks this,
 the fallback is a one-line env var read in `environment.ts`'s
 `agents` map — do not add it speculatively.)
 
@@ -476,8 +502,8 @@ rediscovering. A journey failure here is
 never explained by "the test navigates into a `signed-in/**` route
 without signing in first". `datatugRoutes`' `store/:storeId/**` subtree
 carries no `SNEAT_AUTH_GUARDS` (verified 2026-09-10 —
-`datatug-routing.module.ts` spreads them onto `my`, `explore/:spaceId`
-and `explore-vault` only, and `datatug-routing-store.ts` adds none),
+`datatug-routing.module.ts` spreads them onto `my` and `explore-vault`
+only, and `datatug-routing-store.ts` adds none),
 `DatatugAppComponent`'s shell has no auth gate, and `ProjectService`
 issues a plain unauthenticated `HttpClient` call. `signed-in/` is only
 this app's directory-naming convention for pages under a store. Do not

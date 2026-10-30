@@ -1,4 +1,5 @@
 import { expect, test } from './helpers/demodb-guard';
+import { waitForCliChatRoute } from './helpers/cli-chat-readiness';
 import { readFileSync } from 'node:fs';
 
 test('CLI chat deep link restores, sends, and follows terminal updates', async ({ page }) => {
@@ -279,6 +280,7 @@ test('CLI chat deep link restores, sends, and follows terminal updates', async (
     await route.fulfill({ json: [{ id: 'dtcs-2', title: 'Another CLI' }] });
   });
   await page.goto(`/store/http-127.0.0.1:3285/project/another-project/chat#h=127.0.0.1:3285&t=${newerToken}`);
+  await waitForCliChatRoute(page);
   await expect(page.getByRole('banner').getByText('Another CLI')).toBeVisible();
 });
 

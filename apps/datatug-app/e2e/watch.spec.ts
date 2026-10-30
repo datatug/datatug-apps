@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 
@@ -224,6 +225,7 @@ test('project Watch menu, paused creation consent, cold details and narrow inbox
   page.on('pageerror', (e) => errors.push(e.message));
   const fixture = await install(page);
   await page.goto(`${projectPath}/checks/${check.id}`);
+  await waitForAngularRoot(page);
   const view = page.locator('sneat-datatug-checks-page');
   await expect(
     page.getByRole('heading', { name: 'Carrier assignment', exact: true }),
@@ -280,6 +282,7 @@ test('project Watch menu, paused creation consent, cold details and narrow inbox
     page.getByRole('button', { name: 'Connect Telegram', exact: true }),
   ).toBeVisible();
   await page.reload();
+  await waitForAngularRoot(page);
   await connect(page);
   await expect(
     page.getByRole('heading', {

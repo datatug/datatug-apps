@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -743,12 +744,14 @@ test.describe('persistent guided walkthrough shell (synthetic TEST FIXTURE)', ()
   }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
+    await waitForAngularRoot(page);
     await expect(page.locator('sneat-datatug-home')).toBeVisible();
     await expect(page.getByTestId('walkthrough-shell')).toHaveCount(0);
     await expect(page.locator('ion-app')).not.toHaveClass(/walkthrough-docked/);
     await screenshot(page, testInfo, '08-home-no-guide');
 
     await page.goto('/login');
+    await waitForAngularRoot(page);
     await expect(page.locator('sneat-login')).toBeVisible();
     await expect(page.getByTestId('walkthrough-shell')).toHaveCount(0);
     await expect(page.locator('ion-app')).not.toHaveClass(/walkthrough-docked/);

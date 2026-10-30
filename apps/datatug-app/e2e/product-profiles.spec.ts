@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { expect, test } from './helpers/demodb-guard';
 
 // Hub `product-profiles` (spec/features/product-profiles/README.md) and
@@ -11,12 +12,13 @@ test('?profile=incidentius lands on the incident list with the "Houston" entry p
   page,
 }, testInfo) => {
   await page.goto('/?profile=incidentius');
+  await waitForAngularRoot(page);
 
   // profile-home-redirect.guard.ts sends the empty root route to the
   // profile's own homePath — no query string carries over because
   // PRODUCT_PROFILE is already resolved (from the initial location.search)
   // before that navigation happens.
-  await expect(page).toHaveURL('/incidents', { timeout: 15_000 });
+  await expect(page).toHaveURL('/incidents');
 
   await expect(
     page.getByRole('link', { name: 'Incidentius home' }),
@@ -45,6 +47,7 @@ test('the datatug profile shows an Incidents row in project navigation, linking 
   await page.goto(
     '/store/github.com/project/datatug-demo-project@datatug@demo-project-1/overview',
   );
+  await waitForAngularRoot(page);
 
   await expect(
     page.getByRole('link', { name: 'DataTug.app home' }),
@@ -75,6 +78,7 @@ test('build info is visible under the datatug profile (hub REQ:brand-and-domain-
   page,
 }) => {
   await page.goto('/');
+  await waitForAngularRoot(page);
   await expect(page.locator('sneat-app-version')).toBeVisible();
 });
 
@@ -82,7 +86,8 @@ test('build info is visible under the incidentius profile too — same shared co
   page,
 }) => {
   await page.goto('/?profile=incidentius');
-  await expect(page).toHaveURL('/incidents', { timeout: 15_000 });
+  await waitForAngularRoot(page);
+  await expect(page).toHaveURL('/incidents');
   await expect(page.locator('sneat-app-version')).toBeVisible();
 });
 
@@ -94,17 +99,21 @@ test('a cold incident detail deep link stays on the same route family under both
   const record = `${detail.replace('/INC-1?', '/INC-1/record?')}`;
 
   await page.goto(`${detail}&profile=incidentius`);
+  await waitForAngularRoot(page);
   await expect(page).toHaveURL(/\/incidents\/datatug-demo-project\/INC-1/);
   await expect(page).not.toHaveURL(/\/incidents$/);
 
   await page.goto(`${record}&profile=incidentius`);
+  await waitForAngularRoot(page);
   await expect(page).toHaveURL(
     /\/incidents\/datatug-demo-project\/INC-1\/record/,
   );
 
   await page.goto(detail);
+  await waitForAngularRoot(page);
   await expect(page).toHaveURL(/\/incidents\/datatug-demo-project\/INC-1/);
   await page.goto(record);
+  await waitForAngularRoot(page);
   await expect(page).toHaveURL(
     /\/incidents\/datatug-demo-project\/INC-1\/record/,
   );

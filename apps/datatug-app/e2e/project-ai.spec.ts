@@ -2,6 +2,7 @@ import initSqlJs from 'sql.js';
 import { createHash } from 'node:crypto';
 import { expect, test } from './helpers/demodb-guard';
 import { SIGN_IN_BUTTON } from './helpers/sign-in-button';
+import { waitForChatRoute } from './helpers/chat-demo-agent';
 
 // Runs in the checkout emulator lane. Only AI replies/project metadata are faked;
 // the app's pinned SQLite downloader, SHA check, worker, SQL and grid remain real.
@@ -64,6 +65,7 @@ test('both explicit AI modes use actual non-demo source schema, execute SQL and 
     await route.fulfill({ json: { choices: [{ message: { content: proposal } }] } });
   });
   await page.goto('/store/localhost:8989/project/factory-project/chat?env=prod&aiConnection=factory&aiRuntime=browser-sqlite');
+  await waitForChatRoute(page);
   await expect(page.getByLabel('AI mode')).toBeVisible();
   await expect(page.getByLabel('Managed AI status')).toContainText('98 / 100 tokens remaining');
   const ask = async (question: string, count: number) => {
