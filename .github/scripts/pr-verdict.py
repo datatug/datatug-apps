@@ -3,13 +3,14 @@
 
 A merge has nothing left to test only when both of these hold:
   - its parent's own push run went green. A pull request run covers its own diff (`nx affected`), so without this a green
-    pull request on top of a failed commit would deploy that commit untested. A green push run covers any earlier failed
-    commit too, because its `nx affected` base is the last successful push;
+    pull request on top of a failed commit would deploy that commit untested. A green push run covers earlier failed
+    commits too: a full run tests from the last green push, a docs-only run classifies from it, and a reused run needs a
+    green parent;
   - a fully green run tested this exact tree, as a change on top of this exact parent tree. Pull request runs test
     GitHub's merge commit, not the head, and `nx affected` covers only the difference from their base, so preflight
     records both trees as the `tested-tree-<tree>-base-<base tree>` artifact. Matching the tree alone is not enough: if
     main moved and moved back, a change that was already in the run's base was never covered by that run.
-Anything else, including any failure here, prints nothing and the push takes the full path.
+Anything else, including any failure here, prints nothing and the push goes on to the docs-only check or the full path.
 """
 
 import importlib.util
@@ -25,8 +26,6 @@ spec.loader.exec_module(baseline)
 
 # deploy-gate proves every lane passed; a bundle job proves the run took the full path, not the docs-only one.
 REQUIRED_JOBS = {"build", "test", "deploy-gate", "app-bundle-production"}
-# The jobs that prove a push to main verified its commit; workflow-baseline.py asks the same of a baseline.
-PARENT_REQUIRED_JOBS = {"build", "test", "deploy-gate"}
 # GitHub can take a moment to link a fresh merge commit to its pull request.
 LOOKUP_ATTEMPTS = 3
 LOOKUP_DELAY_SECONDS = 5
@@ -62,13 +61,19 @@ def tested(run_id, record):
 def parent_verified(sha):
     repository = os.environ["GITHUB_REPOSITORY"]
     runs = json.loads(
-        baseline.api(f"/actions/workflows/ci.yml/runs?head_sha={sha}&event=push&status=success&per_page=20")
+        baseline.api(f"/actions/workflows/ci.yml/runs?head_sha={sha}&event=push&status=success&branch=main&per_page=20")
     ).get("workflow_runs", [])
     for run in runs:
-        if run.get("head_sha") != sha or (run.get("head_repository") or {}).get("full_name") != repository:
+        if (
+            run.get("head_sha") != sha
+            or run.get("head_branch") != "main"
+            or run.get("event") != "push"
+            or run.get("conclusion") != "success"
+            or (run.get("head_repository") or {}).get("full_name") != repository
+        ):
             continue
         jobs = baseline.pages(f"/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
-        if PARENT_REQUIRED_JOBS.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
+        if baseline.VERIFIED_PUSH_JOBS.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
             return True
     return False
 

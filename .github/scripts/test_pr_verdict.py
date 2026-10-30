@@ -13,6 +13,8 @@ spec.loader.exec_module(verdict)
 
 REPO = "datatug/datatug-apps"
 GREEN = ["build", "test", "deploy-gate", "app-bundle-production"]
+PARENT_RUN = {"id": 5, "head_sha": "P", "head_branch": "main", "event": "push", "conclusion": "success",
+              "head_repository": {"full_name": REPO}}
 
 
 class VerdictTest(unittest.TestCase):
@@ -35,12 +37,17 @@ class VerdictTest(unittest.TestCase):
                 return json.dumps({"tree": {"sha": "T"}, "parents": [{"sha": "P"}] if parents is None else parents}).encode()
             if path.startswith("/actions/workflows/ci.yml/runs?head_sha=H&event=pull_request&status=success"):
                 return json.dumps({"workflow_runs": [run] if runs is None else runs}).encode()
-            if path.startswith("/actions/workflows/ci.yml/runs?head_sha=P&event=push&status=success"):
-                green = [{"id": 5, "head_sha": "P", "head_repository": {"full_name": REPO}}]
-                return json.dumps({"workflow_runs": green if parent_runs is None else parent_runs}).encode()
-            if path.startswith("/actions/runs/5/jobs"):
-                names = ["build", "test", "deploy-gate"] if parent_jobs is None else parent_jobs
-                return json.dumps({"jobs": [{"name": n, "conclusion": "success"} for n in names]}).encode()
+            if path.startswith("/actions/workflows/ci.yml/runs?head_sha=P&event=push&status=success&branch=main"):
+                return json.dumps({"workflow_runs": [PARENT_RUN] if parent_runs is None else parent_runs}).encode()
+            if path.startswith("/actions/workflows/ci.yml/runs?head_sha=Z&event=push&status=success&branch=main"):
+                return json.dumps({"workflow_runs": []}).encode()
+            if path.startswith("/actions/runs/5/jobs?filter=latest"):
+                jobs_of_parent = {"build": "success", "test": "success", "deploy-gate": "success"}
+                if parent_jobs is not None:
+                    jobs_of_parent = parent_jobs
+                return json.dumps({"jobs": [{"name": n, "conclusion": c} for n, c in jobs_of_parent.items()]}).encode()
+            if path.startswith("/actions/runs/4/jobs?filter=latest"):
+                return json.dumps({"jobs": [{"name": "deploy-gate", "conclusion": "failure"}]}).encode()
             if path == "/git/commits/P":
                 return json.dumps({"tree": {"sha": "B"}}).encode()
             if path == "/actions/runs/7/artifacts?name=tested-tree-T-base-B":
@@ -64,12 +71,30 @@ class VerdictTest(unittest.TestCase):
         # A pull request's run covers only its own diff: the parent must already be verified on main.
         self.assertIsNone(self.run_with(parent_runs=[]))
 
-    def test_a_parent_run_without_the_required_jobs_is_not_reused(self):
-        self.assertIsNone(self.run_with(parent_jobs=["build", "test"]))
+    def test_a_verified_parent_that_is_not_the_latest_verified_push_is_reused(self):
+        # An older commit's run can finish after its child's, as it did for the merge of #655.
+        with patch.object(verdict.baseline, "latest", lambda mode: "older"):
+            self.assertEqual(self.run_with(), 7)
 
-    def test_a_parent_run_of_another_commit_or_repository_is_not_reused(self):
-        self.assertIsNone(self.run_with(parent_runs=[{"id": 5, "head_sha": "X", "head_repository": {"full_name": REPO}}]))
-        self.assertIsNone(self.run_with(parent_runs=[{"id": 5, "head_sha": "P", "head_repository": {"full_name": "evil/r"}}]))
+    def test_a_parent_run_missing_or_failing_a_required_job_is_not_reused(self):
+        for job in ("build", "test", "deploy-gate"):
+            with self.subTest(job=job):
+                passing = {name: "success" for name in ("build", "test", "deploy-gate") if name != job}
+                self.assertIsNone(self.run_with(parent_jobs=passing))
+                self.assertIsNone(self.run_with(parent_jobs={**passing, job: "failure"}))
+
+    def test_a_parent_run_of_anything_but_a_green_push_of_that_commit_to_main_is_not_reused(self):
+        for field, value in (("head_sha", "X"), ("head_branch", "dev"), ("event", "workflow_dispatch"),
+                             ("conclusion", "failure"), ("head_repository", {"full_name": "evil/r"})):
+            with self.subTest(field=field):
+                self.assertIsNone(self.run_with(parent_runs=[{**PARENT_RUN, field: value}]))
+
+    def test_a_later_green_parent_run_counts_after_a_failed_attempt(self):
+        self.assertEqual(self.run_with(parent_runs=[{**PARENT_RUN, "id": 4}, PARENT_RUN]), 7)
+
+    def test_only_the_first_parent_is_the_one_on_main(self):
+        self.assertEqual(self.run_with(parents=[{"sha": "P"}, {"sha": "Z"}]), 7)
+        self.assertIsNone(self.run_with(parents=[{"sha": "Z"}, {"sha": "P"}]))
 
     def test_a_commit_without_parents_is_not_reused(self):
         self.assertIsNone(self.run_with(parents=[]))
