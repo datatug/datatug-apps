@@ -76,6 +76,35 @@ describe('PageToolbarAdoption', () => {
     adoption.stop();
   });
 
+  it.each(['Login @ DataTug.app', 'Log in', 'Sign in to DataTug'])(
+    'shows no second Sign in on a page whose toolbar already says "%s"',
+    async (title) => {
+      const { injector, appRef } = setup('notAuthenticated');
+      const outlet = outletWith(
+        `<ion-header><ion-toolbar><ion-title>${title}</ion-title></ion-toolbar></ion-header>`,
+      );
+      const adoption = new PageToolbarAdoption(outlet, injector, appRef);
+      adoption.adopt();
+      appRef.tick();
+      await appRef.whenStable();
+      expect(outlet.querySelector('[data-testid="page-sign-in"]')).toBeNull();
+      adoption.stop();
+    },
+  );
+
+  it('still offers Sign in on a toolbar that only contains those letters', async () => {
+    const { injector, appRef } = setup('notAuthenticated');
+    const outlet = outletWith(
+      '<ion-header><ion-toolbar><ion-title>Catalog in Prague</ion-title></ion-toolbar></ion-header>',
+    );
+    const adoption = new PageToolbarAdoption(outlet, injector, appRef);
+    adoption.adopt();
+    appRef.tick();
+    await appRef.whenStable();
+    expect(outlet.querySelector('[data-testid="page-sign-in"]')).not.toBeNull();
+    adoption.stop();
+  });
+
   it("puts the menu at the end of a toolbar with a back button, and keeps it off checkout pages' Sign in", async () => {
     const { injector, appRef } = setup('notAuthenticated');
     const outlet = outletWith(

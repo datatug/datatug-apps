@@ -166,7 +166,7 @@ export class PageToolbarAdoption {
       if (own) own.classList.add('app-level-menu-button');
       else refs.push(this.#mount(AdoptedMenuButtonComponent, toolbar, 'start', 'shell-adopted-menu'));
     }
-    if (!toolbar.closest(NO_SIGN_IN_SELECTOR) && !/sign in/i.test(toolbar.textContent ?? '')) {
+    if (!toolbar.closest(NO_SIGN_IN_SELECTOR) && !/\b(?:sign in|log ?in)\b/i.test(toolbar.textContent ?? '')) {
       refs.push(this.#mount(AdoptedSignInComponent, toolbar, 'end', 'shell-adopted'));
     }
     return refs;
