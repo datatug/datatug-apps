@@ -82,6 +82,11 @@ function httpFailure(
   };
 }
 
+/** `project_access` saying "not a member" (its non-disclosing 403). Any other failure says nothing about membership. */
+export function isProjectAccessDenied(error: unknown): boolean {
+  return httpFailure(error)?.status === 403;
+}
+
 /** 4xx answers that are about the moment, not the invite: a timeout (408) or a rate limit (429). */
 const RETRYABLE_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 429]);
 

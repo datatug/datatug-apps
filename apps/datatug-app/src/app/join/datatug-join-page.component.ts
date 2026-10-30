@@ -28,6 +28,7 @@ import {
   JOIN_PROJECT_API,
   JoinPageRefusal,
   isInviteGoneFailure,
+  isProjectAccessDenied,
   joinPageRefusal,
 } from './join-project-api';
 import { projectUrl } from '@datatug/project-address';
@@ -226,7 +227,10 @@ type JoinInfo = IJoinSpaceInfoResponse & { readonly spaceID?: string };
                   >
                 } @else if (eligibilityFailed()) {
                   <p role="status">Your access could not be checked.</p>
-                  <ion-button fill="outline" (click)="checkEligibility()"
+                  <ion-button
+                    data-testid="join-eligibility-retry"
+                    fill="outline"
+                    (click)="retryEligibility()"
                     >Try again</ion-button
                   >
                 } @else {
@@ -298,6 +302,8 @@ export class DatatugJoinPageComponent {
     );
   });
   private eligibilityRead?: Subscription;
+  /** Kept for the retry button: a retry must ask project_access before refusing, as the first attempt would have. */
+  private membershipUnconfirmed = false;
 
   constructor() {
     const snapshot = this.route.snapshot;
@@ -400,16 +406,23 @@ export class DatatugJoinPageComponent {
                   })
                   .pipe(
                     map(() => 'member' as const),
-                    catchError(() => of('denied' as const)),
+                    // An outage says nothing about membership: it must not let invite_invalid through unconfirmed.
+                    catchError((error: unknown) =>
+                      of(
+                        isProjectAccessDenied(error)
+                          ? ('denied' as const)
+                          : ('unconfirmed' as const),
+                      ),
+                    ),
                   )
-              : of('not-asked' as const),
+              : of('unconfirmed' as const),
           ),
           takeUntilDestroyed(this.destroyRef),
         )
         .subscribe((membership) => {
           if (membership === 'member')
             this.openProject(invite.spaceID, invite.projectID);
-          else this.checkEligibility(membership === 'not-asked');
+          else this.checkEligibility(membership === 'unconfirmed');
         }),
     );
   }
@@ -428,7 +441,11 @@ export class DatatugJoinPageComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => this.openProject(invite.spaceID, invite.projectID),
-        error: () => this.showEligibility(invite, refusal),
+        error: (error: unknown) => {
+          if (isProjectAccessDenied(error))
+            this.showEligibility(invite, refusal);
+          else this.eligibilityFailed.set(true);
+        },
       });
   }
 
@@ -453,9 +470,14 @@ export class DatatugJoinPageComponent {
     );
   }
 
-  protected checkEligibility(membershipNotAsked = false): void {
+  protected retryEligibility(): void {
+    this.checkEligibility(this.membershipUnconfirmed);
+  }
+
+  protected checkEligibility(membershipUnconfirmed = false): void {
     const invite = this.projectInvite();
     if (!invite) return;
+    this.membershipUnconfirmed = membershipUnconfirmed;
     this.eligibilityRead?.unsubscribe();
     this.eligibilityFailed.set(false);
     this.eligibility.set(undefined);
@@ -465,7 +487,7 @@ export class DatatugJoinPageComponent {
       .subscribe({
         next: (eligibility) => {
           if (
-            membershipNotAsked &&
+            membershipUnconfirmed &&
             joinPageRefusal(eligibility)?.reason === 'invite_invalid'
           )
             this.confirmNotMember(invite, eligibility);
