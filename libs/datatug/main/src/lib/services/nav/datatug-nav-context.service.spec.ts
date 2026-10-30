@@ -422,7 +422,12 @@ describe('DatatugNavContextService — a /project/ address with no /store/ segme
   function at(url: string) {
     const logError = vi.fn();
     const getFull = vi.fn(() => of({ environments: [] }));
-    window.history.replaceState({}, '', url);
+    const nextUrl = new URL(url, window.location.origin);
+    window.history.replaceState(
+      {},
+      '',
+      `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+    );
     TestBed.configureTestingModule({
       providers: [
         DatatugNavContextService,
@@ -532,7 +537,12 @@ describe('DatatugNavContextService — a short GitHub project address opened by 
   function at(url: string, params?: Record<string, string>) {
     const logError = vi.fn();
     const watchProjectSummary = vi.fn(() => of(undefined));
-    window.history.replaceState({}, '', url);
+    const nextUrl = new URL(url, window.location.origin);
+    window.history.replaceState(
+      {},
+      '',
+      `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+    );
     TestBed.configureTestingModule({
       providers: [
         DatatugNavContextService,
