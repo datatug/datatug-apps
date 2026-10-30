@@ -6,7 +6,7 @@ const en = {
   duplicate: 'Duplicate',
   delete: 'Delete',
   rename: 'Rename',
-  title: 'Fiddle title',
+  title: 'Snippet title',
   run: 'Run',
   cancel: 'Cancel',
   explain: 'Explain',

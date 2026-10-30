@@ -204,17 +204,29 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     component.navigateLocal(false, 'ru');
     expect(location.pathname).toBe('/ru/');
     expect(component.locale()).toBe('ru');
-    expect(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href')).toBe('https://querydock.run/');
+    expect(
+      document
+        .querySelector('link[hreflang="x-default"]')
+        ?.getAttribute('href'),
+    ).toBe('https://querydock.run/');
     component.navigateLocal(false, 'en');
     expect(location.pathname).toBe('/');
     expect(component.locale()).toBe('en');
     expect(component.homepage()).toBe(true);
     expect(document.title).toBe('Free SQL playground — QueryDock');
-    expect(document.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://querydock.run/');
-    expect(document.querySelector('link[hreflang="ru"]')?.getAttribute('href')).toBe('https://querydock.run/ru/');
+    expect(
+      document.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+    ).toBe('https://querydock.run/');
+    expect(
+      document.querySelector('link[hreflang="ru"]')?.getAttribute('href'),
+    ).toBe('https://querydock.run/ru/');
     component.navigateLocal(true);
     expect(location.pathname).toBe('/en/examples/');
-    expect(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href')).toBe('https://querydock.run/en/examples/');
+    expect(
+      document
+        .querySelector('link[hreflang="x-default"]')
+        ?.getAttribute('href'),
+    ).toBe('https://querydock.run/en/examples/');
     fixture.destroy();
   });
   it('deletes a captured inactive row without selecting it or losing invalid active buffers', async () => {
@@ -237,7 +249,9 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     expect(component.parameterBuffers()).toEqual({ minimum: 'not a number' });
     expect(component.mappingBuffer()).toBe('{broken');
     expect(location.hash).toBe('#keep=context&q=vessels');
-    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Online copies are unchanged'));
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining('Online copies are unchanged'),
+    );
     fixture.destroy();
   });
   it('locks duplicate deletion and atomically replaces the last confirmed draft', async () => {
@@ -245,7 +259,12 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { component, controller, fixture } = await mounted();
     const original = controller.drafts.activeDraft().id;
     let answer!: (value: boolean) => void;
-    const confirm = vi.spyOn(component, 'confirm').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const confirm = vi.spyOn(component, 'confirm').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
     const pending = component.deleteFiddle(original);
     await component.deleteFiddle(original);
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -263,7 +282,9 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     history.replaceState(null, '', '/');
     const { component, controller, fixture } = await mounted();
     const before = controller.drafts.workspace();
-    vi.spyOn(component, 'confirm').mockRejectedValue(new Error('Confirmation unavailable'));
+    vi.spyOn(component, 'confirm').mockRejectedValue(
+      new Error('Confirmation unavailable'),
+    );
     await component.deleteFiddle();
     expect(controller.drafts.workspace()).toBe(before);
     expect(component.deletingFiddle()).toBeNull();
@@ -1159,7 +1180,8 @@ describe('QueryDock Ionic workspace (DOM tests, not browser acceptance)', () => 
     const { fixture, component, controller } = await mounted();
     expect(controller.snapshot().engine).toBe('postgres');
     expect(
-      fixture.nativeElement.querySelector('.run-card').textContent,
+      fixture.nativeElement.querySelector('.query-card .query-card-footer')
+        .textContent,
     ).toContain('Run');
     expect(fixture.debugElement.children.length).toBeGreaterThan(0);
     expect(

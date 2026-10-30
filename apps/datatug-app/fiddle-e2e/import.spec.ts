@@ -233,7 +233,7 @@ test('workspace JSON import admission rejects unsupported pins before any draft 
   };
   await choose(pinned);
   await expect(
-    page.getByRole('textbox', { name: 'Fiddle title', exact: true }),
+    page.getByRole('textbox', { name: 'Snippet title', exact: true }),
   ).toHaveValue(pinned.title);
   await expect(page.locator('ion-footer')).toContainText(
     'Saved only in this browser',
