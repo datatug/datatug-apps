@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbChromiumLaunch, demodbReporter } from './e2e/helpers/demodb-config';
+import { demodbChromiumLaunch, demodbReporter, flakyReporter } from './e2e/helpers/demodb-config';
 
 // /demo/sqlite/<dataset>: a DemoDB SQLite file opened as an editable copy in the browser (OPFS, a dataset
 // worker, Web Locks leader election). The suite runs the real BUILT app (`serve:production`, so the worker and
@@ -30,6 +30,7 @@ export default defineConfig({
   reporter: [
     ['list'],
     demodbReporter,
+    flakyReporter,
     [
       'html',
       {

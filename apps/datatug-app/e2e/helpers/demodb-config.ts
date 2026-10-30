@@ -37,3 +37,5 @@ export const demodbServerEnv: Record<string, string> = DEMODB_LIVE_MODE ? {} : {
 
 /** The reporter that prints and records the per-host request report. */
 export const demodbReporter: [string] = ['./e2e/helpers/demodb-request-reporter.ts'];
+/** Warns about every test that needed its CI retry; see the reporter. */
+export const flakyReporter: [string] = ['./e2e/helpers/flaky-reporter.ts'];

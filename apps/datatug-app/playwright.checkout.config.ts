@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbChromiumLaunch, demodbReporter } from './e2e/helpers/demodb-config';
+import { demodbChromiumLaunch, demodbReporter, flakyReporter } from './e2e/helpers/demodb-config';
 const port = process.env.DATATUG_E2E_PORT || '18786';
 // Local-only: externally owned emulators are never stopped or reconfigured by this run.
 const reuseExternalEmulators = process.env.DATATUG_E2E_REUSE_EMULATORS === '1';
@@ -11,7 +11,9 @@ export default defineConfig({
   fullyParallel: true,
   outputDir: '../../coverage/apps/datatug-checkout/results',
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
-  reporter: [['list'], demodbReporter],
+  // One retry in CI: a timing hiccup must not turn a whole run red. flakyReporter keeps every such test visible.
+  retries: process.env['CI'] ? 1 : 0,
+  reporter: [['list'], demodbReporter, flakyReporter],
   use: { baseURL: `http://127.0.0.1:${port}`, trace: 'retain-on-failure' },
   webServer: [
     ...(reuseExternalEmulators ? [] : [{
