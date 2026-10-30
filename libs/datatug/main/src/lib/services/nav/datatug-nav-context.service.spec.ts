@@ -680,7 +680,12 @@ describe('DatatugNavContextService — a short GitHub project address opened by 
 describe('DatatugNavContextService — reads the address with parseProjectUrl (G-A1c)', () => {
   function at(url: string, params?: Record<string, string>) {
     const logError = vi.fn();
-    window.history.replaceState({}, '', url);
+    const nextUrl = new URL(url, window.location.origin);
+    window.history.replaceState(
+      {},
+      '',
+      `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+    );
     TestBed.configureTestingModule({
       providers: [
         DatatugNavContextService,
@@ -962,7 +967,12 @@ describe('DatatugNavContextService — the stored-result page', () => {
 
   function setup() {
     const events = new Subject<unknown>();
-    window.history.replaceState({}, '', resultUrl);
+    const nextUrl = new URL(resultUrl, window.location.origin);
+    window.history.replaceState(
+      {},
+      '',
+      `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+    );
     TestBed.configureTestingModule({
       providers: [
         DatatugNavContextService,
