@@ -1,3 +1,4 @@
+import { BoardQueryResults } from '../../../core/board-query-results.service';
 import retainedFixture from '../../../../evidence/testdata/backend-v044-retained.json';
 import { readRetainedQueryResponse } from '../../../../evidence/retained-evidence-contract';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
@@ -1266,6 +1267,24 @@ describe('BoardWidgetComponent', () => {
     fixture.componentRef.setInput('boardContext', { executionTarget: { kind: 'browser-sqlite' } });
     fixture.detectChanges();
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
+    readsBrowserFirestore.mockReset();
+  });
+
+  it('keeps a Firestore card in the board scope, so it never clears the other cards of a shared store', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    const store = new BoardQueryResults();
+    const read = vi.spyOn(store, 'readExecution');
+    fixture.componentRef.setInput('resultCache', store);
+    fixture.componentRef.setInput('cardMode', true);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(JSON.parse(read.mock.calls[0]?.[0] as string)).toMatchObject({ executionTarget: null });
     expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
     readsBrowserFirestore.mockReset();
   });
