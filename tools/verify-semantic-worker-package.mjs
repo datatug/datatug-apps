@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { buildSync } from 'esbuild';
 
-// An ordinary consumer must resolve emitted exports without workspace TS aliases.
+// ng-packagr-lite emits extensionless ESM for a bundler consumer. Resolve the
+// real package exports, then bundle only emitted files without workspace aliases.
 const workspace = fileURLToPath(new URL('../', import.meta.url));
 const packageRoot = realpathSync(join(workspace, 'dist/libs/datatug/semantic'));
 const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
 assert.ok(manifest.exports?.['./worker-contract'], 'Missing packaged worker-contract export');
-const consumer = mkdtempSync(join(tmpdir(), 'datatug-worker-package-'));
+mkdirSync(join(workspace, 'tmp'), { recursive: true });
+const consumer = mkdtempSync(join(workspace, 'tmp/datatug-worker-package-'));
 try {
   const scope = join(consumer, 'node_modules/@sneat');
   mkdirSync(scope, { recursive: true });
@@ -34,7 +36,11 @@ try {
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
     const dependency = (specifier) => {
       assert.ok(specifier.startsWith('.'), `Worker imports an external runtime: ${specifier}`);
-      pending.push(resolve(dirname(file), specifier));
+      const target = resolve(dirname(file), specifier);
+      const candidates = [target, `${target}.js`, `${target}.mjs`, join(target, 'index.js'), join(target, 'index.mjs')];
+      const resolved = candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+      assert.ok(resolved, 'Missing emitted worker dependency');
+      pending.push(resolved);
     };
     const visit = (node) => {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
@@ -60,7 +66,8 @@ try {
     assert.equal(worker.PUBLIC_OVDB_LOOPBACK_MODE, 'public-ovdb-loopback-v1');
     assert.equal('PUBLIC_OVDB_DEV_TRANSPORT' in worker, false);
     // The legacy primary entry contains Angular UI and needs the normal JIT compiler.
-    await import(${JSON.stringify(compiler)});
+    const loadCompiler = (url) => import(url);
+    await loadCompiler(${JSON.stringify(compiler)});
     const primary = await import('@sneat/datatug-semantic');
     for (const name of ['decodeTypedValue', 'decodeResult', 'decodeLimitation', 'decodeBinding',
       'decodeSourceRightsEvidence', 'decodeDataLicenseDeclaration', 'decodeRightsInventory',
@@ -73,7 +80,29 @@ try {
     assert.equal(primary.ContractDecodeError, worker.ContractDecodeError);
     assert.throws(() => primary.canonicalRecordsetJSON({}), worker.ContractDecodeError);
   `);
-  execFileSync(process.execPath, [probe], { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 });
+  const output = join(consumer, 'bundled');
+  const built = buildSync({
+    absWorkingDir: workspace,
+    entryPoints: [probe],
+    outdir: output,
+    entryNames: 'probe',
+    outExtension: { '.js': '.mjs' },
+    bundle: true,
+    splitting: true,
+    format: 'esm',
+    platform: 'node',
+    tsconfigRaw: { compilerOptions: {} },
+    external: [...Object.keys(manifest.peerDependencies ?? {}), ...Object.keys(manifest.dependencies ?? {})],
+    metafile: true,
+    logLevel: 'silent',
+  });
+  for (const input of Object.keys(built.metafile.inputs)) {
+    const actual = realpathSync(resolve(workspace, input));
+    const inside = relative(packageRoot, actual);
+    assert.ok(actual === realpathSync(probe) || (!inside.startsWith('..') && !isAbsolute(inside)),
+      'Consumer bundled source outside the emitted package');
+  }
+  execFileSync(process.execPath, [join(output, 'probe.mjs')], { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 });
   console.log('Semantic worker package: consumer resolution, pure imports and shared exports verified.');
 } finally {
   rmSync(consumer, { recursive: true, force: true });
