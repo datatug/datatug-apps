@@ -8,12 +8,13 @@ import type { ChatSession } from './chat-session.service';
 import { ChatSessionsNavService } from './chat-sessions-nav.service';
 import { ChatsMenuComponent } from './chats-menu.component';
 
+const ref = { storeId: 'store', projectId: 'p1' };
 const session = (id: string, title: string) => ({ id, title }) as ChatSession;
 
 describe('ChatsMenuComponent', () => {
   function setup(url: string) {
     const navigateByUrl = vi.fn(async () => true);
-    const project = new BehaviorSubject<unknown>({ ref: { storeId: 'store', projectId: 'p1' } });
+    const project = new BehaviorSubject<unknown>({ ref });
     TestBed.configureTestingModule({
       imports: [ChatsMenuComponent],
       providers: [
@@ -28,7 +29,7 @@ describe('ChatsMenuComponent', () => {
 
   it('lists the project’s chats, marks the active one, and asks the Chat page to switch', async () => {
     const { fixture, nav, navigateByUrl } = setup('/store/store/project/p1/chat');
-    nav.publish('p1', [session('a', 'First'), session('b', 'Second')], 'b');
+    nav.publish(ref, [session('a', 'First'), session('b', 'Second')], 'b');
     await fixture.whenStable();
     const items = [...(fixture.nativeElement as HTMLElement).querySelectorAll('ion-item')];
     expect(items.map((item) => item.textContent?.trim())).toEqual(['First', 'Second']);
@@ -40,7 +41,7 @@ describe('ChatsMenuComponent', () => {
 
   it('returns to where the Chat page was when opened from another page', async () => {
     const { fixture, nav, navigateByUrl } = setup('/store/store/project/p1/boards');
-    nav.publish('p1', [session('a', 'First')], 'a', false, '/store/store/project/p1/chat?env=dev');
+    nav.publish(ref, [session('a', 'First')], 'a', false, '/store/store/project/p1/chat?env=dev');
     await fixture.whenStable();
     fixture.componentInstance.open({ kind: 'new' });
     expect(nav.request()).toEqual({ kind: 'new' });
@@ -49,7 +50,7 @@ describe('ChatsMenuComponent', () => {
 
   it('does not show another project’s chats', async () => {
     const { fixture, nav, navigateByUrl } = setup('/store/store/project/p1/boards');
-    nav.publish('other', [session('a', 'Theirs')], 'a', false, '/store/store/project/other/chat');
+    nav.publish({ storeId: 'store', projectId: 'other' }, [session('a', 'Theirs')], 'a', false, '/store/store/project/other/chat');
     await fixture.whenStable();
     const element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).not.toContain('Theirs');
@@ -61,7 +62,7 @@ describe('ChatsMenuComponent', () => {
 
   it('disables chats while the Chat page is busy', async () => {
     const { fixture, nav } = setup('/store/store/project/p1/chat');
-    nav.publish('p1', [session('a', 'First')], 'a', true);
+    nav.publish(ref, [session('a', 'First')], 'a', true);
     await fixture.whenStable();
     expect(fixture.componentInstance.busy()).toBe(true);
     expect((fixture.nativeElement as HTMLElement).querySelector('ion-item')).not.toBeNull();

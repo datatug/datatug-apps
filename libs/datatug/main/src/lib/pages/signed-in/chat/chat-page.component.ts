@@ -165,6 +165,7 @@ export class ChatPageComponent {
     return current?.brief?.title || current?.summary?.title || id;
   });
   /** Managed AI needs a signed-in DataTug account; a signed-out visitor gets a sign-in prompt, not an allowance error. */
+  private readonly authStatus = signal<string | undefined>(undefined);
   readonly signedOut = computed(() => this.authInitialized() && !this.authIdentity());
   readonly seedState = signal<'loading' | 'ready' | 'error'>('loading');
   readonly seedError = signal<string | undefined>(undefined);
@@ -220,6 +221,8 @@ export class ChatPageComponent {
   readonly settingsSummary = computed(() =>
     [this.environment(), this.connectionId()].filter(Boolean).join(' · ') || 'Chat settings',
   );
+  /** The sign-in offer waits for auth to answer: a signed-in visitor is `authenticating` until their token arrives. */
+  readonly offerSignIn = computed(() => this.authStatus() === 'notAuthenticated');
   /** The chosen AI cannot answer yet: Managed AI needs sign-in, your own provider needs saving. */
   readonly aiNeedsSetup = computed(() => (this.managed() ? this.signedOut() : !this.selectedProvider()));
   /** A question asked before AI was set up. It survives the sign-in redirect and runs once AI is ready. */
@@ -229,8 +232,8 @@ export class ChatPageComponent {
   readonly setupCardVisible = computed(() => this.aiNeedsSetup() && (!!this.pendingQuestion() || this.setupRequested()));
   /** Locked only while the card can unlock it: once AI is set up the question is back in the input. */
   readonly inputLocked = computed(() => this.setupCardVisible() && !!this.pendingQuestion());
-  /** AI setup just finished: send the question restored to the input as soon as its context is ready. */
-  private readonly sendWhenReady = signal(false);
+  /** AI setup just finished: the question restored to the input, sent when its context is ready unless it was edited. */
+  private readonly sendWhenReady = signal<string | undefined>(undefined);
   /** Why Send is blocked by the data source, shown above the composer with a link to Chat settings. */
   readonly sendBlockedReason = computed(() => {
     const context = this.projectContext();
@@ -270,19 +273,25 @@ export class ChatPageComponent {
         if (!pending) return;
         this.setPendingQuestion('');
         this.question.set(pending);
-        this.sendWhenReady.set(true);
+        this.sendWhenReady.set(pending);
       });
     });
     effect(() => {
-      if (!this.sendWhenReady() || this.contextBlocked()) return;
+      const restored = this.sendWhenReady();
+      if (restored === undefined || this.contextBlocked()) return;
       untracked(() => {
-        this.sendWhenReady.set(false);
-        void this.submit();
+        this.sendWhenReady.set(undefined);
+        if (this.question().trim() === restored) void this.submit();
       });
+    });
+    effect(() => {
+      if (!this.setupCardVisible()) return;
+      // In a long chat the card lands below the fold, while Send has just locked the input.
+      setTimeout(() => this.host.nativeElement.querySelector('.ai-setup-card')?.scrollIntoView?.({ block: 'nearest' }));
     });
     effect(() => {
       const ref = this.projectRef();
-      this.sessionsNav.publish(ref?.projectId, this.sessions(), this.activeSessionId(), this.submitting() || this.sessionBusy(), untracked(() => this.router?.url));
+      this.sessionsNav.publish(ref, this.sessions(), this.activeSessionId(), this.submitting() || this.sessionBusy(), untracked(() => this.router?.url));
     });
     effect(() => {
       const request = this.sessionsNav.request();
@@ -294,6 +303,7 @@ export class ChatPageComponent {
     });
     this.auth.authState.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((state) => {
       const identity = state.status === 'authenticated' ? state.user?.uid : undefined;
+      this.authStatus.set(state.status);
       const changed = this.authIdentity() !== identity;
       if (changed) this.authRevision.update((revision) => revision + 1);
       this.authIdentity.set(identity);
@@ -313,7 +323,7 @@ export class ChatPageComponent {
     });
     this.destroyRef.onDestroy(() => {
       this.sessionsNav.request.set(undefined);
-      this.sessionsNav.publish(this.projectRef()?.projectId, this.sessions(), this.activeSessionId(), false, this.router?.url);
+      this.sessionsNav.publish(this.projectRef(), this.sessions(), this.activeSessionId(), false, this.router?.url);
       this.requestController?.abort();
       this.contextController?.abort();
       this.managedGateway.reset();
@@ -324,12 +334,12 @@ export class ChatPageComponent {
 
   /** Ionic reuses this page when navigating back, without a signal change: show its chats again. */
   ionViewWillEnter(): void {
-    this.sessionsNav.publish(this.projectRef()?.projectId, this.sessions(), this.activeSessionId(), this.submitting() || this.sessionBusy(), this.router?.url);
+    this.sessionsNav.publish(this.projectRef(), this.sessions(), this.activeSessionId(), this.submitting() || this.sessionBusy(), this.router?.url);
   }
 
   async newSession(): Promise<void> {
     if (this.submitting() || this.sessionBusy()) return;
-    this.clearSetupPrompt();
+    this.cancelSetup();
     this.sessionBusy.set(true);
     const scope = this.scope();
     const ref = this.projectRef();
@@ -359,7 +369,7 @@ export class ChatPageComponent {
 
   async switchSession(id: string): Promise<void> {
     if (!id || id === this.activeSessionId() || this.submitting() || this.sessionBusy()) return;
-    this.clearSetupPrompt();
+    this.cancelSetup();
     const scope = this.scope();
     const ref = this.projectRef();
     const authRevision = this.authRevision();
@@ -488,10 +498,18 @@ export class ChatPageComponent {
     this.providerError.set(undefined);
   }
 
+  /** The setup card's provider field: a plain `sk-` key says nothing about its provider, so choosing one keeps it. */
+  chooseSetupPreset(name: string): void {
+    const apiKey = this.draft().apiKey;
+    this.choosePreset(name);
+    this.updateDraft('apiKey', apiKey);
+  }
+
   /** A new provider's key field: a key that names its provider selects it, unless the endpoint was already changed by hand. */
   updateSetupKey(apiKey: string): void {
     const preset = providerPresetFromKey(apiKey);
-    const untouched = !this.editingId() && this.draft().baseUrl === this.providers.preset(this.presetName()).baseUrl;
+    const draft = this.draft(), current = this.providers.preset(this.presetName());
+    const untouched = !this.editingId() && draft.baseUrl === current.baseUrl && draft.name === current.name && draft.model === current.model;
     if (preset && preset !== this.presetName() && untouched) this.choosePreset(preset);
     this.updateDraft('apiKey', apiKey);
   }
@@ -514,7 +532,7 @@ export class ChatPageComponent {
   selectProvider(value: string): void {
     if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.setupRequested.set(this.signedOut()); this.resetCurrentSession(true); return; }
     if (value === '__add_provider__' || value === '__manage_providers__') {
-      this.choosePreset('DeepSeek');
+      if (value === '__add_provider__') this.choosePreset('DeepSeek');
       this.settingsOpen.set(false);
       this.providerModalOpen.set(true);
       return;
@@ -537,7 +555,7 @@ export class ChatPageComponent {
   cancelSetup(): void {
     const pending = this.pendingQuestion();
     this.clearSetupPrompt();
-    this.question.set(pending);
+    if (pending) this.question.set(pending);
   }
 
   /** The setup card's "More options": the full provider form, keeping what the card already holds. */
@@ -1246,6 +1264,7 @@ export class ChatPageComponent {
   private clearSetupPrompt(): void {
     this.setPendingQuestion('');
     this.setupRequested.set(false);
+    this.sendWhenReady.set(undefined);
   }
 
   private resetCurrentSession(reseed = false): void {

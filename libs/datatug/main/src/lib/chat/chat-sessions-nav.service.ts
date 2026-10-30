@@ -1,4 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
+import type { IProjectRef } from '../core/project-context';
 import type { ChatSession } from './chat-session.service';
 
 export type ChatSessionsNavRequest =
@@ -12,14 +13,14 @@ export type ChatSessionsNavRequest =
 @Injectable({ providedIn: 'root' })
 export class ChatSessionsNavService {
   private readonly published = signal<{
-    readonly projectId?: string;
+    readonly projectRef?: IProjectRef;
     readonly sessions: readonly ChatSession[];
     readonly activeId: string;
     readonly busy: boolean;
     readonly url?: string;
   }>({ sessions: [], activeId: '', busy: false });
 
-  readonly projectId = computed(() => this.published().projectId);
+  readonly projectRef = computed(() => this.published().projectRef);
   readonly sessions = computed(() => this.published().sessions);
   readonly activeId = computed(() => this.published().activeId);
   readonly busy = computed(() => this.published().busy);
@@ -28,12 +29,12 @@ export class ChatSessionsNavService {
   readonly request = signal<ChatSessionsNavRequest | undefined>(undefined);
 
   publish(
-    projectId: string | undefined,
+    projectRef: IProjectRef | undefined,
     sessions: readonly ChatSession[],
     activeId: string,
     busy = false,
     url?: string,
   ): void {
-    this.published.set({ projectId, sessions, activeId, busy, url });
+    this.published.set({ projectRef, sessions, activeId, busy, url });
   }
 }

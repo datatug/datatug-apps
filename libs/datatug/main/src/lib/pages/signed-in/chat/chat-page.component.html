@@ -125,9 +125,9 @@
         <ion-item-divider color="warning"><ion-label>Choose AI to answer</ion-label>@if (pendingQuestion()) {<ion-button slot="end" fill="clear" size="small" color="dark" (click)="cancelSetup()">Cancel</ion-button>}</ion-item-divider>
         <ion-card-content>
           <div class="ai-setup-section" role="status" aria-label="Managed AI status">
-            @if (signedOut()) {
+            @if (offerSignIn()) {
               <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in for Managed AI</ion-button>
-            } @else {
+            } @else if (!signedOut()) {
               <ion-button fill="solid" size="small" (click)="selectProvider('__managed__')">Use Managed AI</ion-button>
             }
             <span class="ai-setup-note">Uses your DataTug allowance. No API key needed.</span>
@@ -135,12 +135,12 @@
           <div class="ai-setup-section ai-setup-byok" aria-label="AI provider setup">
             <h3>Or use your own provider (BYOK)</h3>
             <div class="ai-setup-fields">
-              <ion-select label="Provider" labelPlacement="stacked" aria-label="Provider" interface="popover" [value]="presetName()" (ionChange)="choosePreset($event.detail.value)">@for (preset of ['DeepSeek', 'OpenAI', 'Anthropic']; track preset) {<ion-select-option [value]="preset">{{ preset }}</ion-select-option>}</ion-select>
+              <ion-select label="Provider" labelPlacement="stacked" aria-label="Provider" interface="popover" [value]="presetName()" (ionChange)="chooseSetupPreset($event.detail.value)">@for (preset of ['DeepSeek', 'OpenAI', 'Anthropic']; track preset) {<ion-select-option [value]="preset">{{ preset }}</ion-select-option>}</ion-select>
               <ion-input label="API key" labelPlacement="stacked" aria-label="API key" type="password" placeholder="Paste your provider key" [value]="draft().apiKey" (ionInput)="updateSetupKey($event.detail.value || '')" (keyup.enter)="saveProvider()" />
               <ion-button class="ai-setup-save" fill="solid" expand="block" (click)="saveProvider()"><ion-icon slot="start" name="save-outline" aria-hidden="true" />Save and continue</ion-button>
             </div>
             @if (providerError()) { <ion-text color="danger"><p class="provider-error">{{ providerError() }}</p></ion-text> }
-            <p class="ai-setup-note">Requests go directly from this browser to the provider, and your key is stored in this browser. No sign-in needed. <ion-button class="ai-setup-more" fill="clear" size="small" (click)="openProviderOptions()">More options</ion-button></p>
+            <p class="ai-setup-note">Requests go directly from this browser to the provider, and your key is stored in this browser. <ion-button class="ai-setup-more" fill="clear" size="small" (click)="openProviderOptions()">More options</ion-button></p>
           </div>
         </ion-card-content>
       </ion-card>

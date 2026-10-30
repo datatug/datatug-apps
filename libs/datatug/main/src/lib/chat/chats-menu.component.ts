@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { IonButton, IonItem, IonLabel, IonList, IonMenuToggle } from '@ionic/angular';
+import { equalProjectRef } from '../core/project-context';
 import { projectPageHref } from '../nav/project-page-href';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { ChatSessionsNavRequest, ChatSessionsNavService } from './chat-sessions-nav.service';
@@ -35,10 +36,12 @@ export class ChatsMenuComponent {
   private readonly router = inject(Router, { optional: true });
   private readonly project = toSignal(inject(DatatugNavContextService).currentProject, { initialValue: undefined });
 
-  /** The published list may belong to the project last open in Chat. */
-  readonly sessions = computed(() =>
-    this.nav.projectId() === this.project()?.ref?.projectId ? this.nav.sessions() : [],
-  );
+  /** The published list may belong to the project, store or branch last open in Chat. */
+  private readonly sameProject = computed(() => {
+    const published = this.nav.projectRef(), current = this.project()?.ref;
+    return !!published && !!current && equalProjectRef(published, current);
+  });
+  readonly sessions = computed(() => (this.sameProject() ? this.nav.sessions() : []));
   readonly activeId = this.nav.activeId;
   readonly busy = this.nav.busy;
 
@@ -50,8 +53,7 @@ export class ChatsMenuComponent {
   openChat(): void {
     const ref = this.project()?.ref;
     if (ref && !/\/chat(?:[/?#]|$)/.test(this.router?.url ?? '')) {
-      const sameProject = this.nav.projectId() === ref.projectId;
-      void this.router?.navigateByUrl((sameProject && this.nav.url()) || projectPageHref(ref, 'chat', this.router.url));
+      void this.router?.navigateByUrl((this.sameProject() && this.nav.url()) || projectPageHref(ref, 'chat', this.router.url));
     }
   }
 }
