@@ -28,7 +28,8 @@ export const JOIN_PROJECT_API = new InjectionToken<JoinProjectApi>(
 
 /**
  * A refused join: the upgrade prompt (`plan_required`), "no longer available" (`project_unavailable`) or "this
- * invite is no longer valid" (`invite_invalid`, a wrong or used pin).
+ * invite is no longer valid" (`invite_invalid`, a wrong or used pin) or
+ * "too many wrong PIN attempts" (`invite_attempts_exceeded`, which lifts by itself, so the invite is kept).
  */
 export interface JoinPageRefusal {
   readonly reason: JoinRefusal;
@@ -45,7 +46,8 @@ export function joinPageRefusal(error: unknown): JoinPageRefusal | undefined {
   if (
     reason !== 'plan_required' &&
     reason !== 'project_unavailable' &&
-    reason !== 'invite_invalid'
+    reason !== 'invite_invalid' &&
+    reason !== 'invite_attempts_exceeded'
   )
     return undefined;
   return typeof upgradeUrl === 'string' ? { reason, upgradeUrl } : { reason };

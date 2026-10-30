@@ -51,7 +51,10 @@ export interface ICreateProjectInviteResponse {
  * pin no longer matches (403 `invite_invalid`).
  */
 export type JoinRefusal =
-  'plan_required' | 'project_unavailable' | 'invite_invalid';
+  | 'plan_required'
+  | 'project_unavailable'
+  | 'invite_invalid'
+  | 'invite_attempts_exceeded';
 
 export type JoinEligibility =
   | {
@@ -91,7 +94,9 @@ export class JoinRefusedError extends Error {
         ? 'Joining this project needs a Pro plan.'
         : reason === 'invite_invalid'
           ? 'This invite is no longer valid.'
-          : 'This project is no longer available.',
+          : reason === 'invite_attempts_exceeded'
+            ? 'Too many wrong PIN attempts on this invite.'
+            : 'This project is no longer available.',
     );
     this.name = 'JoinRefusedError';
   }
@@ -179,6 +184,9 @@ export function joinRefusalOf(error: unknown): JoinRefusedError | undefined {
   if (error.status === 410 || code === 'project_unavailable')
     return new JoinRefusedError('project_unavailable');
   if (code === 'invite_invalid') return new JoinRefusedError('invite_invalid');
+  // Only this code is a refusal: any other 429 is about the moment, and stays a retryable failure.
+  if (code === 'invite_attempts_exceeded')
+    return new JoinRefusedError('invite_attempts_exceeded');
   return undefined;
 }
 

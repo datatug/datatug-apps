@@ -349,6 +349,72 @@ describe('DatatugJoinPageComponent', () => {
     expect(recallJoinInvite('invite_1')).toBeUndefined();
   });
 
+  const attemptsCopy =
+    'Too many wrong PIN attempts on this invite. Try again tomorrow, or ask the person who invited you for a new link.';
+  const words = (testId: string) =>
+    q(testId)?.textContent?.replace(/\s+/g, ' ').trim();
+
+  it('says so when join_eligibility reports too many PIN attempts, keeping the pin for tomorrow', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: false, reason: 'invite_attempts_exceeded' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
+    expect(q('join-button')).toBeNull();
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('says so when join_project reports too many PIN attempts', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    joinProject.mockReturnValueOnce(
+      throwError(() =>
+        Object.assign(new Error('refused'), {
+          reason: 'invite_attempts_exceeded',
+        }),
+      ),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
+    expect(q('join-failed')).toBeNull();
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('treats a 429 without that code as a generic, retryable failure', async () => {
+    authState.next(signedIn);
+    const limited = () => new HttpErrorResponse({ status: 429 });
+    joinEligibility.mockReturnValueOnce(throwError(limited));
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(root().textContent).toContain('Your access could not be checked.');
+    expect(q('join-attempts-exceeded')).toBeNull();
+
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    (
+      fixture.componentInstance as unknown as { checkEligibility(): void }
+    ).checkEligibility();
+    await fixture.whenStable();
+    joinProject.mockReturnValueOnce(throwError(limited));
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(q('join-failed')).not.toBeNull();
+    expect(q('join-attempts-exceeded')).toBeNull();
+    expect(q('join-invite-invalid')).toBeNull();
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
   it('says the link is incomplete without an id, project or pin, and calls nothing', async () => {
     await create({ id: 'invite_1', project: 'project_1' }, null);
     expect(q('join-invalid')).not.toBeNull();

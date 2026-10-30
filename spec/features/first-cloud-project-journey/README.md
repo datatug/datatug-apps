@@ -441,6 +441,10 @@ Given an owner (Free or Pro) with Chinook, `Customers` and `Sales`, and a Pro fr
 
 Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id`, `project` and `pin` intact. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
 
+### AC: join-attempts-exceeded
+
+Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "Too many wrong PIN attempts on this invite. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
+
 ### AC: join-under-owner-quota
 
 Given a Pro owner with quota left and a Free friend, when the friend joins, then the join succeeds and owner quota is consumed once. Given the owner's quota is full, the same Join shows the upgrade prompt.

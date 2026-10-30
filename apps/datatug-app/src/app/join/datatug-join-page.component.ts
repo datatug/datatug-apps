@@ -182,6 +182,12 @@ type JoinPageState =
                       This invite is no longer valid. Ask the person who invited
                       you for a new invite link.
                     </p>
+                  } @else if (refused.reason === 'invite_attempts_exceeded') {
+                    <p role="status" data-testid="join-attempts-exceeded">
+                      Too many wrong PIN attempts on this invite. Try again
+                      tomorrow, or ask the person who invited you for a new
+                      link.
+                    </p>
                   } @else {
                     <p role="status" data-testid="join-unavailable">
                       This project is no longer available.
