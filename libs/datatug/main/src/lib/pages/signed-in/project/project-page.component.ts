@@ -40,6 +40,7 @@ import {
   equalProjectRef,
   isSharedProjectRef,
 } from '../../../core/project-context';
+import { projectKindOf } from '../../../core/project-kind';
 import { isCanonicalDemoDbProject } from '../../../core/demo-db-project';
 import { IEnvironmentFull } from '../../../models/definition/environments';
 import { environmentPresentation } from '../../../models/definition/environment-presentation';
@@ -202,12 +203,12 @@ export class ProjectPageComponent
     return !!ref && isSharedProjectRef(ref) && !ref.projectApi && !ref.branch;
   });
   /**
-   * A project `create_cloud_project` made in its own Space (`dedicatedSpace` in its summary). Only these get the
-   * Databases default tab, their own catalog list, boards in `dev` and the DemoDB Add sheet; until the summary says so,
-   * a Space project keeps the legacy behaviour.
+   * A project `create_cloud_project` made in its own Space (`dedicatedSpace` in its summary, read by `projectKindOf`).
+   * Only these get the Databases default tab, their own catalog list, boards in `dev` and the DemoDB Add sheet; until
+   * the summary says so, a Space project keeps the legacy behaviour.
    */
   protected readonly cloudProject = computed(
-    () => this.spaceOverview() && this.project()?.summary?.dedicatedSpace === true,
+    () => this.spaceOverview() && projectKindOf(this.project()) === 'cloud',
   );
   /** The first database the Databases tab last read; kept when the tab is left, dropped for another project. */
   protected readonly firstConnectionRead = signal<
