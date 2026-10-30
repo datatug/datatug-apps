@@ -1238,6 +1238,20 @@ describe('New project through authenticated common API', () => {
     setItem.mockRestore();
   });
 
+  it('keeps a submit error when a branch list arrives afterwards, and clears its own errors', async () => {
+    const h = await harness();
+    h.select();
+    h.component['formError'].set('Project details could not be saved for the GitHub redirect.');
+    h.component.loadBranches();
+    expect(h.component['formError']()).toContain('could not be saved for the GitHub redirect');
+
+    h.branches.mockReturnValueOnce(throwError(() => new Error('offline')) as never);
+    h.component.loadBranches();
+    expect(h.component['formError']()).toContain('Branches could not be loaded');
+    h.component.loadBranches();
+    expect(h.component['formError']()).toBeUndefined();
+  });
+
   it('reenables the form when saving the returned OAuth state fails', async () => {
     const h = await harness();
     h.select();

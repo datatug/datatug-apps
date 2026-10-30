@@ -102,6 +102,9 @@ interface NewProjectDraft {
 }
 
 const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
+const BRANCH_SELECTION_ERROR = 'Choose a repository and a valid relative folder.';
+const BRANCH_LOAD_ERROR =
+  'Branches could not be loaded. Check your repository access and retry.';
 
 
 @Component({
@@ -576,7 +579,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const folder = readNewProjectFolder(this.githubFolder());
     this.branches.set([]);
     if (!repo || !folder.ok) {
-      this.formError.set('Choose a repository and a valid relative folder.');
+      this.formError.set(BRANCH_SELECTION_ERROR);
       return;
     }
     let projectId: string;
@@ -587,7 +590,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         folder: folder.folder,
       });
     } catch {
-      this.formError.set('Choose a repository and a valid relative folder.');
+      this.formError.set(BRANCH_SELECTION_ERROR);
       return;
     }
     this.queryApi.branches({ storeId: 'github.com', projectId }).subscribe({
@@ -602,13 +605,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             : '',
         );
         this.restoredDraft.set(undefined);
-        this.formError.set(undefined);
+        // A late branch list settles only its own errors: a submit or redirect failure must stay visible.
+        const error = this.formError();
+        if (error === BRANCH_SELECTION_ERROR || error === BRANCH_LOAD_ERROR)
+          this.formError.set(undefined);
       },
       error: () => {
         if (generation === this.selectionGeneration)
-          this.formError.set(
-            'Branches could not be loaded. Check your repository access and retry.',
-          );
+          this.formError.set(BRANCH_LOAD_ERROR);
       },
     });
   }
