@@ -2,7 +2,7 @@
   "name": "datatug-apps",
   "version": "0.1.0",
   "license": "UNLICENSED",
-  "packageManager": "pnpm@12.15.0",
+  "packageManager": "pnpm@12.16.1",
   "scripts": {
     "sentry:sourcemaps": "sentry-cli sourcemaps inject dist/apps/datatug-app/browser && sentry-cli sourcemaps upload --org sneat-eu --project datatug-app dist/apps/datatug-app/browser && find dist/apps/datatug-app/browser -name '*.js.map' -delete",
     "e2e:sso": "playwright test -c apps/datatug-app/playwright.sso.config.ts",
@@ -85,7 +85,7 @@
     "@sneat/datagrid": "0.27.46",
     "@sneat/dto": "0.27.46",
     "@sneat/extension-contactus": "0.14.20",
-    "@sneat/extension-contactus-contract": "0.12.12",
+    "@sneat/extension-contactus-contract": "0.12.13",
     "@sneat/grid": "0.27.46",
     "@sneat/logging": "0.27.46",
     "@sneat/random": "0.0.4",

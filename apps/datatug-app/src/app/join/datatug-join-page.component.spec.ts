@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { InviteService } from '@sneat/extension-contactus';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { DatatugJoinPageComponent } from './datatug-join-page.component';
@@ -15,6 +15,7 @@ import {
   pinFromFragment,
   recallJoinInvite,
   rememberJoinInvite,
+  sweepExpiredJoinInvites,
 } from './join-invite-storage';
 
 const joinInfo = {
@@ -47,6 +48,13 @@ describe('DatatugJoinPageComponent', () => {
     user: { uid: 'u2', isAnonymous: false },
   };
   const signedOut = { status: 'notAuthenticated' };
+  /** A loaded user record for the signed-in caller, listing these Spaces. */
+  const userRecord = (spaces: Record<string, object> = {}) => ({
+    ...signedIn,
+    userRecordStatus: 'ready',
+    record: { spaces },
+  });
+  let userState: BehaviorSubject<unknown>;
 
   const root = () => fixture.nativeElement as HTMLElement;
   const q = (testId: string) =>
@@ -72,9 +80,11 @@ describe('DatatugJoinPageComponent', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     sessionStorage.clear();
     authState = new BehaviorSubject<unknown>(signedOut);
     info = new Subject();
+    userState = new BehaviorSubject<unknown>(userRecord());
     getSpaceJoinInfo.mockImplementation(() => info);
     projectAccess.mockImplementation(() =>
       throwError(() => new HttpErrorResponse({ status: 403 })),
@@ -83,6 +93,7 @@ describe('DatatugJoinPageComponent', () => {
       imports: [DatatugJoinPageComponent],
       providers: [
         { provide: SneatAuthStateService, useValue: { authState } },
+        { provide: SneatUserService, useValue: { userState } },
         {
           provide: JOIN_PROJECT_API,
           useValue: { joinEligibility, joinProject, projectAccess },
@@ -137,7 +148,7 @@ describe('DatatugJoinPageComponent', () => {
     });
   });
 
-  it('after sign-in, restores the pin from sessionStorage and the #pin fragment, shows the title, and joins', async () => {
+  it('after sign-in, restores the pin from storage without writing it back to the address, shows the title, and joins', async () => {
     rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
     authState.next(signedIn);
     const eligibility = new Subject();
@@ -146,14 +157,7 @@ describe('DatatugJoinPageComponent', () => {
       of({ spaceID: 'space_1', projectID: 'project_1', role: 'viewer' }),
     );
     await create({ id: 'invite_1' }, null);
-    expect(navigate).toHaveBeenCalledWith(
-      [],
-      expect.objectContaining({
-        queryParams: { id: 'invite_1', project: 'project_1' },
-        fragment: 'pin=1234',
-        replaceUrl: true,
-      }),
-    );
+    expect(navigate).not.toHaveBeenCalled();
 
     info.next(joinInfo);
     await fixture.whenStable();
@@ -194,7 +198,7 @@ describe('DatatugJoinPageComponent', () => {
     info.next(joinInfo);
     await fixture.whenStable();
     expect(q('join-upgrade')?.textContent).toContain('needs a Pro plan');
-    // join_eligibility has no side effects: the invite is untouched.
+    // join_eligibility changes no project or invite state: the invite is untouched.
     expect(q('join-upgrade')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       "Joining needs a Pro plan: yours, or your friend's with room for one more collaborator. Nothing has changed, and your invite stays valid after you upgrade.",
     );
@@ -275,14 +279,346 @@ describe('DatatugJoinPageComponent', () => {
     expect(q('join-button')).not.toBeNull();
   });
 
+  it('keeps the invite for the new tab the email sign-in link opens, which has its own sessionStorage', async () => {
+    rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
+    // A new tab of the same browser: sessionStorage starts empty, and the sign-in return address has no pin.
+    sessionStorage.clear();
+    await create(link, null);
+    expect(q('join-invalid')).toBeNull();
+    expect(getSpaceJoinInfo).toHaveBeenCalledWith('invite_1', '1234');
+  });
+
+  it('lets a newer fragment win over a stored pin', async () => {
+    rememberJoinInvite('invite_1', { project: 'project_1', pin: '1111' });
+    await create(link, 'pin=5678');
+    expect(getSpaceJoinInfo).toHaveBeenCalledWith('invite_1', '5678');
+    expect(recallJoinInvite('invite_1')?.pin).toBe('5678');
+  });
+
+  it('does not extend the age of the stored pin when the page loads again', async () => {
+    vi.useFakeTimers({
+      now: new Date('2026-10-30T10:00:00Z'),
+      toFake: ['Date'],
+    });
+    rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
+    vi.setSystemTime(new Date('2026-10-31T09:00:00Z'));
+    await create(link, 'pin=1234');
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it('forgets the pin when the join completes', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    joinProject.mockReturnValueOnce(
+      of({ spaceID: 'space_1', projectID: 'project_1', role: 'viewer' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
+  it('forgets the pin when join_info says the invite is gone', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 403 })),
+    );
+    await create(link, 'pin=1234');
+    expect(q('join-invite-gone')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+  });
+
+  it('keeps the pin after a failed join_info: the outage says nothing about the invite', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 503 })),
+    );
+    await create(link, 'pin=1234');
+    expect(q('join-info-failed')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('forgets the pin when join_eligibility says invite_invalid', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: false, reason: 'invite_invalid' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(q('join-invite-invalid')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+  });
+
+  it('forgets the pin when join_project says invite_invalid', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    joinProject.mockReturnValueOnce(
+      throwError(() =>
+        Object.assign(new Error('refused'), { reason: 'invite_invalid' }),
+      ),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(q('join-invite-invalid')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+  });
+
+  const attemptsCopy =
+    'This invite link has failed too many times on your account. Try again tomorrow, or ask the person who invited you for a new link.';
+  const words = (testId: string) =>
+    q(testId)?.textContent?.replace(/\s+/g, ' ').trim();
+
+  it('says so when join_eligibility reports too many PIN attempts, keeping the pin for tomorrow', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: false, reason: 'invite_attempts_exceeded' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
+    expect(q('join-button')).toBeNull();
+    expect(root().querySelectorAll('ion-button')).toHaveLength(0);
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('says so when join_project reports too many PIN attempts', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    joinProject.mockReturnValueOnce(
+      throwError(() =>
+        Object.assign(new Error('refused'), {
+          reason: 'invite_attempts_exceeded',
+        }),
+      ),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
+    expect(q('join-failed')).toBeNull();
+    expect(root().querySelectorAll('ion-button')).toHaveLength(0);
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('keeps the retry for a join_info 429 without that code', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 429 })),
+    );
+    await create(link, 'pin=1234');
+    expect(q('join-info-failed')?.querySelector('ion-button')).not.toBeNull();
+  });
+
+  it('treats a 429 without that code as a generic, retryable failure', async () => {
+    authState.next(signedIn);
+    const limited = () => new HttpErrorResponse({ status: 429 });
+    joinEligibility.mockReturnValueOnce(throwError(limited));
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(root().textContent).toContain('Your access could not be checked.');
+    expect(q('join-attempts-exceeded')).toBeNull();
+
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    (
+      fixture.componentInstance as unknown as { checkEligibility(): void }
+    ).checkEligibility();
+    await fixture.whenStable();
+    joinProject.mockReturnValueOnce(throwError(limited));
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(q('join-failed')).not.toBeNull();
+    expect(q('join-attempts-exceeded')).toBeNull();
+    expect(q('join-invite-invalid')).toBeNull();
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
   it('says the link is incomplete without an id, project or pin, and calls nothing', async () => {
     await create({ id: 'invite_1', project: 'project_1' }, null);
     expect(q('join-invalid')).not.toBeNull();
     expect(getSpaceJoinInfo).not.toHaveBeenCalled();
   });
 
+  describe('asks project_access only when the caller may be a member', () => {
+    const opened = async (allowed: boolean) => {
+      joinEligibility.mockReturnValue(of({ allowed }));
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+    };
+
+    it('goes straight to the eligibility check when the loaded record does not list the Space', async () => {
+      userState.next(userRecord({ another_space: {} }));
+      await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for the record, without asking anything, while it is still loading', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+      userState.next(userRecord({ space_1: {} }));
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a record that belongs to another account', async () => {
+      userState.next({
+        ...userRecord({ space_1: {} }),
+        user: { uid: 'someone_else', isAnonymous: false },
+      });
+      await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+    });
+
+    it('opens the Overview for a stale record: the owner is refused the invite, and project_access confirms', async () => {
+      projectAccess.mockReturnValueOnce(of({ you: 'owner' }));
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(navigateByUrl).toHaveBeenCalledWith(
+        '/space/space_1/store/firestore/project/project_1/overview',
+      );
+    });
+
+    it('shows the invalid invite when project_access also denies it', async () => {
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.textContent).toContain('no longer valid');
+    });
+
+    const refusedThenAsking = async () => {
+      const access = new Subject<{ you: string }>();
+      projectAccess.mockReturnValueOnce(access);
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      // invite_invalid has come back, and the page has not decided yet: the pin must still be there.
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(q('join-invite-invalid')).toBeNull();
+      expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+      return access;
+    };
+
+    it('keeps the pin for a stale record until project_access confirms, then openProject forgets it', async () => {
+      const access = await refusedThenAsking();
+      access.next({ you: 'viewer' });
+      await fixture.whenStable();
+      expect(navigateByUrl).toHaveBeenCalledWith(
+        '/space/space_1/store/firestore/project/project_1/overview',
+      );
+      expect(q('join-invite-invalid')).toBeNull();
+      expect(recallJoinInvite('invite_1')).toBeUndefined();
+    });
+
+    it('forgets the pin when project_access denies and the refusal shows', async () => {
+      const access = await refusedThenAsking();
+      access.error(new HttpErrorResponse({ status: 403 }));
+      await fixture.whenStable();
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(q('join-invite-invalid')).not.toBeNull();
+      expect(recallJoinInvite('invite_1')).toBeUndefined();
+    });
+
+    it('does not ask project_access for a plan refusal', async () => {
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'plan_required' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).not.toHaveBeenCalled();
+    });
+
+    it('does nothing after the page is gone, whichever read was pending', async () => {
+      const access = new Subject<{ you: string }>();
+      projectAccess.mockReturnValueOnce(access);
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      userState.next(userRecord({ space_1: {} }));
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      fixture.destroy();
+      access.next({ you: 'viewer' });
+      expect(navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing when the page is gone before the record loads', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      fixture.destroy();
+      userState.next(userRecord({ space_1: {} }));
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+    });
+
+    it('still asks when the record failed to load, and falls through on the denial', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'failed' });
+      await opened(true);
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(joinEligibility).toHaveBeenCalledTimes(1);
+    });
+
+    it('still asks when the record never settles', async () => {
+      vi.useFakeTimers();
+      try {
+        userState.next({ ...signedIn, userRecordStatus: 'loading' });
+        joinEligibility.mockReturnValue(of({ allowed: true }));
+        authState.next(signedIn);
+        const created = create(link, 'pin=1234');
+        await vi.advanceTimersByTimeAsync(0);
+        await created;
+        info.next(joinInfo);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(projectAccess).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(projectAccess).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('opens the Overview straight away for a caller who is already a member', async () => {
     authState.next(signedIn);
+    userState.next(userRecord({ space_1: {} }));
     projectAccess.mockReturnValueOnce(of({ you: 'viewer' }));
     await create(link, 'pin=1234');
     info.next(joinInfo);
@@ -344,7 +680,53 @@ describe('DatatugJoinPageComponent', () => {
 });
 
 describe('join invite storage', () => {
-  beforeEach(() => sessionStorage.clear());
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.useRealTimers());
+
+  it('expires a record after a day, and sweeps the expired records of other invites', () => {
+    vi.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z') });
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T09:59:00Z'));
+    expect(recallJoinInvite('i1')).toEqual({ project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    rememberJoinInvite('i2', { project: 'p2', pin: '2' });
+    expect(localStorage.getItem('datatug.join.i1')).toBeNull();
+    expect(recallJoinInvite('i2')).toEqual({ project: 'p2', pin: '2' });
+  });
+
+  it('keeps the first save time for an unchanged pin, and starts again for a new one', () => {
+    vi.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z') });
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T09:00:00Z'));
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    expect(recallJoinInvite('i1')).toBeUndefined();
+
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T11:00:00Z'));
+    rememberJoinInvite('i1', { project: 'p1', pin: '2' });
+    vi.setSystemTime(new Date('2026-11-01T10:30:00Z'));
+    expect(recallJoinInvite('i1')?.pin).toBe('2');
+  });
+
+  it('sweeps expired records at app start without touching live ones or other keys', () => {
+    vi.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z') });
+    rememberJoinInvite('old', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T09:00:00Z'));
+    rememberJoinInvite('live', { project: 'p2', pin: '2' });
+    localStorage.setItem('emailForSignIn', 'a@example.test');
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    sweepExpiredJoinInvites();
+    expect(localStorage.getItem('datatug.join.old')).toBeNull();
+    expect(localStorage.getItem('datatug.join.live')).not.toBeNull();
+    expect(localStorage.getItem('emailForSignIn')).toBe('a@example.test');
+  });
+
+  it('leaves other localStorage keys alone', () => {
+    localStorage.setItem('emailForSignIn', 'a@example.test');
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    expect(localStorage.getItem('emailForSignIn')).toBe('a@example.test');
+  });
 
   it('reads the pin from the fragment only when it is well formed', () => {
     expect(pinFromFragment('pin=1234')).toBe('1234');
@@ -359,9 +741,12 @@ describe('join invite storage', () => {
     expect(recallJoinInvite('i1')).toEqual({ project: 'p1', pin: '1' });
     forgetJoinInvite('i1');
     expect(recallJoinInvite('i1')).toBeUndefined();
-    sessionStorage.setItem('datatug.join.i2', '{"project":"p/../x","pin":"1"}');
+    localStorage.setItem(
+      'datatug.join.i2',
+      JSON.stringify({ project: 'p/../x', pin: '1', savedAt: Date.now() }),
+    );
     expect(recallJoinInvite('i2')).toBeUndefined();
-    sessionStorage.setItem('datatug.join.i3', 'not json');
+    localStorage.setItem('datatug.join.i3', 'not json');
     expect(recallJoinInvite('i3')).toBeUndefined();
   });
 
@@ -369,7 +754,10 @@ describe('join invite storage', () => {
     const blocked = () => {
       throw new Error('blocked');
     };
-    vi.stubGlobal('sessionStorage', {
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return blocked();
+      },
       getItem: blocked,
       setItem: blocked,
       removeItem: blocked,

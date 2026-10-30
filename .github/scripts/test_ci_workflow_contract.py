@@ -118,6 +118,12 @@ class OneWorkflowOnMergeTest(unittest.TestCase):
                     self.assertIn("branches-ignore: [main]", on_block, path.name)
 
 
+class VerifiedPushBaseTest(unittest.TestCase):
+    def test_a_push_classifies_from_the_last_verified_push_not_its_parent(self) -> None:
+        # From the parent, a docs commit on top of a failed one would go green untested, and the next merge would reuse it.
+        self.assertIn('base="$(python3 .github/scripts/workflow-baseline.py ci)"; head="$GITHUB_SHA" ;;', WORKFLOW.read_text(encoding="utf-8"))
+
+
 class PathLanesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

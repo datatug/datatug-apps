@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbReporter } from './e2e/helpers/demodb-config';
+import { demodbReporter, flakyReporter } from './e2e/helpers/demodb-config';
 import base from './playwright.config';
 
 // Deliberately scoped mobile WebKit regression lane. This uses real SQLite
@@ -12,6 +12,7 @@ export default defineConfig({
   reporter: [
     ['list'],
     demodbReporter,
+    flakyReporter,
     [
       'html',
       {

@@ -4,6 +4,7 @@ import {
   GITHUB_LIVE_MODE,
   demodbChromiumLaunch,
   demodbReporter,
+  flakyReporter,
   demodbServerEnv,
 } from './e2e/helpers/demodb-config';
 
@@ -82,9 +83,15 @@ export default defineConfig({
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
   globalSetup: './e2e/helpers/demodb-fixtures-setup.ts',
+  // One retry in the offline CI lanes: a timing hiccup must not turn a whole run red, and flakyReporter keeps every
+  // such test visible. Never on a live lane, where a retry is another round of real requests.
+  retries: process.env['CI'] && !liveDevServer ? 1 : 0,
+  // A break that fails everything should report quickly, not run every test twice into the job timeout.
+  maxFailures: process.env['CI'] && !liveDevServer ? 10 : 0,
   reporter: [
     ['list'],
     demodbReporter,
+    flakyReporter,
     [
       'html',
       {

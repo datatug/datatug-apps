@@ -19,8 +19,8 @@ on:
   # ONE WORKFLOW ON MERGE (founder 2026-10-30): a push to main starts this workflow and nothing else. Deployments are jobs
   # here (deploy-app, deploy-querydock, deploy-incidentius); deploy*.yml exist only as the reusable bodies and manual
   # redeploy buttons. Do not add another `push: main` or `workflow_run: CI` trigger: add a job.
-  # Manual runs allow the default CI checks and hosted Cloud Logging E2E lane. `live_lane` also runs one lane that is
-  # otherwise conditional: the live smokes and the AdventureWorks journey have no workflow of their own any more.
+  # Manual runs allow the default CI checks and the hosted Cloud Logging and first-cloud-project E2E lanes. `live_lane` also
+  # runs one lane that is otherwise conditional: the live smokes and the AdventureWorks journey have no workflow of their own any more.
   workflow_dispatch:
     inputs:
       live_lane:
@@ -39,8 +39,12 @@ permissions:
 # (v0.109.0+). Bump it with the app; see apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
 env:
   DATATUG_CLI_REF: v0.113.0
+  # The datatug-cloud commit e2e-first-cloud-project builds and runs: a full SHA, because that service is not versioned
+  # (no tags, no releases) and its main must not be able to turn this repository's CI red. Bump it deliberately, with the
+  # app change that needs it; a bump touches this file, so the lane runs on that pull request.
+  DATATUG_CLOUD_REF: ae26fc2ae5bc3d64da624cf272612d04bb780e86
   # Offline lanes serve the bundle an `app-bundle-*` job built instead of rebuilding it; see the Playwright configs. Lanes that
-  # need a development or emulator build (browser providers, checkout, cards, showcase) do not read this.
+  # need a development or emulator build (browser providers, checkout, cards, showcase, first cloud project) do not read this.
   DATATUG_E2E_PREBUILT: '1'
 
 # Job guards use !cancelled() so normal cancellation can stop a superseded run.
@@ -414,8 +418,7 @@ jobs:
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm nx run datatug-main:typecheck-spec
 
-      # The opt-in whole-journey e2e (first-cloud-project-journey) needs a datatug-cloud binary to run, so CI only
-      # typechecks its spec and config.
+      # The job e2e-first-cloud-project runs this spec; this catches a type error on a lane pull request, which skips it.
       - name: nx typecheck-first-cloud-project-e2e app
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm nx run datatug-app:typecheck-first-cloud-project-e2e
@@ -451,10 +454,11 @@ jobs:
       - name: DemoDB guard unit tests, mutation check, public OVDB proxy and static preview tests
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: |
-          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./apps/datatug-app/e2e/helpers/ts-extensionless.mjs --test apps/datatug-app/e2e/helpers/demodb-guard-logic.unit.ts apps/datatug-app/e2e/helpers/demodb-guard-state.unit.ts apps/datatug-app/e2e/helpers/demodb-request-reporter.unit.ts apps/datatug-app/e2e/helpers/live-fetch-headers.unit.ts apps/datatug-app/e2e/helpers/fake-github.unit.ts apps/datatug-app/e2e/helpers/github-pins.unit.ts apps/datatug-app/e2e/helpers/fetch-github-pins.unit.ts apps/datatug-app/e2e/browser-providers/account-api-guard.unit.ts apps/datatug-app/e2e/browser-providers/cleanup.unit.ts apps/datatug-app/e2e/browser-providers/fixture-process.unit.ts apps/datatug-app/e2e/browser-providers/global-setup.unit.ts apps/datatug-app/e2e/browser-providers/libsql-fixture.unit.ts
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./apps/datatug-app/e2e/helpers/ts-extensionless.mjs --test apps/datatug-app/e2e/helpers/demodb-guard-logic.unit.ts apps/datatug-app/e2e/helpers/demodb-guard-state.unit.ts apps/datatug-app/e2e/helpers/demodb-request-reporter.unit.ts apps/datatug-app/e2e/helpers/live-fetch-headers.unit.ts apps/datatug-app/e2e/helpers/flaky-reporter.unit.ts apps/datatug-app/e2e/helpers/fake-github.unit.ts apps/datatug-app/e2e/helpers/github-pins.unit.ts apps/datatug-app/e2e/helpers/fetch-github-pins.unit.ts apps/datatug-app/e2e/browser-providers/account-api-guard.unit.ts apps/datatug-app/e2e/browser-providers/cleanup.unit.ts apps/datatug-app/e2e/browser-providers/fixture-process.unit.ts apps/datatug-app/e2e/browser-providers/global-setup.unit.ts apps/datatug-app/e2e/browser-providers/libsql-fixture.unit.ts
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mutate-demodb-guard.mjs
           node --test tools/public-ovdb-proxy.unit.cjs
           node --test tools/serve-datatug-preview.test.mjs
+          node --test tools/assert-playwright-report.test.mjs
           node --test tools/public-route-payload.test.cjs
           node --test tools/e2e-startup-contract.test.cjs
 
@@ -766,6 +770,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload checkout journey traces
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -847,6 +853,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload hosted Cloud Logging browser results
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && failure() }}
@@ -854,6 +862,216 @@ jobs:
         with:
           name: datatug-cloud-logs-e2e-results
           path: coverage/apps/datatug-cloud-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The first DataTug Cloud project, whole journey (AC whole-journey-e2e) and invite sign-in: the real datatug-cloud
+  # service at DATATUG_CLOUD_REF against the Firebase Auth and Firestore emulators. The spec skips itself without
+  # DATATUG_CLOUD_BIN and Playwright then exits 0, so the report check requires at least seven passed and none skipped or
+  # failed. Its app build swaps in its own environment file, so the Angular dev server in its Playwright config builds it
+  # and it needs no app-bundles output. See apps/datatug-app/e2e/README.md "First DataTug Cloud project".
+  e2e-first-cloud-project:
+    if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
+    # Not in deploy-gate yet, so a failure cannot stop deploy-app or deploy-querydock, which need only that gate. This keeps
+    # the run green for what does read its conclusion: workflow-baseline.py and nx-set-shas take the last successful run on
+    # main as their base, and pr-verdict.py reuses only a successful run, on a verified parent. So a failure here does not
+    # cost the next merges their reuse, and a merge that reuses a verdict does not rerun this lane: its result is on the pull
+    # request. Remove this when the lane joins the gate.
+    continue-on-error: true
+    # Seven tests at the config's 5-minute limit, plus about 10 minutes of cold setup.
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    needs: [preflight]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - name: Require successful preflight
+        run: test '${{ needs.preflight.result }}' = success
+      - name: Docs-only or already verified; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Docs-only change or verdict reused from the pull request; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && github.event_name != 'workflow_dispatch' }}
+        uses: nrwl/nx-set-shas@v5
+
+      # Same scope as the affected e2e lanes, plus this file, which holds the datatug-cloud pin (nx does not see it).
+      # A manual run always runs. Every step below is gated on this answer, and the report check cannot pass without a run.
+      - name: Decide whether this change can affect the journey
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            run=true
+          elif [ -n "$(git diff --name-only "$NX_BASE" "$NX_HEAD" -- .github/workflows/ci.yml)" ]; then
+            run=true
+          else
+            projects="$(pnpm exec nx show projects --affected --base="$NX_BASE" --head="$NX_HEAD" --json)"
+            run="$(PROJECTS_JSON="$projects" node -e 'process.stdout.write(String(JSON.parse(process.env.PROJECTS_JSON).includes("datatug-app")))')"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = false ]; then
+            echo 'The app and the datatug-cloud pin are unchanged; the whole-journey e2e did not run.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Cache GitHub pin checkouts
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - name: Restore DemoDB fixtures
+        if: steps.scope.outputs.run == 'true'
+        id: demodb-fixtures
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
+
+      - name: Install Playwright browsers
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
+
+      - name: Set up Java for Firebase Auth and Firestore emulators
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # The binary is keyed on the pin, so a warm run needs no token, no Go and no compile.
+      - name: Restore datatug-cloud binary
+        if: steps.scope.outputs.run == 'true'
+        id: cloud-bin
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/datatug-cloud-bin
+          key: datatug-cloud-bin-v2-${{ env.DATATUG_CLOUD_REF }}
+
+      - name: Mint read-only DataTug token
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        id: datatug-read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23li26w131Kv6u3IdM
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+          owner: datatug
+          repositories: datatug-cloud,backend
+          permission-contents: read
+
+      # The sneat-co modules datatug-cloud's build reads at this pin. A bump that adds one fails the build, on that PR.
+      - name: Mint read-only Sneat modules token
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        id: sneat-read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23li26w131Kv6u3IdM
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+          owner: sneat-co
+          repositories: assetus,calendarius,commitius,contactus,listus,paymentus,sneat-bots,sneat-core-modules,sneat-ext-contracts,sneat-go-core,sneat-go-host,sneat-translations,trackus
+          permission-contents: read
+
+      - name: Check out datatug-cloud at the pin
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: datatug/datatug-cloud
+          ref: ${{ env.DATATUG_CLOUD_REF }}
+          token: ${{ steps.datatug-read.outputs.token }}
+          path: tmp/datatug-cloud-src
+          persist-credentials: false
+
+      - name: Set up Go for datatug-cloud
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: tmp/datatug-cloud-src/go.mod
+          # The binary cache above already covers warm runs.
+          cache: false
+
+      # The credentials live in this step's process environment only, never in a Git config or the journey's environment.
+      - name: Build datatug-cloud
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        working-directory: tmp/datatug-cloud-src
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: 'off'
+          GOPRIVATE: github.com/sneat-co,github.com/datatug/backend
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.datatug-read.outputs.token }}@github.com/datatug/backend.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/datatug/backend
+          GIT_CONFIG_KEY_1: url.https://x-access-token:${{ steps.sneat-read.outputs.token }}@github.com/sneat-co/.insteadOf
+          GIT_CONFIG_VALUE_1: https://github.com/sneat-co/
+        run: go build -trimpath -ldflags='-s -w' -o "$GITHUB_WORKSPACE/tmp/datatug-cloud-bin/datatug-cloud" ./cmd/datatug-cloud
+
+      - name: Save datatug-cloud binary
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/datatug-cloud-bin
+          key: ${{ steps.cloud-bin.outputs.cache-primary-key }}
+
+      - name: Run the first-cloud-project journey (real datatug-cloud)
+        if: steps.scope.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_CLOUD_BIN: ${{ github.workspace }}/tmp/datatug-cloud-bin/datatug-cloud
+        run: pnpm nx run datatug-app:e2e-first-cloud-project --skip-nx-cache
+
+      - name: Require the journey tests to have passed, none skipped
+        if: steps.scope.outputs.run == 'true'
+        run: node tools/assert-playwright-report.mjs coverage/apps/datatug-first-cloud-project/report.json 7
+
+      - name: Save DemoDB fixtures
+        if: ${{ always() && steps.scope.outputs.run == 'true' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
+
+      - name: Print DemoDB request report
+        if: ${{ always() && steps.scope.outputs.run == 'true' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload first-cloud-project traces
+        if: ${{ failure() && steps.scope.outputs.run == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: first-cloud-project-e2e-results
+          path: coverage/apps/datatug-first-cloud-project
           if-no-files-found: ignore
           retention-days: 7
 
@@ -965,6 +1183,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload app Playwright report and traces
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -1116,6 +1336,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload app Playwright report and traces
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -1247,6 +1469,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload QueryDock browser screenshots and failure traces
         if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -1372,6 +1596,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload query mobile WebKit Playwright report and traces
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -1490,6 +1716,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload demo SQLite e2e report
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -1604,6 +1832,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload Challenges e2e report, results and preflight receipt
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -1697,6 +1927,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload demo hand-off e2e report
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -1797,6 +2029,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       # Failure screenshots only. Playwright traces and the ownership record in
       # tmp/browser-providers can carry the run's fixture credentials and proxy
@@ -1818,8 +2052,9 @@ jobs:
   # outage there must not block shipping. Active runs admit this
   # gate despite dependency failures, then require exact success per lane;
   # agent-links alone may be skipped. Cancelled workflows stop this job too:
-  # deployment still requires successful whole CI and this exact-head gate.
-  # Add new lanes here.
+  # deployment still requires this exact-head gate.
+  # Add new lanes here. e2e-first-cloud-project joins once it has proven stable; until then its failure shows red on the
+  # job only, and neither blocks a merge nor stops a deploy.
   deploy-gate:
     name: deploy-gate
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
@@ -2000,7 +2235,7 @@ jobs:
           DATATUG_DEMO_DIR: ${{ github.workspace }}/datatug-demo-project/demo-project-1
           DATATUG_E2E_GITHUB_PINS: demo-agent
           DATATUG_E2E_LIVE_NETWORK: '1'
-        run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1 --grep @live-network
+        run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1 --retries=0 --grep @live-network
 
       - name: Download and verify Session continuity CLI
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -2032,6 +2267,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload Playwright report
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -2164,6 +2401,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload Playwright report
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
@@ -2279,6 +2518,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload AdventureWorks e2e report
         if: always()
@@ -2349,6 +2590,8 @@ jobs:
           reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
           if [ "${#reports[@]}" -eq 0 ]; then echo 'no request report was written'; fi
           for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+          # Unprefixed, so GitHub reads them as workflow commands: see e2e/helpers/ci-warning.ts.
+          if [ -f coverage/ci-warnings.txt ]; then cat coverage/ci-warnings.txt; fi
 
       - name: Upload PostgreSQL e2e report
         if: failure()
