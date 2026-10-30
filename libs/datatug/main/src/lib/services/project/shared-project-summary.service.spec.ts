@@ -144,6 +144,52 @@ describe('shared metadata auth and scope isolation', () => {
       streams[0].error({ code: 'permission-denied' });
       expect(values.at(-1)).toBeUndefined();
     });
+
+    it('re-reads the backend summary once, silently, on a token refresh, and keeps the Firestore read untouched', () => {
+      const alice = { uid: 'alice', providerId: 'google.com' };
+      const cloud = { id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true };
+      const summary = vi.fn(() => of(cloud));
+      backendSummary = summary;
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].error({ code: 'permission-denied' });
+      expect(states).toEqual(['pending', 'ready']);
+      expect(summary).toHaveBeenCalledTimes(1);
+      emitAuthTokenRefresh(auth, alice, 't2', 't1');
+      // Exactly one backend re-read, no Firestore re-read, and no pending (an unchanged answer emits nothing).
+      expect(summary).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(states).toEqual(['pending', 'ready']);
+    });
+
+    it('surfaces failed when the backend refuses the re-read at refresh time (revoked access)', () => {
+      const alice = { uid: 'alice', providerId: 'google.com' };
+      let refused = false;
+      backendSummary = vi.fn(() =>
+        refused
+          ? throwError(() => ({ status: 403 }))
+          : of({ id: 'same', title: 'My first project', access: 'private', dedicatedSpace: true }),
+      );
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].error({ code: 'permission-denied' });
+      expect(states.at(-1)).toBe('ready');
+      refused = true;
+      emitAuthTokenRefresh(auth, alice, 't2', 't1');
+      expect(states).toEqual(['pending', 'ready', 'failed']);
+    });
+
+    it('emits a changed backend summary from the re-read', () => {
+      const alice = { uid: 'alice', providerId: 'google.com' };
+      let title = 'Before';
+      backendSummary = vi.fn(() => of({ id: 'same', title, access: 'private', dedicatedSpace: true }));
+      const titles: (string | undefined)[] = [];
+      service.watch(a).subscribe((v) => titles.push(v?.title));
+      streams[0].error({ code: 'permission-denied' });
+      title = 'After';
+      emitAuthTokenRefresh(auth, alice, 't2', 't1');
+      expect(titles).toEqual([undefined, 'Before', 'After']);
+    });
   });
   describe('watchStatus', () => {
     it('is pending through the whole Firebase restore, never failed, then ready on the summary', () => {

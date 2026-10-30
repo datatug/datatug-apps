@@ -38,6 +38,9 @@ export type ProjectSummaryStatus =
 const PENDING: ProjectSummaryStatus = { status: 'pending' };
 const FAILED: ProjectSummaryStatus = { status: 'failed' };
 
+/** Which read produced a summary: the Firestore rules read (a live listener) or the backend's one-shot `project_summary`. */
+type SummarySource = 'rules' | 'backend';
+
 /** How long an authenticated summary read may take to answer before it counts as failed. */
 export const SUMMARY_READ_TIMEOUT_MS = 20_000;
 
@@ -92,12 +95,16 @@ export class SharedProjectSummaryService {
     let watch = this.watches.get(key);
     if (!watch) {
       watch = defer(() => {
-        // The summary this watch last delivered, and for whom, and the user whose authenticated read is live. Firebase
-        // refreshes an ID token by re-emitting the auth state for the same user (`onIdTokenChanged`: authenticating,
-        // then authenticated with the new token). Those states are dropped before the switchMap, so the live read
-        // and its Firestore listener carry on through the refresh and an open page keeps its summary (and admission,
-        // and unsaved work). A missing user, another user, or a failed read drops it at once.
-        let held: { user: string; summary: IProjectSummary } | undefined;
+        // The summary this watch last delivered, for whom and from which read, and the user whose authenticated read
+        // is live. Firebase refreshes an ID token by re-emitting the auth state for the same user
+        // (`onIdTokenChanged`: authenticating, then authenticated with the new token). The not-yet-authenticated state
+        // is dropped before the switchMap, so the live read carries on and an open page keeps its summary (and
+        // admission, and unsaved work). On the new token a Firestore listener simply carries on; a summary from the
+        // backend's one-shot `project_summary` is read again, silently, so a revoked access shows at refresh time. A
+        // missing user, another user, or a failed read drops it at once.
+        let held:
+          | { user: string; summary: IProjectSummary; source: SummarySource }
+          | undefined;
         let reading: string | undefined;
         return this.auth.authState.pipe(
           map((state) => {
@@ -112,42 +119,62 @@ export class SharedProjectSummaryService {
                 : undefined,
             };
           }),
-          // Same user as the live read: a not-yet-authenticated state is a token refresh in progress, and an
-          // authenticated one only adds a new token once that read has answered. A read that has not produced a
-          // summary yet (or failed) is read again on the new token.
-          filter(
-            ({ state, user }) =>
-              !user ||
-              user !== reading ||
-              (state.status === 'authenticated' && held?.user !== user),
-          ),
+          filter(({ state, user }) => {
+            if (!user || user !== reading) return true;
+            // Same user as the live read: a token refresh in progress.
+            if (state.status !== 'authenticated') return false;
+            // A new token. A read with no summary yet (or a failed one) is read again; a held backend summary is
+            // re-checked; a held Firestore listener carries on.
+            return held?.user !== user || held.source === 'backend';
+          }),
           // Every other session/auth transition cancels old delivery and clears its replay, even for the same UID.
           switchMap(({ state, user }) => {
+            const recheck =
+              state.status === 'authenticated' &&
+              !!user &&
+              held?.user === user &&
+              held.source === 'backend'
+                ? held
+                : undefined;
             held = undefined;
             if (state.status !== 'authenticated' || !user) {
               reading = undefined;
               return of(PENDING);
             }
             reading = user;
-            const read$: Observable<ProjectSummaryStatus> = this.store
-              .getSharedProjectSummary(frozenRef)
-              .pipe(
-                map((summary): ProjectSummaryStatus =>
-                  summary ? { status: 'ready', summary } : FAILED,
-                ),
-                // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
-                // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
-                catchError(() => this.backendSummary(frozenRef)),
-              );
+            let source: SummarySource = 'rules';
+            const backend$ = this.backendSummary(frozenRef).pipe(
+              tap(() => (source = 'backend')),
+            );
+            const read$: Observable<ProjectSummaryStatus> = recheck
+              ? backend$
+              : this.store.getSharedProjectSummary(frozenRef).pipe(
+                  map((summary): ProjectSummaryStatus =>
+                    summary ? { status: 'ready', summary } : FAILED,
+                  ),
+                  // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
+                  // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
+                  catchError(() => backend$),
+                );
             const timed$ = failedAfterTimeout(read$).pipe(
               tap((result) => {
                 held =
                   result.status === 'ready'
-                    ? { user, summary: result.summary }
+                    ? { user, summary: result.summary, source }
                     : undefined;
               }),
             );
-            return timed$.pipe(startWith(PENDING));
+            if (!recheck) return timed$.pipe(startWith(PENDING));
+            // The kept path: the held summary stays the current value while it is re-checked (no pending), and an
+            // unchanged answer emits nothing; a changed or refused one does.
+            const previous = JSON.stringify(recheck.summary);
+            return timed$.pipe(
+              filter(
+                (result) =>
+                  result.status !== 'ready' ||
+                  JSON.stringify(result.summary) !== previous,
+              ),
+            );
           }),
         );
       }).pipe(
