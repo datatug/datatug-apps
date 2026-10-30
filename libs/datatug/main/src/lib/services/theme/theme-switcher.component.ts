@@ -60,8 +60,9 @@ import { isThemeMode, ThemeService } from './theme.service';
       max-width: 20rem;
       container-type: inline-size;
     }
-    ion-segment {
+    ion-segment.theme-switcher {
       --background: transparent;
+      background: transparent;
     }
     ion-segment-button {
       min-height: 44px;

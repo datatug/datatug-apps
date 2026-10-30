@@ -188,7 +188,7 @@ async function importSnapshot(page: Page, value: unknown) {
 }
 async function editor(page: Page, label: string, sql: string) {
   if (label === 'Schema' || label === 'Seed') {
-    await page.getByRole('tab', { name: label, exact: true }).click();
+    await page.locator(`#${label.toLowerCase()}-editor-tab`).click();
   }
   const field = page.getByRole('textbox', { name: label, exact: true });
   await field.fill(sql);
@@ -450,7 +450,7 @@ for (const width of [390, 1280])
         value.schemaSql +
           ' CREATE TABLE ports (id INTEGER PRIMARY KEY, name TEXT);',
       );
-      await page.getByRole('tab', { name: 'Seed', exact: true }).click();
+      await page.locator('#seed-editor-tab').click();
       // Real file picker input feeds the shared editor and keyed multi-table importer.
       await page
         .locator('input[type=file]')

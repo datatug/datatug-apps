@@ -381,9 +381,9 @@ test('homepage: both snippet action placements are accessible and keep the heade
       const brand = await page.locator('.workspace-brand-group').boundingBox();
       const brandContent = await page.locator('.workspace-brand').boundingBox();
       const headerActions = await header
-        .locator('.workspace-heading > ion-buttons')
-        .boundingBox();
-      if (!heading || !theme || !brand || !brandContent || !headerActions)
+        .locator('.workspace-heading > ion-buttons ion-button')
+        .all();
+      if (!heading || !theme || !brand || !brandContent)
         throw new Error('Header geometry is unavailable');
       expect(
         Math.abs(theme.x + theme.width / 2 - (heading.x + heading.width / 2)),
@@ -394,13 +394,6 @@ test('homepage: both snippet action placements are accessible and keep the heade
       expect(
         Math.abs(brand.y + brand.height / 2 - (theme.y + theme.height / 2)),
       ).toBeLessThanOrEqual(2);
-      expect(
-        Math.abs(
-          headerActions.y +
-            headerActions.height / 2 -
-            (theme.y + theme.height / 2),
-        ),
-      ).toBeLessThanOrEqual(2);
       type Bounds = { x: number; y: number; width: number; height: number };
       const overlaps = (a: Bounds, b: Bounds) =>
         a.x < b.x + b.width &&
@@ -408,10 +401,20 @@ test('homepage: both snippet action placements are accessible and keep the heade
         a.y < b.y + b.height &&
         b.y < a.y + a.height;
       expect(overlaps(brand, theme)).toBe(false);
-      expect(overlaps(headerActions, theme)).toBe(false);
-      expect(overlaps(brand, headerActions)).toBe(false);
       expect(brandContent.x + brandContent.width).toBeLessThanOrEqual(theme.x);
-      for (const group of [brand, theme, headerActions]) {
+      const actionBounds: Bounds[] = [];
+      for (const action of headerActions) {
+        const box = await action.boundingBox();
+        if (!box) throw new Error('Header action geometry is unavailable');
+        expect(
+          Math.abs(box.y + box.height / 2 - (theme.y + theme.height / 2)),
+        ).toBeLessThanOrEqual(2);
+        expect(overlaps(box, theme)).toBe(false);
+        expect(overlaps(brand, box)).toBe(false);
+        actionBounds.push(box);
+      }
+      await expect(header.locator('.footer-focus')).toHaveCount(0);
+      for (const group of [brand, theme, ...actionBounds]) {
         expect(group.x).toBeGreaterThanOrEqual(heading.x);
         expect(group.x + group.width).toBeLessThanOrEqual(
           heading.x + heading.width,
@@ -811,7 +814,7 @@ test('homepage: RU documents, examples refresh, exact engine entries and no auto
   );
 });
 
-test('editor layouts preserve SQL, span content width and keep Focus controls above the workbench', async ({
+test('homepage: editor layouts preserve SQL, width and Focus order', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -822,13 +825,14 @@ test('editor layouts preserve SQL, span content width and keep Focus controls ab
   await expect(schema).toBeVisible();
   const schemaSql = (await schema.textContent()) + '\n-- preserve schema';
   await schema.fill(schemaSql);
-  await page.getByRole('tab', { name: 'Seed', exact: true }).click();
+  await page.locator('#seed-editor-tab').click();
   const seedSql = (await seed.textContent()) + '\n-- preserve seed';
   await seed.fill(seedSql);
   const querySql = (await query.textContent()) + '\n-- preserve query';
   await query.fill(querySql);
   await query.press('ControlOrMeta+End');
-  await query.pressSequentially('x');
+  await query.press('Backspace');
+  const editedQuerySql = querySql.slice(0, -1);
   const inputBox = await page.locator('.input-card').boundingBox();
   const queryBox = await page.locator('.query-card').boundingBox();
   const resultsBox = await page.locator('.results-card').boundingBox();
@@ -843,18 +847,18 @@ test('editor layouts preserve SQL, span content width and keep Focus controls ab
     .click();
   await expect(page.locator('.query-card')).toHaveCount(1);
   await expect(page.locator('.query-card ion-item-divider')).toBeHidden();
-  await expect(query).toHaveText(querySql + 'x');
+  await expect(query).toHaveText(editedQuerySql);
   const tabbedBox = await page.locator('.input-card').boundingBox();
   if (!tabbedBox) throw new Error('Tabbed editor geometry unavailable');
   expect(Math.abs(tabbedBox.width - columnsBox.width)).toBeLessThanOrEqual(2);
-  await page.getByRole('tab', { name: 'Schema', exact: true }).click();
+  await page.locator('#schema-editor-tab').click();
   await expect(schema).toHaveText(schemaSql);
-  await page.getByRole('tab', { name: 'Seed', exact: true }).click();
+  await page.locator('#seed-editor-tab').click();
   await expect(seed).toHaveText(seedSql);
   await page
     .getByRole('button', { name: 'Move Query to right column', exact: true })
     .click();
-  await expect(query).toHaveText(querySql + 'x');
+  await expect(query).toHaveText(editedQuerySql);
   await query.press('ControlOrMeta+z');
   await expect(query).toHaveText(querySql);
   await expect(page.locator('.query-card .query-card-footer')).toBeVisible();
@@ -879,7 +883,7 @@ test('editor layouts preserve SQL, span content width and keep Focus controls ab
 });
 
 for (const pane of ['Schema', 'Seed']) {
-  test(`tabbed ${pane} retains visible execution status and Cancel`, async ({
+  test(`homepage: tabbed ${pane} retains status and Cancel`, async ({
     page,
     context,
   }) => {
@@ -907,7 +911,7 @@ for (const pane of ['Schema', 'Seed']) {
       await page
         .getByRole('button', { name: 'Move Query into tabs', exact: true })
         .click();
-      await page.getByRole('tab', { name: pane, exact: true }).click();
+      await page.locator(`#${pane.toLowerCase()}-editor-tab`).click();
       await page
         .locator('ion-footer')
         .getByRole('button', { name: 'Quick Run', exact: true })
