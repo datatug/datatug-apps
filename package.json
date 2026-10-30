@@ -17,7 +17,8 @@
     "test:wrangler-routes": "node --test scripts/wrangler-routes.test.mjs",
     "check:demo-sqlite-catalog": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-demo-sqlite-catalog.mjs",
     "check:demo-postgresql-catalog": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-demo-postgresql-catalog.mjs",
-    "test:checkout-flow": "node --test tools/checkout-flow.test.mjs"
+    "test:checkout-flow": "node --test tools/checkout-flow.test.mjs",
+    "test:serve-datatug-preview": "node --test tools/serve-datatug-preview.test.mjs"
   },
   "private": true,
   "dependencies": {
@@ -38,7 +39,12 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.15",
-    "@dalgo/core": "github:dal-go/dalgo-js#99165e9e1a39c32abee2b39d6395677843bc3559",
+    "@dal-go/dalgo2couchdb": "github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/couchdb",
+    "@dal-go/dalgo2libsql": "github:dal-go/dalgo-http-adapters#e11201c8e833442b3dd493cbb078974951908bf1&path:/packages/libsql",
+    "@dal-go/dalgo2postgrest": "github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/postgrest",
+    "@dalgo/adapter-runtime": "github:dal-go/dalgo-http-adapters#e11201c8e833442b3dd493cbb078974951908bf1&path:/packages/adapter-runtime",
+    "@dalgo/core": "github:dal-go/dalgo-js#c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7",
+    "@dalgo/firestore": "github:dal-go/dalgo-http-adapters#f6a83966646f94d88b62653daeab1b91f95c1efa&path:/packages/firestore",
     "@dalgo/indexeddb": "github:dal-go/dalgo-http-adapters#519665be7bab21bae3c388eb2395afb8b6df1be9&path:/packages/indexeddb",
     "@dalgo/ovdb": "github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/ovdb",
     "@dalgo/sqlite-sql": "github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-sql",

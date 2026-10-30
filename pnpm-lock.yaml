@@ -170,7 +170,7 @@ overrides:
   vite@>=8.0.0 <8.3.3: 8.3.5
 
 patchedDependencies:
-  happy-dom@21.0.4: f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa
+  happy-dom@21.0.4: e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599
 
 importers:
 
@@ -227,21 +227,36 @@ importers:
       '@codemirror/view':
         specifier: 6.43.15
         version: 6.43.15
+      '@dal-go/dalgo2couchdb':
+        specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/couchdb
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dal-go/dalgo2libsql':
+        specifier: github:dal-go/dalgo-http-adapters#e11201c8e833442b3dd493cbb078974951908bf1&path:/packages/libsql
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dal-go/dalgo2postgrest':
+        specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/postgrest
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/adapter-runtime':
+        specifier: github:dal-go/dalgo-http-adapters#e11201c8e833442b3dd493cbb078974951908bf1&path:/packages/adapter-runtime
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/core':
-        specifier: github:dal-go/dalgo-js#99165e9e1a39c32abee2b39d6395677843bc3559
-        version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+        specifier: github:dal-go/dalgo-js#c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+        version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      '@dalgo/firestore':
+        specifier: github:dal-go/dalgo-http-adapters#f6a83966646f94d88b62653daeab1b91f95c1efa&path:/packages/firestore
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)
       '@dalgo/indexeddb':
         specifier: github:dal-go/dalgo-http-adapters#519665be7bab21bae3c388eb2395afb8b6df1be9&path:/packages/indexeddb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/ovdb':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/ovdb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/sqlite-sql':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-sql
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/sqlite-wasm':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-wasm
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@sqlite.org/sqlite-wasm@3.54.1-build1)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@sqlite.org/sqlite-wasm@3.54.1-build1)
       '@duckdb/duckdb-wasm':
         specifier: 1.33.1-dev57.0
         version: 1.33.1-dev57.0
@@ -286,7 +301,7 @@ importers:
         version: 1.2.5
       '@openvaultdb/inprocess':
         specifier: github:openvaultdb/openvaultdb-ts#2824d393cc4e7f5b5a11dc54c53f955c41d07387&path:/packages/inprocess
-        version: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@pgsql/parser':
         specifier: 1.6.2
         version: 1.6.2
@@ -548,7 +563,7 @@ importers:
         version: 15.34.1(@types/node@24.19.2)(supports-color@10.2.2)
       happy-dom:
         specifier: 21.0.4
-        version: 21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa)
+        version: 21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599)
       jiti:
         specifier: 2.7.0
         version: 2.7.0
@@ -581,7 +596,7 @@ importers:
         version: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1)
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
       wrangler:
         specifier: 4.154.0
         version: 4.154.0(@types/node@24.19.2)
@@ -2307,10 +2322,49 @@ packages:
   '@dabh/diagnostics@2.0.8':
     resolution: {integrity: sha512-R4MSXTVnuMzGD7bzHdW2ZhhdPC/igELENcq5IjEverBvq5hn1SXCWcsi6eSsdWP0/Ur+SItRRjAktmdoX/8R/Q==}
 
-  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
-    resolution: {gitHosted: true, integrity: sha512-4/mXXq+vUFYviUaGmxzlmUoxxCC02xnegJhnK+fI0EJ4aNv1b3y2XA+qCCNNOEW3yGwirs8ccf4/bamubjTOgg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559}
-    version: 0.7.4
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb':
+    resolution: {gitHosted: true, integrity: sha512-zV7sQ7QSyb8MhryWC6KjSavtfqC2HpNFy+646QM0pngsOunt0d33Qeosjgyhyi/SIndUgBcq0qoLhbzDWPtLgQ==, path: /packages/couchdb, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad}
+    version: 0.1.0
+    engines: {node: '>=22.13'}
+    peerDependencies:
+      '@dalgo/adapter-runtime': '>=0.1.0 <1.0.0'
+      '@dalgo/core': '>=0.7.4 <0.9.0'
+
+  '@dal-go/dalgo2libsql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql':
+    resolution: {gitHosted: true, integrity: sha512-udkQF7Zfgko/5LKsZ/YU+xAIbvUhurNxGqGfVLReDnQKAEWonmeAq7LD8OsdVrKLhXnDAUIi5JyLjuYkjrwWAQ==, path: /packages/libsql, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1}
+    version: 0.1.0
+    engines: {node: '>=24'}
+    peerDependencies:
+      '@dalgo/adapter-runtime': '>=0.1.0 <1.0.0'
+      '@dalgo/core': '>=0.7.4 <0.9.0'
+
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest':
+    resolution: {gitHosted: true, integrity: sha512-zV7sQ7QSyb8MhryWC6KjSavtfqC2HpNFy+646QM0pngsOunt0d33Qeosjgyhyi/SIndUgBcq0qoLhbzDWPtLgQ==, path: /packages/postgrest, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad}
+    version: 0.1.0
+    engines: {node: '>=24'}
+    peerDependencies:
+      '@dalgo/adapter-runtime': '>=0.1.0 <1.0.0'
+      '@dalgo/core': '>=0.7.4 <0.9.0'
+
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime':
+    resolution: {gitHosted: true, integrity: sha512-udkQF7Zfgko/5LKsZ/YU+xAIbvUhurNxGqGfVLReDnQKAEWonmeAq7LD8OsdVrKLhXnDAUIi5JyLjuYkjrwWAQ==, path: /packages/adapter-runtime, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1}
+    version: 0.1.0
     engines: {node: '>=20'}
+    peerDependencies:
+      '@dalgo/core': '>=0.7.4 <0.9.0'
+
+  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7':
+    resolution: {gitHosted: true, integrity: sha512-AuHjjKVxMJckOvSy/2haTpJb92OypxlIAst4nVQkNgMkGpx60uMwztyQvL+JEeT5748QR2Ni1275SgKkzr4Ltg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7}
+    version: 0.8.0
+    engines: {node: '>=20'}
+
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore':
+    resolution: {gitHosted: true, integrity: sha512-mhr18VaARy5Me/VG0R5+xuuR+Dyp8NoQoiQxhHR0YsKVU4XoT0NB2Sr7igxE1/7zJpOs2IC5nsnMj2elVuLA6g==, path: /packages/firestore, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa}
+    version: 0.3.0
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@dalgo/core': '>=0.8.0 <0.9.0'
+      firebase: ^12.19.0
 
   '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb':
     resolution: {gitHosted: true, integrity: sha512-EtYCb/hij2MzP/C5seshCy/r0t5GSJbujSMrmx6LRi/suoqZFnTIYX0xv0MwuOP/NxcBiHPlsLNsmnMNLqi+Og==, path: /packages/indexeddb, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9}
@@ -11461,7 +11515,7 @@ snapshots:
       '@analogjs/vite-plugin-angular': 2.9.2(66825c80d46ef16f20243ad5dacb2b7b)
       '@angular-devkit/architect': 0.2202.4(chokidar@5.0.0)
       '@angular-devkit/schematics': 22.2.4(chokidar@5.0.0)
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
 
   '@angular-devkit/architect@0.2202.3(chokidar@5.0.0)':
     dependencies:
@@ -11740,7 +11794,7 @@ snapshots:
       ng-packagr: 22.2.5(@angular/compiler-cli@22.2.3(@angular/compiler@22.2.3)(typescript@6.0.3))(@volar/typescript@2.4.28(typescript@6.0.3))(oxc-resolver@11.23.0)(supports-color@10.2.2)(tslib@2.8.1)(typescript@6.0.3)
       postcss: 8.5.28
       rollup: 4.62.2
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@types/node'
       - '@vitejs/devtools'
@@ -11796,7 +11850,7 @@ snapshots:
       ng-packagr: 22.2.5(@angular/compiler-cli@22.2.3(@angular/compiler@22.2.3)(typescript@6.0.3))(@volar/typescript@2.4.28(typescript@6.0.3))(oxc-resolver@11.23.0)(supports-color@10.2.2)(tslib@2.8.1)(typescript@6.0.3)
       postcss: 8.5.31
       rollup: 4.62.2
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@types/node'
       - '@vitejs/devtools'
@@ -13635,27 +13689,51 @@ snapshots:
       enabled: 2.0.0
       kuler: 2.0.0
 
-  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
+    dependencies:
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+
+  '@dal-go/dalgo2libsql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
+    dependencies:
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
+    dependencies:
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
+    dependencies:
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+
+  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7':
     dependencies:
       yaml: 2.9.1
 
-  '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      firebase: 13.1.0
 
-  '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+
+  '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
+    dependencies:
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       yaml: 2.9.1
 
-  '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
+  '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
-      '@dalgo/sqlite-sql': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      '@dalgo/sqlite-sql': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
     optionalDependencies:
       '@sqlite.org/sqlite-wasm': 3.54.1-build1
 
@@ -15350,7 +15428,7 @@ snapshots:
     optionalDependencies:
       '@nx/eslint': 24.0.2(@babel/traverse@7.29.7(supports-color@10.2.2))(@swc-node/register@1.12.1(@swc/core@1.16.20(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@10.2.2)(typescript@6.0.3))(@swc/core@1.16.20(@swc/helpers@0.5.23))(@zkochan/js-yaml@0.0.7)(eslint@10.13.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.0.2(@swc-node/register@1.12.1(@swc/core@1.16.20(@swc/helpers@0.5.23))(@swc/types@0.1.28)(supports-color@10.2.2)(typescript@6.0.3))(@swc/core@1.16.20(@swc/helpers@0.5.23)))(supports-color@10.2.2)
       vite: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1)
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@babel/traverse'
       - '@swc-node/register'
@@ -15386,9 +15464,9 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.39.0': {}
 
-  '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       yaml: 2.9.1
 
   '@oslojs/encoding@1.1.0': {}
@@ -16894,7 +16972,7 @@ snapshots:
       obug: 3.0.0
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
 
   '@vitest/istanbul-lib-coverage@1.0.2': {}
 
@@ -16925,7 +17003,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
 
   '@vitest/utils@5.0.5':
     dependencies:
@@ -19292,7 +19370,7 @@ snapshots:
       ufo: 1.6.4
       uncrypto: 0.1.3
 
-  happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa):
+  happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599):
     dependencies:
       '@types/node': 24.19.2
       '@types/whatwg-mimetype': 3.0.2
@@ -22583,7 +22661,7 @@ snapshots:
     optionalDependencies:
       vite: 8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.106.1)(sass@1.106.1)(terser@5.51.2)(yaml@2.9.1)
 
-  vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1)):
+  vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599))(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.0.5(vite@8.3.5(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.51.2)(yaml@2.9.1))
@@ -22604,7 +22682,7 @@ snapshots:
       '@types/node': 24.19.2
       '@vitest/coverage-v8': 5.0.5(vitest@5.0.5)
       '@vitest/ui': 5.0.5(vitest@5.0.5)
-      happy-dom: 21.0.4(patch_hash=f0d8ce460ccf4bf5d989d83d2b38a3a8be0df3e73c6f7629f4e8e9498c1fdfaa)
+      happy-dom: 21.0.4(patch_hash=e8d80ef8fe55a5b46861aa64201a577fc637eeadac09f64eb946ed08ccd06599)
     transitivePeerDependencies:
       - msw
 

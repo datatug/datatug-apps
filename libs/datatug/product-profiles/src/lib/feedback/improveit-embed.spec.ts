@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Window as BrowserWindow } from 'happy-dom';
 import { ImproveItEmbed, type FeedbackConfig } from './improveit-embed';
 
-// Frozen producer SDK contract. Producer deployment and exact-byte live verification precede this consumer release.
+// Reviewed producer candidate bytes. Producer deployment and exact-byte live verification precede consumer release.
 import source from './improveit-widget.production.fixture.txt?raw';
 const config: FeedbackConfig = {
   space: 'ao58m',
@@ -10,7 +10,10 @@ const config: FeedbackConfig = {
   origins: ['https://datatug.app'],
 };
 const windows: BrowserWindow[] = [];
-function setup(url = 'https://datatug.app/sql/#s=private') {
+function setup(
+  url = 'https://datatug.app/sql/#s=private',
+  eligible: () => boolean = () => true,
+) {
   const browser = new BrowserWindow({
     url,
     settings: {
@@ -39,7 +42,15 @@ function setup(url = 'https://datatug.app/sql/#s=private') {
   });
   const ready = vi.fn(),
     failed = vi.fn();
-  const embed = new ImproveItEmbed(doc, win, config, ready, failed);
+  const embed = new ImproveItEmbed(
+    doc,
+    win,
+    config,
+    ready,
+    failed,
+    undefined,
+    eligible,
+  );
   const script = () =>
     doc.querySelector<HTMLScriptElement>(
       'script[src="https://improveit.now/widget.js"]',
@@ -86,7 +97,7 @@ afterEach(() => {
 
 it('pins the frozen producer SDK contract fixture', () => {
   expect(createHash('sha256').update(source).digest('hex')).toBe(
-    'd08c13b6124ed09299b0783db646fb58eb2e6a3ef3d850232accc9315dbada23',
+    'a0d1d885b2ac5dd95a323471f9caa9e14ad97388dbad70c6986ce0e230bb0e33',
   );
 });
 it('loads no script for protected cold boots or unregistered origins', () => {
@@ -104,6 +115,7 @@ it.each([
   const { win, embed, script, load, roots } = setup();
   vi.spyOn(win.navigator, 'language', 'get').mockReturnValue(language);
   embed.setEnabled(true);
+  embed.open();
   expect(script()?.dataset['lang']).toBe(expected);
   load();
   embed.open();
@@ -116,6 +128,7 @@ it.each([
 it('initializes the real lazy widget with identity/static screen only and opens its real dialog', () => {
   const { embed, script, load, ready, roots } = setup();
   embed.setEnabled(true);
+  embed.open();
   expect(script()?.dataset).toMatchObject({
     space: config.space,
     app: config.app,
@@ -136,7 +149,7 @@ it('initializes the real lazy widget with identity/static screen only and opens 
   expect(ready).toHaveBeenLastCalledWith(true);
   const frame = roots[0].querySelector('iframe');
   const dialog = roots[0].querySelector('dialog');
-  expect(frame?.getAttribute('src')).toBeNull();
+  expect(dialog?.open).toBe(true);
   embed.open();
   expect(dialog?.open).toBe(true);
   expect(frame?.referrerPolicy).toBe('no-referrer');
@@ -144,6 +157,7 @@ it('initializes the real lazy widget with identity/static screen only and opens 
     ['app', config.app],
     ['space', config.space],
     ['screen', 'app'],
+    ['theme', 'light'],
   ]);
 });
 it.each([true, false])(
@@ -151,6 +165,7 @@ it.each([true, false])(
   (sameIdentity) => {
     const { win, doc, embed, script, load, roots, ready } = setup();
     embed.setEnabled(true);
+    embed.open();
     const ours = script();
     if (!ours) throw new Error('Our loader did not start');
     const foreign = doc.createElement('script');
@@ -182,6 +197,7 @@ it.each(['app', 'space'] as const)(
   (field) => {
     const { win, embed, script, load, roots, ready } = setup();
     embed.setEnabled(true);
+    embed.open();
     const pending = script();
     if (!pending) throw new Error('Our loader did not start');
     pending.dataset[field] = 'unexpected';
@@ -197,6 +213,7 @@ it.each(['app', 'space'] as const)(
 it('rejects an SDK global missing ownership markers without removing its host', () => {
   const { win, embed, load, roots, ready } = setup();
   embed.setEnabled(true);
+  embed.open();
   const host = load(undefined, () => {
     const api = win.ImproveIt;
     if (!api) throw new Error('SDK did not initialize');
@@ -212,6 +229,7 @@ it('reuses the real guarded runtime after destroy/recreate without adding a mess
   const { doc, win, embed, ready, load } = setup();
   const events = vi.spyOn(win, 'addEventListener');
   embed.setEnabled(true);
+  embed.open();
   const host = load();
   const api = win.ImproveIt;
   embed.destroy();
@@ -235,6 +253,7 @@ it('reuses the real guarded runtime after destroy/recreate without adding a mess
 it('reuses a pending download after destroy/recreate and notifies only its current owner', () => {
   const { doc, win, embed, ready, load } = setup();
   embed.setEnabled(true);
+  embed.open();
   embed.destroy();
   const nextReady = vi.fn();
   const next = new ImproveItEmbed(doc, win, config, nextReady);
@@ -248,11 +267,13 @@ it('reuses a pending download after destroy/recreate and notifies only its curre
 it('detaches a completed download when its owner is destroyed or enters a protected route', () => {
   const { embed, load, ready } = setup();
   embed.setEnabled(true);
+  embed.open();
   embed.setEnabled(false);
   const host = load();
   expect(host?.isConnected).toBe(false);
   expect(ready).not.toHaveBeenCalledWith(true);
   embed.setEnabled(true);
+  embed.open();
   expect(host?.isConnected).toBe(true);
   embed.destroy();
   expect(host?.isConnected).toBe(false);
@@ -260,12 +281,14 @@ it('detaches a completed download when its owner is destroyed or enters a protec
 it('retries only after an explicit request, deduplicates concurrent attempts, then initializes the actual script', () => {
   const { embed, script, doc, failed, load, ready } = setup();
   embed.setEnabled(true);
+  embed.open();
   const first = script();
   first?.dispatchEvent(new Event('error'));
   expect(failed).toHaveBeenLastCalledWith(true);
   expect(first?.isConnected).toBe(false);
   embed.setEnabled(false);
   embed.setEnabled(true);
+  embed.open();
   expect(script()).toBeNull();
   embed.retry();
   const retry = script();
@@ -285,6 +308,7 @@ it('never replaces or closes a foreign global or host', () => {
   host.dataset['improveitHost'] = '';
   doc.body.append(host);
   embed.setEnabled(true);
+  embed.open();
   embed.retry();
   embed.destroy();
   expect(script()).toBeNull();
@@ -292,4 +316,117 @@ it('never replaces or closes a foreign global or host', () => {
   expect(win.ImproveIt).toBe(foreign);
   expect(host.isConnected).toBe(true);
   expect(foreign.close).not.toHaveBeenCalled();
+});
+
+it('renders eligibility without a script and cancels queued activation across disable/re-enable', () => {
+  const { doc, win, embed, script, load, roots } = setup();
+  const status = vi.fn();
+  const owner = new ImproveItEmbed(doc, win, config, vi.fn(), vi.fn(), status);
+  owner.setEnabled(true);
+  expect(status).toHaveBeenLastCalledWith(true, false);
+  expect(script()).toBeNull();
+  owner.open();
+  expect(status).toHaveBeenLastCalledWith(true, true);
+  owner.setEnabled(false);
+  owner.setEnabled(true);
+  load();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+  owner.open();
+  expect(roots[0].querySelector('dialog')?.open).toBe(true);
+  owner.destroy();
+  embed.destroy();
+});
+it('does not read query/hash/private DOM while enabling, opening or retrying', () => {
+  const { doc, win, embed, load, roots } = setup();
+  const location = win.location;
+  const search = vi.spyOn(location, 'search', 'get').mockImplementation(() => {
+    throw new Error('private search');
+  });
+  const hash = vi.spyOn(location, 'hash', 'get').mockImplementation(() => {
+    throw new Error('private hash');
+  });
+  const secret = doc.createElement('textarea');
+  secret.value = 'PRIVATE_SQL_CANARY';
+  doc.body.append(secret);
+  embed.setEnabled(true);
+  expect(doc.querySelectorAll('script, iframe, link')).toHaveLength(0);
+  embed.open();
+  load();
+  expect(roots[0].querySelector('iframe')?.src).not.toContain('CANARY');
+  expect(search).not.toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
+});
+
+it('rechecks exact origin when a delayed SDK completes and never opens on a new origin', () => {
+  const { win, embed, load, roots } = setup();
+  embed.setEnabled(true);
+  embed.open();
+  win.location.href = 'https://unregistered.example/?private=ORIGIN_CANARY';
+  const host = load();
+  expect(host?.isConnected).toBe(false);
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+});
+
+it('reads the live host gate when a queued SDK completes without any owner update', () => {
+  let allowed = true;
+  const { embed, load, roots } = setup(undefined, () => allowed);
+  embed.setEnabled(true);
+  embed.open();
+  allowed = false;
+  const host = load();
+  expect(host?.isConnected).toBe(false);
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+});
+it('does not revive a queued open after an interruption restored before SDK completion', () => {
+  let allowed = true;
+  const { embed, load, roots } = setup(undefined, () => allowed);
+  embed.setEnabled(true);
+  embed.open();
+  allowed = false;
+  embed.cancel();
+  allowed = true;
+  embed.setEnabled(true);
+  load();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+  embed.open();
+  expect(roots[0].querySelector('dialog')?.open).toBe(true);
+});
+it('rechecks the live gate and cancellation epoch after focus handlers interrupt then restore eligibility', () => {
+  let allowed = true;
+  const { doc, embed, load, roots } = setup(undefined, () => allowed);
+  const trigger = doc.createElement('button');
+  doc.body.append(trigger);
+  trigger.addEventListener('focus', () => {
+    allowed = false;
+    embed.cancel();
+    allowed = true;
+    embed.setEnabled(true);
+  });
+  embed.setEnabled(true);
+  embed.open(trigger);
+  load();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+});
+it('fails closed when the live eligibility callback throws', () => {
+  const { embed, script } = setup(undefined, () => {
+    throw new Error('gate unavailable');
+  });
+  embed.setEnabled(true);
+  embed.open();
+  expect(script()).toBeNull();
 });

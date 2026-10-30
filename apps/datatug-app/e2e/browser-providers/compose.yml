@@ -1,0 +1,101 @@
+# Disposable PostgreSQL 17 + PostgREST 16.5 + Supabase-style Kong 3.9.3
+# fixture for the DataTug browser provider acceptance journeys. Every run gets
+# its own Compose project name and random loopback ports; scripts own the
+# project and remove its containers and volume. The app origin is passed in so
+# the browser gets a real CORS response.
+#
+# Two PostgREST instances share the same owned database on purpose: the
+# original `postgrest` service keeps its physical 100/100/50 proof, while the
+# dedicated `supabase-rest` service caps every response at 37 rows so the
+# Supabase journey proves real short-page continuation. Kong is the gateway for
+# `supabase-rest` only: native key-auth plus ACL refuse the exact OpenAPI
+# metadata root to the public fixture key while forwarding the user bearer to
+# PostgREST, which verifies its signature, role and expiry. Kong's admin
+# listener is off and only its proxy port is published, on loopback.
+#
+# Published host ports are explicitly loopback-only, and global-setup verifies
+# the daemon's actual HostIp binding, not this comment.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appdb
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:?POSTGRES_PORT is required}:5432"
+    volumes:
+      - ./seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  postgrest:
+    image: postgrest/postgrest:v16.5
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:authenticator-pass@postgres:5432/appdb
+      PGRST_DB_SCHEMAS: app
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: "${BROWSER_PROVIDER_JWT_SECRET:?BROWSER_PROVIDER_JWT_SECRET is required}"
+      PGRST_DB_EXTRA_SEARCH_PATH: app
+      PGRST_DB_MAX_ROWS: "1000"
+      PGRST_SERVER_CORS_ALLOWED_ORIGINS: "${BROWSER_PROVIDER_CORS_ORIGIN:?BROWSER_PROVIDER_CORS_ORIGIN is required}"
+    ports:
+      - "127.0.0.1:${POSTGREST_PORT:?POSTGREST_PORT is required}:3000"
+
+  # The same pinned PostgREST, reachable only through Kong. A real server cap
+  # below the SDK's logical page size is what makes short-page continuation and
+  # the cached-tail Next cancellation observable.
+  supabase-rest:
+    image: postgrest/postgrest:v16.5
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:authenticator-pass@postgres:5432/appdb
+      PGRST_DB_SCHEMAS: app
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: "${BROWSER_PROVIDER_JWT_SECRET:?BROWSER_PROVIDER_JWT_SECRET is required}"
+      PGRST_DB_EXTRA_SEARCH_PATH: app
+      PGRST_DB_MAX_ROWS: "37"
+      # PostgREST's empty value means "accept any origin", which would leak an
+      # upstream Access-Control-Allow-Origin past a Kong refusal. Give it the
+      # same exact origin as the gateway instead; Kong's CORS response wins for
+      # the allowed origin and neither layer authorizes another origin.
+      PGRST_SERVER_CORS_ALLOWED_ORIGINS: "${BROWSER_PROVIDER_CORS_ORIGIN:?BROWSER_PROVIDER_CORS_ORIGIN is required}"
+
+  kong:
+    image: kong/kong:3.9.3
+    depends_on:
+      supabase-rest:
+        condition: service_started
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /usr/local/kong/kong.yml
+      KONG_ROUTER_FLAVOR: expressions
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_DNS_NOT_FOUND_TTL: "1"
+      KONG_PLUGINS: cors,key-auth,acl
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: "off"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: notice
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    ports:
+      - "127.0.0.1:${KONG_PROXY_PORT:?KONG_PROXY_PORT is required}:8000"
+    volumes:
+      # Generated per run in the private runtime directory. It carries only the
+      # public fixture key, never the JWT signing secret or an admin token.
+      - "${KONG_CONFIG_FILE:?KONG_CONFIG_FILE is required}:/usr/local/kong/kong.yml:ro"

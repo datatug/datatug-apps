@@ -1,4 +1,4 @@
-import { decodeTypedValue, type TypedValue } from '@sneat/datatug-semantic';
+import { decodeTypedValue, type TypedValue } from '@sneat/datatug-semantic/worker-contract';
 import type { IQueryDef } from '../models/definition/query-def';
 
 export interface OvdbResultColumn {

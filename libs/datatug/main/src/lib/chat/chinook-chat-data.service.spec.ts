@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
+import { IDBFactory as FakeIDBFactory, IDBObjectStore as FakeObjectStore } from 'fake-indexeddb';
 import { parseTugQLYaml } from '@dalgo/core';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deriveChatJoin, discoverChatJoinCandidates } from './chat-joins';
 import { CHINOOK_SCHEMA } from './chat.types';
 import { CHINOOK_FIXTURE_VERSION, ChinookChatDataService } from './chinook-chat-data.service';
@@ -175,5 +176,142 @@ orderBy: [{field: country}]
   - {field: Country, source: c}
 `)).rejects.toThrow(/join_aggregate at columns\[1\]: c\.Country is neither aggregated nor present in GROUP BY/);
     });
+  });
+});
+
+
+describe('Chinook seed transaction batching', () => {
+  let factory: IDBFactory;
+  let service: ChinookChatDataService;
+  let seedTables: Record<string, Record<string, unknown>[]>;
+  let fetchFixture: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    factory = new FakeIDBFactory();
+    vi.stubGlobal('indexedDB', factory);
+    service = new ChinookChatDataService();
+    seedTables = {
+      ...structuredClone(tables),
+      Artist: Array.from({ length: 130 }, (_, index) => ({ ArtistId: index + 1, Name: `Artist ${index + 1}` })),
+      Album: Array.from({ length: 130 }, (_, index) => ({ AlbumId: index + 1, ArtistId: 1, Title: `Album ${index + 1}` })),
+      PlaylistTrack: [{ PlaylistId: 1, TrackId: 2 }, { PlaylistId: 2, TrackId: 3 }],
+    };
+    fetchFixture = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: CHINOOK_FIXTURE_VERSION, tables: seedTables }),
+    } as Response));
+    vi.stubGlobal('fetch', fetchFixture);
+  });
+
+  afterEach(async () => {
+    try {
+      // Use the existing scope transition to close the service's real connection.
+      await expect(service.ensureSeed('other-store', 'not-the-demo')).rejects.toThrow(/Chinook data only/);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  async function storedRows(): Promise<Record<string, { id: string | number; data: Record<string, unknown> }[]>> {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = factory.open('chinook', 2);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const names = Array.from(database.objectStoreNames);
+      const transaction = database.transaction(names, 'readonly');
+      const records = await Promise.all(names.map((name) => new Promise<[string, { id: string | number; data: Record<string, unknown> }[]]>((resolve, reject) => {
+        const request = transaction.objectStore(name).getAll();
+        request.onsuccess = () => resolve([name, request.result]);
+        request.onerror = () => reject(request.error);
+      })));
+      return Object.fromEntries(records);
+    } finally {
+      database.close();
+    }
+  }
+
+  it('bounds in-flight native puts, drains each batch and commits every key before the final marker', async () => {
+    const originalPut = FakeObjectStore.prototype.put;
+    let pending = 0;
+    let maximum = 0;
+    let completedRows = 0;
+    const writes: { store: string; id: unknown; pendingBefore: number; completedRows: number }[] = [];
+    vi.spyOn(FakeObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: unknown, recordKey?: IDBValidKey) {
+      writes.push({ store: this.name, id: (value as { id: unknown }).id, pendingBefore: pending, completedRows });
+      const request = originalPut.call(this, value, recordKey);
+      pending += 1;
+      maximum = Math.max(maximum, pending);
+      const finish = () => { pending -= 1; };
+      request.addEventListener('success', () => {
+        finish();
+        if (this.name !== '_meta') completedRows += 1;
+      }, { once: true });
+      request.addEventListener('error', finish, { once: true });
+      return request;
+    });
+
+    await service.ensureSeed('store', 'datatug-demo-project');
+    const rowCount = Object.values(seedTables).reduce((count, rows) => count + rows.length, 0);
+    expect(maximum).toBeGreaterThan(1);
+    expect(maximum).toBeLessThanOrEqual(128);
+    expect(pending).toBe(0);
+    expect(writes).toHaveLength(rowCount + 1);
+    expect(new Set(writes.map(({ store, id }) => `${store}:${id}`)).size).toBe(rowCount + 1);
+    expect(writes[128].pendingBefore).toBe(0);
+    expect(writes[256].pendingBefore).toBe(0);
+    expect(writes.at(-1)).toEqual({ store: '_meta', id: 'chinook-version', pendingBefore: 0, completedRows: rowCount });
+    const stored = await storedRows();
+    for (const [table, rows] of Object.entries(seedTables)) {
+      expect(stored[table]).toHaveLength(rows.length);
+      expect(stored[table].map((record) => record.data)).toEqual(expect.arrayContaining(rows));
+    }
+    expect(stored['PlaylistTrack'].map((record) => record.id).sort()).toEqual(['1:2', '2:3']);
+    expect(stored['_meta']).toHaveLength(1);
+    expect(stored['_meta'][0].data).toEqual({ version: CHINOOK_FIXTURE_VERSION });
+    await service.ensureSeed('store', 'datatug-demo-project');
+    expect(fetchFixture).toHaveBeenCalledTimes(1);
+    expect(writes).toHaveLength(rowCount + 1);
+    await expect(service.query('other:project', 'from: {name: Artist}')).rejects.toThrow(/project changed/);
+    const queried = await service.query(scope, 'from: {name: Artist}\norderBy: [{field: ArtistId}]\nlimit: 1000');
+    expect(queried.rows).toEqual(seedTables['Artist']);
+    await expect(service.ensureSeed('other-store', 'not-the-demo')).rejects.toThrow(/Chinook data only/);
+    await expect(service.query(scope, 'from: {name: Artist}')).rejects.toThrow(/project changed/);
+  });
+
+  it('aborts the real transaction after a later put failure without committing prior batches or a marker', async () => {
+    const originalPut = FakeObjectStore.prototype.put;
+    const failure = new DOMException('Injected later native put failure', 'DataCloneError');
+    const stores: string[] = [];
+    vi.spyOn(FakeObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: unknown, recordKey?: IDBValidKey) {
+      stores.push(this.name);
+      if (stores.length === 130) throw failure;
+      return originalPut.call(this, value, recordKey);
+    });
+    await expect(service.ensureSeed('store', 'datatug-demo-project')).rejects.toBe(failure);
+    expect(stores.length).toBeGreaterThan(128);
+    expect(stores).not.toContain('_meta');
+    const stored = await storedRows();
+    for (const rows of Object.values(stored)) expect(rows).toEqual([]);
+  });
+
+  it('drains an unfinished partial batch and rolls it back when key evaluation throws synchronously', async () => {
+    const failure = new Error('Injected primary-key read failure');
+    Object.defineProperty(seedTables['Customer'][0], 'CustomerId', {
+      get: () => { throw failure; },
+    });
+    const originalPut = FakeObjectStore.prototype.put;
+    const stores: string[] = [];
+    vi.spyOn(FakeObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: unknown, recordKey?: IDBValidKey) {
+      stores.push(this.name);
+      return originalPut.call(this, value, recordKey);
+    });
+    await expect(service.ensureSeed('store', 'datatug-demo-project')).rejects.toBe(failure);
+    expect(stores.length).toBeGreaterThan(256);
+    expect(stores).not.toContain('_meta');
+    const stored = await storedRows();
+    for (const rows of Object.values(stored)) expect(rows).toEqual([]);
   });
 });

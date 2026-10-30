@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './helpers/demodb-guard';
 
@@ -18,6 +19,7 @@ for (const width of [1440, 900, 390]) {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
     await page.goto(`${base}/environments`);
+    await waitForAngularRoot(page);
     const list = page.locator('sneat-datatug-environments');
     await expect(
       list.locator('[data-testid="environment-list-item"]'),
@@ -49,6 +51,7 @@ for (const width of [1440, 900, 390]) {
     ).toBeVisible();
     for (const id of ['QA', 'UAT']) {
       await page.goto(`${base}/env/${id}`);
+      await waitForAngularRoot(page);
       await expect(
         detail.locator('[data-testid="edition-assignment"]'),
       ).toHaveCount(6);
@@ -65,11 +68,13 @@ for (const width of [1440, 900, 390]) {
         path: `/tmp/datatug-environment-${id}-${width}.png`,
       });
       await page.reload();
+      await waitForAngularRoot(page);
       await expect(
         detail.locator('[data-testid="edition-assignment"]'),
       ).toHaveCount(6);
     }
     await page.goto(`${base}/env/prod`);
+    await waitForAngularRoot(page);
     await expect(
       detail.getByText('chinook-prod', { exact: true }),
     ).toBeVisible();
@@ -91,6 +96,7 @@ for (const width of [1440, 900, 390]) {
       path: `/tmp/datatug-environment-prod-${width}.png`,
     });
     await page.goto(`${base}/env/typo`);
+    await waitForAngularRoot(page);
     await expect(
       detail.getByText(/Could not load this environment/),
     ).toBeVisible();

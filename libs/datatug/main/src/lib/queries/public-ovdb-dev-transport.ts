@@ -1,5 +1,5 @@
-import { PUBLIC_OVDB_LOOPBACK_MODE, type PublicOvdbDevTransport } from '@sneat/datatug-semantic';
-export { PUBLIC_OVDB_LOOPBACK_MODE, type PublicOvdbDevTransport } from '@sneat/datatug-semantic';
+import { PUBLIC_OVDB_LOOPBACK_MODE, type PublicOvdbDevTransport } from '@sneat/datatug-semantic/worker-contract';
+export { PUBLIC_OVDB_LOOPBACK_MODE, type PublicOvdbDevTransport } from '@sneat/datatug-semantic/worker-contract';
 
 const publicHeaders = new Set(['accept', 'content-type', 'ovdb-page-snapshot',
   'ovdb-page-offset', 'ovdb-page-limit', 'ovdb-page-close']);

@@ -1,6 +1,6 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ErrorLogger } from '@sneat/core';
+import { ErrorLogger, type ILogErrorOptions } from '@sneat/core';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 
 import { NewProjectService } from '../project/new-project/new-project.service';
@@ -236,15 +236,23 @@ describe('MenuProjectSelectorComponent', () => {
     expect(fixture.componentInstance.projects()).toEqual([]);
   });
 
-  it('keeps saved project choices and reports an agent project-list error', async () => {
+  it('keeps the selected project and logs an asynchronous list failure inline without requesting a popup', async () => {
     const currentStoreId = new BehaviorSubject<string | undefined>(
       'http-localhost:8989',
     );
-    const currentProject = new BehaviorSubject<IProjectContext | undefined>(
-      undefined,
-    );
+    const currentProject = new BehaviorSubject<IProjectContext | undefined>({
+      ref: { storeId: 'http-localhost:8989', projectId: 'saved' },
+      summary: { id: 'saved', title: 'Saved project', access: 'private' },
+    });
     const projects = new Subject<IProjectBase[]>();
-    const logError = vi.fn();
+    const requestPopup = vi.fn();
+    // Match the ErrorLogger boundary: reporting requests a popup by default,
+    // unless the component explicitly keeps presentation in its own inline UI.
+    const logError = vi.fn(
+      (error: unknown, message?: string, options?: ILogErrorOptions) => {
+        if (options?.show !== false) requestPopup(error, message);
+      },
+    );
     await TestBed.configureTestingModule({
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -269,26 +277,48 @@ describe('MenuProjectSelectorComponent', () => {
           'http-localhost:8989': {
             type: 'agent',
             title: 'Local',
-            projects: { saved: { title: 'Saved project' } },
+            projects: {
+              saved: { title: 'Saved project' },
+              another: { title: 'Another saved project' },
+            },
           },
         },
       },
     });
     fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.projectListState()).toBe('loading');
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Could not load all projects',
+    );
 
-    projects.error(new Error('agent is unavailable'));
-    fixture.detectChanges();
+    const failure = new Error('agent is unavailable');
+    projects.error(failure);
+    // The error arrives after the first rendered view; signals must repaint
+    // without another manual detectChanges pass in this zoneless component.
+    await fixture.whenStable();
 
     expect(fixture.componentInstance.projectListState()).toBe('error');
     expect(fixture.componentInstance.projects().map(({ id }) => id)).toEqual([
       'saved',
+      'another',
     ]);
     expect(fixture.nativeElement.textContent).toContain('Saved project');
+    expect(fixture.nativeElement.textContent).toContain('Another saved project');
     expect(fixture.nativeElement.textContent).toContain('Could not load all projects');
+    const selected = fixture.nativeElement.querySelector('ion-select') as
+      | (HTMLElement & { value?: string; selectedText?: string })
+      | null;
+    expect(selected).not.toBeNull();
+    expect(selected?.value).toBe('saved');
+    expect(selected?.selectedText).toBe('Saved project');
+    expect(logError).toHaveBeenCalledOnce();
     expect(logError).toHaveBeenCalledWith(
-      expect.any(Error),
+      failure,
       'Failed to list projects in the selected store',
+      { show: false },
     );
+    expect(requestPopup).not.toHaveBeenCalled();
   });
 
   it('keeps the current project selectable and exposes an accessible icon-only add action', async () => {

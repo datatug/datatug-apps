@@ -14,8 +14,10 @@
 // `toTypedValue`/`fromTypedValue` functions that convert it), and re-exported here —
 // public_api.ts re-exports both this file and the contract barrel with `export *`, so a
 // second definition here would collide.
-import type { SemanticValue } from '../../contract/adapt';
-import type { PhysicalRef } from '../../contract/types';
+import type {
+  SemanticValue,
+  PhysicalRef,
+} from '@sneat/datatug-semantic/worker-contract';
 export type { SemanticValue };
 
 /** A reference to a declared semantic field, e.g. `{ entity: 'Customer', field: 'ID' }`. */

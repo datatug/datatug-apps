@@ -59,16 +59,16 @@ export const WALKTHROUGH_SESSION_HOST_LOADER = new InjectionToken<
 >('WALKTHROUGH_SESSION_HOST_LOADER', {
   providedIn: 'root',
   factory: () => () =>
-    import('@sneat/datatug-main').then(
-      (module) => module.WalkthroughSessionHostComponent,
+    import('@sneat/datatug-main/app-runtime').then(
+      (module) => module.loadWalkthroughSessionHost(),
     ),
 });
 
 /**
  * The app root's only reference to the lazy walkthrough session host.
  *
- * `@sneat/datatug-main` is a lazily loaded library (its route table is imported
- * on demand), so the eager app shell must not statically import it. This tiny
+ * `@sneat/datatug-main/app-runtime` is a lazy public entrypoint (its route table
+ * is imported on demand), so the eager app shell must not statically import it. This tiny
  * slot is rendered inside the root's `@defer (on idle)` block; only then does
  * it ask for the host component; the host binds the root session coordinator
  * on the first real primary activation. It renders no UI and owns no
@@ -201,10 +201,9 @@ export class DatatugAppComponent {
   protected readonly headerAuth = signal<Type<unknown> | undefined>(undefined);
   private readonly loadHeaderAuth = effect(() => {
     if (this.compactHeader() && !this.headerAuth()) {
-      void import('@sneat/datatug-main')
-        .then(({ DatatugHeaderAuthComponent }) =>
-          this.headerAuth.set(DatatugHeaderAuthComponent),
-        )
+      void import('@sneat/datatug-main/app-runtime')
+        .then((module) => module.loadDatatugHeaderAuth())
+        .then((component) => this.headerAuth.set(component))
         .catch((error) =>
           this.errorLogger.logError(error, 'Failed to load account header'),
         );

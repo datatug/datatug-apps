@@ -58,6 +58,7 @@ import { isThemeMode, ThemeService } from './theme.service';
       display: block;
       width: 100%;
       max-width: 20rem;
+      container-type: inline-size;
     }
     ion-segment-button {
       min-height: 44px;
@@ -73,6 +74,22 @@ import { isThemeMode, ThemeService } from './theme.service';
     ion-label, ion-icon { color: inherit; }
     ion-segment-button ion-icon {
       margin: 0 6px 0 0;
+    }
+    @container (max-width: 132px) {
+      ion-segment-button {
+        min-width: 44px;
+        --padding-start: 0;
+        --padding-end: 0;
+      }
+      ion-segment-button ion-icon { margin: 0; }
+      ion-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
     }
   `,
 })

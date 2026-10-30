@@ -1,5 +1,5 @@
 import { verifyRowEvidence } from './evidence-integrity';
-import { decodeResult } from '../contract/decoders';
+import { decodeResult } from '@sneat/datatug-semantic/worker-contract';
 import type { Result } from '../contract/types';
 
 /** Preserve duplicate-key rejection before JSON.parse discards wire information. */

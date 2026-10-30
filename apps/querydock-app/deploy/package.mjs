@@ -72,6 +72,7 @@ export async function packageApp(input, output) {
   // Angular's production critical-CSS loader is an inline script. Authorize
   // the text parsed by the browser rather than allowing arbitrary inline scripts.
   const html = await readFile(join(input, 'index.html'), 'utf8');
+  await writeFile(join(output, 'assets/index.html'), localizedDocument(html, 'en'));
   for (const locale of ['en', 'ru']) {
     for (const [kind, engine] of [
       ['home', ''],

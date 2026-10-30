@@ -6,7 +6,7 @@ test('feedback CSP allows only the widget script and frame on ordinary documents
   const { createHandler } = await import('./serve.mjs');
   const handler = createHandler();
   const env = { ASSETS: { fetch: async () => new Response('<html></html>') } };
-  for (const path of ['/en/', '/ru/', '/sql/']) {
+  for (const path of ['/', '/en/', '/ru/', '/sql/']) {
     const response = await handler.fetch(
       new Request('https://querydock.run' + path),
       env,
@@ -148,6 +148,14 @@ test('localized homepage, examples and deliberate engine entries have exact serv
   const worker = localWorker('dist/apps/querydock-deploy');
   try {
     const origin = (await worker.ready).origin;
+    const root = await fetch(origin + '/');
+    assert.equal(root.status, 200);
+    const rootHtml = await root.text();
+    assert.match(rootHtml, /rel="canonical" href="https:\/\/querydock.run\/"/);
+    assert.match(rootHtml, /hreflang="ru" href="https:\/\/querydock.run\/ru\/"/);
+    assert.match(rootHtml, /hreflang="x-default" href="https:\/\/querydock.run\/"/);
+    assert.match(rootHtml, /data-testid="preboot-home"/);
+    assert.match(rootHtml, /Free SQL playground/);
     for (const locale of ['en', 'ru']) {
       for (const suffix of [
         '',
@@ -163,13 +171,17 @@ test('localized homepage, examples and deliberate engine entries have exact serv
         assert.match(html, new RegExp(`<html lang="${locale}">`));
         assert.ok(
           html.includes(
-            `<link rel="canonical" href="https://querydock.run${path}">`,
+            `<link rel="canonical" href="https://querydock.run${path === '/en/' ? '/' : path}">`,
           ),
         );
         assert.ok(html.includes('hreflang="en"'));
         assert.ok(html.includes('hreflang="ru"'));
+        assert.ok(html.includes(`hreflang="x-default" href="https://querydock.run${suffix ? '/en/' + suffix : '/'}"`));
         assert.match(html, /<noscript>/);
-        assert.match(html, /<querydock-root><main><h1>/);
+        if (!suffix) {
+          assert.match(html, /id="querydock-first-paint"/);
+          assert.match(html, /data-testid="preboot-home"/);
+        } else assert.match(html, /<querydock-root><main><h1>/);
         assert.match(html, /PostgreSQL · SQLite · DuckDB/);
         assert.match(html, /href="https:\/\/datatug.app"/);
         for (const engine of ['postgres', 'sqlite', 'duckdb'])
