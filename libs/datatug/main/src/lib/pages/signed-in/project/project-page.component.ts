@@ -5,8 +5,8 @@ import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-l
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
 import { Component, Injector, OnDestroy, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { race, Subject, of, Observable } from 'rxjs';
-import { catchError, shareReplay, takeUntil } from 'rxjs/operators';
+import { merge, race, Subject, of, Observable } from 'rxjs';
+import { catchError, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { IRecord } from '@sneat/data';
@@ -112,6 +112,8 @@ import {
  */
 /** The environment `create_cloud_project` makes, which board reads and saves of a Space project use. */
 const SPACE_PROJECT_ENVIRONMENT = 'dev';
+/** Stands for "the boards read failed" in the stream of reads, so the list already on screen is left alone. */
+const KEEP_LISTED_BOARDS = Symbol('keep-listed-boards');
 
 function refusedReadHint(error: unknown, what: string): string | undefined {
   if (isSignedOut(error)) return `Sign in to see ${what}.`;
@@ -606,26 +608,45 @@ export class ProjectPageComponent
     }
   }
 
-  /** Boards of a DataTug Cloud project, from `all_boards` in its `dev` environment; read once its summary marks it. */
+  /**
+   * Boards of a DataTug Cloud project, from `all_boards` in its `dev` environment; read once its summary marks it,
+   * and again each time a board is saved in it (Add to dashboard, the board page), so the tab and its count follow.
+   */
   private loadCloudProjectBoards(ref: IProjectRef): void {
     if (this.spaceBoardsRequested || !this.spaceCancel) return;
     this.spaceBoardsRequested = true;
-    this.projectAssets
-      .boards(ref, SPACE_PROJECT_ENVIRONMENT)
+    merge(
+      of(undefined),
+      this.projectAssets.boardsChanged(ref, SPACE_PROJECT_ENVIRONMENT),
+    )
       .pipe(
+        // A newer read replaces an older one still in flight; a failed read does not end the saves it waits for.
+        switchMap(() =>
+          this.projectAssets.boards(ref, SPACE_PROJECT_ENVIRONMENT).pipe(
+            catchError((error) => {
+              this.boardError.set(true);
+              this.boardFailure.set(error);
+              this.boardErrorMessage.set(refusedReadHint(error, 'boards'));
+              if (!isSignedOut(error))
+                this.errorLogger.logError(
+                  error,
+                  'Failed to load overview boards',
+                  { show: false },
+                );
+              return of(KEEP_LISTED_BOARDS);
+            }),
+          ),
+        ),
         takeUntil(this.spaceCancel),
-        catchError((error) => {
-          this.boardError.set(true);
-          this.boardFailure.set(error);
-          this.boardErrorMessage.set(refusedReadHint(error, 'boards'));
-          if (!isSignedOut(error))
-            this.errorLogger.logError(error, 'Failed to load overview boards', {
-              show: false,
-            });
-          return of(undefined);
-        }),
       )
-      .subscribe((items) => this.boards.set(items));
+      .subscribe((items) => {
+        // A failed re-read leaves a list that loaded once on screen; the error is shown beside it.
+        if (items === KEEP_LISTED_BOARDS) return;
+        this.boardError.set(false);
+        this.boardFailure.set(undefined);
+        this.boardErrorMessage.set(undefined);
+        this.boards.set(items);
+      });
   }
 
   ionViewWillEnter(): void {

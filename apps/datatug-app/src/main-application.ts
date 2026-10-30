@@ -56,6 +56,7 @@ import {
   DATATUG_AGENT_BASE_URL,
   provideProjectIntroVideos,
 } from '@sneat/datatug-semantic';
+import { provideCloudApiBases } from './app/errors/cloud-api-bases';
 import { datatugProjectIntroVideos } from './environments/project-intro-videos';
 import {
   agentBaseUrlOfPath,
@@ -195,6 +196,7 @@ bootstrapApplication(DatatugAppComponent, {
       },
     ),
     provideUsageEvents(),
+    provideCloudApiBases(),
     provideIonicAngular(),
     provideAnimationsAsync(),
     { provide: LOGGER_FACTORY, useValue: loggerFactory },

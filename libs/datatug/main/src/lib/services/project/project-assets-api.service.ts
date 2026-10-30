@@ -18,7 +18,7 @@ import {
   validateHostedBoardDefinition,
   validateProjectCard,
 } from '@datatug/board-models';
-import { defer, map, Observable } from 'rxjs';
+import { Subject, defer, map, Observable, tap } from 'rxjs';
 import { IProjectRef, isSharedProjectRef } from '../../core/project-context';
 import { DatatugApiService } from '../base/datatug-api.service';
 
@@ -70,6 +70,12 @@ export function hostedAssetScope(ref: IProjectRef, environment: string) {
 @Injectable({ providedIn: 'root' })
 export class ProjectAssetsApiService {
   private readonly api = inject(DatatugApiService);
+  private readonly boardSaves = new Subject<{
+    readonly ref: IProjectRef;
+    readonly environment: string;
+  }>();
+  /** A board was saved (created or changed) in this project and environment: lists of its boards are stale. */
+  readonly boardSaved$ = this.boardSaves.asObservable();
   entities(
     ref: IProjectRef,
     environment: string,
@@ -223,6 +229,7 @@ export class ProjectAssetsApiService {
           receipt: write.operationId,
         };
       }),
+      tap(() => this.boardSaves.next({ ref, environment })),
     );
   }
   cards(ref: IProjectRef, environment: string): Observable<ProjectCardBrief[]> {

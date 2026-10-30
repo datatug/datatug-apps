@@ -1,4 +1,12 @@
-import { computed, effect, inject, Injectable, Injector, signal } from '@angular/core';
+import {
+  computed,
+  effect,
+  inject,
+  Injectable,
+  Injector,
+  signal,
+  untracked,
+} from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { cloudRefusalOf } from '@datatug/friendly-error';
@@ -39,6 +47,10 @@ export function hostedBoardAccessError(
     : "Could not open this project's boards on DataTug Cloud. Retry.";
 }
 
+/** The project summary could not be read, so there is no way to tell which admission applies. */
+const PROJECT_UNAVAILABLE =
+  "Could not open this project's boards. Check your connection and reload the page.";
+
 /** Current server capability is an affordance; every asset operation reauthorizes. */
 @Injectable()
 export class HostedBoardScope {
@@ -56,15 +68,22 @@ export class HostedBoardScope {
   readonly loading = signal(false);
   private readonly revision = signal(0);
   /**
-   * A DataTug Cloud project (`create_cloud_project` made it in its own Space; `dedicatedSpace` in its summary).
-   * datatug-cloud keeps Detective (`detective/state`) closed on these projects, so their boards are admitted through
-   * the reads it does open for them: `environments/state` and `projects/capabilities`, as the Overview, Queries and
-   * query pages read them. Until the summary says so, a Space project keeps the Detective admission, as the Overview
-   * keeps its legacy behaviour; the summary's arrival re-admits through the Cloud reads.
+   * What the project summary says about the project, which decides how its boards are admitted. A DataTug Cloud
+   * project (`create_cloud_project` made it in its own Space; `dedicatedSpace` in its summary) is admitted through
+   * the reads datatug-cloud opens for it: `environments/state` and `projects/capabilities`, as the Overview, Queries
+   * and query pages read them. datatug-cloud keeps Detective (`detective/state`) closed on those projects, so nothing
+   * is read until the summary has arrived: only a summary that explicitly lacks `dedicatedSpace` takes the Detective
+   * admission. `pending` waits (loading); `failed` is a summary that will not come, a neutral error.
    */
-  readonly cloudProject = computed(
-    () => this.page.project()?.summary?.dedicatedSpace === true,
-  );
+  readonly projectKind = computed<
+    'pending' | 'failed' | 'cloud' | 'detective'
+  >(() => {
+    const project = this.page.project();
+    if (project?.summary)
+      return project.summary.dedicatedSpace === true ? 'cloud' : 'detective';
+    return project?.summaryFailed ? 'failed' : 'pending';
+  });
+  readonly cloudProject = computed(() => this.projectKind() === 'cloud');
   readonly environment = computed(() => this.params().get('environment') || '');
   readonly environments = computed(() => this.state()?.environments ?? []);
   readonly admitted = computed(
@@ -83,18 +102,30 @@ export class HostedBoardScope {
   constructor() {
     effect((onCleanup) => {
       this.revision();
-      const context = this.page.context();
+      // Keyed on the identity (project, Space, branch, user) and the kind of project, not on the context object: a
+      // token refresh re-emits the auth state with a new context object for the same user, which must not reset an
+      // open board's admission.
       const identity = this.page.identity();
-      const cloudProject = this.cloudProject();
-      const ref = this.page.ref();
+      const kind = this.projectKind();
+      const cloudProject = kind === 'cloud';
+      const { context, ref } = untracked(() => ({
+        context: this.page.context(),
+        ref: this.page.ref(),
+      }));
       this.stateIdentity.set(undefined);
       this.state.set(undefined);
       this.error.set('');
       this.loading.set(false);
       if (!context || context.kind !== 'cloud' || !context.principal || !ref)
         return;
-      let cancelled = false;
+      if (kind === 'failed') {
+        this.error.set(PROJECT_UNAVAILABLE);
+        return;
+      }
       this.loading.set(true);
+      // Wait for the summary: until it says which kind of project this is, either read could be the refused one.
+      if (kind === 'pending') return;
+      let cancelled = false;
       void firstValueFrom(this.read(context, ref, cloudProject))
         .then((state) => {
           if (!cancelled) {
