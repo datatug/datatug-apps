@@ -69,7 +69,10 @@ describe('access mutation initial-auth fence with the real API bridge', () => {
             {
               provide: ActivatedRoute,
               useValue: {
-                pathFromRoot: [{ paramMap: params }],
+                // Ionic's injected proxy is absent from the real router tree.
+                // A Space switch must fence requests on this direct stream.
+                pathFromRoot: [],
+                paramMap: params,
                 queryParamMap: query,
                 snapshot: {
                   queryParamMap: query.value,

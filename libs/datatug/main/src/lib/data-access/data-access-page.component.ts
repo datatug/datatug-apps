@@ -107,7 +107,12 @@ export class DataAccessPageComponent {
   private readonly authEvents = inject(SneatAuthStateService).authState;
   private readonly auth = toSignal(this.authEvents);
   private readonly parameters = toSignal(
-    combineLatest(this.route.pathFromRoot.map((route) => route.paramMap)).pipe(
+    combineLatest([
+      ...this.route.pathFromRoot.map((route) => route.paramMap),
+      // Use the injected route stream too: routed outlet proxies need not
+      // appear as the same object in their parent chain.
+      this.route.paramMap,
+    ]).pipe(
       map((maps) =>
         Object.assign(
           {},
@@ -232,6 +237,7 @@ export class DataAccessPageComponent {
     merge(
       this.authEvents,
       this.route.queryParamMap,
+      this.route.paramMap,
       ...this.route.pathFromRoot.map((route) => route.paramMap),
     )
       .pipe(takeUntilDestroyed(destroy))

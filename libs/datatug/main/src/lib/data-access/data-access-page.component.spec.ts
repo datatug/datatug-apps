@@ -40,6 +40,7 @@ describe('Data access page', () => {
   };
   let route: {
     pathFromRoot: unknown[];
+    paramMap: typeof params;
     queryParamMap: typeof query;
     snapshot: {
       queryParamMap: ReturnType<typeof convertToParamMap>;
@@ -70,6 +71,7 @@ describe('Data access page', () => {
     };
     route = {
       pathFromRoot: [{ paramMap: params }],
+      paramMap: params,
       queryParamMap: query,
       snapshot: { queryParamMap: query.value, data: {} },
     };
@@ -86,6 +88,25 @@ describe('Data access page', () => {
         },
       ],
     });
+  });
+
+  it('loads the current injected route when its outlet proxy is absent from the parent chain', async () => {
+    route.pathFromRoot = [
+      { paramMap: new BehaviorSubject(convertToParamMap({})) },
+    ];
+    const fixture = TestBed.createComponent(DataAccessPageComponent);
+    fixture.detectChanges();
+    catalog.next({ connections: [{ id: 'source1', name: 'Sample source' }] });
+    catalog.complete();
+    await fixture.whenStable();
+    expect(api.protection).toHaveBeenCalledWith(
+      { spaceID: 'space1', projectId: 'project1' },
+      'source1',
+      expect.any(AbortSignal),
+    );
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Open data access from a Space project.',
+    );
   });
 
   it('re-fetches a cold detail address and repaints an asynchronous response without manual detection', async () => {
