@@ -201,7 +201,10 @@ bootstrapApplication(DatatugAppComponent, {
     ),
     provideUsageEvents(),
     provideCloudApiBases(),
-    provideIonicAngular(),
+    // Ionic's scroll assist guesses a 290px keyboard on phones and, on focus, animates the page up to clear it. That
+    // moved the controls during the following tap, so a tap on the Preview tab landed on the row beneath it. The browser
+    // already reveals a focused field when the keyboard really opens.
+    provideIonicAngular({ scrollAssist: false }),
     provideAnimationsAsync(),
     { provide: LOGGER_FACTORY, useValue: loggerFactory },
     { provide: RouteReuseStrategy, useClass: IonicRouteStrategy },

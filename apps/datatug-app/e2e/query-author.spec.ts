@@ -96,13 +96,8 @@ const COMPLETION_INTERACTION_DELAY_MS = 75;
 // iPhone/iPad/iPod UAs as Mac and binds Mod to Meta.
 const generateAuthorPreview = async (author: Locator): Promise<void> => {
   const previewTab = author.getByTestId('author-preview-tab');
-  // The page can still be moving when this runs (it follows a fill in the Parameters tab), so a click can land on what
-  // has just moved under its point: on WebKit CI the tab rose 54px and the click hit the Customer ID row. Selecting a
-  // tab is idempotent, so click again until it is selected; a tab that never selects still fails here.
-  await expect(async () => {
-    await previewTab.click();
-    await expect(previewTab).toHaveClass(/segment-button-checked/u, { timeout: 1_500 });
-  }).toPass({ timeout: 15_000 });
+  await previewTab.click();
+  await expect(previewTab).toHaveClass(/segment-button-checked/u);
   const nativeButton = author.getByTestId('author-preview').locator('button');
   await expect(nativeButton).toBeVisible();
   await nativeButton.scrollIntoViewIfNeeded();
@@ -4516,6 +4511,37 @@ test('expanding source metadata grows the author card without scrolling the cont
     await expect(author.getByTestId('query-body-text')).toBeVisible();
     expect(await copyEditorSource(page, editor)).toBe(originalSource);
   }
+});
+
+test('clearing Customer ID on a phone leaves the workspace tabs where they are', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.isMobile !== true, 'Ionic only moves the page for a focused field on phone platforms');
+  await page.goto(AUTHOR_URL);
+  const author = page.getByTestId('tugql-author');
+  await expect(author).toBeVisible({ timeout: 20_000 });
+  const customerId = await openCustomerId(author);
+  const previewTab = author.getByTestId('author-preview-tab');
+  // Longest the tab may take to start moving: Ionic's scroll assist waits up to 1s for a keyboard before scrolling.
+  const watchMs = 1_500;
+  const furthestMove = previewTab.evaluate(
+    (tab, duration) =>
+      new Promise<number>((resolve) => {
+        const startTop = tab.getBoundingClientRect().top;
+        const startedAt = performance.now();
+        let furthest = 0;
+        const sample = (): void => {
+          furthest = Math.max(furthest, Math.abs(tab.getBoundingClientRect().top - startTop));
+          if (performance.now() - startedAt < duration) requestAnimationFrame(sample);
+          else resolve(furthest);
+        };
+        requestAnimationFrame(sample);
+      }),
+    watchMs,
+  );
+  await customerId.fill('');
+  await expect(customerId).toBeFocused();
+  expect(await furthestMove).toBeLessThan(1);
+  await previewTab.click();
+  await expect(previewTab).toHaveClass(/segment-button-checked/u);
 });
 
 test('Run validates a missing Customer ID only after an explicit attempt, without previewing or executing', async ({ page }, testInfo) => {
