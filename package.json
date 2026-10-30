@@ -23,7 +23,8 @@
     "test:wrangler-routes": "node --test scripts/wrangler-routes.test.mjs",
     "check:demo-sqlite-catalog": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-demo-sqlite-catalog.mjs",
     "check:demo-postgresql-catalog": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-demo-postgresql-catalog.mjs",
-    "test:checkout-flow": "node --test tools/checkout-flow.test.mjs"
+    "test:checkout-flow": "node --test tools/checkout-flow.test.mjs",
+    "test:serve-datatug-preview": "node --test tools/serve-datatug-preview.test.mjs"
   },
   "private": true,
   "dependencies": {

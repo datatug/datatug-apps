@@ -172,6 +172,29 @@
             "hidden": true
           }
         },
+        "e2e-optimized": {
+          "statsJson": true,
+          "optimization": {
+            "scripts": false,
+            "styles": false,
+            "fonts": false
+          },
+          "extractLicenses": false,
+          "sourceMap": {
+            "scripts": true,
+            "hidden": true
+          },
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
         "development": {
           "optimization": false,
           "extractLicenses": false,

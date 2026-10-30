@@ -320,17 +320,26 @@ Two kinds of e2e live here.
   are staying, this suite is the thing that actually proves the web ↔ agent
   contract.
 
-Both projects share the same Angular dev server (the `webServer` block in
+Both projects share the same app server (the `webServer` block in
 `playwright.config.ts`, `http://localhost:4200` — the literal hostname
 matters, see that file's CORS comment) — the journey suite does not
 need its own dev server or any build-time/env-var wiring to "point" it at the
-agent. The DataTug web app resolves which agent to talk to **at runtime**,
-from the `:storeId` route segment (`/store/<storeId>/...`): `getStoreUrl()`
+agent. In the offline modes that block builds
+`datatug-app:build:e2e-optimized` (development environment, generated
+build-info/license, unoptimized scripts so Angular dev metadata such as
+`ng.getComponent` stays available, external hidden source maps, and
+Brotli/gzip delivery from the preview) and then serves it from the owned
+foreground `tools/serve-datatug-preview.mjs`; that preview refuses public OVDB
+routes instead of forwarding them. The manual
+`DEMODB_E2E_MODE=live` and `GITHUB_E2E_MODE=live` lanes keep the developer
+server, because only it has a live OVDB transport. The DataTug web app
+resolves which agent to talk to **at runtime**, from the `:storeId` route
+segment (`/store/<storeId>/...`): `getStoreUrl()`
 in `@sneat/api` turns a `host:port`-shaped storeId into `//host:port`, which
 the browser resolves against the current page's protocol. So a journey test
 can point at any agent instance simply by navigating to
 `/store/127.0.0.1:<port>/...` — no source change, no env var baked into the
-dev server build. (If a future change to that resolution ever breaks this,
+build. (If a future change to that resolution ever breaks this,
 the fallback is a one-line env var read in `environment.ts`'s
 `agents` map — do not add it speculatively.)
 
