@@ -279,8 +279,9 @@ class WorkflowCancellationTest(unittest.TestCase):
         )}
         expected.update({"build": "", "test": "", "test-main": "", "test-main-isolated": "",
             "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
+            "e2e-first-cloud-project": " && needs.preflight.outputs.e2e != 'false'",
             "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
-        self.assertEqual(len(expected), 17)
+        self.assertEqual(len(expected), 18)
         for name, suffix in expected.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
@@ -288,6 +289,19 @@ class WorkflowCancellationTest(unittest.TestCase):
         # Cancelling jobs must not erase the separate failure cleanup policies.
         self.assertTrue(any(line.startswith("        if:") and "always()" in line
                             for line in source.splitlines()))
+
+    def test_lane_outside_the_gate_stops_no_deploy_and_moves_no_baseline(self):
+        # Deploy jobs need only deploy-gate, so staying out of it is what keeps a failure from stopping a deploy.
+        # continue-on-error keeps a failure from reddening the run: workflow-baseline.py and nx-set-shas take the last
+        # successful run on main as their base, and pr-verdict.py reuses only a successful run. Verdict reuse must not
+        # require the lane either. Move the lane into the gate and drop this together.
+        jobs, _ = self.jobs()
+        for deploy in ("deploy-app", "deploy-querydock"):
+            self.assertRegex(jobs[deploy], r"(?m)^    needs: deploy-gate$")
+        self.assertRegex(jobs["e2e-first-cloud-project"], r"(?m)^    continue-on-error: true$")
+        self.assertNotIn("e2e-first-cloud-project", jobs["deploy-gate"])
+        verdict = (Path(__file__).resolve().parent / "pr-verdict.py").read_text()
+        self.assertNotIn("e2e-first-cloud-project", verdict)
 
     def test_cancellable_deploy_gate_still_requires_every_original_lane(self):
         jobs, _ = self.jobs()
