@@ -32,12 +32,15 @@ export const ANGULAR_BOOTSTRAP_TIMEOUT_MS = 20_000;
  * outlet holds a page. Returns at once for a document without the root element.
  */
 export async function waitForAngular(page: Page, timeout = ANGULAR_BOOTSTRAP_TIMEOUT_MS): Promise<void> {
-  const deadline = Date.now() + timeout;
+  const started = Date.now();
+  const deadline = started + timeout;
+  // The real wait, not the budget: the test's own timeout (or a closed page) can end it early, and the message must say so.
+  const waited = (): string => `after ${Date.now() - started} ms (budget ${timeout} ms)`;
   try {
     await page.locator(`${ANGULAR_ROOT_SELECTOR}:not([ng-version])`).waitFor({ state: 'detached', timeout });
   } catch (error) {
     throw new Error(
-      `Angular did not bootstrap within ${timeout} ms at ${page.url()}: <${ANGULAR_ROOT_SELECTOR}> has no ng-version attribute.`,
+      `Angular did not bootstrap ${waited()} at ${page.url()}: <${ANGULAR_ROOT_SELECTOR}> has no ng-version attribute.`,
       { cause: error },
     );
   }
@@ -46,7 +49,7 @@ export async function waitForAngular(page: Page, timeout = ANGULAR_BOOTSTRAP_TIM
     await page.locator(ROUTED_PAGE_SELECTOR).first().waitFor({ state: 'attached', timeout: Math.max(1, deadline - Date.now()) });
   } catch (error) {
     throw new Error(
-      `Angular bootstrapped but activated no route within ${timeout} ms at ${page.url()}: no \`${ROUTED_PAGE_SELECTOR}\`.`,
+      `Angular bootstrapped but activated no route ${waited()} at ${page.url()}: no \`${ROUTED_PAGE_SELECTOR}\`.`,
       { cause: error },
     );
   }
