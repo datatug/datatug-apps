@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbChromiumLaunch, demodbReporter, flakyReporter } from './e2e/helpers/demodb-config';
+import { demodbChromiumLaunch, demodbReporter } from './e2e/helpers/demodb-config';
 
 // G-0: the hand-off from the sites (`/demo?…`, `/project/github.com/<owner>/<repo>/start-chat#msg=…`, and the old
 // `…/chat?msg=…`) must show the holding page and keep the visitor's question out of every analytics and error report. That only means
@@ -19,12 +19,11 @@ export default defineConfig({
   // A private repository's runner has 2 vCPUs, where Playwright's default is one worker.
   workers: process.env['CI'] ? 2 : undefined,
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
-  // One retry in CI: a timing hiccup must not turn a whole run red. flakyReporter keeps every such test visible.
-  retries: process.env['CI'] ? 1 : 0,
+  // Asserts that the visitor's question reaches no address, storage or request: a leak seen once must never pass on retry.
+  retries: 0,
   reporter: [
     ['list'],
     demodbReporter,
-    flakyReporter,
     [
       'html',
       {
