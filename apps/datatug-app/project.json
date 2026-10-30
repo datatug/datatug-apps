@@ -301,6 +301,26 @@
             }
           ]
         },
+        "access-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.access-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
         "watch-native-e2e": {
           "optimization": false,
           "extractLicenses": false,
@@ -364,6 +384,11 @@
         },
         "sso-e2e": {
           "buildTarget": "datatug-app:build:sso-e2e"
+        },
+        "access-e2e": {
+          "buildTarget": "datatug-app:build:access-e2e",
+          "host": "127.0.0.1",
+          "port": 19000
         },
         "browser-provider-e2e": {
           "buildTarget": "datatug-app:build:browser-provider-e2e"

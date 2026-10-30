@@ -153,7 +153,6 @@ configureAgGrid(AG_GRID_LICENSE_KEY);
 
 bootstrapApplication(DatatugAppComponent, {
   providers: [
-    ...datatugEnvironmentProviders,
     provideZonelessChangeDetection(),
     provideCheckoutAnalyticsPrivacy(),
     provideCheckoutPurchaseRecovery(),
@@ -207,6 +206,9 @@ bootstrapApplication(DatatugAppComponent, {
             : 'https://local-api.sneat.ws/v0/'
           : DefaultSneatAppApiBaseUrl,
     },
+    // Explicit build environments can keep identity and product APIs on the
+    // same isolated fixture. Production supplies no identity-origin override.
+    ...datatugEnvironmentProviders,
     { provide: RANDOM_ID_OPTIONS, useValue: { len: 9 } },
     // `@sneat/random`'s `RandomIdService` is `@Injectable()` with no
     // `providedIn` — the package's own `RandomModule` is how it's meant to

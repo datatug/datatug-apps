@@ -50,6 +50,9 @@ describe('datatugRoutes', () => {
         candidate.path === 'space/:spaceId/store/:storeId/project/:projectId',
     );
     expect(route?.children?.map((child) => child.path)).toEqual([
+      'access/new',
+      'access/:accessGrantId',
+      'access',
       'watch/new',
       'watch/:watchId',
       'watch',

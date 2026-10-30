@@ -205,6 +205,7 @@ export const datatugRoutes: Routes = [
               'detective',
               'incidents',
               'work',
+              'access',
               'shipping',
               'boards',
               'board',
@@ -212,6 +213,9 @@ export const datatugRoutes: Routes = [
               'card',
               'meanings',
             ].includes(segments[6].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'access' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
           (segments.length === 8 &&
             ['work', 'watch'].includes(segments[6].path) &&
             /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
@@ -281,6 +285,15 @@ export const datatugRoutes: Routes = [
                     ))))))),
     ],
     children: [
+      ...['access/new', 'access/:accessGrantId', 'access'].map((path) => ({
+        path,
+        data: { newAccessRequest: path === 'access/new' },
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../data-access/data-access-page.component').then(
+            (module) => module.DataAccessPageComponent,
+          ),
+      })),
       // These Watch routes stay deliberately outside SNEAT_AUTH_GUARDS: the
       // page must remain reachable for GitHub/local self-host projects, and it
       // presents the hosted sign-in gate itself. Work/Incident routes keep
