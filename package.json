@@ -9,6 +9,8 @@
     "e2e:sso:keycloak": "SSO_E2E_OIDC_ISSUER=http://127.0.0.1:8088/realms/acme SSO_E2E_OIDC_CLIENT_ID=datatug SSO_E2E_OIDC_CLIENT_SECRET=keycloak-client-secret playwright test -c apps/datatug-app/playwright.sso-keycloak.config.ts",
     "e2e:error-dialog": "playwright test -c apps/datatug-app/playwright.error-dialog.config.ts",
     "e2e:demo-handoff": "playwright test -c apps/datatug-app/playwright.demo-handoff.config.ts",
+    "check:release-dependencies": "node tools/check-release-dependencies.mjs",
+    "test:release-dependencies": "node --test tools/__tests__/check-release-dependencies.test.mjs",
     "check:zoneless": "node tools/check-zoneless-fields.mjs",
     "check:card-headers": "node tools/check-card-headers.mjs",
     "test:check-card-headers": "node --test tools/__tests__/check-card-headers.test.mjs",
