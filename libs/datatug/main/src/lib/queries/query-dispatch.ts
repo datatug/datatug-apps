@@ -21,6 +21,8 @@ export type QueryRuntimeTarget =
   | { readonly kind: 'ovdb-federation' }
   | { readonly kind: 'ovdb-connection'; readonly connectionId: string; readonly databaseId: string }
   | { readonly kind: 'browser-sqlite' }
+  /** TugQL read in the browser on the app's own signed-in Firebase session. */
+  | { readonly kind: 'browser-firestore' }
   | { readonly kind: 'browser-provider' };
 
 export interface QueryDispatchRequest {
@@ -70,6 +72,11 @@ export interface QueryConnectionDescriptor {
   readonly id?: string;
   readonly title?: string;
   readonly dataset?: string;
+  /**
+   * `firestore`: the connection is the app's own Firestore database, read in the browser with the
+   * signed-in user's Firebase session (no credentials). `source`, when set, names the Firebase
+   * project and must be the app's own.
+   */
   readonly storage?: string;
   readonly source?: string;
   readonly readiness?: string;
@@ -236,6 +243,7 @@ function inferRuntimeTarget(
   if (request.definition.federation) return { kind: 'ovdb-federation' };
   if (connection?.storage === 'sqlite' && connection.browserFixture)
     return { kind: 'browser-sqlite' };
+  if (isBrowserFirestoreConnection(connection)) return { kind: 'browser-firestore' };
   throw new QueryDispatchError('Choose a supported execution target before running this saved query.');
 }
 
@@ -245,7 +253,7 @@ function validateRuntimeTarget(
   request: QueryDispatchRequest,
 ): void {
   if (request.definition.targets?.length &&
-    (target.kind === 'browser-sqlite' || target.kind === 'browser-provider' ||
+    (target.kind === 'browser-sqlite' || target.kind === 'browser-firestore' || target.kind === 'browser-provider' ||
       target.kind === 'ovdb-connection' || target.kind === 'ovdb-federation'))
     throw new QueryDispatchError('This saved query has legacy target settings that this browser runtime cannot apply. Choose its agent runtime.');
   if (request.definition.federation && target.kind !== 'ovdb-federation' && target.kind !== 'hosted-cloud' && target.kind !== 'local-agent')
@@ -265,6 +273,13 @@ function validateRuntimeTarget(
       !connection || connection.storage !== 'sqlite' || !connection.browserFixture ||
       typeof connection.browserFixture.url !== 'string' || typeof connection.fixtureSha256 !== 'string'
     ) throw new QueryDispatchError('This connection has no pinned browser SQLite fixture.');
+    return;
+  }
+  if (target.kind === 'browser-firestore') {
+    if (!isBrowserFirestoreConnection(connection))
+      throw new QueryDispatchError('This connection is not a browser Firestore connection.');
+    if (request.definition.request.queryType !== QueryType.TugQL)
+      throw new QueryDispatchError('A Firestore connection runs TugQL queries only.');
     return;
   }
   if (target.kind === 'browser-provider') {
@@ -312,4 +327,11 @@ function validateRuntimeTarget(
     throw new QueryDispatchError('Local agent execution requires an explicit agent, exact saved query path, environment and security context.');
   if (target.kind === 'local-agent' && (target.agentStoreId !== request.projectRef.storeId || request.projectRef.branch || request.projectRef.projectApi === 'cloud'))
     throw new QueryDispatchError('This local agent cannot bind the selected project revision to the saved query. Choose a revision-aware runtime.');
+}
+
+/** A project connection to the app's own Firestore database, read in the browser (`storage: "firestore"`). */
+export function isBrowserFirestoreConnection(
+  connection: QueryConnectionDescriptor | undefined,
+): connection is QueryConnectionDescriptor & { readonly storage: 'firestore' } {
+  return connection?.storage === 'firestore';
 }

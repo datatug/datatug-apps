@@ -28,6 +28,28 @@ const catalog = {
 };
 
 describe('query dispatch planning', () => {
+  describe('browser-firestore', () => {
+    const firestoreCatalog = { connections: [{ id: 'datatug', storage: 'firestore', source: 'sneat-eur3-1' }] };
+    const tugql = definition({
+      connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users\nwhere __key__ = @SneatUserID\n' } as import('../models/definition/query-def').ITextQueryRequest,
+    });
+
+    it('runs a TugQL query of a Firestore connection in the browser', () => {
+      const plan = resolveQueryDispatchPlan(request({ definition: tugql, environment: undefined }), firestoreCatalog);
+      expect(plan.target).toEqual({ kind: 'browser-firestore' });
+      expect(plan.connection).toEqual(firestoreCatalog.connections[0]);
+    });
+
+    it('refuses SQL and a non-Firestore connection on the browser-firestore target', () => {
+      expect(() => resolveQueryDispatchPlan(request({
+        definition: definition({ connectionId: 'datatug' }), environment: undefined,
+      }), firestoreCatalog)).toThrow(/runs TugQL queries only/u);
+      expect(() => resolveQueryDispatchPlan(request({ target: { kind: 'browser-firestore' } }), catalog))
+        .toThrow(/not a browser Firestore connection/u);
+    });
+  });
+
   it('selects a pinned browser fixture for an arbitrary connection ID in the selected environment', () => {
     expect(resolveQueryDispatchPlan(request(), catalog).target).toEqual({ kind: 'browser-sqlite' });
   });
