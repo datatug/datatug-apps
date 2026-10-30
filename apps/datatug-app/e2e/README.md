@@ -210,8 +210,8 @@ sample, browse it and follow Related, save a TugQL query, add it to a dashboard,
 invite a friend, then Archive. Three variants: Free owner + Pro friend, Free owner + Free friend (upgrade prompt,
 nothing written), Pro owner + Free friend (owner quota). Plans are seeded the way checkout reconciliation leaves them
 (paymentus account owner, plan application, `plan/current`); the Managed AI gateway and Sneat's `space/join_info`
-(served by sneat-go in production, not by datatug-cloud) are test doubles. Product gaps it found are `expect.soft`
-assertions marked `KNOWN GAP`.
+(served by sneat-go in production, not by datatug-cloud) are test doubles. Every assertion is hard; a newly found
+product gap is an `expect.soft` assertion marked `KNOWN GAP` until it is fixed.
 
 ```sh
 # A datatug-cloud binary built from datatug/datatug-cloud (against the datatug/backend head under test):
