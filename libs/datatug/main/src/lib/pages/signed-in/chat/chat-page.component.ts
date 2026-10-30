@@ -14,7 +14,12 @@ import {
   IonRow, IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { addOutline, ellipsisVerticalOutline, sendOutline } from 'ionicons/icons';
+import {
+  addOutline,
+  ellipsisVerticalOutline,
+  optionsOutline,
+  sendOutline,
+} from 'ionicons/icons';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 import { ProjectAIService, defaultsToBrowserSqlite, type ProjectAIContext } from '../../../chat/project-ai.service';
 import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.service';
@@ -42,7 +47,7 @@ type SponsorEligibilityCheck =
   | { readonly kind: 'stale' }
   | { readonly kind: 'denied'; readonly message: string };
 
-addIcons({ addOutline, ellipsisVerticalOutline, sendOutline });
+addIcons({ addOutline, ellipsisVerticalOutline, optionsOutline, sendOutline });
 
 @Component({
   selector: 'sneat-datatug-chat-page',
