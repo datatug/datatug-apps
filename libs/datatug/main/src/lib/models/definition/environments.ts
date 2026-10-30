@@ -1,12 +1,31 @@
 import { ITagged } from '../tags';
 import { IDbServer } from './apis/database';
 
+export type EnvironmentTone =
+  | 'neutral'
+  | 'primary'
+  | 'success'
+  | 'warning'
+  | 'danger';
+
+/** Optional display metadata; route IDs retain their original meaning. */
+export interface IEnvironmentPresentation {
+  label?: string;
+  icon?: string;
+  tone?: EnvironmentTone;
+}
+
 export interface IEnvironmentBase {
+  presentation?: IEnvironmentPresentation;
   id: string;
   title: string;
+  access?: string;
 }
 
 export interface IEnvironmentFull extends IEnvironmentBase {
+  /** Current environment wire shape. */
+  dbServers?: IEnvDbServer[];
+  /** Older clients used the singular key. */
   dbServer?: IEnvDbServer[];
 }
 
@@ -14,6 +33,7 @@ export interface IEnvironmentSummary extends IEnvironmentBase {
   vars?: Record<string, string>;
   connections?: Record<string, IConnection>;
   dbServers?: IEnvDbServer[];
+  editionConnections?: string[];
 }
 
 export interface IEnvDbServer extends IDbServer {

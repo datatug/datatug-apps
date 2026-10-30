@@ -1,9 +1,12 @@
+import coreComparison from './testdata/core-v070-query-comparison.json';
+import { DevicePersonalQueries } from './device-personal-queries';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { firstValueFrom, lastValueFrom, of } from 'rxjs';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 
 import {
   AGENT_PERSONAL_QUERIES_UNSUPPORTED_MESSAGE,
-  GITHUB_PERSONAL_QUERIES_MESSAGE,
   QueriesService,
 } from './queries.service';
 import { QUERY_PROJ_ITEM_SERVICE } from './queries.service.token';
@@ -32,6 +35,28 @@ describe('QueriesService', () => {
   it('should be created', () => {
     expect(TestBed.inject(QueriesService)).toBeTruthy();
   });
+});
+
+it('loads a Space-owned saved-query folder through authenticated revision transport', async () => {
+  const ref: IProjectRef = { storeId: 'firestore', spaceID: 'S1', projectId: 'P1' };
+  const folder = vi.fn(() => of({ id: '~', items: [{ id: 'genre-mix', title: 'Genre mix', type: 'SQL', connectionId: 'chinook-sqlite' }] }));
+  const read = vi.fn(() => of({ query: { folderPath: '', id: 'genre-mix', title: 'Genre mix', type: 'SQL', text: 'SELECT 1', connectionId: 'chinook-sqlite' }, revision: 'r1' }));
+  const raw = vi.fn();
+  TestBed.configureTestingModule({ providers: [
+    QueriesService,
+    { provide: QUERY_PROJ_ITEM_SERVICE, useValue: { getFolder: raw, getProjItem: raw } },
+    { provide: GithubProjectReaderService, useValue: { getQueriesFolder: raw, getQuery: raw } },
+    { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'actor_1' } }) } },
+    { provide: ProjectQueryApiService, useValue: { folder, read } },
+  ] });
+  const service = TestBed.inject(QueriesService);
+  const result = await lastValueFrom(service.getQueriesFolder(ref, '~', 'shared'));
+  expect(folder).toHaveBeenCalledWith(ref);
+  expect(result?.items?.[0]).toMatchObject({ id: 'genre-mix', connectionId: 'chinook-sqlite', request: { queryType: 'SQL', text: '' } });
+  const detail = await lastValueFrom(service.getQuery(ref, 'genre-mix'));
+  expect(read).toHaveBeenCalledWith(ref, 'genre-mix', undefined);
+  expect(detail.request).toEqual({ queryType: 'SQL', text: 'SELECT 1' });
+  expect(raw).not.toHaveBeenCalled();
 });
 
 /**
@@ -71,6 +96,11 @@ describe('QueriesService — GitHub-store getQuery (S155)', () => {
     return TestBed.inject(QueriesService);
   }
 
+  it('preserves and validates Core70 comparison metadata in the ordinary query adapter', async () => {
+    const service = createService(() => of(coreComparison));
+    expect(await firstValueFrom(service.getQuery({ storeId: 'github.com', projectId: 'o/r' }, 'pair')))
+      .toMatchObject({ comparison: coreComparison.comparison, parameters: coreComparison.parameters, recordsets: coreComparison.recordsets });
+  });
   it('the legacy ".sql.json" shape (no parameters/recordsets at all, e.g. real demo-project-1 artists_with_albums) — text comes through, no linked entities to report', () => {
     const service = createService(() =>
       of({
@@ -91,12 +121,12 @@ describe('QueriesService — GitHub-store getQuery (S155)', () => {
     expect(result?.recordsets).toBeUndefined();
   });
 
-  it('a DTQL query (real demo-project-1 customer-invoices shape) — text AND linked-entity metadata both come through', () => {
+  it('a TugQL query (real demo-project-1 customer-invoices shape) — text AND linked-entity metadata both come through', () => {
     const service = createService(() =>
       of({
         id: 'customer-invoices',
         title: 'Customer invoices',
-        type: 'DTQL',
+        type: 'TugQL',
         text: 'from:\n  name: Invoice\n',
         parameters: [
           { id: 'CustomerId', type: 'integer', meta: { entity: 'Customer', field: 'ID' } },
@@ -116,9 +146,16 @@ describe('QueriesService — GitHub-store getQuery (S155)', () => {
       .getQuery(projRef, 'customers/customer-invoices')
       .subscribe((def) => (result = def));
 
-    expect(result?.request).toEqual({ queryType: 'DTQL', text: 'from:\n  name: Invoice\n' });
+    expect(result?.request).toEqual({ queryType: 'TugQL', text: 'from:\n  name: Invoice\n' });
     expect(result?.parameters?.[0].meta).toEqual({ entity: 'Customer', field: 'ID' });
     expect(result?.recordsets?.[0].columns[0].meta).toEqual({ entity: 'Invoice', field: 'ID' });
+  });
+
+  it('no longer reads a legacy DTQL item as TugQL', () => {
+    const service = createService(() => of({ id: 'q', type: 'DTQL', text: 'from:\n  name: Invoice\n' }));
+    let result: import('../models/definition/query-def').IQueryDef | undefined;
+    service.getQuery(projRef, 'demodb/q').subscribe((def) => (result = def));
+    expect(result?.request.queryType).toBe('DTQL');
   });
 });
 
@@ -159,18 +196,13 @@ describe('QueriesService.getQueriesFolder — GitHub-store personal vs shared (S
     return TestBed.inject(QueriesService);
   }
 
-  it('rejects with GITHUB_PERSONAL_QUERIES_MESSAGE for rootFolder "personal" — never calls the reader', () => {
+  it('lists device personal copies without reading the shared repository tree', async () => {
     const getQueriesFolder = vi.fn(() => of(sharedFolder));
     const service = createService(getQueriesFolder);
 
-    const next = vi.fn();
-    const error = vi.fn();
-    service.getQueriesFolder(projRef, '~', 'personal').subscribe({ next, error });
-
-    expect(next).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledWith(
-      expect.objectContaining({ message: GITHUB_PERSONAL_QUERIES_MESSAGE }),
-    );
+    vi.spyOn(TestBed.inject(DevicePersonalQueries), 'list').mockResolvedValue([]);
+    const folder = await lastValueFrom(service.getQueriesFolder(projRef, '~', 'personal'));
+    expect(folder).toEqual({ id: 'user:device', title: 'On this device', items: [], folders: [] });
     expect(getQueriesFolder).not.toHaveBeenCalled();
   });
 

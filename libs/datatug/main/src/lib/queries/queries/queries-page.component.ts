@@ -1,22 +1,19 @@
-import { Component, inject } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { Component, inject, Injector, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { combineLatest, of } from 'rxjs';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
   IonBackButton,
-  IonBadge,
-  IonButton,
   IonButtons,
+  IonButton,
   IonCard,
-  IonCardContent,
   IonContent,
   IonHeader,
   IonIcon,
-  IonItem,
+  IonItemDivider,
   IonLabel,
   IonSegment,
   IonSegmentButton,
-  IonSelect,
-  IonSelectOption,
   IonToolbar,
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
@@ -26,19 +23,22 @@ import {
   ViewWillEnter,
 } from '@ionic/angular';
 import { DatatugCoreModule } from '../../core/datatug-core.module';
-import { getStoreId, IProjectContext } from '../../nav/nav-models';
+import { IProjectContext } from '../../nav/nav-models';
+import { projectPageHref } from '../../nav/project-page-href';
+import { ProjectContextService } from '../../services/project/project-context.service';
 import { DatatugServicesNavModule } from '../../services/nav/datatug-services-nav.module';
 import { DatatugQueriesServicesModule } from '../datatug-queries-services.module';
+import { QueriesUiService } from '../queries-ui.service';
 import { QueriesTabComponent } from './queries-tab.component';
+import { PageContentComponent } from '../../components/page-content/page-content.component';
+import { ProjectQueriesPreviewComponent } from '../../pages/signed-in/project/project-queries-preview.component';
 import { SneatDatatugPageTitleComponent } from '../../components/page-title/sneat-datatug-page-title.component';
 
-// const paramTab = 'tab';
-const tabs = ['active', 'bookmarked', 'personal', 'shared'] as const;
-type Tab = (typeof tabs)[number];
 
-const paramOrderTagsBy = 'order-tags-by';
-const orderBys = ['count', 'title'];
-type OrderBy = (typeof orderBys)[number];
+const views = ['all', 'folders'] as const;
+type View = (typeof views)[number];
+const sources = ['shared', 'personal'] as const;
+type Source = (typeof sources)[number];
 
 @Component({
   selector: 'sneat-datatug-sql-queries',
@@ -71,22 +71,19 @@ type OrderBy = (typeof orderBys)[number];
     DatatugServicesNavModule,
     DatatugQueriesServicesModule,
     IonButtons,
+    IonButton,
     IonHeader,
     IonToolbar,
     IonBackButton,
     SneatDatatugPageTitleComponent,
-    IonButton,
     IonIcon,
     IonSegmentButton,
-    FormsModule,
     IonLabel,
     IonCard,
-    IonCardContent,
-    QueriesTabComponent,
-    IonItem,
-    IonSelect,
-    IonSelectOption,
-    IonBadge,
+        IonItemDivider,
+        QueriesTabComponent,
+    ProjectQueriesPreviewComponent,
+    PageContentComponent,
     IonSegment,
     IonContent,
   ],
@@ -97,64 +94,76 @@ export class QueriesPageComponent
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-
+  private readonly projectContext = inject(ProjectContextService);
+  private readonly injector = inject(Injector);
   public isActiveView = false;
 
-  // noinspection SqlDialectInspection
-  public sql = 'select * from ';
-
-  public tab: Tab = 'shared';
-  public orderTagsBy: OrderBy = 'count';
-
-  public filter = '';
+  /**
+   * "All" is the flat list of every shared query; "By folder" is the folder tree of one source. A legacy
+   * `?tab=personal|shared` or `?folder=` link opens the folder view.
+   */
+  protected readonly view = signal<View>('all');
+  /** Which folder tree "By folder" browses. */
+  protected readonly source = signal<Source>('shared');
 
   public project?: IProjectContext;
 
+  protected readonly currentProjectRef = toSignal(
+    this.projectContext.current$,
+    { initialValue: undefined },
+  );
+
   public get defaultBackHref(): string {
-    return this.project
-      ? `/store/${getStoreId(this.project.ref.storeId)}/project/${
-          this.project.ref.projectId
-        }`
-      : '/';
+    return projectPageHref(this.project?.ref ?? this.currentProjectRef());
   }
 
   constructor() {
-    this.route.queryParamMap.subscribe((q) => {
-      const tab = q.get('tab') as Tab;
-      if (!tab) {
-        this.updateUrlWithCurrentTab();
-      } else if (tab !== this.tab && tabs.includes(tab)) {
-        this.tab = tab;
-      }
-
-      const orderBy = q.get(paramOrderTagsBy) as OrderBy;
-      if (!orderBy) {
-        this.updateUrlWithOrderTagsBy();
-      } else if (orderBy != this.orderTagsBy && orderBys.includes(orderBy)) {
-        this.orderTagsBy = orderBy;
-      }
+    combineLatest([this.route.queryParamMap, this.route.fragment ?? of(null)]).subscribe(([q, fragment]) => {
+      const tab = q.get('tab');
+      const legacySource = sources.find((source) => source === tab);
+      const fragmentView = fragment?.startsWith('view=') ? fragment.slice(5) : undefined;
+      const view = views.find((candidate) => candidate === fragmentView) ?? views.find((candidate) => candidate === q.get('view'));
+      // A legacy `?tab=` link or a `?folder=` deep link is a folder-tree address.
+      this.view.set(
+        view ?? (legacySource || q.get('folder') ? 'folders' : 'all'),
+      );
+      this.source.set(legacySource ?? 'shared');
     });
   }
 
-  public updateUrlWithOrderTagsBy(): void {
-    this.setUrlParam(paramOrderTagsBy, this.orderTagsBy);
+  protected newQuery(): void {
+    const ref = this.currentProjectRef();
+    if (ref) {
+      this.injector.get(QueriesUiService).openNewQuery(ref)
+        .catch(this.errorLogger.logErrorHandler('failed to open new query'));
+    }
   }
 
-  public updateUrlWithCurrentTab(): void {
-    this.setUrlParam('tab', this.tab);
+  public setView(value: unknown): void {
+    const view = views.find((candidate) => candidate === value);
+    if (!view || view === this.view()) return;
+    this.view.set(view);
+    this.setUrlParams({ view: null, tab: null, folder: null }, view === 'folders' ? 'view=folders' : undefined);
   }
 
-  public setUrlParam(name: string, value: string): void {
-    const queryParams: Params = { [name]: value };
+  public setSource(value: unknown): void {
+    const source = sources.find((candidate) => candidate === value);
+    if (!source || source === this.source()) return;
+    this.source.set(source);
+    this.setUrlParams({ view: null, tab: source, folder: null }, 'view=folders');
+  }
+
+  private setUrlParams(queryParams: Params, fragment?: string): void {
     this.router
       .navigate([], {
         relativeTo: this.route,
-        queryParams: queryParams,
-        queryParamsHandling: 'merge', // remove to replace all query params by provided
+        queryParams,
+        queryParamsHandling: 'merge',
+        fragment,
       })
       .catch(
         this.errorLogger.logErrorHandler(
-          `failed to update url with query parameter "${name}"`,
+          'failed to update url with query parameters',
         ),
       );
   }

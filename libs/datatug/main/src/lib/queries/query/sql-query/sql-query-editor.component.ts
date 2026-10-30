@@ -56,6 +56,7 @@ import {
   IEnvContext,
   parseDatatugStoreRef,
 } from '../../../nav/nav-models';
+import { projectPageHref, withQuery } from '../../../nav/project-page-href';
 import {
   IQueryEditorState,
   IQueryEnvState,
@@ -72,8 +73,8 @@ import { SqlParser, IAstQuery } from '../../../services/unsorted/sql-parser';
 import { ISqlCommandRequest } from '../../../dto/requests';
 import { IExecuteRequest } from '../../../dto/request';
 import { IRecordsetResult, IRecordset } from '../../../dto/execute';
+import { ICommandResponseItem } from '../../../dto/command-response';
 import {
-  ICommandResponseItem,
   ICommandResponseWithRecordset,
 } from '../../../dto/response';
 import { IEnvDbServer } from '../../../models/definition/environments';
@@ -156,6 +157,11 @@ export class SqlQueryEditorComponent implements OnDestroy, ViewDidEnter {
   public queryNamePlaceholder?: string;
   public targetCatalog?: string;
   public queryFolderPath = '';
+
+  /** Where the back button goes with no history: the project's queries, in the folder of this query. */
+  public get queriesBackHref(): string {
+    return withQuery(projectPageHref(this.project?.ref, 'queries'), `folder=${this.queryFolderPath}`);
+  }
   public envId?: string;
   public envContext?: IEnvContext;
   public envDbServerId?: string;
@@ -239,7 +245,9 @@ export class SqlQueryEditorComponent implements OnDestroy, ViewDidEnter {
       }
       if (queryState.activeEnv?.id && queryState.activeEnv.id !== this.envId) {
         this.envId = queryState?.activeEnv.id;
-        this.datatugNavContextService.setCurrentEnvironment(this.envId);
+        this.datatugNavContextService.setCurrentEnvironment(this.envId, {
+          persist: false,
+        });
       }
     } catch (e) {
       this.errorLogger.logError(

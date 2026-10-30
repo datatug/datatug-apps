@@ -1,11 +1,9 @@
-import { Component } from '@angular/core';
+import { Component, input } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   IonCard,
   IonIcon,
-  IonItem,
   IonItemDivider,
-  IonLabel,
   IonSegment,
   IonSegmentButton,
 } from '@ionic/angular';
@@ -23,11 +21,10 @@ import { ProjectMenuTopComponent } from '../project-menu-top/project-menu-top.co
     IonIcon,
     ProjectMenuTopComponent,
     QueriesMenuComponent,
-    IonLabel,
-    IonItem,
     FormsModule,
   ],
 })
 export class ProjectMenuComponent {
-  public tab: 'project' | 'queries' | 'boards' = 'project';
+  readonly metadataOnly = input(false);
+  public tab: 'project' | 'queries' = 'project';
 }

@@ -1,5 +1,6 @@
+import type { ProjectRouterCommand } from '../../../nav/project-page-href';
 import { Component, computed, effect, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   AgentContextService,
@@ -16,6 +17,7 @@ import {
   IonHeader,
   IonIcon,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
@@ -26,12 +28,20 @@ import {
 } from '@ionic/angular';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
+import { IncidentEmptyStateComponent } from '../../../incidents/incident-empty-state.component';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
+import { DetectiveDemoStarterComponent } from '../../../detective/detective-demo-starter.component';
+import { isSharedProjectRef } from '../../../core/project-context';
+import { projectPageHref } from '../../../nav/project-page-href';
 import { agentBaseUrl } from '../../../services/repo/agent-url';
 import {
   incidentContextQueryParams,
   resolveIncidentRouteScope,
 } from '../../../incidents/incident-route-context';
+import {
+  incidentPageCommands,
+  incidentPageQueryParams,
+} from '../../../incidents/incident-navigation';
 import {
   IncidentRequestContext,
   IncidentSummary,
@@ -48,8 +58,7 @@ import {
  * itself never reads the active product profile; only the app shell (brand)
  * and the side menu (whether the *Incidents* item shows) do.
  *
- * The "Houston, we've got a problem" entry point (vision §23) is always
- * shown here, for the same reason.
+ * Both profiles share the same report and test-draft entry points.
  */
 @Component({
   selector: 'sneat-datatug-incident-list',
@@ -68,16 +77,20 @@ import {
     IonCardContent,
     IonList,
     IonItem,
+    IonItemDivider,
     IonIcon,
     IonLabel,
     IonButton,
     IonNote,
     IonSpinner,
+    DetectiveDemoStarterComponent,
+    IncidentEmptyStateComponent,
   ],
 })
 export class IncidentListPageComponent {
   private readonly navContext = inject(DatatugNavContextService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly incidentClient = inject(IncidentClientService);
   private readonly agentContext = inject(AgentContextService);
   private readonly investigationContext = inject(InvestigationContextService);
@@ -87,6 +100,12 @@ export class IncidentListPageComponent {
   });
   private readonly navProject = toSignal(this.navContext.currentProject, {
     initialValue: undefined,
+  });
+  protected readonly hostedIncidentsHref = computed(() => {
+    const ref = this.navProject()?.ref;
+    return ref && isSharedProjectRef(ref)
+      ? projectPageHref(ref, 'incidents')
+      : undefined;
   });
   private readonly navEnvironment = toSignal(this.navContext.currentEnv, {
     initialValue: undefined,
@@ -126,6 +145,14 @@ export class IncidentListPageComponent {
     const context = this.requestContext();
     return context ? incidentContextQueryParams(context) : undefined;
   });
+
+  protected newIncidentLink(): readonly ProjectRouterCommand[] {
+    return incidentPageCommands(this.router.url, ['new']);
+  }
+
+  protected incidentNavigationQueryParams() {
+    return incidentPageQueryParams(this.router.url, this.scopeQueryParams());
+  }
 
   protected readonly incidents = signal<IncidentSummary[] | undefined>(
     undefined,
@@ -246,8 +273,11 @@ export class IncidentListPageComponent {
     });
   });
 
-  protected incidentLink(incident: IncidentSummary): readonly string[] {
-    return ['/incidents', incident.ref.storeId, incident.ref.incidentId];
+  protected incidentLink(incident: IncidentSummary): readonly ProjectRouterCommand[] {
+    return incidentPageCommands(this.router.url, [
+      incident.ref.storeId,
+      incident.ref.incidentId,
+    ]);
   }
 
   ionViewDidEnter(): void {

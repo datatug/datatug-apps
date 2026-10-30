@@ -1,16 +1,47 @@
+import { renderedText } from '../../../../testing/rendered-text.spec-helper';
+import { DatePipe } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ErrorLogger } from '@sneat/core';
-import { of, Subject } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
+import { map } from 'rxjs/operators';
 import { AlertController } from '@ionic/angular';
 
 import { BoardsPageComponent } from './boards-page.component';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../../../../services/nav/datatug-nav.service';
 import { DatatugBoardService } from '../../../core/datatug-board.service';
-import { DatatugFoldersService } from '../../../../folders/core/datatug-folders.service';
+import { ProjectAssetsReadService } from '../../../../services/project/project-assets-read.service';
 import { IProjectContext } from '../../../../nav/nav-models';
 import { IFolder } from '../../../../models/definition/folder';
+import { folderItemsAsList } from '../../../../models/definition/folder';
+import { ErrorStateComponent } from '../../../../components/error-state/error-state.component';
+import { IProjectRef } from '../../../../core/project-context';
+import { QualifiedLocalReadVersionError } from '../../../../services/project/project-query-api.service';
+import { provideMockErrorLogger } from '../../../../testing/error-logger.spec-helper';
+
+const projectAssetsFromFolderReader = (
+  watchFolder: (
+    ref: IProjectRef & { id: string },
+  ) => Observable<IFolder | null>,
+) => ({
+  boards: (ref: {
+    storeId: string;
+    projectId: string;
+    branch?: string;
+    projectApi?: 'cloud' | 'local';
+  }) =>
+    watchFolder({ ...ref, id: '~' }).pipe(
+      map((folder: IFolder | null) =>
+        folder?.boards
+          ? folderItemsAsList(folder.boards).map(({ id, name }) => ({
+              id,
+              title: name,
+            }))
+          : [],
+      ),
+    ),
+});
 
 describe('DataboardsPage', () => {
   let component: BoardsPageComponent;
@@ -21,13 +52,7 @@ describe('DataboardsPage', () => {
       imports: [BoardsPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: DatatugNavContextService,
           useValue: {
@@ -47,8 +72,8 @@ describe('DataboardsPage', () => {
         { provide: DatatugBoardService, useValue: { createNewBoard: vi.fn() } },
         { provide: AlertController, useValue: { create: vi.fn() } },
         {
-          provide: DatatugFoldersService,
-          useValue: { watchFolder: vi.fn(() => of()) },
+          provide: ProjectAssetsReadService,
+          useValue: { boards: vi.fn(() => of([])) },
         },
       ],
     })
@@ -110,13 +135,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
       imports: [BoardsPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: DatatugNavContextService,
           useValue: {
@@ -136,12 +155,14 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
         { provide: DatatugBoardService, useValue: { createNewBoard: vi.fn() } },
         { provide: AlertController, useValue: { create: vi.fn() } },
         {
-          provide: DatatugFoldersService,
-          useValue: { watchFolder: vi.fn(() => watchFolder$.asObservable()) },
+          provide: ProjectAssetsReadService,
+          useValue: { ...projectAssetsFromFolderReader(
+            vi.fn(() => watchFolder$.asObservable()),
+          ), boardModificationDates: vi.fn(() => of({ older: '2026-10-01T00:00:00Z', newer: '2026-10-20T00:00:00Z' })) },
         },
       ],
     })
-      // Keep the real template; render sneat-card-list as an unknown
+      // Keep the real template; render sneat-datatug-list-card as an unknown
       // (opaque) custom element via CUSTOM_ELEMENTS_SCHEMA so its
       // [isLoading]/[items] bindings land as plain DOM properties we can
       // read directly, instead of instantiating the real
@@ -149,22 +170,33 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
       // as host-element properties) — same idiom PR #95 uses for
       // DatatugFolderComponent's own child components.
       .overrideComponent(BoardsPageComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+        set: { imports: [DatePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
       })
       .compileComponents();
 
     fixture = TestBed.createComponent(BoardsPageComponent);
   });
 
-  function boardsCard(): HTMLElement & { isLoading?: boolean; items?: unknown[] } {
+  function boardsCard(): HTMLElement & {
+    count?: number;
+    matchCount?: number;
+  } {
     return fixture.nativeElement.querySelector(
-      'sneat-card-list',
-    ) as HTMLElement & { isLoading?: boolean; items?: unknown[] };
+      'sneat-datatug-list-card',
+    ) as HTMLElement & { count?: number; matchCount?: number };
+  }
+
+  /** The text of each row of the boards list card. */
+  function rows(): string[] {
+    return Array.from(
+      boardsCard().querySelectorAll<HTMLElement>('ion-item'),
+    ).map((item) => renderedText(item).trim());
   }
 
   it('flips the card list out of its loading state once the project/folder arrive, with no explicit detectChanges()', async () => {
     fixture.detectChanges(); // initial render — nothing has arrived yet
-    expect(boardsCard().isLoading).toBe(true);
+    expect(boardsCard().count).toBeUndefined();
+    expect(rows()).toEqual(['Loading boards…']);
 
     const project: IProjectContext = {
       ref: { projectId: 'p1', storeId: 'firestore' },
@@ -176,11 +208,291 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     watchFolder$.next({ id: '~', boards: { b1: { name: 'Board One' } } });
     await fixture.whenStable();
 
-    expect(boardsCard().isLoading).toBe(false);
-    // `{id, title}`, not `{id, name}`: `onFolderReceived()` remaps
-    // `folderItemsAsList()`'s own `{id, name}` shape to `{id, title}`
-    // because `sneat-card-list` reads `.title`, not `.name` — see that
-    // method's own doc comment (S136) for the display bug this fixes.
-    expect(boardsCard().items).toEqual([{ id: 'b1', title: 'Board One' }]);
+    expect(boardsCard().count).toBe(1);
+    expect(rows()).toEqual(['Board One']);
+    // A store may accept create_board yet has no board reader. Do not offer
+    // a creation action that strands the user on the next step.
+    expect(fixture.nativeElement.querySelector('[listActions]')?.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('always offers the filter and sorts A-Z by default, in either direction', async () => {
+    fixture.detectChanges();
+    currentProject$.next({ ref: { projectId: 'p1', storeId: 'firestore' } });
+    watchFolder$.next({
+      id: '~',
+      boards: { b2: { name: 'Zulu' }, b1: { name: 'alpha' } },
+    });
+    await fixture.whenStable();
+    expect(rows()).toEqual(['alpha', 'Zulu']);
+    const card = boardsCard() as HTMLElement & {
+      filterable?: boolean;
+      syncUrl?: boolean;
+    };
+    // Two boards only: the filter is still there (it used to appear above 7).
+    expect(card.filterable).toBe(true);
+    expect(card.syncUrl).toBe(true);
+
+    const page = fixture.componentInstance;
+    page.filter.set('zu');
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Zulu']);
+    expect(boardsCard().count).toBe(2);
+    expect(boardsCard().matchCount).toBe(1);
+
+    page.filter.set('');
+    page.direction.set('desc');
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Zulu', 'alpha']);
+  });
+
+  it('reloads visible boards when the project changes to a qualified ref', async () => {
+    fixture.detectChanges();
+    currentProject$.next({
+      ref: { projectId: 'demo', storeId: 'github.com' },
+    });
+    watchFolder$.next({ id: '~', boards: { b1: { name: 'Demo board' } } });
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Demo board']);
+
+    currentProject$.next({
+      ref: {
+        projectId: 'demo',
+        storeId: 'github.com',
+        projectApi: 'cloud',
+        branch: 'feature',
+      },
+    });
+    await fixture.whenStable();
+    expect(boardsCard().count).toBeUndefined();
+    expect(rows()).toEqual(['Loading boards…']);
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Boards are unavailable',
+    );
+  });
+  it('combines tag and text filters with modification ordering, keeping undated boards last', async () => {
+    fixture.detectChanges();
+    currentProject$.next({ ref: { storeId: 'github.com', projectId: 'demo' } });
+    const page = fixture.componentInstance;
+    page.boards.set([
+      { id: 'older', title: 'Old sales', tags: ['sales'] },
+      { id: 'newer', title: 'Recent sales', tags: ['sales', 'operations'] },
+      { id: 'undated', title: 'Undated sales', tags: ['sales'] },
+      { id: 'other', title: 'Other', tags: ['operations'] },
+    ]);
+    page.selectedTags.set(new Set(['sales']));
+    page.filter.set('sales'); page.sort.set('newest'); page.direction.set('desc');
+    await fixture.whenStable();
+    expect(page['filteredBoards']().map(board => board.id)).toEqual(['newer', 'older', 'undated']);
+    page.direction.set('asc');
+    await fixture.whenStable();
+    expect(page['filteredBoards']().map(board => board.id)).toEqual(['older', 'newer', 'undated']);
+    expect(page.tagItems().map(tag => tag.id)).toEqual(['operations', 'sales']);
+  });
+});
+
+describe('BoardsPage project switching', () => {
+  it('reloads boards when the store changes for the same project ID and ignores stale folder results', async () => {
+    const projects = new Subject<IProjectContext>();
+    const firstFolder = new Subject<IFolder | null>();
+    const secondFolder = new Subject<IFolder | null>();
+    const thirdFolder = new Subject<IFolder | null>();
+    const watchFolder = vi
+      .fn()
+      .mockReturnValueOnce(firstFolder.asObservable())
+      .mockReturnValueOnce(secondFolder.asObservable())
+      .mockReturnValueOnce(thirdFolder.asObservable());
+
+    await TestBed.configureTestingModule({
+      imports: [BoardsPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        { provide: ErrorLogger, useValue: { logError: vi.fn() } },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: projects.asObservable() },
+        },
+        {
+          provide: DatatugNavService,
+          useValue: { projectPageUrl: vi.fn(), goBoard: vi.fn() },
+        },
+        { provide: DatatugBoardService, useValue: { createNewBoard: vi.fn() } },
+        { provide: AlertController, useValue: { create: vi.fn() } },
+        {
+          provide: ProjectAssetsReadService,
+          useValue: projectAssetsFromFolderReader(watchFolder),
+        },
+      ],
+    })
+      .overrideComponent(BoardsPageComponent, {
+        set: {
+          imports: [],
+          template: '',
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
+      })
+      .compileComponents();
+
+    const fixture = TestBed.createComponent(BoardsPageComponent);
+    const page = fixture.componentInstance;
+    projects.next({ ref: { storeId: 'github.com', projectId: 'shared-id' } });
+    firstFolder.next({ id: '~', boards: { first: { name: 'First board' } } });
+    expect(page.boards()).toEqual([{ id: 'first', title: 'First board' }]);
+
+    projects.next({
+      ref: {
+        storeId: 'http-localhost:8989',
+        projectId: 'shared-id',
+      },
+    });
+    expect(page.boards()).toBeUndefined();
+    firstFolder.next({ id: '~', boards: { stale: { name: 'Stale board' } } });
+    expect(page.boards()).toBeUndefined();
+    secondFolder.next({
+      id: '~',
+      boards: { second: { name: 'Second board' } },
+    });
+
+    expect(page.boards()).toEqual([{ id: 'second', title: 'Second board' }]);
+    expect(watchFolder).toHaveBeenNthCalledWith(2, {
+      storeId: 'http-localhost:8989',
+      projectId: 'shared-id',
+      id: '~',
+    });
+
+    projects.next({
+      ref: {
+        storeId: 'github.com',
+        projectId: 'shared-id',
+        projectApi: 'cloud',
+        branch: 'feature',
+      },
+    });
+    expect(page.boards()).toBeUndefined();
+    expect(page.unsupportedProject()).toBe(false);
+    secondFolder.next({ id: '~', boards: { stale: { name: 'Stale branch' } } });
+    expect(page.boards()).toBeUndefined();
+    thirdFolder.next({ id: '~', boards: { third: { name: 'Feature board' } } });
+    expect(page.boards()).toEqual([{ id: 'third', title: 'Feature board' }]);
+    expect(watchFolder).toHaveBeenCalledTimes(3);
+    fixture.destroy();
+  });
+});
+
+describe('BoardsPage read errors', () => {
+  it('shows a retry instead of an empty list, then renders a genuinely empty folder', async () => {
+    const project$ = new Subject<IProjectContext>();
+    const failedFolder = new Subject<IFolder | null>();
+    const retryFolder = new Subject<IFolder | null>();
+    const logError = vi.fn();
+    const watchFolder = vi
+      .fn()
+      .mockReturnValueOnce(failedFolder.asObservable())
+      .mockReturnValueOnce(retryFolder.asObservable());
+
+    await TestBed.configureTestingModule({
+      imports: [BoardsPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        { provide: ErrorLogger, useValue: { logError } },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: project$.asObservable() },
+        },
+        {
+          provide: DatatugNavService,
+          useValue: { projectPageUrl: vi.fn(), goBoard: vi.fn() },
+        },
+        {
+          provide: ProjectAssetsReadService,
+          useValue: projectAssetsFromFolderReader(watchFolder),
+        },
+      ],
+    })
+      .overrideComponent(BoardsPageComponent, {
+        set: {
+          imports: [ErrorStateComponent],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
+      })
+      .compileComponents();
+
+    const fixture = TestBed.createComponent(BoardsPageComponent);
+    fixture.detectChanges();
+    project$.next({ ref: { storeId: 'github.com', projectId: 'demo' } });
+    failedFolder.error(new Error('read failed'));
+    await fixture.whenStable();
+
+    expect(logError).toHaveBeenCalledOnce();
+    expect(logError.mock.calls[0][2]).toEqual({ show: false });
+    expect(
+      fixture.nativeElement.querySelector('[role="alert"]').textContent,
+    ).toContain('Something went wrong');
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-list-card'),
+    ).toBeNull();
+
+    (fixture.nativeElement.querySelector('ion-button') as HTMLElement).click();
+    await fixture.whenStable();
+    expect(watchFolder).toHaveBeenCalledTimes(2);
+    const list = fixture.nativeElement.querySelector(
+      'sneat-datatug-list-card',
+    ) as (HTMLElement & { count?: number }) | null;
+    expect(list?.count).toBeUndefined();
+    expect(renderedText(list as HTMLElement)).toContain('Loading boards…');
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+
+    retryFolder.next({ id: '~', boards: {} });
+    await fixture.whenStable();
+    expect(list?.count).toBe(0);
+    expect(renderedText(list as HTMLElement)).toContain('No boards yet.');
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('renders the CLI update guidance for a qualified board-list read', async () => {
+    const project$ = new Subject<IProjectContext>();
+    await TestBed.configureTestingModule({
+      imports: [BoardsPageComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        { provide: ErrorLogger, useValue: { logError: vi.fn() } },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: project$.asObservable() },
+        },
+        {
+          provide: DatatugNavService,
+          useValue: { projectPageUrl: vi.fn(), goBoard: vi.fn() },
+        },
+        {
+          provide: ProjectAssetsReadService,
+          useValue: {
+            boards: vi.fn(() =>
+              throwError(() => new QualifiedLocalReadVersionError()),
+            ),
+          },
+        },
+      ],
+    })
+      .overrideComponent(BoardsPageComponent, {
+        set: {
+          imports: [ErrorStateComponent],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
+      })
+      .compileComponents();
+
+    const fixture = TestBed.createComponent(BoardsPageComponent);
+    fixture.detectChanges();
+    project$.next({
+      ref: { storeId: 'localhost:8989', projectId: 'demo', branch: 'feature' },
+    });
+    await fixture.whenStable();
+
+    expect(
+      fixture.nativeElement.querySelector('[role="alert"]').textContent,
+    ).toMatch(/update DataTug CLI to v0\.97\.0 or later.*restart its agent/i);
   });
 });

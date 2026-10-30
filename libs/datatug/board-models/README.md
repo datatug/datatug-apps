@@ -28,17 +28,40 @@ not modify `sneat-co/dashboardius`.
   `name`).
 - Widget defs: `SQLWidgetDef`/`SQLWidgetSettings`,
   `HTTPWidgetDef`/`HTTPRequest`/`HTTPHeaderItem`, `TabsWidgetDef`/`TabWidget`,
-  plus the shared `WidgetBase` (`title`, `parameters`) they all inline (Go
-  embeds `WidgetBase` anonymously, which JSON-inlines its fields — modelled
-  here with `interface X extends WidgetBase`).
-- `BOARD_WIDGET_NAME_SQL` / `_HTTP` / `_TABS` — the `BoardWidget.name` values
+  `ChartWidgetDef`/`ChartSourceBinding`/`ChartSourceTransform`/`ChartSpec`, plus
+  the shared `WidgetBase` (`title`, `parameters`) they inline (Go embeds
+  `WidgetBase` anonymously, which JSON-inlines its fields — modelled here with
+  `interface X extends WidgetBase`).
+- `BOARD_WIDGET_NAME_SQL` / `_HTTP` / `_TABS` / `_CHART` — the `BoardWidget.name` values
   `boards.go`'s `BoardWidget.Validate()` currently recognizes, plus the
   `BoardWidgetName` convenience union built from them.
+- Chart sources carry a saved query ID, optional query-parameter bindings and
+  an optional named transform. Chart specs carry column mappings and
+  presentation settings; query results and execution receipts are resolved at
+  view time and are not part of the saved board wire shape.
 - `BoardId`, `BoardCardId` — id aliases (Go: plain `string`).
 - `ParameterLookup` — mirrors the struct of that name _declared inside_
   `boards.go` itself.
 - `BOARD_MODELS_VERSION` — bump whenever a field is added, renamed or removed
   relative to `boards.go`, so a version-pinned consumer can detect drift.
+
+### Tutorial presentation core
+
+`TutorialBoardSession.openBrowser(savedBoard, projectScope)` builds a session-only
+working copy from a fetched saved board. The normal board route still uses that
+saved board directly. The tutorial starts with its row shell and no cards;
+Previous, Next, Restart, Take Control, Resume, and manual add/remove/move actions
+change only the browser working copy. A compact action log lives in
+`sessionStorage`, so a refresh in the same tab resumes it and a new browser
+session starts fresh. The log contains no query rows, widget data, or card IDs.
+The full saved board is never written back by this API. Use `open` with a
+`TutorialStorage` test double only for tests or browser environments that
+cannot expose `sessionStorage`; do not pass `localStorage`.
+
+A SHA-256 digest of the fetched board invalidates old actions after the saved
+definition changes. The core accepts at most 100 rows, 200 distinct cards,
+and 256 actions. It uses canonical card positions to guide steps and never
+persists another full-board fixture.
 
 ### Scope boundary
 
@@ -61,10 +84,10 @@ that copy should be replaced with an import from it.
 
 ## JSON-shape testing
 
-`src/lib/__fixtures__/board.fixture.json` is a hand-written fixture exercising
-every field and widget kind (SQL, HTTP, and a nested tabs widget with a SQL
-tab and an HTTP tab), built from `boards.go`'s struct tags. `board.spec.ts`
-asserts:
+`src/lib/__fixtures__/board.fixture.json` is a hand-written legacy fixture for
+the SQL, HTTP, and nested tabs shapes. `chart-board.fixture.json` exercises
+stable tab IDs and the chart source/transform/spec contract. Both are built
+from `boards.go`'s struct tags. `board.spec.ts` asserts:
 
 - `boardFixtureJson satisfies Board` — compile-time: the fixture's shape is
   assignable to the `Board` type (catches added/renamed/removed fields at
@@ -198,3 +221,11 @@ Tracked in the DataTug hub Feature (`datatug/datatug` →
   choice at view time. The exact field shape (`queryId` + the binding list)
   is the coding agent's design carrying out that direction, not the
   founder's own wording — see `BOARD_MODELS_VERSION` bump to `0.2.0`.
+
+### Core v0.63 evidence chart variants
+
+Board models version `0.4.0` adds timeline, timing-bars and heatmap to the existing discriminated ChartSpec union, reusing the shared semantic mapping types without a runtime dependency on its transport modules. Each new variant has exactly one saved-query source, a selection ID and its matching closed mapping branch. Timing endpoints may share clock and precision columns. Legacy bar/bar-race definitions retain their wire shape.
+
+The unchanged shipping Board fixture comes from Demo commit `da6f75453cfcfaecdb127a39e013dda3f2c19107`, `demo-project-1/boards/shipping/board.json`. It includes dynamic integer order_id bindings. The canonical DataTug BoardWidget and declarative Dashboardius profile consume the same persisted definitions and shared EvidenceChartComponent. The external Dashboardius repository described above is not a separate consumer implementation in this slice.
+
+An admitted held identity is optional runtime snapshot state, never a persisted Board field. Missing authenticated provider identity or retained-open support remains unavailable. Source tests do not establish a deployed Go Project Store/browser or full shipping-story acceptance receipt.

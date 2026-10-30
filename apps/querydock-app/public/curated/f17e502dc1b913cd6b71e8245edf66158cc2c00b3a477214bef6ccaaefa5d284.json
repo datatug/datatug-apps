@@ -1,0 +1,1 @@
+{"id":"uncorrelated","name":"Missing correlation: a hidden mistake","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName\nFROM Customer AS c\nWHERE EXISTS (SELECT 1 FROM Invoice AS i)\nORDER BY c.CustomerId;"}

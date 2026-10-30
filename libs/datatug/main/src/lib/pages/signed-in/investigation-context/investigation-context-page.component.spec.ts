@@ -11,7 +11,7 @@ import {
   MockSemanticApi,
   SemanticApiService,
 } from '@sneat/datatug-semantic';
-import { of } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { InvestigationContextPageComponent } from './investigation-context-page.component';
 import {
@@ -19,6 +19,7 @@ import {
   IEntityFieldDef,
 } from '../../../models/definition/metapedia/entity';
 import { IProjectContext } from '../../../nav/nav-models';
+import { IProjectRef } from '../../../core/project-context';
 import { DatatugCoreModule } from '../../../core/datatug-core.module';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
@@ -26,6 +27,8 @@ import { DatatugServicesProjectModule } from '../../../services/project/datatug-
 import { DatatugServicesStoreModule } from '../../../services/repo/datatug-services-store.module';
 import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { EntityService } from '../../../services/unsorted/entity.service';
+import { QualifiedLocalReadVersionError } from '../../../services/project/project-query-api.service';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 const project: IProjectContext = {
   ref: { storeId: 'localhost:8989', projectId: 'demo-project' },
@@ -55,12 +58,19 @@ function entityServiceStub() {
     }),
   );
   return {
-    getAllEntities: vi.fn(() => of(entityRecords)),
-    getEntity: vi.fn((_store: string, _proj: string, entityId: string) =>
-      of({
-        id: entityId,
-        dbo: { id: entityId, fields: ENTITY_FIELDS[entityId] ?? [] } as IEntity,
-      }),
+    getAllEntities: vi.fn((ref: IProjectRef) => {
+      if (!ref) throw new Error('Expected a project reference');
+      return of(entityRecords);
+    }),
+    getEntity: vi.fn(
+      (_ref: IProjectRef, entityId: string): Observable<IRecord<IEntity>> =>
+        of({
+          id: entityId,
+          dbo: {
+            id: entityId,
+            fields: ENTITY_FIELDS[entityId] ?? [],
+          } as IEntity,
+        }),
     ),
   };
 }
@@ -130,14 +140,18 @@ describe('InvestigationContextPageComponent', () => {
   let mock: MockSemanticApi;
   let context: InvestigationContextService;
   let navigateSpy: ReturnType<typeof vi.fn>;
+  let navigateByUrlSpy: ReturnType<typeof vi.fn>;
   let entityService: ReturnType<typeof entityServiceStub>;
+  let currentProjectChanges: Subject<IProjectContext>;
 
   async function create(
     fixtures: { applicable?: ApplicableQueriesResponse } = {},
   ) {
     mock = new MockSemanticApi(fixtures);
     navigateSpy = vi.fn(() => Promise.resolve(true));
+    navigateByUrlSpy = vi.fn(() => Promise.resolve(true));
     entityService = entityServiceStub();
+    currentProjectChanges = new Subject<IProjectContext>();
 
     await TestBed.configureTestingModule({
       imports: [InvestigationContextPageComponent],
@@ -150,22 +164,23 @@ describe('InvestigationContextPageComponent', () => {
         {
           provide: DatatugNavContextService,
           useValue: {
-            currentProject: of(project),
+            currentProject: currentProjectChanges,
             currentEnv: of({ id: 'production' }),
           },
         },
-        { provide: Router, useValue: { navigate: navigateSpy, events: of() } },
+        {
+          provide: Router,
+          useValue: {
+            navigate: navigateSpy,
+            navigateByUrl: navigateByUrlSpy,
+            events: of(),
+          },
+        },
         {
           provide: NavController,
           useValue: { navigateForward: vi.fn(() => Promise.resolve(true)) },
         },
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         { provide: AgentContextService, useValue: agentContextStub() },
         { provide: EntityService, useValue: entityService },
       ],
@@ -198,6 +213,7 @@ describe('InvestigationContextPageComponent', () => {
     fixture = TestBed.createComponent(InvestigationContextPageComponent);
     component = fixture.componentInstance;
     context = TestBed.inject(InvestigationContextService);
+    currentProjectChanges.next(project);
   }
 
   beforeEach(() => {
@@ -270,6 +286,97 @@ describe('InvestigationContextPageComponent', () => {
       expect(optionTexts(entitySelect)).toEqual(['Customer', 'Invoice']);
     });
 
+    it('renders trusted compatibility guidance for entity and field reads and clears it on new selections', () => {
+      entityService.getAllEntities.mockReturnValueOnce(
+        throwError(() => new QualifiedLocalReadVersionError()),
+      );
+      currentProjectChanges.next({
+        ref: { ...project.ref, branch: 'old' },
+      });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toMatch(
+        /update DataTug CLI to v0\.97\.0 or later.*restart its agent/i,
+      );
+
+      entityService.getAllEntities.mockReturnValueOnce(
+        of([{ id: 'Customer' }]),
+      );
+      currentProjectChanges.next({
+        ref: { ...project.ref, branch: 'new' },
+      });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('v0.97.0');
+
+      entityService.getEntity.mockReturnValueOnce(
+        throwError(() => new QualifiedLocalReadVersionError()),
+      );
+      (
+        component as unknown as {
+          onEntityChange(id: string): void;
+        }
+      ).onEntityChange('Customer');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toMatch(
+        /update DataTug CLI to v0\.97\.0 or later.*restart its agent/i,
+      );
+
+      (
+        component as unknown as {
+          onEntityChange(id: string): void;
+        }
+      ).onEntityChange('Invoice');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('v0.97.0');
+    });
+
+    it('cancels old project list and same-ID field reads when the branch changes', () => {
+      const oldList = new Subject<IRecord<IEntity>[]>();
+      const oldFields = new Subject<IRecord<IEntity>>();
+      const newFields: Observable<IRecord<IEntity>> = of({
+        id: 'Customer',
+        dbo: {
+          id: 'Customer',
+          fields: [{ id: 'BranchField', type: 'string' }],
+        } as IEntity,
+      });
+      entityService.getAllEntities.mockImplementation((ref) =>
+        ref.branch === 'old' ? oldList : of([{ id: 'NewEntity' }]),
+      );
+      entityService.getEntity.mockImplementation((ref) =>
+        ref.branch === 'old' ? oldFields : newFields,
+      );
+      currentProjectChanges.next({ ref: { ...project.ref, branch: 'old' } });
+      (
+        component as unknown as { selectedEntity: { set(id: string): void } }
+      ).selectedEntity.set('Customer');
+      (component as unknown as { loadFields(id: string): void }).loadFields(
+        'Customer',
+      );
+      currentProjectChanges.next({ ref: { ...project.ref, branch: 'new' } });
+      (
+        component as unknown as { selectedEntity: { set(id: string): void } }
+      ).selectedEntity.set('Customer');
+      (component as unknown as { loadFields(id: string): void }).loadFields(
+        'Customer',
+      );
+
+      oldList.next([{ id: 'OldEntity' }]);
+      oldFields.next({
+        id: 'Customer',
+        dbo: {
+          id: 'Customer',
+          fields: [{ id: 'OldField', type: 'string' }],
+        } as IEntity,
+      });
+
+      const state = component as unknown as {
+        entities(): readonly string[];
+        fields(): readonly IEntityFieldDef[];
+      };
+      expect(state.entities()).toEqual(['NewEntity']);
+      expect(state.fields()).toEqual([{ id: 'BranchField', type: 'string' }]);
+    });
+
     it('form validity — canAdd() stays false, and clicking Add is a no-op, until Entity, Field, Condition and Value are all set', () => {
       const { entitySelect, valueInput, addButton } = formEls();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -317,8 +424,7 @@ describe('InvestigationContextPageComponent', () => {
       fixture.detectChanges();
 
       expect(entityService.getEntity).toHaveBeenCalledWith(
-        'localhost:8989',
-        'demo-project',
+        project.ref,
         'Customer',
       );
       expect(optionTexts(formEls().fieldSelect)).toEqual(['ID', 'Name']);
@@ -333,8 +439,7 @@ describe('InvestigationContextPageComponent', () => {
       fixture.detectChanges();
 
       expect(entityService.getEntity).toHaveBeenCalledWith(
-        'localhost:8989',
-        'demo-project',
+        project.ref,
         'Invoice',
       );
       expect(protectedComponent.selectedField()).toBeUndefined();
@@ -383,6 +488,239 @@ describe('InvestigationContextPageComponent', () => {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       expect((component as any).valueInput()).toBe('');
+    });
+
+    describe('`in` and `like` conditions (founder 2026-10-02: "add both `in` and `like`")', () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const internals = () => component as any;
+
+      function pick(entity: string, field: string, condition: string) {
+        fireIonEvent(formEls().entitySelect, 'ionChange', entity);
+        fixture.detectChanges();
+        fireIonEvent(formEls().fieldSelect, 'ionChange', field);
+        fireIonEvent(formEls().conditionSelect, 'ionChange', condition);
+        fixture.detectChanges();
+      }
+
+      it('offers every operator, including in and like, before a field type is known', () => {
+        expect(optionTexts(formEls().conditionSelect)).toEqual([
+          '==',
+          '!=',
+          '>',
+          '>=',
+          '<',
+          '<=',
+          'in',
+          'like',
+        ]);
+      });
+
+      it('offers like only for text-typed fields — Subject-driven so the field list arrives after first render (zoneless: no detectChanges after the emit)', async () => {
+        const fields = new Subject<IRecord<IEntity>>();
+        entityService.getEntity.mockReturnValueOnce(
+          fields as unknown as ReturnType<typeof entityService.getEntity>,
+        );
+        fireIonEvent(formEls().entitySelect, 'ionChange', 'Customer');
+        await fixture.whenStable();
+
+        fields.next({
+          id: 'Customer',
+          dbo: { id: 'Customer', fields: CUSTOMER_FIELDS } as IEntity,
+        });
+        await fixture.whenStable();
+        expect(optionTexts(formEls().fieldSelect)).toEqual(['ID', 'Name']);
+
+        fireIonEvent(formEls().fieldSelect, 'ionChange', 'ID');
+        await fixture.whenStable();
+        expect(optionTexts(formEls().conditionSelect)).toEqual([
+          '==',
+          '!=',
+          '>',
+          '>=',
+          '<',
+          '<=',
+          'in',
+        ]);
+
+        fireIonEvent(formEls().fieldSelect, 'ionChange', 'Name');
+        await fixture.whenStable();
+        expect(optionTexts(formEls().conditionSelect)).toContain('like');
+      });
+
+      it('switching from a text field to a numeric one drops a now-invalid like choice', () => {
+        pick('Customer', 'Name', 'like');
+        expect(internals().selectedCondition()).toBe('like');
+        fireIonEvent(formEls().fieldSelect, 'ionChange', 'ID');
+        fixture.detectChanges();
+        expect(internals().selectedCondition()).toBeUndefined();
+      });
+
+      it('Add with `in` stores a typed values list (trimmed, deduped, parsed per field type), no single value, and renders readably', () => {
+        pick('Customer', 'ID', 'in');
+        fireIonEvent(formEls().valueInput, 'ionInput', ' 1, 2,,2 ,3\n4 ');
+        fixture.detectChanges();
+        expect(internals().inTokens()).toEqual(['1', '2', '3', '4']);
+        expect(
+          fixture.nativeElement.querySelector(
+            '[data-testid="in-values-preview"]',
+          ),
+        ).toBeTruthy();
+        expect(internals().canAdd()).toBe(true);
+
+        formEls().addButton.dispatchEvent(new Event('click'));
+        fixture.detectChanges();
+
+        const added = context.items()[0];
+        expect(added.condition).toBe('in');
+        expect(added.value).toBeUndefined();
+        expect(added.values).toEqual([
+          { type: 'integer', value: '1' },
+          { type: 'integer', value: '2' },
+          { type: 'integer', value: '3' },
+          { type: 'integer', value: '4' },
+        ]);
+        expect(added.label).toBe('Customer.ID in (1, 2, 3, 4)');
+        const html = (
+          fixture.nativeElement.querySelector(
+            '.investigation-context-page__item',
+          ) as HTMLElement
+        ).innerHTML;
+        expect(html).toContain('Customer.ID in (1, 2, 3, 4)');
+        expect(internals().valueInput()).toBe('');
+      });
+
+      it('`in` rejects an empty list and a non-numeric member of a numeric field', () => {
+        pick('Customer', 'ID', 'in');
+        fireIonEvent(formEls().valueInput, 'ionInput', ' , ,\n');
+        fixture.detectChanges();
+        expect(internals().canAdd()).toBe(false);
+
+        fireIonEvent(formEls().valueInput, 'ionInput', '1, abc');
+        fixture.detectChanges();
+        expect(internals().valueError()).toBe('"abc" is not a number');
+        expect(internals().canAdd()).toBe(false);
+        formEls().addButton.dispatchEvent(new Event('click'));
+        expect(context.items()).toEqual([]);
+      });
+
+      it('Add with `like` stores the raw pattern as a string and renders it readably', () => {
+        pick('Customer', 'Name', 'like');
+        fireIonEvent(formEls().valueInput, 'ionInput', 'Ab%_');
+        fixture.detectChanges();
+        formEls().addButton.dispatchEvent(new Event('click'));
+        fixture.detectChanges();
+
+        const added = context.items()[0];
+        expect(added.condition).toBe('like');
+        expect(added.value).toEqual({ type: 'string', value: 'Ab%_' });
+        expect(added.values).toBeUndefined();
+        expect(added.label).toBe("Customer.Name like 'Ab%_'");
+      });
+
+      it('withholds an `in` item from queries/applicable until an agent supports it, still sending the sendable item', async () => {
+        pick('Customer', 'ID', '==');
+        fireIonEvent(formEls().valueInput, 'ionInput', '5');
+        fixture.detectChanges();
+        formEls().addButton.dispatchEvent(new Event('click'));
+        fixture.detectChanges();
+        pick('Customer', 'ID', 'in');
+        fireIonEvent(formEls().valueInput, 'ionInput', '1,2');
+        fixture.detectChanges();
+        formEls().addButton.dispatchEvent(new Event('click'));
+        fixture.detectChanges();
+        TestBed.tick();
+        await fixture.whenStable();
+
+        expect(context.items().map((i) => i.condition)).toEqual(['==', 'in']);
+        const calls = mock.calls.filter(
+          (c) => c.method === 'getApplicableQueries',
+        );
+        expect(calls.length).toBeGreaterThan(0);
+        const sentFacts = calls.flatMap(
+          (c) => (c.request as { values: Record<string, unknown>[] }).values,
+        );
+        expect(sentFacts.some((f) => f['field'] === 'ID')).toBe(true);
+        expect(
+          sentFacts.some(
+            (f) => f['condition'] === 'in' || Array.isArray(f['values']),
+          ),
+        ).toBe(false);
+      });
+
+      it('clears the Value text when the condition crosses between list, pattern and scalar modes, but keeps it between two scalar comparators', () => {
+        pick('Customer', 'ID', 'in');
+        fireIonEvent(formEls().valueInput, 'ionInput', '1, 2');
+        fireIonEvent(formEls().conditionSelect, 'ionChange', '==');
+        fixture.detectChanges();
+        expect(internals().valueInput()).toBe('');
+        expect(internals().canAdd()).toBe(false);
+
+        fireIonEvent(formEls().valueInput, 'ionInput', '7');
+        fireIonEvent(formEls().conditionSelect, 'ionChange', '>');
+        expect(internals().valueInput()).toBe('7');
+
+        fireIonEvent(formEls().conditionSelect, 'ionChange', 'in');
+        expect(internals().valueInput()).toBe('');
+
+        fireIonEvent(formEls().valueInput, 'ionInput', '1, 2');
+        fireIonEvent(formEls().conditionSelect, 'ionChange', '<');
+        expect(internals().valueInput()).toBe('');
+        formEls().addButton.dispatchEvent(new Event('click'));
+        expect(context.items()).toEqual([]);
+
+        pick('Customer', 'Name', 'like');
+        fireIonEvent(formEls().valueInput, 'ionInput', 'Ab%');
+        fireIonEvent(formEls().conditionSelect, 'ionChange', '==');
+        expect(internals().valueInput()).toBe('');
+      });
+
+      it('clears the Value text when the field changes to a different data type, keeps it for the same type', () => {
+        pick('Customer', 'ID', '==');
+        fireIonEvent(formEls().valueInput, 'ionInput', '12');
+        fireIonEvent(formEls().fieldSelect, 'ionChange', 'ID');
+        expect(internals().valueInput()).toBe('12');
+        fireIonEvent(formEls().fieldSelect, 'ionChange', 'Name');
+        expect(internals().valueInput()).toBe('');
+      });
+
+      it('`in` on a boolean field rejects a list mixing booleans and other words, and accepts a uniform one', async () => {
+        entityService.getEntity.mockReturnValueOnce(
+          of({
+            id: 'Invoice',
+            dbo: {
+              id: 'Invoice',
+              fields: [{ id: 'Paid', type: 'boolean' }],
+            } as IEntity,
+          }) as unknown as ReturnType<typeof entityService.getEntity>,
+        );
+        pick('Invoice', 'Paid', 'in');
+        fireIonEvent(formEls().valueInput, 'ionInput', 'true, yes');
+        fixture.detectChanges();
+        expect(internals().valueError()).toMatch(/one type of value/);
+        expect(internals().canAdd()).toBe(false);
+
+        fireIonEvent(formEls().valueInput, 'ionInput', 'true, false');
+        fixture.detectChanges();
+        expect(internals().valueError()).toBeUndefined();
+        expect(internals().canAdd()).toBe(true);
+        formEls().addButton.dispatchEvent(new Event('click'));
+        expect(context.items()[0].values).toEqual([
+          { type: 'boolean', value: true },
+          { type: 'boolean', value: false },
+        ]);
+      });
+
+      it('`in` on a numeric field widens "1, 2.5" to numbers and stores it', () => {
+        pick('Customer', 'ID', 'in');
+        fireIonEvent(formEls().valueInput, 'ionInput', '1, 2.5');
+        fixture.detectChanges();
+        expect(internals().valueError()).toBeUndefined();
+        formEls().addButton.dispatchEvent(new Event('click'));
+        expect(context.items()[0].values).toEqual([
+          { type: 'number', value: 1 },
+          { type: 'number', value: 2.5 },
+        ]);
+      });
     });
 
     it('adds the selected cohort role and named overlay without treating the overlay as an automatic binding', () => {
@@ -611,17 +949,9 @@ describe('InvestigationContextPageComponent', () => {
       ) as HTMLElement;
       applicable.dispatchEvent(new Event('click'));
 
-      expect(navigateSpy).toHaveBeenCalledWith(
-        [
-          '/store',
-          'localhost:8989',
-          'project',
-          'demo-project',
-          'query',
-          'customer-purchases-by-genre',
-        ],
+      expect(navigateByUrlSpy).toHaveBeenCalledWith(
+        '/store/localhost:8989/project/demo-project/query/customer-purchases-by-genre?id=customer-purchases-by-genre',
         {
-          queryParams: { id: 'customer-purchases-by-genre' },
           state: {
             bindings: APPLICABLE.applicable[0].bindings,
             targets: APPLICABLE.applicable[0].targets,
@@ -694,19 +1024,11 @@ describe('InvestigationContextPageComponent', () => {
       ) as HTMLElement;
       applicable.dispatchEvent(new Event('click'));
 
-      expect(navigateSpy).toHaveBeenCalledWith(
-        [
-          '/store',
-          'localhost:8989',
-          'project',
-          'demo-project',
-          'query',
-          // Single `%2F`-encoded segment — see the matching
-          // EnvDbTablePageComponent.onOpenQuery spec for why.
-          'customers%2Fcustomer-invoices',
-        ],
+      // The query id is one `%2F`-encoded page segment — see the matching EnvDbTablePageComponent.onOpenQuery
+      // spec for why — and the raw id is the `id` query parameter (encoded as a query value).
+      expect(navigateByUrlSpy).toHaveBeenCalledWith(
+        '/store/localhost:8989/project/demo-project/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices',
         {
-          queryParams: { id: 'customers/customer-invoices' },
           state: {
             bindings: FOLDER_QUALIFIED_APPLICABLE.applicable[0].bindings,
             targets: FOLDER_QUALIFIED_APPLICABLE.applicable[0].targets,
@@ -714,6 +1036,54 @@ describe('InvestigationContextPageComponent', () => {
               FOLDER_QUALIFIED_APPLICABLE.applicable[0].selectedSource,
           },
         },
+      );
+    });
+
+    // G-A1c: the query page is at the address `projectUrl()` writes for the project: a GitHub project's short one,
+    // and for a project that has no exact address nothing is navigated to.
+    function openApplicableOf(ref: { storeId: string; projectId: string }) {
+      (
+        component as unknown as {
+          project: { set(project: { ref: typeof ref }): void };
+        }
+      ).project.set({ ref });
+      const items: HTMLElement[] = Array.from(
+        fixture.nativeElement.querySelectorAll('ion-item[button="true"]'),
+      );
+      (
+        items.find((el) =>
+          el.textContent?.includes('customers/customer-invoices'),
+        ) as HTMLElement
+      ).dispatchEvent(new Event('click'));
+    }
+
+    it('opens the query of a GitHub project at its short address', () => {
+      openApplicableOf({
+        storeId: 'github.com',
+        projectId: 'chinook-demo@datatug@',
+      });
+
+      expect(navigateByUrlSpy).toHaveBeenCalledWith(
+        '/project/github.com/datatug/chinook-demo/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices',
+        expect.any(Object),
+      );
+    });
+
+    it('navigates nowhere, and says so, for a project that has no exact address', () => {
+      openApplicableOf({ storeId: 'localhost:8989', projectId: '50%' });
+
+      expect(navigateByUrlSpy).not.toHaveBeenCalled();
+      expect(
+        (
+          TestBed.inject(ErrorLogger) as unknown as {
+            logError: ReturnType<typeof vi.fn>;
+          }
+        ).logError,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('no exact address'),
+        }),
+        'Failed to open applicable query',
       );
     });
   });

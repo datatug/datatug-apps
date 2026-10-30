@@ -1,3 +1,5 @@
+import type { ProjectRouterCommand } from '../../../nav/project-page-href';
+import { incidentEventSummary } from '../../../incidents/incident-event-summary';
 import { Component, input } from '@angular/core';
 import { RouterLink, type Params } from '@angular/router';
 import {
@@ -46,7 +48,7 @@ export class IncidentReadPanelsComponent {
   readonly evidence = input<readonly IncidentEvidenceTarget[]>([]);
   readonly participants = input<readonly IncidentParticipant[]>([]);
   readonly projects = input<readonly IncidentProjectTarget[]>([]);
-  readonly recordCommands = input<readonly string[] | undefined>(undefined);
+  readonly recordCommands = input<readonly ProjectRouterCommand[] | undefined>(undefined);
   readonly recordQueryParams = input<Params | undefined>(undefined);
 
   protected factValue(fact: IncidentFactView): string {
@@ -54,16 +56,6 @@ export class IncidentReadPanelsComponent {
   }
 
   protected eventSummary(item: IncidentStreamItem): string {
-    const event = item.event;
-    if (
-      event.type === 'note.added' &&
-      event.payload &&
-      typeof event.payload === 'object' &&
-      'body' in event.payload &&
-      typeof event.payload.body === 'string'
-    ) {
-      return event.payload.body;
-    }
-    return event.type;
+    return incidentEventSummary(item.event);
   }
 }

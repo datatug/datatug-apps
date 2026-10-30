@@ -1,0 +1,677 @@
+import { decodeTypedValue } from '@sneat/datatug-semantic';
+import { fromProjectQueryWire } from './project-query-contract';
+import comparisonFixture from '../evidence/testdata/comparison-http.go.json';
+import { decodeQueryComparison } from './query-comparison';
+import type { AppliedEvidenceRequest } from '../evidence/applied-evidence';
+import * as publicQueries from './public-data/public-chart-query';
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { of, Subject } from 'rxjs';
+import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/definition/query-def';
+import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
+import { DetectiveClientService } from '../detective/detective-client.service';
+import { QueryDispatchService } from './query-dispatch.service';
+import { QueryDispatchError, type QueryDispatchRequest } from './query-dispatch';
+import type { OvdbConnection } from '../ovdb/ovdb-connection';
+import { QueryRuntimeRegistry } from './query-runtime-registry.service';
+import { FederatedQueryService } from './federated-query.service';
+import { createHostedDemoDbQuery } from './hosted-demo-db-query';
+
+function comparisonDefinition(wire: typeof comparisonFixture.open.savedQuery) {
+  if (wire.type !== QueryType.SQL) throw new Error('Expected actual SQL fixture');
+  return fromProjectQueryWire({ ...wire, type: QueryType.SQL });
+}
+function comparisonFixtureInputs(wire: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(wire).map(([key, raw]) => {
+    const value = decodeTypedValue(raw);
+    if (value.type !== 'integer') throw new Error('Expected actual integer fixture');
+    return [key, { ...value }];
+  }));
+}
+
+const sqlDefinition = (): IQueryDef => ({
+  id: 'report', title: 'Report',
+  request: { queryType: QueryType.SQL, text: 'select 1' } as ITextQueryRequest,
+});
+const result = {
+  recordset: { columns: [{ name: 'value', type: 'integer' }], rows: [[{ type: 'integer', value: '1' }]] },
+  limitations: [], bindingsApplied: [], truncated: false,
+  provenance: { source: 'agent', queryId: 'folder/report', mode: 'live', observedAt: '2026-10-16T00:00:00Z', executionProfile: 'protected' },
+};
+
+describe('QueryDispatchService transport boundary', () => {
+  let service: QueryDispatchService;
+  let http: HttpTestingController;
+  const catalog = vi.fn();
+  const github = vi.fn();
+  const browser = vi.fn();
+  const hosted = vi.fn();
+
+  beforeEach(() => {
+    catalog.mockReset(); github.mockReset(); browser.mockReset(); hosted.mockReset();
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
+      { provide: GithubProjectReaderService, useValue: { getRawJson: github } },
+      { provide: BrowserSqliteQueryService, useValue: { execute: browser } },
+      { provide: DetectiveClientService, useValue: { runHostedQuery: hosted } },
+    ] });
+    service = TestBed.inject(QueryDispatchService);
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => http.verify());
+
+  it('runs exact publisher-admitted saved TugQL through the existing API admission without SQLite', async () => {
+    const admitted = { ...result, totalRows: 830 } as unknown as Awaited<
+      ReturnType<typeof publicQueries.executeSavedPublicChartQuery>
+    >;
+    const admission = vi
+      .spyOn(publicQueries, 'executeSavedPublicChartQuery')
+      .mockResolvedValueOnce(admitted);
+    try {
+      const definition = {
+        ...sqlDefinition(),
+        id: 'northwind-orders-full-sqlite',
+        request: { queryType: QueryType.TugQL, text: 'pinned query' },
+      };
+      const parent = new AbortController();
+      const response = await service.execute({
+        signal: parent.signal,
+        projectRef: { storeId: 'github.com', projectId: 'demo' },
+        definition,
+        queryId: publicQueries.PUBLIC_ORDERS_QUERY_ID,
+      });
+      expect(response).toBe(admitted);
+      expect(admission.mock.calls[0][2]?.signal?.aborted).toBe(false);
+      parent.abort();
+      expect(admission.mock.calls[0][2]?.signal?.aborted).toBe(false);
+      expect(admission).toHaveBeenCalledWith(
+        publicQueries.PUBLIC_ORDERS_QUERY_ID,
+        definition,
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(browser).not.toHaveBeenCalled();
+      expect(github).not.toHaveBeenCalled();
+      expect(catalog).not.toHaveBeenCalled();
+    } finally {
+      admission.mockRestore();
+    }
+  });
+
+  it.each(['cancel', 'dispose', 'parent-abort'] as const)('still aborts pending public work on %s', async (termination) => {
+    const parent = new AbortController();
+    let signal: AbortSignal | undefined;
+    const admission = vi.spyOn(publicQueries, 'executeSavedPublicChartQuery').mockImplementationOnce((_id, _definition, options) => {
+      signal = options?.signal;
+      return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true }));
+    });
+    try {
+      const session = service.start({ projectRef: { storeId: 'github.com', projectId: 'demo' },
+        definition: sqlDefinition(), queryId: publicQueries.PUBLIC_ORDERS_QUERY_ID, signal: parent.signal });
+      if (termination === 'parent-abort') parent.abort();
+      else await session[termination]();
+      expect(signal?.aborted).toBe(true);
+      await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
+      await session.dispose();
+    } finally { admission.mockRestore(); }
+  });
+
+  it('keeps explicit cancellation after successful delivery distinct from normal disposal', async () => {
+    const admission = vi.spyOn(publicQueries, 'executeSavedPublicChartQuery').mockResolvedValueOnce(result as unknown as Awaited<ReturnType<typeof publicQueries.executeSavedPublicChartQuery>>);
+    try {
+      const session = service.start({ projectRef: { storeId: 'github.com', projectId: 'demo' },
+        definition: sqlDefinition(), queryId: publicQueries.PUBLIC_ORDERS_QUERY_ID });
+      await session.result;
+      const signal = admission.mock.calls[0][2]?.signal;
+      expect(signal?.aborted).toBe(false);
+      await session.cancel();
+      expect(signal?.aborted).toBe(true);
+    } finally { admission.mockRestore(); }
+  });
+
+  it('cleans up a rejected execution by aborting its owned signal', async () => {
+    const failure = new Error('Rejected result');
+    const admission = vi.spyOn(publicQueries, 'executeSavedPublicChartQuery').mockRejectedValueOnce(failure);
+    try {
+      await expect(service.execute({ projectRef: { storeId: 'github.com', projectId: 'demo' },
+        definition: sqlDefinition(), queryId: publicQueries.PUBLIC_ORDERS_QUERY_ID })).rejects.toBe(failure);
+      expect(admission.mock.calls[0][2]?.signal?.aborted).toBe(true);
+    } finally { admission.mockRestore(); }
+  });
+
+  it('keeps a folder-qualified local query identity and full semantic request', async () => {
+    const request: QueryDispatchRequest = {
+      projectRef: { storeId: 'localhost:8989', projectId: 'demo', projectApi: 'local' },
+      definition: sqlDefinition(), queryId: 'folder/report', environment: 'LOCAL', securityContextId: 'sctx',
+      agentRequest: {
+        project: 'demo', environment: 'LOCAL', securityContextId: 'sctx', queryId: 'folder/report',
+        parameters: { id: { type: 'integer', value: '2' } },
+        bindingOrigins: [{ parameterId: 'id', origin: 'manual' }], mode: 'snapshot', snapshotId: 'snap',
+        record: true, limit: 10,
+      },
+      target: { kind: 'local-agent', agentStoreId: 'localhost:8989' },
+    };
+    const session = service.start(request);
+    await Promise.resolve();
+    await Promise.resolve();
+    const pending = http.expectOne((call) => call.url.endsWith('localhost:8989/datatug/exec/run_query'));
+    expect(pending.request.body).toEqual(request.agentRequest);
+    pending.flush(result);
+    expect((await session.result).provenance.queryId).toBe('folder/report');
+    await session.dispose();
+    expect(catalog).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+  });
+
+  it('sends an unqualified local route to its agent and preserves source admission refusal', async () => {
+    const request: QueryDispatchRequest = {
+      projectRef: { storeId: 'http-127.0.0.1:18989', projectId: 'demo' },
+      definition: { ...sqlDefinition(), connectionId: 'server-owned-unpublished-source' },
+      queryId: 'folder/report', environment: 'LOCAL', securityContextId: 'sctx',
+    };
+    const session = service.start(request);
+    const rejected = expect(session.result).rejects.toMatchObject({ status: 403 });
+    await Promise.resolve();
+    await Promise.resolve();
+    const pending = http.expectOne('http://127.0.0.1:18989/datatug/exec/run_query');
+    expect(pending.request.body).toMatchObject({ project: 'demo', queryId: 'folder/report', environment: 'LOCAL', securityContextId: 'sctx' });
+    pending.flush({ error: 'source admission required' }, { status: 403, statusText: 'Forbidden' });
+    await rejected;
+    expect(catalog).not.toHaveBeenCalled();
+    expect(github).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    expect(hosted).not.toHaveBeenCalled();
+    await session.dispose();
+  });
+
+  it('rejects contradictory displayed inputs and origins before sending a local agent request', async () => {
+    const request: QueryDispatchRequest = {
+      projectRef: { storeId: 'localhost:8989', projectId: 'demo', projectApi: 'local' },
+      definition: sqlDefinition(), queryId: 'folder/report', environment: 'LOCAL', securityContextId: 'sctx',
+      target: { kind: 'local-agent', agentStoreId: 'localhost:8989' },
+      parameters: { id: { type: 'integer', value: '3' } },
+      bindingOrigins: [{ parameterId: 'id', origin: 'manual' }],
+      agentRequest: { project: 'demo', environment: 'LOCAL', securityContextId: 'sctx', queryId: 'folder/report',
+        parameters: { id: { type: 'integer', value: '2' } }, bindingOrigins: [{ parameterId: 'id', origin: 'manual' }], mode: 'live' },
+    };
+    await expect(service.start(request).result).rejects.toThrow('Local agent inputs differ');
+    http.expectNone((call) => call.url.endsWith('/exec/run_query'));
+    await expect(service.start({ ...request, parameters: request.agentRequest?.parameters,
+      bindingOrigins: [{ parameterId: 'id', origin: 'context' }] }).result)
+      .rejects.toThrow('Local agent binding origins differ');
+    http.expectNone((call) => call.url.endsWith('/exec/run_query'));
+  });
+
+  it('does not dispatch after cancellation during a branch-qualified catalog read', async () => {
+    const pending = new Subject<unknown>();
+    github.mockReturnValue(pending);
+    const session = service.start({
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner', branch: 'release' },
+      definition: { ...sqlDefinition(), connectionId: 'edition-v4' }, queryId: 'one/report',
+      target: { kind: 'browser-sqlite' },
+    });
+    await vi.waitFor(() => expect(github).toHaveBeenCalledWith('repo@owner@datatug@release', 'connections/demo-db.json'));
+    await session.cancel();
+    await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
+    pending.next({ connections: [{ id: 'edition-v4', storage: 'sqlite' }] });
+    expect(browser).not.toHaveBeenCalled();
+  });
+
+  it('infers the sole declared browser fixture environment when omitted and runs a mismatched one in the fixture environment', async () => {
+    const definition: IQueryDef = {
+      ...sqlDefinition(),
+      connectionId: 'northwind-sqlite',
+    };
+    const connection = {
+      id: 'northwind-sqlite',
+      storage: 'sqlite',
+      environments: ['dev'],
+      fixtureSha256: 'a'.repeat(64),
+      browserFixture: {
+        url: '/assets/showcase/northwind.sqlite',
+        bytes: 128,
+      },
+    };
+    github.mockReturnValue(of({ connections: [connection] }));
+    browser.mockResolvedValue(result);
+
+    await expect(service.execute({
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition,
+      queryId: definition.id,
+      target: { kind: 'browser-sqlite' },
+    })).resolves.toEqual(result);
+    expect(browser).toHaveBeenCalledWith(
+      expect.objectContaining({ environment: 'dev', target: { kind: 'browser-sqlite' } }),
+      expect.objectContaining({ environment: 'dev' }),
+    );
+
+    // Demo walk item 2: an environment another query left selected (an agent query's `local`) must not break a
+    // pinned browser fixture. The fixture is the query's own runnable target, so it runs there.
+    browser.mockClear();
+    await expect(service.execute({
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition,
+      queryId: definition.id,
+      environment: 'local',
+      target: { kind: 'browser-sqlite' },
+    })).resolves.toEqual(result);
+    expect(browser).toHaveBeenCalledWith(
+      expect.objectContaining({ environment: 'dev', target: { kind: 'browser-sqlite' } }),
+      expect.objectContaining({ environment: 'dev' }),
+    );
+
+    // Without a browser fixture the requested environment is never replaced.
+    browser.mockClear();
+    github.mockReturnValue(of({ connections: [{ ...connection, browserFixture: undefined }] }));
+    await expect(service.execute({
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition,
+      queryId: definition.id,
+      environment: 'local',
+      target: { kind: 'browser-sqlite' },
+    })).rejects.toThrow('The selected connection is unavailable in this environment.');
+    expect(browser).not.toHaveBeenCalled();
+  });
+
+  it('freezes the full actual comparison pair and saved declaration before hosted dispatch',async()=>{
+    const wire=structuredClone(comparisonFixture),q=wire.open.savedQuery;
+    hosted.mockReturnValue(of(wire.run));
+    const definition=comparisonDefinition(q);
+    const declaration=decodeQueryComparison(q.comparison),inputs=comparisonFixtureInputs(wire.request.inputs);
+    const session=service.start({projectRef:{storeId:'firestore',spaceID:wire.request.spaceID,projectId:wire.request.project},
+      definition,queryId:wire.request.queryId,environment:wire.request.environment,target:{kind:'hosted-cloud'},principal:'actor',
+      parameters:inputs,operationId:wire.request.operationId,evidence:wire.request.evidence as unknown as AppliedEvidenceRequest});
+    inputs['order_id'].value='11062';
+    const result=await session.hostedResponse;
+    expect(result?.comparison).toEqual(wire.run.comparison);
+    expect(hosted.mock.calls[0][3]).toEqual(wire.request.inputs);
+    expect(hosted.mock.calls[0][4]).toEqual(expect.objectContaining({comparison:declaration,operationId:wire.request.operationId,evidence:wire.request.evidence}));
+    await session.result;await session.dispose();
+  });
+  it.each(['no-evidence','equal','missing','changed-response'] as const)('refuses %s comparative dispatch/admission',async mode=>{
+    const wire=structuredClone(comparisonFixture),q=wire.open.savedQuery;
+    hosted.mockReturnValue(of(mode==='changed-response'?{...wire.run,comparison:{...wire.run.comparison,queryRevision:'other'}}:wire.run));
+    const inputs=comparisonFixtureInputs(wire.request.inputs);
+    if(mode==='equal')inputs['comparison_order_id']={type:'integer',value:'11045'};
+    if(mode==='missing')Reflect.deleteProperty(inputs,'comparison_order_id');
+    const session=service.start({projectRef:{storeId:'firestore',spaceID:wire.request.spaceID,projectId:wire.request.project},
+      definition:comparisonDefinition(q),queryId:wire.request.queryId,environment:wire.request.environment,target:{kind:'hosted-cloud'},principal:'actor',
+      parameters:inputs,...(mode!=='no-evidence'?{evidence:wire.request.evidence as unknown as AppliedEvidenceRequest}:{})});
+    await expect(Promise.all([session.result,session.hostedResponse])).rejects.toThrow();
+    if(mode!=='changed-response')expect(hosted).not.toHaveBeenCalled();
+    await session.dispose();
+  });
+  it('uses the hosted Firestore query contract and checks the retained receipt', async () => {
+    hosted.mockReturnValue(of({ queryRevision: 'query-version', resultFingerprint: 'a'.repeat(64), result: {
+      ...result,
+      execution: { storeId: 'firestore', projectId: 'demo', executionId: 'run-1' },
+      provenance: { ...result.provenance, queryId: 'folder/report' },
+    } }));
+    const session = service.start({
+      projectRef: { storeId: 'firestore', projectId: 'demo', spaceID: 'space-1' },
+      definition: sqlDefinition(), queryId: 'folder/report', environment: 'qa',
+      target: { kind: 'hosted-cloud' }, hostedInputs: { id: { type: 'integer', value: '2' } },
+    });
+    expect((await session.result).execution?.executionId).toBe('run-1');
+    expect(hosted).toHaveBeenCalledWith(
+      { kind: 'cloud', storage: 'firestore', spaceID: 'space-1', project: 'demo', principal: undefined },
+      'folder/report', 'qa', { id: { type: 'integer', value: '2' } },
+      { evidence: undefined, operationId: undefined, signal: expect.any(AbortSignal) },
+    );
+    await session.dispose();
+  });
+
+  it('runs a backend-shaped hosted federation with a paid source absent from the demo catalog', async () => {
+    const definition: IQueryDef = { ...createHostedDemoDbQuery('reports/paid-customers'),
+      connectionId: 'paid-source-unknown-to-demo-catalog' };
+    hosted.mockReturnValue(of({ queryRevision: 'query-version', resultFingerprint: 'a'.repeat(64), result: {
+      ...result,
+      execution: { storeId: 'firestore', projectId: 'paid-project', executionId: 'run-paid-1' },
+      provenance: { ...result.provenance, queryId: 'reports/paid-customers' },
+    } }));
+    const session = service.start({
+      projectRef: { storeId: 'firestore', projectId: 'paid-project', spaceID: 'shared-space' },
+      definition, queryId: 'reports/paid-customers', environment: 'production',
+      target: { kind: 'hosted-cloud' }, hostedInputs: { CustomerId: { type: 'integer', value: '42' } },
+    });
+    expect((await session.result).execution?.executionId).toBe('run-paid-1');
+    expect(hosted).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'cloud', storage: 'firestore', spaceID: 'shared-space', project: 'paid-project', principal: undefined },
+      'reports/paid-customers', 'production', { CustomerId: { type: 'integer', value: '42' } },
+      { evidence: undefined, operationId: undefined, signal: expect.any(AbortSignal) },
+    );
+    expect(catalog).not.toHaveBeenCalled();
+    expect(github).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    http.expectNone((call) => call.url.includes('/exec/run_query'));
+    await session.dispose();
+  });
+
+  it('lets the local saved-query endpoint admit its source without consulting the browser catalog', async () => {
+    const definition: IQueryDef = { ...createHostedDemoDbQuery('reports/local'), connectionId: 'server-source' };
+    const session = service.start({
+      projectRef: { storeId: 'localhost:8989', projectId: 'demo', projectApi: 'local' },
+      definition, queryId: 'reports/local', environment: 'LOCAL', securityContextId: 'sctx',
+      target: { kind: 'local-agent', agentStoreId: 'localhost:8989' },
+    });
+    const pending = await vi.waitFor(() => http.expectOne((call) => call.url.endsWith('/exec/run_query')));
+    pending.flush({ ...result, provenance: { ...result.provenance, queryId: 'reports/local' } });
+    expect((await session.result).provenance.queryId).toBe('reports/local');
+    expect(catalog).not.toHaveBeenCalled();
+    expect(github).not.toHaveBeenCalled();
+    await session.dispose();
+  });
+
+  it.each([
+    ['inprocess', { query: true }, '/query'],
+    ['hosted', { tugql: true }, '/tugql'],
+  ] as const)('sends %s OVDB reads through the explicitly bound connection fetch', async (_label, capabilities, path) => {
+    const pin = 'a'.repeat(64);
+    const response = new Response(JSON.stringify({
+      records: [{ key: 'items/1', data: { Name: 'changed working copy' } }], nextCursor: 'next',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const body = response.body;
+    if (!body) throw new Error('Expected a readable response');
+    const reader = body.getReader();
+    const cancel = vi.spyOn(reader, 'cancel');
+    const release = vi.spyOn(reader, 'releaseLock');
+    vi.spyOn(body, 'getReader').mockReturnValue(reader);
+    const fetch = vi.fn(async () => response);
+    const binding: OvdbConnection = {
+      id: 'native-runtime-17', title: 'Working copy', baseUrl: 'https://ovdb.example', databaseId: 'db-17', fetch,
+      descriptor: { id: 'db-17', capabilities,
+        canonical: { url: 'https://fixture.example/db.sqlite', sha256: pin, bytes: 64 },
+        schemas: { collections: { items: { fields: { Name: { type: 'string' } } } } },
+      },
+    };
+    github.mockReturnValue(of({ connections: [{ id: 'logical-edition-4', storage: 'sqlite', fixtureSha256: pin }] }));
+    const execution = service.execute({
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition: { ...sqlDefinition(), connectionId: 'logical-edition-4', request: {
+        queryType: QueryType.TugQL, text: 'from:\n  name: "items"\nlimit: 1\n',
+      } as ITextQueryRequest },
+      queryId: 'folder/report',
+      target: { kind: 'ovdb-connection', connectionId: binding.id, databaseId: binding.databaseId },
+      runtimeBinding: binding,
+    });
+    const output = await execution;
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(String((fetch.mock.calls[0] as unknown[])[0])).toContain(path);
+    expect(output.recordset.rows[0][0]).toEqual({ type: 'string', value: 'changed working copy' });
+    expect(output.truncated).toBe(true);
+    expect(output.hasMore).toBe(false);
+    expect(globalThis.fetch).not.toBe(fetch);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it.each(['limit', 'abort', 'error'] as const)('cancels incomplete OVDB bodies on %s and releases their reader', async (failure) => {
+    const pin = 'a'.repeat(64);
+    const controller = new AbortController();
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(stream) {
+        if (failure === 'error') { stream.error(new Error('reader failed')); return; }
+        stream.enqueue(new Uint8Array(failure === 'limit' ? 2 * 1024 * 1024 + 1 : 1));
+      },
+    }));
+    const body = response.body;
+    if (!body) throw new Error('Expected a readable response');
+    const reader = body.getReader();
+    if (failure === 'abort') {
+      const read = reader.read.bind(reader);
+      vi.spyOn(reader, 'read').mockImplementation(async () => {
+        const chunk = await read();
+        controller.abort();
+        return chunk;
+      });
+    }
+    const cancel = vi.spyOn(reader, 'cancel');
+    const release = vi.spyOn(reader, 'releaseLock');
+    vi.spyOn(body, 'getReader').mockReturnValue(reader);
+    const binding: OvdbConnection = {
+      id: 'copy', title: 'Copy', baseUrl: 'https://ovdb.example', databaseId: 'db', fetch: async () => response,
+      descriptor: { id: 'db', capabilities: { tugql: true }, canonical: { url: 'https://fixture.example/db.sqlite', sha256: pin, bytes: 64 },
+        schemas: { collections: { items: { fields: { Name: { type: 'string' } } } } } },
+    };
+    github.mockReturnValue(of({ connections: [{ id: 'logical', storage: 'sqlite', fixtureSha256: pin }] }));
+    await expect(service.execute({
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition: { ...sqlDefinition(), connectionId: 'logical', request: { queryType: QueryType.TugQL, text: 'from: {name: items}\nlimit: 1' } as ITextQueryRequest },
+      queryId: 'folder/report', target: { kind: 'ovdb-connection', connectionId: binding.id, databaseId: binding.databaseId },
+      runtimeBinding: binding, signal: controller.signal,
+    })).rejects.toThrow(failure === 'limit' ? '2 MiB' : failure === 'error' ? 'reader failed' : 'cancelled');
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('uses an explicitly bound OVDB copy from shared Firestore storage without routing to hosted execution', async () => {
+    const pin = 'b'.repeat(64);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      records: [{ key: 'customers/42', data: { Name: 'edited shared copy' } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    const runtimeBinding: OvdbConnection = {
+      id: 'native-copy-42', title: 'Open shared copy', baseUrl: 'https://local.ovdb.invalid', databaseId: 'copy-42', fetch,
+      descriptor: { id: 'copy-42', capabilities: { query: true },
+        canonical: { url: 'https://fixtures.example/paid.sqlite', sha256: pin, bytes: 128 },
+        schemas: { collections: { customers: { fields: { Name: { type: 'string' } } } } },
+      },
+    };
+    catalog.mockReturnValue(of({ connections: [{ id: 'paid-logical-connection', storage: 'sqlite', fixtureSha256: pin }] }));
+    const output = await service.execute({
+      projectRef: { storeId: 'firestore', projectId: 'paid-project', spaceID: 'shared-space' },
+      definition: { ...sqlDefinition(), connectionId: 'paid-logical-connection',
+        request: { queryType: QueryType.TugQL, text: 'from:\n  name: "customers"\nlimit: 1\n' } as ITextQueryRequest },
+      queryId: 'reports/customer-copy', environment: 'production', runtimeBinding,
+    });
+    expect(output.recordset.rows[0][0]).toEqual({ type: 'string', value: 'edited shared copy' });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(catalog).toHaveBeenCalledOnce();
+    expect(hosted).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    http.expectNone((call) => call.url.includes('/exec/run_query'));
+  });
+
+  it('runs an explicitly selected registered working copy and observes its changed rows', async () => {
+    const pin = 'd'.repeat(64);
+    let currentName = 'before edit';
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      records: [{ key: 'records/1', data: { Name: currentName } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    const connection: OvdbConnection = {
+      id: 'native-open-copy', title: 'Open copy', baseUrl: 'https://local.ovdb.invalid', databaseId: 'copy-1', fetch,
+      descriptor: { id: 'copy-1', capabilities: { query: true, write: true },
+        canonical: { url: 'https://fixtures.example/edition.sqlite', sha256: pin, bytes: 128 },
+        schemas: { collections: { records: { fields: { Name: { type: 'string' } } } } },
+      },
+    };
+    const registry = TestBed.inject(QueryRuntimeRegistry);
+    const registration = registry.register(connection);
+    const definition: IQueryDef = { ...sqlDefinition(), connectionId: 'published-edition-v4', request: {
+      queryType: QueryType.TugQL, text: 'from:\n  name: "records"\nlimit: 10\n',
+    } as ITextQueryRequest };
+    github.mockReturnValue(of({ connections: [{ id: 'published-edition-v4', fixtureSha256: pin }] }));
+    const request: QueryDispatchRequest = {
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition, queryId: 'folder/report', runtimeSelectionId: registration.selectionId,
+    };
+    expect((await service.availableWorkingCopies(request)).map((option) => option.selectionId))
+      .toEqual([registration.selectionId]);
+    expect((await service.execute(request)).recordset.rows[0][0]).toEqual({ type: 'string', value: 'before edit' });
+    currentName = 'after edit';
+    expect((await service.execute(request)).recordset.rows[0][0]).toEqual({ type: 'string', value: 'after edit' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(browser).not.toHaveBeenCalled();
+    registration.dispose();
+    await expect(service.execute(request)).rejects.toThrow(/working copy is closed/u);
+  });
+
+  it('reports an OVDB wall-time deadline as a safe timeout and keeps context cancellation separate', async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    const pin = 'e'.repeat(64);
+    const started = vi.fn();
+    const connection: OvdbConnection = {
+      id: 'native-copy', title: 'Open copy', baseUrl: 'https://local.ovdb.invalid', databaseId: 'copy-1',
+      fetch: (_input, init) => new Promise<Response>((_resolve, reject) => {
+        started();
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      }),
+      descriptor: { id: 'copy-1', capabilities: { query: true },
+        canonical: { url: 'https://fixture.example/edition.sqlite', sha256: pin, bytes: 128 },
+        schemas: { collections: { records: { fields: { Name: { type: 'string' } } } } },
+      },
+    };
+    github.mockReturnValue(of({ connections: [{ id: 'logical-copy', fixtureSha256: pin }] }));
+    const request: QueryDispatchRequest = {
+      projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+      definition: { ...sqlDefinition(), connectionId: 'logical-copy', request: {
+        queryType: QueryType.TugQL, text: 'from:\n  name: "records"\nlimit: 10\n',
+      } as ITextQueryRequest },
+      runtimeBinding: connection,
+    };
+    try {
+      const run = service.execute(request);
+      await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+      deadline.abort();
+      await expect(run).rejects.toBeInstanceOf(QueryDispatchError);
+      await expect(run).rejects.toThrow(/30-second browser limit/u);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('keeps successful federation pages alive through complete execution and then disposes once', async () => {
+    const paged = { ...result, totalRows: 3 } as Awaited<ReturnType<FederatedQueryService['run']>>;
+    const run = vi.spyOn(FederatedQueryService.prototype, 'run').mockResolvedValue(paged);
+    const dispose = vi.spyOn(FederatedQueryService.prototype, 'dispose').mockResolvedValue();
+    const getPage = vi.spyOn(FederatedQueryService.prototype, 'getPage').mockImplementation(async (index) => {
+      expect(dispose).not.toHaveBeenCalled();
+      const rows = paged.recordset.rows.map(row => [...row]);
+      return index === 0 ? [...rows, ...rows] : rows;
+    });
+    try {
+      const output = await service.execute({ projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+        definition: { ...sqlDefinition(), federation: { ovdbBaseUrl: 'https://db.example', tables: [] } },
+        target: { kind: 'ovdb-federation' } }, { maxRows: 3 });
+      expect(output.recordset.rows).toHaveLength(3);
+      expect(getPage.mock.calls.map(([index]) => index)).toEqual([0, 1]);
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally { run.mockRestore(); getPage.mockRestore(); dispose.mockRestore(); }
+  });
+
+  it('owns federation pages and cancellation independently for concurrent sessions', async () => {
+    const owners: FederatedQueryService[] = [];
+    const disposed = new Set<FederatedQueryService>();
+    const run = vi.spyOn(FederatedQueryService.prototype, 'run').mockImplementation(async function (this: FederatedQueryService) {
+      owners.push(this);
+      return result as Awaited<ReturnType<FederatedQueryService['run']>>;
+    });
+    const getPage = vi.spyOn(FederatedQueryService.prototype, 'getPage').mockImplementation(async function (this: FederatedQueryService) {
+      return [[{ type: 'string', value: owners.indexOf(this).toString() }]];
+    });
+    const dispose = vi.spyOn(FederatedQueryService.prototype, 'dispose').mockImplementation(async function (this: FederatedQueryService) {
+      disposed.add(this);
+    });
+    try {
+      const request: QueryDispatchRequest = {
+        projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+        definition: { ...sqlDefinition(), federation: { ovdbBaseUrl: 'https://db.example', tables: [] } },
+        target: { kind: 'ovdb-federation' },
+      };
+      const first = service.start(request);
+      const second = service.start(request);
+      await Promise.all([first.result, second.result]);
+      expect(owners).toHaveLength(2);
+      expect(owners[0]).not.toBe(owners[1]);
+      expect(await first.getPage?.(0)).toEqual([[{ type: 'string', value: '0' }]]);
+      expect(await second.getPage?.(0)).toEqual([[{ type: 'string', value: '1' }]]);
+      await first.cancel();
+      expect(disposed.has(owners[0])).toBe(true);
+      expect(disposed.has(owners[1])).toBe(false);
+      expect(await second.getPage?.(1)).toEqual([[{ type: 'string', value: '1' }]]);
+      await second.dispose();
+    } finally {
+      run.mockRestore(); getPage.mockRestore(); dispose.mockRestore();
+    }
+  });
+});
+
+describe('bounded board result assembly', () => {
+  const request = {
+    projectRef: { storeId: 'github', projectId: 'demo' },
+    definition: sqlDefinition(),
+  } as QueryDispatchRequest;
+  const row = [{ type: 'integer' as const, value: '1' }];
+  it('assembles all 830 retained rows before disposing the one execution session', async () => {
+    const service = Object.create(
+      QueryDispatchService.prototype,
+    ) as QueryDispatchService;
+    const getPage = vi.fn(async (index: number) =>
+      Array.from({ length: Math.min(100, 830 - index * 100) }, () => row),
+    );
+    const dispose = vi.fn(async () => undefined);
+    service.start = vi
+      .fn()
+      .mockReturnValue({
+        result: Promise.resolve({
+          ...result,
+          totalRows: 830,
+          recordset: {
+            ...result.recordset,
+            rows: Array.from({ length: 100 }, () => row),
+          },
+        }),
+        getPage,
+        dispose,
+      });
+    expect(
+      (await service.execute(request, { maxRows: 1000 })).recordset.rows,
+    ).toHaveLength(830);
+    expect(service.start).toHaveBeenCalledOnce();
+    expect(getPage).toHaveBeenCalledTimes(9);
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+  it.each([1001, -1, 1.5])(
+    'rejects invalid or excessive total %s before reading pages',
+    async (totalRows) => {
+      const service = Object.create(
+        QueryDispatchService.prototype,
+      ) as QueryDispatchService;
+      const dispose = vi.fn(async () => undefined);
+      const getPage = vi.fn();
+      service.start = vi
+        .fn()
+        .mockReturnValue({
+          result: Promise.resolve({ ...result, totalRows }),
+          getPage,
+          dispose,
+        });
+      await expect(
+        service.execute(request, { maxRows: 1000 }),
+      ).rejects.toThrow();
+      expect(getPage).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledOnce();
+    },
+  );
+  it('rejects missing retained pages without publishing a partial result', async () => {
+    const service = Object.create(
+      QueryDispatchService.prototype,
+    ) as QueryDispatchService;
+    const dispose = vi.fn(async () => undefined);
+    service.start = vi
+      .fn()
+      .mockReturnValue({
+        result: Promise.resolve({ ...result, totalRows: 830 }),
+        getPage: async () => [],
+        dispose,
+      });
+    await expect(service.execute(request, { maxRows: 1000 })).rejects.toThrow(
+      'incomplete',
+    );
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+});

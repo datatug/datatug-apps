@@ -1,3 +1,4 @@
+import { Board } from '@datatug/board-models';
 import { IStore } from './store';
 import { IEnvironmentFull } from './environments';
 import { IDbModelFull } from './dbmodels';
@@ -18,16 +19,41 @@ export enum ProjectItem {
 
 export type ProjectItemType = `${ProjectItem}`;
 
+export interface ProjectCoordination {
+  readonly endpoint: string;
+  readonly namespace: string;
+}
+
+export interface ProjectDatabase {
+  readonly id: string;
+  readonly title?: string;
+  readonly connectionId: string;
+  readonly ovdb: { readonly baseUrl: string; readonly databaseId: string };
+}
+
 export interface IProjectBase {
+  readonly databases?: readonly ProjectDatabase[];
+  readonly coordination?: ProjectCoordination;
+  readonly environmentOrder?: readonly string[];
   id: string;
   title: string;
   access: ProjectAccess;
 }
 
 export interface IProjectFull extends IProjectBase {
+  readonly boards?: readonly Board[];
   environments?: IEnvironmentFull[];
   dbModels?: IDbModelFull[];
-  dbServers: IProjDbServerFull[];
+  /** Legacy project-full response shape retained for older agents. */
+  dbServers?: IProjDbServerFull[];
+  /** Current datatug.Project wire shape returned by project_full. */
+  dbDrivers?: readonly {
+    readonly id: string;
+    readonly servers?: readonly {
+      readonly server: import('./apis/database').IDbServer;
+      readonly catalogs?: readonly unknown[];
+    }[];
+  }[];
 }
 
 export interface IProjectSummary extends IProjectBase {
@@ -56,6 +82,9 @@ export interface IProjItemsFolder {
 // Mirrors `ProjBoardBrief` (datatug-core's boards.go) field for field:
 // `ProjItemBrief` + `parameters` + `requiredParams`.
 export interface IProjBoard extends IProjItemBrief {
+  tags?: string[];
+  /** Authoritative provider metadata, when available; never inferred from list order. */
+  updatedAt?: string;
   parameters?: IParameterDef[];
   requiredParams?: string[][];
 }

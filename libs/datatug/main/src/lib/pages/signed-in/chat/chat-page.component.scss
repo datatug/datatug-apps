@@ -1,0 +1,116 @@
+.turn {
+  margin: 1.25rem;
+}
+
+.chat-workspace-layout {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chat-history {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+.chat-status-bar,
+.workspace-action-summary,
+.storage-warning {
+  color: var(--dt-text-muted);
+}
+
+.chat-status-bar {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.5rem 0;
+}
+
+.workspace-action-summary {
+  margin: 0.5rem 0;
+}
+
+.question-row {
+  align-items: baseline;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.question-bubble {
+  background: rgba(var(--ion-color-primary-rgb), 0.1);
+  border-radius: 1rem;
+  margin: 0 0 0.9rem;
+  padding: 0.65rem 0.9rem;
+  white-space: pre-wrap;
+}
+
+.result-card {
+  margin: 0;
+}
+
+.result-card ion-card-content {
+  padding: 0.8rem;
+}
+
+.result-card ion-segment {
+  margin-bottom: 0.8rem;
+}
+
+.chat-grid {
+  height: 420px;
+  width: 100%;
+}
+
+.tugql {
+  background: var(--ion-color-light);
+  border: 1px solid var(--ion-color-light-shade);
+  border-radius: 0.5rem;
+  color: var(--ion-text-color);
+  font-family: monospace;
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+  white-space: pre-wrap;
+}
+
+.error-detail {
+  margin-top: 0.4rem;
+
+  summary {
+    color: var(--dt-text-muted);
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+
+  pre {
+    margin-top: 0.4rem;
+  }
+}
+
+@media (max-width: 540px) {
+  .chat-workspace-layout {
+    flex-direction: column;
+  }
+
+  .chat-history {
+    min-height: 55%;
+  }
+
+  .turn {
+    margin: 0.75rem;
+  }
+}
+
+.chat-header-title { display: flex; align-items: center; gap: .5rem; min-width: 0; padding-inline: .5rem; }
+.chat-header-title > sneat-datatug-page-title { flex: 0 1 45%; min-width: 4.5rem; overflow: hidden; }
+.chat-header-title ion-select { min-width: 0; flex: 1 1 auto; max-width: 360px; overflow: hidden; }
+.session-action-menu { display: flex; flex-direction: column; padding: .5rem; }
+.session-action-menu ion-button { min-height: 44px; }
+.managed-signed-out ion-button { margin: 0 0 .5rem; }
+/* Phones: the title keeps room to read "Chat @ Project…"; the session picker shrinks first. */
+@media (max-width: 540px) {
+  .chat-header-title { padding-inline: .25rem; gap: .25rem; }
+  .chat-header-title > sneat-datatug-page-title { flex: 1 1 auto; min-width: 6.5rem; }
+  .chat-header-title ion-select { flex: 0 1 auto; max-width: 42%; }
+}

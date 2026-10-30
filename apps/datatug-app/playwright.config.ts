@@ -1,5 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
+import {
+  demodbChromiumLaunch,
+  demodbReporter,
+  demodbServerEnv,
+} from './e2e/helpers/demodb-config';
 
+// Specs import `test` from ./e2e/helpers/demodb-guard, which serves *.demodb.dev from local fixtures (the app downloads
+// chinook.sqlite itself) and fails a test that sends a live request.
 const e2ePort = process.env.DATATUG_E2E_PORT || '4200';
 
 export default defineConfig({
@@ -12,12 +19,57 @@ export default defineConfig({
   // where Sentry capture is unconditionally skipped
   // (`ErrorLoggerService.logError()`), so running it here would pass
   // vacuously rather than proving anything. Run it through
-  // playwright.error-dialog.config.ts instead.
-  testIgnore: ['enterprise-sso.spec.ts', 'error-dialog.spec.ts'],
+  // playwright.error-dialog.config.ts instead. demo-handoff.spec.ts (G-0) is
+  // the same: it asserts what the PRODUCTION build reports to Sentry and
+  // analytics, so it has its own config (playwright.demo-handoff.config.ts).
+  // business-project-preview.spec.ts is a live journey against the deployed
+  // datatug-cloud-preview: playwright.business-preview.config.ts only.
+  // query-grid-enterprise.spec.ts needs an AG Grid Enterprise key, which these
+  // lanes do not set (empty in CI): excluded until a keyed opt-in lane runs it
+  // (https://github.com/datatug/datatug-apps/issues/410).
+  // Deployed-provider checks require their explicit opt-in config, dedicated
+  // identity and disabled sensitive artifacts; never discover them here.
+  // Hosted Incidents seeds Firebase Auth and Firestore; the checkout lane starts
+  // those emulators and serves the SSO E2E app.
+  testIgnore: [
+    'project-meanings-real.spec.ts',
+    'checkout-journey.spec.ts',
+    'hosted-incidents.spec.ts',
+    // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
+    'work.spec.ts',
+    // Real Postmortem host, isolated Auth/Firestore and injected-clock fixtures:
+    // dedicated e2e-postmortem profile (playwright.postmortem.config.ts).
+    'postmortem.spec.ts',
+    'postmortem-origins.spec.ts',
+    'postmortem-security.spec.ts',
+    'watch-cloud.spec.ts', // Own isolated Firebase ports and app build: e2e-watch-cloud.
+    'project-ai.spec.ts',
+    'checkout-provider.spec.ts',
+    'business-project-preview.spec.ts',
+    'enterprise-sso.spec.ts',
+    'error-dialog.spec.ts',
+    'demo-handoff.spec.ts',
+    'demo-sqlite*.spec.ts',
+    'demo-postgresql*.spec.ts',
+    'northwind-logs.spec.ts',
+    'hosted-cloud-logs.spec.ts',
+    'showcase-live-measurement.spec.ts',
+    'showcase-routing-ab.spec.ts',
+    'query-grid-enterprise.spec.ts',
+    // Needs its paired Demo revision, not the browser catalog pin: CI's
+    // e2e-app job runs it through `datatug-app:e2e-showcase-independent`.
+    'showcase-independent-sources.spec.ts',
+    // Challenge acceptance is fixture-only and needs its own production preview,
+    // pinned commits and all three browsers: playwright.challenges.config.ts
+    // (CI target e2e-challenges). Its specs never run under this config.
+    'challenges/**',
+  ],
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
+  globalSetup: './e2e/helpers/demodb-fixtures-setup.ts',
   reporter: [
     ['list'],
+    demodbReporter,
     [
       'html',
       {
@@ -51,10 +103,11 @@ export default defineConfig({
   // env var of its own — it reuses this one and navigates to a URL that
   // names its own agent's host:port.
   webServer: {
-    command:
-      `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort}`,
+    // Acceptance does not edit templates; avoid template-HMR bootstrap requests.
+    command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort} --hmr=false`,
     url: `http://localhost:${e2ePort}`,
     reuseExistingServer: !process.env.CI,
+    env: demodbServerEnv,
     timeout: 120_000,
   },
   projects: [
@@ -65,15 +118,61 @@ export default defineConfig({
       // 'error-dialog.spec.ts' and adds 'journey/**' — journey/ has its own
       // project below (real agent, no interception) and must not also run
       // under this default project.
-      testIgnore: ['enterprise-sso.spec.ts', 'error-dialog.spec.ts', 'journey/**'],
-      use: { ...devices['Desktop Chrome'] },
+      testIgnore: [
+        'project-meanings-real.spec.ts',
+        'checkout-journey.spec.ts',
+        'hosted-incidents.spec.ts',
+        // Real Auth/Firestore + paired Backend prerequisites: dedicated e2e-work profile.
+        'work.spec.ts',
+        // Real Postmortem host, isolated Auth/Firestore and injected-clock
+        // fixtures: dedicated e2e-postmortem profile.
+        'postmortem.spec.ts',
+        'postmortem-origins.spec.ts',
+        'postmortem-security.spec.ts',
+        'watch-cloud.spec.ts',
+        'project-ai.spec.ts',
+        'checkout-provider.spec.ts',
+        'business-project-preview.spec.ts',
+        'enterprise-sso.spec.ts',
+        'error-dialog.spec.ts',
+        'demo-handoff.spec.ts',
+        'demo-sqlite*.spec.ts',
+        'demo-postgresql*.spec.ts',
+        'northwind-logs.spec.ts',
+        'hosted-cloud-logs.spec.ts',
+        'showcase-live-measurement.spec.ts',
+        'showcase-routing-ab.spec.ts',
+        'query-grid-enterprise.spec.ts',
+        // Runs against its paired Demo revision in its own CI step.
+        'showcase-independent-sources.spec.ts',
+        'journey/**',
+        // Own production preview, pins and browser matrix (see the top-level list).
+        'challenges/**',
+      ],
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: demodbChromiumLaunch,
+      },
     },
     {
       // Journey e2e (Phase 1 plan task 3, AC:journey-harness): real
       // `datatug serve` agent, no route interception. See e2e/README.md.
       name: 'journey',
       testDir: './e2e/journey',
-      use: { ...devices['Desktop Chrome'] },
+      // The session-continuity journey has its own agent fixture (and CLI pin, DATATUG_SESSION_CLI_REF).
+      testIgnore: ['session-continuity.spec.ts'],
+      // @live-network tests call a third-party service from the real agent; only the non-gating live step opts in.
+      grepInvert: process.env['DATATUG_E2E_LIVE_NETWORK'] ? undefined : /@live-network/,
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: demodbChromiumLaunch,
+        // The journey agent is the release pinned by DATATUG_CLI_REF in ci.yml (v0.113.0). datatug-cli (v0.110.0
+        // and later) answers only pages whose Origin is https://datatug.app or the host
+        // `datatug.localhost` (any port): `localhost` is refused with 403, and no flag adds an origin
+        // (pkg/server/endpoints/validators.go IsSupportedOrigin). Chromium resolves `*.localhost` to the
+        // loopback, and the dev server allows this host (`allowedHosts` in project.json).
+        baseURL: `http://datatug.localhost:${e2ePort}`,
+      },
     },
   ],
 });

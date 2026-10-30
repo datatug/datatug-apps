@@ -1,0 +1,31 @@
+{
+  "name": "datatug-project-address",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/datatug/project-address/src",
+  "prefix": "datatug",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/angular:ng-packagr-lite",
+      "outputs": ["{workspaceRoot}/dist/{projectRoot}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "project": "libs/datatug/project-address/ng-package.json",
+        "tsConfig": "libs/datatug/project-address/tsconfig.lib.json"
+      },
+      "configurations": {
+        "production": {
+          "tsConfig": "libs/datatug/project-address/tsconfig.lib.prod.json"
+        },
+        "development": {}
+      }
+    },
+    "test": {
+      "options": {
+        "cwd": ".",
+        "config": "libs/datatug/project-address/vite.config.mts"
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "datatug-friendly-error",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/datatug/friendly-error/src",
+  "prefix": "datatug",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/angular:ng-packagr-lite",
+      "outputs": ["{workspaceRoot}/dist/{projectRoot}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "project": "libs/datatug/friendly-error/ng-package.json",
+        "tsConfig": "libs/datatug/friendly-error/tsconfig.lib.json"
+      },
+      "configurations": {
+        "production": {
+          "tsConfig": "libs/datatug/friendly-error/tsconfig.lib.prod.json"
+        },
+        "development": {}
+      }
+    },
+    "test": {
+      "options": {
+        "cwd": ".",
+        "config": "libs/datatug/friendly-error/vite.config.mts"
+      }
+    }
+  }
+}

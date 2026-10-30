@@ -4,7 +4,6 @@ import { ActivatedRoute } from '@angular/router';
 import {
   IonBackButton,
   IonBadge,
-  IonButton,
   IonButtons,
   IonCard,
   IonContent,
@@ -51,7 +50,7 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     // `datatug-routing-proj.ts`) had no ancestor route or module supplying
     // `DbServerService`, so clicking a server from the Servers list threw
     // `NG0201` (confirmed live, S136) — same fix, same cause, as
-    // `EntitiesPageComponent`'s own identical doc comment.
+    // the sibling pages' identical provider comments.
     DatatugServicesUnsortedModule,
     SneatDatatugPageTitleComponent,
     IonHeader,
@@ -70,7 +69,6 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonSegmentButton,
     IonBadge,
     IonList,
-    IonButton,
     FormsModule,
     IonText,
   ],

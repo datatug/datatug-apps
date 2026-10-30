@@ -1,36 +1,179 @@
 name: CI
 
 on:
+  # No paths-ignore on push: every commit on main must get a CI run so the
+  # deploy workflow (deploy.yml, which deploys only after this run's
+  # `deploy-gate` is green for the same commit) always has a verdict for main's tip.
   push:
     branches:
       - main
-    paths-ignore:
-      - 'docs/**'
-      - '.git-hooks/**'
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '.git-hooks/**'
+    # `labeled` lets an author add `run-e2e` to a lane PR and get the e2e lanes (see the policy below).
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
+  # No scheduled run (repo owner policy: no scheduled or polling workflows). Every lane here is offline and runs on
+  # pull_request, merge_group and push. The one lane that needs a live third-party host (PostgreSQL through
+  # cloud.openvaultdb.com) lives in e2e-postgres-ovdb.yml: manual or path-filtered, never required (see e2e/README.md
+  # "Lane matrix").
+  # Manual runs allow the default CI checks and hosted Cloud Logging E2E lane.
+  workflow_dispatch:
 
 permissions:
   actions: read
+  contents: read
 
+# The datatug-cli release the real-agent lanes (`journey`, `agent-links`) download, checksum-verify and run. The one pin:
+# both jobs read it from here. It must be at least the first release with the `environment-state/1` contract
+# (FIRST_CONTRACT_VERSION in project-environment-state.service.ts, datatug-cli#472) and the TugQL wire contract
+# (v0.109.0+). Bump it with the app; see apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
+env:
+  DATATUG_CLI_REF: v0.113.0
+
+# A `labeled` event for any label other than run-e2e gets its own group, so it cannot cancel the real run.
+# Superseded PR runs are cancelled (a force-push or a new commit on the same pull request, a Renovate rebase), so they
+# stop spending runner time and network. Every other event gets a group of its own (the run id), so nothing else is
+# ever cancelled or replaced: deploy.yml reads the `deploy-gate` job of the CI run of EACH main commit, so a push to
+# main must always run to completion (a shared group would also drop all but one pending run, even with
+# cancel-in-progress false).
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name != 'run-e2e' && format('label-{0}', github.run_id) || format('pr-{0}', github.event.pull_request.number)) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# E2E policy (cost): a "lane" pull request (base is not `main`, head is not `public-demo-batch-*`) runs only preflight,
+# build and test, the checks the integration branch's ruleset requires. The e2e lanes, journey, card-link, and
+# deploy-gate run for batch PRs (head `public-demo-batch-*`), PRs into main, merge_group, push and workflow_dispatch,
+# exactly as before, and for a lane PR carrying the `run-e2e` label. Every e2e job and deploy-gate is gated on
+# `needs.preflight.outputs.e2e != 'false'` (fail open: if the policy step itself fails, the jobs run). deploy-gate is skipped (not failed) on a lane PR; it is never skipped on main.
 jobs:
-  build:
+  preflight:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      e2e: ${{ steps.policy.outputs.e2e }}
     steps:
+      - name: Decide whether the e2e lanes run (see policy above)
+        id: policy
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          e2e=true
+          if [ "$EVENT_NAME" = pull_request ] && [ "$BASE_REF" != main ] \
+            && [[ "$HEAD_REF" != public-demo-batch* ]] && ! jq -e 'index("run-e2e")' <<<"$LABELS" >/dev/null; then
+            e2e=false
+          fi
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
+          echo "e2e lanes: $e2e"
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Test metadata classifier and verified baselines
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_classify_metadata_change.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_workflow_baseline.py' -v
+      - name: Classify exact cumulative change
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            echo '::notice::Manual validation always runs the full application suites.'
+            echo 'mode=full' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
+            merge_group) base="$GROUP_BASE"; head="$GROUP_HEAD" ;;
+            push) base="$(python3 .github/scripts/workflow-baseline.py ci)"; head="$GITHUB_SHA" ;;
+            *) base=""; head="" ;;
+          esac
+          # Vacuous-green guard: a pull request or merge group whose head equals its base has nothing to validate, so
+          # `nx affected` runs nothing and every check goes green (run 39890329376). Fail loudly, never pass empty.
+          # Not applied to push: the baseline there is the last verified run, and a re-run on the same commit is legitimate.
+          if [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = merge_group ]; then
+            if [ -z "$base" ] || [ -z "$head" ] || [ "$base" = "$head" ]; then
+              echo "::error::Refusing a vacuous green: $EVENT_NAME base ('$base') and head ('$head') are empty or identical, so no check would validate anything. Push a real change or close this pull request."
+              exit 1
+            fi
+          fi
+          result="$(python3 .github/scripts/classify-metadata-change.py "$base" "$head")"
+          if [ "$result" = metadata-only ]; then
+            echo 'mode=metadata-only' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Full validation required: $result"
+            echo 'mode=full' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install SpecScore for metadata validation
+        if: steps.classify.outputs.mode == 'metadata-only'
+        env:
+          SPECSCORE_VERSION: v0.53.1
+        run: |
+          curl -fsSL https://specscore.md/install/get-cli | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Validate SpecScore tree
+        if: steps.classify.outputs.mode == 'metadata-only'
+        run: specscore spec lint
+
+  build:
+    needs: preflight
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
-        uses: actions/checkout@v6
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
       - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
 
       - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
 
+      # Same guard where `nx affected` actually reads NX_BASE: on a pull request or merge group, NX_BASE == NX_HEAD
+      # means an empty diff, `nx affected` runs nothing and the job would go green having validated nothing.
+      - name: Refuse a vacuous affected set (NX_BASE equals NX_HEAD)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        run: |
+          head_sha="$(git rev-parse "${NX_HEAD:-HEAD}")"
+          base_sha="$(git rev-parse "${NX_BASE:?nx-set-shas did not set NX_BASE}")"
+          if [ "$base_sha" = "$head_sha" ]; then
+            echo "::error::NX_BASE equals NX_HEAD ($head_sha): nx affected would run nothing and every check would pass vacuously."
+            exit 1
+          fi
+
       - name: nx lint affected
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm nx affected --target=lint --base=${{ env.NX_BASE }} --parallel=8
 
       # Whole-repo static check (not nx-affected-scoped — it's a single
@@ -41,35 +184,130 @@ jobs:
       # for the rule and AGENTS.md's "Change detection & state" section for
       # the fix recipe.
       - name: check:zoneless (no new plain-field writes from async callbacks)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm run check:zoneless
 
       # Fixture-based unit tests for check-zoneless-fields.mjs's own AST
       # logic (tools/__tests__/) — cheap enough to run unconditionally
       # alongside the check itself, same as the check isn't nx-affected-scoped.
       - name: test:check-zoneless-fields (detector's own unit tests)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm run test:check-zoneless-fields
 
+      # Every <ion-card> starts with <ion-item-divider color="light"> (AGENTS.md
+      # "Card headers"). Whole-repo template scan; the allowlist
+      # tools/card-header-allowlist.txt may only shrink (new and stale entries
+      # both fail).
+      - name: check:card-headers (card header rule)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run check:card-headers
+
+      # Shrink-only: compare the allowlist with the base branch's copy. A raised
+      # count or an added file fails. Skipped when the base has no allowlist yet.
+      - name: card-header allowlist is shrink-only (vs base)
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:tools/card-header-allowlist.txt" 2>/dev/null; then
+            git show "$BASE_SHA:tools/card-header-allowlist.txt" > "$RUNNER_TEMP/card-allowlist-base.txt"
+            node tools/check-card-headers.mjs --base-allowlist "$RUNNER_TEMP/card-allowlist-base.txt"
+          else
+            echo "base has no card-header allowlist yet; nothing to compare"
+          fi
+
+      - name: test:check-card-headers (checker's own unit tests)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run test:check-card-headers
+
+      - name: test:stamp-ag-grid-license (optional AG Grid key stamping)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run test:stamp-ag-grid-license
+
+      - name: test:checkout-flow (quote, payment and return contract)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run test:checkout-flow
+
       - name: test:wrangler-routes (preserve production app hostnames)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm run test:wrangler-routes
 
+      - name: test:RecordsetCompare artifact verifier guards
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: python3 -m unittest discover -s tools/recordsetcompare -p 'test_*.py' -v
+
       - name: nx build affected
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          # Optional repository variable; empty by default = community-only build. docs/ag-grid-enterprise-license.md
+          AG_GRID_LICENSE_KEY: ${{ vars.AG_GRID_LICENSE_KEY }}
         run: pnpm nx affected --target=build --base=${{ env.NX_BASE }} --parallel=8
 
+      - name: Find affected datatug-app target
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: affected-app
+        run: |
+          projects="$(pnpm exec nx show projects --affected --json)"
+          app_affected="$(PROJECTS_JSON="$projects" node -e 'process.stdout.write(JSON.parse(process.env.PROJECTS_JSON).includes("datatug-app") ? "true" : "false")')"
+          echo "datatug_app=$app_affected" >> "$GITHUB_OUTPUT"
+
+      - name: Verify affected QueryDock deployment package
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          projects="$(pnpm exec nx show projects --affected --json)"
+          if PROJECTS_JSON="$projects" node -e 'process.exit(JSON.parse(process.env.PROJECTS_JSON).includes("querydock-app") ? 0 : 1)'; then
+            pnpm nx run querydock-app:test-deploy
+            pnpm nx run querydock-app:typecheck-deploy
+          fi
+
+      - name: Verify emitted RecordsetCompare assets
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (steps.affected-app.outputs.datatug_app == 'true') }}
+        run: python3 tools/recordsetcompare/consume.py verify-dist
+
   test:
+    needs: preflight
+    if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
-        uses: actions/checkout@v6
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
 
       - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
 
+      # Same guard where `nx affected` actually reads NX_BASE: on a pull request or merge group, NX_BASE == NX_HEAD
+      # means an empty diff, `nx affected` runs nothing and the job would go green having validated nothing.
+      - name: Refuse a vacuous affected set (NX_BASE equals NX_HEAD)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        run: |
+          head_sha="$(git rev-parse "${NX_HEAD:-HEAD}")"
+          base_sha="$(git rev-parse "${NX_BASE:?nx-set-shas did not set NX_BASE}")"
+          if [ "$base_sha" = "$head_sha" ]; then
+            echo "::error::NX_BASE equals NX_HEAD ($head_sha): nx affected would run nothing and every check would pass vacuously."
+            exit 1
+          fi
+
+      - name: nx typecheck-spec main
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm nx run datatug-main:typecheck-spec
+
       - name: Cache Vite dependency pre-bundle
-        uses: actions/cache@v5
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
         with:
           path: node_modules/.vite
           key: vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -77,27 +315,828 @@ jobs:
             vite-${{ runner.os }}-
 
       - name: nx test affected
-        run: pnpm nx affected --target=test --parallel=4 --base=${{ env.NX_BASE }}
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm nx affected --target=test --parallel=4 --base=${{ env.NX_BASE }} --outputStyle=stream
 
-  e2e:
+      # The default reporter in CI prints no per-file times for the largest files; this keeps the slowest ones visible
+      # (a large file that dominates a worker is the candidate to split).
+      - name: Slowest datatug-main spec files
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (always()) }}
+        run: |
+          f=coverage/libs/datatug/main/vitest-results.json
+          if [ ! -f "$f" ]; then echo "no $f (datatug-main not affected)"; exit 0; fi
+          # shellcheck disable=SC2016 # the single-quoted text is JavaScript for node -e; the shell must not expand it
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults;
+            const rows = r.map((t) => [(t.endTime - t.startTime) / 1000, t.assertionResults.length, t.name.replace(/^.*\/src\//, "src/")]);
+            rows.sort((a, b) => b[0] - a[0]);
+            for (const [s, n, name] of rows.slice(0, 15)) console.log(`${s.toFixed(1).padStart(7)}s ${String(n).padStart(4)} tests  ${name}`);
+          ' "$f" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: DemoDB guard unit tests, mutation check and public OVDB proxy test
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./apps/datatug-app/e2e/helpers/ts-extensionless.mjs --test apps/datatug-app/e2e/helpers/demodb-guard-logic.unit.ts apps/datatug-app/e2e/helpers/demodb-guard-state.unit.ts apps/datatug-app/e2e/helpers/demodb-request-reporter.unit.ts apps/datatug-app/e2e/helpers/live-fetch-headers.unit.ts apps/datatug-app/e2e/helpers/fake-github.unit.ts apps/datatug-app/e2e/helpers/github-pins.unit.ts apps/datatug-app/e2e/helpers/fetch-github-pins.unit.ts
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mutate-demodb-guard.mjs
+          node --test tools/public-ovdb-proxy.unit.cjs
+
+      - name: Upload main Vitest diagnostics
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (always()) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: datatug-main-vitest-diagnostics
+          path: coverage/libs/datatug/main/vitest-results.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Independent runners keep the browser suites' app servers, Playwright artifacts and Nx state from contending.
+  e2e-checkout:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 60
     runs-on: ubuntu-latest
-    needs: build
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
     steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout repository
-        uses: actions/checkout@v6
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json): globalSetup checks them out; cached on the manifest (see e2e-app).
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
       - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
 
       - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: nrwl/nx-set-shas@v5
+
+      - name: Install checkout browsers
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium webkit
+
+      - name: Set up Java for checkout Firestore emulator
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: nx checkout journey e2e
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx affected --target=e2e-checkout --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream
+
+      - name: Hosted Watch Firebase authentication and API contract journey
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx run datatug-app:build --configuration=watch-cloud-e2e
+          pnpm nx run datatug-app:e2e-watch-cloud
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload checkout journey traces
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: checkout-journey-e2e-results
+          path: coverage/apps/datatug-checkout/results
+          if-no-files-found: ignore
+
+  # A focused authenticated journey against Firebase Auth and Firestore
+  # emulators. The dedicated config starts both emulators and the SSO-e2e app.
+  e2e-cloud-logs:
+    if: always() && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json): globalSetup checks them out; cached on the manifest (see e2e-app).
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      - name: Install hosted Cloud Logging browser
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
+
+      - name: Set up Java for Firebase Auth and Firestore emulators
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Run hosted Cloud Logging journey
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: pnpm nx run datatug-app:e2e-cloud-logs --skip-nx-cache
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload hosted Cloud Logging browser results
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: datatug-cloud-logs-e2e-results
+          path: coverage/apps/datatug-cloud-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e-app:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read): Playwright's
+      # globalSetup (scripts/fetch-github-pins.mjs) makes a shallow checkout of each pinned commit under tmp/github-checkouts,
+      # and the e2e guard answers api.github.com, raw.githubusercontent.com and cdn.jsdelivr.net from them; a GitHub request
+      # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
 
       - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium webkit
 
-      - name: nx e2e affected
-        run: pnpm nx affected --target=e2e --parallel=1 --base=${{ env.NX_BASE }}
+      # DemoDB fixtures (see apps/datatug-app/e2e/helpers/demodb-guard.ts): the browser tests are served the pinned DemoDB
+      # files from a local directory instead of the live demodb.dev hosts (the 2026-10-16 incident: ~25,500 requests for
+      # one file rate limited the whole zone). Cached by the catalog's SHA-256 pins; Playwright's globalSetup
+      # (scripts/fetch-demodb-fixtures.mjs) downloads each missing file once from GitHub, with no retry, and never from demodb.dev.
+      - name: Restore DemoDB fixtures
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: demodb-fixtures
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
+
+      - name: nx app e2e
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          # Two workers: a private repository's runner has 2 vCPUs, where Playwright's default is ONE worker and the
+          # full suite (160 tests) no longer fits the job timeout. Per-test times stay flat with two (the work is mostly
+          # waiting on the browser and the dev server).
+          # QueryDock's basic e2e and Worker contracts run in the separately required e2e-querydock lane.
+          pnpm nx affected --target=e2e --exclude=querydock-app --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream -- --project=chromium --workers=2
+
+      # Independent chart sources need the per-database customer queries the
+      # browser catalog revision predates, so the spec runs against its
+      # paired Demo revision (pin demo-independent in e2e/github-pins.json, (spec/features/independent-chart-sources/
+      # local-acceptance.md), in its own exploration lane, after the app suite
+      # has prepared the dependencies.
+      - name: Showcase independent sources e2e
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_E2E_GITHUB_PINS: demo-independent
+        run: pnpm nx run datatug-app:e2e-showcase-independent --skip-nx-cache
+
+      - name: Save DemoDB fixtures
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload app Playwright report and traces
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datatug-app-e2e-results
+          path: |
+            coverage/apps/datatug-app-e2e/report
+            coverage/apps/datatug-app-e2e/results
+          if-no-files-found: ignore
+
+  # QueryDock's browser and Worker contracts have their own unchanged 30-minute budget.
+  e2e-querydock:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read): Playwright's
+      # globalSetup (scripts/fetch-github-pins.mjs) makes a shallow checkout of each pinned commit under tmp/github-checkouts,
+      # and the e2e guard answers api.github.com, raw.githubusercontent.com and cdn.jsdelivr.net from them; a GitHub request
+      # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: nrwl/nx-set-shas@v5
+
+      - name: Install Playwright browsers
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium webkit
+
+      # DemoDB fixtures (see apps/datatug-app/e2e/helpers/demodb-guard.ts): the browser tests are served the pinned DemoDB
+      # files from a local directory instead of the live demodb.dev hosts (the 2026-10-16 incident: ~25,500 requests for
+      # one file rate limited the whole zone). Cached by the catalog's SHA-256 pins; Playwright's globalSetup
+      # (scripts/fetch-demodb-fixtures.mjs) downloads each missing file once from GitHub, with no retry, and never from demodb.dev.
+      - name: Restore DemoDB fixtures
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: demodb-fixtures
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
+
+      - name: Verify affected QueryDock browser and production Worker contracts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          projects="$(pnpm exec nx show projects --affected --json)"
+          querydock_affected="$(PROJECTS_JSON="$projects" node -e 'const projects = JSON.parse(process.env.PROJECTS_JSON); if (!Array.isArray(projects) || !projects.every((project) => typeof project === "string")) throw new Error("Expected an array of affected project names"); process.stdout.write(projects.includes("querydock-app") ? "true" : "false")')"
+          if [[ "$querydock_affected" == true ]]; then
+            pnpm nx run querydock-app:e2e -- --project=chromium --workers=2
+            # Nx reuses the build already prepared by the basic e2e target.
+            pnpm nx run querydock-app:e2e-deploy
+            pnpm nx run querydock-app:e2e-embed
+            pnpm nx run querydock-app:e2e-handoff
+          fi
+
+      - name: Save DemoDB fixtures
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload QueryDock browser screenshots and failure traces
+        if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: querydock-browser-journey-results
+          path: |
+            coverage/apps/querydock-app-e2e/results
+            coverage/apps/querydock-app-deploy-e2e/results
+            coverage/apps/querydock-embed/results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Manual only: times the Playwright install (cold cache, then warm) without the rest of the e2e job.
+  # `gh workflow run ci.yml --ref <branch>`; compare the "Playwright install ok in Ns" log lines.
+  playwright-install-bench:
+    if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/pnpm
+      - uses: ./.github/actions/playwright-install
+        with:
+          browsers: webkit
+
+  e2e-query-mobile:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read): Playwright's
+      # globalSetup (scripts/fetch-github-pins.mjs) makes a shallow checkout of each pinned commit under tmp/github-checkouts,
+      # and the e2e guard answers api.github.com, raw.githubusercontent.com and cdn.jsdelivr.net from them; a GitHub request
+      # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: nrwl/nx-set-shas@v5
+
+      - name: Install mobile WebKit browser
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: webkit
+
+      # DemoDB fixtures (see apps/datatug-app/e2e/helpers/demodb-guard.ts): the browser tests are served the pinned DemoDB
+      # files from a local directory instead of the live demodb.dev hosts (the 2026-10-16 incident: ~25,500 requests for
+      # one file rate limited the whole zone). Cached by the catalog's SHA-256 pins; Playwright's globalSetup
+      # (scripts/fetch-demodb-fixtures.mjs) downloads each missing file once from GitHub, with no retry, and never from demodb.dev.
+      - name: Restore DemoDB fixtures
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: demodb-fixtures
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
+
+      - name: nx query mobile WebKit e2e
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx affected --target=e2e-query-mobile --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream
+
+      - name: Save DemoDB fixtures
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload query mobile WebKit Playwright report and traces
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: query-mobile-webkit-e2e-results
+          path: |
+            coverage/apps/datatug-query-mobile/report
+            coverage/apps/datatug-query-mobile/results
+          if-no-files-found: ignore
+
+  e2e-demo-sqlite:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read): Playwright's
+      # globalSetup (scripts/fetch-github-pins.mjs) makes a shallow checkout of each pinned commit under tmp/github-checkouts,
+      # and the e2e guard answers api.github.com, raw.githubusercontent.com and cdn.jsdelivr.net from them; a GitHub request
+      # that reaches the network fails the test. Cached on the manifest: a warm run sends GitHub nothing.
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: nrwl/nx-set-shas@v5
+
+      # DemoDB fixtures (see apps/datatug-app/e2e/helpers/demodb-guard.ts): the browser tests are served the pinned DemoDB
+      # files from a local directory instead of the live demodb.dev hosts (the 2026-10-16 incident: ~25,500 requests for
+      # one file rate limited the whole zone). Cached by the catalog's SHA-256 pins; Playwright's globalSetup
+      # (scripts/fetch-demodb-fixtures.mjs) downloads each missing file once from GitHub, with no retry, and never from demodb.dev.
+      - name: Restore DemoDB fixtures
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: demodb-fixtures
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
+
+      - name: Install demo SQLite browsers
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium firefox webkit
+
+      # /demo/sqlite (apps/datatug-app/e2e/demo-sqlite.spec.ts): a DemoDB SQLite file opened as an editable copy
+      # in the browser. Runs the built app in Chromium, Firefox and WebKit. Every DemoDB file and page is served from the
+      # local fixtures above (zero requests to demodb.dev; helpers/demodb-guard.ts fails a test that sends one and the run
+      # prints per-host counts). The edited-copy Board -> Query acceptance uses the exact pinned Chinook bytes at its admitted
+      # URL (WebKit's default context has no OPFS, so it asserts the in-memory behaviour). The 126.8 MB AdventureWorks
+      # download is opt-in (DATATUG_E2E_ADVENTUREWORKS=1) and not run here. The same target also runs
+      # demo-sqlite-datasets.spec.ts (one smoke journey per catalog dataset, in Chromium, plus a check that the DemoDB registry
+      # at demodb.dev and the DataTug catalog agree) and demo-sqlite-journey.spec.ts (DemoDB page -> CTA -> DataTug
+      # /demo/sqlite/<dataset>, with the datatug.app origin mapped to this build and the committed DemoDB pages). The live-site
+      # check is the manual workflow demodb-live-smoke.yml.
+      - name: nx e2e-demo-sqlite, including edited-copy Board to Query
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx affected --target=e2e-demo-sqlite --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream
+
+      # Challenge Execution Task 4 suite (apps/datatug-app/e2e/challenges/): the dedicated
+      # playwright.challenges.config.ts owns its fixture-only lane (pinned QA/public revisions, no live
+      # DemoDB/GitHub transport, all three browsers already installed above) and serves the real production
+      # build from tools/serve-challenges-preview.mjs on a private port. That build is the target's own
+      # `build` dependency (its default configuration is production), so no separate build step is added and
+      # nx runs it once per invocation. Ordinary e2e discovery excludes challenges/** (playwright.config.ts).
+      - name: nx e2e-challenges
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx affected --target=e2e-challenges --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream
+
+      - name: Save DemoDB fixtures
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload demo SQLite e2e report
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: demo-sqlite-e2e-playwright-report
+          path: |
+            coverage/apps/datatug-app-demo-sqlite-e2e/report
+            coverage/apps/datatug-app-demo-sqlite-e2e/results
+          if-no-files-found: ignore
+
+      - name: Upload Challenges e2e report, results and preflight receipt
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: challenges-e2e-playwright-report
+          path: |
+            coverage/apps/datatug-app-challenges-e2e/report
+            coverage/apps/datatug-app-challenges-e2e/results
+            coverage/apps/datatug-app-challenges-e2e/report.json
+            coverage/apps/datatug-app-challenges-e2e/preflight.json
+          if-no-files-found: ignore
+
+  e2e-demo-handoff:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json): globalSetup checks them out; cached on the manifest (see e2e-app).
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: nrwl/nx-set-shas@v5
+
+      - name: Install demo handoff browser
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
+
+      # G-0 hand-off suite (apps/datatug-app/e2e/demo-handoff.spec.ts): the holding page for /demo and the
+      # project chat, and proof that the visitor's question reaches no analytics or error report. It needs the
+      # PRODUCTION build (real Sentry DSN and analytics: playwright.demo-handoff.config.ts serves
+      # `serve:production`), so it is its own target rather than part of "e2e" above, which serves the
+      # development build.
+      - name: nx e2e-demo-handoff
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+        run: |
+          pnpm nx affected --target=e2e-demo-handoff --parallel=1 --base=${{ env.NX_BASE }} --outputStyle=stream
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload demo hand-off e2e report
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: demo-handoff-e2e-playwright-report
+          path: coverage/apps/datatug-app-demo-handoff-e2e/report
+          if-no-files-found: ignore
+
+  # Production deploy gate (deploy.yml requires this job's conclusion to be
+  # `success` for the commit it deploys; also safe to make a required check).
+  # Gates on every offline lane that proves the shipped app: the browser suites
+  # (none of which sends a request to demodb.dev or any other live third party),
+  # the real-agent journey and, once DATATUG_LINKS_CLI_REF is set, the card
+  # links. Deliberately NOT on the PostgreSQL-through-OVDB test (e2e-postgres-ovdb.yml): it drives the real
+  # cloud.openvaultdb.com API, so it is its own workflow. `always()` + exact
+  # `success` per lane: a failed, skipped or cancelled lane (including lanes
+  # skipped because `build` failed) fails the gate; agent-links alone may be
+  # `skipped`. Add new lanes here.
+  deploy-gate:
+    name: deploy-gate
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    needs:
+      - preflight
+      - build
+      - test
+      - e2e-checkout
+      - e2e-app
+      - e2e-querydock
+      - e2e-query-mobile
+      - e2e-demo-sqlite
+      - e2e-demo-handoff
+      - journey
+      - agent-links
+      - e2e-cloud-logs
+    steps:
+      - name: Require every gating lane
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          bad=0
+          for lane in build test e2e-checkout e2e-app e2e-querydock e2e-query-mobile e2e-demo-sqlite e2e-demo-handoff journey agent-links e2e-cloud-logs; do
+            result="$(jq -r --arg l "$lane" '.[$l].result // "missing"' <<<"$NEEDS_JSON")"
+            if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then
+              echo "ok      $lane: $result"
+            else
+              echo "::error title=deploy-gate::$lane ended with: $result"
+              bad=1
+            fi
+          done
+          exit "$bad"
 
   # Walks user journeys J1-J4 (apps/datatug-app/e2e/journey/**, project
   # "journey" in playwright.config.ts) against a REAL `datatug serve` agent
@@ -107,104 +1146,176 @@ jobs:
   # runs affected specs; this one always runs and proves the actual web <->
   # agent contract). Always runs (not gated by `nx affected`) because it is
   # the one suite that can catch a datatug-cli-side regression even when no
-  # file in this repo changed.
+  # file in this repo changed. It runs on every pull request, merge group and push.
   journey:
+    if: always() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'
+    timeout-minutes: 30
     # `env` is not an available context for `jobs.<job_id>.name`, so the
-    # pinned tag can't be interpolated here — it's visible in the "Checkout
-    # datatug-cli" step name below instead. Keep this literal name and the
-    # env var below in sync when bumping DATATUG_CLI_REF.
+    # pinned tag can't be interpolated here — it's visible in the "Download
+    # and verify pinned datatug CLI" step name below instead.
     name: journey e2e (real datatug-cli agent)
     runs-on: ubuntu-latest
-    needs: build
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    needs: [preflight, build]
     env:
-      # Pinned datatug-cli release tag (not `main`) so this job is
-      # reproducible. Bump by checking the newest `vX.Y.Z` tag:
-      #   git ls-remote --tags https://github.com/datatug/datatug-cli.git
-      # See apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
-      DATATUG_CLI_REF: v0.30.0
+      GH_TOKEN: ${{ github.token }}
+      # DATATUG_CLI_REF (the pinned agent release) is set once, in the workflow-level `env:` at the top of this file.
+      # Session continuity requires the authenticated local Session runtime.
+      DATATUG_SESSION_CLI_REF: v0.93.0
     steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout datatug-apps
-        uses: actions/checkout@v6
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
 
-      # Public repo (datatug/datatug-cli), pinned release tag. actions/checkout
-      # refuses a `path` that escapes the primary checkout's directory, so this
-      # nests it inside the datatug-apps checkout instead of beside it. Nothing
-      # here needs a true sibling: DATATUG_BIN points straight at the built
-      # binary, and this repo's pnpm workspace is a single package at '.'
-      # (pnpm-workspace.yaml), so an extra unrelated Go repo directory
-      # alongside it doesn't get pulled into `pnpm install`.
-      - name: Checkout datatug-cli (${{ env.DATATUG_CLI_REF }})
-        uses: actions/checkout@v6
-        with:
-          repository: datatug/datatug-cli
-          ref: ${{ env.DATATUG_CLI_REF }}
-          path: datatug-cli
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
 
-      # Public repo (datatug/datatug-demo-projects), main branch — the demo
-      # project the journey suite drives the agent against. Same nested-path
-      # reasoning as datatug-cli above.
-      - name: Checkout datatug-demo-projects (main)
-        uses: actions/checkout@v6
+      # Download prebuilt datatug binary from public datatug/datatug releases.
+      - name: Download and verify pinned datatug CLI (${{ env.DATATUG_CLI_REF }})
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/datatug-bin" "$RUNNER_TEMP/datatug-dl"
+          gh release download "${{ env.DATATUG_CLI_REF }}" \
+            --repo datatug/datatug \
+            --pattern "datatug_*_linux_amd64.tar.gz" \
+            --pattern "datatug_*_checksums.txt" \
+            --dir "$RUNNER_TEMP/datatug-dl"
+          cd "$RUNNER_TEMP/datatug-dl"
+          grep "linux_amd64.tar.gz" datatug_*_checksums.txt | sha256sum --check
+          tar -xzf datatug_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/datatug-bin" datatug
+          chmod +x "$RUNNER_TEMP/datatug-bin/datatug"
+          echo "DATATUG_BIN=$RUNNER_TEMP/datatug-bin/datatug" >> "$GITHUB_ENV"
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read), cached on the
+      # manifest; the browser's GitHub reads are answered from them (see the e2e-app lane). The real-agent tests are
+      # passive (no route), so a GitHub request there escapes and fails the test.
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
         with:
-          repository: datatug/datatug-demo-projects
-          ref: main
-          path: datatug-demo-projects
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      # The project the real agent serves: pin demo-agent, copied into the workspace because the agent may write to it
+      # (the cached pin checkouts stay read-only). An unpinned `main` once let a demo fixture change (Customer became the
+      # Northwind customer, 533aaab) break this required check on every open PR. Bump deliberately with the specs.
+      # The pin checkout is a detached HEAD; the agent's environment-state/1 read (v0.113.0+) needs a named branch and
+      # answers a detached one with 409 ENVIRONMENT_REVISION_CONFLICT, so the copy is put on a local branch.
+      - name: Check out datatug-demo-project (pin demo-agent)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          cp -R "$(node scripts/fetch-github-pins.mjs --print demo-agent)" datatug-demo-project
+          git -C datatug-demo-project switch --quiet --create demo-agent
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
 
       - uses: ./.github/actions/pnpm
-
-      - name: Set up Go (version from datatug-cli's go.mod)
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: datatug-cli/go.mod
-          cache: true
-          cache-dependency-path: datatug-cli/go.sum
-
-      # CGO_ENABLED=0 builds a working `datatug serve` binary: datatug-cli's
-      # main.go still blank-imports the cgo-only github.com/mattn/go-sqlite3
-      # driver, but without cgo that import compiles to an inert stub rather
-      # than failing the build (verified locally against v0.20.6, go1.27.1).
-      # Required setup step: no continue-on-error — a build failure here must
-      # fail the job, not be silently skipped.
-      - name: Build datatug CLI (CGO_ENABLED=0, from repo root)
-        working-directory: datatug-cli
-        run: |
-          mkdir -p "$RUNNER_TEMP/datatug-bin"
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/datatug-bin/datatug" .
-          echo "DATATUG_BIN=$RUNNER_TEMP/datatug-bin/datatug" >> "$GITHUB_ENV"
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
 
       # The journey fixture (e2e/journey/fixtures/agent-server.ts) spawns
       # `datatug serve` itself; it does not fetch this dependency. `datatug
       # demo` normally does (apps/datatugapp/commands/cmd_demo.go
       # downloadSQLiteSource), but that command then blocks forever serving
-      # the demo project, so it can't be used as a CI step — this replicates
-      # its keyless download of the same fixture file to the same path
+      # the demo project, so it can't be used as a CI step — this downloads
+      # a pinned copy of the same fixture file to the same path
       # (`~/datatug/dbs/chinook-local.sqlite`) that
       # environments/local/catalogs/chinook-local/chinook-local.db.json in
-      # datatug-demo-projects declares, without the `serve` call. Required
-      # setup step: no continue-on-error.
-      - name: Fetch Chinook SQLite fixture (keyless, same source `datatug demo` uses)
+      # datatug-demo-project declares, without the `serve` call. Verify the
+      # content: github.com/.../blob?raw=true can return HTML with HTTP 200.
+      - name: Fetch and verify pinned Chinook SQLite fixture
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: |
           mkdir -p "$HOME/datatug/dbs"
           curl -fsSL -o "$HOME/datatug/dbs/chinook-local.sqlite" \
-            "https://github.com/datatug/chinook-database/blob/master/ChinookDatabase/DataSources/Chinook_Sqlite.sqlite?raw=true"
+            "https://raw.githubusercontent.com/datatug/chinook-database/6334395117e2478a2712e083be614721341c26c9/ChinookDatabase/DataSources/Chinook_Sqlite.sqlite"
+          echo "f82efedb6c5c40734609e168bc5be5616a2eca6b90ed0048451a8674625e03a3  $HOME/datatug/dbs/chinook-local.sqlite" | sha256sum --check
 
       - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
 
       # Fail fast on a build break before spending the journey suite's
       # runtime; playwright.config.ts's own webServer starts the dev server
       # for the actual test run (`nx run datatug-app:serve:development`), so
       # this is a production-config build check, not a second server.
       - name: Build datatug-app
-        run: pnpm exec nx run datatug-app:build
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          AG_GRID_LICENSE_KEY: ${{ vars.AG_GRID_LICENSE_KEY }}
+        run: python3 tools/recordsetcompare/build_app.py
 
       - name: Run journey e2e (J1-J4, real datatug-cli agent)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         env:
-          DATATUG_DEMO_DIR: ${{ github.workspace }}/datatug-demo-projects/demo-project-1
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_DEMO_DIR: ${{ github.workspace }}/datatug-demo-project/demo-project-1
+          DATATUG_E2E_GITHUB_PINS: demo-agent
         run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1
 
+      # The one journey test that needs a third-party service (J2b "with network": the agent fetches countriesnow.space).
+      # The gated step above leaves @live-network out, so an outage there cannot block landing or deployment; this step
+      # still runs it on every push and pull request, and a failure shows as this step's warning, not the job's.
+      - name: Live HTTP reference source (countriesnow.space, non-gating)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_DEMO_DIR: ${{ github.workspace }}/datatug-demo-project/demo-project-1
+          DATATUG_E2E_GITHUB_PINS: demo-agent
+          DATATUG_E2E_LIVE_NETWORK: '1'
+        run: pnpm exec playwright test -c apps/datatug-app/playwright.config.ts --project=journey --workers=1 --grep @live-network
+
+      - name: Download and verify Session continuity CLI
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/datatug-session-bin" "$RUNNER_TEMP/datatug-session-dl"
+          gh release download "${{ env.DATATUG_SESSION_CLI_REF }}" \
+            --repo datatug/datatug \
+            --pattern "datatug_*_linux_amd64.tar.gz" \
+            --pattern "datatug_*_checksums.txt" \
+            --dir "$RUNNER_TEMP/datatug-session-dl"
+          cd "$RUNNER_TEMP/datatug-session-dl"
+          grep "linux_amd64.tar.gz" datatug_*_checksums.txt | sha256sum --check
+          tar -xzf datatug_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/datatug-session-bin" datatug
+          chmod +x "$RUNNER_TEMP/datatug-session-bin/datatug"
+          echo "DATATUG_SESSION_BIN=$RUNNER_TEMP/datatug-session-bin/datatug" >> "$GITHUB_ENV"
+
+      - name: Run real CLI Session continuity
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_BIN: ${{ env.DATATUG_SESSION_BIN }}
+          DATATUG_E2E_GITHUB_PINS: demo-agent
+        run: pnpm exec playwright test -c apps/datatug-app/playwright.session-continuity.config.ts
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
       - name: Upload Playwright report
-        if: failure()
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
         uses: actions/upload-artifact@v7
         with:
           name: journey-e2e-playwright-report
@@ -216,10 +1327,130 @@ jobs:
       # to see why `datatug serve` refused to start or what it logged for a
       # request that failed.
       - name: Upload agent logs
-        if: failure()
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
         uses: actions/upload-artifact@v7
         with:
           name: journey-e2e-agent-logs
           path: coverage/apps/datatug-app-e2e/journey/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Card links (Feature claude-mod-web-links): the table, records and record pages a DataTug Claude Code mod card
+  # links to, against a REAL `datatug daemon start` with links from `datatug daemon url`, served at
+  # datatug.localhost (the only development origin the agent admits). See apps/datatug-app/e2e/README.md
+  # "Card links". Runs once the repository variable DATATUG_LINKS_CLI_REF names a datatug release that has the
+  # read-only records/schema and records/lookup routes (datatug-cli #399).
+  agent-links:
+    name: card-link e2e (real datatug daemon)
+    if: ${{ always() && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false' }}
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    needs: [preflight, build]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # DATATUG_CLI_REF comes from the workflow-level `env:`, not the repository variable: the app speaks datatug-cli's
+      # TugQL wire contract (stored result `query.tugql`, editor language `tugql`, Run again request `tugql`), which
+      # starts at v0.109.0; v0.102.1 and older answer `dtql`. DATATUG_LINKS_CLI_REF only switches the job on.
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout datatug-apps
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Download and verify datatug CLI (${{ env.DATATUG_CLI_REF }})
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/datatug-bin" "$RUNNER_TEMP/datatug-dl"
+          gh release download "${{ env.DATATUG_CLI_REF }}" \
+            --repo datatug/datatug \
+            --pattern "datatug_*_linux_amd64.tar.gz" \
+            --pattern "datatug_*_checksums.txt" \
+            --dir "$RUNNER_TEMP/datatug-dl"
+          cd "$RUNNER_TEMP/datatug-dl"
+          grep "linux_amd64.tar.gz" datatug_*_checksums.txt | sha256sum --check
+          tar -xzf datatug_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/datatug-bin" datatug
+          chmod +x "$RUNNER_TEMP/datatug-bin/datatug"
+          echo "DATATUG_BIN=$RUNNER_TEMP/datatug-bin/datatug" >> "$GITHUB_ENV"
+
+      # GitHub pins (apps/datatug-app/e2e/github-pins.json, the one list of GitHub commits the suites read), cached on the
+      # manifest; the browser's GitHub reads are answered from them (see the e2e-app lane). The real-agent tests are
+      # passive (no route), so a GitHub request there escapes and fails the test.
+      - name: Cache GitHub pin checkouts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      # The project the real agent serves: pin demo-agent, copied into the workspace because the agent may write to it
+      # (the cached pin checkouts stay read-only). An unpinned `main` once let a demo fixture change (Customer became the
+      # Northwind customer, 533aaab) break this required check on every open PR. Bump deliberately with the specs.
+      # The pin checkout is a detached HEAD; the agent's environment-state/1 read (v0.113.0+) needs a named branch and
+      # answers a detached one with 409 ENVIRONMENT_REVISION_CONFLICT, so the copy is put on a local branch.
+      - name: Check out datatug-demo-project (pin demo-agent)
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          cp -R "$(node scripts/fetch-github-pins.mjs --print demo-agent)" datatug-demo-project
+          git -C datatug-demo-project switch --quiet --create demo-agent
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      - name: Fetch and verify pinned Chinook SQLite fixture
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          mkdir -p "$HOME/datatug/dbs"
+          curl -fsSL -o "$HOME/datatug/dbs/chinook-local.sqlite" \
+            "https://raw.githubusercontent.com/datatug/chinook-database/6334395117e2478a2712e083be614721341c26c9/ChinookDatabase/DataSources/Chinook_Sqlite.sqlite"
+          echo "f82efedb6c5c40734609e168bc5be5616a2eca6b90ed0048451a8674625e03a3  $HOME/datatug/dbs/chinook-local.sqlite" | sha256sum --check
+
+      - name: Install Playwright browsers
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
+
+      - name: Run card-link e2e
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_DEMO_DIR: ${{ github.workspace }}/datatug-demo-project/demo-project-1
+          DATATUG_E2E_GITHUB_PINS: demo-agent
+        run: pnpm nx run datatug-app:e2e-agent-links --skip-nx-cache
+
+      - name: Print DemoDB request report
+        if: ${{ always() && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload Playwright report
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (failure()) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-links-e2e-playwright-report
+          path: coverage/apps/datatug-app-agent-links-e2e
           if-no-files-found: ignore
           retention-days: 7

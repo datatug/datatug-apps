@@ -1,50 +1,79 @@
+import { ProjectItemCreationService } from '../../../../services/project/project-item-creation.service';
+import { githubRefQuery } from '@datatug/project-address';
+import { DatePipe } from '@angular/common';
+import { ErrorStateComponent } from '../../../../components/error-state/error-state.component';
 import {
   Component,
   OnDestroy,
   OnInit,
+  computed,
+  effect,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import {
   IonBackButton,
-  IonButton,
   IonButtons,
+  IonButton,
+  IonCard,
+  IonChip,
   IonContent,
   IonHeader,
   IonIcon,
+  IonItem,
+  IonItemDivider,
   IonLabel,
+  IonList,
   IonMenuButton,
+  IonNote,
   IonToolbar,
-  AlertController,
 } from '@ionic/angular';
-import { SneatCardListComponent } from '@sneat/components';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { BehaviorSubject, combineLatest, of, Subject } from 'rxjs';
+import {
+  catchError,
+  distinctUntilChanged,
+  map,
+  switchMap,
+  takeUntil,
+  tap,
+} from 'rxjs/operators';
 import { DatatugCoreModule } from '../../../../core/datatug-core.module';
-import { DatatugFoldersService } from '../../../../folders/core/datatug-folders.service';
+import { SelectableChipsComponent } from '../../../../components/selectable-chips/selectable-chips.component';
+import { ListCardComponent } from '../../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../../components/list-card/list-filter';
 import {
-  folderItemsAsList,
-  IFolder,
-} from '../../../../models/definition/folder';
-import {
-  IProjBoard,
-  IProjItemBrief,
-} from '../../../../models/definition/project';
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+  applyListDirection,
+  compareNames,
+} from '../../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../../components/page-content/page-content.component';
+import { HostedBoardListComponent } from './hosted-board-list.component';
+import { isSharedProjectRef } from '../../../../core/project-context';
+import { equalProjectRef } from '../../../../core/project-context';
+import { IProjBoard } from '../../../../models/definition/project';
 import { IProjectContext } from '../../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
-import { DatatugNavService } from '../../../../services/nav/datatug-nav.service';
+import { ProjectAssetsReadService } from '../../../../services/project/project-assets-read.service';
+import { qualifiedLocalReadVersionGuidance } from '../../../../services/project/project-query-api.service';
 import { DatatugServicesNavModule } from '../../../../services/nav/datatug-services-nav.module';
 import { DatatugServicesProjectModule } from '../../../../services/project/datatug-services-project.module';
 import { DatatugServicesStoreModule } from '../../../../services/repo/datatug-services-store.module';
 import { DatatugServicesUnsortedModule } from '../../../../services/unsorted/datatug-services-unsorted.module';
-import { DatatugBoardService } from '../../../core/datatug-board.service';
 import { SneatDatatugPageTitleComponent } from '../../../../components/page-title/sneat-datatug-page-title.component';
+import { BoardChoicesService } from '../../../core/board-choices.service';
+import { projectPageHref } from '../../../../nav/project-page-href';
 
 @Component({
   selector: 'sneat-datatug-boards',
   templateUrl: './boards-page.component.html',
   imports: [
+    DatePipe,
+    ErrorStateComponent,
     // `DatatugNavContextService` (injected below) was a plain `@Injectable()`
     // provided by `DatatugServicesNavModule` (it and its whole dependency
     // chain are `providedIn: 'root'` since nav-context-root-singletons),
@@ -59,34 +88,95 @@ import { SneatDatatugPageTitleComponent } from '../../../../components/page-titl
     // fix, same cause, as `EnvironmentsPageComponent`/`QueriesPageComponent`
     // (S120 PR #89, S121 Task 17 item B.1) — mirrors the exact module set
     // those pages already declare for the identical transitive chain.
+    HostedBoardListComponent,
     DatatugCoreModule,
     DatatugServicesNavModule,
     DatatugServicesProjectModule,
     DatatugServicesStoreModule,
     DatatugServicesUnsortedModule,
-    SneatCardListComponent,
+    ListCardComponent,
+    SelectableChipsComponent,
+    PageContentComponent,
     SneatDatatugPageTitleComponent,
     IonHeader,
     IonButtons,
+    IonButton,
     IonBackButton,
     IonMenuButton,
     IonToolbar,
-    IonButton,
-    IonIcon,
-    IonLabel,
     IonContent,
+    IonCard,
+    IonChip,
+    IonIcon,
+    IonItem,
+    IonItemDivider,
+    IonLabel,
+    IonList,
+    IonNote,
+    RouterLink,
   ],
 })
 export class BoardsPageComponent implements OnInit, OnDestroy {
+  private readonly creation = inject(ProjectItemCreationService);
+  newBoard(): void { void this.creation.open(this.project()?.ref, 'board'); }
   private readonly datatugNavContextService = inject(DatatugNavContextService);
-  private readonly datatugNavService = inject(DatatugNavService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
-  private readonly boardService = inject(DatatugBoardService);
-  private readonly alertCtrl = inject(AlertController);
-  private readonly foldersService = inject(DatatugFoldersService);
-
-  tab = 'shared';
-  noItemsText?: string;
+  private readonly choices = inject(BoardChoicesService);
+  readonly accountFavorites = computed(() => !!this.choices.favorites.actor());
+  readonly favoriteState = computed(() => this.choices.favorites.state(this.project()?.ref));
+  retryFavorites(): void { this.choices.favorites.load(this.project()?.ref, true); }
+  private readonly router = inject(Router);
+  protected readonly sortOptions = [SORT_BY_NAME, { ...SORT_BY_NEWEST, label: 'Last modified' }] as const;
+  readonly modificationDates = signal<Record<string, string>>({});
+  readonly modificationLoading = signal(false);
+  readonly modificationError = signal<string | undefined>(undefined);
+  private readonly dateReload = signal(0);
+  retryDates(): void { this.dateReload.update(value => value + 1); }
+  readonly filter = signal('');
+  readonly selectedTags = signal<ReadonlySet<string>>(new Set());
+  readonly tagItems = computed(() => [...new Set((this.boards() ?? []).flatMap((board) => board.tags ?? []))].sort(compareNames).map((tag) => ({ id: tag, label: tag })));
+  readonly sort = signal<string>(SORT_BY_NAME.id);
+  readonly direction = signal<ListSortDirection>('asc');
+  protected readonly filteredBoards = computed(() => {
+    const sort = this.sort();
+    const dates = this.modificationDates();
+    const filter = this.filter();
+    const direction = this.direction();
+    const selected = this.selectedTags();
+    return (this.boards() ?? [])
+      .filter((board) => (!selected.size || (board.tags ?? []).some(tag => selected.has(tag))) && matchesListFilter(filter, board.title, board.id, ...(board.tags ?? [])))
+      .sort((a, b) => {
+        if (sort === SORT_BY_NEWEST.id) {
+          const aDate = dates[a.id], bDate = dates[b.id];
+          if (!aDate && bDate) return 1;
+          if (aDate && !bDate) return -1;
+          if (aDate && bDate) {
+            const compared = applyListDirection(Date.parse(aDate) - Date.parse(bDate), direction);
+            if (compared) return compared;
+          }
+          return compareNames(a.title || a.id, b.title || b.id);
+        }
+        return applyListDirection(
+          compareNames(a.title || a.id, b.title || b.id),
+          direction,
+        );
+      });
+  });
+  readonly favoriteBoards = computed(() => {
+    const ref = this.project()?.ref;
+    return ref
+      ? (this.boards() || []).filter(
+          (board) => this.choices.read(ref, board.id).favorite,
+        )
+      : [];
+  });
+  boardLink(id: string) {
+    const ref = this.project()?.ref;
+    return ref
+      ? this.router.parseUrl(projectPageHref(ref, ['board', id]))
+      : undefined;
+  }
+  private readonly assets = inject(ProjectAssetsReadService);
 
   // Signals, not plain fields: this app is zoneless
   // (provideZonelessChangeDetection(), main.ts). Both are written from
@@ -98,28 +188,100 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
   // pages/signed-in/project/project-page.component.ts (PR #95) for the
   // established pattern.
   readonly boards = signal<IProjBoard[] | undefined>(undefined);
+  readonly loadError = signal<string | undefined>(undefined);
+  /** The failure behind `loadError`, worded by the error state (a rate limit, an outage, a missing project). */
+  readonly loadFailure = signal<unknown>(undefined);
+  /** Specific guidance for a failure we can explain better than the generic words (a local read version mismatch). */
+  readonly loadGuidance = signal<string | undefined>(undefined);
   defaultHref?: string;
   readonly project = signal<IProjectContext | undefined>(undefined);
+  readonly hostedProject = computed(() => {
+    const ref = this.project()?.ref;
+    return !!ref && isSharedProjectRef(ref);
+  });
+  readonly unsupportedProject = computed(() => {
+    const ref = this.project()?.ref;
+    return !!ref?.spaceID;
+  });
+
+  private readonly hostedList = viewChild(HostedBoardListComponent);
+  ionViewWillEnter(): void {
+    // Ionic retains routed pages. Re-entry must read the current authorized catalog.
+    this.hostedList()?.reload();
+  }
 
   folderPath = '~';
 
   private readonly destroyed = new Subject<void>();
+  private readonly refresh = new BehaviorSubject(0);
 
   constructor() {
-    this.tabChanged(this.tab);
-    this.datatugNavContextService.currentProject
-      .pipe(takeUntil(this.destroyed))
+    effect(() => { this.choices.favorites.actor(); this.choices.favorites.load(this.project()?.ref); });
+    effect(onCleanup => {
+      this.dateReload();
+      const ref = this.project()?.ref;
+      const boards = this.boards();
+      if (this.sort() !== SORT_BY_NEWEST.id || !ref || !boards) return;
+      this.modificationDates.set({});
+      this.modificationLoading.set(true);
+      this.modificationError.set(undefined);
+      const subscription = this.assets.boardModificationDates(ref, boards).subscribe({
+        next: dates => { this.modificationDates.set(dates); this.modificationLoading.set(false); },
+        error: () => { this.modificationLoading.set(false); this.modificationError.set('Modification dates could not be loaded. Try again.'); },
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
+    combineLatest([this.datatugNavContextService.currentProject, this.refresh])
+      .pipe(
+        tap(([currentProject]) => {
+          if (!equalProjectRef(currentProject?.ref, this.project()?.ref)) {
+            this.boards.set(undefined);
+            this.selectedTags.set(new Set());
+            this.loadError.set(undefined);
+          }
+          this.project.set(currentProject);
+        }),
+        map(([currentProject, refresh]) => ({
+          ref: currentProject?.ref,
+          refresh,
+        })),
+        distinctUntilChanged(
+          (a, b) => a.refresh === b.refresh && equalProjectRef(a.ref, b.ref),
+        ),
+        switchMap(({ ref }) => {
+          this.boards.set(undefined);
+          this.loadError.set(undefined);
+          this.loadFailure.set(undefined);
+          this.loadGuidance.set(undefined);
+          return ref && !isSharedProjectRef(ref)
+            ? this.assets.boards(ref).pipe(
+                map((boards) => ({ status: 'success' as const, boards })),
+                catchError((err: unknown) => {
+                  this.errorLogger.logError(err, 'Failed to load boards', {
+                    show: false,
+                  });
+                  return of({
+                    status: 'error' as const,
+                    failure: err,
+                    message: qualifiedLocalReadVersionGuidance(err),
+                  });
+                }),
+              )
+            : of({ status: 'success' as const, boards: [] as IProjBoard[] });
+        }),
+        takeUntil(this.destroyed),
+      )
       .subscribe({
-        next: (currentProject) => {
-          try {
-            this.setProject(currentProject);
-            // this.project = currentProject;
-            // this.boards = currentProject?.summary?.boards || [];
-          } catch (e) {
-            this.errorLogger.logError(
-              e,
-              'Failed to process current project in Boards page',
+        next: (result) => {
+          if (result.status === 'error') {
+            this.boards.set(undefined);
+            this.loadFailure.set(result.failure);
+            this.loadGuidance.set(result.message ?? undefined);
+            this.loadError.set(
+              result.message ?? 'Boards could not be loaded. Please try again.',
             );
+          } else {
+            this.boards.set(result.boards);
           }
         },
         error: (err) =>
@@ -133,148 +295,21 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroyed.next();
     this.destroyed.complete();
+    this.refresh.complete();
   }
 
-  private setProject(project?: IProjectContext): void {
-    const path = this.folderPath;
-    if (
-      project?.ref?.projectId &&
-      project.ref.projectId !== this.project()?.ref?.projectId
-    ) {
-      this.foldersService
-        .watchFolder({ ...project.ref, id: path })
-        .pipe(takeUntil(this.destroyed))
-        .subscribe((folder) => this.onFolderReceived(path, folder));
-    }
-    this.project.set(project);
+  retryLoad(): void {
+    if (this.project()?.ref && !this.unsupportedProject())
+      this.refresh.next(this.refresh.value + 1);
   }
-
-  private onFolderReceived = (path: string, folder?: IFolder | null): void => {
-    if (this.folderPath !== path) {
-      return;
-    }
-    // `folderItemsAsList()` returns `IFolderItemWithId[]` (`{id, name}`) —
-    // `this.boards` is typed `Signal<IProjBoard[] | undefined>`, and
-    // `IProjBoard` is `{id, title?}` (`title` optional), so TS accepts this
-    // structurally, but `sneat-card-list` (the external `@sneat/components`
-    // list this page's own template feeds `[items]="boards()"` into) reads
-    // `.title`, not `.name`, and silently falls back to showing the board's
-    // own `.id` when `.title` is `undefined` (confirmed live, S136: GitHub's
-    // `board1` — title "1st board" per its own `board.json`/the parent
-    // `datatug-project.json` summary — rendered as the id "board1" in the
-    // list). Pre-existing and not GitHub-specific: any store's board list
-    // goes through this same `IFolder`/`folderItemsAsList()` path
-    // (`DatatugFoldersService.watchFolder()`, used for every store type).
-    // Remapping `name` -> `title` here is the minimal fix.
-    this.boards.set(
-      folder?.boards
-        ? folderItemsAsList(folder.boards).map(({ id, name }) => ({
-            id,
-            title: name,
-          }))
-        : [],
-    );
-  };
-
-  protected getLinkToBoard = (item: unknown) => {
-    const projItemBrief = item as IProjItemBrief;
-    const project = this.project();
-    return (
-      (project &&
-        this.datatugNavService.projectPageUrl(
-          project.ref,
-          'board',
-          projItemBrief.id,
-        )) ||
-      ''
-    );
-  };
 
   ngOnInit() {
+    // A GitHub project's `?ref=` is part of its address: the parent page keeps it.
     this.defaultHref =
-      location.pathname.split('/').slice(0, -1).join('/') + 's';
+      location.pathname.split('/').slice(0, -1).join('/') +
+      's' +
+      githubRefQuery(
+        new URLSearchParams(location.search).get('ref') ?? undefined,
+      );
   }
-
-  public goBoard(item: unknown): void {
-    const project = this.project();
-    if (project) {
-      this.datatugNavService.goBoard(project, <IProjItemBrief>item);
-    }
-  }
-
-  async newBoard(): Promise<void> {
-    const modal = await this.alertCtrl.create({
-      message: 'New board',
-      inputs: [
-        {
-          name: 'title',
-          type: 'text',
-          // handler: v => {
-          // 	console.log('input handler:', v);
-          // },
-          placeholder: 'Name, should be unique',
-        },
-      ],
-      buttons: [
-        {
-          role: 'cancel',
-          text: 'Cancel',
-          cssClass: 'ion-color-medium',
-        },
-        {
-          text: 'Create',
-          handler: (value) => {
-            // const store: IProjStoreRef = {
-            // 	type: 'firestore',
-            // };
-            const project = this.project();
-            if (!project) {
-              return;
-            }
-            this.boardService
-              .createNewBoard({
-                projectRef: project.ref,
-                name: value.title as string,
-              })
-              .subscribe({
-                next: (board) => {
-                  // Matches the pre-signal behaviour: if the list hasn't
-                  // loaded yet, this silently no-ops (same as the old
-                  // `this.boards?.push()`).
-                  const boards = this.boards();
-                  if (boards) {
-                    this.boards.set([...boards, board]);
-                  }
-                },
-                error: this.logError(
-                  () =>
-                    `Failed to create a new board with title [${value.title}]`,
-                ),
-              });
-          },
-        },
-      ],
-    });
-    await modal.present();
-  }
-
-  public tabChanged(tab: string): void {
-    this.tab = tab;
-    switch (tab) {
-      case 'favorite':
-        this.noItemsText = 'No favorite boards';
-        break;
-      case 'personal':
-        this.noItemsText = 'No personal boards';
-        break;
-      case 'shared':
-        this.noItemsText = 'No shared boards';
-        break;
-      default:
-        this.noItemsText = 'No boards';
-    }
-  }
-
-  private logError = (message: () => string) => (err: unknown) =>
-    this.errorLogger.logError(err, message());
 }

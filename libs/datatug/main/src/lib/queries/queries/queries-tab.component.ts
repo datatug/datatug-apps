@@ -1,14 +1,16 @@
+import { QueriesUiService } from '../queries-ui.service';
+import { ErrorStateComponent } from '../../components/error-state/error-state.component';
 import { TitleCasePipe } from '@angular/common';
 import {
   ChangeDetectorRef,
   Component,
   effect,
   inject,
+  Injector,
   input,
   model,
   signal,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import {
   IonBadge,
   IonButton,
@@ -20,10 +22,17 @@ import {
   IonLabel,
   IonText,
 } from '@ionic/angular';
-import { Subscription } from 'rxjs';
+import { addIcons } from 'ionicons';
+import { lockClosedOutline } from 'ionicons/icons';
+import { Observable, Subscription } from 'rxjs';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { SqlEditorComponent } from '../../components/sqleditor/sql-editor.component';
+import { QueryListItemComponent } from '../../components/query-list-item/query-list-item.component';
+import {
+  SelectableChip,
+  SelectableChipsComponent,
+} from '../../components/selectable-chips/selectable-chips.component';
+import { QueryTextPreviewService } from '../../components/query-list-item/query-text-preview.service';
 import { IProjectRef } from '../../core/project-context';
 import { IProjItemBrief } from '../../models/definition/project';
 import {
@@ -39,7 +48,10 @@ import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import {
   AGENT_PERSONAL_QUERIES_UNSUPPORTED_MESSAGE,
   GITHUB_PERSONAL_QUERIES_MESSAGE,
+  GITHUB_READ_ONLY_QUERIES_MESSAGE,
+  isGithubReadOnlyProject,
   QueriesService,
+  isGithubStoreId,
 } from '../queries.service';
 
 interface FilteredItem {
@@ -52,17 +64,33 @@ interface IParentFolder extends IQueryFolder {
   path: string;
 }
 
-type QueryType = 'SQL' | 'GraphQL' | 'HTTP';
+addIcons({ lockClosedOutline });
 
 @Component({
   selector: 'sneat-datatug-queries-tab',
   templateUrl: 'queries-tab.component.html',
+  styles: [
+    `
+      .folder-filter ion-input { flex: 1 1 12rem; min-width: 0; }
+      .folder-filter .query-type-chips { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
+      .folder-filter .query-type-chips ::ng-deep .chips { flex-wrap: nowrap; }
+      .queries-read-only {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding-inline: 8px;
+        font-size: 0.8125rem;
+        cursor: help;
+      }
+    `,
+  ],
   imports: [
-    SqlEditorComponent,
+    ErrorStateComponent,
+    QueryListItemComponent,
+    SelectableChipsComponent,
     IonItem,
     IonLabel,
     IonInput,
-    FormsModule,
     IonIcon,
     IonButton,
     IonButtons,
@@ -73,6 +101,7 @@ type QueryType = 'SQL' | 'GraphQL' | 'HTTP';
   ],
 })
 export class QueriesTabComponent {
+  private readonly injector = inject(Injector);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -104,7 +133,12 @@ export class QueriesTabComponent {
   readonly project = model<IProjectContext>();
 
   public isDeletingFolders: string[] = [];
-  public type: QueryType | '*' = '*';
+  /** Query types switched on in the chips; none selected means every type. */
+  public selectedTypes: ReadonlySet<string> = new Set();
+  public readonly typeChips: readonly SelectableChip[] = [
+    { id: 'SQL', label: 'SQL' },
+    { id: 'HTTP', label: 'HTTP' },
+  ];
 
   public filter = '';
 
@@ -133,6 +167,11 @@ export class QueriesTabComponent {
   // fall back to (S163, founder-reported follow-up), and instead of an
   // `ErrorLogger.logError()` toast.
   public readonly personalQueriesNotice = signal<string | undefined>(undefined);
+  /**
+   * Why the list could not be read (GitHub limiting anonymous reads, an outage): shown as the list's one state with
+   * Retry, never an empty list under tag counts.
+   */
+  public readonly loadError = signal<unknown>(undefined);
 
   // Tracks which `rootFolder` value `currentFolder`/`allQueries` currently
   // reflect — see this class's own `effect()` (below, in the constructor)
@@ -314,18 +353,53 @@ export class QueriesTabComponent {
   }
 
   public isFiltering(): boolean {
-    return !!this.filter && this.type !== '*';
+    return !!this.filter || this.selectedTypes.size > 0;
   }
 
-  getText(query: IQueryDef): string {
-    return (query.request as ISqlQueryRequest).text;
+  private readonly textPreviews = inject(QueryTextPreviewService);
+
+  /**
+   * The hover preview's text loader for a row. The folder listing deliberately leaves every query's `text` unset
+   * (one read per definition file, none per body), so the text comes from the single-query read, which also reads
+   * the body sidecar (`<id>.query.sql`/`.tugql`/`.tugql.yaml`/`.http`), cached per project by `QueryTextPreviewService`.
+   */
+  textLoader(
+    query: IQueryDef,
+    folders?: string[],
+  ): (() => Observable<string | undefined>) | undefined {
+    const project = this.project();
+    if (!project) return undefined;
+    const segments = folders ?? this.currentFolder?.path.split('/') ?? [];
+    const folderId = segments.filter((s) => s && s !== '~').join('/');
+    const id = folderId ? `${folderId}/${query.id}` : query.id;
+    return this.textPreviews.loader(
+      project.ref,
+      id,
+      (query.request as ISqlQueryRequest | undefined)?.text,
+    );
   }
 
   public readonly trackById = (_: number, v: IProjItemBrief) => v.id;
 
   public clearFilter(): void {
     this.filter = '';
-    this.type = '*';
+    this.selectedTypes = new Set();
+    this.applyFilter();
+  }
+
+  /** Whether a query passes the type chips (all pass when none is switched on). */
+  public matchesType(query: IQueryDef): boolean {
+    return (
+      !this.selectedTypes.size ||
+      this.selectedTypes.has(query.request.queryType)
+    );
+  }
+
+  /** The current folder's queries after the type chips. */
+  public get typedItems(): IQueryDef[] {
+    return (this.currentFolder.items ?? []).filter((query) =>
+      this.matchesType(query),
+    );
   }
 
   public get isRoot(): boolean {
@@ -356,9 +430,6 @@ export class QueriesTabComponent {
   }
 
   applyFilter(): void {
-    if (!this.filter) {
-      this.filteredItems = undefined;
-    }
     this.filteredItems = [];
     this.populateFilteredItems(
       this.currentFolder.path.split('/'),
@@ -366,15 +437,18 @@ export class QueriesTabComponent {
     );
   }
 
-  setQueryType(type: QueryType): void {
-    this.type = type === this.type ? '*' : type;
+  setSelectedTypes(types: ReadonlySet<string>): void {
+    this.selectedTypes = types;
     this.applyFilter();
   }
 
   private populateFilteredItems(path: string[], folder: IQueryFolder): void {
     const f = this.filter.toLowerCase();
     folder?.items?.forEach((item) => {
-      if ((item.title || item.id).toLowerCase().includes(f)) {
+      if (
+        (item.title || item.id).toLowerCase().includes(f) &&
+        this.matchesType(item)
+      ) {
         this.filteredItems?.push({ query: item, folders: path });
       }
     });
@@ -420,6 +494,8 @@ export class QueriesTabComponent {
     this.router
       .navigate([], {
         queryParams: { [name]: value },
+        queryParamsHandling: 'merge',
+        preserveFragment: true,
         replaceUrl: true,
       })
       .catch(
@@ -440,6 +516,12 @@ export class QueriesTabComponent {
    * logError()` toast (the same `isGithubReadOnlyError`-style pattern
    * `dbserver-page.component.ts` already establishes for its own
    * `GITHUB_DBSERVER_DETAIL_MESSAGE`). */
+  /** Retry of a list that could not be read. */
+  public retryLoad(): void {
+    const project = this.project();
+    if (project) this.fetchFolder(project.ref, this.currentFolder.path, this.rootFolder());
+  }
+
   private fetchFolder(
     projRef: IProjectRef,
     path: string,
@@ -449,6 +531,7 @@ export class QueriesTabComponent {
       this.queriesSub.unsubscribe();
     }
     this.personalQueriesNotice.set(undefined);
+    this.loadError.set(undefined);
     this.queriesSub = this.queriesService
       .getQueriesFolder(projRef, path, rootFolder)
       .subscribe({
@@ -483,6 +566,11 @@ export class QueriesTabComponent {
             );
             // Zoneless (this class's own `changeDetectorRef` doc comment).
             this.changeDetectorRef.markForCheck();
+            return;
+          }
+          if (isGithubStoreId(projRef.storeId)) {
+            // Read from GitHub: what happened is the list's own state (with Retry), not a toast over an empty list.
+            this.loadError.set(err);
             return;
           }
           this.errorLogger.logError(err, 'Failed to load queries');
@@ -581,7 +669,32 @@ export class QueriesTabComponent {
     this.applyFilter();
   }
 
+  newQuery(): void {
+    const project = this.project();
+    if (project && !isGithubReadOnlyProject(project.ref))
+      void this.injector.get(QueriesUiService).openNewQuery(project.ref);
+  }
+
+  public readonly readOnlyMessage = GITHUB_READ_ONLY_QUERIES_MESSAGE;
+
+  /** A project browsed straight from GitHub: New query, New folder and Delete are replaced by a read-only hint. */
+  public readOnlyProject(): boolean {
+    return isGithubReadOnlyProject(this.project()?.ref);
+  }
+
+  public supportsFolderMutations(): boolean {
+    const ref = this.project()?.ref;
+    if (isGithubReadOnlyProject(ref)) return false;
+    return !(
+      (ref?.spaceID !== undefined) ||
+      (ref?.projectApi === 'cloud' &&
+      (ref.storeId === 'github.com' || ref.storeId === 'github')
+      )
+    );
+  }
+
   newFolder(): void {
+    if (!this.supportsFolderMutations()) return;
     const name = prompt('Name of a new folder?');
     if (!name) {
       return;
@@ -619,6 +732,7 @@ export class QueriesTabComponent {
   }
 
   public deleteFolder(): void {
+    if (!this.supportsFolderMutations()) return;
     const m =
       this.currentFolder.path === '~'
         ? 'Are you sure you want to delete all queries and sub-folder?'
@@ -667,7 +781,9 @@ export class QueriesTabComponent {
  * instead of an `ErrorLogger.logError()` toast.
  */
 function isGithubPersonalQueriesError(err: unknown): boolean {
-  return err instanceof Error && err.message === GITHUB_PERSONAL_QUERIES_MESSAGE;
+  return (
+    err instanceof Error && err.message === GITHUB_PERSONAL_QUERIES_MESSAGE
+  );
 }
 
 /**

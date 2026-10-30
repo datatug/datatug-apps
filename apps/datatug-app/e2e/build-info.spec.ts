@@ -1,8 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/demodb-guard';
 
-// Smoke test for the side-menu build-info footer — the shared
-// @sneat/components AppVersionComponent (<sneat-app-version />,
-// datatug-menu.component.html), fed this app's own stamped build info via
+// Smoke test for the build-info footer — the shared
+// @sneat/components AppVersionComponent; on /home it lives in the main-
+// content footer (UX brief §14; datatug-home-page.component.html), off home
+// in the side panel (datatug-menu.component.html) — fed this app's own stamped
+// build info via
 // the shared @sneat/core-public runtime contract (provideBuildInfo() in
 // apps/datatug-app/src/main.ts) — see apps/datatug-app/README.md "Build
 // info". Runs against the shared dev server like every other spec in this
@@ -23,12 +25,17 @@ import { expect, test } from '@playwright/test';
 // `build-info-version` / `build-info-hash` test ids the previous local
 // MenuBuildInfoComponent used.
 
-test('side menu shows a real (non-placeholder) short git hash once expanded', async ({
+test('the footer shows a real (non-placeholder) short git hash once expanded', async ({
   page,
 }) => {
   await page.goto('/');
-
-  const appVersion = page.locator('sneat-app-version');
+  // Document load precedes Angular bootstrap and the Home footer's component render.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
+  const appVersion = page.locator('sneat-datatug-home sneat-app-version');
+  await expect(appVersion).toBeVisible();
 
   // Collapsed by default — the version/hash lines aren't in the DOM at all
   // until the footer row is tapped.
@@ -68,8 +75,12 @@ test('/build-info.json is served by the built app and matches the menu', async (
   request,
 }) => {
   await page.goto('/');
-
-  const appVersion = page.locator('sneat-app-version');
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
+  const appVersion = page.locator('sneat-datatug-home sneat-app-version');
+  await expect(appVersion).toBeVisible();
 
   // See the sibling test above for why the chevron (not the row's default
   // center click point, which lands on the "Sneat.Work" link) is the

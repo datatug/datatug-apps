@@ -2,7 +2,7 @@
 
 Source code for **[DataTug.app](https://datatug.app)** — the hosted web UI (and mobile shell) of DataTug.
 
-> DataTug is an open-source, CLI-first data exploration platform with a web UI. It lets you explore, query, and connect data across multiple sources without losing context. The project files (queries, dashboards, schema docs, and the semantic knowledge base) are the source of truth; this repo is the **browser-based view** over them. The terminal view lives in [`datatug-cli`](https://github.com/datatug/datatug-cli), and the marketing/docs front door is [datatug.io](https://datatug.io).
+> DataTug is a CLI-first data exploration platform with an open-source CLI and a web UI. It lets you explore, query, and connect data across multiple sources without losing context. The project files (queries, dashboards, schema docs, and the semantic knowledge base) are the source of truth; this repo is the **browser-based view** over them. The terminal view lives in [`datatug-cli`](https://github.com/datatug/datatug-cli), and the marketing/docs front door is [datatug.io](https://datatug.io).
 >
 > This codebase was extracted from `sneat-apps` into this standalone repository. It still consumes shared UI/auth/data building blocks from the Sneat ecosystem as published `@sneat/*` packages.
 
@@ -41,6 +41,9 @@ We build with our own tooling:
 ## Quick start
 
 This workspace uses **pnpm**. Prefix Nx commands with the package manager so the workspace-local CLI is used.
+
+For the complete local UI and backend stack (Firebase emulators, Sneat API,
+DataTug agent, and this app), see [Running DataTug locally](docs/RUN-LOCAL.md).
 
 ```bash
 # Install dependencies
@@ -87,9 +90,15 @@ pnpm nx graph
 
 ## Coding conventions
 
+### Ionic UI
+
+Follow the [web UI bible for the Sneat platform](https://github.com/sneat-co/sneat-specs/blob/main/standards/frontend-ux/README.md)
+and its [Ionic component reference](https://github.com/sneat-co/sneat-specs/tree/main/standards/frontend-ux/components)
+for shared UI patterns and per-component rules.
+
 ### Change detection & state (zoneless-ready)
 
-The app is **not yet fully zoneless** — Zone.js is still shipped (`apps/datatug-app/project.json` → `polyfills: ["zone.js"]`) because Ionic does not yet support zoneless change detection. We will drop Zone.js once Ionic supports it.
+The app uses Angular zoneless change detection (`provideZonelessChangeDetection()` in `apps/datatug-app/src/main.ts`), with no Zone.js polyfill. Follow the signal and change-detection guidance in `AGENTS.md`.
 
 **All new code must follow the zoneless approach:**
 
@@ -111,7 +120,7 @@ CI runs via GitHub Actions — see [`.github/workflows/ci.yml`](.github/workflow
 
 ## License
 
-Open source, part of the [DataTug](https://datatug.io) project. A `LICENSE` file should be added to match the project's canonical license (the CLI ships under Apache-2.0).
+The source in this repository is published so that it can be read. No licence is granted yet; one will be announced (see [`LICENSE`](LICENSE)). The DataTug CLI is a separate project under Apache-2.0.
 
 ---
 

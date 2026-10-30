@@ -1,3 +1,4 @@
+import type { ProjectRouterCommand } from '../../../nav/project-page-href';
 import {
   Component,
   DestroyRef,
@@ -5,6 +6,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -13,6 +15,8 @@ import {
   AgentContextService,
   type ContextScope,
   contextItemToFact,
+  type ContextItem,
+  type ScalarFact,
   InvestigationContextService,
 } from '@sneat/datatug-semantic';
 import { RandomIdService } from '@sneat/random';
@@ -35,7 +39,11 @@ import {
 } from '@ionic/angular';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
+import { incidentStarterDraft } from '../../../incidents/incident-starter-draft';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
+import { DetectiveDemoStarterComponent } from '../../../detective/detective-demo-starter.component';
+import { isSharedProjectRef } from '../../../core/project-context';
+import { projectPageHref } from '../../../nav/project-page-href';
 import { agentBaseUrl } from '../../../services/repo/agent-url';
 import {
   datatugServeProjectStoreId,
@@ -43,8 +51,13 @@ import {
   resolveIncidentRouteScope,
 } from '../../../incidents/incident-route-context';
 import {
+  incidentPageCommands,
+  incidentPageQueryParams,
+} from '../../../incidents/incident-navigation';
+import {
   CreateIncidentRequest,
   IncidentDetail,
+  IncidentFactCondition,
   IncidentFactInput,
   IncidentRequestContext,
 } from '../../../incidents/models';
@@ -92,6 +105,7 @@ interface CommittedIncident {
     IonIcon,
     IonNote,
     IonSpinner,
+    DetectiveDemoStarterComponent,
   ],
 })
 export class IncidentCreatePageComponent {
@@ -109,6 +123,12 @@ export class IncidentCreatePageComponent {
   });
   private readonly navProject = toSignal(this.navContext.currentProject, {
     initialValue: undefined,
+  });
+  protected readonly hostedIncidentNewHref = computed(() => {
+    const ref = this.navProject()?.ref;
+    return ref && isSharedProjectRef(ref)
+      ? projectPageHref(ref, 'incidents/new')
+      : undefined;
   });
   private readonly navEnvironment = toSignal(this.navContext.currentEnv, {
     initialValue: undefined,
@@ -160,8 +180,10 @@ export class IncidentCreatePageComponent {
     ) {
       return 0;
     }
-    return this.investigationContext.items().filter((item) => item.enabled)
-      .length;
+    // Only what the incident can carry; the blocking error covers the rest.
+    return this.investigationContext
+      .items()
+      .filter((item) => item.enabled && isIncidentCompatible(item)).length;
   });
   private readonly committedIncident = signal<CommittedIncident | undefined>(
     undefined,
@@ -169,31 +191,72 @@ export class IncidentCreatePageComponent {
   protected readonly createdIncidentLink = computed(() => {
     const committed = this.committedIncident();
     return committed
-      ? [
-          '/incidents',
+      ? incidentPageCommands(this.router.url, [
           committed.incident.ref.storeId,
           committed.incident.ref.incidentId,
-        ]
+        ])
       : undefined;
   });
   protected readonly createdIncidentQueryParams = computed(() => {
     const committed = this.committedIncident();
     return committed
-      ? incidentContextQueryParams({
-          agentStoreId: committed.context.agentStoreId,
-          scope: {
-            ...committed.context.scope,
-            storeId: committed.incident.ref.storeId,
-          },
-        })
+      ? incidentPageQueryParams(
+          this.router.url,
+          incidentContextQueryParams({
+            agentStoreId: committed.context.agentStoreId,
+            scope: {
+              ...committed.context.scope,
+              storeId: committed.incident.ref.storeId,
+            },
+          }),
+        )
       : undefined;
   });
 
-  // Written only from template `[(ngModel)]` bindings (user input) — no
-  // async writer touches these, so plain fields are zoneless-safe as-is
-  // (AGENTS.md "Change detection & state", item 4).
-  protected title = '';
-  protected description = '';
+  protected readonly isTestDraft = computed(
+    () => this.queryParams().get('draft') === 'test',
+  );
+  private readonly draftTitle = signal('');
+  private readonly draftDescription = signal('');
+  protected get title(): string {
+    return this.draftTitle();
+  }
+  protected set title(value: string) {
+    this.draftTitle.set(value);
+  }
+  protected get description(): string {
+    return this.draftDescription();
+  }
+  protected set description(value: string) {
+    this.draftDescription.set(value);
+  }
+  private readonly seedTestDraft = effect(() => {
+    const isTest = this.isTestDraft();
+    if (isTest) untracked(() => this.seedEmptyTestDraft());
+  });
+  private seedEmptyTestDraft(): void {
+    if (this.isTestDraft() && !this.title && !this.description) {
+      this.draftTitle.set(incidentStarterDraft.title);
+      this.draftDescription.set(incidentStarterDraft.description);
+    }
+  }
+
+  protected cancelDraft(): void {
+    if (this.isSubmitting()) return;
+    this.title = '';
+    this.description = '';
+    this.pendingMutation.set(undefined);
+    this.committedIncident.set(undefined);
+    this.errorMessage.set(undefined);
+  }
+
+  protected cancelIncidentLink(): readonly ProjectRouterCommand[] {
+    return incidentPageCommands(this.router.url);
+  }
+
+  protected cancelIncidentQueryParams() {
+    return incidentPageQueryParams(this.router.url, this.scopeQueryParams());
+  }
 
   protected readonly isSubmitting = signal(false);
   protected readonly errorMessage = signal<string | undefined>(undefined);
@@ -230,6 +293,7 @@ export class IncidentCreatePageComponent {
   });
 
   ionViewDidEnter(): void {
+    this.seedEmptyTestDraft();
     const context = this.requestContext();
     if (context) {
       this.activateInvestigationContext(context);
@@ -289,6 +353,16 @@ export class IncidentCreatePageComponent {
       );
       return;
     }
+    if (
+      this.investigationContext
+        .items()
+        .some((item) => item.enabled && !isIncidentCompatible(item))
+    ) {
+      this.errorMessage.set(
+        'Incidents cannot carry "in" or "like" conditions yet. Disable or remove those context variables before creating the incident.',
+      );
+      return;
+    }
     this.errorMessage.set(undefined);
     this.isSubmitting.set(true);
     const scopeKey = this.currentScopeKey();
@@ -331,9 +405,11 @@ export class IncidentCreatePageComponent {
     return {
       facts: this.investigationContext
         .items()
-        .filter((item) => item.enabled)
+        .filter((item) => item.enabled && isIncidentCompatible(item))
         .map((item): IncidentFactInput => {
-          const fact = contextItemToFact(item);
+          const fact = contextItemToFact(item) as ScalarFact & {
+            readonly condition?: IncidentFactCondition;
+          };
           return {
             id: fact.id,
             entity: fact.entity,
@@ -514,13 +590,15 @@ export class IncidentCreatePageComponent {
     this.errorMessage.set(undefined);
     this.router
       .navigate(
-        [
-          '/incidents',
+        incidentPageCommands(this.router.url, [
           committed.incident.ref.storeId,
           committed.incident.ref.incidentId,
-        ],
+        ]),
         {
-          queryParams: incidentContextQueryParams(detailContext),
+          queryParams: incidentPageQueryParams(
+            this.router.url,
+            incidentContextQueryParams(detailContext),
+          ),
           replaceUrl: true,
         },
       )
@@ -579,4 +657,10 @@ export class IncidentCreatePageComponent {
     this.selectedTargetKey = this.targetKey(context);
     this.selectedInvestigationScope = investigationScope;
   }
+}
+
+/** `in`/`like` context variables cannot be stored on an incident yet — see
+ * {@link IncidentFactCondition}. */
+function isIncidentCompatible(item: ContextItem): boolean {
+  return item.condition !== 'in' && item.condition !== 'like';
 }

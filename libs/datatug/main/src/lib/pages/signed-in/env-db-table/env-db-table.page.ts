@@ -8,9 +8,9 @@ import {
 } from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import { ActivatedRoute, Router } from '@angular/router';
 import { filter, first } from 'rxjs/operators';
-import { CodeEditor } from '@acrodata/code-editor';
 import {
   IonBackButton,
   IonBadge,
@@ -54,6 +54,12 @@ import {
   SemanticColumnMapping,
   SemanticSelection,
 } from '@sneat/datatug-semantic';
+import type { IProjectRef } from '../../../core/project-context';
+import { buildCellIdentity } from '../../../cards/card-model';
+import { CardLookupService } from '../../../cards/card-lookup.service';
+import { cardRunContext } from '../../../cards/cards-context';
+import { CellCardPanelComponent } from '../../../cards/cell-card-panel.component';
+import { CellCardPopoverComponent } from '../../../cards/cell-card-popover.component';
 import { addIcons } from 'ionicons';
 import { helpCircleOutline, pricetag } from 'ionicons/icons';
 import {
@@ -64,9 +70,9 @@ import {
 import { ISelectResponse } from '../../../dto/execute';
 import { IForeignKey, IIndex } from '../../../models/definition/apis/database';
 import {
-  getStoreId,
   IEnvDbTableContext,
   IProjectContext,
+  tryProjectUrl,
 } from '../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import {
@@ -82,6 +88,15 @@ import { DatatugServicesStoreModule } from '../../../services/repo/datatug-servi
 import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { ForeignKeyCardComponent } from './foreign-key-card/foreign-key-card.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+import { SqlEditorComponent } from '../../../components/sqleditor/sql-editor.component';
+import { AgentTableRef } from '../../../agent-links/agent-link-api.service';
+import { linkTableRef } from '../../../agent-links/link-route';
+import {
+  SCHEMA_QUERY_PARAM,
+  qualifiedTableName,
+  tableIdentity,
+} from '../../../agent-links/table-identity';
+import { TableMetadataComponent } from '../../../agent-links/table-metadata/table-metadata.component';
 
 // Registers the same two icon names SemanticMarkerComponent uses
 // (libs/datatug/semantic/.../semantic-marker.component.ts) so they resolve when this
@@ -100,7 +115,10 @@ addIcons({ pricetag, helpCircleOutline });
   selector: 'sneat-datatug-env-db-table',
   templateUrl: './env-db-table.page.html',
   styleUrls: ['./env-db-table.page.scss'],
+  providers: [CardLookupService],
   imports: [
+    CellCardPanelComponent,
+    CellCardPopoverComponent,
     // `DatatugNavContextService` (injected directly below), and
     // `ProjectContextService`/`AppContextService`/`EnvironmentService`/
     // `ProjectService` (reached transitively through it, and `ProjectService`
@@ -127,9 +145,10 @@ addIcons({ pricetag, helpCircleOutline });
     DatatugServicesStoreModule,
     DatatugServicesUnsortedModule,
     ForeignKeyCardComponent,
+    TableMetadataComponent,
     ContextPanelComponent,
     LimitationHeaderComponent,
-    CodeEditor,
+    SqlEditorComponent,
     DataGridComponent,
     SneatDatatugPageTitleComponent,
     IonHeader,
@@ -161,6 +180,10 @@ addIcons({ pricetag, helpCircleOutline });
   ],
 })
 export class EnvDbTablePageComponent implements OnDestroy {
+  private readonly sessionWorkspace = inject(SessionWorkspaceService, { optional: true });
+  readonly contextSessionId = inject(ActivatedRoute).snapshot.paramMap.get('sessionId') ?? '';
+  readonly sessionContextNotice = signal('');
+  readonly sessionViewAll = signal(false);
   private readonly datatugNavContextService = inject(DatatugNavContextService);
   private readonly route = inject(ActivatedRoute);
   private readonly projService = inject(ProjectService);
@@ -172,6 +195,8 @@ export class EnvDbTablePageComponent implements OnDestroy {
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
+  /** Project cards that fit the selected cell (spec REQ: cell-to-card). */
+  protected readonly cardLookup = inject(CardLookupService);
 
   project?: IProjectContext;
   envId?: string;
@@ -187,8 +212,19 @@ export class EnvDbTablePageComponent implements OnDestroy {
   );
   public readonly selection = signal<SemanticSelection | undefined>(undefined);
   public readonly hasSelection = computed(() => !!this.selection());
+  // Signal mirrors of `project` / `envId` (plain fields written from subscriptions) for the card lookup.
+  private readonly cardRef = signal<IProjectRef | undefined>(undefined);
+  private readonly cardEnv = signal<string | undefined>(undefined);
+  /** The side pane shows for a semantic selection, a matching project card, or both. */
+  public readonly paneOpen = computed(
+    () => this.hasSelection() || this.cardLookup.panelOpen(),
+  );
 
-  public tab: 'grid' | 'record' | 'keys' | 'references' = 'grid';
+  public tab: 'grid' | 'record' | 'columns' | 'keys' | 'references' = 'grid';
+
+  /** The table as the agent's read-only routes name it, for its live metadata (Feature claude-mod-web-links,
+   * Task 7); undefined when the address does not name a whole table. */
+  public readonly tableRef = signal<AgentTableRef | undefined>(undefined);
   public cardTab: 'fks' | 'refs' = 'fks';
 
   public table?: IEnvDbTableContext;
@@ -233,6 +269,13 @@ export class EnvDbTablePageComponent implements OnDestroy {
   private readonly destroyed = new Subject<void>();
 
   constructor() {
+    this.cardLookup.use({
+      ref: this.cardRef,
+      environment: this.cardEnv,
+      runContext: computed(() =>
+        cardRunContext(this.cardRef(), this.cardEnv(), this.agentContext),
+      ),
+    });
     const route = this.route;
     // const projectTracker = new ProjectTracker(this.destroyed, route);
     try {
@@ -247,11 +290,22 @@ export class EnvDbTablePageComponent implements OnDestroy {
       // ever calling the agent, i.e. the grid never rendered any rows. Found while
       // diagnosing why journey e2e J1 doesn't see `.tabulator-row` after this
       // stream's table-page changes.
-      const [schema, name] = (paramMap.get(routingParamTableType) || '').split(
-        '.',
+      // REQ:table-identity (claude-mod-web-links): the `schema` query parameter, when present, is authoritative
+      // and the path segment is the whole table name (a schemaless `Album`, a SQLite table `a.b`).
+      const schemaParam =
+        route.snapshot.queryParamMap?.get(SCHEMA_QUERY_PARAM) ?? null;
+      const { schema, name } = tableIdentity(
+        paramMap.get(routingParamTableType) || '',
+        schemaParam,
       );
       this.table = { schema, name };
+      this.tableRef.set(linkTableRef(route.snapshot));
+      if (schemaParam !== null) {
+        // A card's metadata link (`…/table/<name>?schema=<s>`) opens on the table's metadata.
+        this.tab = 'columns';
+      }
       this.envId = paramMap.get(routingParamEnvironmentId) || undefined;
+      this.cardEnv.set(this.envId);
       this.dbId = paramMap.get(routingParamDbCatalogId) || undefined;
       if (this.envId && this.dbId && this.project) {
         this.tableNavParams = {
@@ -271,6 +325,7 @@ export class EnvDbTablePageComponent implements OnDestroy {
           );
           try {
             this.project = currentProject;
+            this.cardRef.set(currentProject?.ref);
           } catch (e) {
             this.errorLogger.logError(e, 'Failed to process current project');
           }
@@ -545,6 +600,7 @@ from ${this.tableFromClause(currentTable)}`;
       if (!field) {
         return;
       }
+
       const mapping = this.semanticColumns().find((m) => m.column === field);
       if (!mapping) {
         this.selection.set(undefined);
@@ -586,6 +642,58 @@ from ${this.tableFromClause(currentTable)}`;
 
   public closeContextPanel(): void {
     this.selection.set(undefined);
+    this.cardLookup.dismiss();
+  }
+
+  /** Looks up project cards for the clicked cell: physical table and column, plus the meaning
+   * from the semantic mapping, else from the foreign key the column belongs to. */
+  private selectCardCell(
+    field: string,
+    data: Record<string, unknown> | undefined,
+    cellElement: Element | null,
+  ): void {
+    const mapping = this.semanticColumns().find((m) => m.column === field);
+    const rect = cellElement?.getBoundingClientRect();
+    this.cardLookup.select({
+      identity: buildCellIdentity({
+        schema: this.table?.schema || undefined,
+        table: this.table?.name,
+        column: field,
+        semantic: mapping
+          ? { entity: mapping.entity, field: mapping.field }
+          : undefined,
+        foreignKeys: this.table?.meta?.foreignKeys,
+      }),
+      value: data?.[field],
+      row: data,
+      anchor: rect ? { x: rect.left, y: rect.bottom } : undefined,
+    });
+  }
+
+  /**
+   * A cell became the active selection by mouse, touch or keyboard arrow keys (the grid's range selection
+   * navigates cell to cell): looks up its project cards. Cards are looked up from here only (a click
+   * reaches {@link onGridRowClick} too, which owns the semantic selection).
+   */
+  public onGridCellSelected(event: {
+    row: unknown;
+    column: { field: string };
+    rowData: unknown;
+  }): void {
+    try {
+      const cell = (
+        event.row as {
+          getCell?: (field: string) => { getElement?: () => Element } | undefined;
+        }
+      )?.getCell?.(event.column.field);
+      this.selectCardCell(
+        event.column.field,
+        event.rowData as Record<string, unknown> | undefined,
+        cell?.getElement?.() ?? null,
+      );
+    } catch (e) {
+      this.errorLogger.logError(e, 'Failed to process grid cell selection');
+    }
   }
 
   /** Context panel's (openQuery) — this library deliberately doesn't depend on
@@ -596,39 +704,30 @@ from ${this.tableFromClause(currentTable)}`;
     if (!project) {
       return;
     }
+    // The query id is its own page segment, written by `projectUrl()` percent-encoded: `request.queryId` may be
+    // folder-qualified (e.g. `customers/customer-invoices`, the shape `queries/applicable`'s `Candidate.queryId`
+    // returns as of datatug-cli#219), and an un-encoded one would land as `.../query/customers/customer-invoices` —
+    // two extra segments the `query/:queryId` route (single param) does not match.
+    const url = tryProjectUrl(project.ref, ['query', request.queryId]);
+    if (typeof url !== 'string') {
+      this.errorLogger.logError(
+        new Error(`no exact address for the project (${url.reason})`),
+        'Failed to open query',
+      );
+      return;
+    }
     this.router
-      .navigate(
-        [
-          '/store',
-          getStoreId(project.ref.storeId),
-          'project',
-          project.ref.projectId,
-          'query',
-          // `encodeURIComponent` — `request.queryId` may be folder-qualified
-          // (e.g. `customers/customer-invoices`, the shape `queries/applicable`'s
-          // `Candidate.queryId` returns as of datatug-cli#219). `router.navigate()`
-          // splits a *string* command containing `/` into several path segments
-          // regardless of its position in the array, so an un-encoded
-          // folder-qualified id would land as `.../query/customers/customer-invoices`
-          // — two extra segments the `query/:queryId` route (single param) does not
-          // match. Encoding keeps it one segment; Angular's router decodes it back
-          // to the raw id for anything that reads the `:queryId` param (nothing
-          // does today — see `id` queryParam below, which is the actual contract).
-          encodeURIComponent(request.queryId),
-        ],
+      .navigateByUrl(
+        // QueryPageComponent.trackQueryParams() resolves the query it opens from
+        // the `id` *query-string* param (`route.queryParamMap`), not the
+        // `:queryId` *path* segment above — the same contract
+        // DatatugNavService.goQuery() (the queries-list page's own "open a
+        // query" path) already follows. Without this, the path segment is
+        // cosmetic only and the page opens a blank/new query instead of
+        // `request.queryId`. Found while writing this stream's J2/J3 journey
+        // e2e (plan task 10) against the real app.
+        `${url}?id=${encodeURIComponent(request.queryId)}`,
         {
-          // QueryPageComponent.trackQueryParams() resolves the query it opens from
-          // the `id` *query-string* param (`route.queryParamMap`), not the
-          // `:queryId` *path* segment above — the same contract
-          // DatatugNavService.goQuery() (the queries-list page's own "open a
-          // query" path) already follows. Without this, the path segment is
-          // cosmetic only and the page opens a blank/new query instead of
-          // `request.queryId`. Found while writing this stream's J2/J3 journey
-          // e2e (plan task 10) against the real app.
-          // `id` is passed RAW (not encoded) here — it's a query-string value,
-          // not a path segment, and `HttpClient`/`Router` already form-encode
-          // query-string values on the way out.
-          queryParams: { id: request.queryId },
           // `targets`/`selectedSource` carry a needs-target Candidate's authorized
           // options through to the query page's target selector (plan Task 12 item 3;
           // api-contract.md "needs-target").
@@ -649,14 +748,23 @@ from ${this.tableFromClause(currentTable)}`;
    * `main.Album` for SQLite, verified against a live agent in lane S87's
    * report). Only ever needs the table's identity, never its `meta`. */
   private tableFromClause(table: IEnvDbTableContext): string {
-    return table.schema === 'dbo'
-      ? table.name
-      : `${table.schema}.${table.name}`;
+    return qualifiedTableName(table);
   }
 
   private loadData(): void {
     if (!this.project || !this.envId || !this.dbId || !this.table?.name) {
       return;
+    }
+    if (this.sessionWorkspace && this.contextSessionId) {
+      if (!this.sessionWorkspace.canExecuteFor(this.contextSessionId)) {
+        this.sessionContextNotice.set('Resume this session before reading source rows.');
+        return;
+      }
+      if (!this.sessionViewAll()) {
+        this.sessionContextNotice.set('No verified Context Bag relationship is available for this table. Use the session Invoice Explorer, or explicitly choose View all for an unconstrained read.');
+        return;
+      }
+      this.sessionContextNotice.set('View all · explicitly unconstrained. Context Bag entries are not used by this table.');
     }
     try {
       this.step = 'loadData';
@@ -681,6 +789,7 @@ from ${this.tableFromClause(currentTable)}`;
       this.errorLogger.logError(e, 'Failed to load data');
     }
   }
+  viewAllSessionRows(): void { this.sessionViewAll.set(true); this.loadData(); }
 
   private processResponse = (response: ISelectResponse): void => {
     try {

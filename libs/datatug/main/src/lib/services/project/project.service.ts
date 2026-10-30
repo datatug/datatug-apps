@@ -1,6 +1,11 @@
+import { ProjectEnvironmentStateService } from './project-environment-state.service';
+import { ProjectQueryApiService } from './project-query-api.service';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { of, switchMap, startWith } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { SneatApiServiceFactory } from '@sneat/api';
+import { Injectable, Injector, inject } from '@angular/core';
+import { ISneatApiService } from '@sneat/api';
+import { DatatugApiService } from '../base/datatug-api.service';
 import { PrivateTokenStoreService } from '@sneat/auth-core';
 import {
   GITLAB_REPO_PREFIX,
@@ -24,7 +29,13 @@ import {
 } from '../../core/project-context';
 import { IProjectFull, IProjectSummary } from '../../models/definition/project';
 import { buildAgentUrl } from '../repo/agent-url';
+import {
+  formatGithubProjectId,
+  readGithubProjectId,
+} from '@datatug/project-address';
+import { SharedProjectSummaryService } from './shared-project-summary.service';
 import { DatatugStoreServiceFactory } from '../repo/datatug-store-service-factory.service';
+import type { ProjectBillingIntent } from './project-query-api.service';
 
 // `providedIn: 'root'` — this service caches project summaries per project
 // ref (`projSummary`) so every consumer shares one request and one result.
@@ -34,14 +45,28 @@ import { DatatugStoreServiceFactory } from '../repo/datatug-store-service-factor
 // `EnvironmentService` inject it.
 @Injectable({ providedIn: 'root' })
 export class ProjectService {
+  private readonly injector = inject(Injector);
+  private get environmentState(): ProjectEnvironmentStateService {
+    return this.injector.get(ProjectEnvironmentStateService);
+  }
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly http = inject(HttpClient);
   private readonly privateTokenStoreService = inject(PrivateTokenStoreService);
-  private readonly sneatApiServiceFactory = inject(SneatApiServiceFactory);
+  // Injected directly rather than resolved through `SneatApiServiceFactory`:
+  // the factory's `getSneatApiService()` used to call `inject()` internally,
+  // which throws NG0203 when reached from a UI event handler — exactly the
+  // "create new project" path (`NewProjectFormComponent.create()`). The only
+  // store type the factory resolves is `firestore`, which is the same root
+  // singleton this injection returns, so this is behaviour-preserving. Same
+  // pattern as `EnvironmentService` / `SchemaService`.
+  private readonly sneatApiService: ISneatApiService =
+    inject(DatatugApiService);
   private readonly datatugStoreServiceFactory = inject(
     DatatugStoreServiceFactory,
   );
 
+  // Full agent responses must be scoped to the store as well as the project ID.
+  // Different local agents may legitimately serve the same project ID.
   private projects: Record<string, Observable<IProjectFull>> = {};
   // One entry per project, keyed only by projectRefToString(). Only
   // watchProjectSummary() writes to it; getSummary() reads through it.
@@ -53,10 +78,38 @@ export class ProjectService {
 
   constructor() {
     // this.projectsCollection =
-    // 	db.collection<IProjectSummary>('datatug_projects');
+    // 	db.collection<IProjectSummary>('ext/datatug/projects');
   }
 
   public watchProjectSummary(
+    projectRef: IProjectRef,
+  ): Observable<IProjectSummary | undefined> {
+    return this.rawProjectSummary(projectRef).pipe(
+      switchMap((summary) => {
+        if (!summary) return of(undefined);
+        // Metadata authority does not authorize an environment inventory.
+        const metadata = { ...summary, environments: undefined };
+        return this.environmentState
+          .watchResult(projectRef, () =>
+            of(
+              (summary.environments || []).map((environment) => ({
+                ...environment,
+                title: environment.title || environment.id,
+              })),
+            ),
+          )
+          .pipe(
+            map((result) =>
+              result.status === 'ready'
+                ? { ...metadata, environments: result.view.items }
+                : metadata,
+            ),
+          );
+      }),
+    );
+  }
+
+  private rawProjectSummary(
     projectRef: IProjectRef,
   ): Observable<IProjectSummary | undefined> {
     if (!isValidProjectRef(projectRef)) {
@@ -64,6 +117,22 @@ export class ProjectService {
         () => 'Can not watch project by empty target parameter',
       );
     }
+    if (projectRef.projectApi === 'cloud') {
+      return this.injector
+        .get(SneatAuthStateService)
+        .authState.pipe(
+          switchMap((auth) =>
+            auth.status === 'authenticated' && auth.user?.uid
+              ? this.injector
+                  .get(ProjectQueryApiService)
+                  .summary(projectRef)
+                  .pipe(startWith(undefined))
+              : of(undefined),
+          ),
+        );
+    }
+    if (projectRef.spaceID !== undefined)
+      return this.injector.get(SharedProjectSummaryService).watch(projectRef);
     if (projectRef.storeId === 'agent') {
       throw new Error('TEMP DEBUG: storeId === agent, expected firestore');
     }
@@ -84,42 +153,45 @@ export class ProjectService {
       this.projSummary[id] = subj = new ReplaySubject(1);
       const summary$ =
         projectRef.storeId === 'firestore'
-          ? this.firestoreChanges().pipe(
-              tap((summary) =>
-                console.log(
-                  `ProjectService.watchProject(${id}) => summary:`,
-                  summary,
+          ? this.datatugStoreServiceFactory
+              .getDatatugStoreService(projectRef.storeId)
+              .getProjectSummary(projectRef.projectId)
+              .pipe(
+                tap((summary) =>
+                  console.log(
+                    `ProjectService.watchProject(${id}) => summary:`,
+                    summary,
+                  ),
                 ),
-              ),
-            )
+              )
           : this.getProjectSummaryRequest(projectRef);
       summary$.subscribe(subj);
     }
     return subj.asObservable();
   }
 
-  private firestoreChanges(): Observable<IProjectSummary | undefined> {
-    return throwError(() => 'Not implemented');
-    // return this.projectsCollection
-    // 	.doc(id)
-    // 	.snapshotChanges()
-    // 	.pipe(
-    // 		tap((v) => console.log(`project[${id}] snapshotChange:`, v)),
-    // 		map((value) =>
-    // 			value.type === 'removed'
-    // 				? undefined
-    // 				: (value.payload.data() as IProjectSummary),
-    // 		),
-    // 		shareReplay(1),
-    // 	);
-  }
-
   public getFull(projectRef: IProjectRef): Observable<IProjectFull> {
-    console.warn('The getFull() method should not be called from UI');
     if (!projectRef) {
       throw new Error('target is a required parameter for getFull()');
     }
-    let $project = this.projects[projectRef.projectId];
+    if (
+      projectRef.spaceID !== undefined ||
+      projectRef.projectApi !== undefined ||
+      projectRef.branch !== undefined
+    )
+      return throwError(
+        () =>
+          new Error(
+            'Project full reads are unavailable for this connection or branch',
+          ),
+      );
+    const cacheKey = JSON.stringify([
+      projectRef.storeId,
+      projectRef.projectId,
+      projectRef.branch,
+      projectRef.projectApi,
+    ]);
+    let $project = this.projects[cacheKey];
     if ($project) {
       return $project;
     }
@@ -130,8 +202,25 @@ export class ProjectService {
           params: { id: projectRef.projectId },
         },
       )
-      .pipe(shareReplay(1));
-    this.projects[projectRef.projectId] = $project;
+      .pipe(
+        switchMap((full) =>
+          this.environmentState
+            .watch(projectRef, () => of(full.environments || []))
+            .pipe(
+              map((view) => ({
+                ...full,
+                environments: view.items.map((environment) => ({
+                  ...full.environments?.find(
+                    (old) => old.id === environment.id,
+                  ),
+                  ...environment,
+                })),
+              })),
+            ),
+        ),
+        shareReplay({ bufferSize: 1, refCount: true }),
+      );
+    this.projects[cacheKey] = $project;
     return $project;
   }
 
@@ -144,7 +233,7 @@ export class ProjectService {
 
   private getProjectSummaryRequest(
     projectRef: IProjectRef,
-  ): Observable<IProjectSummary> {
+  ): Observable<IProjectSummary | undefined> {
     if (!projectRef) {
       return throwError(() => 'target is a required parameter');
     }
@@ -153,10 +242,35 @@ export class ProjectService {
       return throwError(() => 'target.storeId is a required parameter');
     }
     if (
+      projectRef.branch &&
+      projectRef.spaceID === undefined &&
+      projectRef.projectApi !== 'cloud' &&
+      !['github.com', 'github', 'firestore'].includes(storeId) &&
+      !storeId.startsWith(GITLAB_REPO_PREFIX)
+    ) {
+      return this.injector.get(ProjectQueryApiService).summary(projectRef);
+    }
+    if (
       storeId === STORE_ID_GITHUB_COM ||
       storeId === STORE_TYPE_GITHUB ||
       storeId.startsWith(GITLAB_REPO_PREFIX)
     ) {
+      let projectId = projectRef.projectId;
+      if (projectRef.branch) {
+        const address = readGithubProjectId(projectId);
+        if (!address.ok)
+          return throwError(
+            () => new Error('Invalid GitHub project reference'),
+          );
+        if (address.id.ref && address.id.ref !== projectRef.branch)
+          return throwError(
+            () => new Error('Project branch conflicts with its GitHub address'),
+          );
+        projectId = formatGithubProjectId({
+          ...address.id,
+          ref: projectRef.branch,
+        });
+      }
       const storeService =
         this.datatugStoreServiceFactory.getDatatugStoreService(storeId);
       return storeService.getProjectSummary(projectId);
@@ -164,7 +278,10 @@ export class ProjectService {
     return this.http.get<IProjectSummary>(
       buildAgentUrl(storeId, '/projects/project_summary'),
       {
-        params: { id: projectId },
+        params: {
+          id: projectId,
+          ...(projectRef.branch ? { branch: projectRef.branch } : {}),
+        },
       },
     );
   }
@@ -173,13 +290,22 @@ export class ProjectService {
     storeId: string,
     projData: ICreateProjectData,
   ): Observable<string> {
-    const sneatApiService =
-      this.sneatApiServiceFactory.getSneatApiService(storeId);
-    return sneatApiService
-      .post<
-        ICreateProjectData,
-        { id: string }
-      >('/datatug/projects/create_project?store=firestore', projData)
+    if (storeId !== 'firestore') {
+      return throwError(() => new Error('unknown store type: ' + storeId));
+    }
+    // The path is relative to the API base URL, which already ends in `/v0/`
+    // (`DefaultSneatAppApiBaseUrl`). A leading slash here produced
+    // `https://api.sneat.cloud/v0//datatug/...` — a double slash that 404s.
+    // The store also travels as `?store=` (not in the body), exactly like the
+    // datatug CLI agent's create_project endpoint.
+    return this.sneatApiService
+      .post<ICreateProjectData, { id: string }>(
+        'datatug/projects/create_project?store=firestore',
+        {
+          ...projData,
+          billingIntent: projData.billingIntent ?? 'personal_pro',
+        },
+      )
       .pipe(map((response) => response.id));
   }
 }
@@ -187,6 +313,7 @@ export class ProjectService {
 export interface ICreateProjectData {
   title: string;
   userIDs: string[];
+  billingIntent?: ProjectBillingIntent;
   spaceID?: string;
 }
 

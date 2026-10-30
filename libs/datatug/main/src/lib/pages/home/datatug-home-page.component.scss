@@ -1,3 +1,169 @@
+:host {
+  --home-card-gutter: 16px;
+}
+
+.home-hero,
+.incident-landing {
+  margin-inline: var(--home-card-gutter);
+}
+
+// Below the split-pane breakpoint the shell renders its own compact header
+// (brand + motto + Sign in), so the home content header would stack a second
+// bar under it — hide it there (UX brief §1).
+@media (max-width: 991.98px) {
+  .home-header {
+    display: none;
+  }
+}
+
+// Reserve the menu button's slot (48px) before Ionic hydrates it, so the title does not slide right when it arrives.
+.home-header ion-buttons[slot='start'] {
+  display: flex;
+  min-width: 48px;
+}
+
+// Header title composition (founder, 2026-10-14): brand bold/dark, tagline
+// muted and visually separated — same treatment as the compact header.
+.home-header {
+  .home-header-brand {
+    font-weight: 700;
+    color: var(--ion-text-color, #000);
+    text-decoration: none;
+
+    &:hover,
+    &:focus-visible {
+      color: var(--ion-text-color, #000);
+      text-decoration: none;
+    }
+  }
+
+  .home-header-motto {
+    margin-inline-start: 0.6rem;
+    font-size: 0.85em;
+    font-weight: 400;
+    color: var(--dt-text-muted);
+  }
+}
+
+.home-footer {
+  position: relative;
+  padding: 4px 4px 56px;
+
+  sneat-app-version {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  ::ng-deep sneat-app-version ion-item:first-child {
+    --inner-padding-end: 120px;
+  }
+}
+
+.home-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 4px 16px 0;
+
+  .home-theme-label {
+    font-size: 0.8rem;
+    color: var(--dt-text-muted);
+  }
+
+  sneat-theme-switcher {
+    flex: 1;
+    max-width: 18rem;
+  }
+}
+
+.home-hero {
+  overflow: hidden;
+  background: #f8fbff;
+
+  ion-card-content {
+    padding: 0;
+  }
+
+  .hero-layout {
+    position: relative;
+    isolation: isolate;
+    min-height: clamp(300px, 25vw, 380px);
+    display: flex;
+    align-items: center;
+    padding: clamp(24px, 4vw, 56px);
+  }
+
+  .hero-layout::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: linear-gradient(
+      90deg,
+      #fafdfff2,
+      #fafdff99 32%,
+      transparent 53%
+    );
+    pointer-events: none;
+  }
+
+  .hero-message {
+    position: relative;
+    z-index: 1;
+    max-width: 43%;
+    color: #14334d;
+  }
+
+  h1 {
+    margin: 0 0 16px;
+    font-size: clamp(1.8rem, 3vw, 3rem);
+    line-height: 1.08;
+    font-weight: 750;
+    letter-spacing: -0.035em;
+  }
+
+  .hero-copy {
+    margin: 0;
+    max-width: 34rem;
+    color: #385369;
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  .hero-visual {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 60%;
+  }
+}
+
+.powered-by-badge {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 18px;
+  z-index: 1;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--ion-color-light);
+  color: var(--dt-text-muted);
+  font-size: 0.7rem;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--ion-color-primary);
+    text-decoration: underline;
+  }
+}
+
 // "My projects" and "Project stores" sit side by side in one row on medium+
 // screens (ion-col size="12" size-md="6" handles the breakpoint) and stack on
 // small screens. Both cards stretch to the row's height so a shorter card
@@ -20,5 +186,140 @@
 // across the Angular view-encapsulation boundary, so reaching it needs
 // ::ng-deep. Scoped to .home-cards-col so it can't affect cards elsewhere.
 .home-cards-col ::ng-deep ion-card {
+  margin-inline: var(--home-card-gutter);
   height: 100%;
+}
+
+@media (max-width: 575.98px) {
+  // The control is labelled by its own aria-label; the visible "Theme" word is
+  // dropped so Light / Dark / Auto fit the narrow width.
+  .home-theme-row {
+    .home-theme-label {
+      display: none;
+    }
+
+    sneat-theme-switcher {
+      max-width: none;
+    }
+  }
+
+  .home-footer ::ng-deep sneat-app-version ion-item:first-child {
+    --inner-padding-end: 116px;
+  }
+
+  .powered-by-badge {
+    inset-inline-end: 8px;
+    top: 18px;
+    padding-inline: 6px;
+    font-size: 0.66rem;
+  }
+
+  .home-hero {
+    .hero-layout {
+      min-height: 350px;
+      align-items: flex-start;
+      padding: 24px;
+    }
+
+    .hero-layout::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background: linear-gradient(#fafdff 0%, #fafdfff2 44%, transparent 76%);
+      pointer-events: none;
+    }
+
+    .hero-message {
+      max-width: 100%;
+    }
+    .hero-visual {
+      object-fit: contain;
+      object-position: right bottom;
+      background: #fafdff;
+    }
+    h1 {
+      max-width: 20rem;
+    }
+    .hero-copy {
+      font-size: 0.95rem;
+    }
+  }
+}
+
+// The hero is a card: in dark it takes the dark card surface, light text, and a dark scrim over the (light) picture.
+:host-context(.ion-palette-dark) .home-hero {
+  background: var(--ion-card-background, #1e1e1e);
+
+  .hero-layout::before {
+    background: linear-gradient(
+      90deg,
+      rgba(30, 30, 30, 0.94),
+      rgba(30, 30, 30, 0.7) 32%,
+      transparent 56%
+    );
+  }
+
+  .hero-message,
+  h1 {
+    color: #f2f2f2;
+  }
+
+  .hero-copy {
+    color: #d0d2d8;
+  }
+
+  .hero-visual {
+    filter: brightness(0.78) saturate(0.95);
+  }
+}
+
+@media (max-width: 575.98px) {
+  :host-context(.ion-palette-dark) .home-hero {
+    .hero-layout::before {
+      background: linear-gradient(
+        rgba(30, 30, 30, 0.96) 0%,
+        rgba(30, 30, 30, 0.9) 44%,
+        transparent 76%
+      );
+    }
+
+    .hero-visual {
+      background: var(--ion-card-background, #1e1e1e);
+    }
+  }
+}
+
+.incident-landing {
+  ion-card-content {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+  .incident-copy {
+    flex: 1;
+  }
+  p {
+    max-width: 48rem;
+    line-height: 1.6;
+    margin-bottom: 16px;
+  }
+  img {
+    width: 30%;
+    aspect-ratio: 1536 / 1024;
+    max-width: 260px;
+    height: auto;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+}
+@media (max-width: 575.98px) {
+  .incident-landing ion-card-content {
+    flex-direction: column-reverse;
+    gap: 12px;
+  }
+  .incident-landing img {
+    width: 60%;
+    max-height: 160px;
+  }
 }

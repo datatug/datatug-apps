@@ -1,166 +1,680 @@
-import { ChangeDetectorRef, Component, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { map } from 'rxjs/operators';
 import {
   IonBackButton,
+  IonButton,
   IonButtons,
+  IonChip,
   IonContent,
   IonHeader,
+  IonIcon,
+  IonInput,
+  IonItem,
+  IonLabel,
+  IonList,
   IonMenuButton,
+  IonNote,
+  IonReorder,
+  IonReorderGroup,
+  IonSkeletonText,
+  IonSpinner,
   IonToolbar,
 } from '@ionic/angular';
-import { SneatCardListComponent } from '@sneat/components';
+import { ErrorLogger, IErrorLogger } from '@sneat/core';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import {
-  ErrorLogger,
-  IErrorLogger,
-  STORE_ID_GITHUB_COM,
-  STORE_TYPE_GITHUB,
-} from '@sneat/core';
-import { DatatugCoreModule } from '../../../core/datatug-core.module';
+  arrowUpOutline,
+  arrowDownOutline,
+  listOutline,
+  warningOutline,
+} from 'ionicons/icons';
+import { combineLatest, firstValueFrom, of, timeout } from 'rxjs';
+import {
+  environmentTrimName,
+  verifyEnvironmentReceipt,
+} from '../../../models/definition/environment-receipt';
+import {
+  EnvironmentOperationRecoveryService,
+  PendingEnvironmentOperation,
+} from '../../../services/project/environment-operation-recovery.service';
+import {
+  catchError,
+  distinctUntilChanged,
+  map,
+  switchMap,
+  tap,
+} from 'rxjs/operators';
+import { equalProjectRef } from '../../../core/project-context';
+import { environmentPresentation } from '../../../models/definition/environment-presentation';
 import { IEnvironmentFull } from '../../../models/definition/environments';
-import { IProjectSummary, IProjEnv } from '../../../models/definition/project';
+import {
+  EnvironmentState,
+  EnvironmentOperationResult,
+} from '../../../models/definition/environment-state';
 import { IProjectContext } from '../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
-import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
-import { ProjectService } from '../../../services/project/project.service';
-import { DatatugServicesProjectModule } from '../../../services/project/datatug-services-project.module';
-import { DatatugServicesStoreModule } from '../../../services/repo/datatug-services-store.module';
-import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
-import { EnvironmentService } from '../../../services/unsorted/environment.service';
+import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
+import { ProjectEnvironmentStateService } from '../../../services/project/project-environment-state.service';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  ListSortOption,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 
-const isGithubStoreId = (storeId: string): boolean =>
-  storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
+const ORDER_SORT: ListSortOption = {
+  id: 'order',
+  label: 'Order',
+  icon: listOutline,
+  ascLabel: 'Project order',
+  descLabel: 'Reversed',
+  defaultDirection: 'asc',
+};
 
 @Component({
   selector: 'sneat-datatug-environments',
   templateUrl: './environments-page.component.html',
+  styleUrl: './environments-page.component.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    // `DatatugNavContextService` (injected below), and `ProjectService`
-    // (also injected below, and what `DatatugNavContextService`'s own
-    // constructor transitively needs), are both now `providedIn: 'root'`
-    // (nav-context-root-singletons) — nothing this page injects still needs
-    // the modules below; the imports are now redundant and left in for a
-    // follow-up cleanup rather than folded into this fix. Historically
-    // (before that fix) `DatatugNavContextService` was a plain
-    // `@Injectable()`, provided by `DatatugServicesNavModule`, whose own
-    // constructor needed `AppContextService` (`DatatugCoreModule`),
-    // `ProjectContextService`/`ProjectService` (`DatatugServicesProjectModule`)
-    // and `EnvironmentService` (`DatatugServicesUnsortedModule`, itself
-    // needing `StoreApiService` from `DatatugServicesStoreModule`) — none of
-    // which this page declared, so reaching it via the project page's
-    // "Go to..." -> Environments select (Task 17 item B.1, S121) threw
-    // `NG0201: No provider found for DatatugNavContextService` (confirmed
-    // live). Same fix, same cause, as `QueriesPageComponent` (S120, PR #89).
-    DatatugCoreModule,
-    DatatugServicesNavModule,
-    DatatugServicesProjectModule,
-    DatatugServicesStoreModule,
-    DatatugServicesUnsortedModule,
     FormsModule,
-    SneatCardListComponent,
-    SneatDatatugPageTitleComponent,
-    IonHeader,
-    IonToolbar,
-    IonButtons,
-    IonMenuButton,
     IonBackButton,
+    IonButton,
+    IonButtons,
+    ListCardComponent,
+    PageContentComponent,
+    IonChip,
     IonContent,
+    IonHeader,
+    IonIcon,
+    IonInput,
+    IonItem,
+    IonLabel,
+    IonList,
+    IonMenuButton,
+    IonNote,
+    IonReorder,
+    IonReorderGroup,
+    IonSkeletonText,
+    IonSpinner,
+    IonToolbar,
+    SneatDatatugPageTitleComponent,
   ],
 })
 export class EnvironmentsPageComponent {
   readonly datatugNavContextService = inject(DatatugNavContextService);
-  private readonly datatugNavService = inject(DatatugNavService);
-  private readonly projectService = inject(ProjectService);
-  private readonly environmentService = inject(EnvironmentService);
+  private readonly nav = inject(DatatugNavService);
+  private readonly assets = inject(ProjectAssetsReadService);
+  private readonly service = inject(ProjectEnvironmentStateService);
+  private readonly recovery = inject(EnvironmentOperationRecoveryService);
+  protected readonly recoveryReady = signal(false);
+  private actor = '';
+  private readonly auth = inject(SneatAuthStateService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
-  // Zoneless (see queries-tab.component.ts's own `changeDetectorRef` doc
-  // comment for the class of gap this closes): `project`/`environments`
-  // below are plain fields, both mutated from RxJS `.subscribe()` callbacks.
-  private readonly changeDetectorRef = inject(ChangeDetectorRef);
-
-  protected project?: IProjectSummary;
+  private readonly destroyRef = inject(DestroyRef);
   private projectContext?: IProjectContext;
+  private generation = 0;
+  protected readonly state = signal<EnvironmentState | undefined>(undefined);
+  protected readonly environments = signal<
+    readonly IEnvironmentFull[] | undefined
+  >(undefined);
+  protected readonly loadError = signal(false);
+  protected readonly reason = signal('');
+  /** Why the verified state denies creating or reordering, so the page explains the missing controls. */
+  protected readonly managementNote = computed(() =>
+    environmentManagementNote(this.state()),
+  );
+  protected readonly presentation = environmentPresentation;
+  protected readonly warningIcon = warningOutline;
+  protected readonly upIcon = arrowUpOutline;
+  protected readonly downIcon = arrowDownOutline;
+  protected readonly sortOptions: readonly ListSortOption[] = [
+    ORDER_SORT,
+    SORT_BY_NAME,
+  ];
+  protected readonly filter = signal('');
+  protected readonly sort = signal<string>(ORDER_SORT.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  /** The rows shown: the draft while reordering (always in project order), otherwise filtered and sorted. */
+  protected readonly visibleEnvironments = computed(
+    (): readonly IEnvironmentFull[] => {
+      if (this.editing()) return this.draft();
+      const items = this.environments() ?? [];
+      const filter = this.filter();
+      const matching = items.filter((environment) =>
+        matchesListFilter(
+          filter,
+          environment.id,
+          environment.title,
+          environmentPresentation(environment).label,
+        ),
+      );
+      const direction = this.direction();
+      if (this.sort() === SORT_BY_NAME.id) {
+        return [...matching].sort((a, b) =>
+          applyListDirection(
+            compareNames(
+              environmentPresentation(a).label,
+              environmentPresentation(b).label,
+            ),
+            direction,
+          ),
+        );
+      }
+      return direction === 'asc' ? matching : [...matching].reverse();
+    },
+  );
+  protected readonly editing = signal(false);
+  protected readonly creating = signal(false);
+  protected readonly busy = signal(false);
+  protected readonly message = signal('');
+  protected readonly draft = signal<readonly IEnvironmentFull[]>([]);
+  protected name = '';
+  private readonly nameInput = viewChild<IonInput>('nameInput');
+  private readonly injector = inject(Injector);
+  protected readonly rejected = signal(false);
+  private pending?: PendingEnvironmentOperation;
 
-  // Populated from GET /projects/project_full (this.projectService.getFull()
-  // below), NOT `project?.environments` (Task 17 item B.1, S121): confirmed
-  // live that datatug-core v0.27.3's own `datatug.ProjectSummary` struct —
-  // what GET /projects/project_summary actually serves, the source of
-  // `this.project` above — has no `Environments` field at all (its embedded
-  // `ProjectFile.Environments` is commented out, and `ProjectSummary` only
-  // re-adds `Entities` on top, not `Environments`; verified against
-  // datatug-core@v0.27.3's project.go). `IProjectSummary.environments`'s own
-  // TS type declares the field, but the server can never populate it — a
-  // real gap, not a client bug, and out of scope to fix in datatug-core (no
-  // datatug-core changes in this task). `project_full` already carries a
-  // real, populated `environments` array (verified live: `local` ->
-  // `chinook-local`, matching this task's own fixture), the same source
-  // `EnvDbPageComponent`/`EnvironmentPageComponent` already fetch through —
-  // so this page reads from there instead. This was the reason neither of
-  // this page's two entry points (project page's own ENVIRONMENTS segment
-  // tab, and the "Go to..." -> Environments select this task's own B.1 item
-  // added) ever listed an environment: both mount this same routed
-  // component (datatug-routing-proj.ts), and both fed it exclusively from
-  // `project?.environments`, always empty.
-  protected environments?: IEnvironmentFull[];
+  private current(
+    operation: PendingEnvironmentOperation,
+    generation: number,
+  ): boolean {
+    return (
+      generation === this.generation &&
+      operation.actor === this.actor &&
+      equalProjectRef(operation.project, this.projectContext?.ref)
+    );
+  }
+  private async restore(
+    state: EnvironmentState,
+    generation: number,
+  ): Promise<void> {
+    const project = this.projectContext;
+    if (!project) return;
+    // The authoritative binding already includes the verified transport actor.
+    // Firebase sign-out must not hide an agent operation whose agent actor is unchanged.
+    this.actor = state.scopeBinding;
+    try {
+      const operation = await this.recovery.read(this.actor, project.ref);
+      if (generation !== this.generation) return;
+      this.pending = operation;
+      this.recoveryReady.set(true);
+      if (!operation) return;
+      if (
+        operation.version !== 1 ||
+        operation.actor !== this.actor ||
+        !equalProjectRef(operation.project, project.ref) ||
+        !operation.request.operationId.startsWith(
+          `${operation.before.scopeBinding}.`,
+        )
+      )
+        throw new Error('Recovery scope is invalid.');
+      this.rejected.set(operation.definitiveRejection === true);
+      if ('name' in operation.request) {
+        this.name = operation.request.name;
+        this.creating.set(true);
+      } else {
+        this.draft.set(
+          operation.request.environmentOrder.map(
+            (id) =>
+              operation.before.environments.find((row) => row.id === id) || {
+                id,
+                title: id,
+              },
+          ),
+        );
+        this.editing.set(true);
+      }
+      if (
+        state.scopeBinding !== operation.before.scopeBinding ||
+        JSON.stringify(state.scope) !== JSON.stringify(operation.request.scope)
+      ) {
+        this.message.set(
+          'A previous operation belongs to another authority or actor binding. Reconnect that original authority to reconcile it before starting a new change.',
+        );
+        return;
+      }
+      if (operation.definitiveRejection)
+        this.message.set(
+          'A rejected operation was recovered. Reload latest state before correcting your draft.',
+        );
+      else void this.reconcile();
+    } catch {
+      if (generation !== this.generation) return;
+      this.recoveryReady.set(false);
+      this.message.set(
+        'Device recovery storage is unavailable or invalid. New changes are blocked until recovery storage can be read safely.',
+      );
+    }
+  }
 
   constructor() {
-    this.datatugNavContextService.currentProject.subscribe({
-      next: (value) => {
-        if (value) {
-          this.projectContext = value;
-          this.project = value.summary;
-          this.loadEnvironments(value.ref);
-          this.changeDetectorRef.markForCheck();
+    this.destroyRef.onDestroy(() => {
+      this.generation++;
+    });
+    combineLatest([
+      this.datatugNavContextService.currentProject.pipe(
+        distinctUntilChanged((left, right) =>
+          equalProjectRef(left?.ref, right?.ref),
+        ),
+      ),
+      this.auth.authState.pipe(
+        map((auth) => `${auth.status}:${auth.user?.uid || ''}`),
+        distinctUntilChanged(),
+      ),
+    ])
+      .pipe(
+        tap(([project, actor]) => {
+          this.actor = actor;
+          this.recoveryReady.set(false);
+          this.generation++;
+          this.projectContext = project;
+          this.pending = undefined;
+          this.rejected.set(false);
+          this.state.set(undefined);
+          this.environments.set(undefined);
+          this.loadError.set(false);
+          this.reason.set('');
+          this.editing.set(false);
+          this.creating.set(false);
+          this.busy.set(false);
+          this.message.set('');
+        }),
+        switchMap(([project]) =>
+          project
+            ? this.service
+                .view(project.ref, () =>
+                  this.assets.legacyEnvironments(project.ref),
+                )
+                .pipe(
+                  catchError((error) => {
+                    this.loadError.set(true);
+                    this.errorLogger.logError(
+                      error,
+                      'Failed to load project environments',
+                    );
+                    return of(undefined);
+                  }),
+                )
+            : of({ items: [] }),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((view) => {
+        if (!view) return;
+        this.state.set('state' in view ? view.state : undefined);
+        this.environments.set(view.items);
+        this.reason.set(('reason' in view && view.reason) || '');
+        if ('state' in view && view.state)
+          void this.restore(view.state, this.generation);
+      });
+  }
+
+  protected goEnvironment(environment: IEnvironmentFull): void {
+    if (this.projectContext && !this.editing())
+      this.nav.goEnvironment(this.projectContext, environment);
+  }
+  protected add(): void {
+    if (
+      !this.recoveryReady() ||
+      this.pending ||
+      !this.state()?.capabilities.canCreateEnvironment
+    )
+      return;
+    const generation = this.generation;
+    this.creating.set(true);
+    afterNextRender(
+      () => {
+        if (generation === this.generation && this.creating()) {
+          const input = this.nameInput();
+          if (input) {
+            void input.getInputElement().then(() => {
+              if (
+                generation === this.generation &&
+                this.creating() &&
+                !this.busy() &&
+                !this.pending
+              ) {
+                void input.setFocus();
+              }
+            });
+          }
         }
       },
-      error: (err) =>
-        this.errorLogger.logError(err, 'failed to retrieve current page', {
-          show: false,
-        }),
-    });
+      { injector: this.injector },
+    );
   }
-
-  private loadEnvironments(ref: IProjectContext['ref']): void {
-    if (this.environments) {
+  protected manage(): void {
+    if (
+      !this.recoveryReady() ||
+      this.pending ||
+      !this.state()?.capabilities.canWriteOrder
+    )
       return;
-    }
-    // GitHub-store: `ProjectService.getFull()` (the agent path below) always
-    // calls `buildAgentUrl(storeId, ...)`, which has no meaningful URL to
-    // build for `storeId="github.com"` — the exact "Failed to load project
-    // environments" console error the founder's ruling names (verified
-    // live: `SyntaxError: Failed to execute 'open' on 'XMLHttpRequest':
-    // Invalid URL`). `EnvironmentService.listEnvironments()` reads the
-    // project's real `environments/` folder listing instead.
-    const environments$ = isGithubStoreId(ref.storeId)
-      ? this.environmentService.listEnvironments(ref.projectId)
-      : this.projectService.getFull(ref).pipe(map((full) => full.environments || []));
-    environments$.subscribe({
-      next: (environments) => {
-        this.environments = environments;
-        this.changeDetectorRef.markForCheck();
-      },
-      error: (err) =>
-        this.errorLogger.logError(err, 'Failed to load project environments'),
-    });
+    this.draft.set([...(this.environments() || [])]);
+    this.editing.set(true);
+    this.message.set('');
   }
-
-  // goEnvironment: wires `sneat-card-list`'s (itemClick) — Task 17 item B.1
-  // (S121). Nothing bound this before: clicking an environment card was a
-  // silent no-op (`itemClick` is an `EventEmitter` `SneatCardListComponent`
-  // already fires on every card click; this template just never listened).
-  protected goEnvironment(item: unknown): void {
-    if (!this.projectContext) {
-      this.errorLogger.logError(
-        new Error('No current project context'),
-        'Failed to navigate to environment page',
+  protected move(index: number, delta: number): void {
+    if (this.busy() || this.pending) return;
+    const rows = [...this.draft()];
+    const next = index + delta;
+    if (next < 0 || next >= rows.length) return;
+    [rows[index], rows[next]] = [rows[next], rows[index]];
+    this.draft.set(rows);
+  }
+  protected reorder(
+    event: CustomEvent<{
+      from: number;
+      to: number;
+      complete: (value: boolean) => void;
+    }>,
+  ): void {
+    const rows = [...this.draft()];
+    const [row] = rows.splice(event.detail.from, 1);
+    rows.splice(event.detail.to, 0, row);
+    if (!this.busy() && !this.pending) this.draft.set(rows);
+    event.detail.complete(false);
+  }
+  protected cancel(): void {
+    if (this.busy()) return;
+    this.editing.set(false);
+    this.creating.set(false);
+    this.message.set(
+      this.pending
+        ? 'The operation may still complete. Reconcile before starting another change.'
+        : '',
+    );
+  }
+  protected get unresolved(): boolean {
+    return !!this.pending;
+  }
+  protected async submit(kind: 'create' | 'order'): Promise<void> {
+    const state = this.state();
+    if (
+      !state ||
+      !this.projectContext ||
+      !this.recoveryReady() ||
+      this.busy() ||
+      this.pending
+    )
+      return;
+    if (
+      kind === 'create'
+        ? !state.capabilities.canCreateEnvironment
+        : !state.capabilities.canWriteOrder
+    )
+      return;
+    const name = environmentTrimName(this.name);
+    if (
+      kind === 'create' &&
+      (!name ||
+        Array.from(name).length > 200 ||
+        Array.from(name).some(
+          (character) =>
+            (character.codePointAt(0) ?? 0) < 32 ||
+            character.codePointAt(0) === 127,
+        ))
+    ) {
+      this.message.set(
+        'Enter a name of 1–200 characters without control characters.',
       );
       return;
     }
-    this.datatugNavService.goEnvironment(
-      this.projectContext,
-      item as IProjEnv,
+    this.rejected.set(false);
+    const generation = this.generation;
+    const operation: PendingEnvironmentOperation = {
+      version: 1,
+      actor: this.actor,
+      project: { ...this.projectContext.ref },
+      before: state,
+      attempts: 0,
+      request:
+        kind === 'create'
+          ? { ...this.service.mutation(state), name }
+          : {
+              ...this.service.mutation(state),
+              environmentOrder: this.draft().map((row) => row.id),
+            },
+    };
+    this.busy.set(true);
+    try {
+      await this.recovery.reserve(operation);
+      if (!this.current(operation, generation)) return;
+      this.pending = operation;
+      this.busy.set(false);
+      await this.retry();
+    } catch {
+      if (generation !== this.generation) return;
+      this.busy.set(false);
+      this.recoveryReady.set(false);
+      this.message.set(
+        'The operation was not sent because durable recovery could not be reserved. Reload to recover any existing operation.',
+      );
+    }
+  }
+  private async admitted(
+    operation: PendingEnvironmentOperation,
+    write: boolean,
+  ): Promise<EnvironmentState> {
+    const state = await firstValueFrom(
+      this.service
+        .read(operation.project)
+        .pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)),
     );
+    if (
+      state.scopeBinding !== operation.before.scopeBinding ||
+      JSON.stringify(state.scope) !== JSON.stringify(operation.request.scope) ||
+      !state.capabilities.canReadOrder ||
+      (write &&
+        ('name' in operation.request
+          ? !state.capabilities.canCreateEnvironment
+          : !state.capabilities.canWriteOrder))
+    )
+      throw new Error('Current authority does not admit this operation.');
+    return state;
+  }
+  protected async retry(): Promise<void> {
+    let operation = this.pending;
+    const generation = this.generation;
+    if (!operation || this.busy() || this.rejected() || !this.recoveryReady())
+      return;
+    this.busy.set(true);
+    this.message.set('Checking current access…');
+    try {
+      await this.admitted(operation, true);
+      if (!this.current(operation, generation)) return;
+      operation = await this.recovery.attempt(operation);
+      if (!this.current(operation, generation)) return;
+      this.pending = operation;
+      this.message.set('Saving…');
+      try {
+        await firstValueFrom(
+          ('name' in operation.request
+            ? this.service.create(operation.project, operation.request)
+            : this.service.save(operation.project, operation.request)
+          ).pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)),
+        );
+      } catch (error) {
+        const rejected = error as {
+          status?: number;
+          error?: { code?: string; error?: { code?: string } };
+        };
+        const code = rejected.error?.error?.code || rejected.error?.code;
+        if (
+          operation.attempts === 1 &&
+          ([400, 401, 403].includes(rejected.status || 0) ||
+            (rejected.status === 409 &&
+              code === 'ENVIRONMENT_REVISION_CONFLICT'))
+        ) {
+          operation = { ...operation, definitiveRejection: true };
+          await this.recovery.reserve(operation);
+          if (!this.current(operation, generation)) return;
+          this.pending = operation;
+          this.rejected.set(true);
+          this.busy.set(false);
+          this.message.set(
+            'Change was rejected. Your draft is retained. Reload latest state before trying again.',
+          );
+          return;
+        }
+      }
+      if (!this.current(operation, generation)) return;
+      this.busy.set(false);
+      await this.reconcile();
+    } catch {
+      if (generation !== this.generation) return;
+      this.busy.set(false);
+      this.message.set(
+        'Current access or durable recovery could not be verified. The original operation is retained; reconnect and reconcile before retrying.',
+      );
+    }
+  }
+  protected async reconcile(): Promise<void> {
+    const operation = this.pending;
+    const generation = this.generation;
+    if (!operation || this.busy() || !this.recoveryReady()) return;
+    this.busy.set(true);
+    try {
+      await this.admitted(operation, false);
+      if (!this.current(operation, generation)) return;
+      const receipt = await firstValueFrom(
+        this.service
+          .status(operation.project, operation.request)
+          .pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)),
+      );
+      await verifyEnvironmentReceipt(
+        operation.before,
+        operation.request,
+        receipt,
+      );
+      const state = await this.admitted(operation, false);
+      if (!this.current(operation, generation)) return;
+      await this.recovery.remove(operation);
+      if (!this.current(operation, generation)) return;
+      this.state.set(state);
+      this.environments.set(state.environments);
+      this.service.changed(operation.project);
+      this.busy.set(false);
+      this.confirm(
+        'name' in operation.request ? 'create' : 'order',
+        receipt,
+        state,
+      );
+    } catch {
+      if (generation !== this.generation) return;
+      this.busy.set(false);
+      this.message.set(
+        'The original operation is still unresolved or its receipt could not be verified. Keep this draft and reconcile; retry sends the same operation only.',
+      );
+    }
+  }
+  protected async reloadLatest(): Promise<void> {
+    const operation = this.pending;
+    const generation = this.generation;
+    if (!operation?.definitiveRejection || this.busy()) return;
+    this.busy.set(true);
+    try {
+      const state = await this.admitted(operation, false);
+      await this.recovery.remove(operation);
+      if (!this.current(operation, generation)) return;
+      this.state.set(state);
+      this.environments.set(state.environments);
+      this.pending = undefined;
+      this.rejected.set(false);
+      this.busy.set(false);
+      this.message.set(
+        'Latest state loaded. Review your draft before saving again.',
+      );
+    } catch {
+      if (generation !== this.generation) return;
+      this.busy.set(false);
+      this.message.set(
+        'Could not load latest state or clear recovery safely. Your draft is retained.',
+      );
+    }
+  }
+
+  private confirm(
+    kind: 'create' | 'order',
+    receipt: EnvironmentOperationResult,
+    state: EnvironmentState,
+  ): void {
+    if (kind === 'create') {
+      const created = state.environments.find(
+        (row) => row.id === receipt.environmentId,
+      );
+      this.pending = undefined;
+      if (!created) {
+        this.message.set(
+          'The environment was created and subsequently removed. No replacement was created.',
+        );
+        return;
+      }
+      this.creating.set(false);
+      this.name = '';
+      if (this.projectContext)
+        this.nav.goEnvironment(this.projectContext, created, undefined, {
+          replaceUrl: true,
+        });
+    } else {
+      const matches =
+        JSON.stringify(receipt.environmentOrder) ===
+        JSON.stringify(state.order);
+      this.pending = undefined;
+      this.editing.set(false);
+      this.message.set(
+        matches ? 'Order saved.' : 'Order saved; a newer change is now shown.',
+      );
+    }
   }
 }
+
+/**
+ * The reasons a verified state gives for denying environment management, one per denied capability, de-duplicated.
+ * A denied capability without a reason still gets a plain note, so the absent controls are never unexplained.
+ */
+export const environmentManagementNote = (
+  state: EnvironmentState | undefined,
+): string => {
+  const capabilities = state?.capabilities;
+  if (!capabilities) return '';
+  const notes = new Set<string>();
+  // The agent's reasons are bare phrases ("... are required"); end each as a sentence so two read as two.
+  const sentence = (reason: string | undefined, fallback: string): string => {
+    const text = reason?.trim() || fallback;
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  };
+  if (!capabilities.canCreateEnvironment)
+    notes.add(
+      sentence(
+        capabilities.reasons?.canCreateEnvironment,
+        'Adding environments is unavailable for this project.',
+      ),
+    );
+  if (!capabilities.canWriteOrder)
+    notes.add(
+      sentence(
+        capabilities.reasons?.canWriteOrder,
+        'Managing the shared environment order is unavailable for this project.',
+      ),
+    );
+  return [...notes].join(' ');
+};

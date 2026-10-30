@@ -3,18 +3,13 @@ import { IParameterDef } from './parameter';
 import { IRecordsetDef } from './recordset';
 import { HttpMethod } from './command-definition';
 import { IWidgetRef } from './widget';
+import type { BoundedFederation } from '../../queries/public-data/bounded-federation';
+import type { PublicDataScenario } from '../../queries/public-data/public-data-scenario';
 
 export enum QueryType {
   HTTP = 'HTTP',
   SQL = 'SQL',
-  // DTQL: datatug-cli's own `datatug.QueryType` (query.go) has carried this
-  // since before this enum was last touched — demo-project-1's own
-  // customer-invoices.query.json is DTQL-typed, and GET
-  // /datatug/queries/all_queries (Task 17 item A.1, S121) lists it with
-  // that type verbatim. Added here (rather than folding it into SQL) so
-  // QueriesTabComponent's type badge/filter show the query's real,
-  // server-reported type instead of a lossy substitution.
-  DTQL = 'DTQL',
+  TugQL = 'TugQL',
 }
 
 export type IQueryItem = IProjItemBrief;
@@ -31,13 +26,68 @@ export interface IQueryFolderContext extends IQueryFolder {
 
 // Defines user's query
 export interface IQueryDef extends IQueryItem {
+  readonly comparison?: import('../../queries/query-comparison').QueryComparison;
+  /** Store-assigned creation instant (RFC3339); drafts omit it until first save. */
+  readonly createdAt?: string;
+  /** Descriptive Core metadata; server validation remains authoritative. */
+  readonly purpose?: string;
+  semanticModel?: import('../../queries/semantic-mapping').SemanticModel;
   request: IQueryRequest;
+  /** Reviewed schema relationship pins retained by Git-backed query files. */
+  relationshipBindings?: readonly IQueryRelationshipBinding[];
+  /** Project connection declaration ID; never a URL or credential. */
+  connectionId?: string;
   draft?: boolean;
   parameters?: IParameterDef[];
   dbModel?: string;
   targets?: IQueryTarget[];
   recordsets?: IRecordsetDef[];
+  federation?: {
+    readonly ovdbBaseUrl: string;
+    /** One admitted origin/identity pair; not independent source eligibility. */
+    readonly expectedServerIdentity?: {
+      readonly baseUrl: string;
+      readonly serverId: string;
+    };
+    /** Required captured evidence for structured sources; metadata is never admission authority. */
+    readonly expectedSourceRights?: readonly import('@sneat/datatug-semantic').SourceRight[];
+    readonly bounds?: BoundedFederation;
+    /** Finite saved graph inputs; never execution authority. */
+    readonly nativeGraph?: import('../../queries/public-data/native-graph-executor').NativeGraphPlan;
+    /** Descriptive historical pages/pins; reopening never executes them. */
+    readonly readReceipt?: import('../../queries/public-data/immutable-federation').RuntimeReadReport;
+    /** inGitDB databases the browser reads straight from GitHub, each described by an OVDB descriptor URL. */
+    readonly ingitdbSources?: readonly import('../../queries/ingitdb-github-source').IngitdbSourceRef[];
+    readonly tables: readonly {
+      readonly name: string;
+      readonly database?: string;
+      readonly schema?: string;
+      readonly fields: readonly string[];
+    }[];
+    readonly lookups?: readonly {
+      readonly database: string;
+      readonly collection: string;
+      readonly fromColumn: string;
+      readonly fields: readonly {
+        readonly source: string;
+        readonly target: string;
+      }[];
+      readonly concurrency?: number;
+    }[];
+  };
+  publicData?: PublicDataScenario;
   widgets?: IWidgetRef[];
+}
+
+export interface IQueryRelationshipBinding {
+  readonly id: string;
+  readonly version: string;
+  readonly from: { readonly schema: string; readonly table: string };
+  readonly to: { readonly schema: string; readonly table: string };
+  readonly pairs: readonly {
+    readonly fromField: string;
+    readonly toField: string;
+  }[];
 }
 
 // Defines request to some data without parameters
@@ -49,16 +99,30 @@ export interface IQueryRequest {
 // A base interface for queries that uses some text based language like SQL, GraphQL, etc.
 export interface ITextQueryRequest extends IQueryRequest {
   text: string;
+  /**
+   * How a TugQL body is written: `text` (the TugQL language, `<id>.query.tugql`)
+   * or `yaml` (the structured TugQL YAML document, `<id>.query.tugql.yaml`).
+   * Unset means the body is sniffed (see `isTugqlYamlRequest`).
+   */
+  representation?: TugqlRepresentation;
 }
+
+export type TugqlRepresentation = 'text' | 'yaml';
 
 export interface ISqlQueryRequest extends ITextQueryRequest {
   queryType: QueryType.SQL;
+}
+
+export interface IHttpHeader {
+  readonly name: string;
+  readonly value: string;
 }
 
 export interface IHttpQueryRequest extends IQueryRequest {
   queryType: QueryType.HTTP;
   url: string;
   method: HttpMethod;
+  headers?: readonly IHttpHeader[];
   body?: string;
 }
 
@@ -73,4 +137,9 @@ export interface IQueryTarget {
 
 export interface ICredentials {
   username: string;
+}
+
+/** Persisted query records always include store-assigned creation metadata. */
+export interface ISavedQueryDef extends IQueryDef {
+  readonly createdAt: string;
 }

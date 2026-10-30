@@ -5,7 +5,6 @@ import { ActivatedRoute, Params } from '@angular/router';
 import { Router } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { Firestore } from 'firebase/firestore';
-import { ErrorLogger } from '@sneat/core';
 import { BehaviorSubject, NEVER, of } from 'rxjs';
 import { By } from '@angular/platform-browser';
 
@@ -13,16 +12,28 @@ import { QueriesPageComponent } from './queries-page.component';
 import { QueriesService } from '../queries.service';
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
+import { ProjectContextService } from '../../services/project/project-context.service';
 import { QueriesTabComponent } from './queries-tab.component';
 import { SqlEditorComponent } from '../../components/sqleditor/sql-editor.component';
 import { IProjectContext } from '../../nav/nav-models';
 import { IQueryDef, IQueryFolder, QueryType } from '../../models/definition/query-def';
+import { provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
+import {
+  ChallengeCatalogService,
+  type ChallengeCatalogEntry,
+} from '../../challenges/challenge-catalog.service';
+
+const emptyChallengeCatalog = () => ({
+  list: vi.fn(() => of({ entries: [] as readonly ChallengeCatalogEntry[] })),
+});
 
 describe('SqlQueriesPage', () => {
   let component: QueriesPageComponent;
   let fixture: ComponentFixture<QueriesPageComponent>;
+  let queryParamMap$: BehaviorSubject<ReturnType<typeof makeParamMap>>;
 
   beforeEach(async () => {
+    queryParamMap$ = new BehaviorSubject(makeParamMap({}));
     await TestBed.configureTestingModule({
       imports: [QueriesPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -30,7 +41,7 @@ describe('SqlQueriesPage', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
+            queryParamMap: queryParamMap$,
             paramMap: of({ get: () => null }),
             snapshot: { paramMap: { get: () => null } },
           },
@@ -42,13 +53,8 @@ describe('SqlQueriesPage', () => {
             events: of(),
           },
         },
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -67,6 +73,77 @@ describe('SqlQueriesPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+  const state = () =>
+    component as unknown as {
+      view: () => string;
+      source: () => string;
+    };
+
+  it('defaults to the flat All view, treats a legacy tab link as the folder view, and never rewrites the URL', () => {
+    expect(state().view()).toBe('all');
+    expect(state().source()).toBe('shared');
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+
+    queryParamMap$.next(makeParamMap({ tab: 'personal' }));
+    expect(state().view()).toBe('folders');
+    expect(state().source()).toBe('personal');
+
+    // A `?folder=` deep link is a folder-tree address too.
+    queryParamMap$.next(makeParamMap({ folder: 'customers' }));
+    expect(state().view()).toBe('folders');
+
+    queryParamMap$.next(makeParamMap({ view: 'folders' }));
+    expect(state().view()).toBe('folders');
+    expect(state().source()).toBe('shared');
+
+    // The retired Active and Bookmarked tabs, and any unknown value, fall back to the defaults in memory.
+    for (const params of [{}, { tab: 'active' }, { tab: 'bookmarked' }, { view: 'x', tab: 'y' }]) {
+      queryParamMap$.next(makeParamMap(params));
+      expect(state().view()).toBe('all');
+      expect(state().source()).toBe('shared');
+    }
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+  });
+
+  it('switching view or source updates the URL parameters and clears the folder', () => {
+    const navigate = TestBed.inject(Router).navigate as ReturnType<typeof vi.fn>;
+    component.setView('folders');
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { view: null, tab: null, folder: null },
+        fragment: 'view=folders',
+        queryParamsHandling: 'merge',
+      }),
+    );
+    expect(state().view()).toBe('folders');
+    component.setSource('personal');
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { view: null, tab: 'personal', folder: null },
+        fragment: 'view=folders',
+      }),
+    );
+    component.setView('all');
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { view: null, tab: null, folder: null },
+      }),
+    );
+    const calls = navigate.mock.calls.length;
+    component.setView('all');
+    component.setView('nonsense');
+    component.setSource('personal');
+    component.setSource('nonsense');
+    expect(navigate.mock.calls.length).toBe(calls);
+  });
+
+  it('returns a cold Space query-list URL to its owning project', () => {
+    TestBed.inject(ProjectContextService).setCurrent({ storeId: 'firestore', spaceID: 'S1', projectId: 'P1' });
+    expect(component.defaultBackHref).toBe('/space/S1/store/firestore/project/P1');
   });
 });
 
@@ -92,13 +169,7 @@ describe('QueriesPage dependency injection', () => {
     TestBed.configureTestingModule({
       imports: [QueriesPageComponent],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -124,6 +195,7 @@ describe('QueriesPage dependency injection', () => {
         },
         { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
         { provide: Firestore, useValue: {} },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     });
   });
@@ -175,17 +247,12 @@ describe('QueriesPage -> QueriesTab project hand-off', () => {
     await TestBed.configureTestingModule({
       imports: [QueriesPageComponent],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
+            // The folder view hosts the tab.
+            queryParamMap: of(makeParamMap({ view: 'folders' })),
             paramMap: of({ get: () => null }),
             snapshot: { paramMap: { get: () => null }, params: {} },
           },
@@ -199,6 +266,7 @@ describe('QueriesPage -> QueriesTab project hand-off', () => {
         { provide: DatatugNavContextService, useValue: { currentProject: of(project) } },
         { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => NEVER) } },
         { provide: DatatugNavService, useValue: { goQuery } },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -230,6 +298,56 @@ describe('QueriesPage -> QueriesTab project hand-off', () => {
       expect.objectContaining({ id: 'customer-purchases-by-genre' }),
       undefined,
     );
+  });
+});
+
+// G-A1c: where the back button goes with no history is the project's address `projectUrl()` writes.
+describe('QueriesPage back button (G-A1c)', () => {
+  async function backHrefOf(project: IProjectContext | undefined): Promise<string> {
+    await TestBed.configureTestingModule({
+      imports: [QueriesPageComponent],
+      providers: [
+        provideMockErrorLogger(),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: of({ get: () => null }),
+            paramMap: of({ get: () => null }),
+            snapshot: { paramMap: { get: () => null }, params: {} },
+          },
+        },
+        {
+          provide: Router,
+          useValue: { navigate: vi.fn(() => Promise.resolve(true)), events: of() },
+        },
+        { provide: DatatugNavContextService, useValue: { currentProject: of(project) } },
+        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => NEVER) } },
+        { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
+      ],
+    })
+      .overrideComponent(QueriesPageComponent, {
+        set: { template: '', imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(QueriesPageComponent);
+    fixture.detectChanges();
+    // The page itself only ever reads `project` (nothing in it sets one), so the test sets it.
+    fixture.componentInstance.project = project;
+    return fixture.componentInstance.defaultBackHref;
+  }
+
+  it.each([
+    ['an agent project', { storeId: 'localhost:8989', projectId: 'datatug-demo-project' }, '/store/localhost:8989/project/datatug-demo-project'],
+    ['an agent project given as http-localhost:8989', { storeId: 'http-localhost:8989', projectId: 'p1' }, '/store/http-localhost:8989/project/p1'],
+    ['a GitHub project', { storeId: 'github.com', projectId: 'chinook-demo@datatug@' }, '/project/github.com/datatug/chinook-demo'],
+    ['a GitHub project in a folder', { storeId: 'github.com', projectId: 'r@o@d' }, '/project/github.com/o/r/d'],
+  ])('is the project overview of %s', async (_name, ref, href) => {
+    expect(await backHrefOf({ ref } as IProjectContext)).toBe(href);
+  });
+
+  it('is the root while there is no project', async () => {
+    expect(await backHrefOf(undefined)).toBe('/');
   });
 });
 
@@ -316,7 +434,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
   let component: QueriesPageComponent;
 
   beforeEach(async () => {
-    currentParams = { tab: 'personal' };
+    currentParams = { view: 'folders', tab: 'personal' };
     paramMap$ = new BehaviorSubject(makeParamMap(currentParams));
 
     const navigate = vi.fn(
@@ -330,13 +448,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     await TestBed.configureTestingModule({
       imports: [QueriesPageComponent],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -358,6 +470,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
           useValue: { getQueriesFolder: vi.fn(() => of(folder)) },
         },
         { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+        { provide: ChallengeCatalogService, useValue: emptyChallengeCatalog() },
       ],
     })
       .overrideComponent(QueriesPageComponent, {
@@ -403,7 +516,6 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
   // scheduler, so the DOM write and the checked value are never out of sync
   // the way they are when a test pokes a field directly.
   it("keeps the personal tab's items after switching to shared and back", () => {
-    component.tab = 'personal';
     fixture.detectChanges(false);
     // Sanity check the REAL template actually paints the loaded item (not
     // just component state) — proves the harness below is faithful. This
@@ -419,8 +531,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     // QueriesTabComponent's own constructor is subscribed to (see this
     // describe's own doc comment above for why: the tab is never routed on
     // its own, so it shares the page's ActivatedRoute).
-    component.tab = 'shared';
-    component.updateUrlWithCurrentTab();
+    component.setSource('shared');
     fixture.detectChanges(false);
 
     // And back to "Personal" the same way. The regression: on unfixed code
@@ -438,8 +549,7 @@ describe('QueriesPage tab switching keeps personal-tab items (S154)', () => {
     // `QueriesTabComponent` is the actual bug, and asserting on it directly
     // is fully decisive without depending on a render that a test double
     // has no reason to trigger.
-    component.tab = 'personal';
-    component.updateUrlWithCurrentTab();
+    component.setSource('personal');
     fixture.detectChanges(false);
 
     expect(tab().currentFolder.items?.map((i) => i.id)).toEqual(['q1']);

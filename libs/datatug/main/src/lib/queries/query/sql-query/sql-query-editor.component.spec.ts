@@ -1,7 +1,6 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { ErrorLogger } from '@sneat/core';
 import { RandomIdService } from '@sneat/random';
 import { of } from 'rxjs';
 
@@ -12,6 +11,7 @@ import { QueriesService } from '../../queries.service';
 import { Coordinator } from '../../../executor/coordinator';
 import { QueryEditorStateService } from '../../query-editor-state-service';
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 describe('SqlEditorPage', () => {
   let component: SqlQueryEditorComponent;
@@ -27,13 +27,7 @@ describe('SqlEditorPage', () => {
       imports: [SqlQueryEditorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: RandomIdService,
           useValue: { newRandomId: vi.fn(() => 'test-id') },
@@ -97,5 +91,23 @@ describe('SqlEditorPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  // G-A1c: where the back button goes with no history: the project's queries (its address is the one
+  // `projectUrl()` writes), in the folder of this query.
+  it.each([
+    ['an agent project', { storeId: 'localhost:8989', projectId: 'datatug-demo-project' }, 'customers', '/store/localhost:8989/project/datatug-demo-project/queries?folder=customers'],
+    ['an agent project, query in no folder', { storeId: 'localhost:8989', projectId: 'p1' }, '', '/store/localhost:8989/project/p1/queries?folder='],
+    ['a GitHub project', { storeId: 'github.com', projectId: 'chinook-demo@datatug@' }, 'sales', '/project/github.com/datatug/chinook-demo/queries?folder=sales'],
+    ['a GitHub project in a folder', { storeId: 'github.com', projectId: 'r@o@d' }, 'sales', '/project/github.com/o/r/d/-/queries?folder=sales'],
+  ])('the back button goes to the queries of %s', (_name, ref, folder, href) => {
+    component.project = { ref };
+    component.queryFolderPath = folder;
+    expect(component.queriesBackHref).toBe(href);
+  });
+
+  it('the back button goes to the root while there is no project', () => {
+    component.queryFolderPath = 'sales';
+    expect(component.queriesBackHref).toBe('/?folder=sales');
   });
 });

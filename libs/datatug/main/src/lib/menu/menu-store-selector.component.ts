@@ -1,10 +1,10 @@
 import {
   Component,
-  OnChanges,
   OnDestroy,
-  SimpleChanges,
+  computed,
   inject,
-  input
+  input,
+  signal,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import {
@@ -24,13 +24,14 @@ import {
   IDatatugStoreBriefWithId,
   IDatatugUser,
 } from '../models/interfaces';
-import { storeIdToDisplayLabel } from '../nav/nav-models';
+import { parseDatatugStoreRef, storeIdToDisplayLabel } from '../nav/nav-models';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../services/nav/datatug-nav.service';
 
 @Component({
   selector: 'sneat-datatug-menu-store-selector',
   templateUrl: 'menu-store-selector.component.html',
+  styleUrls: ['menu-selector.component.scss'],
   imports: [
     RouterLink,
     IonItem,
@@ -42,14 +43,14 @@ import { DatatugNavService } from '../services/nav/datatug-nav.service';
     IonSelectOption,
   ],
 })
-export class MenuStoreSelectorComponent implements OnDestroy, OnChanges {
+export class MenuStoreSelectorComponent implements OnDestroy {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly nav = inject(DatatugNavService);
   readonly datatugNavContextService = inject(DatatugNavContextService);
 
   readonly datatugUser = input<IDatatugUser>();
 
-  currentStoreId?: string;
+  readonly currentStoreId = signal<string | undefined>(undefined);
 
   /**
    * Shown instead of the raw `currentStoreId` in the single-store fallback
@@ -60,14 +61,33 @@ export class MenuStoreSelectorComponent implements OnDestroy, OnChanges {
    * `storeIdToDisplayLabel()` in `nav-models.ts`.
    */
   get currentStoreDisplayLabel(): string {
-    return storeIdToDisplayLabel(this.currentStoreId);
+    return storeIdToDisplayLabel(this.currentStoreId());
   }
 
-  stores?: IDatatugStoreBriefWithId[];
+  readonly stores = computed<IDatatugStoreBriefWithId[]>(() => {
+    const stores = allUserStoresAsFlatList({
+      ...this.datatugUser()?.datatug?.stores,
+    });
+    const storeId = this.currentStoreId();
+    if (!storeId || stores.some((store) => store.id === storeId)) return stores;
+
+    try {
+      const ref = parseDatatugStoreRef(storeId);
+      return [
+        {
+          id: storeId,
+          title: storeIdToDisplayLabel(storeId),
+          type: ref.type,
+          url: ref.url,
+        },
+        ...stores,
+      ];
+    } catch {
+      return stores;
+    }
+  });
 
   private readonly destroyed = new Subject<void>();
-
-  private externalChange = false;
 
   constructor() {
     const datatugNavContextService = this.datatugNavContextService;
@@ -77,8 +97,8 @@ export class MenuStoreSelectorComponent implements OnDestroy, OnChanges {
         takeUntil(this.destroyed),
         filter(
           (id) =>
-            id !== this.currentStoreId &&
-            !(id === null && !this.currentStoreId),
+            id !== this.currentStoreId() &&
+            !(id === null && !this.currentStoreId()),
         ),
       )
       .subscribe((storeId: string | undefined) => {
@@ -86,8 +106,7 @@ export class MenuStoreSelectorComponent implements OnDestroy, OnChanges {
           'MenuStoreSelectorComponent => external store change:',
           storeId,
         );
-        this.externalChange = true;
-        this.currentStoreId = storeId;
+        this.currentStoreId.set(storeId);
       });
   }
 
@@ -96,26 +115,23 @@ export class MenuStoreSelectorComponent implements OnDestroy, OnChanges {
     this.destroyed.complete();
   }
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['datatugUser']) {
-      this.stores = allUserStoresAsFlatList(this.datatugUser()?.datatug?.stores);
-    }
-  }
-
   switchStore(event: CustomEvent): void {
     console.log(
       'MenuStoreSelectorComponent.switchStore(event: CustomEvent)',
-      this.externalChange,
+      this.currentStoreId(),
       event,
     );
-    if (this.externalChange) {
-      this.externalChange = false;
-      return;
-    }
     try {
       const value: string = event.detail.value;
-      if (value) {
-        // this.nav.goStore(...);
+      if (value && value !== this.currentStoreId()) {
+        const selectedStore = this.stores()?.find(
+          (store) => store.id === value,
+        );
+        if (!selectedStore) return;
+        this.nav.goStore({
+          ref: parseDatatugStoreRef(selectedStore.id),
+          brief: selectedStore,
+        });
       }
     } catch (e: unknown) {
       this.errorLogger.logError(e, 'Failed to handle store switch');

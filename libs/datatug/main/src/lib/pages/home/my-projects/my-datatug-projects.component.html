@@ -1,80 +1,173 @@
 <ion-card>
-  <ion-item>
-    <ion-label>
-      <h2>{{ title() || "@title is NOT defined " }}</h2>
-    </ion-label>
+  <ion-item color="light" lines="full">
+    <ion-label
+      ><h2>{{ title() }}</h2></ion-label
+    >
     <ion-buttons slot="end">
-      @switch (authState?.status) {
-        @case ("notAuthenticated") {
-          <ion-button
-            routerLink="/login"
-            color="primary"
-            routerDirection="forward"
-            style="text-transform: none"
-          >
-            Sign in
-          </ion-button>
-        }
-        @case ("authenticated") {
-          <ion-button
-            color="medium"
-            (click)="addProject()"
-            title="Add new project"
-          >
-            <ion-icon name="add" slot="start" color="primary" />
-            <ion-label>Add</ion-label>
-          </ion-button>
-        }
-      }
+      <ion-button color="medium" (click)="addProject()" title="Add new project">
+        <ion-icon name="add" slot="start" color="primary" />
+        <ion-label>Add</ion-label>
+      </ion-button>
     </ion-buttons>
   </ion-item>
 
-  @switch (authState?.status) {
-    @case ("authenticating") {
-      <ion-item>
-        <ion-label color="medium">Authenticating...</ion-label>
-      </ion-item>
-    }
-    @case ("notAuthenticated") {
-      <ion-item>
-        <ion-label color="medium"
-          >Please sign in to access your projects
-        </ion-label>
-      </ion-item>
-    }
-    @case ("authenticated") {
-      @if (userRecordLoaded) {
-        <!--				<ion-item *ngIf="!authState?.user?.isAnonymous">-->
-        <!--					<ion-icon name="file-tray-full-outline" slot="start"></ion-icon>-->
-        <!--					<ion-label color="medium">No personal or favorite projects yet</ion-label>-->
-        <!--				</ion-item>-->
-
-        @for (
-          item of projects || [];
-          track item.ref.projectId + item.ref.storeId
-        ) {
-          <ion-item tappable (click)="goProject(item)" detail="true">
-            <ion-icon name="file-tray-full-outline" slot="start" />
-            {{ item.project.title }}
+  <ion-list lines="full" class="project-list">
+    @switch (authState?.status) {
+      @case ('authenticating') {
+        @if (skeletonRows.length) {
+          <ng-container *ngTemplateOutlet="skeleton" />
+        } @else {
+          <ion-item>
+            <ion-label color="medium">Authenticating...</ion-label>
           </ion-item>
         }
-      } @else {
-        <sneat-datatug-loading-items
-          [authStatus]="authState?.status"
-          title="Loading user projects..."
-        />
+      }
+      @case ('notAuthenticated') {
+        <ion-item>
+          <ion-label color="medium"
+            >Please sign in to access your projects</ion-label
+          >
+        </ion-item>
+      }
+      @case ('authenticated') {
+        @if (userRecordLoaded) {
+          @if (projects?.length) {
+            @for (
+              item of projects || [];
+              track item.ref.projectId + item.ref.storeId
+            ) {
+              <ion-item button (click)="goProject(item)" detail="true">
+                <ion-icon name="file-tray-full-outline" slot="start" />
+                {{ item.project.title }}
+              </ion-item>
+            }
+          } @else {
+            <ion-item>
+              <ion-label color="medium"
+                >You have no personal or shared projects yet.</ion-label
+              >
+            </ion-item>
+          }
+        } @else if (skeletonRows.length) {
+          <ng-container *ngTemplateOutlet="skeleton" />
+        } @else {
+          <sneat-datatug-loading-items
+            [authStatus]="authState.status"
+            title="Loading user projects..."
+          />
+        }
       }
     }
+  </ion-list>
+
+  @if (
+    authState?.status === 'notAuthenticated' ||
+    (authState?.status === 'authenticated' &&
+      userRecordLoaded &&
+      !projects?.length)
+  ) {
+    <img
+      sneatImagePlaceholder
+      class="empty-project-visual"
+      src="assets/home/empty-harbour-pencil.webp"
+      alt=""
+      width="2161"
+      height="728"
+      loading="lazy"
+      aria-hidden="true"
+    />
   }
+
+  @if (
+    authState?.status === 'authenticated' &&
+    userRecordLoaded &&
+    !projects?.length
+  ) {
+    <div class="first-project-cta">
+      <ion-button
+        color="primary"
+        fill="solid"
+        (click)="addProject()"
+        data-testid="create-first-project"
+      >
+        <ion-icon name="add-circle-outline" slot="start" />
+        Create your first DataTug project
+      </ion-button>
+    </div>
+  }
+
   @if (showDemoProjects) {
-    <ion-item-divider>
-      <ion-label><h3 style="font-weight: bold">Demo projects</h3></ion-label>
-    </ion-item-divider>
-    @for (project of demoProjects; track project.id) {
-      <ion-item tappable (click)="goDemoProject(project)" detail>
-        <ion-icon name="file-tray-full-outline" slot="start" />
-        {{ project.title }}
-      </ion-item>
-    }
+    <ion-list lines="full" class="demo-list">
+      <ion-item-divider color="light">
+        <ion-label><h3>Demo projects</h3></ion-label>
+      </ion-item-divider>
+      <div class="demo-options">
+        @for (demo of demoOptions; track demo.project.id) {
+          <section class="demo-details" [attr.data-demo-slot]="demo.provider">
+            <img
+              sneatImagePlaceholder
+              class="demo-visual"
+              src="assets/home/demo-public-pencil.webp"
+              alt=""
+              width="1536"
+              height="1024"
+              loading="lazy"
+            />
+            <div class="demo-overview">
+              <div class="demo-copy">
+                <p class="demo-provider">Public · {{ demo.provider }}</p>
+                <h3>{{ demo.project.title }}</h3>
+                <p class="demo-summary">{{ demo.summary }}</p>
+                <ion-button
+                  color="primary"
+                  fill="solid"
+                  (click)="goDemoProject(demo.project)"
+                  [attr.data-testid]="
+                    'open-demo-' + demo.provider.toLowerCase()
+                  "
+                >
+                  Open public demo
+                </ion-button>
+              </div>
+            </div>
+          </section>
+        }
+        <section class="demo-details private-demo-entry">
+          <img
+            sneatImagePlaceholder
+            class="demo-visual"
+            src="assets/home/demo-detective-pencil.webp"
+            alt=""
+            width="1536"
+            height="1024"
+            loading="lazy"
+          />
+          <div class="demo-overview">
+            <div class="demo-copy">
+              <p class="demo-provider">Private workspace</p>
+              <h3>Detective demo</h3>
+              <p class="demo-summary">
+                Create a private Detective project and explore its case
+                workflow.
+              </p>
+              <sneat-datatug-detective-demo-starter destination="detective" />
+            </div>
+          </div>
+        </section>
+      </div>
+    </ion-list>
   }
 </ion-card>
+
+<!-- A returning user's project rows, as placeholders: same row height as the real list, so nothing moves when it loads. -->
+<ng-template #skeleton>
+  <div aria-busy="true">
+    <span class="skeleton-label">Loading your projects…</span>
+    @for (row of skeletonRows; track row) {
+      <ion-item aria-hidden="true" class="project-skeleton">
+        <ion-icon name="file-tray-full-outline" slot="start" />
+        <span class="dt-skeleton"></span>
+      </ion-item>
+    }
+  </div>
+</ng-template>

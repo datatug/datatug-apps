@@ -1,0 +1,59 @@
+/** Owner: DataTug fiddle E2E runner. Every listener/workerd is disposed in finally. */
+import { resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import {
+  Miniflare,
+  convertV4MiniflareOptions,
+} from '../../querydock-app/deploy/local.mjs';
+const options = convertV4MiniflareOptions({
+  modules: [{ type: 'ESModule', path: resolve('workers/datatug-fiddle.mjs') }],
+  compatibilityDate: '2026-10-26',
+  host: '127.0.0.1',
+  port: 0,
+  assets: {
+    directory: resolve('dist/apps/datatug-app/browser'),
+    binding: 'ASSETS',
+    run_worker_first: true,
+    assetConfig: {
+      html_handling: 'none',
+      not_found_handling: 'single-page-application',
+    },
+  },
+});
+options.workers[0].config.assets.hasUserWorker = true;
+const worker = new Miniflare(options);
+let child;
+const stop = () => child?.kill('SIGTERM');
+process.once('SIGINT', stop);
+process.once('SIGTERM', stop);
+try {
+  const origin = (await worker.ready).origin;
+  const ready = await fetch(origin + '/fiddle/import');
+  if (!ready.ok) throw new Error('Fiddle Worker health check failed');
+  console.log(
+    `DataTug fiddle test owner pid=${process.pid} origin=${origin}; teardown=Miniflare.dispose`,
+  );
+  child = spawn(
+    process.execPath,
+    [
+      'node_modules/@playwright/test/cli.js',
+      'test',
+      '-c',
+      'apps/datatug-app/fiddle-e2e/playwright.config.ts',
+      ...process.argv.slice(2),
+    ],
+    {
+      stdio: 'inherit',
+      env: { ...process.env, DATATUG_FIDDLE_E2E_ORIGIN: origin },
+    },
+  );
+  process.exitCode = await new Promise((done, reject) => {
+    child.once('error', reject);
+    child.once('exit', (code) => done(code ?? 1));
+  });
+} finally {
+  process.removeListener('SIGINT', stop);
+  process.removeListener('SIGTERM', stop);
+  await worker.dispose();
+  console.log(`DataTug fiddle workerd disposed pid=${process.pid}`);
+}

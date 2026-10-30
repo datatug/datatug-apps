@@ -1,0 +1,128 @@
+.overview-quick-search {
+  display: block;
+  margin: 16px;
+  // The suggestions panel floats over the cards below it.
+  position: relative;
+  z-index: 10;
+}
+
+.overview-source-entries {
+  margin-inline: 16px;
+}
+
+.overview-environments {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin: 4px 16px;
+}
+@media (min-width: 992px) {
+  .overview-environments {
+    display: none;
+  }
+}
+.environment-strip {
+  // Keep the neutral wrapper out of layout so shortcuts wrap with their label.
+  display: contents;
+}
+.environment-label {
+  margin: 0;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.environment-shortcut {
+  cursor: pointer;
+  small {
+    font-size: 0.75rem;
+    margin-inline-start: 4px;
+  }
+}
+
+// GitHub banner and sandbox offer: one row from 992px, stacked below. A host
+// that rendered nothing (no banner needed) takes no track.
+.overview-notices {
+  display: grid;
+  grid-template-columns: 1fr;
+  margin-inline: 16px;
+  gap: 0 16px;
+
+  > * {
+    display: block;
+    min-width: 0;
+  }
+  > :empty {
+    display: none;
+  }
+  ::ng-deep ion-card {
+    margin-inline: 0;
+  }
+
+  @media (min-width: 992px) {
+    // Side by side while each keeps at least 22rem; a lone card takes the row.
+    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  }
+}
+
+.overview-tabs {
+  margin: 8px 16px -8px;
+  width: auto;
+  padding: 6px 8px;
+  background: var(--ion-card-background, var(--ion-background-color, #fff));
+  border-radius: 8px 8px 0 0;
+
+  // Four tabs stay on one row down to 320px: no upper-casing, tight padding,
+  // and a label that clips instead of ellipsising "Databases".
+  ion-segment-button {
+    min-width: 0;
+    --padding-start: 4px;
+    --padding-end: 4px;
+    font-size: 0.8125rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  ion-label {
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+.project-title {
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: clamp(1rem, 4vw, 1.3rem);
+  font-weight: 600;
+  white-space: normal;
+}
+
+.project-context-meta {
+  margin: 8px 16px 12px;
+}
+.public-data-link {
+  margin: 0;
+  --padding-start: 4px;
+  --padding-end: 4px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.project-metadata-unavailable,
+.project-metadata-error {
+  margin: 8px 16px 12px;
+}
+
+.project-metadata-error {
+  color: var(--ion-color-danger);
+}
+
+.overview-tab-count {
+  margin-inline-start: 4px;
+  vertical-align: middle;
+}
+
+.card-header-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}

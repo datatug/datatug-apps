@@ -1,6 +1,12 @@
+import {
+  SCHEMA_QUERY_PARAM,
+  tableIdentity,
+} from '../../agent-links/table-identity';
+import { readProjectApiQuery } from '../../nav/project-api-routing';
 import { Injectable, inject } from '@angular/core';
 import { BehaviorSubject, Subscription } from 'rxjs';
-import { NavigationEnd, Router } from '@angular/router';
+import { ActivatedRouteSnapshot, NavigationEnd, Router } from '@angular/router';
+import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import {
   distinctUntilChanged,
   distinctUntilKeyChanged,
@@ -12,7 +18,7 @@ import {
 } from 'rxjs/operators';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { newRandomId } from '@sneat/random';
-import { IProjectRef } from '../../core/project-context';
+import { IProjectRef, equalProjectRef } from '../../core/project-context';
 import {
   AppContext,
   AppContextService,
@@ -24,6 +30,7 @@ import {
   IEnvDbTableContext,
   IProjectContext,
   parseDatatugStoreRef,
+  parseProjectUrl,
   populateProjectBriefFromSummaryIfMissing,
 } from '../../nav/nav-models';
 import { ProjectContextService } from '../project/project-context.service';
@@ -31,11 +38,74 @@ import { ProjectService } from '../project/project.service';
 import { EnvironmentService } from '../unsorted/environment.service';
 import { IDatatugNavContext } from '../../nav/nav-models';
 
-const reStore = /\/store\/(.+?)($|\/)/,
-  reProj = /\/project\/(.+?)($|\/)/,
-  reEnv = /\/env\/(.+?)(?:\/|$)/,
-  reEnvDb = /\/env\/\w+\/db\/(.+?)(?:\/|$)/,
+// What follows the project in its address (`parseProjectUrl().rest`: `/env/<env>/db/<db>/table/<table>`, as typed).
+const reEnv = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/(.+?)(?:\/|$)/,
+  reEnvDb = /^(?:\/sessions\/[A-Za-z0-9_-]+)?\/env\/\w+\/db\/(.+?)(?:\/|$)/,
   reTable = /\/table\/(.+?)(?:\/|$)/;
+
+/** What an address names: the store, and (when it is a project address) the project and what follows it. */
+interface IAddressedLocation {
+  readonly storeId?: string;
+  readonly projectId?: string;
+  readonly spaceID?: string;
+  readonly projectApi?: 'cloud' | 'local';
+  readonly branch?: string;
+  /** `''`, or a path starting with `/`: the page of the project, as typed. */
+  readonly rest: string;
+}
+
+/** The store of a store address (`/store/<storeId>…`), or none. A project address is read by `parseProjectUrl`. */
+function storeIdOfStorePath(path: string): string | undefined {
+  const segments = path.split('/');
+  if (segments[1] !== 'store' || !segments[2]) {
+    return undefined;
+  }
+  try {
+    return decodeURIComponent(segments[2]);
+  } catch {
+    return segments[2];
+  }
+}
+
+/** Whether a path is the page of a stored query result: `/store/<storeId>/result/<resultId>`. */
+function isStoreResultPath(path: string): boolean {
+  const segments = path.split('/');
+  return (
+    segments[1] === 'store' &&
+    !!segments[2] &&
+    segments[3] === 'result' &&
+    !!segments[4]
+  );
+}
+
+/** The query of a URL as typed, with its `?` (`/a/b?x#y` gives `?x`), or `''`. */
+function queryOf(url: string): string {
+  return /^[^?#]*(\?[^#]*)?/.exec(url)?.[1] ?? '';
+}
+
+/** The path of a URL as typed (`https://host/a/b?x#y` and `/a/b?x#y` both give `/a/b`). */
+function pathOf(url: string): string {
+  return /^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#]*)?([^?#]*)/i.exec(url)?.[1] ?? '';
+}
+
+/**
+ * Whether the URL's first path segment is `project`: the short address of a GitHub project,
+ * `/project/github.com/<owner>/<repo>…` (design `demo-as-github-project.md` 3.4), or the hand-off address
+ * `/project/github.com/<owner>/<repo>/chat` that datatug-app's holding page answers. No route of this app starts
+ * with `project` other than those (the routes that carry a store start `/store/<id>/`), so such an address names
+ * a store, project, environment or table only when a project route has opened it (see `legacyShapeOf`), whatever its
+ * owner or repository is called: a repository called `store`, `env` or `table` must not be read as one. Matrix
+ * parameters, letter case and percent-encoding are ignored, as the router ignores them.
+ */
+function startsWithProjectSegment(url: string): boolean {
+  let first = pathOf(url).split('/')[1]?.split(/[;(]/)[0] ?? '';
+  try {
+    first = decodeURIComponent(first);
+  } catch {
+    // Keep the raw segment.
+  }
+  return first.toLowerCase() === 'project';
+}
 
 // `providedIn: 'root'` — this holds the single URL-derived nav state for the
 // whole app; a module-listed provider hands every importing standalone
@@ -95,7 +165,15 @@ export class DatatugNavContextService {
   >(undefined);
   public readonly currentEnvDbTable = this.$currentEnvDbTable.asObservable();
 
+  /**
+   * The path of the stored-result page whose project the page itself selected (`selectResultProject`). A result
+   * address names no project, so it is the page that reads one from the result; while the address keeps this path
+   * (the view and row follow the query string) the project stays selected.
+   */
+  private resultProjectPath?: string;
+
   private navEndSubscription: Subscription;
+  private projectSummarySubscription?: Subscription;
 
   constructor() {
     const appContext = this.appContext;
@@ -103,10 +181,7 @@ export class DatatugNavContextService {
     this.currentProject.subscribe({
       next: (p) => {
         const projRef = projectContextService.current;
-        if (
-          projRef?.projectId !== p?.ref?.projectId ||
-          projRef?.storeId !== p?.ref?.storeId
-        ) {
+        if (!equalProjectRef(projRef, p?.ref)) {
           projectContextService.setCurrent(p?.ref);
         }
       },
@@ -162,28 +237,30 @@ export class DatatugNavContextService {
     if (projectContext) {
       this.$currentStoreId.next(projectContext?.ref.storeId);
     }
+    this.projectSummarySubscription?.unsubscribe();
     this.$currentProj.next(projectContext);
     if (!projectContext) {
       return;
     }
     const target = this.projectContextService.current;
     const projRef = projectContext?.ref;
-    if (
-      target?.storeId !== projectContext?.ref?.storeId ||
-      target?.projectId !== projectContext?.ref?.projectId
-    ) {
+    if (!equalProjectRef(target, projectContext.ref)) {
       this.projectContextService.setCurrent(projRef);
     }
     if (projectContext?.ref?.projectId) {
-      this.projectService.watchProjectSummary(projRef).subscribe({
-        next: (summary) => this.onProjectSummaryChanged(projRef, summary),
-        error: (err) =>
-          this.errorLogger.logError(
-            err,
-            'Navigation context failed to get project summary',
-            { show: false },
-          ),
-      });
+      this.projectSummarySubscription = this.projectService
+        .watchProjectSummary(projRef)
+        .subscribe({
+          next: (summary) => this.onProjectSummaryChanged(projRef, summary),
+          error: (err) => {
+            this.onProjectSummaryChanged(projRef, undefined);
+            this.errorLogger.logError(
+              err,
+              'Navigation context failed to get project summary',
+              { show: false },
+            );
+          },
+        });
     }
   }
 
@@ -191,23 +268,61 @@ export class DatatugNavContextService {
     projRef: IProjectRef,
     summary?: IProjectSummary,
   ): void {
+    const currentProj = this.$currentProj.value;
+    if (!currentProj || !equalProjectRef(currentProj.ref, projRef)) return;
     if (!summary) {
-      // this.errorLogger.logError(new Error('Returned empty project summary'),
-      // 	`project: ${projectContext.brief.id} @ ${projectContext.storeId}`);
+      this.$currentProj.next({
+        ref: currentProj.ref,
+        store: currentProj.store,
+      });
       return;
     }
-    if (!summary.id) {
-      summary = { ...summary, id: projRef.projectId };
-    }
-    const currentProj = this.$currentProj.value;
-    if (currentProj?.ref.projectId === summary.id) {
-      this.$currentProj.next({ ...currentProj, summary });
-    }
+    if (!summary.id) summary = { ...summary, id: projRef.projectId };
+    this.$currentProj.next({
+      ...currentProj,
+      ...(projRef.spaceID !== undefined ? { brief: undefined } : {}),
+      summary,
+    });
   }
 
-  public setCurrentEnvironment(id?: string): void {
+  /**
+   * Selects the project (and environment) a stored query result belongs to, for the page at `url`
+   * (`/store/<storeId>/result/<resultId>`). A result address names no project, so `processUrl` leaves the project
+   * of that exact path alone; any other address reads its own project again. With no project the selection is
+   * cleared.
+   */
+  public selectResultProject(
+    url: string,
+    projectContext?: IProjectContext,
+    envId?: string,
+  ): void {
+    this.resultProjectPath = projectContext ? pathOf(url) : undefined;
+    this.setCurrentProject(projectContext);
+    if (!projectContext) {
+      this.clearEnvironmentContext();
+      return;
+    }
+    this.setCurrentEnvironment(envId);
+  }
+
+  private clearEnvironmentContext(): void {
+    this.$currentEnv.next(undefined);
+    this.$currentEnvDb.next(undefined);
+    this.$currentEnvDbTable.next(undefined);
+  }
+
+  /**
+   * Select the current environment. `persist: false` is for a default the app picked (a query page's first
+   * environment, the environment a saved result ran in): it selects the environment for this page without
+   * remembering it for the tab, so viewing one query never changes the environment every later query starts in.
+   * Only an environment the visitor chose, or one the address names, is remembered.
+   */
+  public setCurrentEnvironment(
+    id?: string,
+    options?: { readonly persist?: boolean },
+  ): void {
     // console.log('DatatugNavContextService.setCurrentEnvironment()', id);
-    if (id) {
+    if (id && options?.persist !== false) {
       this.persistLastEnvId(id);
     }
     if (this.$currentEnv.value?.id === id) {
@@ -246,29 +361,115 @@ export class DatatugNavContextService {
     //}
   }
 
-  private processUrl(url: string): void {
+  /** Explicitly forget this tab's environment choice for the current project. */
+  public clearCurrentEnvironment(): void {
+    const key = this.lastEnvStorageKey();
+    if (key) {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // The in-memory context can still be cleared when sessionStorage is unavailable.
+      }
+    }
+    this.setCurrentEnvironment(undefined);
+  }
+
+  /**
+   * What a URL names: its store, project and the page after the project. A short GitHub address that the short project route has
+   * opened (the router state has its `storeId` and `projectId`, so a hand-off address that shows the holding page is
+   * not one) names its project and page as the old form of it does. Any other `/project/…` address names no store,
+   * project, environment or table (the hand-off address `/project/github.com/<owner>/<repo>/chat` has no store: resolving
+   * one used to throw "storeId is a required parameter", logged as an error toast), and all of them clear.
+   * `parseProjectUrl` is the one reader of both shapes.
+   */
+  private locationOf(rawUrl: string): IAddressedLocation {
+    const path = pathOf(rawUrl);
+    // With its query: a GitHub project's `?ref=` is part of which project the address names.
+    const parsed = parseProjectUrl(path + queryOf(rawUrl));
+    if (startsWithProjectSegment(rawUrl)) {
+      if (parsed.ok) {
+        let route: ActivatedRouteSnapshot | undefined =
+          this.router.routerState?.snapshot?.root;
+        while (route) {
+          // Child pages can reuse storeId for their own records (Incidents
+          // do). The opened project ancestor, not a shadowable leaf, owns
+          // the identity. A holding route still has no matching ancestor.
+          if (
+            route.paramMap?.get('projectId') === parsed.projectId &&
+            route.paramMap.get('storeId') === parsed.storeId
+          ) {
+            return parsed;
+          }
+          route = route.firstChild ?? undefined;
+        }
+      }
+      return { rest: '' };
+    }
+    return parsed.ok ? parsed : { storeId: storeIdOfStorePath(path), rest: '' };
+  }
+
+  private processUrl(rawUrl: string): void {
     // console.log('DatatugNavContextService.processUrl():', url);
+    const path = pathOf(rawUrl);
+    if (isStoreResultPath(path)) {
+      // The page of a stored result reads its project from the result itself (`selectResultProject`); the address
+      // has none. The same page (its view and row change the query string only) keeps it, another result starts clean.
+      this.processStore({ storeId: storeIdOfStorePath(path), rest: '' });
+      if (this.resultProjectPath !== path) {
+        this.resultProjectPath = undefined;
+        this.setCurrentProject(undefined);
+        this.clearEnvironmentContext();
+      }
+      return;
+    }
+    this.resultProjectPath = undefined;
+    let where: IAddressedLocation;
     try {
-      this.processStore(url);
-      this.processProject(url);
-      this.processEnvironment(url);
-      this.processEnvDb(url);
-      this.processEnvDbTable(url);
+      where = {
+        ...this.locationOf(rawUrl),
+        ...readProjectApiQuery(
+          new URL(rawUrl, 'https://datatug.app').searchParams,
+        ),
+      };
+    } catch {
+      this.setCurrentProject(undefined);
+      return;
+    }
+    try {
+      this.processStore(where);
+      this.processProject(where);
+      if (where.spaceID !== undefined) {
+        this.$currentEnv.next(undefined);
+        this.$currentEnvDb.next(undefined);
+        this.$currentEnvDbTable.next(undefined);
+        return;
+      }
+      if (/^\/incidents(?:\/|$)/.test(where.rest)) {
+        const scope = incidentProjectRouteScope(rawUrl);
+        // Incident scope is URL authority, never a saved environment from a
+        // prior visit. It must name this opened project and the same agent.
+        this.setCurrentEnvironment(scope?.environment);
+      } else {
+        this.processEnvironment(where.rest);
+      }
+      this.processEnvDb(where.rest);
+      this.processEnvDbTable(
+        where.rest,
+        new URL(rawUrl, 'https://datatug.app').searchParams.get(
+          SCHEMA_QUERY_PARAM,
+        ),
+      );
     } catch (e) {
       this.errorLogger.logError(e, 'Failed to process URL');
     }
   }
 
-  private processStore(url: string): void {
-    const m = url.match(reStore);
-    // console.log('processStore', url, m);
-    const storeId = m && m[1];
-    this.$currentStoreId.next(storeId || undefined);
+  private processStore(where: IAddressedLocation): void {
+    this.$currentStoreId.next(where.storeId || undefined);
   }
 
-  private processProject(url: string): void {
-    const m = url.match(reProj);
-    const id = m && m[1];
+  private processProject(where: IAddressedLocation): void {
+    const id = where.projectId;
     if (!id) {
       this.setCurrentProject(undefined);
       return;
@@ -278,7 +479,10 @@ export class DatatugNavContextService {
     if (
       !currentProject ||
       currentProject.ref.projectId !== id ||
-      currentProject.ref.storeId !== currentStoreId
+      currentProject.ref.storeId !== currentStoreId ||
+      currentProject.ref.spaceID !== where.spaceID ||
+      currentProject.ref.projectApi !== where.projectApi ||
+      currentProject.ref.branch !== where.branch
     ) {
       // let storeType: DatatugProjStoreType;
       // if (currentStoreId === STORE_ID_GITHUB_COM) {
@@ -289,7 +493,14 @@ export class DatatugNavContextService {
       const projectContext: IProjectContext = {
         // brief: {access: undefined, title: undefined},
         store: { ref: parseDatatugStoreRef(currentStoreId) },
-        ref: { projectId: id, storeId: currentStoreId || '' },
+        ref: {
+          projectId: id,
+          ...(where.projectApi
+            ? { projectApi: where.projectApi, branch: where.branch }
+            : {}),
+          storeId: currentStoreId || '',
+          ...(where.spaceID !== undefined ? { spaceID: where.spaceID } : {}),
+        },
       };
       this.setCurrentProject(projectContext);
     }
@@ -331,6 +542,7 @@ export class DatatugNavContextService {
    * context") — the whole point is to survive a reload within this tab,
    * never to carry across tabs. */
   private lastEnvStorageKey(): string | undefined {
+    if (this.$currentProj.value?.ref.spaceID !== undefined) return undefined;
     const storeId = this.$currentStoreId.value;
     const projectId = this.$currentProj.value?.ref.projectId;
     if (!storeId || !projectId) {
@@ -375,9 +587,16 @@ export class DatatugNavContextService {
     }
   }
 
-  private processEnvDbTable(url: string): void {
+  private processEnvDbTable(url: string, schemaParam: string | null): void {
     const m = url.match(reTable);
-    const id = m && m[1];
+    let id = m && m[1];
+    if (id) {
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        // keep the segment as written
+      }
+    }
     // console.log('processEnvDbTable', id);
     if (!id) {
       if (this.$currentEnvDbTable.value) {
@@ -387,11 +606,8 @@ export class DatatugNavContextService {
     }
     const currentTable = this.$currentEnvDbTable.value;
 
-    // eslint-disable-next-line prefer-const
-    let [schema, name] = id.split('.');
-    if (!name) {
-      name = schema;
-    }
+    // REQ:table-identity (claude-mod-web-links): `?schema=` is authoritative; see tableIdentity().
+    const { schema, name } = tableIdentity(id, schemaParam);
     const project = this.$currentProj.value;
     if (currentTable?.name !== name || currentTable?.schema !== schema) {
       this.$currentEnvDbTable.next({ name, schema });

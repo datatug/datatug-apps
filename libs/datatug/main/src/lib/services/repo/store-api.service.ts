@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, throwError } from 'rxjs';
-import { IHttpRequestOptions, SneatApiServiceFactory } from '@sneat/api';
+import { IHttpRequestOptions } from '@sneat/api';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
 import { buildAgentUrl } from './agent-url';
 
@@ -22,7 +22,6 @@ export const GITHUB_READ_ONLY_MESSAGE =
 // components that happen to import `DatatugServicesStoreModule`.
 @Injectable({ providedIn: 'root' })
 export class StoreApiService {
-  private readonly sneatApiServiceFactory = inject(SneatApiServiceFactory);
   private readonly httpClient = inject(HttpClient);
 
   private static getUrl(repo: string, path: string): string {
@@ -63,10 +62,8 @@ export class StoreApiService {
     if (isGithubStoreId(storeId)) {
       return throwError(() => new Error(GITHUB_READ_ONLY_MESSAGE));
     }
-    const sneatApiService =
-      this.sneatApiServiceFactory.getSneatApiService(storeId);
     const url = StoreApiService.getUrl(storeId, path);
-    return sneatApiService.put<I, O>(url, body, options);
+    return this.httpClient.put<O>(url, body, options);
   }
 
   // noinspection JSUnusedGlobalSymbols

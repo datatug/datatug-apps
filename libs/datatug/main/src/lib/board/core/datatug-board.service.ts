@@ -1,8 +1,10 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable, throwError } from 'rxjs';
 import { map } from 'rxjs/operators';
-import { SneatApiServiceFactory } from '@sneat/api';
+import { ISneatApiService } from '@sneat/api';
+import { DatatugApiService } from '../../services/base/datatug-api.service';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
+import { isSharedProjectRef } from '../../core/project-context';
 import { Board } from '@datatug/board-models';
 import { CreateNamedRequest } from '../../dto/requests';
 import { IProjBoard } from '../../models/definition/project';
@@ -23,7 +25,11 @@ const isGithubStoreId = (storeId: string): boolean =>
 // existing `DatatugNavService` precedent.
 @Injectable({ providedIn: 'root' })
 export class DatatugBoardService {
-  private readonly sneatApiServiceFactory = inject(SneatApiServiceFactory);
+  // Injected directly, not via `SneatApiServiceFactory` — see the longer note
+  // in `ProjectService`: the factory called `inject()` inside a method, which
+  // throws NG0203 when the call originates from a UI event handler.
+  private readonly sneatApiService: ISneatApiService =
+    inject(DatatugApiService);
   private readonly githubReader = inject(GithubProjectReaderService);
 
   getBoard(
@@ -67,14 +73,18 @@ export class DatatugBoardService {
 
   createNewBoard(request: CreateNamedRequest): Observable<IProjBoard> {
     const { projectRef } = request;
+    if (isSharedProjectRef(projectRef))
+      return throwError(
+        () =>
+          new Error(
+            'Open Boards and choose an environment to create a hosted board.',
+          ),
+      );
     if (isGithubStoreId(projectRef.storeId)) {
       return throwError(() => new Error(GITHUB_READ_ONLY_MESSAGE));
     }
-    const service = this.sneatApiServiceFactory.getSneatApiService(
-      projectRef.storeId,
-    );
-    return service.post<ICreateProjectItemRequest, { id: string }>(
-      `/datatug/boards/create_board?project=${projectRef.projectId}&store=${projectRef.storeId}`,
+    return this.sneatApiService.post<ICreateProjectItemRequest, { id: string }>(
+      `datatug/boards/create_board?project=${projectRef.projectId}&store=${projectRef.storeId}`,
       { title: request.name, folder: '~' },
       {
         params: { project: projectRef.projectId },

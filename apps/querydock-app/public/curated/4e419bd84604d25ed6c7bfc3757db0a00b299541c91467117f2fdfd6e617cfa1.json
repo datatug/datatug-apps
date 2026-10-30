@@ -1,0 +1,1 @@
+{"id":"filter-aggregate","name":"Keep customers whose total exceeds 45","parameters":{},"sql":"SELECT CustomerId, COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice\nGROUP BY CustomerId\nHAVING SUM(Total) > 45\nORDER BY CustomerId;"}

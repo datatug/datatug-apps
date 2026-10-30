@@ -1,5 +1,16 @@
-import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { CardLookupService } from '../../../cards/card-lookup.service';
+import { ProjectCardsService } from '../../../cards/project-cards.service';
+import {
+  Component,
+  CUSTOM_ELEMENTS_SCHEMA,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router } from '@angular/router';
 import { NavController } from '@ionic/angular';
@@ -22,6 +33,32 @@ import { DatatugNavContextService } from '../../../services/nav/datatug-nav-cont
 import { ProjectService } from '../../../services/project/project.service';
 import { AgentService } from '../../../services/repo/agent.service';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
+
+@Component({ selector: 'sneat-datatug-sql', standalone: true, template: '' })
+class SqlEditorHostStub {
+  readonly sql = input('');
+  readonly readonly = input(false);
+  readonly disabled = input(false);
+  readonly sqlChanged = output<string>();
+}
+
+function sqlEditorTemplate(): string {
+  const template = readFileSync(
+    resolve(
+      'libs/datatug/main/src/lib/pages/signed-in/env-db-table/env-db-table.page.html',
+    ),
+    'utf8',
+  );
+  const start = template.indexOf('<ion-item class="sql-editor');
+  const end = template.indexOf('</ion-item>', start);
+  if (start < 0 || end < 0) {
+    throw new Error(
+      'Could not locate the maintained database SQL editor fragment.',
+    );
+  }
+  return template.slice(start, end + '</ion-item>'.length);
+}
 
 function agentContextStub(securityContextId: string | undefined = 'sctx-1') {
   return {
@@ -47,6 +84,15 @@ function activatedRouteStub() {
   };
 }
 
+// The page provides its own CardLookupService; these specs replace the component's providers.
+const cardTestProviders = [
+  CardLookupService,
+  {
+    provide: ProjectCardsService,
+    useValue: { listCards: vi.fn(() => of([])), getCard: vi.fn() },
+  },
+];
+
 describe('EnvDbTablePage', () => {
   let component: EnvDbTablePageComponent;
   let fixture: ComponentFixture<EnvDbTablePageComponent>;
@@ -56,13 +102,7 @@ describe('EnvDbTablePage', () => {
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: activatedRouteStub(),
@@ -95,12 +135,13 @@ describe('EnvDbTablePage', () => {
           useValue: { navigate: vi.fn(() => Promise.resolve(true)) },
         },
         { provide: AgentContextService, useValue: agentContextStub() },
+        ...cardTestProviders,
       ],
     })
       .overrideComponent(EnvDbTablePageComponent, {
         set: {
-          imports: [],
-          template: '',
+          imports: [SqlEditorHostStub],
+          template: sqlEditorTemplate(),
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
@@ -111,16 +152,95 @@ describe('EnvDbTablePage', () => {
     component = fixture.componentInstance;
   });
 
+  it('renders the shared SQL editor as a read-only source viewer', () => {
+    const template = readFileSync(
+      resolve(
+        'libs/datatug/main/src/lib/pages/signed-in/env-db-table/env-db-table.page.html',
+      ),
+      'utf8',
+    );
+    expect(template).toContain(
+      '<sneat-datatug-sql [sql]="sql" [readonly]="true"',
+    );
+    expect(template).not.toContain('<code-editor');
+  });
+
+  it('mounts the maintained SQL source as read-only without a change handler', () => {
+    fixture.detectChanges();
+
+    const sqlEditor = fixture.debugElement.query(
+      By.directive(SqlEditorHostStub),
+    );
+    expect(sqlEditor).not.toBeNull();
+    expect(sqlEditor.componentInstance.sql()).toBe('select * from');
+    expect(sqlEditor.componentInstance.readonly()).toBe(true);
+    expect(sqlEditor.componentInstance.disabled()).toBe(false);
+    sqlEditor.componentInstance.sqlChanged.emit('SELECT 1;');
+    fixture.detectChanges();
+    expect(component.sql).toBe('select * from');
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  describe('opened from a card link (REQ:table-identity)', () => {
+    function linkRoute(tableType: string, query: Record<string, string>) {
+      const params: Record<string, string> = {
+        storeId: 'http-127.0.0.1:8989',
+        projectId: 'demo',
+        environmentId: 'local',
+        dbCatalogId: 'chinook',
+        tableType,
+      };
+      const paramMap = { get: (k: string) => params[k] ?? null, keys: Object.keys(params) };
+      const queryParamMap = { get: (k: string) => query[k] ?? null, keys: Object.keys(query) };
+      const snapshot = { paramMap, queryParamMap, params, pathFromRoot: [] as unknown[] };
+      snapshot.pathFromRoot = [snapshot];
+      return { snapshot, paramMap: of(paramMap), queryParamMap: of(queryParamMap) };
+    }
+
+    function create(tableType: string, query: Record<string, string>) {
+      // The suite's route stub is a plain object: point it at this link's address before the page reads it.
+      Object.assign(TestBed.inject(ActivatedRoute), linkRoute(tableType, query));
+      return TestBed.createComponent(EnvDbTablePageComponent).componentInstance;
+    }
+
+    it('reads the segment as the whole name when schema is present, and opens on the metadata', () => {
+      const page = create('a.b', { schema: '' });
+            expect(page.tab).toBe('columns');
+      expect(page.tableRef()).toEqual({
+        storeId: 'http-127.0.0.1:8989',
+        project: 'demo',
+        env: 'local',
+        source: 'chinook',
+        table: { schema: '', name: 'a.b' },
+      });
+    });
+
+    it('opens a schemaless Album, which used to become schema "Album" with no name', () => {
+      const page = create('Album', { schema: '' });
+      expect(page.tableRef()?.table).toEqual({ schema: '', name: 'Album' });
+    });
+
+    it('keeps the dotted reading and the grid for an in-app address with no schema', () => {
+      const page = create('main.Album', {});
+      expect(page.tableRef()?.table).toEqual({ schema: 'main', name: 'Album' });
+      expect(page.tab).toBe('grid');
+    });
+  });
+
 });
 
 // REQ:semantic-markers-in-grid, REQ:context-basket (INTEGRATION.md §2-3).
 describe('EnvDbTablePage — semantic markers and cell selection', () => {
   let component: EnvDbTablePageComponent;
   let getSemanticColumnsMock: ReturnType<typeof vi.fn>;
-  let routerMock: { navigate: ReturnType<typeof vi.fn> };
+  let logErrorMock: ReturnType<typeof vi.fn>;
+  let routerMock: {
+    navigate: ReturnType<typeof vi.fn>;
+    navigateByUrl: ReturnType<typeof vi.fn>;
+  };
 
   const project: IProjectContext = {
     ref: { storeId: 'localhost:8989', projectId: 'demo-project' },
@@ -130,20 +250,24 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
     name: 'Customer',
     meta: {
       name: 'Customer',
+      dbType: 'BASE TABLE',
       schema: 'main',
       columns: [
         { name: 'CustomerId', dbType: 'integer' },
         { name: 'FirstName', dbType: 'string' },
       ],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any,
+    },
   };
 
   async function createComponent(
     semanticColumns: unknown[] = [],
   ): Promise<EnvDbTablePageComponent> {
     getSemanticColumnsMock = vi.fn(() => of({ columns: semanticColumns }));
-    routerMock = { navigate: vi.fn(() => Promise.resolve(true)) };
+    logErrorMock = vi.fn();
+    routerMock = {
+      navigate: vi.fn(() => Promise.resolve(true)),
+      navigateByUrl: vi.fn(() => Promise.resolve(true)),
+    };
     await TestBed.configureTestingModule({
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -151,7 +275,7 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
         {
           provide: ErrorLogger,
           useValue: {
-            logError: vi.fn(),
+            logError: logErrorMock,
             logErrorHandler: vi.fn(() => vi.fn()),
           },
         },
@@ -187,6 +311,7 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
         },
         { provide: Router, useValue: routerMock },
         { provide: AgentContextService, useValue: agentContextStub() },
+        ...cardTestProviders,
       ],
     })
       .overrideComponent(EnvDbTablePageComponent, {
@@ -309,10 +434,12 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
   // there is no second, parallel cell-click mechanism left beside the context panel.
   it('does not select an FK-backed cell that the server has not mapped semantically', async () => {
     component = await createComponent([]);
+    const meta = table.meta;
+    if (!meta) throw new Error('Expected the fixture table metadata');
     component.table = {
       ...table,
       meta: {
-        ...(table.meta as Record<string, unknown>),
+        ...meta,
         foreignKeys: [
           {
             name: 'FK_Customer_Country',
@@ -320,8 +447,7 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
             refTable: { schema: 'main', name: 'Country' },
           },
         ],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
+      },
     };
 
     const cellEl = document.createElement('div');
@@ -332,6 +458,115 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
     component.onGridRowClick(event, row);
 
     expect(component.selection()).toBeUndefined();
+  });
+
+  describe('project cards for the clicked cell', () => {
+    const lookupOf = (c: EnvDbTablePageComponent) =>
+      (c as unknown as { cardLookup: CardLookupService }).cardLookup;
+
+    it('looks cards up by physical table and column with the meaning from the semantic mapping', async () => {
+      component = await createComponent([
+        { column: 'CustomerId', entity: 'Customer', field: 'ID', provenance: 'declared' },
+      ]);
+      component.onGridCellSelected({
+        row: {},
+        column: { field: 'CustomerId' },
+        rowData: { CustomerId: 5, Name: 'Ann' },
+      });
+
+      const cell = lookupOf(component).cell();
+      expect(cell?.identity).toEqual({
+        table: `${component.table?.schema}.${component.table?.name}`,
+        column: 'CustomerId',
+        entity: { entity: 'Customer', field: 'ID' },
+      });
+      expect(cell?.value).toBe(5);
+      expect(cell?.row).toEqual({ CustomerId: 5, Name: 'Ann' });
+    });
+
+    it('takes the meaning from the foreign key when the column has no semantic mapping', async () => {
+      component = await createComponent([]);
+      const meta = table.meta;
+      if (!meta) throw new Error('Expected the fixture table metadata');
+      component.table = {
+        ...table,
+        meta: {
+          ...meta,
+          foreignKeys: [
+            {
+              name: 'FK_Customer_Country',
+              columns: ['CountryId'],
+              refTable: { schema: 'main', name: 'Country' },
+            },
+          ],
+        },
+      };
+      component.onGridCellSelected({
+        row: {},
+        column: { field: 'CountryId' },
+        rowData: { CountryId: 7 },
+      });
+      expect(component.selection()).toBeUndefined();
+      expect(lookupOf(component).cell()?.identity.entity).toEqual({
+        entity: 'Country',
+        field: 'CountryId',
+      });
+    });
+
+    it('looks cards up from one source: a click selects semantically, the cell selection feeds the cards', async () => {
+      component = await createComponent([
+        { column: 'CustomerId', entity: 'Customer', field: 'ID', provenance: 'declared' },
+      ]);
+      const select = vi.spyOn(lookupOf(component), 'select');
+      const cellEl = document.createElement('div');
+      cellEl.setAttribute('tabulator-field', 'CustomerId');
+      component.onGridRowClick(
+        { target: cellEl } as unknown as Event,
+        { getData: () => ({ CustomerId: 5 }) },
+      );
+      expect(component.selection()?.value).toBe(5);
+      expect(select).not.toHaveBeenCalled();
+      component.onGridCellSelected({ row: {}, column: { field: 'CustomerId' }, rowData: { CustomerId: 5 } });
+      expect(select).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks cards up when the grid selects a cell by keyboard or touch, anchored on that cell', async () => {
+      component = await createComponent([
+        { column: 'CustomerId', entity: 'Customer', field: 'ID', provenance: 'declared' },
+      ]);
+      const element = document.createElement('div');
+      element.getBoundingClientRect = () => ({ left: 40, bottom: 90 }) as DOMRect;
+      const row = { getCell: vi.fn(() => ({ getElement: () => element })) };
+      component.onGridCellSelected({
+        row,
+        column: { field: 'CustomerId' },
+        rowData: { CustomerId: 9, Name: 'Bob' },
+      });
+      const cell = lookupOf(component).cell();
+      expect(row.getCell).toHaveBeenCalledWith('CustomerId');
+      expect(cell?.value).toBe(9);
+      expect(cell?.identity.entity).toEqual({ entity: 'Customer', field: 'ID' });
+      expect(cell?.anchor).toEqual({ x: 40, y: 90 });
+      // a grid that cannot say where the cell is still selects it
+      component.onGridCellSelected({
+        row: {},
+        column: { field: 'CustomerId' },
+        rowData: { CustomerId: 10 },
+      });
+      expect(lookupOf(component).cell()?.value).toBe(10);
+      expect(lookupOf(component).cell()?.anchor).toBeUndefined();
+    });
+
+    it('opens the side pane for a matching card even without a semantic selection, and closing hides it', async () => {
+      component = await createComponent([]);
+      const lookup = lookupOf(component);
+      expect(component.paneOpen()).toBe(false);
+      lookup.resolvedCell.set({ identity: { column: 'x' }, value: 1 });
+      lookup.matches.set([{ card: { id: 'c', title: 'C' }, parameterId: 'p', rank: 4 }]);
+      expect(component.paneOpen()).toBe(true);
+      component.closeContextPanel();
+      expect(component.paneOpen()).toBe(false);
+    });
   });
 
   it('closeContextPanel clears the selection', async () => {
@@ -375,17 +610,9 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
       state: 'runnable',
     });
 
-    expect(routerMock.navigate).toHaveBeenCalledWith(
-      [
-        '/store',
-        'localhost:8989',
-        'project',
-        'demo-project',
-        'query',
-        'customer-invoices',
-      ],
+    expect(routerMock.navigateByUrl).toHaveBeenCalledWith(
+      '/store/localhost:8989/project/demo-project/query/customer-invoices?id=customer-invoices',
       {
-        queryParams: { id: 'customer-invoices' },
         state: {
           bindings: [
             {
@@ -413,26 +640,72 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
       state: 'runnable',
     });
 
-    expect(routerMock.navigate).toHaveBeenCalledWith(
-      [
-        '/store',
-        'localhost:8989',
-        'project',
-        'demo-project',
-        'query',
-        // A single, `%2F`-encoded segment — an un-encoded `customers/customer-invoices`
-        // here would split into two path segments and never match the
-        // `query/:queryId` route (single param).
-        'customers%2Fcustomer-invoices',
-      ],
+    // A single, `%2F`-encoded segment — an un-encoded `customers/customer-invoices` here would split into two path
+    // segments and never match the `query/:queryId` route (single param) — and the raw id as the `id` query value.
+    expect(routerMock.navigateByUrl).toHaveBeenCalledWith(
+      '/store/localhost:8989/project/demo-project/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices',
       {
-        queryParams: { id: 'customers/customer-invoices' },
         state: {
           bindings: [],
           targets: [],
           selectedSource: undefined,
         },
       },
+    );
+  });
+
+  // G-A1c: the query page is at the address `projectUrl()` writes, a GitHub project's short address included.
+  it.each([
+    [
+      'a GitHub project',
+      { storeId: 'github.com', projectId: 'chinook-demo@datatug@' },
+      '/project/github.com/datatug/chinook-demo/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices',
+    ],
+    [
+      'a GitHub project in a folder',
+      { storeId: 'github', projectId: 'r@o@d' },
+      '/project/github.com/o/r/d/-/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices',
+    ],
+  ])(
+    'onOpenQuery opens the query of %s at its address',
+    async (_name, ref, address) => {
+      component = await createComponent();
+      component.project = { ref };
+
+      component.onOpenQuery({
+        queryId: 'customers/customer-invoices',
+        bindings: [],
+        targets: [],
+        state: 'runnable',
+      });
+
+      expect(routerMock.navigateByUrl).toHaveBeenCalledWith(
+        address,
+        expect.any(Object),
+      );
+      expect(logErrorMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('onOpenQuery navigates nowhere, and says so, for a project that has no exact address', async () => {
+    component = await createComponent();
+    component.project = {
+      ref: { storeId: 'localhost:8989', projectId: '50%' },
+    };
+
+    component.onOpenQuery({
+      queryId: 'customer-invoices',
+      bindings: [],
+      targets: [],
+      state: 'runnable',
+    });
+
+    expect(routerMock.navigateByUrl).not.toHaveBeenCalled();
+    expect(logErrorMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('no exact address'),
+      }),
+      'Failed to open query',
     );
   });
 
@@ -447,7 +720,7 @@ describe('EnvDbTablePage — semantic markers and cell selection', () => {
       state: 'runnable',
     });
 
-    expect(routerMock.navigate).not.toHaveBeenCalled();
+    expect(routerMock.navigateByUrl).not.toHaveBeenCalled();
   });
 });
 
@@ -500,13 +773,7 @@ describe('EnvDbTablePage — row fetch fires without table.meta', () => {
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: routeStubWithDb('chinook-local'),
@@ -539,6 +806,7 @@ describe('EnvDbTablePage — row fetch fires without table.meta', () => {
           useValue: { navigate: vi.fn(() => Promise.resolve(true)) },
         },
         { provide: AgentContextService, useValue: agentContextStub() },
+        ...cardTestProviders,
       ],
     })
       .overrideComponent(EnvDbTablePageComponent, {
@@ -593,13 +861,7 @@ describe('EnvDbTablePage — row fetch fires without table.meta', () => {
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: routeStubWithDb('chinook-local'),
@@ -632,6 +894,7 @@ describe('EnvDbTablePage — row fetch fires without table.meta', () => {
           useValue: { navigate: vi.fn(() => Promise.resolve(true)) },
         },
         { provide: AgentContextService, useValue: agentContextStub() },
+        ...cardTestProviders,
       ],
     })
       .overrideComponent(EnvDbTablePageComponent, {
@@ -706,13 +969,7 @@ describe('EnvDbTablePage — table page states the applied limitations (J4)', ()
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: routeStubWithDb('chinook-local'),
@@ -745,6 +1002,7 @@ describe('EnvDbTablePage — table page states the applied limitations (J4)', ()
           useValue: { navigate: vi.fn(() => Promise.resolve(true)) },
         },
         { provide: AgentContextService, useValue: agentContextStub() },
+        ...cardTestProviders,
       ],
     })
       .overrideComponent(EnvDbTablePageComponent, {
@@ -834,13 +1092,7 @@ describe('EnvDbTablePage — semantic columns wait for the security-context scop
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: activatedRouteStub(),
@@ -876,6 +1128,7 @@ describe('EnvDbTablePage — semantic columns wait for the security-context scop
           useValue: { navigate: vi.fn(() => Promise.resolve(true)) },
         },
         { provide: AgentContextService, useValue: agentContext },
+        ...cardTestProviders,
       ],
     })
       .overrideComponent(EnvDbTablePageComponent, {
@@ -933,13 +1186,7 @@ describe('EnvDbTablePage dependency injection', () => {
       imports: [EnvDbTablePageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -965,6 +1212,8 @@ describe('EnvDbTablePage dependency injection', () => {
         },
         { provide: HttpClient, useValue: { get: vi.fn(() => of({})) } },
         { provide: Firestore, useValue: {} },
+        // Component-level providers are not in play for `new` in an injection context.
+        ...cardTestProviders,
       ],
     });
   });

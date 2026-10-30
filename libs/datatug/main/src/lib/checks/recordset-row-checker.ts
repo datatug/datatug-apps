@@ -1,22 +1,28 @@
 import { IRecordsetCheckResults, IRecordsetResult } from '../dto/execute';
 import {
   IRecordsetCheckDef,
+  IRecordsetMaxCountCheckDef,
   IRecordsetMinCountCheckDef,
 } from '../models/definition/checks/recordset-checks';
 import { IRecordsetDef } from '../models/definition/recordset';
 import { IRecordsetCheck } from './recordset/interfaces';
+import { IValueCheckResult } from './values/interfaces';
 import {
   RecordsetMaxCountCheck,
   RecordsetMinCountCheck,
 } from './recordset/count-checks';
 import { newFieldCheckFromDef } from './values/mapper';
 
+interface IRecordsetCheckResultsWithCells extends IRecordsetCheckResults {
+  byColumn: Record<number, Record<number, IValueCheckResult[]>>;
+}
+
 export function checkRecordsetResult(
   def: IRecordsetDef,
   result: IRecordsetResult,
 ): IRecordsetCheckResults {
   const checks = def.checks?.map(newRecordsetCheckFromDef);
-  const results: IRecordsetCheckResults = {
+  const results: IRecordsetCheckResultsWithCells = {
     recordset: checks?.map((check) => check.checkRecordsetResult(result)) || [],
     byColumn: {},
   };
@@ -54,7 +60,7 @@ export const newRecordsetCheckFromDef = (
     case 'min':
       return new RecordsetMinCountCheck(def as IRecordsetMinCountCheckDef);
     case 'max':
-      return new RecordsetMaxCountCheck(def as IRecordsetMinCountCheckDef);
+      return new RecordsetMaxCountCheck(def as IRecordsetMaxCountCheckDef);
     default:
       throw new Error(`unknown recordset check type: ${def.type}`);
   }

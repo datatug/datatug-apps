@@ -1,3 +1,4 @@
+@use '../../../libs/querydock-ui/src/lib/palette';
 /*
  * App Global CSS
  * ----------------------------------------------------------------------------
@@ -17,6 +18,7 @@
 @import '@ionic/angular/css/structure.css';
 @import '@ionic/angular/css/typography.css';
 @import '@ionic/angular/css/display.css';
+@import '@ionic/angular/css/palettes/dark.class.css';
 
 /* Optional CSS utils that can be commented out */
 @import '@ionic/angular/css/padding.css';
@@ -24,6 +26,139 @@
 @import '@ionic/angular/css/text-alignment.css';
 @import '@ionic/angular/css/text-transformation.css';
 @import '@ionic/angular/css/flex-utils.css';
+
+// Firebase Auth adds this passive text warning above the emulator UI.
+// Keep it visible without blocking the controls underneath it.
+p.firebase-emulator-warning {
+  pointer-events: none;
+}
+
+:root {
+  --ion-background-color: #ffffff;
+  --ion-background-color-rgb: 255, 255, 255;
+  --ion-text-color: #000000;
+  --ion-text-color-rgb: 0, 0, 0;
+  color-scheme: light;
+  // Secondary text. Ionic's `--ion-color-medium` is ~3:1 on white and ~5:1 on
+  // the dark surfaces; this one is >= 6:1 on both. Use it for any muted text.
+  --dt-text-muted: #5b5e66;
+  // Query type badges: one muted hue per type, validated as a categorical set
+  // (dataviz validate_palette.js, light and dark), dark enough that white badge
+  // text keeps >= 4.5:1. TugQL, DataTug's native format, is the muted brand
+  // primary; SQL is a neighbouring teal-blue, still well apart (normal-vision
+  // dE >= 15.5, CVD dE >= 9.7). Chroma sits just under the chart floor on
+  // purpose: badges are muted and always carry their text. Unknown: grey.
+  --datatug-query-type-tugql: color-mix(
+    in srgb,
+    var(--ion-color-primary) 75%,
+    #3a3f4a
+  );
+  --datatug-query-type-sql: #007480;
+  --datatug-query-type-http: #a8461c;
+  --datatug-query-type-other: #5f6368;
+  --datatug-query-type-text: #ffffff;
+  --fb-ok-bg: #e9f5ed;
+  --fb-err-bg: #fff0ee;
+  --fb-err-fg: #932d24;
+  --fb-unk-bg: #fff4da;
+  --fb-unk-fg: #73500d;
+  --fb-ok-fg: inherit;
+  // Panel palette `--p-*` for self-styled panels (board tutorial, held results; short names keep component styles
+  // inside their size budget): s surface, f text, b border, m/m2 muted, l label, a accent, k link, u subtle, r row,
+  // e error, cb/cg/ch control border/fill/hover, nb/nf/ne notice, ob/of ok, t track, fa faint, ib input border,
+  // tp/tb/ts/te/tl/tr/td/ti/th tutorial panel parts, x axis, o soft. Light values here; dark values below.
+  --p-a: #30557a;
+  --p-x: #6f8098;
+  --p-b: #dce5ef;
+  --p-cg: #f6f9fc;
+  --p-cb: #a9bad0;
+  --p-ch: #eaf1fa;
+  --p-e: #a61b1b;
+  --p-fa: #f8fafc;
+  --p-f: #17213a;
+  --p-ib: #ced9e7;
+  --p-l: #34455c;
+  --p-k: #174b7c;
+  --p-m: #43536a;
+  --p-m2: #596b84;
+  --p-nb: #fff6e8;
+  --p-ne: #a95f00;
+  --p-nf: #573500;
+  --p-ob: #d9f4ef;
+  --p-of: #145750;
+  --p-r: #e7edf4;
+  --p-o: #edf1f6;
+  --p-u: #f3f7fb;
+  --p-s: #fff;
+  --p-t: #e8eff7;
+  --p-tb: #c8d9e9;
+  --p-td: #97b3d1;
+  --p-te: #356393;
+  --p-th: #e4f0fc;
+  --p-ti: #7b99b8;
+  --p-tl: #d6e2ee;
+  --p-tp: #f5f9fd;
+  --p-tr: #e5edf4;
+  --p-ts: #465b72;
+}
+
+html,
+body,
+ion-split-pane {
+  background-color: var(--ion-background-color);
+}
+
+.ion-palette-dark {
+  color-scheme: dark;
+  --dt-text-muted: #b8bac2;
+  --datatug-query-type-tugql: color-mix(
+    in srgb,
+    var(--ion-color-primary) 65%,
+    #1e2230
+  );
+  --datatug-query-type-sql: #008170;
+  --datatug-query-type-http: #a95632;
+  --datatug-query-type-other: #62666b;
+  --fb-ok-bg: #14301f;
+  --fb-err-bg: #3d1a17;
+  --fb-err-fg: #ffb4ab;
+  --fb-unk-bg: #3a2e12;
+  --fb-unk-fg: #ffd9a0;
+  --fb-ok-fg: #d7f2df;
+  --p-a: #9cc8f5;
+  --p-x: #8d9bb0;
+  --p-b: #3d4048;
+  --p-cg: #2a2c31;
+  --p-cb: #7c828f;
+  --p-ch: #34373d;
+  --p-e: #ff8a8a;
+  --p-fa: #26282c;
+  --p-f: #f2f2f2;
+  --p-ib: #4a4f5a;
+  --p-l: #d0d2d8;
+  --p-k: #9cc8f5;
+  --p-m: #b8bac2;
+  --p-m2: #b8bac2;
+  --p-nb: #3a2e12;
+  --p-ne: #e0a040;
+  --p-nf: #ffd9a0;
+  --p-ob: #123a35;
+  --p-of: #7fe0d2;
+  --p-r: #34373d;
+  --p-o: #2a2c31;
+  --p-u: #26282c;
+  --p-s: var(--ion-card-background, #1e1e1e);
+  --p-t: #34373d;
+  --p-tb: #3d4048;
+  --p-td: #5a6f88;
+  --p-te: #6f9fd0;
+  --p-th: #34425a;
+  --p-ti: #6b7e96;
+  --p-tl: #3d4048;
+  --p-tp: #25282d;
+  --p-tr: #34373d;
+  --p-ts: #b8bac2;
+}
 
 // Padding-less grid for page layout (`.ion-grid-layout`): the grid, its rows
 // and its columns add no padding or margin, so cards placed in the columns
@@ -49,8 +184,418 @@
 
 //@import '../../../styles/sneat';
 
+// Page headers use a neutral surface across routed pages and dialogs.
+ion-header > ion-toolbar {
+  --background: var(--ion-color-light);
+}
+
+// Section labels in lists use the same light background throughout DataTug.
+ion-item-divider,
+ion-list-header {
+  --background: var(--ion-color-light);
+  background: var(--ion-color-light);
+}
+
 ion-item ion-buttons[slot='end'] {
   margin-right: -1em; // TODO: Replace this dirty workaround with proper fix
+}
+
+/* Syntax colors for the read-only SQL preview; the editor uses its local CM theme. */
+.author-sql-preview .tugql-token-keyword {
+  color: var(--tugql-keyword, #174f91);
+  font-weight: 700;
+}
+
+.author-sql-preview .tugql-token-parameter {
+  color: var(--tugql-parameter, #713f8f);
+  font-weight: 650;
+}
+
+.author-sql-preview .tugql-token-string {
+  color: var(--tugql-string, #17623a);
+}
+
+.author-sql-preview .tugql-token-number {
+  color: var(--tugql-number, #854d0e);
+}
+
+.author-sql-preview .tugql-token-comment {
+  color: var(--tugql-comment, #57534e);
+  font-style: italic;
+}
+
+.author-sql-preview .tugql-token-identifier {
+  color: var(--ion-color-dark, #1f2937);
+}
+
+.author-sql-preview .tugql-token-operator,
+.author-sql-preview .tugql-token-punctuation {
+  color: var(--ion-color-dark-shade, #334155);
+}
+
+.ion-palette-dark .author-sql-preview {
+  --ion-background-color: #121212;
+  --ion-color-dark: #f8fafc;
+  --ion-color-dark-shade: #e2e8f0;
+  --tugql-keyword: #93c5fd;
+  --tugql-parameter: #d8b4fe;
+  --tugql-string: #86efac;
+  --tugql-number: #fcd34d;
+  --tugql-comment: #cbd5e1;
+}
+
+@media (forced-colors: active) {
+  .author-sql-preview .tugql-token-keyword {
+    color: LinkText;
+    text-decoration: underline;
+  }
+
+  .author-sql-preview .tugql-token-parameter {
+    color: CanvasText;
+    text-decoration: underline dashed;
+  }
+
+  .author-sql-preview .tugql-token-string {
+    color: CanvasText;
+    text-decoration: underline dotted;
+  }
+
+  .author-sql-preview .tugql-token-number {
+    color: CanvasText;
+    font-weight: 700;
+  }
+
+  .author-sql-preview .tugql-token-comment {
+    color: GrayText;
+  }
+}
+
+// Give DataTug modal dialogs and explicitly marked form popovers a roomy
+// viewport-relative default. Selection popovers keep Ionic's compact sizing.
+ion-modal,
+ion-popover.datatug-dialog {
+  --width: min(90vw, calc(100vw - 2rem));
+  --max-width: calc(100vw - 2rem);
+  --max-height: calc(100dvh - 2rem);
+}
+
+// Project names are user data and can be long; make the selector popover wide
+// enough for them and use Ionic's rich-option layout so labels wrap in full.
+ion-popover.menu-project-options {
+  --width: min(24rem, calc(100vw - 2rem));
+  --max-width: calc(100vw - 2rem);
+}
+
+// Keep the new-project form actions visible while Ionic scrolls long content.
+ion-popover.datatug-dialog sneat-datatug-new-project-form ion-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--ion-background-color, #fff);
+  border-top: 1px solid var(--ion-color-light-shade);
+}
+
+ion-popover.datatug-dialog sneat-datatug-new-project-form ion-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+ion-popover.datatug-dialog
+  sneat-datatug-new-project-form
+  ion-footer
+  ion-button {
+  margin: 0;
+  position: static !important;
+}
+
+// Keep JOIN controls under the Chat layout while sharing the app stylesheet budget.
+.chat-workspace-layout {
+  .join-candidates {
+    border-top: 1px solid var(--ion-color-light-shade);
+    margin-top: 0.75rem;
+    padding-top: 0.6rem;
+  }
+
+  .join-candidates:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+  }
+
+  .join-candidates h3,
+  .join-details h3 {
+    font-size: 0.95rem;
+    margin: 0 0 0.35rem;
+  }
+
+  .join-source-row {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.25rem 0;
+  }
+
+  .join-source-row > strong {
+    font-size: 0.8rem;
+    min-width: 7rem;
+  }
+
+  .join-edges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+  }
+
+  .join-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-top: 0.4rem;
+  }
+
+  .join-candidates ion-button {
+    margin: 0;
+  }
+
+  .join-hint,
+  .join-empty,
+  .join-details p {
+    color: var(--dt-text-muted);
+    font-size: 0.78rem;
+  }
+
+  .join-hint {
+    margin-left: 0.5rem;
+  }
+
+  .join-details {
+    border-bottom: 1px solid var(--ion-color-light-shade);
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+}
+
+// Chat workspace panel, docks, saved selections, result metrics and the composer. Scoped to the page host and kept
+// here, like the JOIN controls above, so the page's own component stylesheet stays well under its budget.
+sneat-datatug-chat-page {
+  .workspace-panel {
+    border-left: 1px solid var(--ion-color-light-shade);
+    display: flex;
+    flex: 0 0 360px;
+    flex-direction: column;
+    max-width: 60%;
+    min-width: 280px;
+    overflow: auto;
+    resize: horizontal;
+
+    ion-segment {
+      flex: 0 0 auto;
+    }
+  }
+
+  .workspace-body {
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 0.75rem;
+
+    ion-item {
+      --padding-start: 0.35rem;
+    }
+
+    ion-item p {
+      color: var(--dt-text-muted);
+      font-size: 0.8rem;
+    }
+  }
+
+  .workspace-group-label {
+    color: var(--dt-text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin: 1rem 0 0.25rem;
+    text-transform: uppercase;
+  }
+
+  .workspace-empty {
+    color: var(--dt-text-muted);
+    padding: 1rem 0.5rem;
+  }
+
+  .workspace-actions,
+  .result-actions,
+  .dock-title,
+  .attachment-chips {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .dock-title {
+    justify-content: space-between;
+  }
+
+  .dock-item {
+    border-bottom: 1px solid var(--ion-color-light-shade);
+    padding: 0.5rem 0 1rem;
+  }
+
+  .workspace-grid {
+    height: 230px;
+    width: 100%;
+  }
+
+  .selected-fields > div {
+    border-bottom: 1px solid var(--ion-color-light-shade);
+    display: grid;
+    gap: 0.5rem;
+    grid-template-columns: minmax(90px, 1fr) 2fr;
+    padding: 0.45rem 0;
+  }
+
+  .selected-fields dt {
+    color: var(--dt-text-muted);
+  }
+
+  .selected-fields dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .attachment-chips {
+    padding: 0 0.25rem 0.4rem;
+  }
+
+  .metrics-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  }
+
+  .metric {
+    background: var(--ion-color-light);
+    border-radius: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    padding: 0.85rem;
+
+    span {
+      color: var(--dt-text-muted);
+      font-size: 0.8rem;
+    }
+
+    strong {
+      font-size: 1.2rem;
+    }
+  }
+
+  .composer-footer {
+    border-top: 1px solid var(--ion-color-light-shade);
+    margin-bottom: 20px;
+
+    ion-toolbar {
+      --padding-bottom: 0.6rem;
+      --padding-start: 0.75rem;
+      --padding-end: 0.75rem;
+      --padding-top: 0.6rem;
+    }
+  }
+
+  .composer-grid ion-row {
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  // One block inside the footer toolbar: iOS lays a toolbar's children out in a row, which squeezed the
+  // status text, the composer and the status bar into three narrow columns on phones.
+  .composer-body {
+    min-width: 0;
+    width: 100%;
+  }
+
+  // Four workspace tabs share the panel's 280-360px width; keep each label whole instead of clipping it.
+  .workspace-tabs ion-segment-button {
+    --padding-start: 4px;
+    --padding-end: 4px;
+    font-size: 0.75rem;
+    letter-spacing: 0;
+    min-width: 0;
+  }
+
+  .composer-question {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .composer-provider {
+    flex: 0 0 116px;
+  }
+
+  .composer-send {
+    flex: 0 0 104px;
+  }
+
+  .composer-input-item {
+    --background: var(--ion-color-light);
+    --inner-padding-end: 0;
+    --padding-start: 0;
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.6rem;
+
+    ion-input {
+      --padding-start: 0.75rem;
+      --padding-end: 0.75rem;
+      min-width: 0;
+    }
+  }
+
+  .provider-select {
+    --padding-start: 0.5rem;
+    --padding-end: 0.5rem;
+    background: var(--ion-color-light);
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.6rem;
+    min-height: 2.8rem;
+    width: 100%;
+  }
+
+  .composer-send ion-button {
+    --padding-start: 0.85rem;
+    --padding-end: 0.85rem;
+    margin: 0;
+    width: 100%;
+  }
+
+  @media (max-width: 540px) {
+    .workspace-panel {
+      border-left: 0;
+      border-top: 1px solid var(--ion-color-light-shade);
+      flex-basis: 45%;
+      max-width: none;
+      min-width: 0;
+      resize: none;
+    }
+
+    .composer-grid ion-row {
+      flex-wrap: wrap;
+    }
+
+    // The question takes the whole first line; provider and Send share the next one.
+    .composer-question {
+      flex: 1 1 100%;
+      max-width: 100%;
+    }
+
+    .composer-provider {
+      flex: 1 1 0;
+    }
+
+    .composer-send ion-button {
+      min-width: 0;
+    }
+  }
 }
 
 // S159 (founder screenshot, 2026-09-10): "Storegithub.com" rendered with no
@@ -85,6 +630,24 @@ ion-select {
   max-width: 100% !important; // https://forum.ionicframework.com/t/ion-option-in-ion-select-doesnt-use-full-width/148256
 }
 
+// Ionic's md-mode `ion-list` carries 8px of top/bottom padding (`.list-md`),
+// and its `ion-card .list-md` rule zeroes only the margins — not that padding.
+// A list that is a card's first child therefore painted a strip of card
+// background above its first row (the white band above gray card headers).
+// Header rows now sit directly under `ion-card`; this keeps any remaining card
+// row lists flush too, including ones whose header row is a divider.
+ion-card > ion-list:is(.list-md, .list-ios) {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+// Project overview cards keep dividers between rows, never beneath their final row.
+sneat-datatug-project ion-card > ion-item:last-child,
+sneat-datatug-project ion-card > ion-list > ion-item:last-child {
+  --border-width: 0;
+  --inner-border-width: 0;
+}
+
 // REQ:semantic-markers-in-grid — env-db-table.page.ts embeds this exact markup (icon
 // + class) directly into a Tabulator column's `title` HTML string (see
 // columnTitleWithMarker() there), because that content is injected via
@@ -97,7 +660,7 @@ ion-select {
 .semantic-marker {
   font-size: 0.8rem;
   vertical-align: middle;
-  color: var(--ion-color-medium, #92949c);
+  color: var(--dt-text-muted, #92949c);
   margin-inline-start: 4px;
 
   &--inferred {
@@ -111,5 +674,476 @@ ion-select {
 // <div class="ion-page">, so it needs an explicit width.
 .context-panel-pane {
   max-width: 360px;
-  border-inline-start: 1px solid var(--ion-color-step-150, #d9d9d9);
+  border-inline-start: 1px solid var(--ion-background-color-step-150, #d9d9d9);
+}
+
+// CLI chat spans two panels; keep these styles global to avoid the component CSS budget.
+datatug-cli-chat-page {
+  .chat-content {
+    --background: var(--ion-background-color);
+  }
+  .session-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--ion-color-light-shade);
+  }
+  .session-bar label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .session-bar select {
+    min-width: 0;
+    max-width: 22rem;
+    padding: 0.35rem;
+  }
+  .session-bar button {
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.4rem;
+    padding: 0.35rem 0.5rem;
+    background: transparent;
+    color: var(--ion-color-primary);
+    cursor: pointer;
+  }
+  .tool-drawer {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--ion-color-light-shade);
+  }
+  .tool-drawer > div {
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.5rem;
+    padding: 0.6rem;
+    min-width: 0;
+  }
+  .tool-drawer p {
+    margin: 0.4rem 0;
+    overflow-wrap: anywhere;
+  }
+  .tool-drawer input {
+    max-width: 10rem;
+  }
+  .saved-query {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 0.3rem;
+  }
+  .chat-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+    height: 100%;
+    min-height: 0;
+  }
+  .chat-history {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1.25rem;
+  }
+  .message-card,
+  .result-card {
+    background: var(--ion-card-background, var(--ion-background-color));
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 1rem;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+    padding: 0.8rem 1rem;
+  }
+  .message-card {
+    align-self: flex-start;
+    max-width: min(85%, 680px);
+    white-space: pre-wrap;
+  }
+  .message-card.from-user {
+    align-self: flex-end;
+    background: rgba(var(--ion-color-primary-rgb), 0.1);
+  }
+  .message-card p {
+    margin: 0.4rem 0 0;
+  }
+  .result-card {
+    align-self: flex-start;
+    max-width: 100%;
+    width: min(100%, 900px);
+  }
+  .card-heading {
+    font-weight: 600;
+    margin-bottom: 0.75rem;
+  }
+  .version-badge {
+    color: var(--dt-text-muted);
+    font-weight: 400;
+    margin-left: 0.5rem;
+  }
+  .result-grid {
+    height: min(420px, 48vh);
+    width: 100%;
+  }
+  .result-tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin: 0.5rem 0;
+  }
+  .result-tabs button {
+    border: 0;
+    border-radius: 0.35rem;
+    padding: 0.4rem 0.6rem;
+    background: transparent;
+    cursor: pointer;
+  }
+  .result-tabs button[aria-selected='true'] {
+    background: rgba(var(--ion-color-primary-rgb), 0.14);
+  }
+  .http-summary {
+    color: var(--dt-text-muted);
+    font-size: 0.8rem;
+    margin-top: 0.4rem;
+    overflow-wrap: anywhere;
+  }
+  .message-card pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow: auto;
+  }
+  .markdown-body {
+    overflow-wrap: anywhere;
+  }
+  .markdown-body :first-child {
+    margin-top: 0;
+  }
+  .markdown-body :last-child {
+    margin-bottom: 0;
+  }
+  .markdown-body pre {
+    padding: 0.5rem;
+    background: var(--ion-color-light);
+    border-radius: 0.4rem;
+  }
+  .chart-row {
+    display: grid;
+    grid-template-columns: minmax(90px, 1fr) minmax(80px, 3fr) auto;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.35rem 0;
+  }
+  .chart-track {
+    height: 0.8rem;
+    border-radius: 0.3rem;
+    background: var(--ion-color-light);
+    overflow: hidden;
+  }
+  .chart-track div {
+    height: 100%;
+    background: var(--ion-color-primary);
+  }
+  .join-candidates {
+    border-top: 1px solid var(--ion-color-light-shade);
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+  }
+  .composer-footer {
+    background: var(--ion-background-color);
+  }
+  .composer {
+    align-items: end;
+    display: flex;
+    gap: 0.5rem;
+    margin: 0 auto;
+    max-width: 1080px;
+    padding: 0.5rem 1rem;
+  }
+  .composer ion-item {
+    flex: 1;
+    min-width: 0;
+  }
+  .context-panel {
+    border-left: 1px solid var(--ion-color-light-shade);
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--ion-card-background, var(--ion-background-color));
+  }
+  .context-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--ion-color-light-shade);
+    padding: 0.5rem;
+    gap: 0.25rem;
+  }
+  .context-tabs button {
+    flex: 1 1 40%;
+    padding: 0.55rem 0.25rem;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--ion-text-color);
+    cursor: pointer;
+  }
+  .context-tabs button[aria-selected='true'] {
+    background: rgba(var(--ion-color-primary-rgb), 0.14);
+    color: var(--ion-color-primary);
+    font-weight: 600;
+  }
+  .context-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+  .context-card {
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.75rem;
+    padding: 0.75rem;
+    overflow: hidden;
+  }
+  .project-group {
+    margin-bottom: 0.5rem;
+  }
+  .project-group summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding: 0.35rem;
+  }
+  .project-section {
+    margin-left: 0.65rem;
+  }
+  .project-section > summary {
+    color: var(--dt-text-muted);
+  }
+  .project-columns summary {
+    font-size: 0.85rem;
+  }
+  .project-group .context-card {
+    margin: 0.5rem 0;
+  }
+  .context-card-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+  .context-card-title small {
+    color: var(--dt-text-muted);
+  }
+  .context-card p,
+  .context-card pre {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font-size: 0.85rem;
+  }
+  .context-card pre {
+    max-height: 12rem;
+    overflow: auto;
+  }
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0.4rem 0;
+  }
+  .card-actions button,
+  .context-card > button,
+  .context-card-title button,
+  .attachment-chips button {
+    color: var(--ion-color-primary);
+    background: transparent;
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.4rem;
+    padding: 0.3rem 0.5rem;
+    cursor: pointer;
+  }
+  .context-grid {
+    height: 220px;
+    width: 100%;
+  }
+  .context-empty {
+    color: var(--dt-text-muted);
+    padding: 0.5rem;
+  }
+  .selected-values div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-top: 1px solid var(--ion-color-light-shade);
+    padding: 0.3rem 0;
+  }
+  .inspector-tabs {
+    display: flex;
+    gap: 0.2rem;
+    flex-wrap: wrap;
+    margin: 0.5rem 0;
+  }
+  .inspector-tabs button {
+    border: 0;
+    border-radius: 0.35rem;
+    padding: 0.35rem;
+    background: transparent;
+    cursor: pointer;
+  }
+  .inspector-tabs button[aria-selected='true'] {
+    background: rgba(var(--ion-color-primary-rgb), 0.14);
+  }
+  .selected-values dt {
+    font-weight: 600;
+  }
+  .selected-values dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .cell-detail {
+    border-top: 1px solid var(--ion-color-light-shade);
+    margin-top: 0.7rem;
+    padding-top: 0.7rem;
+  }
+  .cell-detail pre {
+    max-height: 12rem;
+    overflow: auto;
+  }
+  .bookmark-search {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .bookmark-search input {
+    padding: 0.5rem;
+    border: 1px solid var(--ion-color-light-shade);
+    border-radius: 0.4rem;
+  }
+  .attachment-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.5rem 1rem 0;
+  }
+  @media (max-width: 760px) {
+    .tool-drawer {
+      grid-template-columns: 1fr;
+    }
+    .chat-layout {
+      display: block;
+      overflow-y: auto;
+    }
+    .context-panel {
+      border-left: 0;
+      border-top: 1px solid var(--ion-color-light-shade);
+      overflow: visible;
+    }
+    .chat-history {
+      overflow: visible;
+      padding: 0.75rem;
+    }
+    .message-card {
+      max-width: 95%;
+    }
+  }
+}
+
+// Narrow layouts render the shell's compact application header
+// (datatug-app.component, UX brief §1) which owns the menu affordance, so
+// per-page ion-menu-button bars would double it — hide the page-level ones
+// while the compact header is shown.
+//
+// One header per page, at every width (founder, 2026-10-22): a routed page that has an `ion-header` of its own
+// (other than Home's, which yields to the shell) is its single header on narrow layouts. The shell's
+// compact bar is hidden for it, the page's own menu button is shown again, and page-toolbar-adoption.ts
+// adds Sign in (and a menu button where the toolbar has none) to the page's toolbar. A toolbar with
+// a back button keeps the menu too, at the end.
+$page-owns-header: 'ion-router-outlet > .ion-page:not(.ion-page-hidden) ion-header:not(.home-header)';
+
+ion-app.compact-header-mode:not(:has(#{$page-owns-header})) ion-menu-button:not(.app-level-menu-button) {
+  display: none;
+}
+
+ion-app.compact-header-mode:has(#{$page-owns-header}) {
+  > .compact-header {
+    display: none;
+  }
+  > ion-split-pane {
+    top: 0;
+    height: 100%;
+  }
+  // Back on the left, menu at the end (page-toolbar-adoption.ts mounts the end-slot menu): the page's own
+  // start-slot menu button would sit next to the back button, so it yields.
+  ion-toolbar:has(ion-back-button, .page-back-link) ion-menu-button:not(.app-level-menu-button) {
+    display: none;
+  }
+}
+
+// Phones and tablets: iOS centres a toolbar title absolutely over the whole bar with only 90px of side padding,
+// so a long title ran under the end-slot ☰ menu and Sign in that page-toolbar-adoption.ts adds. In the compact
+// layout the title takes the space between the start and end buttons instead and ends in an ellipsis.
+ion-app.compact-header-mode ion-header ion-toolbar ion-title.title-default.ios {
+  position: static;
+  padding-inline: 4px;
+  text-align: start;
+  min-width: 0;
+}
+
+// Sign in is adopted at every width (the side panel's own "Please sign in" is not in the page header);
+// the adopted menu button only where the side panel is hidden.
+ion-app:not(.compact-header-mode) .shell-adopted-menu {
+  display: none;
+}
+
+// A plain solid ion-button in a toolbar paints with the toolbar's contrast colour (white), a bright block in dark.
+// Styled through ::part so hover/active keep working, with a visible edge against the dark toolbar.
+.ion-palette-dark ion-toolbar ion-button[fill='solid']:not([color])::part(native) {
+  background: #2f3238;
+  color: #f2f2f2;
+  border: 1px solid #7c828f;
+}
+.ion-palette-dark ion-toolbar ion-button[fill='solid']:not([color]):hover::part(native) {
+  background: #3d4148;
+}
+
+// Native selects keep a light fill in dark unless styled.
+.ion-palette-dark select {
+  background-color: #2a2c31;
+  color: #f2f2f2;
+  border: 1px solid #7c828f;
+  border-radius: 0.4rem;
+}
+
+// Home "Other ways": the agent illustration tile is a light gradient with dark ink; in dark it becomes a dark tile
+// with light ink (the terminal preview keeps its light surround so the mock window stands out). Global, to stay inside the component style budget.
+.ion-palette-dark sneat-datatug-platform-block {
+  .agent-preview {
+    background: linear-gradient(110deg, #1e1e1e 15%, #25282d 100%);
+  }
+
+  .agent-art {
+    mix-blend-mode: screen;
+    filter: grayscale(1) invert(1);
+    // Pre-inverted so the loading placeholder reads dark after the filter.
+    --dt-img-placeholder-base: #f0f0f0;
+    --dt-img-placeholder-highlight: rgb(0 0 0 / 0.1);
+  }
+
+  .agent-illustration-copy {
+    color: #f2f2f2;
+  }
+
+  .agent-kicker {
+    color: #9cc8f5;
+  }
+
+  .preview {
+    border-bottom-color: #3d4048;
+
+    figcaption {
+      color: #b8bac2;
+    }
+  }
+}
+
+// Cards placed directly in a page's content (pages not wrapped in sneat-datatug-page-content) share its 16px side inset.
+ion-content > ion-card {
+  margin-inline: 16px;
 }

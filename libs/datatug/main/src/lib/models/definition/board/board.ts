@@ -1,4 +1,7 @@
+import type { EvidenceShareSelection } from '../../../evidence/evidence-share-panel.component';
 import { IParameterValueWithoutID } from '../parameter';
+import type { QueryRuntimeTarget } from '../../../queries/query-dispatch';
+import type { OvdbConnection } from '../../../ovdb/ovdb-connection';
 
 // The wire-schema board types (Board, BoardRow, BoardCard, BoardWidget and
 // the widget defs) come from `@datatug/board-models`
@@ -17,5 +20,12 @@ export interface IBoardWidgetInstance {
 
 export interface IBoardContext {
   mode: 'edit' | 'view';
+  /** Explicit runtime sharing selection, never part of a persisted Board. */
+  evidenceSelection?: EvidenceShareSelection;
   parameters: Record<string, IParameterValueWithoutID>;
+  environment?: string;
+  /** Runtime selection is explicit context, independent of project storage. */
+  executionTarget?: QueryRuntimeTarget;
+  securityContextId?: string;
+  runtimeBinding?: OvdbConnection;
 }

@@ -1,3 +1,4 @@
+import { SourceRightsNoticeComponent } from '../source-rights-notice.component';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
@@ -28,7 +29,12 @@ import {
   linkOutline,
 } from 'ionicons/icons';
 import { forkJoin } from 'rxjs';
-import { displayTypedValue, toFact, toTypedValue } from '../../../contract/adapt';
+import {
+  displayTypedValue,
+  factValues,
+  toFact,
+  toTypedValue,
+} from '../../../contract/adapt';
 import { tryDecodeErrorEnvelope } from '../../../contract/decoders';
 import {
   Candidate,
@@ -42,6 +48,7 @@ import { SemanticSelection } from '../../models/models';
 import { AgentContextService } from '../../services/agent-context.service';
 import {
   contextItemToFact,
+  isAgentSendableCondition,
   InvestigationContextService,
 } from '../../services/investigation-context.service';
 import { SemanticApiService } from '../../services/semantic-api.service';
@@ -87,6 +94,7 @@ export interface OpenQueryRequest {
   selector: 'sneat-datatug-context-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    SourceRightsNoticeComponent,
     IonList,
     IonListHeader,
     IonItem,
@@ -379,12 +387,15 @@ export class ContextPanelComponent {
     // detection see it, same as before). contextItemToFact() narrows to the exact wire
     // shape, carrying `condition` through when it isn't the default `'=='`.
     for (const item of this.context.items().filter((i) => i.enabled)) {
+      if (!isAgentSendableCondition(item)) {
+        continue;
+      }
       const isDuplicate = values.some(
         (v) =>
           v.entity === item.entity &&
           v.field === item.field &&
-          v.value.type === item.value.type &&
-          v.value.value === item.value.value,
+          (v.condition ?? '==') === item.condition &&
+          JSON.stringify(factValues(v)) === JSON.stringify(factValues(item)),
       );
       if (!isDuplicate) {
         values.push(contextItemToFact(item));

@@ -1,11 +1,14 @@
 import {
   ChangeDetectorRef,
+  Injector,
+  afterNextRender,
   Component,
   ElementRef,
   OnDestroy,
   OnInit,
   ViewChild,
   inject,
+  signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -14,6 +17,7 @@ import {
   IonBackButton,
   IonBadge,
   IonButtons,
+  IonButton,
   IonCard,
   IonCardContent,
   IonContent,
@@ -27,12 +31,19 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import {
+  CellComponent,
   GlobalTooltipOption,
   InteractionModule,
   Options,
   Tabulator,
+  TooltipModule,
 } from 'tabulator-tables';
-import { ErrorLogger, IErrorLogger, STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
+import {
+  ErrorLogger,
+  IErrorLogger,
+  STORE_ID_GITHUB_COM,
+  STORE_TYPE_GITHUB,
+} from '@sneat/core';
 
 const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
@@ -60,9 +71,17 @@ const isGithubStoreId = (storeId: string): boolean =>
 // this page's own `rowClick` option doesn't need) is registered here so this
 // page's own row-click keeps working table by itself, not by accident of
 // import order.
-Tabulator.registerModule([InteractionModule]);
+// Count explanations use Tabulator's optional tooltip module, including on cold links.
+Tabulator.registerModule([InteractionModule, TooltipModule]);
 import { getTabulatorCols, IGridColumn } from '@sneat/grid';
-import { Subject } from 'rxjs';
+import {
+  Subject,
+  Subscription,
+  combineLatest,
+  distinctUntilChanged,
+  map,
+  takeUntil,
+} from 'rxjs';
 import {
   routingParamDbCatalogId,
   routingParamEnvironmentId,
@@ -126,6 +145,7 @@ interface IRecordsetInfo {
     IonHeader,
     IonToolbar,
     IonButtons,
+    IonButton,
     IonMenuButton,
     IonBackButton,
     IonContent,
@@ -140,18 +160,23 @@ interface IRecordsetInfo {
   ],
 })
 export class EnvDbPageComponent implements OnDestroy, OnInit {
+  private readonly injector = inject(Injector);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly projService = inject(ProjectService);
   private readonly environmentService = inject(EnvironmentService);
   private datatugNavService = inject(DatatugNavService);
   private readonly route = inject(ActivatedRoute);
-  // Zoneless (AGENTS.md; see `entities-page.component.ts`'s own identical
-  // doc comment, this task's sibling fix): `project`/`env`/`envDb`/
+  // Zoneless (AGENTS.md): `project`/`env`/`envDb`/
   // `projectFull` below are plain fields, mutated from RxJS `.subscribe()`
   // callbacks.
   private readonly changeDetectorRef = inject(ChangeDetectorRef);
 
   @ViewChild('grid', { static: false }) gridElRef?: ElementRef;
+
+  readonly loading = signal(true);
+  readonly loadError = signal<string | undefined>(undefined);
+  private reads = new Subscription();
+  private disposed = false;
 
   filter = '';
   tab: 'tables' | 'views' = 'tables';
@@ -182,47 +207,93 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   private readonly destroyed = new Subject<void>();
 
   ngOnDestroy(): void {
+    this.disposed = true;
+    this.reads.unsubscribe();
+    this.tabulator?.destroy();
     this.destroyed.next();
     this.destroyed.complete();
   }
 
   ngOnInit(): void {
     const projectTracker = new ProjectTracker(this.destroyed, this.route);
-    projectTracker.projectRef.subscribe({
-      next: (projectRef) => {
-        // `this.project` was never assigned here, so the rowClick handler below
-        // (built in createTabulator()) always bailed out of `goTable()` on its
-        // `if (!project || ...)` guard — a row click silently did nothing. Found by
-        // S10's journey e2e (see e2e/journey/README.md "Known gap").
+    combineLatest([projectTracker.projectRef, this.route.paramMap])
+      .pipe(
+        map(([projectRef, params]) => ({
+          projectRef,
+          envId:
+            params.get(routingParamEnvironmentId) ??
+            this.route.snapshot.params[routingParamEnvironmentId],
+          dbId:
+            params.get(routingParamDbCatalogId) ??
+            this.route.snapshot.params[routingParamDbCatalogId],
+        })),
+        distinctUntilChanged((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        takeUntil(this.destroyed),
+      )
+      .subscribe(({ projectRef, envId, dbId }) => {
         this.project = newProjectContextFromRef(projectRef);
-        const envId = this.route.snapshot.params[routingParamEnvironmentId];
-        this.dbId = this.route.snapshot.params[routingParamDbCatalogId];
-        this.changeDetectorRef.markForCheck();
-        if (isGithubStoreId(projectRef.storeId)) {
-          // GitHub-store: `ProjectService.getFull()` (below) always calls
-          // `buildAgentUrl(storeId, ...)`, invalid for `storeId="github.com"`
-          // (same root cause as `EnvironmentsPageComponent`'s own fix, founder
-          // ruling 2026-09-11). `this.env` only needs `{id}` here — the
-          // tabulator row-click handler (`createTabulator()` below) reads
-          // `env.id` — so the GitHub-aware `EnvironmentService.getEnvSummary()`
-          // supplies it without needing the whole project tree.
-          this.environmentService
-            .getEnvSummary(projectRef, envId)
-            .subscribe((envSummary) => {
-              this.env = envSummary;
-              this.changeDetectorRef.markForCheck();
-            });
-          this.loadCatalogTables(projectRef, envId, this.dbId);
-          return;
-        }
-        this.projService.getFull(projectRef).subscribe((p) => {
-          this.projectFull = p;
-          this.env = p.environments?.find((e) => e.id === envId);
-          this.changeDetectorRef.markForCheck();
-          this.loadCatalogTables(projectRef, envId, this.dbId);
-        });
-      },
-    });
+        this.dbId = dbId;
+        this.loadProjectCatalog(projectRef, envId, dbId);
+      });
+  }
+
+  public retry(): void {
+    if (this.project && !this.disposed && !this.loading())
+      this.loadProjectCatalog(
+        this.project.ref,
+        this.route.snapshot.params[routingParamEnvironmentId],
+        this.dbId,
+      );
+  }
+
+  private loadProjectCatalog(
+    projectRef: IProjectRef,
+    envId?: string,
+    dbId?: string,
+  ): void {
+    this.reads.unsubscribe();
+    this.reads = new Subscription();
+    this.envDb = undefined;
+    this.env = undefined;
+    this.projectFull = undefined;
+    this.allRows = {};
+    this.filteredRows = {};
+    this.loading.set(true);
+    this.loadError.set(undefined);
+    if (!envId || !dbId) {
+      this.catalogFailed(new Error('Missing environment or catalog id'));
+      return;
+    }
+    if (isGithubStoreId(projectRef.storeId)) {
+      this.reads.add(
+        this.environmentService.getEnvSummary(projectRef, envId).subscribe({
+          next: (env) => {
+            this.env = env;
+            this.loadCatalogTables(projectRef, envId, dbId);
+          },
+          error: (error: unknown) => this.catalogFailed(error),
+        }),
+      );
+    } else {
+      this.reads.add(
+        this.projService.getFull(projectRef).subscribe({
+          next: (project) => {
+            this.projectFull = project;
+            this.env = project.environments?.find((env) => env.id === envId);
+            this.loadCatalogTables(projectRef, envId, dbId);
+          },
+          error: (error: unknown) => this.catalogFailed(error),
+        }),
+      );
+    }
+  }
+
+  private catalogFailed(error: unknown): void {
+    this.loading.set(false);
+    this.loadError.set(
+      'Database catalog unavailable. A registered database needs a scan before its tables can be browsed. If it was already scanned, check your connection and try again.',
+    );
+    this.errorLogger.logError(error, 'Failed to load catalog tables');
   }
 
   private loadCatalogTables(
@@ -231,23 +302,32 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     dbId?: string,
   ): void {
     if (!envId || !dbId) {
-      this.errorLogger.logError(
-        new Error(
-          `Missing environment or catalog id (env=${envId}, db=${dbId})`,
-        ),
-        'Failed to load catalog tables',
-      );
+      this.catalogFailed(new Error('Missing environment or catalog id'));
       return;
     }
-    this.environmentService.getCatalogTables(projectRef, envId, dbId).subscribe({
-      next: (catalogTables) => {
-        this.envDb = { id: dbId, ...catalogTables };
-        this.onDataChanged();
-        this.changeDetectorRef.markForCheck();
-      },
-      error: (err) =>
-        this.errorLogger.logError(err, 'Failed to load catalog tables'),
-    });
+    this.reads.add(
+      this.environmentService
+        .getCatalogTables(projectRef, envId, dbId)
+        .subscribe({
+          next: (catalogTables) => {
+            const loaded = { id: dbId, ...catalogTables };
+            this.envDb = loaded;
+            this.loading.set(false);
+            this.changeDetectorRef.markForCheck();
+            // Measure only after Angular unhides the retained grid element.
+            afterNextRender(
+              () => {
+                if (this.disposed || this.envDb !== loaded) return;
+                const existing = this.tabulator;
+                this.onDataChanged();
+                existing?.redraw(true);
+              },
+              { injector: this.injector },
+            );
+          },
+          error: (error: unknown) => this.catalogFailed(error),
+        }),
+    );
   }
 
   public tabChanged(): void {
@@ -278,7 +358,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
   }
 
   public filterRows(): void {
-    let rows = this.allRows[this.tab];
+    let rows = this.allRows[this.tab] ?? [];
     if (this.filter) {
       const v = this.filter.toLowerCase();
       rows = rows.filter((r) => r.name.toLowerCase().includes(v));
@@ -322,7 +402,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
         field: 'cols',
         widthGrow: 1,
         hozAlign: 'right',
-        tooltip: this.colsTooltip as unknown as GlobalTooltipOption, // TODO: fix
+        tooltip: this.colsTooltip,
       },
       {
         title: 'FKs',
@@ -330,7 +410,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
         field: 'fks',
         widthGrow: 1,
         hozAlign: 'right',
-        tooltip: this.fksTooltip as unknown as GlobalTooltipOption,
+        tooltip: this.fksTooltip,
       },
       {
         title: 'Refs By',
@@ -338,7 +418,7 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
         field: 'refsBy',
         widthGrow: 1,
         hozAlign: 'right',
-        tooltip: this.refsByTooltip as unknown as GlobalTooltipOption,
+        tooltip: this.refsByTooltip,
       },
       {
         title: 'Rows',
@@ -402,36 +482,49 @@ export class EnvDbPageComponent implements OnDestroy, OnInit {
     this.tabChanged();
   }
 
-  private colsTooltip = (cell: { getData: () => IRecordsetInfo }) => {
-    const data: IRecordsetInfo = cell.getData();
-    return (
-      'COLUMNS:\n' +
-      data.t.columns?.map((c) => `${c.name}: ${c.dbType}`).join('\n')
+  private countTooltip(
+    title: string,
+    entries: string[] | undefined,
+  ): HTMLElement {
+    const content = document.createElement('div');
+    content.style.whiteSpace = 'pre-wrap';
+    content.textContent = `${title}:\n${entries?.join('\n') || 'None'}`;
+    return content;
+  }
+
+  private colsTooltip: GlobalTooltipOption = (
+    _event: MouseEvent,
+    cell: CellComponent,
+  ) => {
+    const data = cell.getData() as IRecordsetInfo;
+    return this.countTooltip(
+      'COLUMNS',
+      data.t.columns?.map((c) => `${c.name}: ${c.dbType}`),
     );
   };
 
-  private fksTooltip = (cell: { getData: () => IRecordsetInfo }) => {
-    const data: IRecordsetInfo = cell.getData();
-    return (
-      'FOREIGN KEYS:\n' +
-      data.t.foreignKeys
-        ?.map((fk) => `${fk.name} (${fk.columns.join(', ')})`)
-        .join('\n')
+  private fksTooltip: GlobalTooltipOption = (
+    _event: MouseEvent,
+    cell: CellComponent,
+  ) => {
+    const data = cell.getData() as IRecordsetInfo;
+    return this.countTooltip(
+      'FOREIGN KEYS',
+      data.t.foreignKeys?.map((fk) => `${fk.name} (${fk.columns.join(', ')})`),
     );
   };
 
-  private refsByTooltip = (cell: { getData: () => IRecordsetInfo }) => {
-    const data: IRecordsetInfo = cell.getData();
-    return (
-      'REFERENCED BY:\n' +
-      data.t.referencedBy
-        ?.map(
-          (ref) =>
-            `${ref.schema}.${ref.name} (${ref.foreignKeys
-              .map((fk) => fk.name)
-              .join(', ')})`,
-        )
-        .join('\n')
+  private refsByTooltip: GlobalTooltipOption = (
+    _event: MouseEvent,
+    cell: CellComponent,
+  ) => {
+    const data = cell.getData() as IRecordsetInfo;
+    return this.countTooltip(
+      'REFERENCED BY',
+      data.t.referencedBy?.map(
+        (ref) =>
+          `${ref.schema}.${ref.name} (${ref.foreignKeys.map((fk) => fk.name).join(', ')})`,
+      ),
     );
   };
 }

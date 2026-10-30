@@ -1,0 +1,154 @@
+<sneat-datatug-demo-notice
+  [noticeTitle]="noticeTitle()"
+  [paragraphs]="noticeParagraphs()"
+  testId="public-checks-notice"
+/>
+@if (error()) {
+  <sneat-datatug-notice-card cardTitle="Checks could not be loaded" tone="danger">
+    <p role="alert">{{ error() }}</p>
+    @if (!busy()) {
+      <ion-button noticeActions fill="outline" (click)="retry()"
+        >Reload Checks</ion-button
+      >
+    }
+  </sneat-datatug-notice-card>
+}
+@if (!checkId()) {
+  <sneat-datatug-list-card
+    cardTitle="Checks"
+    filterNoun="checks"
+    testId="public-checks-list"
+    [count]="loading() || error() ? undefined : checks().length"
+    [matchCount]="rows().length"
+    [filterable]="!loading() && !error()"
+    [hideSort]="checks().length < 2"
+    [sortOptions]="sortOptions"
+    [syncUrl]="true"
+    [(filter)]="filter"
+    [(sort)]="sort"
+    [(direction)]="direction"
+  >
+    @if (loading()) {
+      <ion-list>
+        <ion-item lines="none"
+          ><ion-label
+            ><span role="status">Loading public Checks…</span></ion-label
+          ></ion-item
+        >
+      </ion-list>
+    } @else if (!error()) {
+      <ion-list listRows>
+        @for (row of rows(); track row.check.id) {
+          <ion-item
+            button
+            detail
+            [lines]="$last ? 'none' : undefined"
+            [routerLink]="url(row.check.id)"
+          >
+            <ion-icon
+              slot="start"
+              [icon]="rowIcon"
+              color="medium"
+              aria-hidden="true"
+            />
+            <ion-label class="ion-text-wrap">
+              <h2>
+                <strong>{{ row.check.title }}</strong>
+              </h2>
+              @if (row.check.description) {
+                <p>{{ row.check.description }}</p>
+              }
+              @if (row.summary.targets) {
+                <p data-testid="check-targets">
+                  Checks: {{ row.summary.targets }}
+                </p>
+              }
+              @if (row.summary.expectations) {
+                <p data-testid="check-expectations">
+                  Expects: {{ row.summary.expectations }}
+                </p>
+              }
+            </ion-label>
+          </ion-item>
+        } @empty {
+          <ion-item lines="none"
+            ><ion-label color="medium"
+              >No public Checks have been published in this demo
+              yet.</ion-label
+            ></ion-item
+          >
+        }
+      </ion-list>
+    }
+  </sneat-datatug-list-card>
+} @else if (current(); as check) {
+  <ion-card [attr.data-public-check]="check.id">
+    <ion-item-divider color="light">
+      <ion-label class="ion-text-wrap"
+        ><h2>{{ check.title }}</h2></ion-label
+      >
+    </ion-item-divider>
+    <ion-card-content>
+      <p>{{ check.description }}</p>
+      <p>
+        Version {{ check.version }} · {{ check.steps.length }} saved-query
+        {{ check.steps.length === 1 ? 'step' : 'steps' }}
+        · {{ expected(check) }}
+      </p>
+      @for (step of check.steps; track step.id) {
+        <p>
+          {{ step.id }} ·
+          <a [routerLink]="queryUrl(step.queryId || '')">{{ step.queryId }}</a>
+        </p>
+      }
+      @if (unsupported()) {
+        <p role="status">{{ unsupported() }}</p>
+      }
+      <ion-button [disabled]="busy() || !!unsupported()" (click)="run()">{{
+        busy() ? 'Running Check…' : 'Run Check'
+      }}</ion-button>
+      <ion-button fill="clear" [routerLink]="url()">All Checks</ion-button>
+      @if (busy()) {
+        <p role="status">Running against the pinned public SQLite fixture…</p>
+      }
+    </ion-card-content>
+  </ion-card>
+  @if (displayedRun(); as run) {
+    <ion-card data-testid="public-check-result">
+      <ion-item-divider color="light">
+        <ion-label>Browser run result · {{ run.outcome }}</ion-label>
+      </ion-item-divider>
+      <ion-card-content>
+        @for (step of run.steps; track step.stepId) {
+          @for (validator of step.validators; track validator.validatorId) {
+            <p role="status">
+              <strong>{{ validator.outcome }}</strong> · {{ validator.message }}
+            </p>
+          }
+        }
+        <sneat-validation-run-results [run]="run"
+      /></ion-card-content>
+    </ion-card>
+  }
+  @if (history().length) {
+    <ion-card>
+      <ion-item-divider color="light">
+        <ion-label>Runs in this page visit</ion-label>
+      </ion-item-divider>
+      <ion-list lines="full">
+        @for (run of history(); track run.id) {
+          <ion-item button (click)="selectedRun.set(run)"
+            ><ion-label class="ion-text-wrap"
+              >{{ run.startedAt }} · {{ run.outcome }}</ion-label
+            ></ion-item
+          >
+        }
+      </ion-list>
+    </ion-card>
+  }
+} @else if (!loading() && !error()) {
+  <sneat-datatug-notice-card cardTitle="Check not found">
+    <p>This Check was not found in the public demo.</p>
+    <ion-button noticeActions [routerLink]="url()">All Checks</ion-button>
+  </sneat-datatug-notice-card>
+}

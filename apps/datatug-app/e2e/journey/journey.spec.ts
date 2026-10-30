@@ -166,14 +166,9 @@ const DEMO_DB_CATALOG_ID = 'chinook-local'; // .../environments/local/catalogs/c
  * table TYPE strings those URLs used to embed, e.g. "main.Album", are gone
  * with them — a table is now reached by its plain name, the way a user
  * actually clicks it). Walks the real click path: the project page's own
- * "Go to..." select (`ion-select[placeholder="Go to..."]`,
- * project-page.component.html) -> its "Environments" option (rendered
- * inside a transient `<ion-popover>` Ionic appends to the document while
- * open — scoping the click to that popover, not activePage(), is
- * deliberate: it is not part of <ion-router-outlet> at all) -> the
- * environments list (EnvironmentsPageComponent, `sneat-card-list`) -> the
- * named environment card -> that environment page's own "Databases" card
- * (EnvironmentPageComponent, Task 17 item B.1) -> the named catalog -> the
+ * "Project environments" strip -> the named environment shortcut -> the
+ * catalog row under
+ * "Data connections" on the environment page -> the
  * catalog's own table list (EnvDbPageComponent, Task 17 items A.2/B.1 —
  * Tabulator grid, `[tabulator-field="name"]`). Leaves the caller on that
  * table-list page; the caller clicks the actual table row itself (via
@@ -181,38 +176,34 @@ const DEMO_DB_CATALOG_ID = 'chinook-local'; // .../environments/local/catalogs/c
  * `page.waitForResponse()` immediately before that specific click — J4
  * needs exactly that ordering for its own `exec/select` assertion.
  *
- * Confirmed live (S121b) against a real `datatug serve` build from this
- * stream's own CLI worktree before writing this helper: every step below
- * was walked by hand first (project -> Go to... -> Environments -> local ->
- * Databases -> chinook-local -> Album), including hitting and fixing a real
- * bug this same click path exposed — `EnvironmentPageComponent` populated
- * its `env` field correctly but never repainted (this app is zoneless; the
- * component's own `loadEnvSummary()` never called `markForCheck()`), so the
- * Databases card stayed on its skeleton-loading state forever until that
- * fix landed (see that component's own `changeDetectorRef` doc comment).
+ * The row test IDs distinguish the navigation targets from the project
+ * context selector and repeated environment/catalog labels elsewhere.
  */
 async function goToCatalogTables(
   page: Page,
   envId: string,
   catalogId: string,
 ): Promise<void> {
-  await page.locator('ion-select[placeholder="Go to..."]').click();
-  await page
-    .locator('ion-popover')
-    .getByText('Environments', { exact: true })
-    .click();
+  // The overview shortcut is available in the compact layout, independent of
+  // whether the sidebar has a current environment selected.
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width >= 992) {
+    await page.setViewportSize({ ...viewport, width: 900 });
+  }
+  const environment = activePage(page)
+    .getByRole('region', { name: 'Project environments' })
+    .getByRole('button', {
+      name: new RegExp(`^Open ${envId} environment$`, 'i'),
+    });
+  await expect(environment).toBeVisible({ timeout: 15_000 });
+  await environment.click();
+  if (viewport && viewport.width >= 992) await page.setViewportSize(viewport);
 
-  await expect(activePage(page).getByText(envId, { exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
-  await activePage(page).getByText(envId, { exact: true }).click();
-
-  await expect(
-    activePage(page).getByText(catalogId, { exact: true }),
-  ).toBeVisible({
-    timeout: 15_000,
-  });
-  await activePage(page).getByText(catalogId, { exact: true }).click();
+  const catalog = activePage(page)
+    .getByTestId('environment-catalog')
+    .filter({ hasText: catalogId });
+  await expect(catalog).toBeVisible({ timeout: 15_000 });
+  await catalog.click();
 }
 
 /**
@@ -227,6 +218,12 @@ function catalogTableRow(page: Page, tableName: string): Locator {
   return activePage(page).locator('[tabulator-field="name"]', {
     hasText: new RegExp(`^${tableName}$`),
   });
+}
+
+function customerBindingRow(page: Page): Locator {
+  return activePage(page)
+    .getByRole('region', { name: 'Parameters' })
+    .locator('[data-parameter-id="CustomerId"]');
 }
 
 /**
@@ -258,6 +255,9 @@ async function openSavedQuery(
     .getByText('Queries', { exact: true });
   await queriesMenuItem.click();
 
+  // The Queries page opens on the flat "All" list; the folder tree is under "By folder".
+  await activePage(page).locator('ion-segment-button[value="folders"]').click();
+
   await expect(
     activePage(page).getByText(folderName, { exact: true }),
   ).toBeVisible({
@@ -279,30 +279,15 @@ test.describe('J1 — first useful result (the null-action path)', () => {
 
     // "the browser opens the demo project" — real navigation, no interception.
     await page.goto(projectUrl);
-    // "the project appears with nobody doing anything else": the title comes
-    // from `GET /datatug/projects/project_summary` and is bound to the VALUE
-    // of the read-only Title `ion-input` (project-page.component.html) — so
-    // assert that textbox's value. `getByText` can never see an input's value
-    // and stayed at 0 matches even once the page rendered, so it failed the
-    // same way for a rendered and an unrendered page. Needs the agent side's
-    // auth-hook fix (datatug/datatug-cli#205, merged). The title renders
-    // with or without datatug/datatug-apps#69; what #69 removes is the
-    // uncaught `unknown store: <host:port>` the page's folder child threw
-    // out of ngOnChanges on every visit (console ERROR, Boards card stuck
-    // loading).
-    await expect(
-      page
-        // S152: the project page's Title `ion-label` was removed (founder
-        // ruling "still see 'Title' label before project title - not
-        // needed") — the value now lives in the first `ion-input` of the
-        // project-info card, with no text label to match on any more.
-        .locator('ion-card ion-input')
-        .first()
-        .getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    // The project heading proves the real summary request completed and the
+    // address has the expected human-readable title.
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
 
     // "the user clicks Album": real in-app navigation (Task 17 item B.2,
-    // S121b) — project -> "Go to..." -> Environments -> DEMO_ENV_ID ->
+    // S121b) — project -> Environments tab -> DEMO_ENV_ID ->
     // Databases -> DEMO_DB_CATALOG_ID -> the Album row in
     // EnvDbPageComponent's own Tabulator grid (Task 17 items A.2/B.1). See
     // goToCatalogTables()'s own doc comment above for the exact click path,
@@ -320,19 +305,24 @@ test.describe('J1 — first useful result (the null-action path)', () => {
     const albumRow = catalogTableRow(page, 'Album');
     await expect(albumRow).toBeVisible({ timeout: 15_000 });
     await albumRow.click();
+    await expect
+      .poll(() => new URL(page.url()).pathname, { timeout: 15_000 })
+      .toBe(
+        `${projectUrl}/env/${DEMO_ENV_ID}/db/${DEMO_DB_CATALOG_ID}/table/main.Album`,
+      );
+    // The outgoing catalog also has grid rows during the Ionic transition.
+    // Only the incoming table page can prove that Album data rendered after
+    // this real navigation.
+    const tablePage = page.locator(
+      'ion-router-outlet > sneat-datatug-env-db-table.ion-page:not(.ion-page-hidden)',
+    );
 
     // "rows render in the grid" — @sneat/datagrid renders rows as Tabulator
-    // does, via the stable `.tabulator-row` class. Scoped to the active page
-    // (S104, helpers/active-page.ts) — a grid is one of the element
-    // categories more than one project page can render.
-    await expect(
-      activePage(page).locator('.tabulator-row').first(),
-    ).toBeVisible({
+    // does, via the stable `.tabulator-row` class, scoped to the owning table page.
+    await expect(tablePage.locator('.tabulator-row').first()).toBeVisible({
       timeout: 15_000,
     });
-    expect(
-      await activePage(page).locator('.tabulator-row').count(),
-    ).toBeGreaterThan(0);
+    expect(await tablePage.locator('.tabulator-row').count()).toBeGreaterThan(0);
 
     // "the agent log shows the select request under /datatug/" — mechanism,
     // not just outcome (AC:first-result-two-clicks, REQ:agent-path-contract).
@@ -355,16 +345,10 @@ test.describe('J2 — from a value to related knowledge', () => {
     // journey below uses (Task 17 item B.2, S121b); see J1's own comment on
     // the title assertion mechanism.
     await page.goto(projectUrl);
-    await expect(
-      page
-        // S152: the project page's Title `ion-label` was removed (founder
-        // ruling "still see 'Title' label before project title - not
-        // needed") — the value now lives in the first `ion-input` of the
-        // project-info card, with no text label to match on any more.
-        .locator('ion-card ion-input')
-        .first()
-        .getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
 
     // "the user opens the Customer table" — real in-app navigation (Task 17
     // item B.2, S121b), the same click path J1's own goToCatalogTables() doc
@@ -454,13 +438,10 @@ test.describe('J2 — from a value to related knowledge', () => {
     await activePage(page)
       .getByText('customer-invoices', { exact: false })
       .click();
-    await expect(
-      activePage(page)
-        .getByText('Customer.ID', { exact: false })
-        .getByText('from selection', {
-          exact: false,
-        }),
-    ).toBeVisible({ timeout: 10_000 });
+    await activePage(page).getByTestId('workspace-parameters-tab').click();
+    await expect(customerBindingRow(page)).toContainText('from selection', {
+      timeout: 10_000,
+    });
     const runRequestPromise = page.waitForRequest(
       (request) =>
         request.url().includes('/datatug/exec/run_query') &&
@@ -473,7 +454,7 @@ test.describe('J2 — from a value to related knowledge', () => {
         response.request().method() === 'POST',
       { timeout: 15_000 },
     );
-    await activePage(page).getByText('Run query', { exact: false }).click();
+    await activePage(page).getByTestId('workspace-run').click();
     const runRequestBody = (await runRequestPromise).postDataJSON() as {
       bindingOrigins?: Array<{
         parameterId?: string;
@@ -497,7 +478,7 @@ test.describe('J2 — from a value to related knowledge', () => {
         timeout: 15_000,
       },
     );
-    await expect(activePage(page).locator('.run-result-table')).toBeVisible();
+    await expect(activePage(page).locator('ag-grid-angular')).toBeVisible();
     await expect
       .poll(() => agentServer.readLog(), { timeout: 15_000 })
       .toMatch(/\/datatug\/exec\/run_query/);
@@ -518,7 +499,12 @@ test.describe('J2b — HTTP reference source', () => {
   // for Canada, so both sub-tests exercise the same real currency (CAD),
   // never a hand-picked assertion divorced from the actual recorded data.
 
-  test('with network: selecting Country=Canada runs country-facts live and shows CAD', async ({
+  // The live half reaches countriesnow.space from the real agent process, which no browser route can answer and
+  // whose guarded dialer refuses a loopback stand-in. A third-party outage then failed the required journey check
+  // (run 40191458979: run_query answered 503 SOURCE_UNAVAILABLE). So it is tagged @live-network: the gated journey
+  // run leaves it out (playwright.config.ts), and the non-gating "live HTTP source" step of the journey job runs it
+  // with DATATUG_E2E_LIVE_NETWORK=1. The offline sub-test below stays gated and needs no network.
+  test('with network: selecting Country=Canada runs country-facts live and shows CAD', { tag: '@live-network' }, async ({
     agentServer,
     page,
   }) => {
@@ -528,16 +514,10 @@ test.describe('J2b — HTTP reference source', () => {
     // S121b) — the single project-page entry point plus the click path
     // J1's own goToCatalogTables() doc comment describes.
     await page.goto(projectUrl);
-    await expect(
-      page
-        // S152: the project page's Title `ion-label` was removed (founder
-        // ruling "still see 'Title' label before project title - not
-        // needed") — the value now lives in the first `ion-input` of the
-        // project-info card, with no text label to match on any more.
-        .locator('ion-card ion-input')
-        .first()
-        .getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
     await goToCatalogTables(page, DEMO_ENV_ID, DEMO_DB_CATALOG_ID);
     const customerRow = catalogTableRow(page, 'Customer');
     await expect(customerRow).toBeVisible({ timeout: 15_000 });
@@ -609,16 +589,10 @@ test.describe('J2b — HTTP reference source', () => {
     // Real in-app navigation to the Customer table (Task 17 item B.2,
     // S121b) — same click path as the sub-test above.
     await page.goto(projectUrl);
-    await expect(
-      page
-        // S152: the project page's Title `ion-label` was removed (founder
-        // ruling "still see 'Title' label before project title - not
-        // needed") — the value now lives in the first `ion-input` of the
-        // project-info card, with no text label to match on any more.
-        .locator('ion-card ion-input')
-        .first()
-        .getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
     await goToCatalogTables(page, DEMO_ENV_ID, DEMO_DB_CATALOG_ID);
     const customerRow = catalogTableRow(page, 'Customer');
     await expect(customerRow).toBeVisible({ timeout: 15_000 });
@@ -695,16 +669,10 @@ test.describe('J3 — carrying context', () => {
     // S121b) — the single project-page entry point plus the click path
     // J1's own goToCatalogTables() doc comment describes.
     await page.goto(projectUrl);
-    await expect(
-      page
-        // S152: the project page's Title `ion-label` was removed (founder
-        // ruling "still see 'Title' label before project title - not
-        // needed") — the value now lives in the first `ion-input` of the
-        // project-info card, with no text label to match on any more.
-        .locator('ion-card ion-input')
-        .first()
-        .getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
     await goToCatalogTables(page, DEMO_ENV_ID, DEMO_DB_CATALOG_ID);
     const customerRow = catalogTableRow(page, 'Customer');
     await expect(customerRow).toBeVisible({ timeout: 15_000 });
@@ -759,13 +727,10 @@ test.describe('J3 — carrying context', () => {
     // singleton the whole app shares, so no reload was ever needed for this
     // binding to be visible, only for the query page itself to exist.
     await openSavedQuery(page, 'customers', 'Customer purchases by genre');
-    await expect(
-      activePage(page)
-        .getByText('Customer.ID', { exact: false })
-        .getByText('from context', {
-          exact: false,
-        }),
-    ).toBeVisible({ timeout: 10_000 });
+    await activePage(page).getByTestId('workspace-parameters-tab').click();
+    await expect(customerBindingRow(page)).toContainText('from context', {
+      timeout: 10_000,
+    });
 
     // S96 — api-contract.md "Binding and context behavior": "The user can clear a
     // value; a cleared required value blocks Run until supplied." `CustomerId` is
@@ -783,9 +748,7 @@ test.describe('J3 — carrying context', () => {
     // toBeDisabled()/toBeEnabled() match `:disabled`, which only native form elements
     // ever satisfy, so they misreport an `ion-button` regardless of its actual state.
     // The `disabled` attribute's presence/absence on the host is the reliable signal.
-    const runButton = activePage(page).locator('ion-button', {
-      hasText: 'Run query',
-    });
+    const runButton = activePage(page).getByTestId('workspace-run');
     await expect(runButton).not.toHaveAttribute('disabled');
 
     // AC:context-carries's own wording — "disabling the chip empties it" — names the
@@ -803,32 +766,28 @@ test.describe('J3 — carrying context', () => {
       .locator('sneat-datatug-investigation-context-bar')
       .getByText('Customer.ID', { exact: false });
     await contextChip.click();
-    await expect(
-      activePage(page)
-        .getByText('Customer.ID', { exact: false })
-        .getByText('required', { exact: false }),
-    ).toBeVisible({ timeout: 10_000 });
+    await expect(customerBindingRow(page)).toContainText('Required', {
+      timeout: 10_000,
+    });
     await expect(runButton).toHaveAttribute('disabled', '');
 
     // Disabling is not removing (REQ:context-basket) — re-enabling the same chip
     // restores the "from context" binding.
     await contextChip.click();
-    await expect(
-      activePage(page)
-        .getByText('Customer.ID', { exact: false })
-        .getByText('from context', { exact: false }),
-    ).toBeVisible({ timeout: 10_000 });
+    await expect(customerBindingRow(page)).toContainText('from context', {
+      timeout: 10_000,
+    });
     await expect(runButton).not.toHaveAttribute('disabled');
 
     // The query page's own "Clear this binding" button (REQ:parameter-auto-binding:
     // "The user MUST be able to clear or override a bound value before running") —
     // a page-local override, independent of the global context chip above.
-    await activePage(page).getByTitle('Clear this binding').click();
-    await expect(
-      activePage(page)
-        .getByText('Customer.ID', { exact: false })
-        .getByText('required', { exact: false }),
-    ).toBeVisible({ timeout: 10_000 });
+    await customerBindingRow(page)
+      .getByRole('button', { name: 'Clear CustomerId' })
+      .click();
+    await expect(customerBindingRow(page)).toContainText('Required', {
+      timeout: 10_000,
+    });
     await expect(runButton).toHaveAttribute('disabled', '');
   });
 });
@@ -852,16 +811,10 @@ test.describe('J4 — restricted principal', () => {
     // straight to the table URL. See J1's own comment on the title
     // assertion mechanism.
     await page.goto(projectUrl);
-    await expect(
-      page
-        // S152: the project page's Title `ion-label` was removed (founder
-        // ruling "still see 'Title' label before project title - not
-        // needed") — the value now lives in the first `ion-input` of the
-        // project-info card, with no text label to match on any more.
-        .locator('ion-card ion-input')
-        .first()
-        .getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
 
     // "the user opens the Customer table" — real in-app navigation (Task 17
     // item B.2, S121b), the same click path J1's own goToCatalogTables() doc
@@ -980,12 +933,11 @@ test.describe('J4 — restricted principal', () => {
     await activePage(page)
       .getByText('customer-invoices', { exact: false })
       .click();
-    await expect(
-      activePage(page)
-        .getByText('Customer.ID', { exact: false })
-        .getByText('from selection', { exact: false }),
-    ).toBeVisible({ timeout: 10_000 });
-    await activePage(page).getByText('Run query', { exact: false }).click();
+    await activePage(page).getByTestId('workspace-parameters-tab').click();
+    await expect(customerBindingRow(page)).toContainText('from selection', {
+      timeout: 10_000,
+    });
+    await activePage(page).getByTestId('workspace-run').click();
 
     const canadianRunBody = (await (
       await canadianRunResponsePromise
@@ -1000,16 +952,12 @@ test.describe('J4 — restricted principal', () => {
       expect.arrayContaining([expect.objectContaining({ rowsFiltered: true })]),
     );
     expect(canadianRunBody.provenance?.executionProfile).toBe('protected');
-    // S104's own confirmed bug: this exact assertion, unscoped, resolved to
-    // TWO elements once the query page's own limitation header (this run's
-    // result) joined the detached-but-present Customer table page's own copy
-    // (checked above, first instance) in the DOM. Root-caused with a live DOM
-    // probe: the detached table page carries `class="ion-page ion-page-hidden"
-    // aria-hidden="true"` and `display:none` on its own host element — Ionic
-    // behaving exactly as its RouteReuseStrategy intends, not a product
-    // defect. Scoping to the active page (below) is the correct fix.
+    // Scope to the query result's own header. The active page also contains a
+    // nested chart-result header; Ionic may retain a hidden table page too.
     await expect(
-      activePage(page).locator('sneat-datatug-limitation-header'),
+      activePage(page).locator(
+        '.author-results > sneat-datatug-limitation-header',
+      ),
     ).toBeVisible({ timeout: 10_000 });
 
     // "Run customer-invoices for a Brazilian ... fixture ID: the former
@@ -1092,7 +1040,7 @@ test.describe('J4 — restricted principal', () => {
  * agent that predates v0.24.0 (that fallback's own unit/component coverage
  * lives in libs/datatug/main — queries.service.spec.ts / queries-tab.
  * component.spec.ts; nothing here exercises an old agent, since
- * DATATUG_CLI_REF above is already pinned to v0.24.0+).
+ * DATATUG_CLI_REF, the workflow-level env of ci.yml, is already pinned to v0.24.0+).
  *
  * This is the one thing only a REAL agent can prove: that the actual
  * `datatug-cli` v0.24.0 binary reads `$DATATUG_PERSONAL_DIR`, resolves
@@ -1113,9 +1061,10 @@ test.describe('Personal queries tab — datatug-cli v0.24.0 root=personal (S174)
     // journey above uses; see J1's own comment on the title assertion
     // mechanism.
     await page.goto(projectUrl);
-    await expect(
-      page.locator('ion-card ion-input').first().getByRole('textbox'),
-    ).toHaveValue('DataTug Demo Project 1', { timeout: 15_000 });
+    await expect(page.locator('h1.project-title')).toHaveText(
+      'DataTug Demo Project',
+      { timeout: 15_000 },
+    );
 
     // "the user opens Queries" — the persistent "Queries" side-menu item
     // (ProjectMenuTopComponent, reachable from any project page — same
@@ -1134,6 +1083,11 @@ test.describe('Personal queries tab — datatug-cli v0.24.0 root=personal (S174)
     // halves of this test below; `activePage()` (S104) scopes it to the
     // Queries page now that it is the active route.
     const queriesTab = activePage(page).locator('sneat-datatug-queries-tab');
+
+    // The Queries page opens on the flat "All" list; the folder trees live under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
 
     // "switches to Personal" — QueriesPageComponent's own segment control
     // (queries-page.component.html, `ion-segment-button[value="personal"]`).

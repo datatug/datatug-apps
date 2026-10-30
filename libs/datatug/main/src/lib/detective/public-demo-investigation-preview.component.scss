@@ -1,0 +1,60 @@
+:host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+ion-content {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.scope-note {
+  display: block;
+  margin: 0 0 12px;
+}
+
+ion-card ion-label h1,
+ion-card ion-label h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+ion-card-content h2 {
+  margin: 16px 0 8px;
+  font-size: 1rem;
+}
+
+ion-card-content p {
+  line-height: 1.5;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.75fr) minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+dt,
+dd {
+  overflow-wrap: anywhere;
+}
+
+dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  dl {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+  }
+
+  .public-demo-investigations ion-item {
+    --inner-padding-end: 8px;
+  }
+}

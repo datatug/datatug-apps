@@ -1,69 +1,67 @@
+import { ErrorStateComponent } from '../../../../components/error-state/error-state.component';
+import { BoardPresentationSelection } from '../../../core/board-presentation-selection';
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
+  effect,
   inject,
-  input
+  input,
+  untracked,
 } from '@angular/core';
-import {
-  IonButton,
-  IonCol,
-  IonGrid,
-  IonIcon,
-  IonLabel,
-  IonRow,
-  IonText,
-  ModalController,
-} from '@ionic/angular';
-import { Board } from '@datatug/board-models';
+import { IonCol, IonGrid, IonRow, IonText } from '@ionic/angular';
+import { Board, validateBoardPresentation } from '@datatug/board-models';
+import { IProjectRef } from '../../../../core/project-context';
 import { IBoardContext } from '../../../../models/definition/board/board';
-import { NewCardDialogComponent } from '../../modals/new-card-dialog/new-card-dialog.component';
-import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { BoardRowComponent } from '../board-row/board-row.component';
+import { BoardQueryResults } from '../../../core/board-query-results.service';
+import { BoardReadForRun } from '../../../core/board-read-for-run';
 
 @Component({
   selector: 'sneat-datatug-board',
   templateUrl: './board.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
-    BoardRowComponent,
-    IonGrid,
-    IonRow,
-    IonCol,
-    IonText,
-    IonButton,
-    IonIcon,
-    IonLabel,
-  ],
+  providers: [BoardQueryResults, BoardPresentationSelection],
+  imports: [ErrorStateComponent, BoardRowComponent, IonGrid, IonRow, IonCol, IonText],
 })
 export class BoardComponent {
-  private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
-  private readonly modalCtrl = inject(ModalController);
+  private readonly selection = inject(BoardPresentationSelection);
+  readonly validation = computed(() => {
+    try {
+      return {
+        ids: this.boardDef() ? validateBoardPresentation(this.boardDef()) : [],
+      };
+    } catch (error) {
+      return {
+        ids: [],
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Invalid board presentation.',
+      };
+    }
+  });
+  private readonly identity = computed(() =>
+    JSON.stringify([this.boardDef()?.id, this.projectRef()]),
+  );
+  constructor() {
+    effect(() => {
+      this.selectionReset();
+      this.identity();
+      untracked(() => this.selection.clear());
+    });
+    effect(() => {
+      const ids = this.validation().ids;
+      untracked(() => this.selection.retain(ids));
+    });
+  }
 
   // TODO: Skipped for migration because:
   //  This input is used in a control flow expression (e.g. `@if` or `*ngIf`)
   //  and migrating would break narrowing currently.
   readonly boardDef = input<Board>();
+  readonly selectionReset = input(0);
   readonly boardContext = input<IBoardContext>();
-
-  async newCard() {
-    const modal = await this.modalCtrl.create({
-      component: NewCardDialogComponent,
-    });
-    await modal.present();
-    // try {
-    // 	const id = Math.random().toString().split('.')[1];
-    // 	if (!this.boardDef.rows) {
-    // 		this.boardDef.rows = [];
-    // 	}
-    // 	this.boardDef.rows.push({
-    // 		cards: [{
-    // 			id,
-    // 			title: 'New card',
-    // 			widget: {id: 'sql-query', data: {text: 'select' + ' * from SomeTable'}}
-    // 		}]
-    // 	});
-    // } catch (e) {
-    // 	this.errorLogger.logError(e, 'Failed to create a new card');
-    // }
-  }
+  readonly projectRef = input<IProjectRef>();
+  readonly readBoardForRun = input<BoardReadForRun>();
 }

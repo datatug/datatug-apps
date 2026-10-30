@@ -1,18 +1,23 @@
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import {
   ActivatedRoute,
   convertToParamMap,
   provideRouter,
   Router,
+  RouterLink,
 } from '@angular/router';
 import {
   AgentContextService,
   ContextItem,
   InvestigationContextService,
+  type ContextScope,
 } from '@sneat/datatug-semantic';
 import { RandomIdService } from '@sneat/random';
 import { BehaviorSubject, defer, of, Subject } from 'rxjs';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import type { Mock } from 'vitest';
 import { IncidentCreatePageComponent } from './incident-create-page.component';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
@@ -55,7 +60,12 @@ describe('IncidentCreatePageComponent', () => {
   let securityContextId: ReturnType<typeof signal<string | undefined>>;
   let refreshAgentContextSpy: ReturnType<typeof vi.fn>;
   let investigationItems: ReturnType<typeof signal<readonly ContextItem[]>>;
-  let setScopeSpy: ReturnType<typeof vi.fn>;
+  let setScopeSpy: Mock<
+    (
+      scope: Omit<ContextScope, 'agentUrl'> | ContextScope,
+      agentUrl?: string,
+    ) => void
+  >;
   let clearContextSpy: ReturnType<typeof vi.fn>;
   let isCurrentScopeSpy: ReturnType<typeof vi.fn>;
   let createSpy: ReturnType<typeof vi.fn>;
@@ -65,12 +75,17 @@ describe('IncidentCreatePageComponent', () => {
   const render = async (
     query: Record<string, string> = {},
     itemsByAgent?: Readonly<Record<string, readonly ContextItem[]>>,
+    currentUrl = '/incidents/new',
   ): Promise<void> => {
     storeId$ = new BehaviorSubject<string | undefined>('localhost:8989');
-    project$ = new BehaviorSubject({
+    project$ = new BehaviorSubject<
+      { ref: { storeId: string; projectId: string } } | undefined
+    >({
       ref: { storeId: 'localhost:8989', projectId: 'billing' },
     });
-    environment$ = new BehaviorSubject({ id: 'prod' });
+    environment$ = new BehaviorSubject<{ id: string } | undefined>({
+      id: 'prod',
+    });
     queryParamMap$ = new BehaviorSubject(convertToParamMap(query));
     securityContextId = signal<string | undefined>('ctx-1');
     refreshAgentContextSpy = vi.fn(() => of({ securityContextId: 'ctx-1' }));
@@ -128,12 +143,17 @@ describe('IncidentCreatePageComponent', () => {
           useValue: { newRandomId: randomIdSpy },
         },
         { provide: IncidentClientService, useValue: { create: createSpy } },
+        {
+          provide: SneatAuthStateService,
+          useValue: { authState: of({ status: 'notAuthenticated' }) },
+        },
       ],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
     }).compileComponents();
 
-    fixture = TestBed.createComponent(IncidentCreatePageComponent);
     router = TestBed.inject(Router);
+    vi.spyOn(router, 'url', 'get').mockReturnValue(currentUrl);
+    fixture = TestBed.createComponent(IncidentCreatePageComponent);
     fixture.detectChanges();
   };
 
@@ -141,6 +161,78 @@ describe('IncidentCreatePageComponent', () => {
     await render();
   });
 
+  it('opens a clearly labelled editable test draft without creating anything', async () => {
+    TestBed.resetTestingModule();
+    await render({ draft: 'test' });
+    const page = peek(fixture.componentInstance);
+    expect(page.title).toBe('[Test] Investigate a delayed delivery');
+    expect(fixture.nativeElement.textContent).toContain('editable example');
+    expect(createSpy).not.toHaveBeenCalled();
+    page.title = '[Test] My edited report';
+    page.description = 'My own observation';
+    securityContextId.set('refreshed-context');
+    fixture.detectChanges();
+    expect(page.title).toBe('[Test] My edited report');
+    createSpy.mockReturnValue(of({ kind: 'ok', data: incident() }));
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    page.submit();
+    expect(createSpy).toHaveBeenCalledWith(
+      'localhost:8989',
+      expect.objectContaining({
+        title: '[Test] My edited report',
+        description: 'My own observation',
+      }),
+    );
+    expect(navigate).toHaveBeenCalledWith(
+      ['/incidents', 'ops', 'INC-1'],
+      expect.objectContaining({ replaceUrl: true }),
+    );
+  });
+
+  it('clears a canceled test draft and never overwrites unsaved text on a reused route', async () => {
+    TestBed.resetTestingModule();
+    await render({ draft: 'test' });
+    const page = peek(fixture.componentInstance);
+    (
+      fixture.componentInstance as unknown as { cancelDraft(): void }
+    ).cancelDraft();
+    page.ionViewDidEnter();
+    expect(page.title).toBe('[Test] Investigate a delayed delivery');
+    (
+      fixture.componentInstance as unknown as { cancelDraft(): void }
+    ).cancelDraft();
+    queryParamMap$.next(convertToParamMap({}));
+    fixture.detectChanges();
+    expect(page.title).toBe('');
+    expect(page.description).toBe('');
+    page.title = 'Unsaved real report';
+    queryParamMap$.next(convertToParamMap({ draft: 'test' }));
+    fixture.detectChanges();
+    expect(page.title).toBe('Unsaved real report');
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it('starts a real report blank and keeps Cancel scoped without a test marker', () => {
+    const page = peek(fixture.componentInstance);
+    expect(page.title).toBe('');
+    expect(page.description).toBe('');
+    const cancel = Array.from(
+      fixture.nativeElement.querySelectorAll('ion-button'),
+    ).find(
+      (node) => (node as HTMLElement).textContent?.trim() === 'Cancel',
+    ) as HTMLElement;
+    expect(cancel).toBeTruthy();
+    expect(
+      fixture.debugElement
+        .queryAll(By.directive(RouterLink))
+        .find((element) => element.nativeElement === cancel)
+        ?.injector.get(RouterLink)
+        .urlTree?.toString(),
+    ).toBe(
+      '/incidents?agent=localhost:8989&storeId=billing&project=billing&environment=prod',
+    );
+    expect(createSpy).not.toHaveBeenCalled();
+  });
   it('does not submit an empty title', () => {
     peek(fixture.componentInstance).title = '   ';
     peek(fixture.componentInstance).submit();
@@ -293,9 +385,9 @@ describe('IncidentCreatePageComponent', () => {
     expect(guidance?.getAttribute('aria-live')).toBe('polite');
   });
 
-  it.each([
-    [{ agent: 'agent-b:8989' }, 'agent B'],
-    [{ project: 'operations' }, 'an explicit project'],
+  it.each<Record<string, string>>([
+    { agent: 'agent-b:8989' },
+    { project: 'operations' },
   ])(
     'fails closed and keeps persistent guidance for partial URL scope: %s',
     async (query) => {
@@ -451,6 +543,68 @@ describe('IncidentCreatePageComponent', () => {
     ).toMatchObject({ condition: '>=' });
   });
 
+  describe('enabled in/like items', () => {
+    const base = {
+      origin: 'context' as const,
+      enabled: true,
+      source: 'manual',
+      addedAt: '2026-09-13T08:00:00Z',
+    };
+    const eqItem: ContextItem = {
+      ...base,
+      id: 'Customer.ID:integer="5"',
+      entity: 'Customer',
+      field: 'ID',
+      value: { type: 'integer', value: '5' },
+      label: 'Customer.ID = 5',
+      condition: '==',
+    };
+    const inItem: ContextItem = {
+      ...base,
+      id: 'Customer.ID in',
+      entity: 'Customer',
+      field: 'ID',
+      values: [
+        { type: 'integer', value: '1' },
+        { type: 'integer', value: '2' },
+      ],
+      label: 'Customer.ID in (1, 2)',
+      condition: 'in',
+    };
+    const likeItem: ContextItem = {
+      ...base,
+      id: 'Customer.Name like',
+      entity: 'Customer',
+      field: 'Name',
+      value: { type: 'string', value: 'A%' },
+      label: 'Customer.Name like A%',
+      condition: 'like',
+    };
+
+    it.each([
+      ['in', inItem],
+      ['like', likeItem],
+    ])(
+      'blocks submit and shows the error for an enabled %s item',
+      (_n, item) => {
+        investigationItems.set([eqItem, item]);
+        peek(fixture.componentInstance).title = 'Blocked';
+        peek(fixture.componentInstance).submit();
+        expect(createSpy).not.toHaveBeenCalled();
+        expect(peek(fixture.componentInstance).errorMessage()).toContain(
+          'cannot carry "in" or "like"',
+        );
+      },
+    );
+
+    it('counts only the facts the incident can carry', () => {
+      investigationItems.set([eqItem, inItem, likeItem]);
+      fixture.detectChanges();
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).toMatch(/1\s+enabled Investigation Context\s+fact\s+will/);
+    });
+  });
+
   it('preserves role and named layer while leaving the original Investigation Context unchanged', () => {
     const overlay: ContextItem = {
       id: 'Customer.ID@hypothesis:H17:integer="11"',
@@ -510,6 +664,99 @@ describe('IncidentCreatePageComponent', () => {
       replaceUrl: true,
     });
   });
+
+  it('keeps a created Incident inside the actual agent project route', async () => {
+    TestBed.resetTestingModule();
+    await render(
+      {},
+      undefined,
+      '/store/localhost:8989/project/billing/incidents/new',
+    );
+    createSpy.mockReturnValue(
+      of({
+        kind: 'ok',
+        data: incident(),
+      } satisfies IncidentApiResult<IncidentDetail>),
+    );
+    const navigateSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    peek(fixture.componentInstance).title = 'Checkout errors spike';
+    peek(fixture.componentInstance).submit();
+
+    expect(navigateSpy).toHaveBeenCalledWith(
+      ['/store/localhost:8989/project/billing/incidents/ops/INC-1'],
+      {
+        queryParams: {
+          agent: 'localhost:8989',
+          storeId: 'ops',
+          project: 'billing',
+          environment: 'prod',
+        },
+        replaceUrl: true,
+      },
+    );
+  });
+
+  it.each(['test', ''])(
+    'keeps API branch and actual store scope on Cancel and real returned detail for draft %s',
+    async (draft) => {
+      TestBed.resetTestingModule();
+      const scope = {
+        agent: 'agent-b:8989',
+        storeId: 'team-incident-store',
+        project: 'fulfilment',
+        environment: 'staging',
+      };
+      const qualifiers = {
+        projectApi: 'local',
+        branch: 'feature/incident-scope',
+      };
+      const path = '/store/agent-b:8989/project/fulfilment/incidents';
+      await render(
+        { ...scope, ...qualifiers, ...(draft ? { draft } : {}) },
+        undefined,
+        path + '/new?' + new URLSearchParams(qualifiers),
+      );
+      const cancel = fixture.debugElement
+        .queryAll(By.directive(RouterLink))
+        .find(
+          (element) => element.nativeElement.textContent.trim() === 'Cancel',
+        );
+      if (!cancel) throw new Error('Cancel link is missing');
+      const cancelTree = cancel.injector.get(RouterLink).urlTree;
+      expect(cancelTree?.toString().split('?')[0]).toBe(path);
+      expect(cancelTree?.queryParams).toEqual({ ...qualifiers, ...scope });
+      expect(createSpy).not.toHaveBeenCalled();
+      const page = peek(fixture.componentInstance);
+      page.title = 'A real edited report';
+      page.description = 'An observed delay';
+      createSpy.mockReturnValue(
+        of({
+          kind: 'ok',
+          data: incident('returned-store', 'INC-native-result'),
+        }),
+      );
+      const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      page.submit();
+      expect(createSpy).toHaveBeenCalledWith(
+        scope.agent,
+        expect.objectContaining({
+          storeId: scope.storeId,
+          project: scope.project,
+          environment: scope.environment,
+          title: 'A real edited report',
+          description: 'An observed delay',
+        }),
+      );
+      expect(navigate).toHaveBeenCalledWith(
+        [path + '/returned-store/INC-native-result'],
+        {
+          queryParams: { ...qualifiers, ...scope, storeId: 'returned-store' },
+          replaceUrl: true,
+        },
+      );
+    },
+  );
 
   it('keeps the draft, restores controls, and reuses the mutation id on failure', () => {
     createSpy.mockReturnValue(

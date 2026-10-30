@@ -1,0 +1,341 @@
+<section
+  class="result"
+  [class.embedded]="embedded"
+  aria-label="Data visualization and result rows"
+>
+  @if (grouped && fields?.series; as series) {
+    <sneat-datatug-held-result-controls
+      [series]="series"
+      [categoryLabel]="fields.categoryColumn || 'Category'"
+      [order]="groupedOrder()"
+      [differenceAvailable]="differenceAvailable()"
+      [selectedCategory]="selectionEnabled ? selectedCategory : null"
+      (orderChanged)="setGroupedOrder($event)"
+      (cleared)="selectionCleared.emit()"
+    />
+  }
+  @if (loading) {
+    <p class="state" role="status">Loading result…</p>
+  } @else if (error) {
+    <p class="state error" role="alert">{{ error }}</p>
+  } @else if (!result) {
+    <p class="state" role="status">Run this card to see its results.</p>
+  } @else {
+    <header class="summary">
+      @if (!embedded) {
+        <div>
+          <span class="eyebrow">Result explorer</span>
+          <h2>{{ fields?.title || 'Query results' }}</h2>
+        </div>
+      }
+      <p>
+        {{ result.recordset.rows.length }} rows ·
+        {{ result.recordset.columns.length }} columns
+      </p>
+    </header>
+    @if (result.truncated) {
+      <p class="notice" role="status">
+        This result is truncated. Chart values may be incomplete.
+      </p>
+    }
+    <sneat-datatug-limitation-header
+      [limitations]="result.limitations"
+      [executionProfile]="result.provenance.executionProfile"
+    />
+
+    @if (fields && (prepared?.ok || grouped) && !chartOnly) {
+      <div class="view-switch" role="group" aria-label="Result view">
+        <button
+          type="button"
+          [attr.aria-pressed]="view() === 'chart'"
+          (click)="view.set('chart')"
+        >
+          Chart
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="view() === 'grid'"
+          (click)="view.set('grid')"
+        >
+          Rows
+        </button>
+      </div>
+    }
+
+    @if (groupedError) {
+      <p role="alert">{{ groupedError }}</p>
+    }
+    @if (view() === 'chart' && grouped && fields?.series; as series) {
+      <p class="grouped-scale">
+        {{ fields.unit }} · common scale from {{ grouped.minimum }} to
+        {{ grouped.maximum }}
+      </p>
+      <ul class="series-legend" aria-label="Chart series">
+        @for (item of series; track item.id; let i = $index) {
+          <li>
+            <span [style.background]="seriesColors[i]" aria-hidden="true"></span
+            >{{ item.title }}
+          </li>
+        }
+      </ul>
+      <ol
+        class="grouped-bars"
+        [attr.aria-label]="fields.title || 'Grouped category values'"
+      >
+        @for (group of orderedGroups(); track group.category) {
+          <li>
+            <button
+              type="button"
+              [attr.aria-pressed]="
+                selectionEnabled ? selectedCategory === group.category : null
+              "
+              (click)="
+                selectionEnabled
+                  ? categorySelected.emit(group.category)
+                  : inspectBar(group.sourceRow)
+              "
+            >
+              <strong>{{ group.category }}</strong>
+              @for (item of series; track item.id; let i = $index) {
+                <span class="grouped-measure">
+                  <span class="series-title">{{ item.title }}</span>
+                  <span class="bar-track" aria-hidden="true">
+                    <span
+                      class="zero-line"
+                      [style.left.%]="groupedLeft(0)"
+                    ></span>
+                    <span
+                      class="bar-fill"
+                      [style.background]="seriesColors[i]"
+                      [style.width.%]="groupedWidth(group.values[i])"
+                      [style.left.%]="groupedLeft(group.values[i])"
+                    ></span>
+                  </span>
+                  <span class="exact-value">{{ group.values[i] }}</span>
+                </span>
+              }
+            </button>
+          </li>
+        }
+      </ol>
+    }
+    @if (fields && prepared && !prepared.ok) {
+      <p class="state error" role="alert">{{ prepared.message }}</p>
+    } @else if (view() === 'chart' && fields && prepared?.ok) {
+      <div class="chart-head">
+        <p>Compare categories</p>
+        <label
+          >Show top
+          <select
+            [value]="topN()"
+            (change)="setTopN($event)"
+            aria-label="Number of categories shown"
+          >
+            @for (count of topNOptions; track count) {
+              <option [value]="count" [selected]="count === topN()">
+                {{ count }}
+              </option>
+            }
+          </select>
+        </label>
+      </div>
+      <ol class="bars" aria-label="Category values">
+        @for (bar of bars; track bar.category) {
+          <li>
+            <button
+              type="button"
+              [attr.aria-pressed]="
+                selectionEnabled ? selectedCategory === bar.category : null
+              "
+              (click)="
+                selectionEnabled
+                  ? categorySelected.emit(bar.category)
+                  : inspectBar(bar.sourceRow)
+              "
+              [attr.aria-label]="
+                (selectionEnabled ? 'Select ' : 'Inspect ') +
+                bar.category +
+                ': ' +
+                bar.value +
+                ' ' +
+                (fields.unit || '')
+              "
+            >
+              <span class="bar-label">{{ bar.category }}</span>
+              <span class="bar-track"
+                ><span
+                  class="bar-fill"
+                  [style.width.%]="(bar.value / maxValue) * 100"
+                ></span
+              ></span>
+              <strong>{{ displayMeasure(bar.value) }}</strong>
+            </button>
+            @if (selectionEnabled) {
+              <button
+                type="button"
+                class="inspect-category"
+                (click)="inspectBar(bar.sourceRow)"
+                [attr.aria-label]="'Inspect ' + bar.category + ' row'"
+              >
+                Inspect row
+              </button>
+            }
+          </li>
+        } @empty {
+          <li class="empty">No category rows in this result.</li>
+        }
+      </ol>
+    }
+
+    @if (view() === 'grid' && !chartOnly) {
+      <div class="table-head">
+        <h3>Inspect rows</h3>
+        <span>Same held result · no new query</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption>
+            Rows
+            {{
+              result.recordset.rows.length ? page() * pageSize + 1 : 0
+            }}–{{
+              page() * pageSize + rows.length
+            }}
+            of
+            {{
+              result.recordset.rows.length
+            }}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Row</th>
+              @for (column of result.recordset.columns; track $index) {
+                <th scope="col">{{ column.name }}</th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows; track $index) {
+              <tr
+                [class.selected]="selectedRow() === page() * pageSize + $index"
+              >
+                <th scope="row">
+                  <button
+                    type="button"
+                    (click)="selectRow(page() * pageSize + $index)"
+                    [attr.aria-label]="
+                      'Inspect row ' + (page() * pageSize + $index + 1)
+                    "
+                  >
+                    {{ page() * pageSize + $index + 1 }}
+                  </button>
+                </th>
+                @for (value of row; track $index) {
+                  <td [class.null]="value.type === 'null'">
+                    {{ display(value) }}
+                  </td>
+                }
+              </tr>
+            } @empty {
+              <tr>
+                <td [attr.colspan]="result.recordset.columns.length + 1">
+                  No rows returned.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (pageCount > 1) {
+        <nav class="pagination" aria-label="Result pages">
+          <button
+            type="button"
+            (click)="previousPage()"
+            [disabled]="page() === 0"
+          >
+            Previous
+          </button>
+          <span aria-live="polite"
+            >Page {{ page() + 1 }} of {{ pageCount }}</span
+          >
+          <button
+            type="button"
+            (click)="nextPage()"
+            [disabled]="page() >= pageCount - 1"
+          >
+            Next
+          </button>
+        </nav>
+      }
+    }
+    @if (selectedValues) {
+      <aside
+        #selectedDetails
+        class="inspection"
+        tabindex="-1"
+        aria-label="Selected row details"
+      >
+        <h3>Row {{ selectedRow()! + 1 }}</h3>
+        <dl>
+          @for (column of result.recordset.columns; track $index) {
+            <div>
+              <dt>{{ column.name }}</dt>
+              <dd>{{ display(selectedValues[$index]) }}</dd>
+            </div>
+          }
+        </dl>
+      </aside>
+    }
+    <details class="source-details">
+      <summary>Source and usage details</summary>
+      <dl>
+        <div>
+          <dt>Source</dt>
+          <dd>{{ result.provenance.source }}</dd>
+        </div>
+        <div>
+          <dt>Execution</dt>
+          <dd>
+            {{ result.provenance.mode }} ·
+            {{
+              publicApiReceipt
+                ? 'Browser public API'
+                : sqliteReceipt
+                  ? 'Browser SQLite'
+                  : result.provenance.executionProfile ||
+                    (ovdbServerExecution ? 'OVDB server' : 'not reported')
+            }}
+          </dd>
+        </div>
+        <div>
+          <dt>Observed</dt>
+          <dd>{{ result.provenance.observedAt }}</dd>
+        </div>
+        @if (result.provenance.queryId) {
+          <div>
+            <dt>Query</dt>
+            <dd>{{ result.provenance.queryId }}</dd>
+          </div>
+        }
+      </dl>
+      @if (publicApiReceipt; as receipt) {
+        <p>
+          Public API: {{ receipt.endpoint }} · database
+          {{ receipt.databaseId }} · collection {{ receipt.collectionId }}
+        </p>
+        @if (!result.sourceRights?.length) {
+          <p role="status">
+            DataTug can’t confirm that this public data’s source allows reuse.
+          </p>
+        }
+      }
+      @if (sqliteReceipt; as receipt) {
+        <p>
+          Verified SQLite snapshot · {{ receipt.fixtureBytes }} bytes · SHA-256
+          {{ receipt.fixtureSha256 }}
+        </p>
+      }
+      <sneat-datatug-source-rights-notice [evidence]="result" />
+    </details>
+  }
+</section>

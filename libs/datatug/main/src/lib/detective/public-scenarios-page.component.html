@@ -1,0 +1,201 @@
+@if (showHeader) {
+  <ion-header>
+    <ion-toolbar>
+      <ion-buttons slot="start">
+        <ion-menu-button />
+        <ion-back-button [defaultHref]="scenariosHref()" />
+      </ion-buttons>
+      <ion-title>Scenario</ion-title>
+    </ion-toolbar>
+  </ion-header>
+  <ion-content color="light">
+    <sneat-datatug-page-content>
+      <ng-container [ngTemplateOutlet]="body" />
+    </sneat-datatug-page-content>
+  </ion-content>
+} @else {
+  <ng-container [ngTemplateOutlet]="body" />
+}
+
+<ng-template #body>
+  <main
+    class="detective-page public-scenarios"
+    [attr.aria-labelledby]="scenario() ? 'public-scenarios-heading' : null"
+    [attr.aria-label]="scenario() ? null : 'Public Scenarios'"
+  >
+    @if (!isDemo()) {
+      <sneat-datatug-notice-card cardTitle="Public Scenarios unavailable">
+        <p role="status">
+          Public Scenarios are available from the canonical DataTug demo
+          project.
+        </p>
+      </sneat-datatug-notice-card>
+    } @else {
+      @if (error()) {
+        <sneat-datatug-notice-card
+          cardTitle="Scenarios could not be loaded"
+          tone="danger"
+        >
+          <p role="alert">{{ error() }}</p>
+          <ion-button noticeActions fill="outline" (click)="retry()"
+            >Retry</ion-button
+          >
+        </sneat-datatug-notice-card>
+      }
+
+      @if (listing() && !error()) {
+        <sneat-datatug-list-card
+          cardTitle="Public Scenarios"
+          filterNoun="scenarios"
+          testId="public-scenarios-list"
+          [count]="loading() ? undefined : scenarios().length"
+          [matchCount]="rows().length"
+          [filterable]="!loading()"
+          [hideSort]="scenarios().length < 2"
+          [sortOptions]="sortOptions"
+          [syncUrl]="true"
+          [(filter)]="filter"
+          [(sort)]="sort"
+          [(direction)]="direction"
+        >
+          <ion-item lines="full">
+            <ion-label class="ion-text-wrap"
+              ><p>
+                Browse public walkthroughs built from this demo project. Open
+                the saved query and Check linked from each guide.
+              </p></ion-label
+            >
+          </ion-item>
+          @if (loading()) {
+            <ion-list>
+              <ion-item lines="none"
+                ><ion-label
+                  ><span role="status">Loading Scenarios…</span></ion-label
+                ></ion-item
+              >
+            </ion-list>
+          }
+          @if (!loading()) {
+            <ion-list listRows aria-label="Public Scenarios">
+              @for (row of rows(); track row.scenario.id) {
+                <ion-item
+                  button
+                  detail
+                  [lines]="$last ? 'none' : undefined"
+                  [routerLink]="scenarioHref(row.scenario.id)"
+                >
+                  <ion-icon
+                    slot="start"
+                    [icon]="scenarioIcon"
+                    color="medium"
+                    aria-hidden="true"
+                  />
+                  <ion-label class="ion-text-wrap">
+                    <h2>
+                      <strong>{{ row.scenario.title }}</strong>
+                    </h2>
+                    <p>
+                      {{
+                        row.scenario.description ||
+                          row.scenario.steps.length + ' manual steps'
+                      }}
+                    </p>
+                  </ion-label>
+                </ion-item>
+              } @empty {
+                <ion-item lines="none"
+                  ><ion-label color="medium"
+                    >No public Scenarios are available in this demo
+                    yet.</ion-label
+                  ></ion-item
+                >
+              }
+            </ion-list>
+          }
+          @if (!loading()) {
+            <ion-list listFooter>
+              <ion-item lines="none"
+                ><ion-note
+                  >Public guides are read-only; use a private Case to record
+                  progress.</ion-note
+                ></ion-item
+              >
+            </ion-list>
+          }
+        </sneat-datatug-list-card>
+      }
+
+      @if (!listing() && loading()) {
+        <sneat-datatug-notice-card cardTitle="Scenario">
+          <p role="status">Loading Scenario…</p>
+        </sneat-datatug-notice-card>
+      }
+
+      @if (!listing() && scenario(); as item) {
+        <article>
+          <ion-card>
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h1 id="public-scenarios-heading">{{ item.title }}</h1>
+                <p>{{ item.id }} · version {{ item.version }}</p>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              @if (item.description) {
+                <p>{{ item.description }}</p>
+              }
+              <p>
+                This public guide has {{ item.steps.length }} manual
+                {{ item.steps.length === 1 ? 'step' : 'steps' }}.
+              </p>
+              @if (item.inputs.length) {
+                <h2>Required context</h2>
+                <ion-list>
+                  @for (input of item.inputs; track input.name) {
+                    <ion-item>
+                      <ion-label class="ion-text-wrap">
+                        <strong>{{ input.name }}</strong>
+                        <p>
+                          {{ input.type }} · {{ input.cardinality }}
+                          @if (input.required) {
+                            · required
+                          }
+                        </p>
+                      </ion-label>
+                    </ion-item>
+                  }
+                </ion-list>
+              }
+              <h2>Manual steps</h2>
+              <ion-list aria-label="Scenario steps">
+                @for (step of item.steps; track step.id; let index = $index) {
+                  <ion-item>
+                    <ion-label class="ion-text-wrap">
+                      <h3>{{ index + 1 }}. {{ stepInstruction(step) }}</h3>
+                      <a [href]="stepHref(step)">{{ stepTarget(step) }}</a>
+                      <p>{{ stepLabel(step) }} in the public demo project</p>
+                    </ion-label>
+                  </ion-item>
+                }
+              </ion-list>
+              <p class="muted">
+                This public Scenario cannot be edited or applied here. Open a
+                private Case to record progress.
+              </p>
+              <a [routerLink]="scenariosHref()">Back to public Scenarios</a>
+            </ion-card-content>
+          </ion-card>
+        </article>
+      } @else if (!listing() && missing()) {
+        <sneat-datatug-notice-card cardTitle="Scenario not found" tone="warning">
+          <p role="alert">
+            Scenario {{ scenarioId() }} was not found in the public demo.
+          </p>
+          <a noticeActions [routerLink]="scenariosHref()"
+            >Browse public Scenarios</a
+          >
+        </sneat-datatug-notice-card>
+      }
+    }
+  </main>
+</ng-template>

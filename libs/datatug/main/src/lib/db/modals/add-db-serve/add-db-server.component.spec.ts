@@ -1,12 +1,13 @@
+import { ProjectContextService } from '../../../services/project/project-context.service';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ModalController } from '@ionic/angular';
-import { ErrorLogger } from '@sneat/core';
 import { Subject } from 'rxjs';
 
 import { AddDbServerComponent } from './add-db-server.component';
 import { DbServerService } from '../../../services/unsorted/db-server.service';
 import { IDbServerSummary } from '../../../models/definition/apis/database';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 describe('AddDbServerComponent', () => {
   let component: AddDbServerComponent;
@@ -17,18 +18,13 @@ describe('AddDbServerComponent', () => {
       imports: [AddDbServerComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },
         {
           provide: ModalController,
           useValue: { create: vi.fn(), dismiss: vi.fn() },
         },
         { provide: DbServerService, useValue: { addDbServer: vi.fn() } },
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
       ],
     })
       .overrideComponent(AddDbServerComponent, {
@@ -36,7 +32,8 @@ describe('AddDbServerComponent', () => {
           imports: [],
           template: '',
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
-          providers: [],
+          providers: [
+        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },],
         },
       })
       .compileComponents();
@@ -80,6 +77,7 @@ describe('AddDbServerComponent re-enables the submit button after a failed submi
       imports: [AddDbServerComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        { provide: ProjectContextService, useValue: { current: { storeId: 'localhost:8989', projectId: 'p' } } },
         {
           provide: ModalController,
           useValue: { create: vi.fn(), dismiss: vi.fn() },
@@ -88,13 +86,7 @@ describe('AddDbServerComponent re-enables the submit button after a failed submi
           provide: DbServerService,
           useValue: { addDbServer: vi.fn(() => addDbServer$.asObservable()) },
         },
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
       ],
     }).compileComponents();
 

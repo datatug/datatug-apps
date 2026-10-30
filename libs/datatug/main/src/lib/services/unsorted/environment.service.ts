@@ -1,10 +1,10 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, inject } from '@angular/core';
 import { IRecord } from '@sneat/data';
 import { Observable, of, throwError } from 'rxjs';
 
-import { SneatApiService } from '@sneat/api';
+import { DatatugApiService } from '../base/datatug-api.service';
 import { STORE_ID_GITHUB_COM, STORE_TYPE_GITHUB } from '@sneat/core';
-import { map, startWith, tap } from 'rxjs/operators';
+import { startWith, tap } from 'rxjs/operators';
 import { IProjectRef } from '../../core/project-context';
 import { CreateNamedRequest } from '../../dto/requests';
 import { IOptionallyTitled } from '../../models/core';
@@ -16,6 +16,7 @@ import { ICatalogTables } from '../../models/definition/apis/database';
 import { createProjItem } from '../base/create-object';
 import { ProjectContextService } from '../project/project-context.service';
 import { ProjectService } from '../project/project.service';
+import { ProjectAssetsReadService } from '../project/project-assets-read.service';
 import { StoreApiService } from '../repo/store-api.service';
 import { GithubProjectReaderService } from '../repo/github/github-project-reader.service';
 
@@ -23,7 +24,14 @@ const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
 
 const getEnvCacheKey = (projectRef: IProjectRef, env: string): string => {
-  return `${projectRef.projectId}@${projectRef.storeId}/${env}`;
+  return JSON.stringify([
+    projectRef.storeId,
+    projectRef.projectId,
+    projectRef.branch,
+    projectRef.spaceID,
+    projectRef.projectApi,
+    env,
+  ]);
 };
 
 const envSummaryCache: Record<string, IEnvironmentSummary> = {};
@@ -35,24 +43,17 @@ const envSummaryCache: Record<string, IEnvironmentSummary> = {};
 @Injectable({ providedIn: 'root' })
 export class EnvironmentService {
   private readonly projectContextService = inject(ProjectContextService);
-  private readonly api = inject(SneatApiService);
+  private readonly api = inject(DatatugApiService);
   private readonly projectService = inject(ProjectService);
   private readonly storeApiService = inject(StoreApiService);
   private readonly githubReader = inject(GithubProjectReaderService);
+  private readonly injector = inject(Injector);
 
-  /**
-   * `environments/<id>/` directory names as `IEnvironmentFull[]` —
-   * `EnvironmentsPageComponent` (pages/signed-in/environments) uses this for
-   * a GitHub-store project instead of `ProjectService.getFull()` (which
-   * unconditionally calls `buildAgentUrl(storeId, ...)`, an invalid URL for
-   * `storeId="github.com"` — the exact "Failed to load project
-   * environments" console error the founder's ruling names). Titles are the
-   * folder name — no per-environment title exists in this project's files.
-   */
-  public listEnvironments(projectId: string): Observable<IEnvironmentFull[]> {
-    return this.githubReader
-      .listEnvironmentIds(projectId)
-      .pipe(map((ids) => ids.map((id) => ({ id, title: id }))));
+  /** Load folder identities and their optional presentation metadata together. */
+  public listEnvironments(
+    project: IProjectRef,
+  ): Observable<IEnvironmentFull[]> {
+    return this.injector.get(ProjectAssetsReadService).environments(project);
   }
 
   createEnvironment = (

@@ -1,0 +1,15 @@
+{
+  "name": "testing",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/testing/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "test": {
+      "options": {
+        "cwd": ".",
+        "config": "libs/testing/vite.config.mts"
+      }
+    }
+  }
+}

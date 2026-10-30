@@ -1,0 +1,128 @@
+:host {
+  display: block;
+  height: 100%;
+}
+.embed {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 12px;
+  color: var(--ion-text-color);
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+h1 {
+  font-size: 1.2rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 0.95rem;
+  margin: 8px 0 0;
+}
+.engine,
+.hint,
+.summary,
+small {
+  color: var(--ion-color-medium);
+  font-weight: normal;
+}
+.engine {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+}
+.open {
+  color: var(--ion-color-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+details {
+  margin-top: 10px;
+  border: 1px solid var(--ion-color-step-150, #d7d8da);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0 2px;
+  font-size: 0.85rem;
+}
+.parameters {
+  margin: 10px 0 0;
+  border: 1px solid var(--ion-color-step-150, #d7d8da);
+  border-radius: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.parameter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.parameters input[type='text'] {
+  min-width: 0;
+  width: 12rem;
+  max-width: 100%;
+  font: inherit;
+  padding: 4px 6px;
+  color: inherit;
+  background: var(--ion-background-color);
+  border: 1px solid var(--ion-color-step-300, #b3b4b7);
+  border-radius: 4px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.actions p,
+.run-error,
+.invalid p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-error,
+.invalid {
+  color: var(--ion-color-danger);
+  margin-top: 8px;
+}
+.results {
+  margin-top: 10px;
+}
+.grid {
+  max-height: 360px;
+  overflow: auto;
+}
+table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid var(--ion-color-step-150, #d7d8da);
+  white-space: pre;
+  max-width: 320px;
+  overflow: auto;
+}
+ion-spinner {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}

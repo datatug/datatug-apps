@@ -1,0 +1,266 @@
+.tutorial-panel {
+  box-sizing: border-box;
+  margin: 0.75rem 1rem 1rem;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  border: 1px solid var(--p-tb);
+  border-radius: 1rem;
+  background: var(--p-tp);
+  color: var(--p-f);
+}
+.tutorial-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.tutorial-heading p {
+  margin: 0.3rem 0 0;
+  color: var(--p-ts);
+}
+.tutorial-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.tutorial-heading h2 {
+  margin: 0.2rem 0;
+  font-size: clamp(1.2rem, 3vw, 1.65rem);
+}
+.board-title-line {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.board-title-line h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.board-title-line ion-button {
+  flex: none;
+}
+.board-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.tutorial-about {
+  max-width: 24rem;
+}
+.tutorial-about summary {
+  cursor: pointer;
+  color: var(--p-k);
+}
+:host-context(.ion-palette-dark) .tutorial-about summary {
+  color: #9cc8f5;
+}
+.tutorial-about summary:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+.tutorial-panel button,
+.tutorial-start {
+  min-height: 44px;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--p-te);
+  border-radius: 0.5rem;
+  background: var(--p-s);
+  color: var(--p-k);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.tutorial-panel button:hover:not(:disabled),
+.tutorial-start:hover {
+  background: var(--p-th);
+}
+.tutorial-panel button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.tutorial-panel button:focus-visible,
+.tutorial-start:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+.tutorial-progress {
+  margin: 1.1rem 0 0.5rem;
+  font-weight: 650;
+}
+.tutorial-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tutorial-panel h3:focus-visible,
+.tutorial-panel h2:focus-visible,
+h1[data-board-page-heading]:focus-visible,
+.tutorial-panel p[tabindex]:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
+}
+.tutorial-controls,
+.tutorial-card-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.tutorial-free {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.tutorial-free > div {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--p-tl);
+  border-radius: 0.7rem;
+  background: var(--p-s);
+}
+.tutorial-free h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+.tutorial-card-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--p-tr);
+}
+.tutorial-card-action span {
+  overflow-wrap: anywhere;
+}
+.tutorial-step {
+  margin-block: 1rem;
+  padding: 1rem;
+  border-left: 4px solid var(--p-te);
+  background: var(--p-s);
+}
+.tutorial-step h3 {
+  margin: 0.2rem 0;
+}
+.tutorial-canvas {
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 2px dashed var(--p-td);
+  border-radius: 0.8rem;
+  background: var(--p-s);
+  overflow-wrap: anywhere;
+}
+.tutorial-canvas-icon {
+  font-size: 2.5rem;
+  color: var(--p-te);
+}
+.tutorial-editors {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.tutorial-editors fieldset {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--p-td);
+  border-radius: 0.7rem;
+  background: var(--p-s);
+}
+.tutorial-editors legend {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+.tutorial-editors label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-block: 0.7rem;
+}
+.tutorial-editors select,
+.tutorial-editors input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.45rem;
+  border: 1px solid var(--p-ti);
+  border-radius: 0.4rem;
+  background: var(--p-s);
+  color: var(--p-f);
+  font: inherit;
+}
+.tutorial-editors input:focus-visible,
+.tutorial-editors select:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+.tutorial-tab-editor {
+  border-bottom: 1px solid var(--p-tl);
+  padding-block: 0.75rem;
+}
+.tutorial-editors p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .tutorial-entry,
+  .tutorial-panel {
+    margin: 0.75rem 0.5rem;
+  }
+  .tutorial-free {
+    grid-template-columns: 1fr;
+  }
+  .tutorial-card-action {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .tutorial-controls > button {
+    flex: 1 1 auto;
+  }
+}
+
+.board-parameters {
+  margin: 0.75rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: start;
+}
+.parameter-help {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--dt-text-muted);
+  font-size: 0.85rem;
+}
+.board-parameter {
+  flex: 0 1 22rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.board-parameter ion-item {
+  --padding-start: 0;
+  --inner-padding-end: 0;
+}
+.board-parameter ion-input {
+  --padding-top: 0.5rem;
+  --padding-bottom: 0.5rem;
+}
+.board-parameter ion-input::part(label) {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  width: auto;
+  margin-inline-end: 0.75rem;
+}
+
+:host-context(.ion-palette-dark) .tutorial-start {
+  background: #2a2c31;
+  border-color: #6f9fd0;
+  color: #cfe5fb;
+}
+:host-context(.ion-palette-dark) .tutorial-start:hover {
+  background: #3d4148;
+}

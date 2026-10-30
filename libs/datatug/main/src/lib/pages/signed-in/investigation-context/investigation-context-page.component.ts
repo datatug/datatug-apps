@@ -30,7 +30,7 @@ import {
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { closeOutline, linkOutline } from 'ionicons/icons';
-import { Subject } from 'rxjs';
+import { Subject, Subscription } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import {
@@ -41,15 +41,20 @@ import {
   FactLayer,
   FactRole,
   contextItemToFact,
+  isAgentSendableCondition,
   InvestigationContextService,
   isFactSelectedForBinding,
   isOverlayFact,
   normalizedFactLayer,
   SemanticApiService,
   SemanticValue,
+  describeCondition,
+  toTypedValue,
   tryDecodeErrorEnvelope,
+  unifyInListTypes,
 } from '@sneat/datatug-semantic';
-import { getStoreId, IProjectContext } from '../../../nav/nav-models';
+import { projectRefToString } from '../../../core/project-context';
+import { IProjectContext, tryProjectUrl } from '../../../nav/nav-models';
 import { DatatugCoreModule } from '../../../core/datatug-core.module';
 import { IEntityFieldDef } from '../../../models/definition/metapedia/entity';
 import { DataType } from '../../../models/definition/types';
@@ -61,12 +66,12 @@ import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatu
 import { EntityService } from '../../../services/unsorted/entity.service';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 import { incidentContextQueryParams } from '../../../incidents/incident-route-context';
+import { qualifiedLocalReadVersionGuidance } from '../../../services/project/project-query-api.service';
 
 addIcons({ closeOutline, linkOutline });
 
-/** The condition dropdown's fixed option list — founder ruling 2026-09-10 (S156):
- * "conditions like ==, >, >=, etc."; the lead's own assumption note for the exact set
- * (api-contract.md/hub spec still only models `==`, recorded as a follow-up). */
+/** The condition dropdown's fixed option list — founder rulings 2026-09-10 (S156):
+ * "conditions like ==, >, >=, etc."; 2026-10-02: "add both `in` and `like`". */
 const CONDITIONS: readonly ContextCondition[] = [
   '==',
   '!=',
@@ -74,7 +79,32 @@ const CONDITIONS: readonly ContextCondition[] = [
   '>=',
   '<',
   '<=',
+  'in',
+  'like',
 ];
+
+/** Field types `like` is offered for (lead assumption: text-typed only; an unknown field
+ * type also gets it). */
+const TEXT_DATA_TYPES = new Set<DataType>(['string', 'text']);
+
+function conditionMode(
+  condition: ContextCondition | null | undefined,
+): 'in' | 'like' | 'scalar' {
+  return condition === 'in' || condition === 'like' ? condition : 'scalar';
+}
+
+/** Splits an `in` entry on commas and newlines, trimming and dropping empty and
+ * duplicate tokens (first occurrence wins). */
+export function parseInList(raw: string): string[] {
+  const out: string[] = [];
+  for (const token of raw.split(/[,\n]/u)) {
+    const t = token.trim();
+    if (t && !out.includes(t)) {
+      out.push(t);
+    }
+  }
+  return out;
+}
 const FACT_ROLES: readonly FactRole[] = [
   'affected',
   'healthy_control',
@@ -230,14 +260,18 @@ export class InvestigationContextPageComponent implements OnDestroy {
   private readonly project = signal<IProjectContext | undefined>(undefined);
   private readonly environment = signal<string | undefined>(undefined);
   private readonly destroyed = new Subject<void>();
+  private entityListSubscription?: Subscription;
+  private fieldsSubscription?: Subscription;
 
   // --- "Add a context variable" form (S156, founder ruling 2026-09-10) ---
 
   /** The current project's entity ids, for the Entity select. */
   protected readonly entities = signal<readonly string[]>([]);
+  protected readonly entitiesLoadError = signal<string | undefined>(undefined);
   /** The selected entity's declared fields, for the Field select — reloaded whenever
    * {@link selectedEntity} changes; empty before an entity is chosen. */
   protected readonly fields = signal<readonly IEntityFieldDef[]>([]);
+  protected readonly fieldsLoadError = signal<string | undefined>(undefined);
   protected readonly selectedEntity = signal<string | undefined>(undefined);
   protected readonly selectedField = signal<string | undefined>(undefined);
   protected readonly selectedCondition = signal<ContextCondition | undefined>(
@@ -247,16 +281,51 @@ export class InvestigationContextPageComponent implements OnDestroy {
   protected readonly selectedLayerKind = signal<LayerKind>('canonical');
   protected readonly selectedLayerId = signal('');
   protected readonly valueInput = signal('');
-  protected readonly conditions = CONDITIONS;
   protected readonly factRoles = FACT_ROLES;
   protected readonly layerKinds = LAYER_KINDS;
 
   protected readonly selectedFieldType = computed<DataType | undefined>(
     () => this.fields().find((f) => f.id === this.selectedField())?.type,
   );
+  /** Condition options for the chosen field: `like` only for text-typed (or still
+   * unknown) fields. */
+  protected readonly conditions = computed<readonly ContextCondition[]>(() => {
+    const type = this.selectedFieldType();
+    return type && !TEXT_DATA_TYPES.has(type)
+      ? CONDITIONS.filter((c) => c !== 'like')
+      : CONDITIONS;
+  });
+  /** `in`/`like` values are free text (commas, `%`), so never a native number/date input. */
   protected readonly valueInputType = computed(() =>
-    inputTypeForDataType(this.selectedFieldType()),
+    this.selectedCondition() === 'in' || this.selectedCondition() === 'like'
+      ? 'text'
+      : inputTypeForDataType(this.selectedFieldType()),
   );
+  /** The parsed `in` members (trimmed, deduped), empty for any other condition. */
+  protected readonly inTokens = computed(() =>
+    this.selectedCondition() === 'in' ? parseInList(this.valueInput()) : [],
+  );
+  /** Why the entered `in` list cannot be added (a member that is not a number for a
+   * numeric field), or undefined. */
+  protected readonly valueError = computed<string | undefined>(() => {
+    const type = this.selectedFieldType();
+    if (type && NUMERIC_DATA_TYPES.has(type)) {
+      const bad = this.inTokens().find((t) => !Number.isFinite(Number(t)));
+      if (bad !== undefined) {
+        return `"${bad}" is not a number`;
+      }
+    }
+    try {
+      // The members must end up one type (the wire contract); e.g. "true, yes" on a
+      // boolean field would be boolean + string.
+      unifyInListTypes(
+        this.inTokens().map((t) => toTypedValue(toSemanticValue(t, type))),
+      );
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    return undefined;
+  });
   /** Add button stays disabled until Entity, Field, Condition and Value are all set —
    * task S156 item 1. */
   protected readonly canAdd = computed(
@@ -266,7 +335,9 @@ export class InvestigationContextPageComponent implements OnDestroy {
       !!this.selectedCondition() &&
       (this.selectedLayerKind() === 'canonical' ||
         this.selectedLayerId().trim().length > 0) &&
-      this.valueInput().trim().length > 0,
+      (this.selectedCondition() === 'in'
+        ? this.inTokens().length > 0 && !this.valueError()
+        : this.valueInput().trim().length > 0),
   );
 
   protected readonly makeIncidentQueryParams = computed(() => {
@@ -297,12 +368,23 @@ export class InvestigationContextPageComponent implements OnDestroy {
       .pipe(takeUntil(this.destroyed))
       .subscribe({
         next: (currentProject) => {
+          const previousRef = projectRefToString(this.project()?.ref);
+          const nextRef = projectRefToString(currentProject?.ref);
+          if (previousRef !== nextRef) {
+            this.entityListSubscription?.unsubscribe();
+            this.fieldsSubscription?.unsubscribe();
+            this.entities.set([]);
+            this.entitiesLoadError.set(undefined);
+            this.fieldsLoadError.set(undefined);
+          }
           this.project.set(currentProject);
           // A new project means the previous one's entity/field selection (if any) no
           // longer applies — reset the form before loading the new project's entities.
+          this.fieldsSubscription?.unsubscribe();
           this.selectedEntity.set(undefined);
           this.selectedField.set(undefined);
           this.fields.set([]);
+          this.fieldsLoadError.set(undefined);
           this.loadEntities(currentProject);
         },
         error: (err) =>
@@ -356,6 +438,8 @@ export class InvestigationContextPageComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.entityListSubscription?.unsubscribe();
+    this.fieldsSubscription?.unsubscribe();
     this.destroyed.next();
     this.destroyed.complete();
   }
@@ -458,18 +542,37 @@ export class InvestigationContextPageComponent implements OnDestroy {
     this.selectedEntity.set(id);
     this.selectedField.set(undefined);
     this.fields.set([]);
+    this.fieldsLoadError.set(undefined);
     if (id) {
       this.loadFields(id);
     }
   }
 
   protected onFieldChange(fieldId: string | null | undefined): void {
+    const previousType = this.selectedFieldType();
     this.selectedField.set(fieldId || undefined);
+    // Text typed for one data type must not leak into another (e.g. "1, 2" into a
+    // string field as a scalar).
+    if (this.selectedFieldType() !== previousType) {
+      this.valueInput.set('');
+    }
+    // `like` is not offered for a non-text field — drop a now-invalid choice.
+    if (
+      this.selectedCondition() === 'like' &&
+      !this.conditions().includes('like')
+    ) {
+      this.selectedCondition.set(undefined);
+    }
   }
 
   protected onConditionChange(
     condition: ContextCondition | null | undefined,
   ): void {
+    // Keep the text between two scalar comparators; reset it when crossing between the
+    // list (`in`), pattern (`like`) and scalar modes, where it means something else.
+    if (conditionMode(this.selectedCondition()) !== conditionMode(condition)) {
+      this.valueInput.set('');
+    }
     this.selectedCondition.set(condition || undefined);
   }
 
@@ -500,10 +603,15 @@ export class InvestigationContextPageComponent implements OnDestroy {
     const field = this.selectedField();
     const condition = this.selectedCondition();
     const raw = this.valueInput().trim();
-    if (!entity || !field || !condition || !raw) {
+    if (!entity || !field || !condition || !raw || !this.canAdd()) {
       return;
     }
-    const value = toSemanticValue(raw, this.selectedFieldType());
+    const fieldType = this.selectedFieldType();
+    const members = condition === 'in' ? this.inTokens() : [raw];
+    // `like` is always a string pattern, whatever the field's declared type.
+    const semanticValues = members.map((m) =>
+      condition === 'like' ? m : toSemanticValue(m, fieldType),
+    );
     const layerKind = this.selectedLayerKind();
     const layer =
       layerKind === 'canonical'
@@ -511,8 +619,13 @@ export class InvestigationContextPageComponent implements OnDestroy {
         : (`${layerKind}:${this.selectedLayerId().trim()}` as FactLayer);
     this.context.addValue({
       entityField: { entity, field },
-      value,
-      label: `${entity}.${field} ${condition} ${raw}`,
+      ...(condition === 'in'
+        ? { values: semanticValues }
+        : { value: semanticValues[0] }),
+      label: `${entity}.${field} ${describeCondition(
+        condition,
+        members.map((m) => ({ type: 'string' as const, value: m })),
+      )}`,
       source: 'manual',
       condition,
       ...(this.selectedRole() ? { role: this.selectedRole() } : {}),
@@ -522,46 +635,75 @@ export class InvestigationContextPageComponent implements OnDestroy {
   }
 
   private loadEntities(project: IProjectContext | undefined): void {
+    this.entityListSubscription?.unsubscribe();
+    this.entitiesLoadError.set(undefined);
     if (!project) {
       this.entities.set([]);
       return;
     }
-    this.entityService
+    const refKey = projectRefToString(project.ref);
+    this.entityListSubscription = this.entityService
       .getAllEntities(project.ref)
       .pipe(takeUntil(this.destroyed))
       .subscribe({
-        next: (records) =>
-          this.entities.set(records.map((record) => record.id).toSorted()),
-        error: (err) =>
+        next: (records) => {
+          if (projectRefToString(this.project()?.ref) !== refKey) return;
+          this.entities.set(records.map((record) => record.id).toSorted());
+        },
+        error: (err) => {
+          if (projectRefToString(this.project()?.ref) !== refKey) return;
+          this.entitiesLoadError.set(
+            qualifiedLocalReadVersionGuidance(err) ??
+              'Project entities could not be loaded. Refresh to try again.',
+          );
           this.errorLogger.logError(
             err,
             'Failed to load project entities for the Investigation Context form',
-          ),
+          );
+        },
       });
   }
 
   private loadFields(entityId: string): void {
+    this.fieldsSubscription?.unsubscribe();
+    this.fields.set([]);
+    this.fieldsLoadError.set(undefined);
     const project = this.project();
     if (!project) {
       return;
     }
-    this.entityService
-      .getEntity(project.ref.storeId, project.ref.projectId, entityId)
+    const refKey = projectRefToString(project.ref);
+    this.fieldsSubscription = this.entityService
+      .getEntity(project.ref, entityId)
       .pipe(takeUntil(this.destroyed))
       .subscribe({
         next: (record) => {
           // Discard a late response for an entity the user has since changed away from
           // (same "late response discarded" shape as this page's own scope guards).
-          if (this.selectedEntity() !== entityId) {
+          if (
+            this.selectedEntity() !== entityId ||
+            projectRefToString(this.project()?.ref) !== refKey
+          ) {
             return;
           }
           this.fields.set(record.dbo?.fields ?? []);
         },
-        error: (err) =>
+        error: (err) => {
+          if (
+            this.selectedEntity() !== entityId ||
+            projectRefToString(this.project()?.ref) !== refKey
+          ) {
+            return;
+          }
+          this.fieldsLoadError.set(
+            qualifiedLocalReadVersionGuidance(err) ??
+              'Entity fields could not be loaded. Refresh to try again.',
+          );
           this.errorLogger.logError(
             err,
             `Failed to load fields for entity "${entityId}"`,
-          ),
+          );
+        },
       });
   }
 
@@ -586,27 +728,24 @@ export class InvestigationContextPageComponent implements OnDestroy {
     if (!project) {
       return;
     }
+    // `candidate.queryId` may be folder-qualified (e.g. `customers/customer-invoices`, per `queries/applicable`'s
+    // `Candidate.queryId` contract, datatug-cli#219): `projectUrl()` writes it as one encoded page segment. See
+    // `EnvDbTablePageComponent.onOpenQuery`'s matching comment for why.
+    const url = tryProjectUrl(project.ref, ['query', candidate.queryId]);
+    if (typeof url !== 'string') {
+      this.errorLogger.logError(
+        new Error(`no exact address for the project (${url.reason})`),
+        'Failed to open applicable query',
+      );
+      return;
+    }
     this.router
-      .navigate(
-        [
-          '/store',
-          getStoreId(project.ref.storeId),
-          'project',
-          project.ref.projectId,
-          'query',
-          // `encodeURIComponent` — `candidate.queryId` may be folder-qualified
-          // (e.g. `customers/customer-invoices`, per `queries/applicable`'s
-          // `Candidate.queryId` contract, datatug-cli#219). See
-          // `EnvDbTablePageComponent.onOpenQuery`'s matching comment for why.
-          encodeURIComponent(candidate.queryId),
-        ],
+      .navigateByUrl(
+        // QueryPageComponent.trackQueryParams() resolves the query it opens from the
+        // `id` query-string param, not the `:queryId` path segment — see
+        // EnvDbTablePageComponent.onOpenQuery's own comment on this contract.
+        `${url}?id=${encodeURIComponent(candidate.queryId)}`,
         {
-          // QueryPageComponent.trackQueryParams() resolves the query it opens from the
-          // `id` query-string param, not the `:queryId` path segment — see
-          // EnvDbTablePageComponent.onOpenQuery's own comment on this contract.
-          // `id` is passed RAW (not encoded) — it's a query-string value, already
-          // form-encoded on the way out.
-          queryParams: { id: candidate.queryId },
           state: {
             bindings: candidate.bindings,
             targets: candidate.targets,
@@ -636,7 +775,7 @@ export class InvestigationContextPageComponent implements OnDestroy {
       !projectId ||
       !environment ||
       !securityContextId ||
-      !enabledItems.length
+      !enabledItems.some(isAgentSendableCondition)
     ) {
       // Guarded (skip if already at the target value) — this runs inside an
       // `effect()`; see ContextPanelComponent's identical guard/comment for why an
@@ -654,7 +793,9 @@ export class InvestigationContextPageComponent implements OnDestroy {
     // straight from InvestigationContextService; contextItemToFact() narrows off the
     // UI-local fields (label/source/addedAt) and carries `condition` through only when
     // it isn't the default `'=='` (S162 — api-contract.md's Fact.condition paragraph).
-    const values = enabledItems.map(contextItemToFact);
+    const values = enabledItems
+      .filter(isAgentSendableCondition)
+      .map(contextItemToFact);
     const requestScope = { project: projectId, environment, securityContextId };
     this.semanticApi
       .getApplicableQueries({ ...requestScope, values })

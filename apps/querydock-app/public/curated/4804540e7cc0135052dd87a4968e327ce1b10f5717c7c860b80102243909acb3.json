@@ -1,0 +1,1 @@
+{"id":"aggregate-ex2","name":"Exercise solution: city groups in 2025","parameters":{},"sql":"SELECT BillingCountry, BillingCity, ROUND(SUM(Total), 2) AS Revenue\nFROM Invoice\nWHERE InvoiceDate >= '2025-01-01' AND InvoiceDate < '2026-01-01'\nGROUP BY BillingCountry, BillingCity\nHAVING SUM(Total) > 15\nORDER BY BillingCountry, BillingCity;"}

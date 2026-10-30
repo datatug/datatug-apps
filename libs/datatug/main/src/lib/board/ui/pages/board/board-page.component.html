@@ -9,59 +9,562 @@
 </ion-header>
 
 <ion-content>
-  <ion-grid>
-    <ion-row>
-      <ion-col size="10" class="ion-padding-start">
-        <h1>{{ projBoard()?.title || "Board title" }}</h1>
-      </ion-col>
-      <ion-col size="2" class="ion-padding-top" style="text-align: right">
-        @if (boardContext().mode === "edit") {
-          <ion-button (click)="saveChanges()">
-            <ion-icon name="save-outline" slot="start" />
-            <ion-label>Save</ion-label>
-          </ion-button>
-        } @else {
-          <ion-button color="success">
-            <ion-icon name="play" slot="start" />
-            <ion-label>Run</ion-label>
-          </ion-button>
-          <ion-button fill="outline" color="medium" (click)="startEditing()">
-            <ion-icon name="create-outline" slot="start" />
-            <ion-label>Edit</ion-label>
-          </ion-button>
-        }
-      </ion-col>
-    </ion-row>
-  </ion-grid>
-
-  @if (parameters()) {
-    <ion-card>
-      @for (p of parameters(); track p.def.id) {
-        <ion-item [title]="'@' + p.def.id">
-          <ion-label color="medium">{{ p.def.title || p.def.id }}</ion-label>
-          <ion-input [placeholder]="p.def.type" [(ngModel)]="p.val" />
-          <ion-buttons slot="end">
-            @if (p.def.lookup) {
-              <ion-button
-                color="medium"
-                [title]="p.def.lookup.sql"
-                (click)="lookup(p)"
-              >
-                <ion-icon name="list-outline" />
+  @if (hostedProject()) {
+    <sneat-datatug-hosted-board-workspace />
+  } @else {
+    @if (notFound()) {
+      <sneat-datatug-error-state
+        title="We couldn't load this board"
+        hint="The link may be mistyped, or the board was renamed or deleted. Open it from the list of boards."
+        kindHint="not-found"
+        [retryable]="false"
+        [links]="[{ label: 'Go to Boards', href: boardsHref() }]"
+      />
+    } @else {
+    <ion-grid>
+      <ion-row>
+        <ion-col size="12" class="ion-padding-start">
+          <div class="board-title-line">
+            <h1 tabindex="-1" data-board-page-heading>{{ projBoard()?.title || 'Board' }}</h1>
+            @if (boardDef() && !tutorialActive() && canSaveFavorite()) {
+              <ion-button fill="clear" (click)="toggleFavorite()" [disabled]="favoriteBusy()"
+                [attr.aria-label]="choicesForBoard().favorite ? 'Remove from favorites' : 'Add to favorites'">
+                <ion-icon slot="icon-only" [name]="choicesForBoard().favorite ? 'star' : 'star-outline'" />
               </ion-button>
             }
-          </ion-buttons>
-        </ion-item>
-      }
-    </ion-card>
-  }
+          </div>
+          <div class="board-header-actions">
+            @if (tutorialAvailable() && !tutorialActive()) {
+              <button
+                type="button"
+                class="tutorial-start"
+                (click)="buildStepByStep()"
+              >
+                Build Step by Step
+              </button>
+              <details class="tutorial-about">
+                <summary>How this dashboard is built</summary>
+                <strong>Explore how this dashboard is built</strong>
+                <p>
+                  The completed saved board is ready to explore. You can also
+                  build a working copy in this browser session.
+                </p>
+              </details>
+            }
+          </div>
+          @if (boardDef() && !tutorialActive() && canSaveFavorite()) {
+            @if (choicesForBoard().favorite) {
+              <p>{{ accountFavorites() ? 'Saved to your account.' : 'Favorites are saved in this browser.' }}</p>
+            }
+            @if (favoriteState()?.status === 'loading') { <p role="status">Loading your favorites…</p> }
+            @if (favoriteProblem()) {
+              <p role="alert">{{ favoriteProblem() }}</p>
+              @if (favoriteState()?.status === 'error') {
+                <ion-button fill="clear" size="small" (click)="retryFavorites()">Retry favorites</ion-button>
+              }
+            }
+          } @else if (boardDef() && !tutorialActive()) {
+            <p>Favorites are unavailable for this project connection.</p>
+          }
+        </ion-col>
+      </ion-row>
+    </ion-grid>
 
-  <sneat-datatug-env-selector />
+    @if (unsupportedProject()) {
+      <p class="ion-padding" role="status">
+        Board details are unavailable for this shared Space project.
+      </p>
+    } @else if (loading()) {
+      <p class="ion-padding" role="status">Loading board…</p>
+    } @else if (loadError()) {
+      <sneat-datatug-error-state
+        what="this board"
+        [error]="loadFailure()"
+        [title]="loadFailure() === undefined ? 'This board could not be opened' : undefined"
+        [hint]="loadFailure() === undefined ? loadError() : loadGuidance()"
+        [retryable]="loadFailure() !== undefined ? undefined : false"
+        [links]="[{ label: 'Boards', href: boardsHref() }]"
+        (retry)="retryLoad()"
+      />
+    }
 
-  @if (boardDef()) {
-    <sneat-datatug-board
-      [boardDef]="boardDef()"
-      [boardContext]="boardContext()"
-    />
+    @if (tutorialActive()) {
+      <section class="tutorial-panel" aria-labelledby="tutorial-heading">
+        <div class="tutorial-heading">
+          <div>
+            <p class="tutorial-eyebrow">Session-only working copy</p>
+            <h2 id="tutorial-heading" tabindex="-1" data-tutorial-route-heading>
+              Build this dashboard
+            </h2>
+            <p>
+              Your changes stay in this browser session. The saved board remains
+              complete.
+            </p>
+          </div>
+          <button type="button" (click)="showFullBoard()">
+            Show Full Dashboard
+          </button>
+        </div>
+        @if (tutorialLoading()) {
+          <p role="status">Opening your working copy…</p>
+        } @else if (tutorialError()) {
+          <p role="alert">{{ tutorialError() }}</p>
+        } @else if (tutorialBoard()) {
+          <p class="tutorial-progress">
+            {{ visibleTutorialCards().length }} of
+            {{ visibleTutorialCards().length + hiddenTutorialCards().length }}
+            cards in your board.
+            {{ tutorialProgressCue() }}
+          </p>
+          <p
+            class="tutorial-announcement"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {{ tutorialAnnouncement() }}
+          </p>
+          @if (tutorialGuide(); as guide) {
+            <section class="tutorial-step" aria-label="Current tutorial step">
+              <p class="tutorial-eyebrow">
+                Step {{ guide.index + 1 }} of {{ tutorialStepCount() }}
+              </p>
+              <h3 tabindex="-1" data-tutorial-guide-focus>
+                {{ guide.step.title }}
+              </h3>
+              <p>{{ guide.step.detail }}</p>
+              @if (guide.step.limitation) {
+                <p role="status">{{ guide.step.limitation }}</p>
+              }
+            </section>
+          }
+          @if (
+            !visibleTutorialCards().length && nextCardPreview();
+            as nextCard
+          ) {
+            <section
+              class="tutorial-canvas"
+              aria-label="Your empty tutorial canvas"
+            >
+              <span class="tutorial-canvas-icon" aria-hidden="true">▥</span>
+              <h3 tabindex="-1" data-tutorial-empty-focus>
+                Your canvas starts here
+              </h3>
+              <p>
+                Next: <strong>{{ nextCard.title || nextCard.id }}</strong>
+              </p>
+              <p>
+                Reveal the saved card, inspect its source rows, then return to
+                the chart. Every change stays in this browser session.
+              </p>
+              <p>Saved query choices: {{ tutorialQueries().join(' · ') }}</p>
+              <button
+                type="button"
+                (click)="addNextTutorialCard()"
+                [disabled]="!tutorialStatus()?.canNext"
+              >
+                Add the first card
+              </button>
+            </section>
+          }
+          <div
+            class="tutorial-controls"
+            role="group"
+            aria-label="Tutorial steps"
+          >
+            @if (tutorialStatus()?.control === 'guided') {
+              <button
+                type="button"
+                (click)="previousTutorialStep()"
+                [disabled]="!tutorialStatus()?.canPrevious"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                (click)="addNextTutorialCard()"
+                [disabled]="!tutorialStatus()?.canNext"
+              >
+                Next Step
+              </button>
+              <button type="button" (click)="takeTutorialControl()">
+                Take Control
+              </button>
+            } @else {
+              <p>
+                Resume keeps your edits and continues the remaining guide
+                actions. Restart clears this working copy.
+              </p>
+              <button type="button" (click)="resumeTutorial()">
+                Resume Guide
+              </button>
+            }
+            <button type="button" (click)="restartTutorial()">Restart</button>
+          </div>
+          @if (tutorialStatus()?.control === 'free') {
+            <div class="tutorial-free" aria-label="Edit this working copy">
+              <div>
+                <h3>Available cards</h3>
+                @for (card of hiddenTutorialCards(); track card.id) {
+                  <div class="tutorial-card-action">
+                    <span>{{ card.title || card.id }}</span>
+                    <button
+                      type="button"
+                      (click)="addTutorialCard(card)"
+                      [attr.aria-label]="'Add ' + (card.title || card.id)"
+                    >
+                      Add
+                    </button>
+                  </div>
+                } @empty {
+                  <p>All saved cards are on your board.</p>
+                }
+              </div>
+              <div>
+                <h3>Cards on your board</h3>
+                @for (item of visibleTutorialCards(); track item.card.id) {
+                  <div class="tutorial-card-action">
+                    <span>{{ item.card.title || item.card.id }}</span>
+                    <div class="tutorial-card-buttons">
+                      <button
+                        type="button"
+                        (click)="
+                          moveTutorialCard(
+                            item.card,
+                            item.rowIndex,
+                            item.index - 1
+                          )
+                        "
+                        [disabled]="item.index === 0"
+                        [attr.aria-label]="
+                          'Move ' + (item.card.title || item.card.id) + ' up'
+                        "
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        (click)="
+                          moveTutorialCard(
+                            item.card,
+                            item.rowIndex,
+                            item.index + 1
+                          )
+                        "
+                        [disabled]="item.index === item.rowLength - 1"
+                        [attr.aria-label]="
+                          'Move ' + (item.card.title || item.card.id) + ' down'
+                        "
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        (click)="removeTutorialCard(item.card)"
+                        [attr.aria-label]="
+                          'Remove ' + (item.card.title || item.card.id)
+                        "
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                } @empty {
+                  <p>No cards in the working copy yet.</p>
+                }
+              </div>
+            </div>
+            @if (authoringError()) {
+              <p role="alert">{{ authoringError() }}</p>
+            }
+            <section
+              class="tutorial-editors"
+              aria-label="Edit widgets in this session"
+            >
+              <h3 tabindex="-1" data-tutorial-authoring-focus>
+                Edit widgets in this session
+              </h3>
+              @for (
+                editor of tutorialEditors();
+                track editor.key;
+                let editorIndex = $index
+              ) {
+                <fieldset>
+                  <legend>{{ editor.title }}</legend>
+                  @if (editor.tabs; as tabs) {
+                    @for (tab of tabs; track tab.key; let index = $index) {
+                      <div class="tutorial-tab-editor">
+                        <strong>{{ tab.title }}</strong>
+                        <div class="tutorial-card-buttons">
+                          <button
+                            type="button"
+                            (click)="tabAction(editor, 'select-tab', tab.key)"
+                            [attr.aria-label]="'Select ' + tab.title"
+                          >
+                            Select tab
+                          </button>
+                          <button
+                            type="button"
+                            (click)="
+                              tabAction(
+                                editor,
+                                'reorder-tab',
+                                tab.key,
+                                index - 1
+                              )
+                            "
+                            [disabled]="index === 0"
+                            [attr.aria-label]="'Move ' + tab.title + ' earlier'"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            (click)="
+                              tabAction(
+                                editor,
+                                'reorder-tab',
+                                tab.key,
+                                index + 1
+                              )
+                            "
+                            [disabled]="index === tabs.length - 1"
+                            [attr.aria-label]="'Move ' + tab.title + ' later'"
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            (click)="tabAction(editor, 'remove-tab', tab.key)"
+                            [attr.aria-label]="'Remove ' + tab.title"
+                          >
+                            Remove tab
+                          </button>
+                        </div>
+                        @if (tab.queryId) {
+                          <label
+                            >Saved query for {{ tab.title }}
+                            <select
+                              [value]="tab.queryId"
+                              (change)="
+                                tabAction(
+                                  editor,
+                                  'set-tab-query',
+                                  tab.key,
+                                  $any($event.target).value
+                                )
+                              "
+                            >
+                              @for (
+                                queryId of tutorialQueries();
+                                track queryId
+                              ) {
+                                <option [value]="queryId">{{ queryId }}</option>
+                              }
+                            </select>
+                          </label>
+                        }
+                      </div>
+                    }
+                    <div class="tutorial-add-tab">
+                      <label
+                        >New tab title
+                        <input
+                          #newTabTitle
+                          maxlength="160"
+                          placeholder="My query tab"
+                      /></label>
+                      <label
+                        >Saved query
+                        <select #newTabQuery>
+                          @for (queryId of tutorialQueries(); track queryId) {
+                            <option [value]="queryId">{{ queryId }}</option>
+                          }
+                        </select></label
+                      >
+                      <button
+                        type="button"
+                        (click)="
+                          addTutorialTab(
+                            editor,
+                            newTabTitle.value,
+                            newTabQuery.value
+                          )
+                        "
+                      >
+                        Add tab
+                      </button>
+                    </div>
+                  }
+                  @if (editor.chart; as chart) {
+                    <label
+                      >Result view
+                      <select
+                        [value]="chart.defaultView ?? 'chart'"
+                        (change)="
+                          setTutorialView(editor, $any($event.target).value)
+                        "
+                      >
+                        <option value="chart">Chart</option>
+                        <option value="grid">Source rows</option>
+                      </select></label
+                    >
+                    @if (chart.chart.type === 'bar-race') {
+                      <label
+                        >Top countries
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          [value]="chart.chart.topN"
+                          (change)="
+                            setTutorialChart(
+                              editor,
+                              'topN',
+                              $any($event.target).value
+                            )
+                          "
+                      /></label>
+                      <label
+                        >Count mode
+                        <select
+                          [value]="chart.chart.mode"
+                          (change)="
+                            setTutorialChart(
+                              editor,
+                              'mode',
+                              $any($event.target).value
+                            )
+                          "
+                        >
+                          <option value="period">Monthly</option>
+                          <option value="cumulative">Cumulative</option>
+                        </select></label
+                      >
+                    } @else {
+                      <label
+                        >Category column
+                        <input
+                          [value]="chart.chart.categoryColumn"
+                          (change)="
+                            setTutorialChart(
+                              editor,
+                              'categoryColumn',
+                              $any($event.target).value
+                            )
+                          "
+                      /></label>
+                      @if (chart.chart.series; as series) {
+                        @for (item of series; track item.id) {
+                          <label
+                            >{{ item.title }} measure column
+                            <input
+                              [value]="item.valueColumn"
+                              (change)="
+                                setTutorialSeriesColumn(
+                                  editor,
+                                  item.id,
+                                  $any($event.target).value
+                                )
+                              "
+                            />
+                          </label>
+                        }
+                      } @else {
+                        <label
+                          >Measure column
+                          <input
+                            [value]="chart.chart.valueColumn"
+                            (change)="
+                              setTutorialChart(
+                                editor,
+                                'valueColumn',
+                                $any($event.target).value
+                              )
+                            "
+                        /></label>
+                      }
+                    }
+                    <sneat-datatug-chart-source-editor
+                      [definition]="chart"
+                      [queries]="tutorialSourceQueries(editor)"
+                      (edit)="editTutorialSource(editor, $event)"
+                    />
+                  }
+                </fieldset>
+              }
+            </section>
+          }
+        }
+      </section>
+    }
+
+    @if (boardDef() && parameters()?.length) {
+      <section class="board-parameters" aria-label="Board parameters">
+        @if (explicitLookupUnavailable()) {
+          <p class="parameter-help" role="status">
+            Lookup is unavailable for this project connection or branch. Enter
+            parameter values manually.
+          </p>
+        }
+        <p class="parameter-help">
+          Change a value, then run or refresh a card. Previous results are cleared.
+        </p>
+        @for (p of parameters(); track p.def.id) {
+          <div class="board-parameter">
+            <ion-item [title]="'@' + p.def.id">
+              <ion-input
+                [label]="p.def.title || p.def.id"
+                [labelPlacement]="'fixed'"
+                [placeholder]="p.def.type"
+                [value]="parameterText(p)"
+                [helperText]="lookupOrigins()[p.def.id] ? 'from lookup' : undefined"
+                [attr.aria-invalid]="
+                  parameterErrors()[p.def.id] ? 'true' : null
+                "
+                [attr.aria-describedby]="
+                  parameterErrors()[p.def.id]
+                    ? 'board-parameter-error-' + p.def.id
+                    : null
+                "
+                (ionInput)="onParameterInput(p, $event.detail.value)"
+                (ionChange)="onParameterCommit(p, $event.detail.value)"
+              />
+              <ion-buttons slot="end">
+                <sneat-datatug-parameter-lookup-button
+                  [parameter]="p.def"
+                  [context]="lookupContext()"
+                  [currentValue]="parameterText(p)"
+                  (picked)="onLookupPicked(p, $event)"
+                />
+              </ion-buttons>
+            </ion-item>
+            @if (parameterErrors()[p.def.id]; as error) {
+              <p
+                role="alert"
+                class="ion-padding-horizontal"
+                [id]="'board-parameter-error-' + p.def.id"
+              >
+                {{ error }}
+              </p>
+            }
+          </div>
+        }
+      </section>
+    }
+
+    @if (
+      displayBoard() && (!tutorialActive() || visibleTutorialCards().length);
+      as board
+    ) {
+      <sneat-datatug-board
+        [boardDef]="displayBoard()"
+        [selectionReset]="presentationReset()"
+        [boardContext]="boardContext()"
+        [projectRef]="projectRef()"
+        [readBoardForRun]="readBoardForRun"
+      />
+    }
   }
+    }
 </ion-content>
