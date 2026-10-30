@@ -19,7 +19,7 @@ import { IonLabel } from '@ionic/angular/ion-label';
 import { IonSkeletonText } from '@ionic/angular/ion-skeleton-text';
 import { IonTitle } from '@ionic/angular/ion-title';
 import { IonToolbar } from '@ionic/angular/ion-toolbar';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { InviteService } from '@sneat/extension-contactus';
 import type { IJoinSpaceInfoResponse } from '@sneat/extension-contactus-contract';
 import type { IProjectInvite, JoinEligibility } from '@sneat/datatug-main';
@@ -30,7 +30,15 @@ import {
   joinPageRefusal,
 } from './join-project-api';
 import { projectUrl } from '@datatug/project-address';
-import { Subscription } from 'rxjs';
+import {
+  Subscription,
+  catchError,
+  first,
+  map,
+  of,
+  switchMap,
+  timeout,
+} from 'rxjs';
 import {
   forgetJoinInvite,
   isJoinId,
@@ -47,6 +55,9 @@ type JoinPageState =
   | 'info-failed'
   | 'joining'
   | 'join-failed';
+
+/** How long the join page waits for the user record before it asks `project_access` instead. */
+const USER_RECORD_WAIT_MS = 5000;
 
 /**
  * DataTug's own join page for a project invite, `/join/:spaceType?id=<inviteID>&project=<projectID>#pin=<pin>`
@@ -232,6 +243,7 @@ export class DatatugJoinPageComponent {
   private readonly inviteService = inject(InviteService);
   private readonly sharing = inject(JOIN_PROJECT_API);
   private readonly auth = inject(SneatAuthStateService);
+  private readonly users = inject(SneatUserService);
 
   private readonly spaceType: string;
   private readonly inviteID?: string;
@@ -354,18 +366,48 @@ export class DatatugJoinPageComponent {
   /** A member who opens the link again goes straight to the project; anyone else gets the eligibility check. */
   private checkMembership(): void {
     const invite = this.projectInvite();
+    const uid = this.authState()?.user?.uid;
     if (!invite) return;
     this.eligibilityRead?.unsubscribe();
-    this.eligibilityRead = this.sharing
-      .projectAccess({
-        storeId: 'firestore',
-        spaceID: invite.spaceID,
-        projectId: invite.projectID,
-      })
-      .subscribe({
-        next: () => this.openProject(invite.spaceID, invite.projectID),
-        error: () => this.checkEligibility(),
-      });
+    const read = new Subscription();
+    this.eligibilityRead = read;
+    read.add(
+      this.users.userState
+        .pipe(
+          first(
+            (user) =>
+              user.user?.uid === uid &&
+              (user.userRecordStatus === 'ready' ||
+                user.userRecordStatus === 'failed'),
+          ),
+          // A Space missing from a loaded user record is not this caller's, so project_access would only refuse.
+          // An unread record proves nothing and still asks. A stale miss is safe: a member's join just resumes.
+          map(
+            (user) =>
+              user.userRecordStatus === 'failed' ||
+              !!user.record?.spaces?.[invite.spaceID],
+          ),
+          timeout({ first: USER_RECORD_WAIT_MS, with: () => of(true) }),
+          switchMap((maybeMember) =>
+            maybeMember
+              ? this.sharing
+                  .projectAccess({
+                    storeId: 'firestore',
+                    spaceID: invite.spaceID,
+                    projectId: invite.projectID,
+                  })
+                  .pipe(
+                    map(() => true),
+                    catchError(() => of(false)),
+                  )
+              : of(false),
+          ),
+        )
+        .subscribe((member) => {
+          if (member) this.openProject(invite.spaceID, invite.projectID);
+          else this.checkEligibility();
+        }),
+    );
   }
 
   private openProject(spaceID: string, projectID: string): void {
