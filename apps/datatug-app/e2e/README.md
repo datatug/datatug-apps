@@ -2,8 +2,7 @@
 
 ## Lane matrix: which lanes run when, and which touch live hosts
 
-CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests, merge groups
-or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml`). Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
+CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests or merge groups; the live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) are jobs of `ci.yml` that run on a push to main or by hand. Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
 `chinook.demodb.dev` file got the whole demodb.dev zone rate limited with HTTP 429).
 
 | Lane (job) | pull_request / merge_group / push | In `deploy-gate` | Live hosts |
@@ -152,7 +151,7 @@ the websites repo and copying the outputs). The `journey` lane downloads nothing
   app spends budget), Playwright retries 0, `maxFailures` 1.
 * A rate-limit answer (HTTP 429, or a Cloudflare block page: 403/503/52x with `cf-mitigated`, or an error 1015/1020/1027
   page) trips a breaker kept in a file, so every worker of the run, also one started after a failure, refuses every
-  further request. `e2e-postgres-ovdb.yml` (nx target `e2e-demo-postgresql`) has retries 0, `maxFailures` 1 and a per-test budget of 40 requests to
+  further request. The `e2e-postgres-ovdb` job (nx target `e2e-demo-postgresql`) has retries 0, `maxFailures` 1 and a per-test budget of 40 requests to
   `cloud.openvaultdb.com` (`DEMODB_E2E_MAX_OVDB_REQUESTS`), refused once spent. `helpers/demodb-guard-state.unit.ts` and
   `helpers/demodb-guard-logic.unit.ts` test the state and the request logic (run in the `test` job together with
   `scripts/mutate-demodb-guard.mjs`, which breaks the budget, count-before-send, breaker and 52x rules one at a time and

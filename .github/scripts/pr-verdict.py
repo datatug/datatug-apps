@@ -2,13 +2,15 @@
 """Print the CI run of the pull request a push to main already verified, or nothing.
 
 A merge has nothing left to test only when both of these hold:
-  - its parent is the last verified push to main. A pull request run covers its own diff (`nx affected`), so without
-    this a green pull request on top of a failed commit would deploy that commit untested;
+  - its parent's own push run went green. A pull request run covers its own diff (`nx affected`), so without this a green
+    pull request on top of a failed commit would deploy that commit untested. A green push run covers earlier failed
+    commits too: a full run tests from the last green push, a docs-only run classifies from it, and a reused run needs a
+    green parent;
   - a fully green run tested this exact tree, as a change on top of this exact parent tree. Pull request runs test
     GitHub's merge commit, not the head, and `nx affected` covers only the difference from their base, so preflight
     records both trees as the `tested-tree-<tree>-base-<base tree>` artifact. Matching the tree alone is not enough: if
     main moved and moved back, a change that was already in the run's base was never covered by that run.
-Anything else, including any failure here, prints nothing and the push takes the full path.
+Anything else, including any failure here, prints nothing and the push goes on to the docs-only check or the full path.
 """
 
 import importlib.util
@@ -56,10 +58,30 @@ def tested(run_id, record):
     return any(artifact.get("name") == record and not artifact.get("expired") for artifact in artifacts)
 
 
+def parent_verified(sha):
+    repository = os.environ["GITHUB_REPOSITORY"]
+    runs = json.loads(
+        baseline.api(f"/actions/workflows/ci.yml/runs?head_sha={sha}&event=push&status=success&branch=main&per_page=20")
+    ).get("workflow_runs", [])
+    for run in runs:
+        if (
+            run.get("head_sha") != sha
+            or run.get("head_branch") != "main"
+            or run.get("event") != "push"
+            or run.get("conclusion") != "success"
+            or (run.get("head_repository") or {}).get("full_name") != repository
+        ):
+            continue
+        jobs = baseline.pages(f"/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
+        if baseline.VERIFIED_PUSH_JOBS.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
+            return True
+    return False
+
+
 def verified_run(sha):
     commit = json.loads(baseline.api(f"/git/commits/{sha}"))
     parents = commit.get("parents") or []
-    if not parents or parents[0]["sha"] != baseline.latest("ci"):
+    if not parents or not parent_verified(parents[0]["sha"]):
         return None
     pull = merged_pull(sha)
     if pull is None:
