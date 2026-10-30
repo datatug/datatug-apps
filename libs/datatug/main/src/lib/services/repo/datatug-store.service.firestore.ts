@@ -77,6 +77,7 @@ export class DatatugStoreFirestoreService implements IDatatugStoreService {
           id: projectId,
           title: project.title,
           access: project.access,
+          ...(project.dedicatedSpace === true ? { dedicatedSpace: true } : {}),
           ...(coordination
             ? {
                 coordination: {

@@ -57,6 +57,23 @@
 }
 @if (!isSetupLocked()) {
 <ion-item>
+  <ion-input
+    label="Title"
+    labelPlacement="stacked"
+    data-testid="new-project-title"
+    [ngModel]="title()"
+    (ngModelChange)="title.set($event)"
+    (ionBlur)="titleTouched.set(true)"
+    [disabled]="isCreating() || isCreateRetryLocked()"
+    required="required"
+    minlength="2"
+    maxlength="30"
+  />
+</ion-item>
+@if (titleError(); as error) {
+  <ion-note color="danger" class="ion-padding-horizontal" role="alert" data-testid="new-project-title-error">{{ error }}</ion-note>
+}
+<ion-item>
   <ion-label>Store</ion-label>
   <ion-select
     [ngModel]="store()"
@@ -70,7 +87,7 @@
 </ion-item>
 @if (store() === 'cloud') {
   <ion-item-divider>
-    <i>DataTug cloud is free for personal use.</i>
+    <i>DataTug Cloud is free for personal use. The project gets its own Space, so you can share it later.</i>
   </ion-item-divider>
 }
 @if (store() === 'github') {
@@ -244,18 +261,23 @@
   }
 }
 @if (!isSetupLocked()) {
-<ion-item>
-  <ion-label>Title</ion-label>
-  <ion-input
-    placeholder="is required"
-    [ngModel]="title()"
-    (ngModelChange)="title.set($event)"
-    [disabled]="isCreating() || isCreateRetryLocked()"
-    required="required"
-    minlength="2"
-    maxlength="30"
-  />
-</ion-item>
+<!-- The primary submit is a solid full-width button right under the last field (UI bible forms.md § Submit), never in a footer toolbar. -->
+<div class="ion-padding">
+  <ion-button
+    expand="block"
+    color="primary"
+    data-testid="new-project-submit"
+    (click)="create()"
+    [disabled]="isCreating() || (!formValid() && !isCreateRetryLocked())"
+  >
+    @if (isCreating()) {
+      <ion-spinner slot="start" name="crescent" aria-hidden="true" />
+    } @else if (!isCreateRetryLocked() && !copySource()) {
+      <ion-icon name="add-outline" slot="start" aria-hidden="true" />
+    }
+    <ion-label>{{ isCreateRetryLocked() ? 'Retry same project operation' : copySource() ? 'Copy project' : 'Create new project' }}</ion-label>
+  </ion-button>
+</div>
 }
 @if (formError(); as error) {
   <ion-item lines="none">
@@ -268,6 +290,7 @@
   <ion-item lines="none">
     <ion-label class="ion-text-wrap">{{ message }}</ion-label>
     <ion-button
+      fill="outline"
       (click)="signInToContinue()"
       [disabled]="isSigningIn()"
       >Sign in to continue</ion-button
@@ -275,13 +298,3 @@
   </ion-item>
 }
 </ion-content>
-<ion-footer>
-  <ion-toolbar>
-    <ion-buttons slot="end">
-      @if (!isSetupLocked()) { <ion-button (click)="create()" [disabled]="isCreating()">
-        <ion-icon name="save-outline" slot="start" />
-        <ion-label>{{ isCreateRetryLocked() ? 'Retry same project operation' : copySource() ? 'Copy project' : 'Create new project' }}</ion-label>
-      </ion-button> }
-    </ion-buttons>
-  </ion-toolbar>
-</ion-footer>

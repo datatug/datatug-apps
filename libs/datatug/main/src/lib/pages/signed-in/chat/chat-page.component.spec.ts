@@ -5,6 +5,7 @@ import { CUSTOM_ELEMENTS_SCHEMA, provideZonelessChangeDetection, signal } from '
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import type { SelectionChangedEvent } from 'ag-grid-community';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { IonModal } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { ChatInterpretService } from '../../../chat/chat-interpret.service';
@@ -146,7 +147,8 @@ describe('ChatPageComponent failed turns', () => {
       ],
     }).overrideComponent(ChatPageComponent, {
       set: {
-        imports: [DecimalPipe, NgTemplateOutlet],
+        // IonModal renders Chat settings (keepContentsMounted) so its controls can be asserted.
+        imports: [DecimalPipe, NgTemplateOutlet, IonModal],
         schemas: [CUSTOM_ELEMENTS_SCHEMA],
       },
     });

@@ -9,20 +9,6 @@
 </ion-header>
 
 <ion-content class="ion-padding">
-  <ion-button
-    expand="block"
-    [disabled]="!makeIncidentQueryParams()"
-    (click)="makeIncident()"
-    data-testid="make-incident"
-  >
-    Make this an incident
-  </ion-button>
-  @if (!makeIncidentQueryParams()) {
-    <ion-text color="medium">
-      <p>Open an agent-backed project and environment to create an incident.</p>
-    </ion-text>
-  }
-
   <ion-list class="investigation-context-page__form">
     <ion-list-header>
       <ion-label>Add a context variable</ion-label>
@@ -160,15 +146,18 @@
         <ion-text color="danger" role="alert">{{ message }}</ion-text>
       </ion-item>
     }
-    <ion-item lines="none">
-      <ion-button
-        aria-label="Add context variable"
-        [disabled]="!canAdd()"
-        (click)="add()"
-        >Add</ion-button
-      >
-    </ion-item>
   </ion-list>
+  <!-- The form's one solid button: full width, right under its last field. -->
+  <ion-button
+    class="investigation-context-page__add"
+    expand="block"
+    fill="solid"
+    color="primary"
+    aria-label="Add context variable"
+    [disabled]="!canAdd()"
+    (click)="add()"
+    >Add</ion-button
+  >
 
   @if (!items().length) {
     <ion-text color="medium" class="investigation-context-page__empty">
@@ -244,7 +233,26 @@
         </ion-item>
       }
     </ion-list>
+  }
 
+  <!-- Acts on everything collected above, so it sits after the collection,
+       not above the Add form. Secondary (outline): Add is the form's solid. -->
+  <ion-button
+    expand="block"
+    fill="outline"
+    [disabled]="!makeIncidentQueryParams()"
+    (click)="makeIncident()"
+    data-testid="make-incident"
+  >
+    Make this an incident
+  </ion-button>
+  @if (!makeIncidentQueryParams()) {
+    <ion-text color="medium">
+      <p>Open an agent-backed project and environment to create an incident.</p>
+    </ion-text>
+  }
+
+  @if (items().length) {
     <ion-list>
       <ion-list-header>
         <ion-label>Applicable queries</ion-label>

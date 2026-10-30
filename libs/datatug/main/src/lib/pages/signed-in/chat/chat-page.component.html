@@ -223,13 +223,63 @@
     </div>
   </ion-content>
 
+  <!-- The composer footer keeps only what a message needs: attached context,
+       the question and Send (plus Cancel while it runs). AI mode, provider,
+       environment, connection and runtime live in Chat settings. -->
   <ion-footer class="composer-footer">
     <ion-toolbar>
       <div class="composer-body">
+      @if (workspace().attachments.length) {
+        <div class="attachment-chips" aria-label="Attached context">
+          @for (reference of workspace().attachments; track reference.kind + reference.objectId) {
+            <ion-button size="small" fill="outline" (click)="workspaceAction({ kind: 'detach', reference })">{{ reference.title }} ×</ion-button>
+          }
+        </div>
+      }
+      @if (sendBlockedReason(); as reason) {
+        <p class="composer-hint" role="status" data-testid="composer-blocked-reason">
+          {{ reason }}
+          @if (managed() && signedOut()) {
+            <ion-button size="small" fill="clear" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in</ion-button>
+          }
+          <ion-button size="small" fill="clear" (click)="settingsOpen.set(true)">Open chat settings</ion-button>
+        </p>
+      }
+      <ion-grid class="ion-grid-layout composer-grid">
+        <ion-row>
+          <ion-col class="composer-question">
+            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" placeholder="Ask about this project’s schema and saved queries" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
+          </ion-col>
+          <ion-col class="composer-settings">
+            <ion-button class="composer-settings-button" fill="outline" color="medium" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)"><ion-icon slot="start" name="options-outline" aria-hidden="true" /><span class="composer-settings-label">{{ settingsSummary() }}</span></ion-button>
+          </ion-col>
+          <ion-col class="composer-send"><ion-button fill="solid" color="primary" [disabled]="(!managed() && !selectedProvider()) || (managed() && signedOut()) || ((managed() || !demoProject() || connectionId()) && (!projectContext() || !connectionId())) || seedState() !== 'ready' || sessionState() !== 'ready' || !question().trim() || submitting() || sessionBusy()" (click)="submit()"><ion-icon slot="start" name="send-outline" />Send</ion-button></ion-col>
+          @if (submitting() && (managed() || !demoProject() || connectionId())) { <ion-col><ion-button fill="clear" (click)="cancelRequest()">Cancel request</ion-button></ion-col> }
+        </ion-row>
+      </ion-grid>
+      </div>
+    </ion-toolbar>
+  </ion-footer>
+
+  <ion-modal class="chat-settings-modal" [isOpen]="settingsOpen()" [keepContentsMounted]="true" (didDismiss)="settingsOpen.set(false)">
+    <ng-template>
+      <ion-header><ion-toolbar color="light"><ion-title>Chat settings</ion-title><ion-buttons slot="end"><ion-button aria-label="Close" (click)="settingsOpen.set(false)"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons></ion-toolbar></ion-header>
+      <ion-content class="chat-settings-content">
       <ion-segment aria-label="AI mode" [value]="managed() ? 'managed' : 'byok'" (ionChange)="chooseAIMode($event.detail.value === 'managed')">
         <ion-segment-button value="managed">Managed AI</ion-segment-button>
         <ion-segment-button value="byok">Your own provider (BYOK)</ion-segment-button>
       </ion-segment>
+      <!-- The segment chooses the mode; the provider list is for your own provider only. -->
+      @if (!managed() && providers.providers().length) {
+        <ion-item>
+          <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
+            @for (provider of providers.providers(); track provider.id) {
+              <ion-select-option [value]="provider.id">{{ provider.name }}</ion-select-option>
+            }
+            <ion-select-option value="__add_provider__">Add or edit providers…</ion-select-option>
+          </ion-select>
+        </ion-item>
+      }
       @if (!managed() && !providers.providers().length) {
         <div class="ion-padding-horizontal" role="status" aria-label="AI provider setup">
           <p>Add your own AI provider to send a question about this project. You’ll need a provider API key; requests go directly from this browser to that provider.</p>
@@ -239,7 +289,7 @@
       @if (managed() && signedOut()) {
         <div class="ion-padding-horizontal managed-signed-out" role="status" aria-label="Managed AI status">
           <p>Sign in to ask questions with Managed AI. It uses your DataTug allowance, so no provider API key is needed. You can also use your own provider (BYOK) without signing in.</p>
-          <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in</ion-button>
+          <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }" (click)="settingsOpen.set(false)">Sign in</ion-button>
         </div>
       } @else if (managed()) {
         <div class="ion-padding-horizontal" role="status" aria-label="Managed AI status">
@@ -260,61 +310,37 @@
           </ion-select></ion-item>
           @if (pinnedBrowserAvailable() || workingCopies().length || runtimeId()) {
             <ion-item><ion-select aria-label="AI query runtime" [value]="runtimeId()" (ionChange)="changeAIContext('runtime', $event.detail.value)">
-              <ion-select-option value="">{{ serverProject() ? 'Project server (saved queries)' : 'Project default (pinned source)' }}</ion-select-option>
+              <ion-select-option value="">{{ defaultRuntimeLabel() }}</ion-select-option>
               @if (pinnedBrowserAvailable()) { <ion-select-option value="browser-sqlite">Browser SQLite (pinned snapshot)</ion-select-option> }
               @for (runtime of workingCopies(); track runtime.selectionId) { <ion-select-option [value]="runtime.selectionId">{{ runtime.title }} (working copy)</ion-select-option> }
             </ion-select></ion-item>
           }
       }
       @if (projectContext() && connectionId() && !connectionAvailable(connectionId())) { <ion-text color="warning"><p class="ion-padding-horizontal">Choose a connection available in the selected environment.</p></ion-text> }
-      @if (workspace().attachments.length) {
-        <div class="attachment-chips" aria-label="Attached context">
-          @for (reference of workspace().attachments; track reference.kind + reference.objectId) {
-            <ion-button size="small" fill="outline" (click)="workspaceAction({ kind: 'detach', reference })">{{ reference.title }} ×</ion-button>
-          }
-        </div>
-      }
-      <ion-grid class="ion-grid-layout composer-grid">
-        <ion-row>
-          <ion-col class="composer-question">
-            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" placeholder="Ask about this project’s schema and saved queries" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
-          </ion-col>
-          <ion-col class="composer-provider">
-            <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
-              <ion-select-option value="__managed__">Managed AI</ion-select-option>
-              @for (provider of providers.providers(); track provider.id) {
-                <ion-select-option [value]="provider.id">{{ provider.name }} (BYOK)</ion-select-option>
-              }
-              <ion-select-option value="__add_provider__">Your own provider (BYOK)…</ion-select-option>
-            </ion-select>
-          </ion-col>
-          <ion-col class="composer-send"><ion-button fill="solid" color="primary" [disabled]="(!managed() && !selectedProvider()) || (managed() && signedOut()) || ((managed() || !demoProject() || connectionId()) && (!projectContext() || !connectionId())) || seedState() !== 'ready' || sessionState() !== 'ready' || !question().trim() || submitting() || sessionBusy()" (click)="submit()"><ion-icon slot="start" name="send-outline" />Send</ion-button></ion-col>
-          @if (submitting() && (managed() || !demoProject() || connectionId())) { <ion-col><ion-button fill="clear" (click)="cancelRequest()">Cancel request</ion-button></ion-col> }
-        </ion-row>
-      </ion-grid>
-      <div class="chat-status-bar">{{ projectTitle() }} · {{ activeSessionTitle() }} · {{ turns().length }} turns · {{ workspace().attachments.length }} attached · {{ currentSelection()?.rows?.length || 0 }} selected · {{ submitting() ? 'working' : sessionState() }}</div>
-      </div>
-    </ion-toolbar>
-  </ion-footer>
+      <div class="chat-status-bar ion-padding">{{ projectTitle() }} · {{ activeSessionTitle() }} · {{ turns().length }} turns · {{ workspace().attachments.length }} attached · {{ currentSelection()?.rows?.length || 0 }} selected · {{ submitting() ? 'working' : sessionState() }}</div>
+      </ion-content>
+    </ng-template>
+  </ion-modal>
 
   <ion-alert [isOpen]="!!sessionAction()" [header]="sessionAlertHeader()" [message]="sessionAlertMessage()" [buttons]="sessionAlertButtons" (didDismiss)="sessionAction.set(undefined)" />
 
   <ion-modal [isOpen]="renameModalOpen()" (didDismiss)="renameModalOpen.set(false)">
     <ng-template>
-      <ion-header><ion-toolbar><ion-title>Rename chat</ion-title><ion-buttons slot="end"><ion-button (click)="renameModalOpen.set(false)">Cancel</ion-button></ion-buttons></ion-toolbar></ion-header>
+      <ion-header><ion-toolbar color="light"><ion-title>Rename chat</ion-title><ion-buttons slot="end"><ion-button aria-label="Close" (click)="renameModalOpen.set(false)"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons></ion-toolbar></ion-header>
       <ion-content class="ion-padding">
-        <ion-item><ion-label position="stacked">Session name</ion-label><ion-input aria-label="Session name" [value]="sessionTitleDraft()" (ionInput)="sessionTitleDraft.set($event.detail.value || '')" /></ion-item>
-        <ion-button (click)="saveRename()">Save name</ion-button>
+        <ion-item><ion-input label="Session name" labelPlacement="stacked" aria-label="Session name" [value]="sessionTitleDraft()" (ionInput)="sessionTitleDraft.set($event.detail.value || '')" (keyup.enter)="saveRename()" /></ion-item>
       </ion-content>
+      <!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
+      <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button (click)="renameModalOpen.set(false)">Cancel</ion-button><ion-button color="primary" fill="solid" [disabled]="!sessionTitleDraft().trim()" (click)="saveRename()">Save name</ion-button></ion-buttons></ion-toolbar></ion-footer>
     </ng-template>
   </ion-modal>
 
   <ion-modal class="provider-modal" [isOpen]="providerModalOpen()" (didDismiss)="closeProviderModal()">
     <ng-template>
       <ion-header>
-        <ion-toolbar>
+        <ion-toolbar color="light">
           <ion-title>AI providers</ion-title>
-          <ion-buttons slot="end"><ion-button (click)="closeProviderModal()">Done</ion-button></ion-buttons>
+          <ion-buttons slot="end"><ion-button aria-label="Close" (click)="closeProviderModal()"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons>
         </ion-toolbar>
       </ion-header>
       <ion-content class="provider-modal-content ion-padding">
@@ -336,9 +362,10 @@
         <ion-item><ion-label position="stacked">Model</ion-label><ion-input aria-label="Model" [value]="draft().model" (ionInput)="updateDraft('model', $event.detail.value || '')" /></ion-item>
         <ion-item><ion-label position="stacked">API key</ion-label><ion-input aria-label="API key" type="password" [value]="draft().apiKey" (ionInput)="updateDraft('apiKey', $event.detail.value || '')" /></ion-item>
         @if (providerError()) { <ion-text color="danger"><p class="provider-error">{{ providerError() }}</p></ion-text> }
-        <ion-button class="save-provider" (click)="saveProvider()">{{ editingId() ? 'Save provider' : 'Add AI provider' }}</ion-button>
         <p class="storage-warning">API keys are stored in this browser origin’s local storage. Scripts running on this origin can read them. Chat requests go directly to the selected AI provider. Remove an endpoint here to delete its key.</p>
       </ion-content>
+      <!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
+      <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button (click)="closeProviderModal()">Cancel</ion-button><ion-button class="save-provider" color="primary" fill="solid" (click)="saveProvider()">{{ editingId() ? 'Save provider' : 'Add AI provider' }}</ion-button></ion-buttons></ion-toolbar></ion-footer>
     </ng-template>
   </ion-modal>
 </div>

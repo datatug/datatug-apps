@@ -66,8 +66,11 @@ test('both explicit AI modes use actual non-demo source schema, execute SQL and 
   });
   await page.goto('/store/localhost:8989/project/factory-project/chat?env=prod&aiConnection=factory&aiRuntime=browser-sqlite');
   await waitForChatRoute(page);
+  // AI mode, provider and allowance live in Chat settings, not the composer footer.
+  await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
   await expect(page.getByLabel('AI mode')).toBeVisible();
   await expect(page.getByLabel('Managed AI status')).toContainText('98 / 100 tokens remaining');
+  await page.locator('ion-modal.chat-settings-modal').getByRole('button', { name: 'Close' }).click();
   const ask = async (question: string, count: number) => {
     await page.getByLabel('Ask about project data').fill(question);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
@@ -86,6 +89,7 @@ test('both explicit AI modes use actual non-demo source schema, execute SQL and 
   await page.getByLabel('Ask about project data').fill('Show equipment once more'); await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByText('Your Managed AI allowance is exhausted. Wait for its reset or explicitly choose your own provider.', { exact: true })).toBeVisible();
   expect(own).toBe(0); expect(managed).toBe(3);
+  await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
   await page.locator('ion-segment[aria-label="AI mode"] ion-segment-button[value="byok"]').click();
   await page.getByRole('button', { name: 'Add AI provider', exact: true }).click();
   await page.getByLabel('Base URL', { exact: true }).fill('https://own.example');

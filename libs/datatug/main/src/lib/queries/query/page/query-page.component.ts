@@ -148,6 +148,7 @@ import {
   createOutline,
   ellipsisHorizontal,
   globeOutline,
+  gridOutline,
   informationCircleOutline,
   openOutline,
   saveOutline,
@@ -511,6 +512,10 @@ import {
   isSharedProjectRef,
 } from '../../../core/project-context';
 import {
+  detectiveRoutesOpen,
+  projectKindOf,
+} from '../../../core/project-kind';
+import {
   fromProjectQueryWire,
   toProjectQueryWire,
 } from '../../project-query-contract';
@@ -589,7 +594,9 @@ import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
 import { SIGN_IN_TO_VIEW_YOUR_DATA } from '../../context-variables/datatug-context-variables';
-import type { QueryExecutionSession, QueryResultPage } from '../../query-dispatch';
+import type { QueryExecutionSession, QueryConnectionDescriptor, QueryResultPage } from '../../query-dispatch';
+import { isBrowserFixtureConnection } from '../../query-dispatch';
+import { AddToDashboardComponent } from '../add-to-dashboard/add-to-dashboard.component';
 import {
   BrowserProviderConnectionCoordinator,
   type BrowserProviderConnection,
@@ -939,6 +946,7 @@ function declaredParameterDefault(
   templateUrl: './query-page.component.html',
   styleUrl: './query-page.component.scss',
   imports: [
+    AddToDashboardComponent,
     WorkArtifactLinksComponent,
     ErrorStateComponent,
     EvidenceCopyLinkComponent,
@@ -1961,6 +1969,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly hostedDetectiveProjectRef = signal<IProjectRef | undefined>(
     undefined,
   );
+  /**
+   * Whether this project may call Detective, Work and query activity (`detectiveRoutesOpen`): false on a DataTug Cloud
+   * project, whose summary has `dedicatedSpace` (datatug-cloud refuses those routes for it), and while a Space
+   * project's summary has not arrived. A signal, written with `project`, so the hosted Detective read waits for the
+   * summary and starts when it says Detective/Shipping project.
+   */
+  readonly detectiveOpen = signal(false);
   private readonly hostedDetectiveLoadedScope = signal<string | undefined>(
     undefined,
   );
@@ -2608,12 +2623,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     readonly reviewGeneration: number;
     readonly schemaVersion: string;
   };
-  public readonly isTugqlAuthorJourney = computed(
-    () =>
+  public readonly isTugqlAuthorJourney = computed(() => {
+    // The bounded Chinook Invoice authoring profile belongs to the published GitHub demo. A DataTug Cloud (Space)
+    // project's own Chinook entry compiles ordinary TugQL in the browser instead (REQ browser-execution-target).
+    this.backTarget();
+    return (
       this.queryDef()?.connectionId === 'chinook-sqlite' &&
       this.queryDef()?.request.queryType === QueryType.TugQL &&
-      !this.isTugqlYamlWorkspace(),
-  );
+      !this.isTugqlYamlWorkspace() &&
+      !(this.project && isSharedProjectRef(this.project.ref))
+    );
+  });
 
   public parameters?: IParameter[];
 
@@ -2759,6 +2779,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return 'Read-only: this project does not accept saves from here. You can still run this query.';
   }
 
+  /** Why a changed query cannot be saved right now; undefined while Save works. */
+  public saveDisabledReason(): string | undefined {
+    if (this.isQueryReadOnly() || !this.isChanged) return undefined;
+    if (this.queryState.isSaving || this.semanticSaving()) return undefined;
+    const problem = this.httpSaveProblem;
+    if (problem) return `Not saved yet: ${problem}`;
+    return undefined;
+  }
+
   /** The Save button carries the save state: "Saved" (done), "Save" (changes), "Saving". */
   public saveButtonLabel(): string {
     const state = this.querySaveState();
@@ -2839,13 +2868,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return undefined;
   });
 
-  /** Why Run is off for a saved SQL/TugQL query, in the visitor's words, for
-   * every cause `nativeRunDisabled()` checks; `action` names the Parameters
-   * recovery when parameters are the cause. */
+  /** Why Run is off for a saved SQL/TugQL query, in the visitor's words.
+   * `nativeRunDisabled()` is derived from it; `action` names the Parameters
+   * recovery when parameters are the cause, and `runEnabled` marks a notice
+   * whose recovery is pressing Run itself. */
   public nativeRunBlock():
     | {
         readonly message: string;
         readonly action?: string;
+        readonly runEnabled?: true;
         /** The recovery is signing in, not the Parameters tab. */
         readonly signIn?: boolean;
       }
@@ -2892,6 +2923,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         message:
           'Run is off: a browser database runs structured TugQL queries only.',
       };
+    const unrecorded = this.browserProviderUnrecordedRun();
+    if (unrecorded) return { message: unrecorded };
     const parameters = this.nativeParameterBlock();
     if (parameters) return parameters;
     if (this.hasBlockedBindings())
@@ -2899,7 +2932,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         message: 'Run is off: confirm the highlighted parameter value first.',
         action: 'Review parameters',
       };
-    if (this.isHostedProject) {
+    if (this.browserFixtureLookupPending())
+      return { message: 'Run is off while the query’s database loads.' };
+    if (this.browserFixtureLookupFailed())
+      return {
+        message: 'This query’s database could not be checked. Press Run to check again.',
+        runEnabled: true,
+      };
+    if (this.usesHostedRun) {
       if (!this.hostedDetectiveState()?.capabilities?.canRun)
         return { message: 'Run is off: this project does not allow you to run queries.' };
       if (!this.hostedEnvironment())
@@ -2921,6 +2961,25 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     )
       return { message: 'Run is off: choose a source to run against.' };
     return undefined;
+  }
+
+  /**
+   * A connected browser database runs here and records nothing on the server, so a run that has to be recorded (a
+   * scenario step, a chosen evidence selection) is refused instead of quietly leaving no record.
+   */
+  private browserProviderUnrecordedRun(): string | undefined {
+    if (!this.browserProviderConnection()) return undefined;
+    if (this.hostedScenarioTarget())
+      return 'Run is off: a browser database run is not recorded on this scenario step. Disconnect the browser database to run this step.';
+    if (this.queryEvidenceSelection())
+      return 'Run is off: a browser database run cannot be shared as the selected evidence. Clear the selection or disconnect the browser database.';
+    return undefined;
+  }
+
+  /** Hosted execution is off, and no connected browser database runs the query instead. */
+  public hostedUnavailableNotice(): boolean {
+    const state = this.hostedDetectiveState();
+    return !!state && !state.capabilities?.canRun && !this.browserProviderConnection();
   }
 
   /** The polite announcement for the Save button's progress. */
@@ -2978,7 +3037,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.queryTitleChanged(new CustomEvent('ionChange', { detail: { value: title } }));
   }
 
-  /** Whether Run is unavailable for a saved SQL/TugQL query right now. */
+  /** Whether Run is unavailable for a saved SQL/TugQL query right now: the
+   * same causes as `nativeRunBlock()`, so a shown recovery is never disabled. */
   public nativeRunDisabled(): boolean {
     if (this.challengeActive()) {
       const challenge = this.challengeCoordinator;
@@ -2992,27 +3052,23 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         challenge.submitting()
       );
     }
-    return (
-      this.running() ||
-      this.queryLoadError() !== undefined ||
-      this.demoDraftLoading() ||
-      !!this.demoDraftRecovery() ||
-      this.unavailableWorkingCopy() ||
-      !this.queryId ||
-      !this.project ||
-      this.firestoreSignInRequired() ||
-      this.hasBlockedBindings() ||
-      (this.isHostedProject &&
-        (!this.hostedDetectiveState()?.capabilities?.canRun ||
-          !this.hostedEnvironment() ||
-          !!this.queryState.isNew ||
-          !!this.queryState.isSaving ||
-          this.isChanged)) ||
-      (!this.queryDef()?.connectionId &&
-        this.availableTargets().length > 0 &&
-        !this.selectedSource() &&
-        !this.browserProviderConnection())
-    );
+    if (this.running() || this.queryLoadError() !== undefined) return true;
+    // The bounded author journey has its own readiness panel; nativeRunBlock() says nothing for it.
+    if (this.isTugqlAuthorJourney())
+      return (
+        this.demoDraftLoading() ||
+        !!this.demoDraftRecovery() ||
+        this.unavailableWorkingCopy() ||
+        !this.queryId ||
+        !this.project ||
+        this.hasBlockedBindings() ||
+        (!this.queryDef()?.connectionId &&
+          this.availableTargets().length > 0 &&
+          !this.selectedSource() &&
+          !this.browserProviderConnection())
+      );
+    const block = this.nativeRunBlock();
+    return !!block && !block.runEnabled;
   }
 
   /** Saved HTTP record lookups, labelled so the HTTP step is visible. */
@@ -3082,6 +3138,41 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
+  /**
+   * A saved query of a DataTug Cloud project (created in its own Space; `project_summary.dedicatedSpace`) can be put
+   * on one of its dashboards by a user who can save there.
+   */
+  public canAddToDashboard(): boolean {
+    return (
+      !!this.project &&
+      isSharedProjectRef(this.project.ref) &&
+      projectKindOf(this.project) === 'cloud' &&
+      this.sharedQuerySaveAllowed() &&
+      !!this.queryId &&
+      !isDevicePersonalQuery(this.queryId) &&
+      !this.queryState?.isNew
+    );
+  }
+
+  /** The environment whose boards the sheet reads and writes: the project's `dev` environment (REQ add-to-dashboard). */
+  public addToDashboardEnvironment(): string {
+    return 'dev';
+  }
+
+  /** A hosted project query that runs on the server: not one whose connection is a pinned browser fixture. */
+  private get usesHostedRun(): boolean {
+    // A failed lookup is not a hosted query: Run stays enabled and checks the entry again.
+    // A connected browser database and the app's own Firestore run here too, so hosted run rights and saved-state rules
+    // do not apply to them.
+    return (
+      this.isHostedProject &&
+      !this.usesBrowserFixture() &&
+      !this.browserFixtureLookupFailed() &&
+      !this.browserProviderConnection() &&
+      !this.browserFirestoreQuery()
+    );
+  }
+
   public hostedScenarioTarget():
     | {
         caseId: string;
@@ -3135,7 +3226,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     ref: IProjectRef,
   ): DetectiveRequestContext | undefined {
     if (isSharedProjectRef(ref)) {
-      return ref.spaceID
+      // A DataTug Cloud project has no Detective (datatug-cloud refuses detective/state for it).
+      return ref.spaceID && this.detectiveOpen()
         ? {
             kind: 'cloud',
             storage: 'firestore',
@@ -3196,6 +3288,35 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   public queryFolderPath = '';
   private readonly backTarget = signal(0);
+  /**
+   * REQ browser-execution-target: the catalog entry of a Space project query's connection, when it is pinned to a
+   * browser SQLite fixture. Such a query (saved or draft) runs, previews and is saved without the hosted runtime.
+   */
+  public readonly browserFixtureConnection = signal<QueryConnectionDescriptor | undefined>(undefined);
+  private browserFixtureLookup?: { readonly key: string; readonly controller: AbortController };
+  /** A Space project query's catalog entry is still being read: Run waits, so it never falls back to the server. */
+  public readonly browserFixtureLookupPending = signal(false);
+  /** The catalog entry could not be read: Run stays off the server and checks again instead (fails closed). */
+  public readonly browserFixtureLookupFailed = signal(false);
+  /** Whether Run, Preview SQL and the run gates use browser SQLite instead of the hosted saved-query runtime. */
+  public readonly usesBrowserFixture = computed(() => {
+    const type = this.queryDef()?.request.queryType;
+    return !!this.browserFixtureConnection() && (type === QueryType.SQL || type === QueryType.TugQL);
+  });
+  public readonly browserFixtureTugql = computed(
+    () => this.usesBrowserFixture() && this.queryDef()?.request.queryType === QueryType.TugQL,
+  );
+  /** Preview SQL for a browser-fixture TugQL query: the compiled SQLite SQL, or why it does not compile. */
+  public readonly browserSqlPreview = signal<
+    | { readonly key: string; readonly sql?: string; readonly bindings?: string; readonly error?: string }
+    | undefined
+  >(undefined);
+  private browserSqlPreviewController?: AbortController;
+  /** REQ add-to-dashboard: the "Add to dashboard" sheet of a saved DataTug Cloud project query. */
+  public readonly addToDashboardOpen = signal(false);
+  public readonly addToDashboardColumns = computed(
+    () => this.displayedRecordset()?.columns?.map((column) => column.name) ?? [],
+  );
 
   /** Where the back button goes with no history: the project's queries, in the folder of this query. */
   public get queriesBackHref(): string {
@@ -5626,8 +5747,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (previous === inspected) return;
     this.authorResultGridApi?.forEachNode?.((node) => {
       const snapshot = node.data && this.resultGridRowSnapshots.get(node.data);
+      // updateData, not setData: both re-apply the row class rules, but setData also rebuilds every cell renderer in
+      // the row. That replaces the Look up invoices button while it holds focus or is under a pressed mouse button.
       if (node.data && (snapshot === previous || snapshot === inspected))
-        node.setData(node.data);
+        node.updateData(node.data);
     });
     this.authorResultGridApi?.refreshCells?.({
       columns: ['result_0'],
@@ -7487,6 +7610,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
       challenge.setProject(this.project?.ref);
     }
+    // REQ browser-execution-target: find out whether this Space project query's connection is a pinned browser fixture.
+    effect(() => {
+      this.backTarget();
+      const connectionId = this.browserFixtureConnectionId(this.queryDef());
+      untracked(() => this.loadBrowserFixtureConnection(connectionId));
+    });
+    // Preview SQL of a browser-fixture TugQL query shows the SQL it compiles to; it never runs the query.
+    effect(() => {
+      const open = this.workspaceTab() === 'preview' && !this.isTugqlAuthorJourney();
+      const connection = this.browserFixtureConnection();
+      const definition = this.queryDef();
+      untracked(() => this.refreshBrowserSqlPreview(open, connection, definition));
+    });
     // public-demo REQ:demo-usage-analytics: when a run ends, only the kind of its outcome is recorded.
     let wasRunning = false;
     effect(() => {
@@ -7656,6 +7792,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       createOutline,
       ellipsisHorizontal,
       globeOutline,
+      gridOutline,
       informationCircleOutline,
       openOutline,
       saveOutline,
@@ -8483,7 +8620,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.project?.summary?.environments?.length ===
             currentProject.summary?.environments?.length &&
           this.project?.summary?.access === currentProject.summary?.access &&
-          this.comparisonProjectAccess() === currentProject.summary?.access
+          this.comparisonProjectAccess() === currentProject.summary?.access &&
+          projectKindOf(this.project) === projectKindOf(currentProject)
         ) {
           this.restoreNavigationDraft(currentProject.ref);
           void this.restoreDemoTableDraft();
@@ -8496,6 +8634,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.invalidateHistoryScope();
         const previousRef = this.project?.ref;
         this.project = currentProject;
+        this.detectiveOpen.set(detectiveRoutesOpen(currentProject));
         if (this.challengeOwnsHost())
           this.challengeCoordinator?.setProject(currentProject.ref);
         this.backTarget.update((n) => n + 1);
@@ -8529,7 +8668,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
               });
           }
         }
-        if (hasQueryActivity(currentProject.ref)) {
+        if (this.queryActivityOpen(currentProject.ref)) {
           this.githubProjectActivity.resolve(currentProject.ref).subscribe({
             error: (error: unknown) =>
               this.errorLogger.logError(
@@ -8627,6 +8766,98 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     } finally {
       this.agentRunEnvironmentsLoading.set(false);
     }
+  }
+
+  /** The connection whose catalog entry decides the runtime; a federation plan or HTTP request has none. */
+  private browserFixtureConnectionId(definition: IQueryDef | undefined): string | undefined {
+    const type = definition?.request.queryType;
+    return !definition?.federation && (type === QueryType.SQL || type === QueryType.TugQL)
+      ? definition?.connectionId
+      : undefined;
+  }
+
+  private loadBrowserFixtureConnection(connectionId: string | undefined): void {
+    const ref = this.project?.ref;
+    const key =
+      ref && connectionId && isSharedProjectRef(ref)
+        ? JSON.stringify([ref, connectionId])
+        : undefined;
+    if (key === this.browserFixtureLookup?.key) return;
+    this.browserFixtureLookup?.controller.abort();
+    this.browserFixtureLookup = undefined;
+    this.browserFixtureConnection.set(undefined);
+    this.browserFixtureLookupPending.set(false);
+    this.browserFixtureLookupFailed.set(false);
+    if (!key || !ref) return;
+    const lookup = { key, controller: new AbortController() };
+    this.browserFixtureLookup = lookup;
+    this.browserFixtureLookupPending.set(true);
+    const current = () => this.browserFixtureLookup === lookup;
+    void Promise.resolve()
+      .then(() =>
+        this.queryDispatch.connectionCatalog({ projectRef: ref, signal: lookup.controller.signal }),
+      )
+      .then((connections) => {
+        if (!current()) return;
+        const matches = connections.filter((item) => item.id === connectionId);
+        this.browserFixtureConnection.set(
+          matches.length === 1 && isBrowserFixtureConnection(matches[0])
+            ? matches[0]
+            : undefined,
+        );
+      })
+      .catch(() => {
+        // Fail closed: without the entry, Run must not guess the hosted runtime. The next Run reads it again.
+        if (current()) this.browserFixtureLookupFailed.set(true);
+      })
+      .finally(() => {
+        if (current()) this.browserFixtureLookupPending.set(false);
+      });
+  }
+
+  private refreshBrowserSqlPreview(
+    open: boolean,
+    connection: QueryConnectionDescriptor | undefined,
+    definition: IQueryDef | undefined,
+  ): void {
+    const ref = this.project?.ref;
+    const key =
+      open && connection && ref && definition?.request.queryType === QueryType.TugQL
+        ? JSON.stringify([ref, connection.id, definition.request])
+        : undefined;
+    if (key && this.browserSqlPreview()?.key === key) return;
+    this.browserSqlPreviewController?.abort();
+    this.browserSqlPreviewController = undefined;
+    this.browserSqlPreview.set(undefined);
+    if (!key || !ref || !definition) return;
+    const controller = new AbortController();
+    this.browserSqlPreviewController = controller;
+    void Promise.resolve()
+      .then(() =>
+        this.queryDispatch.compileBrowserTugQL({
+          projectRef: ref,
+          definition: structuredClone(definition),
+          environment: this.envId,
+          signal: controller.signal,
+        }),
+      )
+      .then(
+        (compiled) => {
+          if (!controller.signal.aborted)
+            this.browserSqlPreview.set({
+              key,
+              sql: compiled.sql,
+              ...(compiled.bindings.length ? { bindings: JSON.stringify(compiled.bindings) } : {}),
+            });
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted)
+            this.browserSqlPreview.set({
+              key,
+              error: error instanceof Error ? error.message : 'This TugQL query could not be compiled.',
+            });
+        },
+      );
   }
 
   public isAgentRunProject(): boolean {
@@ -9159,6 +9390,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.project = sameResolvedProject
       ? prevProject
       : newProjectContextFromRef(ref);
+    this.detectiveOpen.set(detectiveRoutesOpen(this.project));
     this.scheduleEntryRuntimeLoad();
     this.backTarget.update((n) => n + 1);
     this.refreshHostedProject(ref, prevProject?.ref);
@@ -11261,6 +11493,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.runError.set('The browser database query is unavailable.');
       return;
     }
+    const unrecorded = this.browserProviderUnrecordedRun();
+    if (unrecorded) {
+      this.runError.set(unrecorded);
+      return;
+    }
     if (definition.request.queryType !== QueryType.TugQL) {
       this.runError.set(
         'Browser database connections run structured TugQL queries only. This query uses SQL.',
@@ -11429,6 +11666,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.runError.set(SAVED_SCENARIO_PUBLICATION_BLOCKER);
       return;
     }
+    if (this.browserFixtureLookupPending()) {
+      this.runError.set('The query’s database is still loading. Run again in a moment.');
+      return;
+    }
+    if (this.browserFixtureLookupFailed()) {
+      this.browserFixtureLookup = undefined;
+      this.loadBrowserFixtureConnection(this.browserFixtureConnectionId(this.queryDef()));
+      this.runError.set('This query’s database could not be checked. Checking again; run again in a moment.');
+      return;
+    }
     this.historySelection++;
     this.queryRunTiming.set(undefined);
     const providerConnection = this.browserProviderConnection();
@@ -11444,7 +11691,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     if (
       projectRef &&
-      this.isHostedProject &&
+      this.usesHostedRun &&
       this.selectedWorkingCopy() === 'project'
     ) {
       void this.runHostedSavedQuery(
@@ -11653,7 +11900,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (
       isBrowserSqlProject(this.project?.ref) &&
       definition?.connectionId &&
-      definition.request.queryType === QueryType.SQL
+      (definition.request.queryType === QueryType.SQL ||
+        (definition.request.queryType === QueryType.TugQL &&
+          this.usesBrowserFixture()))
     ) {
       if (this.running()) return;
       const declared = definition.parameters ?? [];
@@ -12467,8 +12716,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
+  /**
+   * Query activity (`query_activity_context`) is recorded for a GitHub Business project and a Detective/Shipping Space
+   * project; datatug-cloud has none for a DataTug Cloud project (503 `activity_unavailable`).
+   */
+  private queryActivityOpen(ref?: IProjectRef): boolean {
+    return (
+      hasQueryActivity(ref) &&
+      (!isSharedProjectRef(ref as IProjectRef) || this.detectiveOpen())
+    );
+  }
+
   private reportGitHubQueryDispatch(ref?: IProjectRef): void {
-    if (!ref || !hasQueryActivity(ref)) {
+    if (!ref || !this.queryActivityOpen(ref)) {
       return;
     }
     this.githubProjectActivity
@@ -12488,7 +12748,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private reportGitHubQueryEdit(ref?: IProjectRef): void {
-    if (!ref || !hasQueryActivity(ref)) {
+    if (!ref || !this.queryActivityOpen(ref)) {
       return;
     }
     const key = JSON.stringify({

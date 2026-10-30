@@ -44,6 +44,36 @@ describe('datatugRoutes', () => {
     );
   });
 
+  it('admits a DataTug Cloud project\'s own database browser and chat (first-cloud-project-journey)', async () => {
+    const route = datatugRoutes.find(
+      (candidate) =>
+        candidate.path === 'space/:spaceId/store/:storeId/project/:projectId',
+    );
+    const guard = route?.canMatch?.[0] as (
+      route: Route | undefined,
+      segments: UrlSegment[],
+    ) => boolean;
+    const matches = (parts: string[]) =>
+      guard(route, parts.map((part) => new UrlSegment(part, {})));
+    const base = ['space', 'S1', 'store', 'firestore', 'project', 'P1'];
+    expect(matches([...base, 'chat'])).toBe(true);
+    // "Query this table" opens an unsaved editor at query?demoDraft=…
+    expect(matches([...base, 'query'])).toBe(true);
+    const query = route?.children?.find((child) => child.path === 'query');
+    expect(query?.children?.map((child) => child.path)).toEqual(['', ':queryId']);
+    expect(matches([...base, 'browser-db', 'chinook-sqlite'])).toBe(true);
+    expect(matches([...base, 'browser-db', 'chinook-sqlite', 'table', 'Customer'])).toBe(true);
+    expect(matches([...base, 'browser-db', 'northwind-sqlite', 'table', 'Order Details'])).toBe(true);
+    expect(matches([...base, 'browser-db', 'bad.id'])).toBe(false);
+    expect(matches([...base, 'browser-db', 'chinook-sqlite', 'rows', 'Customer'])).toBe(false);
+    expect(matches([...base, 'browser-db', 'chinook-sqlite', 'table', '../x'])).toBe(false);
+    expect(matches([...base, 'browser-db', 'chinook-sqlite', 'table'])).toBe(false);
+    const browser = route?.children?.find((child) => child.path === 'browser-db/:connectionId/table/:table');
+    expect(((await browser?.loadComponent?.()) as { name?: string })?.name).toBe('ProjectBrowserDbComponent');
+    const chat = route?.children?.find((child) => child.path === 'chat');
+    expect(((await chat?.loadComponent?.()) as { name?: string })?.name).toBe('ChatPageComponent');
+  });
+
   it('admits Space overview, Meanings, queries, Checks, Detective and session routes', () => {
     const route = datatugRoutes.find(
       (candidate) =>
@@ -64,6 +94,7 @@ describe('datatugRoutes', () => {
       '',
       'overview',
       'environments',
+      'share',
       'sources/:sourceId',
       'shipping',
       'boards/new',
@@ -74,6 +105,9 @@ describe('datatugRoutes', () => {
       'card',
       'cards',
       'boards',
+      'browser-db/:connectionId/table/:table',
+      'browser-db/:connectionId',
+      'chat',
       'walkthrough/:walkthroughId',
       'walkthrough/:walkthroughId/:chapterId',
       'sessions',
@@ -168,7 +202,8 @@ describe('datatugRoutes', () => {
     expect(guard(route, encodedSegments)).toBe(true);
     expect(matches([...base, 'query', 'folder', 'genre-mix'])).toBe(false);
     expect(matches([...base, 'query', '..'])).toBe(false);
-    expect(matches([...base, 'chat'])).toBe(false);
+    // Chat is admitted for Space projects since first-cloud-project-journey (asserted above).
+    expect(matches([...base, 'chat', 'extra'])).toBe(false);
     expect(matches([...base, 'sessions', 's1', 'env', 'local'])).toBe(false);
     expect(matches([...base, 'env', 'local'])).toBe(false);
   });

@@ -77,6 +77,8 @@ export interface BusinessClockPage {
   identity(): string | undefined;
   context(): { principal?: string } | undefined;
   currentEnvironment(): { id: string } | undefined;
+  /** Shipping (every source's clock) may be read: false on a DataTug Cloud project and until a Space project's kind is known. */
+  detectiveRoutesOpen(): boolean;
 }
 
 export const BUSINESS_CLOCK_PAGE = new InjectionToken<BusinessClockPage>(
@@ -109,6 +111,7 @@ export class BusinessClockService {
       this.page?.ref(),
       this.page?.context()?.principal,
       this.page?.currentEnvironment()?.id,
+      this.page?.detectiveRoutesOpen(),
     ]),
   );
   private readonly held = signal<
@@ -154,7 +157,8 @@ export class BusinessClockService {
         actor = page.context()?.principal,
         identity = page.identity(),
         environment = page.currentEnvironment()?.id;
-      if (!ref || !actor || !identity) {
+      // datatug-cloud refuses Shipping (shipping/revision) for a DataTug Cloud project: no clock, and no read.
+      if (!ref || !actor || !identity || !page.detectiveRoutesOpen()) {
         this.held.set({ scope, clocks: [] });
         return;
       }

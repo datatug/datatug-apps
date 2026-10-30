@@ -73,6 +73,37 @@ describe('MenuProjectSelectorComponent', () => {
     expect(fixture.nativeElement.querySelector('ion-select')?.getAttribute('labelPlacement')).toBe('floating');
   });
 
+  it('lists the open Space project once, at its brief, and selects that option', async () => {
+    const currentStoreId = new BehaviorSubject<string | undefined>('firestore');
+    const ref = { storeId: 'firestore', spaceID: 'space-1', projectId: 'proj-1' };
+    const currentProject = new BehaviorSubject<IProjectContext | undefined>({ ref, brief: { title: 'My first project', access: 'private' } });
+    await TestBed.configureTestingModule({
+      imports: [MenuProjectSelectorComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        provideMockErrorLogger(),
+        { provide: NewProjectService, useValue: { navigateToNewProjectPage: vi.fn() } },
+        { provide: DatatugNavContextService, useValue: { currentStoreId, currentProject, setCurrentProject: vi.fn() } },
+        { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
+        { provide: DatatugStoreService, useValue: { getProjects: vi.fn(() => of([])) } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MenuProjectSelectorComponent);
+    fixture.componentRef.setInput('datatugUser', {
+      datatug: { stores: { firestore: { type: 'firestore', title: 'Cloud', projects: {
+        'space-1_proj-1': { spaceID: 'space-1', projectID: 'proj-1', title: 'My first project' },
+        personal: { title: 'Personal' },
+      } } } },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const choices = fixture.componentInstance.projects();
+    expect(choices.map(({ id }) => id)).toEqual(['space-1_proj-1', 'personal']);
+    expect(choices[0].ref).toEqual(ref);
+    expect(fixture.componentInstance.selectedChoiceId()).toBe('space-1_proj-1');
+    expect(fixture.componentInstance.selectedProjectTitle()).toBe('My first project');
+  });
+
   it('selects the chosen project and navigates with its store context', async () => {
     const currentStoreId = new BehaviorSubject<string | undefined>('github.com');
     const currentProject = new BehaviorSubject<IProjectContext | undefined>(undefined);

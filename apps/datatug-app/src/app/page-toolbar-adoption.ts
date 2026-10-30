@@ -26,7 +26,7 @@ import {
   inject,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { IonButton } from '@ionic/angular/ion-button';
 import { IonMenuButton } from '@ionic/angular/ion-menu-button';
 import { SneatAuthStateService } from '@sneat/auth-core';
@@ -44,10 +44,14 @@ export const BACK_SELECTOR = 'ion-back-button, .page-back-link';
 @Component({
   selector: 'sneat-datatug-adopted-sign-in',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, RouterLink],
+  imports: [IonButton],
   template: `
     @if (signedOut()) {
-      <ion-button color="primary" routerLink="/login" data-testid="page-sign-in">
+      <ion-button
+        color="primary"
+        data-testid="page-sign-in"
+        (click)="signIn()"
+      >
         Sign in
       </ion-button>
     }
@@ -56,6 +60,29 @@ export const BACK_SELECTOR = 'ion-back-button, .page-back-link';
 export class AdoptedSignInComponent {
   private readonly authStatus = toSignal(inject(SneatAuthStateService).authStatus);
   protected readonly signedOut = computed(() => this.authStatus() === 'notAuthenticated');
+  private readonly router = inject(Router, { optional: true });
+
+  /**
+   * The address is read at click time, not when the toolbar was adopted: the page may have changed it since (the join
+   * page restores its `#pin`, a project page switches tabs). Only the join page gets a `returnTo`.
+   */
+  protected signIn(): void {
+    const queryParams = signInQueryParamsFor(this.router?.url);
+    void this.router?.navigate(['/login'], queryParams ? { queryParams } : {});
+  }
+}
+
+/**
+ * Where Sign in returns to. Only the DataTug join page asks to come back: to its own address without the fragment,
+ * so the `#pin` never goes into `returnTo` (the join page keeps it in sessionStorage across the round trip).
+ */
+export function signInQueryParamsFor(
+  url: string | undefined,
+): { returnTo: string } | undefined {
+  const address = url?.split('#')[0];
+  return address && /^\/join\/[A-Za-z0-9_-]+(?:\?|$)/.test(address)
+    ? { returnTo: address }
+    : undefined;
 }
 
 @Component({
@@ -139,7 +166,7 @@ export class PageToolbarAdoption {
       if (own) own.classList.add('app-level-menu-button');
       else refs.push(this.#mount(AdoptedMenuButtonComponent, toolbar, 'start', 'shell-adopted-menu'));
     }
-    if (!toolbar.closest(NO_SIGN_IN_SELECTOR) && !/sign in/i.test(toolbar.textContent ?? '')) {
+    if (!toolbar.closest(NO_SIGN_IN_SELECTOR) && !/\b(?:sign in|log ?in)\b/i.test(toolbar.textContent ?? '')) {
       refs.push(this.#mount(AdoptedSignInComponent, toolbar, 'end', 'shell-adopted'));
     }
     return refs;

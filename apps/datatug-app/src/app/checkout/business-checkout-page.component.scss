@@ -56,6 +56,27 @@ h3 {
   opacity: 0.65;
 }
 
+/* The step's primary action: a solid, full-width button right under its
+   fields (UI bible forms.md § Submit), the same shape as checkout-page's. */
+button.primary-action {
+  display: block;
+  width: 100%;
+  min-height: 3.15rem;
+  border: 1px solid var(--ion-color-primary, #3880ff);
+  border-radius: 0.55rem;
+  background: var(--ion-color-primary, #3880ff);
+  color: var(--ion-color-primary-contrast, #fff);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.primary-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
 .space-list button span {
   margin-inline-start: 0.35rem;
   color: var(--dt-text-muted, #666);

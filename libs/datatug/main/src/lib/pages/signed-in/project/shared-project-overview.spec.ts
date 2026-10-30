@@ -1,4 +1,4 @@
-import { HttpParams, HttpClient } from '@angular/common/http';
+import { HttpParams, HttpClient, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -9,7 +9,7 @@ import {
 } from '@sneat/auth-core';
 import { DatatugApiService } from '../../../services/base/datatug-api.service';
 import { Firestore } from 'firebase/firestore';
-import { BehaviorSubject, Subject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { datatugRoutes } from '../../../routes/datatug-routing.module';
 import { ProjectPageComponent } from './project-page.component';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
@@ -20,6 +20,7 @@ import { EntityService } from '../../../services/unsorted/entity.service';
 import { EnvironmentState } from '../../../models/definition/environment-state';
 import { SchemaService } from '../../../services/unsorted/schema.service';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
+import { DatatugUserService } from '../../../services/base/datatug-user-service';
 
 const { docMock, reads } = vi.hoisted(() => ({
   docMock: vi.fn((...args: unknown[]) => ({ path: args[1] })),
@@ -49,7 +50,9 @@ function requiredRead(path: string): Subject<unknown> {
 describe('real cold shared overview route and metadata read', () => {
   let auth: BehaviorSubject<{ status: string; user: { uid: string } | null }>;
   const http = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
-  const api = { get: vi.fn(), post: vi.fn(), put: vi.fn() };
+  const api = { get: vi.fn(), post: vi.fn(), put: vi.fn(), getResponse: vi.fn() };
+  /** Environment-state answers by Space; the Overview tabs' own reads (boards, queries, catalog) answer empty. */
+  let environmentStates: Record<string, Subject<EnvironmentState>> = {};
   const storeFactory = { getDatatugStoreService: vi.fn() };
   beforeEach(() => {
     docMock.mockClear();
@@ -57,8 +60,19 @@ describe('real cold shared overview route and metadata read', () => {
     Object.values(http).forEach((v) => v.mockClear());
     Object.values(api).forEach((v) => v.mockClear());
     storeFactory.getDatatugStoreService.mockClear();
+    environmentStates = {};
+    api.getResponse.mockImplementation(() =>
+      of(new HttpResponse({ body: { connections: [] } })),
+    );
     api.get.mockImplementation((endpoint: string, params: HttpParams) => {
+      if (endpoint === 'datatug/boards/all_boards') return of([]);
+      if (endpoint === 'datatug/projects/project_summary')
+        return throwError(() => ({ status: 403 }));
+      if (endpoint === 'datatug/queries/all_queries')
+        return of({ id: '~', items: [], folders: [] });
       expect(endpoint).toBe('datatug/environments/state');
+      const pending = environmentStates[params.get('spaceID') ?? ''];
+      if (pending) return pending;
       return of({
         contract: 'environment-state/1',
         scope: {
@@ -131,6 +145,11 @@ describe('real cold shared overview route and metadata read', () => {
         { provide: EnvironmentService, useValue: {} },
         { provide: EntityService, useValue: {} },
         { provide: SchemaService, useValue: {} },
+        // The ⋯ menu reads the user's brief of a Space project (owner role, archived flag).
+        {
+          provide: DatatugUserService,
+          useValue: { datatugUserState: of(undefined) },
+        },
       ],
     });
   });
@@ -153,9 +172,7 @@ describe('real cold shared overview route and metadata read', () => {
   it('cold-loads actual metadata, clears A on B navigation, and ignores late A without unsupported calls', async () => {
     const firstEnvironments = new Subject<EnvironmentState>();
     const secondEnvironments = new Subject<EnvironmentState>();
-    api.get
-      .mockReturnValueOnce(firstEnvironments)
-      .mockReturnValueOnce(secondEnvironments);
+    environmentStates = { S1: firstEnvironments, S2: secondEnvironments };
     const h = await RouterTestingHarness.create();
     await h.navigateByUrl(url('S1'), ProjectPageComponent);
     const first = requiredRead(path('S1'));
@@ -230,8 +247,15 @@ describe('real cold shared overview route and metadata read', () => {
     expect(api.post).not.toHaveBeenCalled();
     expect(api.put).not.toHaveBeenCalled();
     expect(
-      api.get.mock.calls.map((call) => (call[1] as HttpParams).get('spaceID')),
+      api.get.mock.calls
+        .filter((call) => call[0] === 'datatug/environments/state')
+        .map((call) => (call[1] as HttpParams).get('spaceID')),
     ).toEqual(['S1', 'S2']);
+    // A legacy Space project (no dedicatedSpace mark) reads no DataTug Cloud catalog or dev boards.
+    expect(
+      [...new Set(api.get.mock.calls.map((call) => call[0]))].sort(),
+    ).toEqual(['datatug/environments/state']);
+    expect(api.getResponse).not.toHaveBeenCalled();
     expect(storeFactory.getDatatugStoreService).not.toHaveBeenCalled();
   });
   it('permission error and sign-out clear rendered metadata; next identity rereads', async () => {
@@ -244,7 +268,7 @@ describe('real cold shared overview route and metadata read', () => {
     await settle(h);
     expect(title(h)).toBe('same');
     expect(h.routeNativeElement?.textContent).toContain(
-      'Check your sign-in and Space access',
+      'Project details are unavailable',
     );
     auth.next({ status: 'notAuthenticated', user: null });
     await settle(h);
@@ -256,7 +280,7 @@ describe('real cold shared overview route and metadata read', () => {
   });
   it('keeps authorized metadata visible through a pending and failed environment read', async () => {
     const environments = new Subject<EnvironmentState>();
-    api.get.mockReturnValueOnce(environments);
+    environmentStates = { S1: environments };
     const h = await RouterTestingHarness.create();
     await h.navigateByUrl(url('S1'), ProjectPageComponent);
     requiredRead(path('S1')).next(metadata('Independent title'));
@@ -269,7 +293,7 @@ describe('real cold shared overview route and metadata read', () => {
     await settle(h);
     expect(title(h)).toBe('same');
   });
-  it.each(['chat', 'env/local', 'boards/other'])(
+  it.each(['chat/extra', 'env/local', 'boards/other'])(
     'cold unsupported %s refuses before storage',
     async (operation) => {
       const h = await RouterTestingHarness.create();

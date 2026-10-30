@@ -15,6 +15,14 @@ import { join } from 'node:path';
  * Set DEMO_SHOTS_DIR to also write a screenshot of every page state.
  */
 const SENTRY_DIALOG = '.sentry-error-embed';
+
+/**
+ * The page's own header title. The Chat page keeps its Chat settings modal mounted
+ * (keepContentsMounted), so a bare `ion-title` with text "Chat" also matches that
+ * modal's hidden "Chat settings" title; scope to the page title component instead.
+ */
+const pageTitle = (page: Page, title: string) =>
+  page.locator('sneat-datatug-page-title ion-title', { hasText: title });
 const MARKER = 'ZEBRA-SECRET-QUESTION-7731';
 const CANONICAL_PROJECT = '/project/github.com/datatug/datatug-demo-project/demo-project-1';
 const CANONICAL_CHAT = `${CANONICAL_PROJECT}/-/chat`;
@@ -867,7 +875,7 @@ test.describe('the hand-off holding page', () => {
     const origin = new URL(baseURL ?? '').origin;
     const external = await stubExternal(context, (o) => o === origin);
     await page.goto(TRUSTED);
-    await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+    await expect(pageTitle(page, 'Chat')).toBeVisible({
       timeout: 20_000,
     });
     await expect(page.locator('#demo-holding-message')).toHaveCount(0);
@@ -888,7 +896,7 @@ test.describe('the hand-off holding page', () => {
       const origin = new URL(baseURL ?? '').origin;
       await stubExternal(context, (o) => o === origin);
       await page.goto(TRUSTED + query);
-      await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+      await expect(pageTitle(page, 'Chat')).toBeVisible({
         timeout: 20_000,
       });
       await expect(page.locator('#demo-holding-message')).toHaveCount(0);
@@ -916,7 +924,7 @@ test.describe('the hand-off holding page', () => {
       await page.goto(url);
       if (title) {
         await expect(
-          page.locator('ion-title', { hasText: title }),
+          pageTitle(page, title),
           url,
         ).toBeVisible({ timeout: 20_000 });
       } else {
@@ -957,7 +965,7 @@ test.describe('the hand-off holding page', () => {
       const external = await stubExternal(context, (o) => o === origin);
       const errors = consoleErrors(page);
       await page.goto(typed);
-      await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+      await expect(pageTitle(page, 'Chat')).toBeVisible({
         timeout: 20_000,
       });
       expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
@@ -1030,7 +1038,7 @@ test.describe('the hand-off holding page', () => {
     await page.goto(`${TRUSTED}?msg=${encodeURIComponent(EN_QUESTION)}`);
     await expect(page.locator('blockquote')).toBeVisible({ timeout: 20_000 });
     await page.goto(TRUSTED);
-    await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+    await expect(pageTitle(page, 'Chat')).toBeVisible({
       timeout: 20_000,
     });
     await expect(page.locator('#demo-holding-message')).toHaveCount(0);
@@ -1053,7 +1061,7 @@ test.describe('the hand-off holding page', () => {
         timeout: 20_000,
       });
       await page.goto(path);
-      await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+      await expect(pageTitle(page, 'Chat')).toBeVisible({
         timeout: 20_000,
       });
       await expect(page.locator('#demo-holding-message')).toHaveCount(0);
@@ -1067,7 +1075,7 @@ test.describe('the hand-off holding page', () => {
       ).toBeUndefined();
 
       await page.reload();
-      await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+      await expect(pageTitle(page, 'Chat')).toBeVisible({
         timeout: 20_000,
       });
       await expect(page.locator('#demo-holding-message')).toHaveCount(0);
@@ -1089,11 +1097,11 @@ test.describe('the hand-off holding page', () => {
         context.waitForEvent('page'),
         page.evaluate((url) => window.open(url, '_blank'), origin + path),
       ]);
-      await expect(second.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+      await expect(pageTitle(second, 'Chat')).toBeVisible({
         timeout: 20_000,
       });
       await second.reload();
-      await expect(second.locator('ion-title', { hasText: 'Chat' })).toBeVisible({
+      await expect(pageTitle(second, 'Chat')).toBeVisible({
         timeout: 20_000,
       });
       await expect(second.locator('#demo-holding-message')).toHaveCount(0);
@@ -1445,7 +1453,7 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
     await page.goto(`${TRUSTED_ROOT}/start-chat#msg=${enc}`);
     await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
     await page.goto(`${TRUSTED_ROOT}/chat#msg=${enc}`);
-    await expect(page.locator('ion-title', { hasText: 'Chat' })).toBeVisible({ timeout: 20_000 });
+    await expect(pageTitle(page, 'Chat')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('#demo-holding-message')).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe(CANONICAL_CHAT);
   });

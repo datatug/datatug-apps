@@ -73,6 +73,25 @@ export const MY_DATA_PROJECT_REF: IProjectRef = {
 
 const PROJECT_FILE_NAME = 'datatug-project.json';
 
+/**
+ * A table name of a DataTug Cloud project's database browser, decoded: the one pattern the Space route's matcher and
+ * this address writer both use (`browser-db/<connection>/table/<name>`).
+ */
+export const BROWSER_DB_TABLE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_ $-]{0,127}$/;
+export const BROWSER_DB_CONNECTION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+function sharedBrowserDbPage(rest: string): boolean {
+  const match = /^\/browser-db\/([^/]+)(?:\/table\/([^/]+))?$/.exec(rest);
+  if (!match || !BROWSER_DB_CONNECTION_ID.test(match[1])) return false;
+  if (match[2] === undefined) return true;
+  try {
+    const table = decodeURIComponent(match[2]);
+    return BROWSER_DB_TABLE_NAME.test(table) && encodeURIComponent(table) === match[2];
+  } catch {
+    return false;
+  }
+}
+
 function sharedQueryPage(rest: string): boolean {
   return (
     rest === '' ||
@@ -104,6 +123,12 @@ function sharedQueryPage(rest: string): boolean {
     /^\/(?:checks|detective)\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/detective\/scenario\/[A-Za-z0-9_-]+$/.test(rest) ||
     /^\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*$/.test(rest) ||
+    // A DataTug Cloud project's own database browser, chat and unsaved query editor (first-cloud-project-journey).
+    rest === '/chat' ||
+    rest === '/query' ||
+    sharedBrowserDbPage(rest) ||
+    // first-cloud-project-journey REQ share-with-a-friend: the owner's Share view.
+    rest === '/share' ||
     rest === '/sessions' ||
     /^\/sessions\/[A-Za-z0-9_-]{1,128}(?:\/(?:overview|queries|invoice-overview|invoice-explorer|composer)|\/query\/[A-Za-z0-9_-]+(?:%2F[A-Za-z0-9_-]+)*)?$/.test(
       rest,
