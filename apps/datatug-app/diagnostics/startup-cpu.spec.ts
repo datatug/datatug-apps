@@ -1,7 +1,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, expect } from '../e2e/helpers/demodb-guard';
-import { type NumericRecord, blankRecord, classifyFrame, collectCase, numericProjection, reduceProfile, ScriptCounter, validateProfileWindow, performanceDurations } from './startup-cpu';
+import { type NumericRecord, blankRecord, classifyFrame, collectCase, numericProjection, reduceProfile, ScriptCounter, validateProfileWindow, performanceDurations, validateDocumentProfileWindow } from './startup-cpu';
 
 const origin = 'http://localhost:4200';
 function profile(samples = [1, 2], timeDeltas = [5000, 7000]) {
@@ -54,6 +54,19 @@ test('whole-window validation rejects a complete tiny old profile during long DO
   expect(validateProfileWindow(20000000, 10, 20, 10020, 10030).profileWindowStatus).toBe(3);
 });
 
+test('document anchors reject stale equal-duration and truncated profiles', () => {
+  // The old duration-only envelope admits this 200ms stale profile; its
+  // absolute browser timestamps precede the current document and are rejected.
+  expect(validateProfileWindow(200_000, 0, 200, 250, 251).profileWindowStatus).toBe(0);
+  expect(validateDocumentProfileWindow(700_000, 900_000, 1_000_000, 1_200_000, 1_205_000).documentProfileStatus).toBe(2);
+  expect(validateDocumentProfileWindow(1_000_000, 1_100_000, 1_000_000, 1_800_000, 1_805_000).documentProfileStatus).toBe(3);
+  expect(validateDocumentProfileWindow(1_020_000, 1_200_000, 1_000_000, 1_195_000, 1_205_000).documentProfileStatus).toBe(2);
+  expect(validateDocumentProfileWindow(1_000_000, 1_230_000, 1_000_000, 1_195_000, 1_205_000).documentProfileStatus).toBe(3);
+  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, Number.NaN, 1_195_000, 1_205_000).documentProfileStatus).toBe(1);
+  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, 1_000_000, 1_205_000, 1_195_000).documentProfileStatus).toBe(1);
+  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, 1_000_000, 1_195_000, 1_205_000).documentProfileStatus).toBe(0);
+});
+
 test('thread-duration aggregation distinguishes valid, missing and reset counters', () => {
   const before = new Map([['Timestamp', 1], ['TaskDuration', 1], ['ScriptDuration', 0.5]]);
   const after = new Map([['Timestamp', 2], ['TaskDuration', 1.2], ['ScriptDuration', 0.6]]);
@@ -93,6 +106,31 @@ test('numeric projection excludes untrusted metadata and rejects nonfinite value
   expect(projected !== undefined && !JSON.stringify(projected).includes(secret) && !Object.hasOwn(projected, 'unexpected')).toBe(true);
   expect(result.unknownUs).toBe(5000);
   expect(numericProjection({ ...blankRecord(0), durationMs: Number.POSITIVE_INFINITY }) === undefined).toBe(true);
+});
+
+test('committed startup profiling includes the first script after delayed navigation', async ({ page, baseURL }) => {
+  const ownedOrigin = new URL(baseURL ?? origin).origin;
+  await page.route(`${ownedOrigin}/`, async (route) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    await route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><script src="/query-page.component.js"></script><sneat-datatug-root ng-version="22.2.3">Fixture ready</sneat-datatug-root>',
+    });
+  });
+  // The first blocking script runs before DOM readiness. Filename attribution
+  // proves the new-document profile includes its work, not just later idle samples.
+  await page.route(`${ownedOrigin}/query-page.component.js`, (route) => route.fulfill({
+    contentType: 'text/javascript',
+    body: 'const until = performance.now() + 100; while (performance.now() < until) { Math.sqrt(12345); }',
+  }));
+  expect(page.url()).toBe('about:blank');
+  const record = await collectCase(page, 0, ownedOrigin, performance.now() + 12_000);
+  expect(record.status).toBe(0);
+  expect(record.cleanup).toBe(0);
+  expect(record.profileWindowStatus).toBe(0);
+  expect(record.documentProfileStatus).toBe(0);
+  expect(record.scriptRequests).toBe(1);
+  expect(record.queryUs).toBeGreaterThan(0);
 });
 
 test('bounded development startup diagnostic produces only numeric evidence', async ({ page, baseURL }, info) => {

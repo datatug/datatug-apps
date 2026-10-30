@@ -32,6 +32,7 @@ export function blankRecord(caseNumber: number): NumericRecord {
     unattributedUs: 0, attributedSamples: 0, durationMetricDomain: 0, metricReset: 0, resourceOverflow: 0,
     compilerMetadata: 0, profileWindowStatus: 1, wholeCollectionCoveragePermille: -1,
     hostMinProfileMs: -1, hostMaxProfileMs: -1,
+    documentProfileStatus: 1, documentStartDeltaUs: -1, documentEndDeltaUs: -1,
     ...Object.fromEntries(categories.map((category) => [category, 0])),
   };
 }
@@ -125,7 +126,8 @@ export function reduceProfile(input: unknown, origin: string): NumericRecord {
   return result;
 }
 
-/** Compare durations only: the host and renderer clocks need not share an epoch.
+/** Duration-envelope admission only; it does not establish document/profile identity.
+ * The host and renderer clocks need not share an epoch.
  * Status: 0 usable; 1 missing/invalid brackets; 2 too short/lost window; 3 too long.
  * Sample spacing/coverage cannot establish idle waiting or absence of CPU work.
  */
@@ -147,6 +149,27 @@ export function validateProfileWindow(
   result.hostMaxProfileMs = maximum;
   result.wholeCollectionCoveragePermille = duration / maximum * 1000;
   result.profileWindowStatus = duration < minimum - tolerance ? 2 : duration > maximum + tolerance ? 3 : 0;
+  return result;
+}
+
+/** Browser-domain anchors establish that the returned profile belongs to the new
+ * document and covers readiness. All inputs use Chromium's monotonic TimeTicks,
+ * in microseconds; no host epoch, URLs, frame/loader IDs or raw profile survive.
+ * Status: 0 usable; 1 missing/invalid; 2 misaligned start; 3 incomplete/stale end.
+ */
+export function validateDocumentProfileWindow(
+  startUs: number, endUs: number, documentInitUs: number,
+  beforeStopUs: number, afterStopUs: number,
+): NumericRecord {
+  const result = { documentProfileStatus: 1, documentStartDeltaUs: -1, documentEndDeltaUs: -1 };
+  if (![startUs, endUs, documentInitUs, beforeStopUs, afterStopUs].every(Number.isFinite) ||
+      Math.min(startUs, documentInitUs, beforeStopUs) <= 0 || startUs > endUs ||
+      documentInitUs > beforeStopUs || beforeStopUs > afterStopUs) return result;
+  const toleranceUs = SAMPLE_INTERVAL_US * 2 + 5_000;
+  result.documentStartDeltaUs = startUs - documentInitUs;
+  result.documentEndDeltaUs = endUs - beforeStopUs;
+  result.documentProfileStatus = Math.abs(result.documentStartDeltaUs) > toleranceUs ? 2
+    : endUs < beforeStopUs - toleranceUs || endUs > afterStopUs + toleranceUs ? 3 : 0;
   return result;
 }
 
@@ -219,6 +242,14 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
   let profilerStarted = false;
   let startSent = Number.NaN, startAck = Number.NaN, stopSent = Number.NaN, stopAck = Number.NaN;
   let stopPromise: ReturnType<CDPSession['send']> | undefined;
+  let mainFrameId = '', previousLoaderId = '', documentLoaderId = '', currentLoaderId = '';
+  let documentInitUs = Number.NaN;
+  const onLifecycle = (event: { frameId: string; loaderId: string; name: string; timestamp: number }) => {
+    if (event.frameId === mainFrameId && event.loaderId !== previousLoaderId && event.name === 'init') {
+      documentLoaderId = event.loaderId;
+      documentInitUs = event.timestamp * 1_000_000;
+    }
+  };
   const resources = new ScriptCounter();
   let initial: Metrics = new Map(), final: Metrics = new Map();
   let rootMetrics: Metrics = new Map(), routeMetrics: Metrics = new Map();
@@ -237,6 +268,12 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
     const active = session = await bounded(() => page.context().newCDPSession(page), deadline);
     await bounded(() => active.send('Performance.enable', { timeDomain: 'threadTicks' }), deadline);
     result.durationMetricDomain = 1; // CPU duration counters; profiler sample spacings remain wall time.
+    await bounded(() => active.send('Page.enable'), deadline);
+    const initialFrame = await bounded(() => active.send('Page.getFrameTree'), deadline);
+    mainFrameId = initialFrame.frameTree.frame.id;
+    previousLoaderId = initialFrame.frameTree.frame.loaderId;
+    active.on('Page.lifecycleEvent', onLifecycle);
+    await bounded(() => active.send('Page.setLifecycleEventsEnabled', { enabled: true }), deadline);
     await bounded(() => active.send('Network.enable'), deadline);
     active.on('Network.requestWillBeSent', onRequest);
     active.on('Network.loadingFinished', onFinish);
@@ -247,8 +284,13 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
     profilerStarted = true; // Stop is attempted even if this start command times out.
     await bounded(() => { startSent = performance.now(); return active.send('Profiler.start'); }, deadline);
     startAck = performance.now();
+    // Chromium may restart profiling when the new document commits. The
+    // navigation send/commit acknowledgements bracket that recording start;
+    // precommit waiting remains in documentMs, outside its minimum duration.
+    startSent = performance.now();
     if (caseNumber === 2) await bounded(() => page.reload({ waitUntil: 'commit', timeout: CASE_MS }), deadline);
     else await bounded(() => page.goto(caseNumber === 0 ? '/' : '/project/github.com/datatug/datatug-demo-project/demo-project-1', { waitUntil: 'commit', timeout: CASE_MS }), deadline);
+    startAck = performance.now();
     result.documentMs = performance.now() - started;
     await bounded(() => page.waitForFunction(() => /^\d/.test(document.querySelector('sneat-datatug-root')?.getAttribute('ng-version') ?? ''), undefined, { timeout: CASE_MS }), deadline);
     result.rootMs = performance.now() - started;
@@ -261,6 +303,8 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
       await bounded(() => route.getByRole('heading', { name: 'DataTug Demo Project', exact: true }).waitFor({ state: 'visible', timeout: CASE_MS }), deadline);
       result.definitionMs = performance.now() - started;
     }
+    const currentFrame = await bounded(() => active.send('Page.getFrameTree'), deadline);
+    if (currentFrame.frameTree.frame.id === mainFrameId) currentLoaderId = currentFrame.frameTree.frame.loaderId;
     final = await bounded(() => metrics(active), deadline);
   } catch {
     result.status = 1; // Partial phase observation. Raw errors may contain addresses: discard them.
@@ -271,8 +315,16 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
         const response = await bounded(() => stop(), cleanupDeadline) as { profile: unknown } | undefined;
         const cpu = reduceProfile(response?.profile, origin);
         const window = validateProfileWindow(cpu.profileDurationUs, startSent, startAck, stopSent, stopAck);
-        const status = result.status || cpu.status || (window.profileWindowStatus ? 5 : 0);
-        Object.assign(result, window);
+        const afterStop = await bounded(() => metrics(session as CDPSession), cleanupDeadline);
+        const profile = response?.profile as Profile | undefined;
+        const documentWindow = validateDocumentProfileWindow(
+          profile?.startTime ?? Number.NaN, profile?.endTime ?? Number.NaN,
+          currentLoaderId && currentLoaderId === documentLoaderId ? documentInitUs : Number.NaN,
+          (final.get('Timestamp') ?? Number.NaN) * 1_000_000,
+          (afterStop.get('Timestamp') ?? Number.NaN) * 1_000_000,
+        );
+        const status = result.status || cpu.status || (window.profileWindowStatus || documentWindow.documentProfileStatus ? 5 : 0);
+        Object.assign(result, window, documentWindow);
         // Copy only fixed CPU aggregates; preserve case/phase observations.
         for (const key of [...categories, 'sampleCount', 'nodeCount', 'sampledWallUs', 'profileDurationUs', 'sampleCoveragePermille', 'unattributedUs', 'attributedSamples', 'compilerMetadata']) result[key] = cpu[key];
         result.status = status;
@@ -280,10 +332,11 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
     } catch { result.cleanup = 1; }
     if (session) {
       const active = session;
+      active.off('Page.lifecycleEvent', onLifecycle);
       active.off('Network.requestWillBeSent', onRequest);
       active.off('Network.loadingFinished', onFinish);
       active.off('Network.loadingFailed', onFailed);
-      for (const command of ['Profiler.disable', 'Performance.disable', 'Network.disable'] as const) {
+      for (const command of ['Profiler.disable', 'Performance.disable', 'Network.disable', 'Page.disable'] as const) {
         try { await bounded(() => active.send(command), cleanupDeadline); }
         catch { result.cleanup = 1; }
       }
