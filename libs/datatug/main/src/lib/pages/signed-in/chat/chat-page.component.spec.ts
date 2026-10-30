@@ -314,7 +314,7 @@ describe('ChatPageComponent failed turns', () => {
   });
 
   it('runs a question saved before the sign-in redirect as soon as AI is ready', async () => {
-    sessionStorage.setItem('datatug.chat.pendingQuestion', JSON.stringify({ path: '/', question: 'Show customers' }));
+    sessionStorage.setItem('datatug.chat.pendingQuestion', JSON.stringify({ path: '/', question: 'Show customers', at: Date.now() }));
     const submit = vi.spyOn(ChatPageComponent.prototype, 'submit').mockResolvedValue();
     await render([]);
     const component = fixture.componentInstance;
@@ -355,6 +355,80 @@ describe('ChatPageComponent failed turns', () => {
     await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
     await component.newSession();
     expect(component.setupCardVisible()).toBe(false);
+  });
+
+  it('never leaves the input locked once AI is set up, whatever the project context does', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await component.submit();
+    expect(component.inputLocked()).toBe(true);
+    component.seedState.set('error');
+    component.providers.providers.set([{ id: 'p1', name: 'Test', protocol: 'openai-chat', baseUrl: 'https://ai.example.test', model: 'm', apiKey: 'k' }]);
+    component.providers.selectedId.set('p1');
+    await fixture.whenStable();
+    expect(component.inputLocked()).toBe(false);
+    expect(component.question()).toBe('Show customers');
+    expect(component.pendingQuestion()).toBe('');
+  });
+
+  it('returns the question to the input on Cancel', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    component.question.set('Show customers');
+    await component.submit();
+    component.cancelSetup();
+    expect(component.question()).toBe('Show customers');
+    expect(component.setupCardVisible()).toBe(false);
+    expect(component.inputLocked()).toBe(false);
+  });
+
+  it('drops a saved question that is too old to run by itself', async () => {
+    sessionStorage.setItem('datatug.chat.pendingQuestion', JSON.stringify({ path: '/', question: 'Old', at: Date.now() - 31 * 60 * 1000 }));
+    await render([]);
+    expect(fixture.componentInstance.pendingQuestion()).toBe('');
+    expect(fixture.componentInstance.question()).toBe('');
+  });
+
+  it('offers Managed AI, not sign-in, to a signed-in visitor without a provider', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(false);
+    component.providers.providers.set([]);
+    component.providers.selectedId.set(undefined);
+    component.question.set('Show customers');
+    await component.submit();
+    await fixture.whenStable();
+    const card = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ai-setup-card"]');
+    expect(card?.textContent).toContain('Use Managed AI');
+    expect(card?.textContent).not.toContain('Sign in');
+  });
+
+  it('resets the dropdown to the AI in use after its add or manage entry', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const select = { value: '__manage_providers__' } as HTMLIonSelectElement;
+    component.managed.set(false);
+    component.onProviderChange({ target: select } as unknown as Event);
+    expect(component.providerModalOpen()).toBe(true);
+    expect(select.value).toBe('p1');
+  });
+
+  it('keeps an endpoint changed by hand when the key names another provider', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.updateDraft('baseUrl', 'https://proxy.example.test');
+    component.updateSetupKey('sk-ant-abc');
+    expect(component.presetName()).toBe('DeepSeek');
+    expect(component.draft().baseUrl).toBe('https://proxy.example.test');
+    expect(component.draft().apiKey).toBe('sk-ant-abc');
   });
 
   it('selects the provider a key names, and leaves an ambiguous key alone', async () => {

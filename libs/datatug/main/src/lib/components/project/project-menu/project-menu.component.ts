@@ -5,6 +5,7 @@ import {
   IonCard,
   IonIcon,
   IonItemDivider,
+  IonLabel,
   IonSegment,
   IonSegmentButton,
 } from '@ionic/angular';
@@ -18,6 +19,7 @@ import { ChatsMenuComponent } from '../../../chat/chats-menu.component';
   imports: [
     IonCard,
     IonItemDivider,
+    IonLabel,
     IonSegment,
     IonSegmentButton,
     IonIcon,
@@ -29,7 +31,7 @@ import { ChatsMenuComponent } from '../../../chat/chats-menu.component';
 })
 export class ProjectMenuComponent {
   readonly metadataOnly = input(false);
-  /** The Chat page opens on its chats; every other page on the project menu. */
+  /** A menu first opened on the Chat page starts on its chats; anywhere else, on the project menu. */
   public tab: 'project' | 'chats' | 'queries' = /\/chat(?:[/?#]|$)/.test(
     inject(Router, { optional: true })?.url ?? '',
   )

@@ -122,10 +122,14 @@
     }
     @if (setupCardVisible()) {
       <ion-card class="ai-setup-card" data-testid="ai-setup-card">
-        <ion-item-divider color="warning"><ion-label>Choose AI to answer</ion-label></ion-item-divider>
+        <ion-item-divider color="warning"><ion-label>Choose AI to answer</ion-label>@if (pendingQuestion()) {<ion-button slot="end" fill="clear" size="small" color="dark" (click)="cancelSetup()">Cancel</ion-button>}</ion-item-divider>
         <ion-card-content>
           <div class="ai-setup-section" role="status" aria-label="Managed AI status">
-            <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in for Managed AI</ion-button>
+            @if (signedOut()) {
+              <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in for Managed AI</ion-button>
+            } @else {
+              <ion-button fill="solid" size="small" (click)="selectProvider('__managed__')">Use Managed AI</ion-button>
+            }
             <span class="ai-setup-note">Uses your DataTug allowance. No API key needed.</span>
           </div>
           <div class="ai-setup-section ai-setup-byok" aria-label="AI provider setup">
@@ -133,7 +137,7 @@
             <div class="ai-setup-fields">
               <ion-select label="Provider" labelPlacement="stacked" aria-label="Provider" interface="popover" [value]="presetName()" (ionChange)="choosePreset($event.detail.value)">@for (preset of ['DeepSeek', 'OpenAI', 'Anthropic']; track preset) {<ion-select-option [value]="preset">{{ preset }}</ion-select-option>}</ion-select>
               <ion-input label="API key" labelPlacement="stacked" aria-label="API key" type="password" placeholder="Paste your provider key" [value]="draft().apiKey" (ionInput)="updateSetupKey($event.detail.value || '')" (keyup.enter)="saveProvider()" />
-              <ion-button fill="outline" (click)="saveProvider()"><ion-icon slot="start" name="save-outline" aria-hidden="true" />Save and continue</ion-button>
+              <ion-button class="ai-setup-save" fill="solid" expand="block" (click)="saveProvider()"><ion-icon slot="start" name="save-outline" aria-hidden="true" />Save and continue</ion-button>
             </div>
             @if (providerError()) { <ion-text color="danger"><p class="provider-error">{{ providerError() }}</p></ion-text> }
             <p class="ai-setup-note">Requests go directly from this browser to the provider, and your key is stored in this browser. No sign-in needed. <ion-button class="ai-setup-more" fill="clear" size="small" (click)="openProviderOptions()">More options</ion-button></p>
@@ -268,18 +272,19 @@
       <ion-grid class="ion-grid-layout composer-grid">
         <ion-row>
           <ion-col class="composer-question">
-            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" [placeholder]="pendingQuestion() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="!!pendingQuestion()" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
+            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" [placeholder]="inputLocked() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="inputLocked()" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
           </ion-col>
           <ion-col class="composer-settings">
             <ion-button class="composer-settings-button" fill="clear" color="medium" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)"><ion-icon slot="start" name="server-outline" aria-hidden="true" /><span class="composer-settings-label">{{ settingsSummary() }}</span></ion-button>
           </ion-col>
           <ion-col class="composer-provider">
-            <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
+            <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="onProviderChange($event)" placeholder="AI provider">
               <ion-select-option value="__managed__">Managed AI</ion-select-option>
               @for (provider of providers.providers(); track provider.id) {
                 <ion-select-option [value]="provider.id">{{ provider.name }} (BYOK)</ion-select-option>
               }
               <ion-select-option value="__add_provider__">Add your own provider (BYOK)…</ion-select-option>
+              @if (providers.providers().length) { <ion-select-option value="__manage_providers__">Manage providers…</ion-select-option> }
             </ion-select>
           </ion-col>
           <ion-col class="composer-send"><ion-button fill="solid" color="primary" aria-label="Send" title="Send" [disabled]="sendDisabled()" (click)="submit()"><ion-icon slot="icon-only" name="send-outline" aria-hidden="true" /></ion-button></ion-col>
@@ -363,7 +368,7 @@
         <ion-item><ion-label>Protocol</ion-label><ion-select aria-label="Protocol" [value]="draft().protocol" (ionChange)="updateDraft('protocol', $event.detail.value)"><ion-select-option value="openai-chat">OpenAI-compatible Chat Completions</ion-select-option><ion-select-option value="anthropic-messages">Anthropic Messages</ion-select-option></ion-select></ion-item>
         <ion-item><ion-label position="stacked">Base URL</ion-label><ion-input aria-label="Base URL" [value]="draft().baseUrl" (ionInput)="updateDraft('baseUrl', $event.detail.value || '')" /></ion-item>
         <ion-item><ion-label position="stacked">Model</ion-label><ion-input aria-label="Model" [value]="draft().model" (ionInput)="updateDraft('model', $event.detail.value || '')" /></ion-item>
-        <ion-item><ion-label position="stacked">API key</ion-label><ion-input aria-label="API key" type="password" [value]="draft().apiKey" (ionInput)="updateDraft('apiKey', $event.detail.value || '')" /></ion-item>
+        <ion-item><ion-label position="stacked">API key</ion-label><ion-input aria-label="API key" type="password" [value]="draft().apiKey" (ionInput)="updateSetupKey($event.detail.value || '')" /></ion-item>
         @if (providerError()) { <ion-text color="danger"><p class="provider-error">{{ providerError() }}</p></ion-text> }
         <p class="storage-warning">API keys are stored in this browser origin’s local storage. Scripts running on this origin can read them. Chat requests go directly to the selected AI provider. Remove an endpoint here to delete its key.</p>
       </ion-content>

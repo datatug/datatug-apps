@@ -107,7 +107,6 @@
 .chat-session-title { min-width: 0; flex: 1 1 auto; max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dt-text-muted); }
 .session-action-menu { display: flex; flex-direction: column; padding: .5rem; }
 .session-action-menu ion-button { min-height: 44px; }
-.managed-signed-out ion-button { margin: 0 0 .5rem; }
 /* Phones: the title keeps room to read "Chat @ Project…"; the session picker shrinks first. */
 @media (max-width: 540px) {
   .chat-header-title { padding-inline: .25rem; gap: .25rem; }
@@ -124,6 +123,7 @@
 .ai-setup-fields ion-input { flex: 2 1 200px; min-width: 0; }
 .ai-setup-note { margin: 0; color: var(--dt-text-muted); font-size: .75rem; }
 .ai-setup-more { margin: 0; vertical-align: baseline; }
+.ai-setup-save { flex: 1 1 100%; margin: .25rem 0; }
 /* Phones: the setup form needs the room the workspace panel would take. */
 @media (max-width: 540px) {
   .setup-active .workspace-panel { display: none; }

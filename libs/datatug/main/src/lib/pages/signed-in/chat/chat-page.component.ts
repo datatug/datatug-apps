@@ -58,13 +58,24 @@ export function providerPresetFromKey(apiKey: string): 'Anthropic' | 'OpenAI' | 
 }
 
 const pendingQuestionKey = 'datatug.chat.pendingQuestion';
-const chatPath = (url: string | undefined) => (url || '').split(/[?#]/)[0];
+const pendingQuestionMaxAgeMs = 30 * 60 * 1000;
 
-/** Storage can be unavailable (private mode, blocked site data); the question then just does not survive a redirect. */
+/** The page a pending question belongs to. A GitHub project's `?ref=` is part of which project it is. */
+function chatPath(url: string | undefined): string {
+  const [path, query] = (url || '').split('#')[0].split('?');
+  const ref = new URLSearchParams(query).get('ref');
+  return ref ? `${path}?ref=${ref}` : path;
+}
+
+/**
+ * Storage can be unavailable (private mode, blocked site data); the question then just does not survive a redirect.
+ * An old question is dropped: it runs by itself once AI is ready, and that should follow the asking.
+ */
 function readPendingQuestion(url: string | undefined): string {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(pendingQuestionKey) || 'null') as { path?: string; question?: string } | null;
-    return saved?.path === chatPath(url) ? saved?.question || '' : '';
+    const saved = JSON.parse(sessionStorage.getItem(pendingQuestionKey) || 'null') as { path?: string; question?: string; at?: number } | null;
+    const fresh = !!saved?.at && Date.now() - saved.at < pendingQuestionMaxAgeMs;
+    return fresh && saved?.path === chatPath(url) ? saved?.question || '' : '';
   } catch {
     return '';
   }
@@ -72,7 +83,7 @@ function readPendingQuestion(url: string | undefined): string {
 
 function writePendingQuestion(url: string | undefined, question: string): void {
   try {
-    if (question) sessionStorage.setItem(pendingQuestionKey, JSON.stringify({ path: chatPath(url), question }));
+    if (question) sessionStorage.setItem(pendingQuestionKey, JSON.stringify({ path: chatPath(url), question, at: Date.now() }));
     else sessionStorage.removeItem(pendingQuestionKey);
   } catch {
     // See readPendingQuestion.
@@ -203,12 +214,11 @@ export class ChatPageComponent {
   readonly submitting = signal(false);
   readonly workspaceActionBlocked = computed(() => this.submitting() || this.sessionBusy() || this.sessionState() !== 'ready');
   readonly providerModalOpen = signal(false);
-  /** Chat settings (AI mode, provider, environment, connection, runtime) open in a modal, not the composer footer. */
+  /** Chat settings (allowance, environment, connection, runtime) open in a modal, not the composer footer. */
   readonly settingsOpen = signal(false);
-  /** The footer's short label for the current AI choice; the button opens Chat settings. */
   /** What the composer's source chip reads: the environment and connection a question runs against. */
   readonly settingsSummary = computed(() =>
-    [this.environment(), this.connectionId()].filter(Boolean).join(' · ') || 'Choose source',
+    [this.environment(), this.connectionId()].filter(Boolean).join(' · ') || 'Chat settings',
   );
   /** The chosen AI cannot answer yet: Managed AI needs sign-in, your own provider needs saving. */
   readonly aiNeedsSetup = computed(() => (this.managed() ? this.signedOut() : !this.selectedProvider()));
@@ -217,6 +227,10 @@ export class ChatPageComponent {
   /** The visitor chose an AI that needs setup, before asking anything. */
   readonly setupRequested = signal(false);
   readonly setupCardVisible = computed(() => this.aiNeedsSetup() && (!!this.pendingQuestion() || this.setupRequested()));
+  /** Locked only while the card can unlock it: once AI is set up the question is back in the input. */
+  readonly inputLocked = computed(() => this.setupCardVisible() && !!this.pendingQuestion());
+  /** AI setup just finished: send the question restored to the input as soon as its context is ready. */
+  private readonly sendWhenReady = signal(false);
   /** Why Send is blocked by the data source, shown above the composer with a link to Chat settings. */
   readonly sendBlockedReason = computed(() => {
     const context = this.projectContext();
@@ -249,17 +263,26 @@ export class ChatPageComponent {
 
   constructor() {
     effect(() => {
+      if (this.aiNeedsSetup()) return;
       const pending = this.pendingQuestion();
-      if (!pending || this.aiNeedsSetup() || this.contextBlocked()) return;
       untracked(() => {
+        this.setupRequested.set(false);
+        if (!pending) return;
         this.setPendingQuestion('');
         this.question.set(pending);
+        this.sendWhenReady.set(true);
+      });
+    });
+    effect(() => {
+      if (!this.sendWhenReady() || this.contextBlocked()) return;
+      untracked(() => {
+        this.sendWhenReady.set(false);
         void this.submit();
       });
     });
     effect(() => {
       const ref = this.projectRef();
-      this.sessionsNav.publish(ref?.projectId, this.sessions(), this.activeSessionId());
+      this.sessionsNav.publish(ref?.projectId, this.sessions(), this.activeSessionId(), this.submitting() || this.sessionBusy(), untracked(() => this.router?.url));
     });
     effect(() => {
       const request = this.sessionsNav.request();
@@ -289,12 +312,19 @@ export class ChatPageComponent {
       if (environment !== this.environment() || connection !== this.connectionId() || runtime !== this.runtimeId()) { this.environment.set(environment); this.connectionId.set(connection); this.runtimeId.set(runtime); this.resetCurrentSession(true); }
     });
     this.destroyRef.onDestroy(() => {
+      this.sessionsNav.request.set(undefined);
+      this.sessionsNav.publish(this.projectRef()?.projectId, this.sessions(), this.activeSessionId(), false, this.router?.url);
       this.requestController?.abort();
       this.contextController?.abort();
       this.managedGateway.reset();
       this.trackerDestroyed.next();
       this.trackerDestroyed.complete();
     });
+  }
+
+  /** Ionic reuses this page when navigating back, without a signal change: show its chats again. */
+  ionViewWillEnter(): void {
+    this.sessionsNav.publish(this.projectRef()?.projectId, this.sessions(), this.activeSessionId(), this.submitting() || this.sessionBusy(), this.router?.url);
   }
 
   async newSession(): Promise<void> {
@@ -458,10 +488,11 @@ export class ChatPageComponent {
     this.providerError.set(undefined);
   }
 
-  /** The setup card's key field: a key that names its provider selects that provider. */
+  /** A new provider's key field: a key that names its provider selects it, unless the endpoint was already changed by hand. */
   updateSetupKey(apiKey: string): void {
     const preset = providerPresetFromKey(apiKey);
-    if (preset && preset !== this.presetName()) this.choosePreset(preset);
+    const untouched = !this.editingId() && this.draft().baseUrl === this.providers.preset(this.presetName()).baseUrl;
+    if (preset && preset !== this.presetName() && untouched) this.choosePreset(preset);
     this.updateDraft('apiKey', apiKey);
   }
 
@@ -482,17 +513,31 @@ export class ChatPageComponent {
 
   selectProvider(value: string): void {
     if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.setupRequested.set(this.signedOut()); this.resetCurrentSession(true); return; }
-    if (value === '__add_provider__') {
+    if (value === '__add_provider__' || value === '__manage_providers__') {
       this.choosePreset('DeepSeek');
       this.settingsOpen.set(false);
       this.providerModalOpen.set(true);
-      this.providerChoice.set('__add_provider__');
-      queueMicrotask(() => this.providerChoice.set(this.providers.selectedId() || ''));
       return;
     }
     if (this.managed()) { this.managed.set(false); this.resetCurrentSession(true); }
     this.providers.select(value);
     this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
+  }
+
+  /** The add and manage entries only open a dialog, so the dropdown goes back to showing the AI in use. */
+  onProviderChange(event: Event): void {
+    const select = event.target as HTMLIonSelectElement;
+    this.selectProvider(select.value);
+    if (select.value === '__add_provider__' || select.value === '__manage_providers__') {
+      select.value = this.managed() ? '__managed__' : this.providers.selectedId() || '';
+    }
+  }
+
+  /** Give up on setup for now: the question goes back to the input, unsent. */
+  cancelSetup(): void {
+    const pending = this.pendingQuestion();
+    this.clearSetupPrompt();
+    this.question.set(pending);
   }
 
   /** The setup card's "More options": the full provider form, keeping what the card already holds. */
@@ -504,7 +549,8 @@ export class ChatPageComponent {
   closeProviderModal(): void {
     this.providerModalOpen.set(false);
     this.providerError.set(undefined);
-    this.choosePreset('DeepSeek');
+    // Editing borrowed the draft; otherwise it is what the setup card holds, so "More options" and back keeps it.
+    if (this.editingId()) this.choosePreset('DeepSeek');
     this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
   }
 
@@ -1170,6 +1216,7 @@ export class ChatPageComponent {
     const previous = this.projectRef();
     this.projectRefRouteValid.set(true);
     if (previous && equalProjectRef(ref, previous)) return;
+    if (previous) this.clearSetupPrompt();
     const initialScopeMatches = !previous && ref.storeId === this.storeId() && ref.projectId === this.projectId();
     this.projectRef.set(ref);
     this.storeId.set(ref.storeId);
