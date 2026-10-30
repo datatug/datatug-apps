@@ -33,6 +33,10 @@
         <span class="action-compact" aria-hidden="true">⧉</span></ion-button
       >
       <ion-button
+        class="footer-handoff"
+        [title]="
+          c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
+        "
         [attr.aria-label]="
           c.locale() === 'ru' ? 'Открыть в DataTug' : 'Open in DataTug'
         "
@@ -49,7 +53,7 @@
         }}</span>
         <span class="action-compact" aria-hidden="true"
           >DataTug</span
-        ></ion-button
+        ><span class="action-tiny" aria-hidden="true">↗</span></ion-button
       >
     </div>
   }

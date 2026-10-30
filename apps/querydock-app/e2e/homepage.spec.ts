@@ -466,6 +466,8 @@ test('homepage: both snippet action placements are accessible and keep the heade
       const hint = await footer.locator('.storage-summary').boundingBox();
       if (!actions || !run || !hint)
         throw new Error('Footer geometry is unavailable');
+      expect(hint.width).toBeGreaterThanOrEqual(44);
+      expect(hint.height).toBeGreaterThanOrEqual(44);
       const footerBounds = await footer.boundingBox();
       if (!footerBounds) throw new Error('Footer has no bounds');
       expect(footerBounds.height).toBeLessThanOrEqual(60);
