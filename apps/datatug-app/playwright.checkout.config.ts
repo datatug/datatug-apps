@@ -45,7 +45,8 @@ export default defineConfig({
       // The test budget includes first-page initialization, which can take
       // over 15 seconds on CI before the multi-navigation journey begins.
       timeout: 60_000,
-      use: { ...devices['iPhone 13'], browserName: 'webkit' },
+      // Traces from the first retry only: see playwright.query-mobile.config.ts (the WebKit close hang).
+      use: { ...devices['iPhone 13'], browserName: 'webkit', trace: 'on-first-retry' },
     },
   ],
 });

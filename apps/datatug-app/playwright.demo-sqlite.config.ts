@@ -59,6 +59,7 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: demodbChromiumLaunch } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
-    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+    // Traces from the first retry only: see playwright.query-mobile.config.ts (the WebKit close hang).
+    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: 'on-first-retry' } },
   ],
 });
