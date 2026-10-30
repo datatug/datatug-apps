@@ -60,6 +60,17 @@ try {
   const requireWorkspace = createRequire(import.meta.url);
   const compiler = pathToFileURL(requireWorkspace.resolve('@angular/compiler')).href;
   const probe = join(consumer, 'probe.mjs');
+  const primaryProbe = join(consumer, 'primary-probe.mjs');
+  // A normal named consumer lets the bundler omit unrelated UI/API exports.
+  // Keep the entire codec/token/error compatibility proof in the consumer.
+  writeFileSync(primaryProbe, `
+    export {
+      decodeTypedValue, decodeResult, decodeLimitation, decodeBinding,
+      decodeSourceRightsEvidence, decodeDataLicenseDeclaration, decodeRightsInventory,
+      dataLicenseSummary, PUBLIC_OVDB_LOOPBACK_MODE, PUBLIC_OVDB_DEV_TRANSPORT,
+      ContractDecodeError, canonicalRecordsetJSON,
+    } from '@sneat/datatug-semantic';
+  `);
   writeFileSync(probe, `
     import assert from 'node:assert/strict';
     const worker = await import('@sneat/datatug-semantic/worker-contract');
@@ -68,7 +79,7 @@ try {
     // The legacy primary entry contains Angular UI and needs the normal JIT compiler.
     const loadCompiler = (url) => import(url);
     await loadCompiler(${JSON.stringify(compiler)});
-    const primary = await import('@sneat/datatug-semantic');
+    const primary = await import('./primary-probe.mjs');
     for (const name of ['decodeTypedValue', 'decodeResult', 'decodeLimitation', 'decodeBinding',
       'decodeSourceRightsEvidence', 'decodeDataLicenseDeclaration', 'decodeRightsInventory',
       'dataLicenseSummary']) {
@@ -99,7 +110,8 @@ try {
   for (const input of Object.keys(built.metafile.inputs)) {
     const actual = realpathSync(resolve(workspace, input));
     const inside = relative(packageRoot, actual);
-    assert.ok(actual === realpathSync(probe) || (!inside.startsWith('..') && !isAbsolute(inside)),
+    assert.ok(actual === realpathSync(probe) || actual === realpathSync(primaryProbe) ||
+      (!inside.startsWith('..') && !isAbsolute(inside)),
       'Consumer bundled source outside the emitted package');
   }
   execFileSync(process.execPath, [join(output, 'probe.mjs')], { cwd: workspace, timeout: 20_000, maxBuffer: 64 * 1024 });
