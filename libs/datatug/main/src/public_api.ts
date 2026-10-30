@@ -19,6 +19,7 @@ export * from './lib/pages/home/datatug-home-page.component';
 export * from './lib/pages/home/my-projects/my-datatug-projects.component';
 export { DatatugHomePageComponent } from './lib/pages/home/datatug-home-page.component';
 export { DatatugMenuModule } from './lib/menu/datatug-menu.module';
+export { DatatugHeaderAuthComponent } from './lib/menu/datatug-header-auth.component';
 export { DatatugMenuComponent } from './lib/menu/datatug-menu.component';
 export { ChatPageComponent } from './lib/pages/signed-in/chat/chat-page.component';
 export * from './lib/incidents/models';
@@ -71,3 +72,127 @@ export {
   canonicalJson,
 } from './lib/board/core/board-query-results.service';
 export * from './lib/analytics/usage-analytics';
+export {
+  QUERY_TYPE_DISPLAY_NAMES,
+  QueryTypeIconComponent,
+  queryTypeKey,
+  queryTypeLabel,
+} from './lib/components/query-type-icon/query-type-icon.component';
+export {
+  QUERY_PREVIEW_HOVER_DELAY_MS,
+  QUERY_PREVIEW_LINES,
+  QueryListItemComponent,
+  queryPreviewText,
+} from './lib/components/query-list-item/query-list-item.component';
+export { QueryTextPreviewService } from './lib/components/query-list-item/query-text-preview.service';
+export {
+  QueryItemHeadingComponent,
+  formatQueryTimestamp,
+  type QueryTimestamp,
+} from './lib/components/query-list-item/query-item-heading';
+
+export type {
+  WorkAction,
+  WorkDetail,
+  WorkPage,
+  WorkItem,
+  WorkLink,
+} from './lib/work/work.models';
+
+// Ordinary walkthrough /1 declaration contract. Pure and framework-free: the
+// exported module closure has no Angular, DOM, player, worker, network or
+// storage import. This exposes contracts only, not the /1 navigation journey.
+export {
+  WALKTHROUGH_SCHEMA_V1,
+  WALKTHROUGH_LIMITS,
+  WALKTHROUGH_DEFAULT_MODES,
+  walkthroughDeclarationPath,
+  walkthroughProjection,
+  type WalkthroughChapter,
+  type WalkthroughCondition,
+  type WalkthroughDeclaration,
+  type WalkthroughExit,
+  type WalkthroughNamedValue,
+  type WalkthroughParseResult,
+  type WalkthroughScalar,
+  type WalkthroughStep,
+  type WalkthroughSupport,
+  type WalkthroughTarget,
+  type WalkthroughValue,
+} from './lib/walkthroughs/walkthrough-contract';
+export { parseWalkthroughDeclaration } from './lib/walkthroughs/walkthrough-declaration';
+
+// Opt-in walkthrough /2 training declaration, source pins, registry and
+// checkpoint contracts. Pure and framework-free like the /1 contract above.
+export {
+  WALKTHROUGH_SCHEMA_V2,
+  WALKTHROUGH_MAX_ATTEMPT_ID_LENGTH,
+  WALKTHROUGH_COMPLETION_WHOLE_CHALLENGE,
+  walkthroughAssetReferenceProjection,
+  walkthroughPackageReferenceProjection,
+  walkthroughContentPinProjection,
+  walkthroughTrainingProjection,
+  type WalkthroughAssetReference,
+  type WalkthroughCheckpointMapping,
+  type WalkthroughContentPin,
+  type WalkthroughPackageReference,
+  type WalkthroughTrainingDeclaration,
+  type WalkthroughTrainingParseResult,
+} from './lib/walkthroughs/walkthrough-contract';
+export { parseWalkthroughTrainingDeclaration } from './lib/walkthroughs/walkthrough-declaration';
+export {
+  equalAssetReference,
+  equalContentPin,
+  equalPackageReference,
+  resolveWalkthroughTraining,
+  validContentPin,
+  verifyAssetReferenceBytes,
+  walkthroughDeclaredIdentity,
+  type WalkthroughAdmittedChallengeStep,
+  type WalkthroughAdmittedTraining,
+  type WalkthroughChallengeBinding,
+  type WalkthroughDeclaredWalkthrough,
+  type WalkthroughPackageInventory,
+  type WalkthroughProjectAuthority,
+  type WalkthroughProjectBinding,
+  type WalkthroughProjectIdentity,
+  type WalkthroughResolution,
+  type WalkthroughSourceContext,
+  type WalkthroughTrainingOwnerContext,
+} from './lib/walkthroughs/walkthrough-source';
+export {
+  WALKTHROUGH_ENVELOPE_OUTCOMES,
+  WALKTHROUGH_MATCH_REASONS,
+  admitWalkthroughCheckpointEnvelope,
+  admitWalkthroughStoryChapter,
+  matchWalkthroughCheckpointEnvelope,
+  matchWalkthroughRetainedCompletion,
+  parseWalkthroughCheckpointEnvelope,
+  parseWalkthroughStoryRegistryEntry,
+  projectWalkthroughEnvelopeDraft,
+  projectWalkthroughStoryRegistryEntry,
+  validateWalkthroughActiveWait,
+  type WalkthroughActiveWait,
+  type WalkthroughCheckpointEnvelope,
+  type WalkthroughCompletionRecord,
+  type WalkthroughDialogueChallengeBinding,
+  type WalkthroughEnvelopeAdmission,
+  type WalkthroughEnvelopeDraft,
+  type WalkthroughEnvelopeResult,
+  type WalkthroughMatchDecision,
+  type WalkthroughMatchVerdict,
+  type WalkthroughRegistryAdmission,
+  type WalkthroughRouteDescriptor,
+  type WalkthroughStoryRegistryEntry,
+  type WalkthroughStoryRegistryResult,
+} from './lib/walkthroughs/walkthrough-envelope';
+export {
+  WalkthroughContractError,
+  WalkthroughIssueCode,
+  type WalkthroughIssue,
+} from './lib/walkthroughs/walkthrough-error';
+
+// The app root's lazily rendered binding of the one root walkthrough session
+// owner. Exported so it can be referenced only inside `@defer (on idle)`; it
+// renders no UI and exposes no runtime DTO.
+export { WalkthroughSessionHostComponent } from './lib/walkthroughs/walkthrough-session-host.component';

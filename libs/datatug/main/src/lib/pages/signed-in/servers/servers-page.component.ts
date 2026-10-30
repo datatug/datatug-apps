@@ -1,3 +1,4 @@
+import { ProjectDatabase } from '../../../models/definition/project';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
@@ -5,26 +6,22 @@ import {
   IonBadge,
   IonButton,
   IonButtons,
-  IonCard,
-  IonCardContent,
-  IonCardHeader,
-  IonCheckbox,
   IonContent,
   IonHeader,
   IonIcon,
-  IonInput,
   IonItem,
-  IonItemDivider,
   IonLabel,
+  IonList,
   IonMenuButton,
+  IonNote,
   IonSegment,
   IonSegmentButton,
   IonToolbar,
   ModalController,
   NavController,
 } from '@ionic/angular';
-import { Observable, Subject, forkJoin, of, throwError } from 'rxjs';
-import { catchError, map, switchMap, takeUntil } from 'rxjs/operators';
+import { Observable, Subject, Subscription, forkJoin, of, throwError } from 'rxjs';
+import { catchError, map, switchMap, take, takeUntil } from 'rxjs/operators';
 import {
   ErrorLogger,
   IErrorLogger,
@@ -50,6 +47,19 @@ import { ProjectQueryApiService } from '../../../services/project/project-query-
 import { DatatugServicesProjectModule } from '../../../services/project/datatug-services-project.module';
 import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { DbServerService } from '../../../services/unsorted/db-server.service';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
+import {
+  SelectableChip,
+  SelectableChipsComponent,
+} from '../../../components/selectable-chips/selectable-chips.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
@@ -122,20 +132,19 @@ interface ProjectConnectionCatalog {
     IonButtons,
     IonBackButton,
     IonContent,
-    IonCard,
-    IonItemDivider,
     IonItem,
-    IonCheckbox,
     IonLabel,
-    IonInput,
-    IonCardHeader,
+    IonList,
+    IonNote,
     IonSegment,
     IonSegmentButton,
     IonIcon,
-    IonCardContent,
     IonButton,
     IonBadge,
     IonMenuButton,
+    ListCardComponent,
+    PageContentComponent,
+    SelectableChipsComponent,
     ProjectDatabaseSourcesComponent,
   ],
 })
@@ -163,17 +172,20 @@ export class ServersPageComponent implements OnDestroy {
     undefined,
   );
   protected readonly filterText = signal('');
+  protected readonly sortOptions = [SORT_BY_NAME] as const;
+  protected readonly direction = signal<ListSortDirection>('asc');
   protected readonly dbServersError = signal<string | undefined>(undefined);
   protected readonly catalogSources = signal<
     readonly ProjectConnectionSource[] | undefined
   >(undefined);
+  protected readonly projectDatabases = signal<readonly ProjectDatabase[]>([]);
   protected readonly catalogError = signal<string | undefined>(undefined);
 
-  protected readonly databaseGroups = computed((): ProjectDatabaseGroup[] => {
+  // Every source group the checked environments contribute, before the text filter (the list card's count).
+  private readonly environmentGroups = computed((): ProjectDatabaseGroup[] => {
     const groups = new Map<string, ProjectDatabaseGroup>();
     const selected = this.selectedEnvironmentIds();
     const environmentFilterAvailable = this.environments() !== undefined;
-    const query = this.filterText().trim().toLocaleLowerCase();
     const add = (
       key: string,
       title: string,
@@ -202,11 +214,14 @@ export class ServersPageComponent implements OnDestroy {
               catalog,
               serverKey(server),
             ]),
-            title: 'Registered catalog',
+            // Named as the catalog page titles it, "<catalog> (<environment>)", so two placements of one
+            // catalog (e.g. dev and local) read apart instead of both showing "Registered catalog".
+            title: `${catalog} (${environment.id})`,
             driver: server.driver,
             detail: serverLocation(server),
             environments: [environment.id],
-            availability: 'Catalog metadata available when scanned',
+            availability:
+              'Registered catalog · metadata available when scanned',
             target: {
               kind: 'catalog',
               environment: environment.id,
@@ -218,7 +233,7 @@ export class ServersPageComponent implements OnDestroy {
     }
     for (const source of this.catalogSources() ?? []) {
       const dataset = source.dataset;
-      if (!dataset) continue;
+      if (!dataset || this.projectDatabases().some(database => database.connectionId === source.id)) continue;
       if (
         environmentFilterAvailable &&
         source.environments?.length &&
@@ -245,6 +260,20 @@ export class ServersPageComponent implements OnDestroy {
         source: source.source,
       });
     }
+    for (const database of this.projectDatabases()) {
+      const source = this.catalogSources()?.find(item => item.id === database.connectionId);
+      const environments = source?.environments ?? [];
+      if (environmentFilterAvailable && environments.length && !environments.some(id => selected.has(id))) continue;
+      add(`database:${source?.dataset || database.id}`, source?.dataset || database.title || database.id, 'database', {
+        key: `project-database:${database.id}`,
+        title: database.id,
+        driver: source ? this.sourceFormat(source) : 'OpenVaultDB',
+        detail: '', environments,
+        availability: 'OpenVaultDB · browse tables and run queries',
+        source: source?.source,
+        target: { kind: 'database', databaseId: database.id },
+      });
+    }
     for (const summary of this.filteredDbServers() ?? []) {
       if (!summary.dbServer.host?.trim() && !summary.dbServer.path?.trim())
         continue;
@@ -264,32 +293,56 @@ export class ServersPageComponent implements OnDestroy {
           : {}),
       });
     }
-    const normalizedGroups = [...groups.values()]
-      .map((group) => ({
-        ...group,
-        instances: [...group.instances].sort((a, b) =>
-          a.key.localeCompare(b.key),
+    return [...groups.values()].map((group) => ({
+      ...group,
+      instances: [...group.instances].sort((a, b) =>
+        a.key.localeCompare(b.key),
+      ),
+    }));
+  });
+
+  // The rows shown: text-filtered and ordered A-Z (or Z-A) by name.
+  protected readonly databaseGroups = computed((): ProjectDatabaseGroup[] => {
+    const filter = this.filterText();
+    const direction = this.direction();
+    return this.environmentGroups()
+      .filter((group) =>
+        matchesListFilter(
+          filter,
+          group.title,
+          ...group.instances.flatMap((instance) => [
+            instance.title,
+            instance.driver,
+            instance.detail,
+            instance.availability,
+            ...instance.environments,
+          ]),
         ),
-      }))
-      .sort((a, b) => a.key.localeCompare(b.key));
-    if (!query) return normalizedGroups;
-    return normalizedGroups.filter((group) =>
-      [
-        group.title,
-        ...group.instances.flatMap((instance) => [
-          instance.title,
-          instance.driver,
-          instance.detail,
-          instance.availability,
-          ...instance.environments,
-        ]),
-      ].some((value) => value.toLocaleLowerCase().includes(query)),
-    );
+      )
+      .sort((a, b) =>
+        applyListDirection(compareNames(a.title, b.title), direction),
+      );
   });
 
   protected readonly databaseCount = computed(
     () =>
-      this.databaseGroups().filter((group) => group.kind === 'database').length,
+      this.environmentGroups().filter((group) => group.kind === 'database')
+        .length,
+  );
+
+  // Same basis as `databaseCount`: everything the checked environments contribute, before the text filter.
+  protected readonly instanceCount = computed(() =>
+    this.environmentGroups().reduce(
+      (total, group) => total + group.instances.length,
+      0,
+    ),
+  );
+
+  protected readonly environmentChips = computed((): SelectableChip[] =>
+    (this.environments() ?? []).map((environment) => ({
+      id: environment.id,
+      label: environment.title || environment.id,
+    })),
   );
 
   protected readonly databaseSourcesLoading = computed(
@@ -352,7 +405,6 @@ export class ServersPageComponent implements OnDestroy {
       }
       const selected = this.selectedEnvironmentIds();
       const environmentFilterAvailable = this.environments() !== undefined;
-      const query = this.filterText().trim().toLocaleLowerCase();
       return servers
         .map((server) => {
           if (!server.environments || !environmentFilterAvailable) {
@@ -372,19 +424,6 @@ export class ServersPageComponent implements OnDestroy {
         })
         .filter(
           (server) => !server.environments || server.environments.length > 0,
-        )
-        .filter(
-          (server) =>
-            !query ||
-            [
-              server.dbServer.driver,
-              this.serverLabel(server.dbServer),
-              server.dbServer.port,
-            ].some((value) =>
-              String(value ?? '')
-                .toLocaleLowerCase()
-                .includes(query),
-            ),
         );
     },
   );
@@ -394,6 +433,7 @@ export class ServersPageComponent implements OnDestroy {
   private dbServersRequest = 0;
   private environmentsRequest = 0;
   private catalogRequest = 0;
+  private catalogSummary?: Subscription;
   // Written from the same `.subscribe()` callback as `dbServers` above.
   // Never read by the template, but kept as a signal too for consistency
   // and so tools/check-zoneless-fields.mjs doesn't need a carve-out for it.
@@ -428,26 +468,10 @@ export class ServersPageComponent implements OnDestroy {
   }
 
   ngOnDestroy() {
+    this.catalogSummary?.unsubscribe();
     this.loadEpoch++;
     this.destroyed.next();
     this.destroyed.complete();
-  }
-
-  /** Toggles one environment's checked state — bound to each checkbox row's
-   * `(ionChange)` in the template. Recomputing `filteredDbServers` (and thus
-   * the tab badge/footer total/row `databasesCount`) is then automatic: it's
-   * a `computed()` over this signal and `dbServers`, not something this
-   * method needs to trigger itself. */
-  protected toggleEnvironment(envId: string, checked: boolean): void {
-    this.selectedEnvironmentIds.update((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(envId);
-      } else {
-        next.delete(envId);
-      }
-      return next;
-    });
   }
 
   protected selectAllEnvironments(): void {
@@ -521,6 +545,11 @@ export class ServersPageComponent implements OnDestroy {
       return;
     }
     const project = this.target();
+    if (project && target.kind === 'database' && target.databaseId) {
+      const url = tryProjectUrl(project, ['database', target.databaseId]);
+      if (typeof url === 'string') void this.navCtrl.navigateForward(url);
+      return;
+    }
     if (!project || !target.environment || !target.catalog) return;
     const url = tryProjectUrl(project, [
       'env',
@@ -642,10 +671,12 @@ export class ServersPageComponent implements OnDestroy {
   }
 
   addDbServer() {
+    const epoch = this.loadEpoch;
     this.modalCtrl
-      .create({ component: AddDbServerComponent })
+      .create({ component: AddDbServerComponent, componentProps: { projectRef: this.target() } })
       .then((modal) => {
         modal.onDidDismiss().then((result) => {
+          if (!result.data || epoch !== this.loadEpoch) return;
           const projDbServerSummary = result.data as IProjDbServerSummary;
           const dbServers = this.dbServers();
           // Matches the pre-signal behaviour: if the list hasn't loaded yet,
@@ -745,6 +776,7 @@ export class ServersPageComponent implements OnDestroy {
     const request = ++this.catalogRequest;
     this.catalogSources.set(undefined);
     this.catalogError.set(undefined);
+    this.catalogSummary?.unsubscribe();
     if (isSharedProjectRef(target)) {
       this.catalogSources.set([]);
       this.catalogError.set(
@@ -752,7 +784,13 @@ export class ServersPageComponent implements OnDestroy {
       );
       return;
     }
-    this.connectionCatalog(target)
+    this.projectDatabases.set([]);
+    this.catalogSummary = this.projectService.watchProjectSummary(target)
+      .pipe(takeUntil(this.destroyed), catchError(() => of(undefined)))
+      .subscribe(summary => {
+        if (epoch === this.loadEpoch && request === this.catalogRequest) this.projectDatabases.set(Array.isArray(summary?.databases) ? summary.databases : []);
+      });
+    this.connectionCatalog(target).pipe(take(1))
       .pipe(takeUntil(this.destroyed))
       .subscribe({
         next: (catalog) => {
@@ -778,8 +816,10 @@ export class ServersPageComponent implements OnDestroy {
    * "could not be loaded". A GitHub project's `connections/*.json` files are
    * ordinary repository files, so when the API refuses (401/403) or has no
    * such catalogue (404) fall back to the same browser-direct repository
-   * reader the other public pages use. Any other failure (outage, network,
-   * malformed response) is still surfaced as the error banner.
+   * reader the other public pages use. Any other failure (409 when the
+   * signed-in user has no connected GitHub credential, outage, network,
+   * malformed response) also tries that reader, and is surfaced as the error
+   * banner only when the repository read yields nothing as well.
    */
   private connectionCatalog(
     target: IProjectRef,
@@ -788,11 +828,23 @@ export class ServersPageComponent implements OnDestroy {
       this.projectQueries.connectionCatalog<ProjectConnectionCatalog>(target);
     if (!isGithubStoreId(target.storeId)) return api$;
     return api$.pipe(
-      catchError((error: unknown) =>
-        isHostedReadRefused(error)
-          ? this.readGithubConnections(target)
-          : throwError(() => error),
-      ),
+      catchError((error: unknown) => {
+        if (isHostedReadRefused(error))
+          return this.readGithubConnections(target);
+        // A signed-in visitor whose hosted API read fails for any other
+        // reason (e.g. 409 github_not_connected when no GitHub credential has
+        // ever been connected, 409 reauthorization_required when the grant
+        // expired or was revoked, 503 while GitHub is unavailable) still gets what the
+        // repository itself publishes. If that read finds nothing, or fails
+        // too, the original API error is what the page reports.
+        return this.readGithubConnections(target).pipe(
+          map((catalog) => {
+            if (!catalog.connections?.length) throw error;
+            return catalog;
+          }),
+          catchError(() => throwError(() => error)),
+        );
+      }),
     );
   }
 
@@ -817,23 +869,17 @@ export class ServersPageComponent implements OnDestroy {
           : this.githubReader
               .getEnvironmentSummary(target.projectId, environment.id)
               .pipe(
-                map(
-                  (summary): IEnvironmentFull => ({
-                    ...environment,
-                    dbServers: (summary.dbServers ?? []).map((server) => ({
-                      id: server.id,
-                      driver: server.driver,
-                      host: server.host,
-                      ...(server.port !== undefined
-                        ? { port: server.port }
-                        : {}),
-                      ...(server.path !== undefined
-                        ? { path: server.path }
-                        : {}),
-                      catalogs: server.catalogs,
-                    })),
-                  }),
-                ),
+                map((summary): IEnvironmentFull => ({
+                  ...environment,
+                  dbServers: (summary.dbServers ?? []).map((server) => ({
+                    id: server.id,
+                    driver: server.driver,
+                    host: server.host,
+                    ...(server.port !== undefined ? { port: server.port } : {}),
+                    ...(server.path !== undefined ? { path: server.path } : {}),
+                    catalogs: server.catalogs,
+                  })),
+                })),
                 // A missing or unreadable file only loses that environment's
                 // catalog rows, never the environment list itself.
                 catchError(() => of(environment)),
@@ -895,6 +941,7 @@ export class ServersPageComponent implements OnDestroy {
     this.environmentsError.set(undefined);
     this.selectedEnvironmentIds.set(new Set());
     this.catalogSources.set(undefined);
+    this.projectDatabases.set([]);
     this.catalogError.set(undefined);
   }
 }

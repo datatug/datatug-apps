@@ -1,0 +1,50 @@
+<a
+  class="video-thumb"
+  [href]="watchUrl()"
+  [attr.title]="video().play"
+  [attr.lang]="video().lang"
+  data-testid="intro-video-thumb"
+  (click)="open($event)"
+>
+  <span class="thumb">
+    <img
+      sneatImagePlaceholder
+      [src]="video().poster"
+      alt=""
+      [attr.width]="video().posterWidth"
+      [attr.height]="video().posterHeight"
+      loading="lazy"
+    />
+    <span class="play" aria-hidden="true"></span>
+    <span class="label">{{ video().title }}</span>
+    <span class="duration" aria-hidden="true">{{ video().duration }}</span>
+  </span>
+</a>
+
+<dialog
+  #dialog
+  class="video-dialog"
+  [attr.aria-label]="video().player"
+  [attr.lang]="video().lang"
+  (close)="playing.set(false)"
+>
+  <button
+    type="button"
+    class="close"
+    [attr.aria-label]="video().close"
+    (click)="close()"
+  >
+    ×
+  </button>
+  <div class="frame">
+    @if (playing() && embedUrl(); as src) {
+      <iframe
+        [src]="src"
+        [title]="video().player"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        allowfullscreen
+        referrerpolicy="strict-origin-when-cross-origin"
+      ></iframe>
+    }
+  </div>
+</dialog>

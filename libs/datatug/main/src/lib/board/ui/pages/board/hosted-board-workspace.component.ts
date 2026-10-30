@@ -1,3 +1,6 @@
+import { ProjectFavoritesService } from '../../../../services/project/project-favorites.service';
+import { IonIcon } from '@ionic/angular';
+import { star, starOutline } from 'ionicons/icons';
 import type { ChartSourceEdit } from '@datatug/board-models';
 import { ChartSourceEditorComponent } from '../../components/chart-source-editor/chart-source-editor.component';
 import { EvidenceSharePanelComponent, EvidenceShareSelection } from '../../../../evidence/evidence-share-panel.component';
@@ -46,7 +49,7 @@ import {
 } from '../../../../services/project/project-assets-api.service';
 import { ProjectQueryApiService } from '../../../../services/project/project-query-api.service';
 import { QueryType } from '../../../../models/definition/query-def';
-import { projectPageHref } from '../../../../nav/project-page-href';
+import { projectPageHref, withQuery } from '../../../../nav/project-page-href';
 import { detectiveErrorMessage } from '../../../../detective/detective-client.service';
 import { IBoardContext } from '../../../../models/definition/board/board';
 import { BoardComponent } from '../../components/board/board.component';
@@ -82,7 +85,7 @@ interface QueryFolder {
     EvidenceSharePanelComponent,
     BoardChartEditorComponent,
     RouterLink,
-    IonButton,
+    IonButton, IonIcon,
     IonButtons,
     IonItem,
     IonLabel,
@@ -99,6 +102,9 @@ interface QueryFolder {
     >
     <header class="board-heading">
       <h1>{{ isNew() ? 'New board' : draft()?.title || 'Board' }}</h1>
+      @if (favoriteReady()) {
+        <ion-button fill="clear" [attr.aria-label]="isFavorite() ? 'Remove from favorites' : 'Add to favorites'" [disabled]="favoriteState()?.status !== 'ready' || favoriteState()?.saving" (click)="toggleFavorite()"><ion-icon slot="icon-only" [icon]="isFavorite() ? favoriteIcon : favoriteOutline" /></ion-button>
+      }
       @if (scope.admitted() && scope.canWrite() && draft() && !editing()) {
         <ion-buttons
           ><ion-button (click)="beginEdit()"
@@ -107,6 +113,7 @@ interface QueryFolder {
         >
       }
     </header>
+    @if (favoriteState()?.error) { <p role="alert">{{ favoriteState()?.error }} <ion-button fill="clear" size="small" (click)="favorites.load(scope.page.ref(), true)">Retry favorites</ion-button></p> }
     <ion-item
       ><ion-label>Environment</ion-label
       ><ion-select
@@ -505,6 +512,13 @@ interface QueryFolder {
 })
 export class HostedBoardWorkspaceComponent {
   private readonly destroyRef = inject(DestroyRef);
+  readonly favorites = inject(ProjectFavoritesService);
+  readonly favoriteIcon = star;
+  readonly favoriteOutline = starOutline;
+  readonly favoriteState = computed(() => this.favorites.state(this.scope.page.ref()));
+  readonly favoriteReady = computed(() => !this.isNew() && this.scope.admitted() && this.loadedKey() === this.key() && !!this.draft());
+  readonly isFavorite = computed(() => { const ref = this.scope.page.ref(); const board = this.draft(); return this.favoriteReady() && !!ref && !!board && this.favorites.contains(ref, 'board', board.id); });
+  toggleFavorite(): void { const ref = this.scope.page.ref(), board = this.draft(); if (ref && board && this.favoriteReady()) void this.favorites.set(ref, 'board', board.id, !this.isFavorite()); }
   readonly scope = inject(HostedBoardScope);
   private readonly api = inject(ProjectAssetsApiService);
   private readonly queryApi = inject(ProjectQueryApiService);
@@ -663,6 +677,7 @@ export class HostedBoardWorkspaceComponent {
     );
   };
   constructor() {
+    effect(() => { if (this.scope.admitted()) this.favorites.load(this.scope.page.ref()); });
     effect(() => {
       this.parameterIdentity();
       untracked(() => {
@@ -786,7 +801,7 @@ export class HostedBoardWorkspaceComponent {
           throw new Error('Query catalog exceeds editor limits.');
         for (const item of value.items ?? []) {
           if (
-            ![QueryType.SQL, QueryType.DTQL, QueryType.TugQL].includes(
+            ![QueryType.SQL, QueryType.TugQL].includes(
               item.type as QueryType,
             )
           )
@@ -1037,9 +1052,10 @@ export class HostedBoardWorkspaceComponent {
       this.notice.set('Board saved.');
       if (this.isNew())
         await this.router.navigateByUrl(
-          projectPageHref(ref, ['board', current.board.id]) +
-            '?environment=' +
-            encodeURIComponent(this.scope.environment()),
+          withQuery(
+            projectPageHref(ref, ['board', current.board.id]),
+            'environment=' + encodeURIComponent(this.scope.environment()),
+          ),
           { replaceUrl: true },
         );
     } catch (error) {

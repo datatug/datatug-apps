@@ -1,0 +1,1 @@
+{"id":"invoices","name":"Invoice source rows","parameters":{},"sql":"SELECT InvoiceId, CustomerId, InvoiceDate, Total\nFROM Invoice WHERE CustomerId = 1\nORDER BY InvoiceDate, InvoiceId;"}

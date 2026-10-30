@@ -1,7 +1,9 @@
 import { SOURCE_ADAPTER_PROVIDERS } from './source-adapter-providers';
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
-import { NgModule } from '@angular/core';
-import { RouterModule, Routes } from '@angular/router';
+import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
+import { walkthroughStoryEntryRoutes } from '../walkthroughs/walkthrough-story-entry.routes';
+import { inject, NgModule } from '@angular/core';
+import { Router, RouterModule, Routes } from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
 import {
   routingParamIncidentId,
@@ -10,6 +12,7 @@ import {
 } from '../core/datatug-routing-params';
 import { githubProjectRoutes } from './github-project-routes';
 import { isSharedProjectRef } from '../core/project-context';
+import { projectPageHref } from '../nav/project-page-href';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
 import { admitSessionWorkspace } from '../session-context/session-route.guard';
 import { hostedCloudLogsAccessGuard } from '../pages/my/cloud-logs/hosted-cloud-logs-access.service';
@@ -26,6 +29,19 @@ const loadDatatugHomePage = () =>
 
 export const datatugRoutes: Routes = [
   {
+    path: 'postmortems/shared',
+    canMatch: [
+      () => {
+        location.assign(location.href);
+        return false;
+      },
+    ],
+    loadComponent: () =>
+      import('../postmortem/postmortem-shared.component').then(
+        (m) => m.PostmortemSharedComponent,
+      ),
+  },
+  {
     path: 'native-check-status/:recoveryId',
     loadComponent: () =>
       import('../session-context/session-detective-recovery.component').then(
@@ -40,6 +56,17 @@ export const datatugRoutes: Routes = [
       ),
   },
 
+  // The public story direct-entry address. An exact immutable alias replaces
+  // itself with its native canonical chapter address; it never floats a pin.
+  ...walkthroughStoryEntryRoutes,
+
+  {
+    path: 'my/work',
+    data: { myWork: true },
+    ...SNEAT_AUTH_GUARDS,
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
   {
     path: 'new-project',
     loadComponent: () =>
@@ -189,8 +216,10 @@ export const datatugRoutes: Routes = [
               'tags',
               'queries',
               'checks',
+              'watch',
               'detective',
               'incidents',
+              'work',
               'shipping',
               'boards',
               'board',
@@ -199,11 +228,21 @@ export const datatugRoutes: Routes = [
               'meanings',
             ].includes(segments[6].path)) ||
           (segments.length === 8 &&
+            ['work', 'watch'].includes(segments[6].path) &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 8 &&
             segments[6].path === 'cards' &&
             segments[7].path === 'new') ||
           (segments.length === 8 &&
             segments[6].path === 'card' &&
             /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'walkthrough' &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path)) ||
+          (segments.length === 9 &&
+            segments[6].path === 'walkthrough' &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path) &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[8].path)) ||
           (segments.length === 8 &&
             segments[6].path === 'meanings' &&
             ['new-entity', 'entity', 'new-field', 'field'].includes(
@@ -257,6 +296,31 @@ export const datatugRoutes: Routes = [
                     ))))))),
     ],
     children: [
+      // These Watch routes stay deliberately outside SNEAT_AUTH_GUARDS: the
+      // page must remain reachable for GitHub/local self-host projects, and it
+      // presents the hosted sign-in gate itself. Work/Incident routes keep
+      // their guards; this asymmetry is intentional, not a missing guard.
+      {
+        path: 'watch/new',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'watch/:watchId',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'watch',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
       {
         path: 'quick-search',
         loadComponent: () =>
@@ -353,6 +417,9 @@ export const datatugRoutes: Routes = [
             (m) => m.BoardsPageComponent,
           ),
       },
+      // The ordinary /1 walkthrough keeps the same explicit unavailable state
+      // for a Space-owned project as the project route table does.
+      ...walkthroughRoutes,
       {
         path: 'sessions',
         providers: [SessionWorkspaceService],
@@ -446,6 +513,31 @@ export const datatugRoutes: Routes = [
         ],
       },
       {
+        path: 'work/new',
+        data: { newWork: true },
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../work/work-page.component').then(
+            (m) => m.WorkPageComponent,
+          ),
+      },
+      {
+        path: 'work/:workItemId',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../work/work-page.component').then(
+            (m) => m.WorkPageComponent,
+          ),
+      },
+      {
+        path: 'work',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../work/work-page.component').then(
+            (m) => m.WorkPageComponent,
+          ),
+      },
+      {
         path: 'incidents',
         ...SNEAT_AUTH_GUARDS,
         children: [
@@ -461,6 +553,31 @@ export const datatugRoutes: Routes = [
           {
             path: 'new',
             data: { incidentMode: 'new' },
+            canActivate: [
+              (route) => {
+                const p = Object.assign(
+                  {},
+                  ...route.pathFromRoot.map((r) => r.params),
+                );
+                const tree = inject(Router).parseUrl(
+                  projectPageHref(
+                    {
+                      spaceID: p['spaceId'],
+                      storeId: p['storeId'],
+                      projectId: p['projectId'],
+                    },
+                    ['work', 'new'],
+                  ),
+                );
+                tree.queryParams = {
+                  type: 'incident',
+                  ...(route.queryParams['environment']
+                    ? { environment: route.queryParams['environment'] }
+                    : {}),
+                };
+                return tree;
+              },
+            ],
             loadComponent: () =>
               import('../detective/hosted-incidents-page.component').then(
                 (m) => m.HostedIncidentsPageComponent,

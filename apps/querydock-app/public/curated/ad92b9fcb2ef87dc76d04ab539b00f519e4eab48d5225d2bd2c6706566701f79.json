@@ -1,0 +1,1 @@
+{"id":"in","name":"IN: membership","parameters":{},"sql":"SELECT CustomerId, FirstName\nFROM Customer\nWHERE CustomerId IN (SELECT CustomerId FROM Invoice)\nORDER BY CustomerId;"}

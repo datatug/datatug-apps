@@ -15,7 +15,7 @@ import { By, Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { IonSelect, IonSelectOption, NavController } from '@ionic/angular';
 import { Firestore } from 'firebase/firestore';
-import { parseDTQL, parseTugQL, resolveTugQL } from '@dalgo/core';
+import { parseTugQL, parseTugQLYaml, resolveTugQL } from '@dalgo/core';
 import { ErrorLogger } from '@sneat/core';
 import { RANDOM_ID_OPTIONS, RandomIdService } from '@sneat/random';
 import { AgentContextService, InvestigationContextService, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
@@ -36,7 +36,7 @@ import { PUBLIC_CHINOOK_CUSTOMER_FK } from '../../public-sqlite-tugql';
 import { QueryEditorStateService } from '../../query-editor-state-service';
 import { AgentLinkApiService, LinkProblemError } from '../../../agent-links/agent-link-api.service';
 import { decodeStoredResult } from '../../../agent-links/query-result/query-result';
-import { DTQL_TEXT, PROMPT_TEXT, editorReadyResult, invoiceCustomerResult } from '../../../agent-links/query-result/query-result.spec-helper';
+import { TUGQL_TEXT, PROMPT_TEXT, editorReadyResult, invoiceCustomerResult } from '../../../agent-links/query-result/query-result.spec-helper';
 import { QueryWorkspaceLayoutComponent } from './query-workspace-layout.component';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
@@ -55,6 +55,8 @@ import { GithubProjectReaderService } from '../../../services/repo/github/github
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
 import type { QueryDispatchRequest } from '../../query-dispatch';
 import type { DetectiveState } from '../../../detective/models';
+import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
+import { ProductActivityService } from '../../../services/product-activity.service';
 import { graphFixturePlan } from '../../public-data/native-graph.spec-helper';
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { createOutputStores, replaceGraphOutput, openLocalResult, deleteLocalResult, type LocalResultDescriptor } from '../../federated-local-results';
@@ -101,9 +103,9 @@ describe('SqlEditorPage', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
-            paramMap: of({ get: () => null }),
-            snapshot: { paramMap: { get: () => null }, params: {} },
+            queryParamMap: of(convertToParamMap({})),
+            paramMap: of(convertToParamMap({})),
+            snapshot: { queryParamMap: convertToParamMap({}), paramMap: convertToParamMap({}), params: {} },
           },
         },
         {
@@ -165,10 +167,10 @@ describe('SqlEditorPage', () => {
     const params = convertToParamMap({ demoDraft: 'token', runtime: 'runtime-live', env: 'dev' });
     Object.defineProperty(TestBed.inject(ActivatedRoute), 'snapshot', { configurable: true, value: { queryParamMap: params, paramMap: convertToParamMap({}) } });
     Object.assign(TestBed.inject(QueriesService), { authentication: () => of({ status: 'authenticated', user: { uid: 'actor' } }) });
-    const definition = { id: '', connectionId: 'chinook-sqlite', request: { queryType: QueryType.DTQL, text: 'from:\n  name: "Artist"\nlimit: 100\n' } } as IQueryDef;
+    const definition = { id: '', connectionId: 'chinook-sqlite', request: { queryType: QueryType.TugQL, text: 'from:\n  name: "Artist"\nlimit: 100\n' } } as IQueryDef;
     vi.mocked(TestBed.inject(DemoTableDraftService).read).mockResolvedValue(definition);
     const editor = TestBed.inject(QueryEditorStateService);
-    vi.mocked(editor.getQueryState).mockReturnValue({ id: 'demo-query', isNew: true, queryType: QueryType.DTQL, request: { queryType: QueryType.DTQL, text: existing ? 'my existing draft' : '' } as ITextQueryRequest });
+    vi.mocked(editor.getQueryState).mockReturnValue({ id: 'demo-query', isNew: true, queryType: QueryType.TugQL, request: { queryType: QueryType.TugQL, text: existing ? 'my existing draft' : '' } as ITextQueryRequest });
     await component['restoreDemoTableDraft']();
     if (existing) {
       expect(editor.updateQueryState).not.toHaveBeenCalled();
@@ -191,11 +193,11 @@ describe('SqlEditorPage', () => {
     if (stage === 'auth after') auth.mockReturnValueOnce(authenticated).mockReturnValueOnce(throwError(() => new Error('temporary auth failure')));
     Object.assign(TestBed.inject(QueriesService), { authentication: auth });
     const drafts = TestBed.inject(DemoTableDraftService);
-    const definition = { id: '', connectionId: 'chinook-sqlite', request: { queryType: QueryType.DTQL, text: 'from: Artist\nlimit: 100' } } as IQueryDef;
+    const definition = { id: '', connectionId: 'chinook-sqlite', request: { queryType: QueryType.TugQL, text: 'from: Artist\nlimit: 100' } } as IQueryDef;
     vi.mocked(drafts.read).mockResolvedValue(definition);
     if (stage === 'catalog') vi.mocked(drafts.read).mockRejectedValueOnce(new Error('temporary catalog failure'));
     const editor = TestBed.inject(QueryEditorStateService);
-    vi.mocked(editor.getQueryState).mockReturnValue({ id: 'demo-query', isNew: true, queryType: QueryType.DTQL });
+    vi.mocked(editor.getQueryState).mockReturnValue({ id: 'demo-query', isNew: true, queryType: QueryType.TugQL });
     await component['restoreDemoTableDraft']();
     expect(component.runError()).toContain('temporary');
     expect(drafts.consume).not.toHaveBeenCalled();
@@ -219,8 +221,8 @@ describe('SqlEditorPage', () => {
     Object.assign(TestBed.inject(QueriesService), { authentication: () => of({ status: 'authenticated', user: { uid: 'actor' } }) });
     const drafts = TestBed.inject(DemoTableDraftService);
     let reject: ((error: Error) => void) | undefined;
-    vi.mocked(drafts.read).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; })).mockResolvedValueOnce({ id: '', connectionId: 'chinook-sqlite', request: { queryType: QueryType.DTQL, text: 'from: Artist' } } as IQueryDef);
-    vi.mocked(TestBed.inject(QueryEditorStateService).getQueryState).mockReturnValue({ id: 'demo-query', isNew: true, queryType: QueryType.DTQL });
+    vi.mocked(drafts.read).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; })).mockResolvedValueOnce({ id: '', connectionId: 'chinook-sqlite', request: { queryType: QueryType.TugQL, text: 'from: Artist' } } as IQueryDef);
+    vi.mocked(TestBed.inject(QueryEditorStateService).getQueryState).mockReturnValue({ id: 'demo-query', isNew: true, queryType: QueryType.TugQL });
     const old = component['restoreDemoTableDraft']();
     await Promise.resolve();
     snapshot.queryParamMap = convertToParamMap({ demoDraft: 'new-token' });
@@ -277,7 +279,7 @@ describe('SqlEditorPage', () => {
     expect(TestBed.inject(SemanticApiService).runQuery).not.toHaveBeenCalled();
     component.resultChartView.set('chart');
     component.runResult.set({ ...held, usedSourceIds: undefined });
-    expect(component.resultChartReason()).toContain('rights');
+    expect(component.resultChartReason()).toContain('allows charting');
     expect(component.resultChartVisible()).toBe(false);
   });
 
@@ -306,7 +308,7 @@ describe('SqlEditorPage', () => {
       'a GitHub project in a folder',
       { storeId: 'github.com', projectId: 'r@o@d' },
       'sales',
-      '/project/github.com/o/r/tree/HEAD/d/-/queries?folder=sales',
+      '/project/github.com/o/r/d/-/queries?folder=sales',
     ],
   ])(
     'the back button goes to the queries of %s',
@@ -648,7 +650,7 @@ describe('QueryPageComponent — semantic parameter binding and run', () => {
       ...queryDef,
       id: 'chinook-invoice-author',
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: source } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: source } as ITextQueryRequest,
     };
     const created = await createComponent(
       {},
@@ -660,7 +662,7 @@ describe('QueryPageComponent — semantic parameter binding and run', () => {
       ...created.queryState,
       id: definition.id,
       connectionId: definition.connectionId,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: definition.request,
     };
     created.project = {
@@ -3093,6 +3095,51 @@ select (
     );
   });
 
+  it('shows a Learn about TugQL link in the read-only note for TugQL queries only', async () => {
+    // Render only the real template's read-only note block, so the test follows the shipped markup.
+    const html = readFileSync(
+      resolve('libs/datatug/main/src/lib/queries/query/page/query-page.component.html'),
+      'utf8',
+    );
+    const start = html.indexOf(
+      '@if (isQueryReadOnly() && queryDef() && !challengeActive()) {',
+    );
+    const end = html.indexOf('@if (demoDraftRecovery()', start);
+    expect(start).toBeGreaterThan(-1);
+    // A moved or renamed end marker must fail here, not slice an empty or truncated template.
+    expect(end).toBeGreaterThan(start);
+    component = await createComponent({}, queryDef, html.slice(start, end));
+    component.project = {
+      ref: { storeId: 'firestore', spaceID: 'space_1', projectId: 'project_1' },
+    };
+    component.queryState = { ...component.queryState, saveSupported: false };
+    const link = () =>
+      (runFixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="query-read-only-tugql-link"]',
+      );
+    component.queryDef.set({
+      ...queryDef,
+      request: { queryType: QueryType.TugQL, text: 'from: Artist' } as ITextQueryRequest,
+    });
+    runFixture.detectChanges();
+    await runFixture.whenStable();
+    expect(link()?.getAttribute('href')).toBe('https://tugql.org/');
+    expect(link()?.getAttribute('target')).toBe('_blank');
+    expect(link()?.getAttribute('rel')).toBe('noopener noreferrer');
+    component.queryDef.set({
+      ...queryDef,
+      request: { queryType: QueryType.SQL, text: 'SELECT 1' } as ISqlQueryRequest,
+    });
+    runFixture.detectChanges();
+    await runFixture.whenStable();
+    expect(
+      (runFixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="query-read-only-note"]',
+      ),
+    ).not.toBeNull();
+    expect(link()).toBeNull();
+  });
+
   it('keeps a Space query draft editable but refuses to execute unsaved SQL in the browser', async () => {
     component = await createComponent();
     component.project = {
@@ -3346,14 +3393,14 @@ select (
   it('correlates hosted Validator status only to the exact retained query execution', async () => {
     const savedDefinition: IQueryDef = {
       ...queryDef,
-      request: { queryType: QueryType.DTQL, text: 'from:\n  name: Invoice\n' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from:\n  name: Invoice\n' } as ITextQueryRequest,
       parameters: [],
     };
     component = await createComponent({}, savedDefinition, '<p></p>', {project:of({ref:{storeId:'firestore',spaceID:'space_1',projectId:'project_1'}}),queries:{capabilities:vi.fn(()=>of({querySave:true}))}});
     component.project = {
       ref: { storeId: 'firestore', spaceID: 'space_1', projectId: 'project_1' },
     };
-    expect(component.isNativeDtqlWorkspace()).toBe(true);
+    expect(component.isTugqlYamlWorkspace()).toBe(true);
     component.queryDef.set(savedDefinition);
     component.queryState = {
       ...component.queryState,
@@ -3886,7 +3933,7 @@ select (
   it('selects a registered working copy for an ordinary structured query and clears its result when switched', async () => {
     const definition: IQueryDef = {
       ...queryDef, id: 'folder/current-customers', connectionId: 'logical-ledger-v7', parameters: [],
-      request: { queryType: QueryType.DTQL, text: 'from:\n  name: "customers"\nlimit: 10\n' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from:\n  name: "customers"\nlimit: 10\n' } as ITextQueryRequest,
     };
     component = await createComponent({}, definition);
     component.project = { ref: { storeId: 'github.com', projectId: 'r@o@@main' } };
@@ -3945,7 +3992,7 @@ select (
   it('applies a Board runtime hint after live options load and keeps an unavailable hint fenced', async () => {
     const definition: IQueryDef = {
       ...queryDef, id: 'folder/current-customers', connectionId: 'logical-ledger-v7', parameters: [],
-      request: { queryType: QueryType.DTQL, text: 'from:\n  name: "customers"\nlimit: 10\n' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from:\n  name: "customers"\nlimit: 10\n' } as ITextQueryRequest,
     };
     const params = new BehaviorSubject(convertToParamMap({ id: definition.id, env: 'production', runtime: 'runtime-17' }));
     component = await createComponent({}, definition, undefined, { project: of(project), queryParams: params });
@@ -3980,7 +4027,7 @@ select (
   it('does not apply a late Board runtime lookup after the route explicitly chooses project runtime', async () => {
     const definition: IQueryDef = {
       ...queryDef, id: 'folder/current-customers', connectionId: 'logical-ledger-v7', parameters: [],
-      request: { queryType: QueryType.DTQL, text: 'from:\n  name: "customers"\nlimit: 10\n' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from:\n  name: "customers"\nlimit: 10\n' } as ITextQueryRequest,
     };
     const params = new BehaviorSubject(convertToParamMap({ id: definition.id, env: 'production', runtime: 'runtime-17' }));
     component = await createComponent({}, definition, undefined, { project: of(project), queryParams: params });
@@ -4033,7 +4080,7 @@ select (
   it('keeps a manual runtime and unsaved draft through normalized URL, environment and branch params', async () => {
     const definition: IQueryDef = {
       ...queryDef, id: 'folder/current-customers', connectionId: 'logical-ledger-v7', parameters: [],
-      request: { queryType: QueryType.DTQL, text: 'from:\n  name: "customers"\n' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from:\n  name: "customers"\n' } as ITextQueryRequest,
     };
     const params = new BehaviorSubject(convertToParamMap({ id: definition.id, env: 'production', runtime: 'runtime-17' }));
     component = await createComponent({}, definition, undefined, { project: of(project), queryParams: params });
@@ -4046,7 +4093,7 @@ select (
     runFixture.detectChanges();
     await runFixture.whenStable();
     component.selectWorkingCopy('runtime-18');
-    const draft = { ...component.queryState, request: { queryType: QueryType.DTQL, text: 'edited draft' } as ITextQueryRequest };
+    const draft = { ...component.queryState, request: { queryType: QueryType.TugQL, text: 'edited draft' } as ITextQueryRequest };
     component.queryState = draft;
     const editor = TestBed.inject(QueryEditorStateService);
     vi.mocked(editor.getQueryState).mockReturnValue({ id: definition.id, def: definition } as IQueryState);
@@ -4161,7 +4208,7 @@ select (
       id: 'chinook-invoice-author',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice\nlimit 10\nselect InvoiceId',
       } as ITextQueryRequest,
     };
@@ -4178,7 +4225,7 @@ select (
       ...component.queryState,
       id: authorDefinition.id,
       connectionId: authorDefinition.connectionId,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: authorDefinition.request,
     };
     component.queryDef.set(authorDefinition);
@@ -4253,7 +4300,7 @@ select (
       ...queryDef,
       id: 'chinook-customer-invoice-join',
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: source } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: source } as ITextQueryRequest,
     };
     component = await createComponent({}, definition);
 
@@ -4279,7 +4326,7 @@ select (
       ...queryDef,
       id: 'chinook-invoice-author',
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: source } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: source } as ITextQueryRequest,
     };
     component = await createComponent({}, definition);
 
@@ -5083,7 +5130,7 @@ select (
       ...queryDef,
       id: 'chinook-invoice-author',
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: source } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: source } as ITextQueryRequest,
     };
     const editor = new Subject<IQueryEditorState>();
     component = await createComponent({}, queryDef, '<p></p>', {
@@ -5092,7 +5139,7 @@ select (
     });
     const loadingState: IQueryState = {
       id: definition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: definition.request,
     };
     editor.next({
@@ -5126,7 +5173,7 @@ select (
       ...queryDef,
       id: 'chinook-invoice-author',
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: source } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: source } as ITextQueryRequest,
     };
     component = await createComponent({}, definition);
     component.setAuthorMode('compose');
@@ -5169,7 +5216,7 @@ select (
       id: 'chinook-customer-invoice-join',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i join Customer as c on i.CustomerId = c.CustomerId',
       } as unknown as ITextQueryRequest,
     };
@@ -5180,7 +5227,7 @@ select (
     component.queryState = {
       ...component.queryState,
       id: definition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: definition.request,
       authorBindings: { CustomerId: '1' },
       authorBindingProvenance: {
@@ -5231,7 +5278,7 @@ select (
       ...definition,
       id: 'chinook-invoice-author',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i',
       } as ITextQueryRequest,
     };
@@ -5240,7 +5287,7 @@ select (
     const editor = TestBed.inject(QueryEditorStateService);
     vi.spyOn(editor, 'openAuthorizedQuery').mockReturnValue({
       id: lookupDefinition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: lookupDefinition.request,
       def: lookupDefinition,
     });
@@ -5329,7 +5376,7 @@ select (
     expect(resultsScroll).toHaveBeenCalledOnce();
     const targetState: IQueryState = {
       id: scenario.lookupDefinition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: scenario.lookupDefinition.request,
       def: scenario.lookupDefinition,
     };
@@ -5404,7 +5451,7 @@ select (
     component.queryState = {
       ...component.queryState,
       id: scenario.lookupDefinition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: scenario.lookupDefinition.request,
     };
     component.queryDef.set(scenario.lookupDefinition);
@@ -5432,7 +5479,7 @@ select (
     component.queryState = {
       ...component.queryState,
       id: scenario.lookupDefinition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: scenario.lookupDefinition.request,
     };
     component.queryDef.set(scenario.lookupDefinition);
@@ -5464,7 +5511,7 @@ select (
     );
     const targetState: IQueryState = {
       id: scenario.lookupDefinition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: scenario.lookupDefinition.request,
       def: scenario.lookupDefinition,
     };
@@ -5822,7 +5869,7 @@ select (
       id: 'author-edit-test',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i',
       } as unknown as ITextQueryRequest,
     };
@@ -5830,7 +5877,7 @@ select (
     component.queryState = {
       ...component.queryState,
       id: definition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: definition.request,
     };
     component.queryDef.set(definition);
@@ -5859,7 +5906,7 @@ select (
       id: 'q',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i join Customer as c on i.CustomerId = c.CustomerId',
       } as unknown as ITextQueryRequest,
     };
@@ -5867,7 +5914,7 @@ select (
       id: 'chinook-invoice-author',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i',
       } as ITextQueryRequest,
     };
@@ -6041,7 +6088,7 @@ select (
       id: 'chinook-customer-invoice-join',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i join Customer as c on i.CustomerId = c.CustomerId',
       } as unknown as ITextQueryRequest,
     };
@@ -6057,7 +6104,7 @@ select (
     component.queryState = {
       ...component.queryState,
       id: definition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: definition.request,
       authorBindings: { CustomerId: '1' },
       authorBindingProvenance: {
@@ -6165,7 +6212,7 @@ select (
         id: 'demodb/chinook-customer-invoice-join',
         connectionId: 'chinook-sqlite',
         request: {
-          queryType: QueryType.DTQL,
+          queryType: QueryType.TugQL,
           text: authorSource,
         } as ITextQueryRequest,
       };
@@ -6203,7 +6250,7 @@ select (
         activeQueries: [
           {
             id: definition.id,
-            queryType: QueryType.DTQL,
+            queryType: QueryType.TugQL,
             request: definition.request,
             def: definition,
           },
@@ -6323,7 +6370,7 @@ select (
       id: 'demodb/chinook-customer-invoice-join',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: authorSource,
       } as ITextQueryRequest,
     };
@@ -6384,6 +6431,10 @@ select (
       paramMap?: Observable<ReturnType<typeof convertToParamMap>>;
       editor?: Observable<IQueryEditorState>;
       project: Observable<IProjectContext | undefined>;
+      authState?: Observable<{
+        status: string;
+        user?: { uid?: string };
+      }>;
       sessionId?: string;
       sessionWorkspace?: unknown;
       realEditor?: boolean;
@@ -6415,7 +6466,7 @@ select (
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
-        {provide:SneatAuthStateService,useValue:{authState:of({status:'authenticated',user:{uid:'sarah'}})}},
+        {provide:SneatAuthStateService,useValue:{authState:navigation?.authState ?? of({status:'authenticated',user:{uid:'sarah'}})}},
         {
           provide: GitHubProjectActivityService,
           useValue: githubProjectActivityStub(),
@@ -6655,7 +6706,7 @@ select (
       id: 'chinook-customer-invoice-join',
       connectionId: 'chinook-sqlite',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i join Customer as c on i.CustomerId = c.CustomerId',
       } as unknown as ITextQueryRequest,
     };
@@ -6666,7 +6717,7 @@ select (
     component.queryState = {
       ...component.queryState,
       id: definition.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: definition.request,
       authorBindings: { CustomerId: '1' },
       authorBindingProvenance: {
@@ -6717,7 +6768,7 @@ select (
       ...definition,
       id: 'chinook-invoice-author',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice as i',
       } as ITextQueryRequest,
     };
@@ -7060,11 +7111,12 @@ select (
         expect.objectContaining({
           id: 'test-id',
           isNew: true,
-          request: { queryType: QueryType.DTQL, text: DTQL_TEXT },
+          request: { queryType: QueryType.TugQL, text: TUGQL_TEXT },
         }),
       );
       expect(created.selectedSource()).toBe('chinook');
-      expect(TestBed.inject(DatatugNavContextService).setCurrentEnvironment).toHaveBeenCalledWith('local');
+      // The result's environment is selected, never remembered for the tab: the visitor did not choose it.
+      expect(TestBed.inject(DatatugNavContextService).setCurrentEnvironment).toHaveBeenCalledWith('local', { persist: false });
       // the saved rows are shown right away, as a snapshot, without a run
       expect(created.runResult()?.provenance).toMatchObject({ mode: 'snapshot', source: 'chinook' });
       expect(created.runResult()?.recordset.rows).toHaveLength(2);
@@ -7124,11 +7176,11 @@ select (
         params.next(convertToParamMap({ result: 'rid-runtime', env: 'local', runtime: 'runtime-17' }));
         const definition: IQueryDef = {
           ...queryDef, id: 'folder/q1', connectionId: 'logical-ledger-v7', parameters: [],
-          request: { queryType: QueryType.DTQL, text: 'from:\n  name: "Artist"\nlimit: 10\n' } as ITextQueryRequest,
+          request: { queryType: QueryType.TugQL, text: 'from:\n  name: "Artist"\nlimit: 10\n' } as ITextQueryRequest,
         };
         opener.onQueryEditorStateChanged({
           currentQueryId: definition.id,
-          activeQueries: [{ id: definition.id, queryType: QueryType.DTQL,
+          activeQueries: [{ id: definition.id, queryType: QueryType.TugQL,
             request: definition.request, def: definition, isLoading: false }],
         });
         runFixture.detectChanges();
@@ -7172,7 +7224,7 @@ select (
       const editor = TestBed.inject(QueryEditorStateService);
       expect(editor.newQuery).toHaveBeenCalledOnce();
       const draft = { ...created.queryState, id: 'test-id', isNew: true,
-        request: { queryType: QueryType.DTQL, text: 'unsaved edit' } as ITextQueryRequest };
+        request: { queryType: QueryType.TugQL, text: 'unsaved edit' } as ITextQueryRequest };
       created.queryState = draft;
       created.selectWorkingCopy('project');
       params.next(convertToParamMap({ result: 'rid-draft', runtime: 'runtime-17', env: 'local', editor: 'text' }));
@@ -7358,7 +7410,7 @@ select (
       select.mockClear();
       (created as unknown as { keepResultEnvironment(): void }).keepResultEnvironment();
       await Promise.resolve();
-      expect(select).toHaveBeenCalledWith('local');
+      expect(select).toHaveBeenCalledWith('local', { persist: false });
       // the person picks another environment: it is theirs, only a cleared one is put back
       (created as unknown as { closeSavedResult(): void }).closeSavedResult();
       select.mockClear();
@@ -7382,7 +7434,7 @@ select (
       opener.openFromResult('rid-23');
       expect(created.resultChartUnavailableText()).toBe('Full-result chart preview is available after running the query.');
       (created as unknown as { closeSavedResult(): void }).closeSavedResult();
-      expect(created.resultChartUnavailableText()).toMatch(/^Full-result chart preview unavailable: /);
+      expect(created.resultChartUnavailableText()).toMatch(/^No chart for this result\. /);
     });
 
     it('starts the Current row pane closed for a wide result, one click to open', async () => {
@@ -7455,11 +7507,11 @@ select (
       navigate.mockClear();
       (created as unknown as { authorViewActive: boolean }).authorViewActive = true;
       vi.spyOn(created as unknown as { isCurrentRoute(): boolean }, 'isCurrentRoute').mockReturnValue(true);
-      created.queryState = { id: 'test-id', isNew: true, queryType: QueryType.DTQL };
+      created.queryState = { id: 'test-id', isNew: true, queryType: QueryType.TugQL };
       created.updateUrl();
       expect(navigate.mock.calls.at(-1)?.[1]).toMatchObject({ queryParams: { id: undefined } });
       expect(navigate.mock.calls.at(-1)?.[1]?.queryParams).not.toHaveProperty('result');
-      created.queryState = { id: 'test-id', isNew: false, queryType: QueryType.DTQL };
+      created.queryState = { id: 'test-id', isNew: false, queryType: QueryType.TugQL };
       created.updateUrl();
       expect(navigate.mock.calls.at(-1)?.[1]?.queryParams).toMatchObject({ id: 'test-id', result: undefined });
       expect(navigate.mock.calls.at(-1)?.[1]?.queryParams).toHaveProperty('result');
@@ -7567,7 +7619,7 @@ select (
     const definition: IQueryDef = {
       ...historyDefinition(),
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from:\n  name: Person\n  alias: p\n',
       } as unknown as ITextQueryRequest,
     };
@@ -7599,7 +7651,7 @@ select (
         {
           ...edited,
           request: {
-            queryType: QueryType.DTQL,
+            queryType: QueryType.TugQL,
             text: 'from:\n  name: Person\n  alias: p\nlimit: 5\n',
           } as unknown as ITextQueryRequest,
         },
@@ -7801,7 +7853,7 @@ select (
         {
           id: definition.id,
           title: definition.title,
-          queryType: QueryType.DTQL,
+          queryType: QueryType.TugQL,
           request: definition.request,
           def: definition,
         },
@@ -7850,11 +7902,30 @@ select (
     const resultTemplate = queryTemplate.split(
       '  @if (runResult(); as result) {',
     )[1];
-    const resultSectionBoundary = '\n  </section>\n  </ng-template>';
+    const resultSectionBoundary = '\n  </ion-card>\n  </ng-template>';
     if (!resultTemplate?.includes(resultSectionBoundary)) {
       throw new Error('Could not locate the full query results template.');
     }
     return `${'  @if (runResult(); as result) {'}${resultTemplate.split(resultSectionBoundary)[0]}`;
+  };
+  /**
+   * The production previous-run inspector only. This keeps the real executed
+   * text/pin markup while avoiding a compile of the whole 2k-line page for a
+   * single result block (the reason this case sat at the suite's 5s budget).
+   */
+  const previousCommittedResultTemplate = (): string => {
+    const queryTemplate = readFileSync(
+      resolve(
+        'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
+      ),
+      'utf8',
+    );
+    const start = '  @if (previousCommittedRun(); as previous) {';
+    const next = '\n  @if (runResult(); as result) {';
+    const section = queryTemplate.split(start)[1]?.split(next)[0];
+    if (!section)
+      throw new Error('Could not locate the previous committed result template.');
+    return `${start}${section}`;
   };
 
   it('retains a frozen successful receipt across a failed and partial rerun, then clears it on scope change', async () => {
@@ -8135,7 +8206,7 @@ select (
     const definition: IQueryDef = {
       ...historyDefinition(),
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from:\n  name: Person\n  alias: p\nlimit: 5',
       } as unknown as ITextQueryRequest,
     };
@@ -8143,12 +8214,7 @@ select (
     component = await createComponent(
       {},
       definition,
-      readFileSync(
-        resolve(
-          'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
-        ),
-        'utf8',
-      ),
+      previousCommittedResultTemplate(),
       { editor, project: new BehaviorSubject(project) },
     );
     fx.federationResultFixture.mockResolvedValue(historyResultFor(definition));
@@ -9283,7 +9349,7 @@ select (
       ...queryDef,
       id: 'sales',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from: Invoice',
       } as ITextQueryRequest,
       federation: { ovdbBaseUrl: 'http://127.0.0.1:50501', tables: [] },
@@ -9338,7 +9404,7 @@ select (
       ...queryDef,
       id: 'detail-join',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: JSON.stringify({
           from: {
             database: 'sales',
@@ -9399,7 +9465,7 @@ select (
       ...queryDef,
       id: 'many-sales',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from: Invoice',
       } as ITextQueryRequest,
       federation: { ovdbBaseUrl: 'http://127.0.0.1:50501', tables: [] },
@@ -9443,7 +9509,7 @@ select (
       ...queryDef,
       id: 'paged-sales',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from: Invoice',
       } as ITextQueryRequest,
       federation: { ovdbBaseUrl: 'http://127.0.0.1:50501', tables: [] },
@@ -10023,17 +10089,17 @@ select (
     expect(component.runError()).toBeUndefined();
   });
 
-  it('keeps a loaded legacy YAML DTQL source on the admitted agent execution path', async () => {
+  it('keeps a loaded TugQL YAML source on the admitted agent execution path', async () => {
     const yaml = 'from:\n  name: Invoice\n  alias: i\nwhere:\n  op: ==\n  left:\n    field: CustomerId\n  right:\n    param: CustomerId\n';
     const definition: IQueryDef = {
       ...queryDef,
-      request: { queryType: QueryType.DTQL, text: yaml } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: yaml } as ITextQueryRequest,
     };
     component = await createComponent({}, definition);
     component.project = project;
-    expect(component.isNativeDtqlWorkspace()).toBe(true);
+    expect(component.isTugqlYamlWorkspace()).toBe(true);
     expect(component.isTugqlAuthorJourney()).toBe(false);
-    expect(component.workspaceTab()).toBe('dtql');
+    expect(component.workspaceTab()).toBe('tugql-yaml');
     investigationContext.addValue({
       entityField: { entity: 'Customer', field: 'ID' },
       value: 7,
@@ -10321,7 +10387,7 @@ select (
           },
           details: {
             authorization: {
-              apiVersion: 'dtql.org/authorization/v1',
+              apiVersion: 'tugql.org/authorization/v1',
               requestId: 'r1',
               mode: 'execution',
               scope: 'request',
@@ -10573,6 +10639,1386 @@ select (
     expect(agentContext.refresh).toHaveBeenCalled();
     expect(component.runError()).toContain('session changed');
   });
+
+  describe('native saved-query route.loaded activity', () => {
+    const routeRef: IProjectRef = {
+      storeId: 'localhost:8989',
+      projectId: 'demo-project',
+    };
+
+    const savedQuery = (id: string): IQueryDef => ({
+      ...queryDef,
+      id,
+      parameters: [],
+      request: {
+        queryType: QueryType.SQL,
+        text: 'SELECT 1',
+      } as ISqlQueryRequest,
+    });
+
+    const fact = (id: string): WalkthroughActivity => ({
+      signal: 'route.loaded',
+      project: routeRef,
+      routeKind: 'query',
+      assetIds: [id],
+    });
+
+    function seenActivities(): WalkthroughActivity[] {
+      const seen: WalkthroughActivity[] = [];
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      return seen;
+    }
+
+    async function mountDelayedQuery(
+      id: string,
+      options: {
+        readonly project?: Observable<IProjectContext | undefined>;
+        readonly authState?: Observable<{
+          status: string;
+          user?: { uid?: string };
+        }>;
+      } = {},
+    ): Promise<{
+      readonly delayed: Subject<IQueryDef>;
+      readonly getQuery: ReturnType<typeof vi.fn>;
+      readonly seen: WalkthroughActivity[];
+    }> {
+      const delayed = new Subject<IQueryDef>();
+      const getQuery = vi.fn(() => delayed);
+      component = await createComponent({}, queryDef, '<p></p>', {
+        realEditor: true,
+        project: options.project ?? of({ ref: routeRef }),
+        routeRef,
+        routeId: id,
+        queries: { getQuery },
+        ...(options.authState ? { authState: options.authState } : {}),
+      });
+      component.ionViewWillEnter();
+      const seen = seenActivities();
+      await vi.waitFor(() => expect(getQuery).toHaveBeenCalled());
+      return { delayed, getQuery, seen };
+    }
+
+    it('publishes only after the addressed saved-query metadata resolves, once per visible visit', async () => {
+      const id = 'carrier/booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+
+      expect(component.queryDef()).toBeUndefined();
+      expect(seen).toEqual([]);
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen).toEqual([fact(id)]);
+      expect(component.queryDef()?.id).toBe(id);
+
+      // A later draft/editor emission in the same visit is not a second route.
+      const editor = TestBed.inject(QueryEditorStateService);
+      const settled = editor.getQueryState(id);
+      if (!settled) throw new Error('the resolved query state is missing');
+      editor.updateQueryState({
+        ...settled,
+        title: 'Edited title',
+      });
+      await runFixture.whenStable();
+      expect(seen).toHaveLength(1);
+
+      // A genuine leave and re-entry is a new visible visit of the same query.
+      component.ionViewWillLeave();
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id), fact(id)]);
+    });
+
+    it('publishes nothing while hidden and publishes the resolved query on a genuine re-entry', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      component.ionViewWillLeave();
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id)]);
+    });
+
+    it('refuses a load that settles under a different full project', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      component.project = {
+        ref: { storeId: 'localhost:8989', projectId: 'another-project' },
+      };
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+
+      // Positive control: under the addressed project the same visit publishes.
+      component.project = { ref: routeRef };
+      component.ionViewWillLeave();
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id)]);
+    });
+
+    it('refuses a load that settles under a different signed-in identity', async () => {
+      const id = 'carrier-booking';
+      const auth = new Subject<{ status: string; user?: { uid?: string } }>();
+      auth.next({ status: 'authenticated', user: { uid: 'sarah' } });
+      const { delayed, seen } = await mountDelayedQuery(id, {
+        authState: auth,
+      });
+
+      auth.next({ status: 'authenticated', user: { uid: 'mallory' } });
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+    });
+
+    it('does not publish a stale load for a query the page no longer addresses', async () => {
+      const first = 'carrier-booking';
+      const second = 'orders-at-risk';
+      const firstLoad = new Subject<IQueryDef>();
+      const secondLoad = new Subject<IQueryDef>();
+      const getQuery = vi.fn((_ref: IProjectRef, id: string) =>
+        id === first ? firstLoad : secondLoad,
+      );
+      component = await createComponent({}, queryDef, '<p></p>', {
+        realEditor: true,
+        project: of({ ref: routeRef }),
+        routeRef,
+        routeId: first,
+        queries: { getQuery },
+      });
+      component.ionViewWillEnter();
+      const seen = seenActivities();
+      await vi.waitFor(() => expect(getQuery).toHaveBeenCalledWith(routeRef, first));
+
+      TestBed.inject(QueryEditorStateService).openQuery(second);
+      await vi.waitFor(() => expect(component.queryId).toBe(second));
+      firstLoad.next(savedQuery(first));
+      firstLoad.complete();
+      await vi.waitFor(() =>
+        expect(
+          TestBed.inject(QueryEditorStateService).getQueryState(first)?.def?.id,
+        ).toBe(first),
+      );
+      expect(seen).toEqual([]);
+
+      secondLoad.next(savedQuery(second));
+      secondLoad.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen).toEqual([fact(second)]);
+    });
+
+    it('publishes nothing when no saved-query metadata ever resolves', async () => {
+      const { delayed, getQuery, seen } = await mountDelayedQuery(
+        'carrier-booking',
+      );
+      expect(getQuery).toHaveBeenCalledTimes(1);
+      await runFixture.whenStable();
+      expect(seen).toEqual([]);
+      // The still-open read has not settled; completing it later is covered by
+      // the missing-state path above and must not be inferred from the URL.
+      delayed.complete();
+      await runFixture.whenStable();
+      expect(seen).toEqual([]);
+    });
+
+    it('publishes nothing when the page is destroyed before the metadata settles', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      runFixture.destroy();
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+    });
+  });
+
+  describe('native query.completed activity', () => {
+    const localDefinition = (): IQueryDef => ({
+      ...queryDef,
+      parameters: [],
+    });
+
+    const localResult = (
+      rows: number,
+      overrides: Partial<FederatedQueryResult> = {},
+    ): FederatedQueryResult => ({
+      recordset: {
+        columns: [{ name: 'InvoiceId', type: 'integer' }],
+        rows: Array.from({ length: rows }, (_, index) => [
+          { type: 'integer' as const, value: String(index + 1) },
+        ]),
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      provenance: {
+        source: 'chinook',
+        queryId: localDefinition().id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+        executionProfile: 'protected',
+      },
+      ...overrides,
+    });
+
+    const seenActivities = (): WalkthroughActivity[] => {
+      const seen: WalkthroughActivity[] = [];
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      return seen;
+    };
+
+    async function prepareLocalRun(
+      definition: IQueryDef,
+      projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      },
+      authState?: Observable<{ status: string; user?: { uid?: string } }>,
+    ): Promise<void> {
+      component = authState
+        ? await createComponent({}, definition, undefined, {
+            project: of({ ref: projectRef }),
+            authState,
+          })
+        : await createComponent({}, definition);
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+    }
+
+    async function prepareTugqlAuthorRun(
+      isNew: boolean,
+    ): Promise<IQueryDef> {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'chinook-invoice-author',
+        connectionId: 'chinook-sqlite',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: authorSource,
+        } as ITextQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      component.project = {
+        ref: {
+          storeId: 'github.com',
+          projectId: 'demo@buyer@project',
+          projectApi: 'cloud',
+          branch: 'main',
+        },
+      };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'chinook-sqlite',
+        queryType: QueryType.TugQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      component.setAuthorMode('code');
+      component.authorCustomerId.set('1');
+      component.authorPlan.set({
+        draftRevision: component.authorDraftRevision(),
+      } as never);
+      return definition;
+    }
+
+    it('publishes one scoped success fact for an ordinary saved-query Run with the exact full ref', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      };
+      await prepareLocalRun(definition, projectRef);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()?.recordset.rows).toHaveLength(2);
+      expect(component.runError()).toBeUndefined();
+    });
+
+    it('publishes rowCount 0 for a completed saved query with no rows', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(of(localResult(0)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        expect.objectContaining({
+          signal: 'query.completed',
+          queryId: definition.id,
+          ok: true,
+          rowCount: 0,
+        }),
+      ]);
+    });
+
+    it('publishes the exact reported total for a complete result holding one page', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(
+        of(localResult(2, { totalRows: 5 })),
+      );
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        expect.objectContaining({
+          signal: 'query.completed',
+          queryId: definition.id,
+          ok: true,
+          rowCount: 5,
+        }),
+      ]);
+    });
+
+    it('publishes once for each distinct explicit Run', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const first = new Subject<FederatedQueryResult>();
+      const second = new Subject<FederatedQueryResult>();
+      fx.localResultFixture
+        .mockReturnValueOnce(first)
+        .mockReturnValueOnce(second);
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(fx.localResultFixture).toHaveBeenCalledTimes(1),
+      );
+      first.next(localResult(1));
+      first.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      await vi.waitFor(() => expect(component.running()).toBe(false));
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(fx.localResultFixture).toHaveBeenCalledTimes(2),
+      );
+      second.next(localResult(3));
+      second.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+
+      expect(
+        seen.map((activity) =>
+          activity.signal === 'query.completed' ? activity.rowCount : -1,
+        ),
+      ).toEqual([1, 3]);
+    });
+
+    it('leaves the displayed result and ordinary session behavior unchanged with no listener', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const result = localResult(2);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(component.runResult()).toBe(result);
+      expect(component.committedRun()?.result.recordset.rows).toHaveLength(2);
+      expect(component.runError()).toBeUndefined();
+    });
+
+    it('delivers the same fixed payload to a later listener when an earlier listener navigates', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      };
+      await prepareLocalRun(definition, projectRef);
+      const seen: WalkthroughActivity[] = [];
+      const router = TestBed.inject(Router);
+      TestBed.inject(ProductActivityService).subscribe((activity) => {
+        component.project = {
+          ref: { ...projectRef, projectId: 'navigated-away' },
+        };
+        void router.navigate(['/elsewhere']);
+        seen.push(activity);
+      });
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+
+      expect(seen[0]).toEqual(seen[1]);
+      expect(seen[1]).toEqual({
+        signal: 'query.completed',
+        project: projectRef,
+        queryId: definition.id,
+        ok: true,
+        rowCount: 2,
+      });
+    });
+
+    const fullProjectRef: IProjectRef = {
+      storeId: 'localhost:8989',
+      projectId: 'demo-project',
+      spaceID: 'space-7',
+      projectApi: 'local',
+      branch: 'feature',
+    };
+
+    it.each<[string, IProjectRef]>([
+      ['every optional field', fullProjectRef],
+      [
+        'only the required address fields',
+        { storeId: 'localhost:8989', projectId: 'demo-project' },
+      ],
+      [
+        'a Space without a branch or API',
+        {
+          storeId: 'localhost:8989',
+          projectId: 'demo-project',
+          spaceID: 'space-7',
+        },
+      ],
+      [
+        'a branch without a Space or API',
+        {
+          storeId: 'localhost:8989',
+          projectId: 'demo-project',
+          branch: 'feature',
+        },
+      ],
+    ])(
+      'publishes exactly the project ref captured at dispatch: %s',
+      async (_name, projectRef) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition, projectRef);
+        const seen = seenActivities();
+        fx.localResultFixture.mockReturnValue(of(localResult(1)));
+
+        component.runQuery();
+        await runFixture.whenStable();
+        await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+        expect(seen).toEqual([
+          {
+            signal: 'query.completed',
+            project: projectRef,
+            queryId: definition.id,
+            ok: true,
+            rowCount: 1,
+          },
+        ]);
+        const fact = seen[0] as Extract<
+          WalkthroughActivity,
+          { signal: 'query.completed' }
+        >;
+        expect(Object.keys(fact.project).sort()).toEqual(
+          Object.keys(projectRef).sort(),
+        );
+      },
+    );
+
+    it.each<[string, (ref: IProjectRef) => IProjectRef]>([
+      ['storeId', (ref) => ({ ...ref, storeId: 'other-store' })],
+      ['projectId', (ref) => ({ ...ref, projectId: 'other-project' })],
+      ['branch', (ref) => ({ ...ref, branch: 'other-branch' })],
+      ['Space', (ref) => ({ ...ref, spaceID: 'other-space' })],
+      ['project API', (ref) => ({ ...ref, projectApi: 'cloud' })],
+      [
+        'branch presence',
+        (ref) => {
+          const next = { ...ref } as Record<string, unknown>;
+          delete next['branch'];
+          return next as unknown as IProjectRef;
+        },
+      ],
+    ])(
+      'suppresses the completion when the ambient %s changes mid-flight',
+      async (_name, mutate) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition, { ...fullProjectRef });
+        const seen = seenActivities();
+        const pending = new Subject<FederatedQueryResult>();
+        fx.localResultFixture.mockReturnValue(pending);
+
+        component.runQuery();
+        component.project = { ref: mutate(fullProjectRef) };
+        pending.next(localResult(2));
+        pending.complete();
+        await runFixture.whenStable();
+
+        expect(seen).toEqual([]);
+      },
+    );
+
+    it('suppresses the completion when the signed-in identity changes mid-flight', async () => {
+      const definition = localDefinition();
+      const authState = new BehaviorSubject<{
+        status: string;
+        user?: { uid?: string };
+      }>({ status: 'authenticated', user: { uid: 'sarah' } });
+      await prepareLocalRun(definition, { ...fullProjectRef }, authState);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      authState.next({ status: 'authenticated', user: { uid: 'another-actor' } });
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('publishes only when the local run has already left running for a listener', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = { ...fullProjectRef };
+      await prepareLocalRun(definition, projectRef);
+      const observed: { running: boolean; committedStore?: string }[] = [];
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        observed.push({
+          running: component.running(),
+          committedStore: component.committedRun()?.scope.storeId,
+        });
+        component.project = { ref: { ...projectRef, branch: 'navigated' } };
+      });
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(observed).toHaveLength(1));
+
+      expect(observed[0]).toEqual({
+        running: false,
+        committedStore: projectRef.storeId,
+      });
+    });
+
+    it('keeps the federated local-history association on the dispatched ref when a listener changes the project', async () => {
+      const definition = historyDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        spaceID: 'space-1',
+        projectApi: 'local',
+        branch: 'main',
+      };
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of({ ref: projectRef }),
+      });
+      component.project = { ref: projectRef };
+      const federated = TestBed.inject(FederatedQueryService) as unknown as {
+        listLocalResults: ReturnType<typeof vi.fn>;
+      };
+      federated.listLocalResults.mockResolvedValue([]);
+      const seen = seenActivities();
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        component.project = { ref: { ...projectRef, branch: 'other' } };
+      });
+      const result: FederatedQueryResult = {
+        ...historyResultFor(definition),
+        totalRows: 2,
+        recordset: {
+          columns: [{ name: 'Affiliation', type: 'string' }],
+          rows: [
+            [{ type: 'string', value: 'first' }],
+            [{ type: 'string', value: 'second' }],
+          ],
+        },
+      };
+      fx.federationResultFixture.mockResolvedValue(result);
+
+      component.runQuery();
+      const session = component['activeDispatchSession'] as unknown as {
+        associateLocalResult: ReturnType<typeof vi.fn>;
+      };
+      const associate = vi.fn(async () => undefined);
+      session.associateLocalResult = associate;
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(associate).toHaveBeenCalledWith(
+        projectRef,
+        definition.id,
+        expect.anything(),
+      );
+      expect(seen[0]).toEqual({
+        signal: 'query.completed',
+        project: projectRef,
+        queryId: definition.id,
+        ok: true,
+        rowCount: 2,
+      });
+      for (const [request] of federated.listLocalResults.mock.calls)
+        expect(request).toEqual({ projectRef, queryId: definition.id });
+    });
+
+    it('starts hosted validator work against the dispatched scenario before a listener can change it', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'hosted-invoices',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: Invoice\n',
+        } as ITextQueryRequest,
+      };
+      const projectRef: IProjectRef = {
+        storeId: 'firestore',
+        spaceID: 'space_1',
+        projectId: 'project_1',
+      };
+      component = await createComponent({}, definition, undefined, {
+        project: of({ ref: projectRef }),
+        queries: { capabilities: vi.fn(() => of({ querySave: true })) },
+      });
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const caseItem = {
+        id: 'case-old',
+        title: 'Old case',
+        status: 'active',
+        version: 1,
+        context: {},
+        incidentRefs: [],
+        scenarioRefs: [],
+        runRefs: [],
+        evidence: [],
+        findings: [],
+        timeline: [],
+        scenarioApplications: [
+          {
+            id: 'application-old',
+            scenarioId: 'scenario-old',
+            scenarioVersion: 1,
+            appliedAt: '2026-10-13T00:00:00Z',
+            appliedBy: 'user',
+            snapshot: {
+              id: 'scenario-old',
+              title: 'Old scenario',
+              version: 1,
+              inputs: [],
+              steps: [{ id: 'step-old', kind: 'query', ref: definition.id }],
+            },
+            steps: [{ stepId: 'step-old', status: 'pending' }],
+          },
+        ],
+      };
+      component.hostedDetectiveState.set({
+        checks: [],
+        validators: [],
+        queryValidators: [],
+        cases: [caseItem],
+        runs: [],
+        scenarios: [],
+        runsHasMore: false,
+        environments: ['demo'],
+        capabilities: {
+          localOnly: false,
+          canRead: true,
+          canWrite: true,
+          canRun: true,
+          maxRows: 1000,
+          maxFanout: 100,
+        },
+      } as never);
+      component.hostedEnvironment.set('demo');
+      Object.defineProperty(
+        TestBed.inject(ActivatedRoute).snapshot,
+        'queryParamMap',
+        {
+          value: convertToParamMap({
+            caseId: 'case-old',
+            applicationId: 'application-old',
+            scenarioStepId: 'step-old',
+          }),
+          configurable: true,
+        },
+      );
+      const execution = {
+        storeId: 'firestore',
+        projectId: 'project_1',
+        executionId: 'hosted-execution-old',
+      };
+      const result = localResult(2, {
+        provenance: {
+          source: 'hosted',
+          queryId: definition.id,
+          mode: 'live',
+          observedAt: '2026-10-27T00:00:00Z',
+          executionProfile: 'protected',
+        },
+        execution,
+      });
+      fx.dispatchHostedResponse.mockReturnValue({
+        result,
+        queryRevision: 'rev-1',
+        resultFingerprint: 'sha256-1',
+      });
+      const action = vi
+        .spyOn(TestBed.inject(DetectiveClientService), 'action')
+        .mockReturnValue(of({ run: undefined }) as never);
+      const seen = seenActivities();
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        component.hostedDetectiveState.set(undefined);
+      });
+
+      component.runQuery();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(action).toHaveBeenCalledWith(
+        expect.objectContaining({ spaceID: 'space_1', project: 'project_1' }),
+        expect.objectContaining({
+          type: 'run-query-validators',
+          queryId: definition.id,
+          caseId: 'case-old',
+        }),
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(component['hostedExecution']()?.result).toBe(result);
+    });
+
+    it('suppresses a federated completion after the credential generation changes', async () => {
+      const definition = historyDefinition();
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of(project),
+      });
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.federationResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component['setOvdbToken']('rotated-token');
+      pending.next(historyResultFor(definition));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes an old run that completes after a replacement run', async () => {
+      const definition = historyDefinition();
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of(project),
+      });
+      const seen = seenActivities();
+      let finishOld!: (result: FederatedQueryResult) => void;
+      let finishNew!: (result: FederatedQueryResult) => void;
+      fx.federationResultFixture
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishOld = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishNew = resolve;
+            }),
+        );
+
+      component.runQuery();
+      const original = structuredClone(definition);
+      Object.assign(definition.federation?.nativeGraph ?? {}, {
+        aliases: false,
+      });
+      editor.next(historyStateFor(definition));
+      component.runQuery();
+      expect(component.running()).toBe(true);
+      finishOld(historyResultFor(original));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+
+      const replacement = historyResultFor(
+        definition,
+        'datatug-output-100000-new',
+      );
+      finishNew({ ...replacement, totalRows: 3 });
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen[0]).toMatchObject({
+        signal: 'query.completed',
+        queryId: definition.id,
+        ok: true,
+        rowCount: 3,
+      });
+    });
+
+    it('publishes for the admitted public SQLite TugQL Run', async () => {
+      const definition = await prepareTugqlAuthorRun(false);
+      const seen = seenActivities();
+      const result = localResult(2);
+      vi.spyOn(
+        TestBed.inject(PublicSqliteQueryService),
+        'runTugQL',
+      ).mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: component.project?.ref,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('publishes for the admitted browser SQLite Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'browser-sql',
+        connectionId: 'chinook-sqlite',
+        parameters: [],
+        request: { queryType: QueryType.SQL, text: 'SELECT 1' } as ISqlQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      const projectRef: IProjectRef = {
+        storeId: 'github.com',
+        projectId: 'demo@buyer@project',
+        projectApi: 'cloud',
+        branch: 'main',
+      };
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'chinook-sqlite',
+        queryType: QueryType.SQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const seen = seenActivities();
+      fx.dispatchBrowserResponse.mockReturnValue(localResult(2));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('publishes for the admitted working-copy Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'folder/current-customers',
+        connectionId: 'logical-ledger-v7',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: "customers"\nlimit: 10\n',
+        } as ITextQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      const projectRef: IProjectRef = {
+        storeId: 'github.com',
+        projectId: 'r@o@@main',
+        projectApi: 'cloud',
+        branch: 'main',
+      };
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'logical-ledger-v7',
+        queryType: QueryType.TugQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const dispatcher = TestBed.inject(QueryDispatchService) as unknown as {
+        availableWorkingCopies: ReturnType<typeof vi.fn>;
+      };
+      dispatcher.availableWorkingCopies.mockResolvedValue([
+        { selectionId: 'runtime-17', title: 'Edited copy' },
+      ]);
+      await component.loadWorkingCopies();
+      component.selectWorkingCopy('runtime-17');
+      const seen = seenActivities();
+      fx.dispatchOvdbResponse.mockResolvedValue(localResult(2));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('publishes for the admitted hosted Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'hosted-invoices',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: Invoice\n',
+        } as ITextQueryRequest,
+      };
+      const projectRef: IProjectRef = {
+        storeId: 'firestore',
+        spaceID: 'space_1',
+        projectId: 'project_1',
+      };
+      component = await createComponent({}, definition, undefined, {
+        project: of({ ref: projectRef }),
+        queries: {
+          capabilities: vi.fn(() => of({ querySave: true })),
+        },
+      });
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      component.hostedDetectiveState.set({
+        checks: [],
+        validators: [],
+        queryValidators: [],
+        cases: [],
+        runs: [],
+        scenarios: [],
+        runsHasMore: false,
+        environments: ['demo'],
+        capabilities: {
+          localOnly: false,
+          canRead: true,
+          canWrite: true,
+          canRun: true,
+          maxRows: 1000,
+          maxFanout: 100,
+        },
+      });
+      component.hostedEnvironment.set('demo');
+      const execution = {
+        storeId: 'firestore',
+        projectId: 'project_1',
+        executionId: 'hosted-execution-1',
+      };
+      const result = localResult(2, {
+        provenance: {
+          source: 'hosted',
+          queryId: definition.id,
+          mode: 'live',
+          observedAt: '2026-10-27T00:00:00Z',
+          executionProfile: 'protected',
+        },
+        execution,
+      });
+      fx.dispatchHostedResponse.mockReturnValue({
+        result,
+        queryRevision: 'rev-1',
+        resultFingerprint: 'sha256-1',
+      });
+      vi.spyOn(TestBed.inject(DetectiveClientService), 'action').mockReturnValue(
+        of({ run: undefined }) as never,
+      );
+      const seen = seenActivities();
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(
+          fx.dispatchStart,
+          component.runError(),
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            target: { kind: 'hosted-cloud' },
+            queryId: definition.id,
+          }),
+        ),
+      );
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('publishes for the admitted federated Run', async () => {
+      const definition = historyDefinition();
+      component = await createComponent({}, definition, undefined, {
+        editor: new BehaviorSubject(historyStateFor(definition)),
+        project: new BehaviorSubject(project),
+      });
+      const seen = seenActivities();
+      const result: FederatedQueryResult = {
+        ...historyResultFor(definition),
+        totalRows: 2,
+        recordset: {
+          columns: [{ name: 'Affiliation', type: 'string' }],
+          rows: [
+            [{ type: 'string', value: 'first' }],
+            [{ type: 'string', value: 'second' }],
+          ],
+        },
+      };
+      fx.federationResultFixture.mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: project.ref,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('never publishes a late result after the query identity changes', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component.queryDef.set({ ...definition, title: 'Changed while running' });
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBeUndefined();
+    });
+
+    it('never publishes after the page is left', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component.ionViewWillLeave();
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes after the page is destroyed', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      runFixture.destroy();
+      pending.next(localResult(2));
+      pending.complete();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes a transport failure and keeps the existing error', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(
+        throwError(() => new Error('network down')),
+      );
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() =>
+        expect(component.runError()).toContain('network down'),
+      );
+
+      expect(seen).toEqual([]);
+    });
+
+    it.each([
+      ['truncated', { truncated: true }],
+      ['has more', { hasMore: true }],
+    ])('never publishes an incomplete result: %s', async (_name, patch) => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2, patch as Partial<FederatedQueryResult>);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it.each([-1, 1.5, Number.NaN, 1])(
+      'never publishes an unsafe or inconsistent rowCount: %s',
+      async (totalRows) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition);
+        const seen = seenActivities();
+        const result = localResult(2, { totalRows });
+        fx.localResultFixture.mockReturnValue(of(result));
+
+        component.runQuery();
+        await runFixture.whenStable();
+
+        expect(seen).toEqual([]);
+        expect(component.runResult()).toBe(result);
+      },
+    );
+
+    it('never publishes a recorded-snapshot replay as a live completion', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const request = {
+        project: 'demo-project',
+        environment: 'production',
+        securityContextId: 'sctx-1',
+        queryId: definition.id,
+        parameters: {},
+        bindingOrigins: [],
+        mode: 'live' as const,
+      };
+      component['lastRequest'] = request as never;
+      component['lastRequestScope'] = {
+        project: 'demo-project',
+        environment: 'production',
+        securityContextId: 'sctx-1',
+      };
+      component.availableSnapshot.set({ snapshotId: 'snapshot-1' } as never);
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runSnapshot();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()?.recordset.rows).toHaveLength(2);
+    });
+
+    it('never publishes a device-personal query', async () => {
+      const definition = {
+        ...localDefinition(),
+        id: 'device-personal-123e4567-e89b-12d3-a456-426614174000',
+      };
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('never publishes an author-unsaved query', async () => {
+      const definition = await prepareTugqlAuthorRun(true);
+      const seen = seenActivities();
+      const result = localResult(2);
+      vi.spyOn(
+        TestBed.inject(PublicSqliteQueryService),
+        'runTugQL',
+      ).mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+      expect(definition.id).toBe(component.queryId);
+    });
+
+    it('never publishes a restored/copied result', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      const route = TestBed.inject(ActivatedRoute);
+      Object.defineProperty(route, 'snapshot', {
+        configurable: true,
+        value: {
+          ...route.snapshot,
+          queryParamMap: convertToParamMap({ id: definition.id }),
+          paramMap: convertToParamMap({ queryId: definition.id }),
+        },
+      });
+      (
+        TestBed.inject(Router) as unknown as {
+          routerState: { root: unknown };
+        }
+      ).routerState = { root: route };
+      (
+        QueryPageComponent as unknown as {
+          pendingSemanticCopy?: {
+            id: string;
+            result: FederatedQueryResult;
+            definition: IQueryDef;
+            environment: string;
+            selectedSource?: string;
+          };
+        }
+      ).pendingSemanticCopy = {
+        id: definition.id,
+        result,
+        definition,
+        environment: 'production',
+      };
+
+      component.ionViewWillEnter();
+      component.ionViewDidEnter();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('never publishes a retained history result or a result page', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      component.runResult.set(result);
+      const federated = TestBed.inject(FederatedQueryService) as unknown as {
+        openLocalResult: ReturnType<typeof vi.fn>;
+        getPage: ReturnType<typeof vi.fn>;
+      };
+      federated.openLocalResult.mockResolvedValue({
+        result,
+        executedDefinition: definition,
+      });
+
+      await component.openHistoricalResult('retained-1');
+      expect(seen).toEqual([]);
+
+      component.runResult.set({
+        ...result,
+        localResult: { id: 'retained-2', generation: 1 },
+        hasMore: true,
+        totalRows: 3,
+      });
+      fx.dispatchPageResponse.mockResolvedValue([
+        [{ type: 'integer', value: '3' }],
+      ]);
+      await component.changeResultPage(1);
+
+      expect(seen).toEqual([]);
+    });
+  });
+
 });
 
 /**
@@ -10667,9 +12113,9 @@ describe('QueryPageComponent — clearing a required parameter blocks Run (S96)'
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
-            paramMap: of({ get: () => null }),
-            snapshot: { paramMap: { get: () => null }, params: {} },
+            queryParamMap: of(convertToParamMap({})),
+            paramMap: of(convertToParamMap({})),
+            snapshot: { queryParamMap: convertToParamMap({}), paramMap: convertToParamMap({}), params: {} },
           },
         },
         {
@@ -10809,6 +12255,7 @@ describe('QueryPageComponent — clearing a required parameter blocks Run (S96)'
       }),
     );
   });
+
 });
 
 /**
@@ -10854,9 +12301,9 @@ describe('QueryPageComponent dependency injection', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
-            paramMap: of({ get: () => null }),
-            snapshot: { paramMap: { get: () => null }, params: {} },
+            queryParamMap: of(convertToParamMap({})),
+            paramMap: of(convertToParamMap({})),
+            snapshot: { queryParamMap: convertToParamMap({}), paramMap: convertToParamMap({}), params: {} },
           },
         },
         {
@@ -10915,9 +12362,9 @@ describe('QueryPageComponent dependency injection', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            queryParamMap: of({ get: () => null }),
-            paramMap: of({ get: () => null }),
-            snapshot: { paramMap: { get: () => null }, params: {} },
+            queryParamMap: of(convertToParamMap({})),
+            paramMap: of(convertToParamMap({})),
+            snapshot: { queryParamMap: convertToParamMap({}), paramMap: convertToParamMap({}), params: {} },
           },
         },
         {
@@ -10955,7 +12402,7 @@ describe('QueryPageComponent dependency injection', () => {
  * the data was ALREADY correct — `queryState.request.text`/`.def` load fine
  * (see `github-project-reader.service.spec.ts`'s own `getQuery` coverage,
  * unchanged by this task) — the query page template itself just never
- * rendered any of it: no body editor at all for SQL/DTQL (the old
+ * rendered any of it: no body editor at all for SQL/TugQL (the old
  * `sneat-datatug-sql-query` binding, `query-page.component.html`, was
  * commented out and never replaced — confirmed by the pre-existing S136
  * comment on `apps/datatug-app/e2e/github-store.spec.ts`'s own
@@ -10997,14 +12444,14 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     } as ISqlQueryRequest,
   };
 
-  // The real `customers/customer-invoices.query.json`/`.query.dtql` shape —
-  // a DTQL query whose parameters/recordsets already carry `meta.entity`
+  // The real `customers/customer-invoices.query.json`/`.query.tugql.yaml` shape —
+  // a TugQL query whose parameters/recordsets already carry `meta.entity`
   // (confirmed live against the real repo), the metadata path.
-  const dtqlDef: IQueryDef = {
+  const tugqlDef: IQueryDef = {
     id: 'customers/customer-invoices',
     title: 'Customer invoices',
     request: {
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       text: 'from:\n  name: Invoice\n',
     } as unknown as ITextQueryRequest,
     parameters: [
@@ -11167,7 +12614,7 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     );
     const card = template.indexOf('data-testid="unified-text-workspace"');
     const start = template.indexOf('@if (isNativeSqlWorkspace()) {', card);
-    const end = template.indexOf('@if (!isNativeSqlWorkspace() && !isNativeDtqlWorkspace()) {', start);
+    const end = template.indexOf('@if (!isNativeSqlWorkspace() && !isTugqlYamlWorkspace()) {', start);
     if (card < 0 || start < 0 || end < 0) {
       throw new Error(
         'Could not locate the maintained query text editor fragment.',
@@ -11181,7 +12628,7 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     fx.dispatchBrowserResponse.mockReset();
   });
 
-  it('uses the shared CodeMirror editor for both native SQL and saved DTQL sources', () => {
+  it('uses the shared CodeMirror editor for both native SQL and saved TugQL sources', () => {
     const template = readFileSync(
       resolve(
         'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
@@ -11191,20 +12638,20 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     const workspace = template.indexOf('data-testid="unified-text-workspace"');
     const sqlBranch = template.indexOf('@if (isNativeSqlWorkspace()) {', workspace);
     const sqlEditor = template.indexOf('<sneat-datatug-sql', sqlBranch);
-    const dtqlBranch = template.indexOf('@if (isNativeDtqlWorkspace()) {', sqlEditor);
-    const dtqlEditor = template.indexOf('<sneat-datatug-sql', dtqlBranch);
+    const tugqlBranch = template.indexOf('@if (isTugqlYamlWorkspace()) {', sqlEditor);
+    const tugqlEditor = template.indexOf('<sneat-datatug-sql', tugqlBranch);
 
     expect(sqlBranch).toBeGreaterThanOrEqual(0);
     expect(sqlEditor).toBeGreaterThan(sqlBranch);
     expect(
       template.indexOf('(sqlChanged)="sqlTextChanged($event)"', sqlEditor),
     ).toBeGreaterThan(sqlEditor);
-    expect(dtqlBranch).toBeGreaterThan(sqlEditor);
-    expect(dtqlEditor).toBeGreaterThan(dtqlBranch);
+    expect(tugqlBranch).toBeGreaterThan(sqlEditor);
+    expect(tugqlEditor).toBeGreaterThan(tugqlBranch);
     expect(
-      template.indexOf('(sqlChanged)="sqlTextChanged($event)"', dtqlEditor),
-    ).toBeGreaterThan(dtqlEditor);
-    expect(template.slice(workspace, dtqlEditor + 600)).not.toContain(
+      template.indexOf('(sqlChanged)="sqlTextChanged($event)"', tugqlEditor),
+    ).toBeGreaterThan(tugqlEditor);
+    expect(template.slice(workspace, tugqlEditor + 600)).not.toContain(
       '<ion-textarea data-testid="query-body-text"',
     );
   });
@@ -11229,47 +12676,47 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     expect(component.queryBodyText()).toBe('SELECT 2;');
   });
 
-  it('shows a saved DTQL source in the shared code editor, connected to the draft', async () => {
-    component = await createComponent(dtqlDef, queryTextEditorTemplate(), [
+  it('shows a saved TugQL source in the shared code editor, connected to the draft', async () => {
+    component = await createComponent(tugqlDef, queryTextEditorTemplate(), [
       SqlEditorHostStub,
     ]);
     fixture.detectChanges();
     const editors = fixture.debugElement.queryAll(
       By.directive(SqlEditorHostStub),
     );
-    const dtqlEditor = editors.find(
-      (e) => e.componentInstance.ariaLabel() === 'DTQL source',
+    const tugqlEditor = editors.find(
+      (e) => e.componentInstance.ariaLabel() === 'TugQL YAML source',
     );
-    expect(dtqlEditor).toBeDefined();
-    dtqlEditor?.componentInstance.sqlChanged.emit('from:\n  name: Artist\n');
+    expect(tugqlEditor).toBeDefined();
+    tugqlEditor?.componentInstance.sqlChanged.emit('from:\n  name: Artist\n');
     fixture.detectChanges();
     expect(component.queryBodyText()).toBe('from:\n  name: Artist\n');
   });
 
-  it('keeps a loaded legacy DTQL query in its native source pane even while the draft changes', async () => {
-    component = await createComponent(dtqlDef);
+  it('keeps a loaded legacy TugQL query in its native source pane even while the draft changes', async () => {
+    component = await createComponent(tugqlDef);
     expect(component.isTextQueryWorkspace()).toBe(true);
-    expect(component.isNativeDtqlWorkspace()).toBe(true);
+    expect(component.isTugqlYamlWorkspace()).toBe(true);
     expect(component.isTugqlAuthorJourney()).toBe(false);
-    expect(component.workspaceTab()).toBe('dtql');
+    expect(component.workspaceTab()).toBe('tugql-yaml');
     component.queryTextChanged(new CustomEvent('ionInput', { detail: { value: 'FROM Invoice\nSELECT (InvoiceId)' } }));
-    expect(component.isNativeDtqlWorkspace()).toBe(true);
+    expect(component.isTugqlYamlWorkspace()).toBe(true);
     expect(component.isTugqlAuthorJourney()).toBe(false);
-    expect(component.workspaceTab()).toBe('dtql');
+    expect(component.workspaceTab()).toBe('tugql-yaml');
   });
 
   it('keeps malformed saved TugQL in CodeMirror and its bounded execution guard', async () => {
     const malformed: IQueryDef = {
-      ...dtqlDef,
+      ...tugqlDef,
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: 'FROM Invoice\nSELECT ()' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'FROM Invoice\nSELECT ()' } as ITextQueryRequest,
     };
     component = await createComponent(malformed);
-    expect(component.isNativeDtqlWorkspace()).toBe(false);
+    expect(component.isTugqlYamlWorkspace()).toBe(false);
     expect(component.isTugqlAuthorJourney()).toBe(true);
     expect(component.workspaceTab()).toBe('tugql');
     component.queryTextChanged(new CustomEvent('ionInput', { detail: { value: 'from:\n  name: Invoice\n' } }));
-    expect(component.isNativeDtqlWorkspace()).toBe(false);
+    expect(component.isTugqlYamlWorkspace()).toBe(false);
     expect(component.isTugqlAuthorJourney()).toBe(true);
   });
 
@@ -11277,36 +12724,36 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     ['document marker', '---\nfrom:\n  name: Invoice\nlimit: 1\n'],
     ['leading offset', 'offset: 0\nfrom:\n  name: Invoice\nlimit: 1\n'],
     ['flow mapping', '{from: {name: Invoice}, limit: 1}'],
-  ])('keeps valid %s YAML DTQL in its native source pane', async (_shape, yaml) => {
-    expect(() => parseDTQL(yaml, { tables: [{ name: 'Invoice', fields: ['InvoiceId'] }] })).not.toThrow();
+  ])('keeps valid %s YAML TugQL in its native source pane', async (_shape, yaml) => {
+    expect(() => parseTugQLYaml(yaml, { tables: [{ name: 'Invoice', fields: ['InvoiceId'] }] })).not.toThrow();
     const definition: IQueryDef = {
-      ...dtqlDef,
+      ...tugqlDef,
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: yaml } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: yaml } as ITextQueryRequest,
     };
     component = await createComponent(definition);
-    expect(component.isNativeDtqlWorkspace()).toBe(true);
+    expect(component.isTugqlYamlWorkspace()).toBe(true);
     expect(component.isTugqlAuthorJourney()).toBe(false);
-    expect(component.workspaceTab()).toBe('dtql');
+    expect(component.workspaceTab()).toBe('tugql-yaml');
     expect(component.queryBodyText()).toBe(yaml);
   });
 
   it('reclassifies the same query ID only after a saved loading placeholder and new definition', async () => {
     const state = new BehaviorSubject({
-      currentQueryId: dtqlDef.id,
-      activeQueries: [{ id: dtqlDef.id, queryType: QueryType.DTQL, request: dtqlDef.request, def: dtqlDef }],
+      currentQueryId: tugqlDef.id,
+      activeQueries: [{ id: tugqlDef.id, queryType: QueryType.TugQL, request: tugqlDef.request, def: tugqlDef }],
     } as IQueryEditorState);
-    component = await createComponent(dtqlDef, '', [], state);
-    expect(component.isNativeDtqlWorkspace()).toBe(true);
+    component = await createComponent(tugqlDef, '', [], state);
+    expect(component.isTugqlYamlWorkspace()).toBe(true);
     const reloaded: IQueryDef = {
-      ...dtqlDef,
+      ...tugqlDef,
       connectionId: 'chinook-sqlite',
-      request: { queryType: QueryType.DTQL, text: 'FROM Invoice\nSELECT ()' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'FROM Invoice\nSELECT ()' } as ITextQueryRequest,
     };
-    state.next({ currentQueryId: dtqlDef.id, activeQueries: [{ id: dtqlDef.id, queryType: QueryType.SQL, request: { queryType: QueryType.SQL, text: '' } as ISqlQueryRequest, isLoading: true }] } as IQueryEditorState);
-    state.next({ currentQueryId: dtqlDef.id, activeQueries: [{ id: dtqlDef.id, queryType: QueryType.DTQL, request: reloaded.request, def: reloaded }] } as IQueryEditorState);
+    state.next({ currentQueryId: tugqlDef.id, activeQueries: [{ id: tugqlDef.id, queryType: QueryType.SQL, request: { queryType: QueryType.SQL, text: '' } as ISqlQueryRequest, isLoading: true }] } as IQueryEditorState);
+    state.next({ currentQueryId: tugqlDef.id, activeQueries: [{ id: tugqlDef.id, queryType: QueryType.TugQL, request: reloaded.request, def: reloaded }] } as IQueryEditorState);
     await fixture.whenStable();
-    expect(component.isNativeDtqlWorkspace()).toBe(false);
+    expect(component.isTugqlYamlWorkspace()).toBe(false);
     expect(component.isTugqlAuthorJourney()).toBe(true);
     expect(component.workspaceTab()).toBe('tugql');
   });
@@ -11353,6 +12800,62 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
     component.onNativeParameterPicked(customer, { value: '012', key: { type: 'string', value: '012' } });
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
+  });
+
+  it('publishes a native parameter only for a committed valid user value, not a lookup pick', async () => {
+    const albumId: IParameterDef = { id: 'AlbumId', type: 'integer' };
+    component = await createComponent({ ...legacySqlDef, parameters: [albumId] });
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) => seen.push(activity));
+
+    // An in-progress keystroke commits the binding but is not the user's commit.
+    component.setNativeParameterInput(albumId, '12', false);
+    expect(seen).toEqual([]);
+    // The input's own change commit publishes the lossless native lexeme.
+    component.setNativeParameterInput(albumId, '12');
+    // Invalid drafts and a clear are not parameter values.
+    component.setNativeParameterInput(albumId, 'abc');
+    component.setNativeParameterInput(albumId, '');
+    // A lookup pick still applies its ordinary value, but its asynchronous
+    // origin is withheld to B2: it must not publish as this query's activity.
+    component.onNativeParameterPicked(albumId, {
+      value: 7,
+      key: { type: 'integer', value: '7' },
+    });
+
+    expect(component.nativeParameterValue(albumId.id)).toBe('7');
+    expect(component.nativeParameterHint(albumId)).toContain('from lookup');
+    expect(seen).toEqual([
+      {
+        signal: 'parameter.set',
+        project: project.ref,
+        owner: 'query',
+        ownerId: legacySqlDef.id,
+        name: 'AlbumId',
+        value: { kind: 'number', lexeme: '12' },
+      },
+    ]);
+  });
+
+  it('publishes a canonical native decimal commit beyond the JS Number range', async () => {
+    const amount: IParameterDef = { id: 'Amount', type: 'decimal' };
+    component = await createComponent({ ...legacySqlDef, parameters: [amount] });
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) => seen.push(activity));
+    const huge = `${'9'.repeat(400)}.${'0'.repeat(40)}1`;
+
+    component.setNativeParameterInput(amount, huge);
+
+    expect(seen).toEqual([
+      {
+        signal: 'parameter.set',
+        project: project.ref,
+        owner: 'query',
+        ownerId: legacySqlDef.id,
+        name: 'Amount',
+        value: { kind: 'number', lexeme: huge },
+      },
+    ]);
   });
 
   it('blocks direct Run for invalid optional SQL input before agent dispatch and accepts lossless signed integers', async () => {
@@ -11539,8 +13042,8 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     expect(component.linkedEntities()).toEqual(['Album', 'Artist']);
   });
 
-  it('a DTQL query with parameter/recordset meta.entity exposes those entities, not a text-parsed guess', async () => {
-    component = await createComponent(dtqlDef);
+  it('a TugQL query with parameter/recordset meta.entity exposes those entities, not a text-parsed guess', async () => {
+    component = await createComponent(tugqlDef);
 
     expect(component.queryBodyText()).toBe('from:\n  name: Invoice\n');
     expect(component.linkedEntities()).toEqual(['Customer', 'Invoice']);
@@ -11900,12 +13403,12 @@ describe('extractLinkedEntityNames', () => {
     expect(extractLinkedEntityNames(def)).toEqual(['Artist']);
   });
 
-  it('never SQL-parses a DTQL body (its text is YAML, not SQL) — no metadata means no entities', () => {
+  it('never SQL-parses a TugQL body (its text is YAML, not SQL) — no metadata means no entities', () => {
     const def: IQueryDef = {
       id: 'q',
       title: 'q',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from:\n  name: Invoice\n',
       } as unknown as ITextQueryRequest,
     };

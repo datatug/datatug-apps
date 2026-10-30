@@ -1,8 +1,14 @@
+import { WorkArtifactLinksComponent } from '../work/work-artifact-links.component';
 import { EvidenceCopyLinkComponent } from '../evidence/evidence-copy-link.component';
 import type { EvidenceLink } from '../evidence/evidence-link';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { HttpErrorResponse } from '@angular/common/http';
 import { RetainedEvidenceApiService } from '../evidence/retained-evidence-api.service';
+import { WatchClientService } from '../watch/watch-client.service';
+import {
+  isSharedProjectRef,
+  projectRefToString,
+} from '../core/project-context';
 import { useNativeRunLifetime } from '../evidence/native-run-lifetime';
 import {
   EvidenceSharePanelComponent,
@@ -23,6 +29,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -38,6 +45,7 @@ import {
   IonIcon,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonCheckbox,
@@ -67,8 +75,10 @@ import {
   compatibleCaseInput,
   compatibleCaseInputs,
   displayInputValue,
+  expectedOnKindChange,
+  parseExpectedValue,
   parseInputValue,
-  parseScalar,
+  rowCountProblem,
   validParameterBindings,
   validValidatorBindings,
 } from './detective-forms';
@@ -90,6 +100,25 @@ import { ValidationRunResultsComponent } from './validation-run-results.componen
 import { DetectiveDemoStarterComponent } from './detective-demo-starter.component';
 import { DetectiveAiPanelComponent } from './detective-ai-panel.component';
 import { checkConsumers, inspectCheck } from './check-inspection';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
+import { shieldCheckmarkOutline } from 'ionicons/icons';
+import { summarizeCheck } from './check-summary';
+import { ProductActivityService } from '../services/product-activity.service';
+import { activityProjectFromRef } from '../services/product-activity-projection';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../services/repo/github/github-user-token';
 import { PublicDemoChecksComponent } from './public-demo-checks.component';
 import { isPublicChecksProject } from './public-demo-checks.service';
 
@@ -120,6 +149,7 @@ type RetainedRunLink = EvidenceLink;
   styleUrl: './detective-pages.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    WorkArtifactLinksComponent,
     EvidenceCopyLinkComponent,
     BusinessClockChipComponent,
     SessionDetectiveRunComponent,
@@ -137,6 +167,7 @@ type RetainedRunLink = EvidenceLink;
     IonIcon,
     IonInput,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonCheckbox,
@@ -152,6 +183,9 @@ type RetainedRunLink = EvidenceLink;
     DetectiveDemoStarterComponent,
     DetectiveAiPanelComponent,
     PublicDemoChecksComponent,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
   ],
 })
 export class ChecksPageComponent {
@@ -169,6 +203,20 @@ export class ChecksPageComponent {
   private readonly document = inject(DOCUMENT);
   protected readonly scope = useDetectivePageContext();
   private readonly destroyRef = inject(DestroyRef);
+  private readonly productActivity = inject(ProductActivityService);
+  private readonly auth = inject(SneatAuthStateService, { optional: true });
+  /**
+   * A publication-only fence, not an auth owner: a same-UID credential
+   * replacement invalidates work started before it.
+   */
+  private readonly credentialGeneration = signal(0);
+  /** The exact pageIdentity whose load settled the data now shown. */
+  private readonly admittedStateIdentity = signal<string | undefined>(
+    undefined,
+  );
+  private readonly publicationVisit = signal(0);
+  private readonly publicationVisible = signal(true);
+  private enteredOnce = false;
   private runLifetime = new AbortController();
   private readonly nativeRunLifetime = useNativeRunLifetime();
   private readonly evidenceInjector = inject(Injector);
@@ -179,6 +227,35 @@ export class ChecksPageComponent {
   protected readonly retainedPending = signal(false);
   protected readonly retainedReviewed = signal(false);
   constructor() {
+    const invalidateCredential = (): void => {
+      // The actual no-detail GitHub authority event: a replaced/forgotten/
+      // refused credential invalidates pending and admitted publications even
+      // while the Firebase uid stays the same.
+      this.credentialGeneration.update((n) => n + 1);
+    };
+    globalThis.addEventListener?.(
+      GITHUB_SIGNED_OUT_EVENT,
+      invalidateCredential,
+    );
+    globalThis.addEventListener?.(
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+      invalidateCredential,
+    );
+    this.destroyRef.onDestroy(() => {
+      globalThis.removeEventListener?.(
+        GITHUB_SIGNED_OUT_EVENT,
+        invalidateCredential,
+      );
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        invalidateCredential,
+      );
+    });
+    if (this.auth)
+      this.auth.authState.pipe(takeUntilDestroyed()).subscribe(() => {
+        // A same-UID token replacement must also invalidate pending work.
+        this.credentialGeneration.update((n) => n + 1);
+      });
     this.nativeRunLifetime.changes$
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.invalidateHeldRun());
@@ -312,6 +389,15 @@ export class ChecksPageComponent {
       ? JSON.stringify([scope, this.checkId(), this.queryId(), this.caseId()])
       : undefined;
   });
+  /** The exact page identity plus the credential generation that admitted it. */
+  private admittedPageKey(identity: string | undefined): string | undefined {
+    return identity === undefined
+      ? undefined
+      : JSON.stringify([
+          identity,
+          untracked(() => this.credentialGeneration()),
+        ]);
+  }
   private activeScopeIdentity = '';
   private draftScopeIdentity = '';
   private validatorDraftScopeIdentity = '';
@@ -321,6 +407,7 @@ export class ChecksPageComponent {
     const identity = this.pageIdentity() || '';
     if (identity === this.activeScopeIdentity) return;
     this.activeScopeIdentity = identity;
+    this.admittedStateIdentity.set(undefined);
     this.draftScopeIdentity = '';
     this.validatorDraftScopeIdentity = '';
     this.queryValidatorDraftScopeIdentity = '';
@@ -345,6 +432,41 @@ export class ChecksPageComponent {
     this.error.set('');
     this.message.set('');
   });
+  private lastRouteLoadedKey: string | undefined;
+  /** A matching Check route has settled for the current project scope and visible visit. */
+  private readonly publishRouteLoaded = effect(() => {
+    const check = this.current();
+    const identity = this.pageIdentity();
+    const visible = this.publicationVisible();
+    const visit = this.publicationVisit();
+    if (!check || !identity || !visible) return;
+    // The data shown must be the data this exact identity and credential admitted.
+    if (this.admittedPageKey(identity) !== this.admittedStateIdentity()) return;
+    const project = activityProjectFromRef(this.scope.ref());
+    if (!project) return;
+    const key = JSON.stringify([identity, check.id, visit]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project,
+      routeKind: 'check',
+      assetIds: [check.id],
+    });
+  });
+
+  ionViewWillEnter(): void {
+    if (this.enteredOnce) this.publicationVisit.update((n) => n + 1);
+    this.enteredOnce = true;
+    this.publicationVisible.set(true);
+  }
+
+  ionViewWillLeave(): void {
+    // A cached page can be hidden without being destroyed: no pending read or
+    // run may publish into that hidden visit.
+    this.publicationVisible.set(false);
+    this.publicationVisit.update((n) => n + 1);
+  }
   private isCurrentScope(identity: string | undefined): boolean {
     return !!identity && identity === this.pageIdentity();
   }
@@ -353,15 +475,31 @@ export class ChecksPageComponent {
       (item) => item.queryId === this.queryId(),
     ),
   );
+  protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly sort = signal<string>(SORT_BY_NAME.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  protected readonly checkIcon = shieldCheckmarkOutline;
+  /** The catalog rows: filtered by title, id, description and what each check looks at, then sorted. */
   protected readonly checks = computed(() => {
-    const search = this.search().trim().toLowerCase();
-    return (this.state()?.checks || []).filter(
-      (check) =>
-        !search ||
-        `${check.id} ${check.title} ${check.description || ''}`
-          .toLowerCase()
-          .includes(search),
-    );
+    const search = this.search();
+    const rows = (this.state()?.checks || [])
+      .map((check) => ({
+        check,
+        summary: summarizeCheck(check),
+        name: check.title || check.id,
+        createdAt: check.createdAt,
+      }))
+      .filter((row) =>
+        matchesListFilter(
+          search,
+          row.check.id,
+          row.check.title,
+          row.check.description,
+          row.summary.targets,
+          row.summary.expectations,
+        ),
+      );
+    return sortByNameOrCreatedAt(rows, this.sort(), this.direction());
   });
   protected readonly current = computed(() =>
     this.state()?.checks.find((check) => check.id === this.checkId()),
@@ -486,10 +624,15 @@ export class ChecksPageComponent {
     this.error.set('');
     if (!context) return;
     this.loading.set(true);
+    // Capture the full admission before the native read is dispatched. The
+    // response may only be admitted under this exact identity and credential;
+    // a later credential change must never restamp the old response.
+    const admittedKey = this.admittedPageKey(identity);
     const subscription = this.client.state(context).subscribe({
       next: (state) => {
         if (!this.isCurrentScope(identity)) return;
         this.state.set(state);
+        this.admittedStateIdentity.set(admittedKey);
         if (context.kind === 'cloud') {
           this.availableEnvironments.set(
             (state.environments || []).map((id) => ({ id, title: id })),
@@ -598,6 +741,44 @@ export class ChecksPageComponent {
     this.messageOutcome.set(outcome);
     this.message.set(message);
   }
+  /**
+   * A changed assertion must never carry an expectation into a save that Core's
+   * row-count shape rejects: convert a whole number, keep anything else visible
+   * and say what still has to change before the user saves.
+   */
+  private expectedPatch(
+    validator: ValidatorDefinition,
+    patch: Partial<ValidatorDefinition>,
+  ): Partial<ValidatorDefinition> {
+    if (!('kind' in patch) || patch.kind === validator.kind) return patch;
+    if ('expected' in patch) return patch;
+    const converted = expectedOnKindChange(patch.kind, validator.expected);
+    if (converted !== validator.expected)
+      return { ...patch, expected: converted };
+    if (validator.expected) {
+      const problem = rowCountProblem(
+        patch.kind,
+        validator.scope,
+        validator.expected,
+      );
+      if (problem) this.error.set(problem);
+    }
+    return patch;
+  }
+  /** The first row-count assertion the project store would reject, if any. */
+  private firstRowCountProblem(
+    validators: readonly ValidatorDefinition[],
+  ): string | undefined {
+    for (const validator of validators) {
+      const problem = rowCountProblem(
+        validator.kind,
+        validator.scope,
+        validator.expected,
+      );
+      if (problem) return `Validator ${validator.id}: ${problem}`;
+    }
+    return undefined;
+  }
   protected editQueryValidators(): void {
     const queryId = this.queryId();
     if (!queryId) return;
@@ -632,12 +813,14 @@ export class ChecksPageComponent {
     index: number,
     patch: Partial<ValidatorDefinition>,
   ): void {
+    const current = this.queryValidatorDraft()?.validators[index];
+    const applied = current ? this.expectedPatch(current, patch) : patch;
     this.queryValidatorDraft.update((draft) =>
       draft
         ? {
             ...draft,
             validators: draft.validators.map((validator, i) =>
-              i === index ? { ...validator, ...patch } : validator,
+              i === index ? { ...validator, ...applied } : validator,
             ),
           }
         : draft,
@@ -695,12 +878,16 @@ export class ChecksPageComponent {
       });
   }
   protected setQueryExpected(index: number, raw: string): void {
+    const kind = this.queryValidatorDraft()?.validators[index]?.kind;
     try {
       this.updateQueryValidator(index, {
-        expected: raw.trim() ? parseScalar(raw, 'number') : undefined,
+        expected: parseExpectedValue(raw, kind),
       });
       this.error.set('');
     } catch (error) {
+      // A rejected row count must not leave the previous count to be saved.
+      if (kind === 'row-count')
+        this.updateQueryValidator(index, { expected: undefined });
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
@@ -727,6 +914,11 @@ export class ChecksPageComponent {
       this.error.set(
         'Binding input names must use the Check parameter name format (up to 128 characters).',
       );
+      return;
+    }
+    const expectedProblem = this.firstRowCountProblem(draft.validators);
+    if (expectedProblem) {
+      this.error.set(expectedProblem);
       return;
     }
     this.busy.set(true);
@@ -1008,10 +1200,12 @@ export class ChecksPageComponent {
     patch: Partial<ValidatorDefinition>,
   ): void {
     const step = this.draft()?.steps[stepIndex];
+    const current = (step?.validators || [])[index];
+    const applied = current ? this.expectedPatch(current, patch) : patch;
     if (step)
       this.updateStep(stepIndex, {
         validators: (step.validators || []).map((validator, i) =>
-          i === index ? { ...validator, ...patch } : validator,
+          i === index ? { ...validator, ...applied } : validator,
         ),
       });
   }
@@ -1067,12 +1261,16 @@ export class ChecksPageComponent {
       });
   }
   protected setExpected(stepIndex: number, index: number, raw: string): void {
+    const kind = this.draft()?.steps[stepIndex]?.validators?.[index]?.kind;
     try {
       this.updateValidator(stepIndex, index, {
-        expected: parseScalar(raw, 'number'),
+        expected: parseExpectedValue(raw, kind, 'required'),
       });
       this.error.set('');
     } catch (error) {
+      // A rejected row count must not leave the previous count to be saved.
+      if (kind === 'row-count')
+        this.updateValidator(stepIndex, index, { expected: undefined });
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
@@ -1110,6 +1308,13 @@ export class ChecksPageComponent {
       this.error.set(
         'Binding input names must start with a letter and use letters, digits, underscores or hyphens (up to 128 characters).',
       );
+      return;
+    }
+    const expectedProblem = this.firstRowCountProblem(
+      draft.steps.flatMap((step) => step.validators || []),
+    );
+    if (expectedProblem) {
+      this.error.set(expectedProblem);
       return;
     }
     this.busy.set(true);
@@ -1168,8 +1373,12 @@ export class ChecksPageComponent {
   protected updatePublishedDefinition(
     patch: Partial<ValidatorDefinition>,
   ): void {
+    const current = this.validatorDraft()?.validator;
+    const applied = current ? this.expectedPatch(current, patch) : patch;
     this.validatorDraft.update((draft) =>
-      draft ? { ...draft, validator: { ...draft.validator, ...patch } } : draft,
+      draft
+        ? { ...draft, validator: { ...draft.validator, ...applied } }
+        : draft,
     );
   }
   protected addPublishedBinding(): void {
@@ -1199,12 +1408,16 @@ export class ChecksPageComponent {
       });
   }
   protected setPublishedExpected(raw: string): void {
+    const kind = this.validatorDraft()?.validator.kind;
     try {
       this.updatePublishedDefinition({
-        expected: raw.trim() ? parseScalar(raw, 'number') : undefined,
+        expected: parseExpectedValue(raw, kind),
       });
       this.error.set('');
     } catch (error) {
+      // A rejected row count must not leave the previous count to be saved.
+      if (kind === 'row-count')
+        this.updatePublishedDefinition({ expected: undefined });
       this.error.set(
         detectiveErrorMessage(error, this.scope.context()?.kind === 'cloud'),
       );
@@ -1224,6 +1437,15 @@ export class ChecksPageComponent {
       this.error.set(
         'Binding input names must use the Check parameter name format (up to 128 characters).',
       );
+      return;
+    }
+    const expectedProblem = rowCountProblem(
+      validator.validator.kind,
+      validator.validator.scope,
+      validator.validator.expected,
+    );
+    if (expectedProblem) {
+      this.error.set(expectedProblem);
       return;
     }
     this.busy.set(true);
@@ -1311,9 +1533,50 @@ export class ChecksPageComponent {
         `${added} matching Case inputs copied for review. Run uses the values shown below.`,
       );
   }
+  protected createWatch(): void {
+    const check = this.current(),
+      ref = this.scope.ref();
+    if (!check || !ref) return;
+    const inputs: Record<string, DetectiveInputValue> = {};
+    try {
+      for (const input of check.inputs) {
+        const text = this.runInputText()[input.name];
+        if (text?.value.trim())
+          inputs[input.name] = parseInputValue(
+            text.value,
+            input.type,
+            input.cardinality,
+            text.end,
+          );
+      }
+      this.evidenceInjector.get(WatchClientService).seed = {
+        project: ref.projectId,
+        projectRef: projectRefToString(ref) || '',
+        principal: this.scope.context()?.principal || '',
+        check,
+        environment: this.environment(),
+        inputs,
+      };
+      const url = this.router.parseUrl(projectPageHref(ref, ['watch', 'new']));
+      url.queryParams = {
+        ...url.queryParams,
+        checkId: check.id,
+        ...(isSharedProjectRef(ref) ? { env: this.environment() } : {}),
+      };
+      void this.router.navigateByUrl(url);
+    } catch (error) {
+      this.error.set(
+        error instanceof Error
+          ? error.message
+          : 'Review the Check inputs before creating a Watch.',
+      );
+    }
+  }
   protected async run(): Promise<void> {
     const context = this.scope.context();
     const identity = this.pageIdentity();
+    const credentialGeneration = this.credentialGeneration();
+    const publicationVisit = this.publicationVisit();
     const check = this.current();
     if (this.nativeSessionId()) {
       this.error.set(
@@ -1387,11 +1650,9 @@ export class ChecksPageComponent {
         if (!ref) return;
         signal = AbortSignal.any([
           signal,
-          this.nativeRunLifetime.capture(
-            ref,
-            context.principal,
-            { environment },
-          ).signal,
+          this.nativeRunLifetime.capture(ref, context.principal, {
+            environment,
+          }).signal,
         ]);
       } catch (error) {
         this.error.set(
@@ -1532,6 +1793,15 @@ export class ChecksPageComponent {
         response.run.outcome,
       );
       this.focusRunResult();
+      // Publication is strictly additive: every ordinary receipt effect above
+      // has already completed under the original native guards.
+      this.publishCheckCompleted(
+        admittedRun,
+        identity,
+        credentialGeneration,
+        environment,
+        publicationVisit,
+      );
     } catch (error) {
       this.retainedIntent.rejectConflict(error);
       if (this.retainedIntent.hasPending) this.retainedPending.set(true);
@@ -1551,6 +1821,62 @@ export class ChecksPageComponent {
     } finally {
       if (this.isCurrentScope(identity)) this.busy.set(false);
     }
+  }
+  /**
+   * The additive publication fence for one run: leaving (even when the cached
+   * page is re-entered before the run finishes) or changing authority stops the
+   * new fact permanently. Native run/execution and receipt ownership are
+   * untouched and use the original guards above.
+   */
+  private isRunPublicationCurrent(
+    identity: string | undefined,
+    credentialGeneration: number,
+    environment: string,
+    publicationVisit: number,
+  ): boolean {
+    return (
+      !this.destroyRef.destroyed &&
+      this.publicationVisible() &&
+      this.publicationVisit() === publicationVisit &&
+      this.credentialGeneration() === credentialGeneration &&
+      this.isCurrentScope(identity) &&
+      environment === this.environment()
+    );
+  }
+
+  /**
+   * Publishes the actual admitted run's own Check ID and outcome. The complete
+   * publication fence is additive only: it can withhold this new fact, never
+   * the ordinary run/action/receipt work that already completed. A pending/
+   * error/unknown outcome, a validator result or a requested-but-not-admitted
+   * version is never a completion.
+   */
+  private publishCheckCompleted(
+    run: CheckRun,
+    identity: string | undefined,
+    credentialGeneration: number,
+    environment: string,
+    publicationVisit: number,
+  ): void {
+    if (
+      !this.isRunPublicationCurrent(
+        identity,
+        credentialGeneration,
+        environment,
+        publicationVisit,
+      )
+    )
+      return;
+    if (run.executionStatus !== 'completed') return;
+    if (run.outcome !== 'pass' && run.outcome !== 'fail') return;
+    const project = activityProjectFromRef(this.scope.ref());
+    if (!project || !run.checkId) return;
+    this.productActivity.publish({
+      signal: 'check.completed',
+      project,
+      checkId: run.checkId,
+      outcome: run.outcome,
+    });
   }
   protected viewRun(run: CheckRun): void {
     this.selectedRun.set(run);

@@ -1,3 +1,5 @@
+import { ProjectAIService } from '../../../chat/project-ai.service';
+import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.service';
 import 'fake-indexeddb/auto';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA, provideZonelessChangeDetection, signal } from '@angular/core';
@@ -16,6 +18,7 @@ import { CHAT_SESSION_DATABASE, ChatSessionService } from '../../../chat/chat-se
 import { ChatBookmark } from '../../../chat/chat-workspace';
 import { ChinookChatDataService } from '../../../chat/chinook-chat-data.service';
 import { ProjectAIEligibilityService } from '../../../services/project/project-ai-eligibility.service';
+import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { ChatPageComponent } from './chat-page.component';
 
 const scope = JSON.stringify(['store', 'datatug-demo-project']);
@@ -31,6 +34,8 @@ async function mount() {
     imports: [ChatPageComponent],
     providers: [
       provideZonelessChangeDetection(),
+      { provide: ProjectAIService, useValue: { workingCopies: () => [], context: vi.fn(async () => { throw new Error('No generic project context in legacy demo fixture'); }) } },
+      { provide: ManagedAIGatewayService, useValue: { allowance: signal(undefined), usageState: signal('unavailable'), usageError: signal(undefined), reset: vi.fn() } },
       { provide: CHAT_SESSION_DATABASE, useValue: database },
       { provide: ActivatedRoute, useValue: {
         snapshot: { paramMap: params, queryParamMap: convertToParamMap({}) },
@@ -41,8 +46,9 @@ async function mount() {
       { provide: ChatInterpretService, useValue: {} },
       { provide: ChatJoinService, useValue: { candidates: () => [] } },
       { provide: ProjectAIEligibilityService, useValue: { read: () => of({ aiAllowed: true }) } },
+      { provide: DatatugNavContextService, useValue: { currentProject: of(undefined) } },
       { provide: ChatProviderService, useValue: {
-        providers: signal([]), selectedId: signal(''), preset: (name: string) => providerPresets[name],
+        providers: signal([]), selectedId: signal('legacy'), preset: (name: string) => providerPresets[name],
       } },
     ],
   }).overrideComponent(ChatPageComponent, {

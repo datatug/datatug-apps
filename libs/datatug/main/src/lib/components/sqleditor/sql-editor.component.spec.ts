@@ -2,14 +2,31 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { closeBrackets, insertBracket } from '@codemirror/autocomplete';
 import { history, redo, undo } from '@codemirror/commands';
 import { StandardSQL } from '@codemirror/lang-sql';
-import { syntaxTree } from '@codemirror/language';
+import { type LanguageSupport, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 
+import { SQL_HASH_COMMENT_LANGUAGE_DESCRIPTIONS } from './sql-language';
 import { getRawSource } from '../code-editor/raw-source';
 import { SqlEditorComponent } from './sql-editor.component';
 
 describe('SqlEditorComponent', () => {
+  it('keeps SQL default and admits lossless JSON/CSV source mode without SQL highlighting', async () => {
+    const fixture = TestBed.createComponent(SqlEditorComponent);
+    expect(fixture.componentInstance.language()).toBe('SQL');
+    fixture.componentRef.setInput('language', 'JSON');
+    fixture.componentRef.setInput('sql', '{"name":"é"}\r\n');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.instance().value).toBe('{"name":"é"}\r\n');
+    fixture.componentRef.setInput('language', 'CSV');
+    fixture.componentRef.setInput('sql', 'a,b\r\n1,"two"\r\n');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.instance().value).toBe(
+      'a,b\r\n1,"two"\r\n',
+    );
+    fixture.destroy();
+  });
+
   let component: SqlEditorComponent;
   let fixture: ComponentFixture<SqlEditorComponent>;
   const views = new Set<EditorView>();
@@ -101,10 +118,10 @@ describe('SqlEditorComponent', () => {
     let view = await mount('SELECT 1');
     expect(view.contentDOM.getAttribute('aria-label')).toBe('SQL query');
     expect(view.contentDOM.getAttribute('role')).toBe('textbox');
-    fixture.componentRef.setInput('ariaLabel', 'DTQL source');
+    fixture.componentRef.setInput('ariaLabel', 'TugQL source');
     fixture.detectChanges();
     view = mountCurrentInstance('SELECT 1');
-    expect(view.contentDOM.getAttribute('aria-label')).toBe('DTQL source');
+    expect(view.contentDOM.getAttribute('aria-label')).toBe('TugQL source');
   });
 
   it('honors the line-number input without replacing CodeMirror setup', async () => {
@@ -461,6 +478,35 @@ describe('SqlEditorComponent', () => {
     expect(component.instance().value).toBe(replacement);
     expect(listener).not.toHaveBeenCalled();
     expect(getRawSource(view.state)).toBe('SELECT 1;');
+  });
+
+  it('colours # line comments as SQL comments for TugQL YAML sources, not the next line', async () => {
+    fixture.componentRef.setInput('hashComments', true);
+    expect(component.languages()).toBe(SQL_HASH_COMMENT_LANGUAGE_DESCRIPTIONS);
+    const source = '# customers\nlimit: 20 -- cap';
+    const host = document.createElement('div');
+    fixture.nativeElement.appendChild(host);
+    const view = new EditorView({
+      root: document,
+      parent: host,
+      state: EditorState.create({
+        doc: source,
+        extensions: [
+          SQL_HASH_COMMENT_LANGUAGE_DESCRIPTIONS[0].support as LanguageSupport,
+          ...component.instance().extensions,
+        ],
+      }),
+    });
+    views.add(view);
+    const [first, second] = Array.from(view.dom.querySelectorAll('.cm-line'));
+
+    expect(first.querySelector('.sql-token-comment')?.textContent).toBe(
+      '# customers',
+    );
+    expect(second.querySelector('.sql-token-comment')?.textContent).toBe(
+      '-- cap',
+    );
+    expect(second.textContent).toBe('limit: 20 -- cap');
   });
 });
 

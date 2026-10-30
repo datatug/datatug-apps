@@ -57,6 +57,14 @@ test('the app worker preserves DataTug and serves the Incidentius app hostname',
   ]);
 });
 
+// demo.datatug.app is a zone redirect rule of datatug.app (datatug/websites, apps/app/scripts/zone-rules.mjs, group `demo`), not a Worker:
+// the account is at the Free plan's 100 Workers. The app Worker's routes above leave it out; this keeps a redirect Worker from coming back.
+test('demo.datatug.app has no Worker of its own (it is the zone rule demo:redirect)', async () => {
+  const gone = (path) => readFile(new URL(path, import.meta.url)).then(() => false, (e) => e.code === 'ENOENT');
+  assert.ok(await gone('../workers/demo-redirect/wrangler.jsonc'), 'workers/demo-redirect is retired');
+  assert.ok(await gone('../.github/workflows/deploy-demo-redirect.yml'), 'deploy-demo-redirect.yml is retired');
+});
+
 test('the app serves no cross-origin isolation headers (opfs-sahpool needs neither COOP nor COEP)', async () => {
   const wrangler = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.doesNotMatch(wrangler, CROSS_ORIGIN_ISOLATION);

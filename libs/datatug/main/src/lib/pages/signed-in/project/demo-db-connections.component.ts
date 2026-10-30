@@ -1,11 +1,15 @@
+import { ProjectItemCreationService } from '../../../services/project/project-item-creation.service';
+import { IonButton } from '@ionic/angular';
 import { isDemoDbOvdbDatabaseUrl } from '../../../queries/demodb-ovdb';
 import { Component, Input, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { IonCard, IonCardHeader, IonCardTitle, IonIcon, IonItem, IonLabel, IonList } from '@ionic/angular';
+import { IonIcon, IonItem, IonLabel, IonList } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
 import type { IProjectRef } from '../../../core/project-context';
-import { projectPageHref } from '../../../nav/project-page-href';
+import { projectPageHref, withQuery } from '../../../nav/project-page-href';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
 
 const datasets = ['chinook', 'northwind', 'pubs', 'sakila', 'adventureworks', 'employees'] as const;
 type Dataset = typeof datasets[number];
@@ -108,13 +112,14 @@ function validCatalog(raw: ConnectionCatalog): boolean {
 @Component({
   selector: 'sneat-datatug-demodb-connections',
   standalone: true,
-  imports: [RouterLink, IonCard, IonCardHeader, IonCardTitle, IonIcon, IonItem, IonLabel, IonList],
+  imports: [IonButton,RouterLink, ListCardComponent, IonIcon, IonItem, IonLabel, IonList],
   template: `
     @if (catalog()) {
-      <ion-card>
-        <ion-card-header><ion-card-title>Demo databases</ion-card-title></ion-card-header>
+      <sneat-datatug-list-card cardTitle="Demo databases" filterNoun="demo databases"
+        testId="overview-databases-panel" [titleHref]="serversHref()" [(filter)]="filter">
+        <ion-button listActions size="small" fill="outline" (click)="addDatabase()">+ Add</ion-button>
         <ion-list>
-          @for (group of groups(); track group.id) {
+          @for (group of filteredGroups(); track group.id) {
             <ion-item [attr.data-testid]="'dataset-' + group.id">
               <ion-icon name="server-outline" slot="start" color="medium" aria-hidden="true" />
               <ion-label>
@@ -149,11 +154,14 @@ function validCatalog(raw: ConnectionCatalog): boolean {
                 }
               </ion-label>
             </ion-item>
+          } @empty {
+            <ion-item lines="none">
+              <ion-label color="medium">No demo databases match “{{ filter() }}”.</ion-label>
+            </ion-item>
           }
         </ion-list>
-      </ion-card>
-      <ion-card>
-        <ion-card-header><ion-card-title>BigQuery discoveries (setup planned)</ion-card-title></ion-card-header>
+      </sneat-datatug-list-card>
+      <sneat-datatug-list-card cardTitle="BigQuery discoveries (setup planned)" [filterable]="false">
         <ion-list>
           @for (plan of catalog()!.bigQueryPlans; track plan.id) {
             <ion-item>
@@ -163,13 +171,20 @@ function validCatalog(raw: ConnectionCatalog): boolean {
             </ion-label></ion-item>
           }
         </ion-list>
-      </ion-card>
+      </sneat-datatug-list-card>
     } @else if (error()) {
-      <ion-card><ion-item><ion-label role="alert">{{ error() }}</ion-label></ion-item></ion-card>
+      <sneat-datatug-list-card cardTitle="Demo databases" testId="overview-databases-panel"
+        [titleHref]="serversHref()" [filterable]="false">
+        <ion-button listActions size="small" fill="outline" (click)="addDatabase()">+ Add</ion-button>
+        <ion-list><ion-item lines="none"><ion-label role="alert">{{ error() }}</ion-label></ion-item></ion-list>
+      </sneat-datatug-list-card>
     }
   `,
 })
 export class DemoDbConnectionsComponent {
+  private readonly creation = inject(ProjectItemCreationService);
+  private itemProjectRef?: IProjectRef;
+  addDatabase(): void { void this.creation.open(this.itemProjectRef, 'database'); }
   private readonly reader = inject(GithubProjectReaderService);
   private loadEpoch = 0;
   protected readonly catalog = signal<ConnectionCatalog | undefined>(undefined);
@@ -182,17 +197,28 @@ export class DemoDbConnectionsComponent {
       bigQuery: catalog.bigQueryEditions?.find((entry) => entry.dataset === id),
     }));
   });
+  /** The quick filter typed in the card; matches a dataset's name and its storage editions. */
+  readonly filter = signal('');
+  protected readonly filteredGroups = computed(() => {
+    const filter = this.filter();
+    return this.groups().filter((group) => matchesListFilter(filter, this.title(group.id),
+      ...group.connections.map((edition) => this.label(edition.storage)), group.bigQuery ? 'BigQuery' : undefined));
+  });
+  protected readonly serversHref = signal<string | undefined>(undefined);
   protected readonly error = signal<string | undefined>(undefined);
   protected readonly chinookQueryHref = signal<string | undefined>(undefined);
 
   @Input() set projectRef(ref: IProjectRef | undefined) {
+    this.itemProjectRef = ref;
     const epoch = ++this.loadEpoch;
     this.catalog.set(undefined);
     this.error.set(undefined);
     this.chinookQueryHref.set(undefined);
+    this.filter.set('');
+    this.serversHref.set(ref ? projectPageHref(ref, 'servers') : undefined);
     if (ref?.storeId === 'github.com' && ref.projectId === projectId) {
       const page = projectPageHref(ref, ['query', chinookPostgresqlQueryId]);
-      if (page !== '/') this.chinookQueryHref.set(`${page}?id=${encodeURIComponent(chinookPostgresqlQueryId)}`);
+      if (page !== '/') this.chinookQueryHref.set(withQuery(page, `id=${encodeURIComponent(chinookPostgresqlQueryId)}`));
       void this.load(epoch);
     }
   }

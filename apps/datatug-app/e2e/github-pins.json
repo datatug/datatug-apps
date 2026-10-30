@@ -11,32 +11,56 @@
     {
       "id": "demo-browser",
       "repo": "datatug/datatug-demo-project",
-      "sha": "7c67575a8313d67ecae364c1dd7164ee85c48ae0",
+      "sha": "02f843dcff058e21ec727b042f8006b15a0e2ef5",
       "refs": [
         "HEAD",
         "main"
       ],
-      "why": "The browser catalog revision the app admits: required creation dates on all 59 query definitions and the server-comparison query the showcase specs read (docs/testing-workflow.md)."
+      "why": "SQL lesson full Chinook connection; default-branch URLs are served from this offline catalog pin."
     },
     {
       "id": "demo-independent",
       "repo": "datatug/datatug-demo-project",
-      "sha": "2692f1c09d35dc384313dba9444c6635de0f8c68",
+      "sha": "9277f638803d6b1fcf4b1380bd5b727747605288",
       "refs": [
         "HEAD",
         "main"
       ],
-      "why": "Paired revision of the independent chart sources spec (spec/features/independent-chart-sources/local-acceptance.md)."
+      "why": "Revision the independent chart sources spec (spec/features/independent-chart-sources/local-acceptance.md) runs against; same commit as the other demo pins since the TugQL migration (datatug-demo-project#88)."
     },
     {
       "id": "demo-agent",
       "repo": "datatug/datatug-demo-project",
-      "sha": "3c43fa3d3094bce5a33e2964d9a52a7f9dd7295e",
+      "sha": "9277f638803d6b1fcf4b1380bd5b727747605288",
       "refs": [
         "HEAD",
         "main"
       ],
-      "why": "The project the real datatug agent serves in the journey and card-link lanes (#515)."
+      "why": "The project the real datatug agent serves in the journey and card-link lanes (#515); same commit as the other demo pins since the TugQL migration (datatug-demo-project#88)."
+    },
+    {
+      "id": "demo-challenges",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "508415c039d9b7b5ab6b3cb742c69c82755f73a6",
+      "refs": [
+        "HEAD",
+        "main"
+      ],
+      "why": "The Challenge Execution Task 4 acceptance lane's QA project (testdata/challenge-e2e-project) and its authored timing/mixed-answer revisions. Selected with DATATUG_E2E_GITHUB_PINS=demo-challenges,demo-challenges-public so this lane's HEAD/main answers this commit; unrelated demo-browser lanes keep their own pin."
+    },
+    {
+      "id": "demo-challenges-public",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "2367ff86532b01bb2309a5b5b6e79713446e4862",
+      "refs": [],
+      "why": "The public demo delete-duplicates challenge revision the same lane reads at its exact pin (manifest 63,746 bytes, SHA-256 6d533e46569eddde4566f0215e20e548bf8c744da3bbfb86518a6a197bb89ebb; nine fixtures at demo-project-1/challenges/delete-duplicates)."
+    },
+    {
+      "id": "demo-incident-replay",
+      "repo": "datatug/datatug-demo-project",
+      "sha": "37eb65c4b529574104b94dbad3ca7bd5f3592697",
+      "refs": [],
+      "why": "The immutable six-case Phantom Orders story the incident-replay lane reads: walkthroughs/phantom-orders/walkthrough.json is 14,256 bytes, SHA-256 86f29de725a5999412cc1196267695720a2f41445fda0ad5498fad4567a4d599, and the training package plus absent-config variant live under demo-project-1/training/phantom-orders/1. Selected explicitly by the focused replay spec; unrelated demo-browser/QA defaults keep their pins."
     },
     {
       "id": "meta-iso",
@@ -58,6 +82,30 @@
       "repo": "demo-db/northwind",
       "sha": "83ea600a7eae8b35ad33bf4c53bab6440d697850",
       "why": "The Northwind orders publication and its rights the app admits (libs/datatug/main/src/lib/queries/public-data/public-orders-admission.ts)."
+    },
+    {
+      "id": "meanings-northwind",
+      "repo": "demo-db/northwind",
+      "sha": "f5855699eafaba6f09b7f4897abdb2a304698b67",
+      "why": "The Northwind meaning declarations the Meanings page reads for the demo project (the one entity screen, which replaced Entities)."
+    },
+    {
+      "id": "meanings-chinook",
+      "repo": "demo-db/chinook",
+      "sha": "3e7bb316d8a438eb7e5930067997a4e4543a275c",
+      "why": "The Chinook ModelSpec the demo project's meanings point at; read by the Meanings page."
+    },
+    {
+      "id": "meanings-core",
+      "repo": "meaninggraph/core",
+      "sha": "982916d73f0a35ff2558b0062f58aa3ac4f24d97",
+      "why": "The MeaningGraph core meanings the demo project uses; read by the Meanings page."
+    },
+    {
+      "id": "meanings-registry",
+      "repo": "meaninggraph/registry",
+      "sha": "ed1dd43027864889f8e887cdac3c505068792f93",
+      "why": "The pinned MeaningGraph registry index the Meanings page reads to admit non-root meaning graphs."
     }
   ]
 }

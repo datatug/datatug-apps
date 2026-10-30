@@ -44,7 +44,11 @@ describe('HTTP row action: which row is offered', () => {
     const router = { navigate: vi.fn(async () => true), events: of(), currentNavigation: vi.fn(() => null),
       lastSuccessfulNavigation: vi.fn(() => null), routerState: { root: route } };
     const logger = { logError: vi.fn(), logErrorHandler: vi.fn(() => vi.fn()) };
-    await TestBed.configureTestingModule({ imports: [QueryPageComponent], providers: [
+    // Never `imports: [QueryPageComponent]`: TestBed would then walk the ORIGINAL standalone component's dependency
+    // graph and JIT-compile its 2,000-line template and every child component (editors, grid, charts) that the
+    // override below discards. That once-per-worker compile is what pushed this file past the 5s test timeout
+    // under a loaded machine. createComponent() compiles only the overridden definition.
+    await TestBed.configureTestingModule({ providers: [
       { provide: ProjectMeaningsService, useValue: {} },
       { provide: ErrorLogger, useValue: logger },
       { provide: RandomIdService, useValue: { newRandomId: vi.fn(() => 'q') } },
@@ -123,5 +127,40 @@ describe('HTTP row action: which row is offered', () => {
     expect(component.httpCheckedRows()).toBe(0);
     internals.syncHttpCheckedRow(api([]));
     expect(component.httpActionRow()).toBeUndefined();
+  });
+
+  it('counts a declared default as supplied, and takes a value typed in the HTTP editor as the binding (demo walk item 4)', async () => {
+    const fixture = await create();
+    const component = fixture.componentInstance;
+    const internals = component as unknown as { queryState: unknown; updateBindings(): void };
+    const parameters = [
+      { id: 'date', type: 'date', isRequired: true, defaultValue: '2018-04-23' },
+      { id: 'to', type: 'string', isRequired: true, meta: { entity: 'Country', field: 'Currency' } },
+    ];
+    internals.queryState = {
+      id: 'reference/currency-rate-on-date',
+      queryType: 'HTTP',
+      request: { queryType: 'HTTP', url: 'https://x.test/{date}?to={to}', method: 'GET' },
+      def: { id: 'currency-rate-on-date', request: { queryType: 'HTTP' }, parameters },
+      parameters,
+    };
+    internals.updateBindings();
+    const date = () => component.bindings().find((b) => b.parameterId === 'date');
+    const to = () => component.bindings().find((b) => b.parameterId === 'to');
+    expect(date()).toMatchObject({ value: { type: 'date', value: '2018-04-23' }, origin: 'default' });
+    expect(date()?.blocked).toBeUndefined();
+    expect(to()?.blocked).toBe('missing-required');
+    expect(component.hasBlockedBindings()).toBe(true);
+
+    component.httpTypedValueChanged({ id: 'to', text: 'EUR' });
+    expect(to()).toMatchObject({ value: { type: 'string', value: 'EUR' }, origin: 'user' });
+    expect(component.hasBlockedBindings()).toBe(false);
+
+    component.httpTypedValueChanged({ id: 'to', text: '' });
+    expect(to()?.blocked).toBe('missing-required');
+    expect(component.hasBlockedBindings()).toBe(true);
+
+    component.httpTypedValueChanged({ id: 'date', text: '2018-02-31' });
+    expect(component.hasBlockedBindings()).toBe(true);
   });
 });

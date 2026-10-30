@@ -99,7 +99,7 @@ export function isLoopbackAddress(url: string): boolean {
 export function serviceNameOf(url: string): string {
   if (!url) return 'the server';
   if (isLoopbackAddress(url)) return 'the local DataTug agent';
-  let host = '';
+  let host: string;
   try {
     host = new URL(url.startsWith('//') ? `https:${url}` : url).hostname;
   } catch {
@@ -436,8 +436,21 @@ function classify(error: unknown, what: string): Parts {
       code: `HTTP-${status}`,
     };
   }
+  if (status === 400) {
+    // A malformed request: almost always one DataTug made on its own (loading a page), not anything typed, so
+    // the words name what was being loaded and never send the visitor back to check their input. Retry repeats it.
+    return {
+      kind: 'invalid',
+      title: `${capitalize(service)} did not accept the request for ${what}`,
+      hint: 'This is most likely a problem in DataTug, not something you did. If it keeps happening, copy Details and send them to support.',
+      retryable: false,
+      expected: true,
+      report: 'warning',
+      code: 'HTTP-400',
+    };
+  }
   if (status !== undefined && status >= 400) {
-    // 400, 409, 410, 422 ...: the service understood the request and refused it. Pressing Retry repeats it.
+    // 409, 410, 422 ...: the service understood a submission and refused it. Pressing Retry repeats it.
     return {
       kind: 'invalid',
       title: 'That request was not accepted',
@@ -506,9 +519,17 @@ export const isPageLevelError = (error: unknown): boolean =>
 export const reportLevelOf = (error: unknown): FriendlyError['report'] =>
   classify(error, 'this page').report;
 
-/** The text the Details disclosure copies for support: code, the reference when reported, and the cause. */
-export function errorReport(error: FriendlyError): string {
+/**
+ * The text the Details disclosure copies for support: the words shown (title and hint), the code, the reference
+ * when reported, and the cause. Pass the words the screen actually showed when a caller overrode them.
+ */
+export function errorReport(
+  error: FriendlyError,
+  shown: Pick<FriendlyError, 'title' | 'hint'> = error,
+): string {
   return [
+    shown.title,
+    shown.hint,
     `Code: ${error.code}`,
     ...(error.reported ? [`Reference: ${error.reference}`] : []),
     ...(error.detail ? [`Cause: ${error.detail}`] : []),

@@ -311,6 +311,12 @@ describe('ProjectCardsService: qualified common API (read-only)', () => {
 });
 
 describe('validBrief', () => {
+  it('keeps an optional createdAt text and drops anything else', () => {
+    expect(validBrief({ id: 'a', createdAt: '2026-01-02T03:04:05Z' })?.createdAt).toBe(
+      '2026-01-02T03:04:05Z',
+    );
+    expect(validBrief({ id: 'a', createdAt: 7 })?.createdAt).toBeUndefined();
+  });
   it('defaults the title to the id and rejects non-objects', () => {
     expect(validBrief({ id: 'a' })?.title).toBe('a');
     expect(validBrief(null)).toBeUndefined();

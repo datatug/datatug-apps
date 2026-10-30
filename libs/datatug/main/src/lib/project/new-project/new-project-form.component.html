@@ -49,7 +49,7 @@
         </ion-button>
       }
     </ion-item>
-    <sneat-datatug-github-reauthorization-banner [projectRef]="pendingSetupProjectRef(setup)" returnUrl="/new-project?store=github" />
+    <sneat-datatug-github-reauthorization-banner [projectRef]="pendingSetupProjectRef(setup)" [requestFloor]="githubRequestFloor()" [setupOperationID]="setup.operationID" returnUrl="/new-project?store=github" />
   }
   @if (pendingGithubSetupsTruncated()) {
     <ion-item lines="none"><ion-label class="ion-text-wrap">Some pending setups are not shown. Refresh after completing one to see the next.</ion-label></ion-item>

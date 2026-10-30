@@ -94,6 +94,15 @@ describe('ProjectContextMenuComponent', () => {
         `${base}/sessions/session-a/overview`,
       );
       expect(component.projectPageUrl('checks')).toBe(`${base}/checks`);
+      expect(component.projectPageUrl('watch')).toBe(`${base}/watch`);
+      expect(component.projectPageUrl('work')).toBe(`${base}/work`);
+      expect(
+        component.projTopLevelPages.find((page) => page.path === 'work')?.title,
+      ).toBe('Work items');
+      expect(
+        component.projTopLevelPages.find((page) => page.path === 'watch')
+          ?.title,
+      ).toBe('Watch');
       expect(component.projectPageUrl('detective')).toBe(`${base}/detective`);
       expect(component.projectPageUrl('sessions')).toBe(`${base}/sessions`);
       if (!('spaceID' in ref))
@@ -125,6 +134,22 @@ describe('ProjectContextMenuComponent', () => {
       component.projTopLevelPages.find((page) => page.path === 'meanings')
         ?.title,
     ).toBe('Meanings');
+  });
+  it('has a distinct logical Data models menu item while keeping physical DB models on their existing path', () => {
+    expect(
+      component.projTopLevelPages.find((page) => page.path === 'data-models')
+        ?.title,
+    ).toBe('Data models');
+    const physicalModels = component.projTopLevelPages.find(
+      (page) => page.path === 'dbmodels',
+    );
+    if (physicalModels) expect(physicalModels.title).toBe('DB models');
+    expect(datatugProjectRoutes.map((route) => route.path)).toEqual(
+      expect.arrayContaining([
+        'data-models',
+        'data-models/:modelId/versions/:commit',
+      ]),
+    );
   });
   it('places Cards alphabetically between Boards and Chat, with routes for the list, new card and a card', () => {
     const titles = component.projTopLevelPages.map((page) => page.title);

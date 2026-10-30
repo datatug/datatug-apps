@@ -1,0 +1,1 @@
+{"id":"filter-annual","name":"Combine WHERE and HAVING","parameters":{},"sql":"SELECT CustomerId, COUNT(*) AS InvoiceCount, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice\nWHERE InvoiceDate >= '2025-01-01' AND InvoiceDate < '2026-01-01'\nGROUP BY CustomerId\nHAVING SUM(Total) > 10\nORDER BY CustomerId;"}

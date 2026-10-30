@@ -1,3 +1,4 @@
+import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
 import { TitleCasePipe } from '@angular/common';
 import { DemoProjectContinuationService, validContinuationToken } from './demo-project-continuation.service';
 import { findDemoSqliteDataset } from '../../queries/demo-sqlite-catalog';
@@ -32,6 +33,7 @@ import {
   IonSelectOption,
   IonTitle,
   IonToolbar,
+  ToastController,
 } from '@ionic/angular';
 import { SpaceService, SpaceServiceModule } from '@sneat/space-services';
 import {
@@ -55,6 +57,7 @@ import {
 import {
   ProjectQueryApiService,
   DATATUG_DEMO_PROJECT_TEMPLATE,
+  githubReauthorizationReason,
   type CreateGithubProject,
   type GithubProjectCreateStatus,
   type PendingGithubProjectSetup,
@@ -131,6 +134,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly projectService = inject(ProjectService);
   private readonly connection = inject(GithubConnectionService);
   private readonly queryApi = inject(ProjectQueryApiService);
+  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  readonly githubRequestFloor = signal(this.githubAuthorization.captureFloor());
   private readonly auth = inject(SneatAuthStateService);
   private readonly userService = inject(SneatUserService);
   private readonly injector = inject(Injector);
@@ -140,6 +145,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   private readonly demoContinuations = inject(DemoProjectContinuationService);
   private demoContinuation?: string;
   private readonly nav = inject(DatatugNavService);
+  private readonly toasts = inject(ToastController);
   readonly store = signal<'cloud' | 'github'>('cloud');
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -408,6 +414,10 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     )
       queueMicrotask(() => this.refreshSetupStatus());
   }
+  ionViewWillLeave(): void { this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER); }
+  ionViewWillEnter(): void {
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
+  }
   ionViewDidEnter(): void {
     setTimeout(
       () => void this.titleInput?.setFocus().catch(() => undefined),
@@ -654,7 +664,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         .subscribe({
           next: (projectId) => {
             clearNewProjectDraft();
-            this.dismissAndGo({ projectId, storeId: 'firestore' });
+            this.dismissAndGo({ projectId, storeId: 'firestore' }, this.title());
           },
           error: () => {
             this.isCreating.set(false);
@@ -866,12 +876,15 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             return;
           }
           clearNewProjectDraft();
-          this.dismissAndGo({
-            storeId: 'github.com',
-            projectId: projectID,
-            projectApi: 'cloud',
-            branch,
-          });
+          this.dismissAndGo(
+            {
+              storeId: 'github.com',
+              projectId: projectID,
+              projectApi: 'cloud',
+              branch,
+            },
+            resolvedRequest.title,
+          );
         }
       },
       error: (error: unknown) => {
@@ -953,6 +966,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const actor = this.userID();
     if (!actor || this.isRefreshingPendingSetup(setup)) return;
     const generation = this.userGeneration();
+    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(this.pendingSetupProjectRef(setup), setup.operationID, 'status');
     const current = () => this.userID() === actor && this.userGeneration() === generation &&
       this.pendingGithubSetups().some((item) => samePendingSetupBinding(item, setup));
     this.pendingGithubSetupRefreshes.update((set) => new Set([...set, setup.operationID]));
@@ -969,6 +983,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     }).subscribe({
       next: (status) => {
         if (!current()) return;
+        this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
         this.finishPendingSetupRefresh(setup.operationID);
         if (status.status === 'initializing' || status.status === 'pending_merge' || status.status === 'needs_review' || status.status === 'closed_unmerged' || status.status === 'failed')
           this.pendingGithubSetups.update((items) => items.map((item) => item.operationID === setup.operationID
@@ -983,6 +998,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           this.queryApi.reportGithubReauthorizationRequired(
             this.pendingSetupProjectRef(setup),
             githubProjectErrorCode(error) === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
+            githubReauthorizationReason(githubProjectErrorCode(error)),
+            authorizationAttempt,
           );
           return;
         }
@@ -1007,6 +1024,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       return;
     }
     const generation = this.userGeneration();
+    const authorizationAttempt = this.queryApi.beginGithubSetupCheck(this.pendingSetupProjectRef(setup), setup.operationID, 'create');
     const current = () => this.userID() === actor && this.userGeneration() === generation &&
       this.pendingGithubSetups().some((item) => samePendingSetupBinding(item, setup));
     const request: CreateGithubProject = {
@@ -1034,6 +1052,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.queryApi.create(request).subscribe({
       next: (result) => {
         if (!current()) return;
+        this.queryApi.resolveGithubSetupCheck(authorizationAttempt);
         this.finishPendingSetupRefresh(setup.operationID);
         this.pendingGithubSetups.update((items) => items.map((item) => item.operationID === setup.operationID
           ? { ...item, status: result.status, setupPR: result.setupPR }
@@ -1046,6 +1065,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           this.queryApi.reportGithubReauthorizationRequired(
             this.pendingSetupProjectRef(setup),
             githubProjectErrorCode(error) === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
+            githubReauthorizationReason(githubProjectErrorCode(error)),
+            authorizationAttempt,
           );
           return;
         }
@@ -1283,7 +1304,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.saveDraft();
     this.formError.set(failure.message);
   }
-  private dismissAndGo(ref: IProjectContext['ref']): void {
+  /** `createdTitle` is given only by the paths that just created the project, which then confirm it. */
+  private dismissAndGo(ref: IProjectContext['ref'], createdTitle?: string): void {
     const source = this.copySource();
     const actor = this.userID();
     const operation = this.operationID();
@@ -1307,6 +1329,23 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       undefined,
       { replaceUrl: true },
     );
+    if (createdTitle !== undefined) this.announceCreated(createdTitle.trim());
+  }
+
+  /** Says the project exists, so a slow or failing section on its first page never reads as a failed create. */
+  private announceCreated(title: string): void {
+    void this.toasts
+      .create({
+        message: title
+          ? `Project "${title}" was successfully created.`
+          : 'Project was successfully created.',
+        color: 'success',
+        position: 'top',
+        duration: 10000,
+        buttons: [{ text: 'Close', role: 'cancel' }],
+      })
+      .then((toast) => toast.present())
+      .catch(() => undefined);
   }
 
   protected async signInToContinue(): Promise<void> {
@@ -1719,6 +1758,11 @@ function githubProjectCreateFailure(error: unknown): {
         message: 'Reconnect GitHub, then try creating the project again.',
         retrySameOperation: false,
       };
+    case 'github_not_connected':
+      return {
+        message: 'Connect GitHub, then try creating the project again.',
+        retrySameOperation: false,
+      };
     case 'source_too_large':
       return {
         message: 'This private project is too large to copy through GitHub setup. Clone the repository with Git and use the DataTug CLI.',
@@ -1768,6 +1812,7 @@ function githubOAuthNeedsAuthorization(error: unknown): boolean {
   const code = githubProjectErrorCode(error);
   return (
     code === 'reauthorization_required' ||
+    code === 'github_not_connected' ||
     code === 'authorization_required' ||
     code === 'scope_required' ||
     code === 'workflow_scope_required'

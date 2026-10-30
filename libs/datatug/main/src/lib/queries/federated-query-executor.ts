@@ -1,16 +1,18 @@
-import { nativeHttpFailure, nativeQueryFetch, withNativeQueryStage } from './native-query-failure';
+import { abortableWait } from '../ovdb/abortable-wait';
+import { isSelfRetryingFetch } from '../ovdb/ovdb-retrying-fetch';
+import { nativeHttpFailure, nativeQueryDiagnostic, nativeQueryFetch, withNativeQueryStage } from './native-query-failure';
 import { currentDemoDbOvdbUrl } from './demodb-ovdb';
 import { IngitdbGithubSources } from './ingitdb-github-source';
 import { preflightSourceRights, type FederatedSourceRights } from './federated-source-rights';
 import {
-  executeJoinedDTQLQuery,
-  executeJoinedDTQLQueryPages,
+  executeJoinedTugQLQuery,
+  executeJoinedTugQLQueryPages,
   executeRecordLookupPages,
   executeRecordLookups,
-  isJoinedDTQLQuery,
+  isJoinedTugQLQuery,
   key,
-  parseDTQL,
-  type DTQLExpression,
+  parseTugQLYaml,
+  type TugQLExpression,
   type JoinedQueryExecutionOptions,
   type JoinedQueryProgress,
   type QueryExecutor,
@@ -41,6 +43,7 @@ import type {
   GraphRelatedRecordset,
   NativeGraphResult,
 } from './public-data/native-graph-executor';
+import { isTugqlYamlRequest } from './tugql-representation';
 import {
   publicDataExceptions,
   SAVED_SCENARIO_PUBLICATION_BLOCKER,
@@ -59,7 +62,7 @@ interface OvdbPage {
   readonly snapshotExpiresAt?: string;
 }
 
-function containsAggregate(expression: DTQLExpression): boolean {
+function containsAggregate(expression: TugQLExpression): boolean {
   return (
     expression.kind === 'aggregate' ||
     (expression.kind === 'binary' &&
@@ -78,10 +81,10 @@ export function federatedVisibleMode(definition: IQueryDef): {
   try {
     if (nativeQueryPlan(definition))
       return { supported: false, defaultMode: 'full', reason: 'A whole-query execution returns its complete result.' };
-    const parsed = parseDTQL((definition.request as ITextQueryRequest).text, {
+    const parsed = parseTugQLYaml((definition.request as ITextQueryRequest).text, {
       tables: config.tables,
     });
-    if (!isJoinedDTQLQuery(parsed))
+    if (!isJoinedTugQLQuery(parsed))
       return {
         supported: false,
         defaultMode: 'full',
@@ -223,7 +226,7 @@ export type FederatedQueryResult = Omit<RunQueryResponse, 'provenance'> & {
     readonly providerSources?: readonly { readonly database: string; readonly collection: string }[];
     readonly providerRows?: number;
   };
-  /** Worker staging marker for a complete ordinary /dtql response. */
+  /** Worker staging marker for a complete ordinary /tugql response. */
   readonly nativeDirect?: true;
   /** Validated ordinary envelope, distinct from a protected execution receipt. */
   readonly ordinaryComplete?: true;
@@ -262,8 +265,30 @@ function typed(value: unknown): TypedValue {
   throw new Error('OVDB returned a value that cannot be shown in this result.');
 }
 
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+/** The most rows a native PostgreSQL OVDB mount returns for one whole (unpaged) read. */
+const NATIVE_POSTGRES_WHOLE_READ_ROWS = 1000;
+
+/** Shown when a hosted page runs a query whose OVDB server is on the visitor's own computer. */
+export const LOCAL_OVDB_FROM_HOSTED_PAGE =
+  'This query reads an OpenVaultDB server on your own computer, so it runs only in a DataTug app you run locally. The project README shows how to start both.';
+
+/** A page served from this computer may reach a loopback OVDB; a hosted page never tries (no local-network prompt, no request). */
+function pageMayReachLoopback(): boolean {
+  const location = (globalThis as { location?: { hostname?: string } }).location;
+  // No page at all (a non-browser runtime) has no local-network boundary to cross.
+  if (!location) return true;
+  // An opaque or blob origin has no hostname: it is not known to be local.
+  const host = location.hostname ?? '';
+  return LOOPBACK_HOSTS.includes(host) || host === '::1' || host.endsWith('.localhost');
+}
+
 function ovdbBaseUrl(raw: string): string {
   const url = new URL(raw);
+  if ((url.protocol === 'http:' || url.protocol === 'https:') &&
+    (LOOPBACK_HOSTS.includes(url.hostname) || url.hostname.endsWith('.localhost')) && !pageMayReachLoopback())
+    throw new Error(LOCAL_OVDB_FROM_HOSTED_PAGE);
   if (
     url.username ||
     url.password ||
@@ -272,7 +297,7 @@ function ovdbBaseUrl(raw: string): string {
     (url.protocol !== 'https:' &&
       !(
         url.protocol === 'http:' &&
-        ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+        LOOPBACK_HOSTS.includes(url.hostname)
       ))
   ) {
     throw new Error(
@@ -287,16 +312,16 @@ function nativeQueryPlan(definition: IQueryDef): { database?: string; sources: P
   const config = definition.federation;
   // An inGitDB source on GitHub is read by the browser, so the plan cannot run on the OVDB server.
   if (!config || config.lookups?.length || config.bounds || config.ingitdbSources?.length ||
-    definition.request.queryType !== 'DTQL') return undefined;
-  const parsed = parseDTQL((definition.request as ITextQueryRequest).text, { tables: config.tables });
+    !isTugqlYamlRequest(definition.request)) return undefined;
+  const parsed = parseTugQLYaml((definition.request as ITextQueryRequest).text, { tables: config.tables });
   const configured = new Set(config.tables.map((table) => table.database).filter((database): database is string => !!database));
   const implicit = configured.size === 1 && config.tables.every((table) => table.database)
     ? [...configured][0] : undefined;
-  if (!isJoinedDTQLQuery(parsed)) {
+  if (!isJoinedTugQLQuery(parsed)) {
     if (parsed.source.kind !== 'collection') return undefined;
     const matches = config.tables.filter((table) => table.name === parsed.source.name && table.database);
     return matches.length === 1 && implicit && matches[0].database === implicit
-      ? { database: implicit, sources: [{ database: implicit, name: matches[0].name }] }
+      ? { database: implicit, sources: [{ database: implicit, name: matches[0].name, ...(matches[0].schema ? { schema: matches[0].schema } : {}) }] }
       : undefined;
   }
   const sources: PlannedNativeSource[] = [];
@@ -304,7 +329,7 @@ function nativeQueryPlan(definition: IQueryDef): { database?: string; sources: P
   const visit = (relation: QueryRelation): void => {
     const database = relation.database ?? implicit;
     if (!database) fullyQualified = false;
-    else sources.push({ database, name: relation.name });
+    else sources.push({ database, name: relation.name, ...(relation.schema ? { schema: relation.schema } : {}) });
     relation.joins.forEach((join) => visit(join.from));
   };
   visit(parsed.from);
@@ -321,7 +346,32 @@ function nativeQueryPlan(definition: IQueryDef): { database?: string; sources: P
   };
 }
 
-interface PlannedNativeSource { readonly database: string; readonly name: string }
+interface PlannedNativeSource { readonly database: string; readonly name: string; readonly schema?: string }
+
+/**
+ * The collection ID a native PostgreSQL OVDB mount reports for a schema-qualified relation:
+ * `pg1_` + unpadded URL-safe base64 of (u32 BE schema length, schema, u32 BE name length, name).
+ * See openvaultdb-go docs/native-postgres-read.md ("Discovery and collection IDs").
+ */
+export function nativePostgresCollectionId(schema: string, name: string): string {
+  const encoder = new TextEncoder();
+  const schemaBytes = encoder.encode(schema);
+  const nameBytes = encoder.encode(name);
+  const tuple = new Uint8Array(8 + schemaBytes.length + nameBytes.length);
+  const view = new DataView(tuple.buffer);
+  view.setUint32(0, schemaBytes.length);
+  tuple.set(schemaBytes, 4);
+  view.setUint32(4 + schemaBytes.length, nameBytes.length);
+  tuple.set(nameBytes, 8 + schemaBytes.length);
+  let binary = '';
+  for (const byte of tuple) binary += String.fromCharCode(byte);
+  return 'pg1_' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** The collection a provider reports for one planned source in `execution.sources`. */
+function plannedProviderCollection(source: PlannedNativeSource): string {
+  return source.schema ? nativePostgresCollectionId(source.schema, source.name) : source.name;
+}
 interface NativeQueryCapability {
   readonly streaming: boolean;
   readonly ordinary: boolean;
@@ -375,12 +425,12 @@ async function streamCapability(base: string, database: string, fetcher: typeof 
     const flags = capabilities as Record<string, unknown>;
     if (document['id'] !== database || (expectedServerId && document['serverId'] !== expectedServerId))
       throw new Error('OVDB query capability identity differs from the selected database.');
-    if (flags['dtqlStreaming'] === true && flags['dtql'] !== true)
-      throw new Error('OVDB advertises a query stream without DTQL capability.');
+    if (flags['tugqlStreaming'] === true && flags['tugql'] !== true)
+      throw new Error('OVDB advertises a query stream without TugQL capability.');
     return {
-      streaming: flags['dtqlStreaming'] === true,
-      ordinary: flags['dtql'] === true && flags['dtqlStreaming'] !== true,
-      mappedErrors: flags['dtqlStreaming'] === true && flags['dtqlStreamingErrors'] === true,
+      streaming: flags['tugqlStreaming'] === true,
+      ordinary: flags['tugql'] === true && flags['tugqlStreaming'] !== true,
+      mappedErrors: flags['tugqlStreaming'] === true && flags['tugqlStreamingErrors'] === true,
     };
   });
 }
@@ -414,7 +464,7 @@ async function runNativeOrdinary(
     admittedServerId(config, base),
   );
   signal?.throwIfAborted();
-  const path = database === undefined ? '/v1/dtql' : `/v1/databases/${encodeURIComponent(database)}/dtql`;
+  const path = database === undefined ? '/v1/tugql' : `/v1/databases/${encodeURIComponent(database)}/tugql`;
   const response = await nativeQueryFetch(fetcher,
     `${base}${path}`,
     {
@@ -461,7 +511,7 @@ async function runNativeStream(
   const rights = await preflightSourceRights(base, sources, fetcher, authHeaders, signal, undefined,
     config.expectedSourceRights, expectedServerId);
   signal?.throwIfAborted();
-  const response = await nativeQueryFetch(fetcher, `${base}/v1/databases/${encodeURIComponent(database)}/dtql`, {
+  const response = await nativeQueryFetch(fetcher, `${base}/v1/databases/${encodeURIComponent(database)}/tugql`, {
     method: 'POST', headers: { 'Content-Type': 'application/yaml',
       Accept: mappedErrors ? OVDB_ERROR_STREAM_MIME : 'application/json', ...authHeaders },
     body: (definition.request as ITextQueryRequest).text, redirect: 'error', signal,
@@ -502,7 +552,7 @@ async function runNativeStream(
     if (!Array.isArray(declaredSources) || declaredSources.some((source) => !source || typeof source !== 'object' || typeof source.database !== 'string' || typeof source.collection !== 'string'))
       throw new Error('The native query stream has invalid execution sources.');
     providerSources = declaredSources.map((source) => ({ database: source.database, collection: source.collection }));
-    const planned = sources.map((source) => `${source.database}/${source.name}`).sort();
+    const planned = sources.map((source) => `${source.database}/${plannedProviderCollection(source)}`).sort();
     const actual = providerSources.map((source) => `${source.database}/${source.collection}`).sort();
     if (JSON.stringify(planned) !== JSON.stringify(actual)) throw new Error('The native query stream execution sources differ from its plan.');
   }
@@ -519,7 +569,7 @@ async function runNativeStream(
     ...(stream.footer.providerReads === undefined ? {} : { providerReads: stream.footer.providerReads }),
     recordset: { columns, rows }, totalRows: count, hasMore: false, nativeStream: true,
     nativeStreamRead: {
-      endpoint: `${base}/v1/databases/${encodeURIComponent(database)}/dtql`, queryId: definition.id,
+      endpoint: `${base}/v1/databases/${encodeURIComponent(database)}/tugql`, queryId: definition.id,
       plannedSources: sources.map((source) => ({ database: source.database, collection: source.name })),
       terminalComplete: true, observedRows: count,
       ...(providerSources ? { providerSources } : {}),
@@ -545,22 +595,7 @@ function admittedServerId(config: NonNullable<IQueryDef['federation']>, base: st
 }
 
 function retryDelay(attempt: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = setTimeout(done, 200 * (attempt + 1));
-    function done(): void {
-      signal?.removeEventListener('abort', abort);
-      resolve();
-    }
-    function abort(): void {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    }
-    signal?.addEventListener('abort', abort, { once: true });
-  });
+  return abortableWait(200 * (attempt + 1), signal);
 }
 
 /** Runs each leaf against OVDB directly and merges/aggregates in this runtime. */
@@ -609,7 +644,7 @@ export async function runFederatedQuery(
           const capability = await streamCapability(base, database, fetcher, headers,
             admittedServerId(config, base), nativeSignal);
           if (!capability.ordinary && !capability.streaming)
-            throw new Error('OVDB cross-database execution requires DTQL capability for every database.');
+            throw new Error('OVDB cross-database execution requires TugQL capability for every database.');
         }
         return runNativeOrdinary(definition, undefined, native.sources, base, token,
           onProgress, onOutputPage, nativeSignal, runObserver);
@@ -808,10 +843,10 @@ async function runFederatedQueryInternal(
   const authHeaders: Record<string, string> = token
     ? { Authorization: `Bearer ${token}` }
     : {};
-  const parsed = parseDTQL((definition.request as ITextQueryRequest).text, {
+  const parsed = parseTugQLYaml((definition.request as ITextQueryRequest).text, {
     tables: config.tables,
   });
-  if (!isJoinedDTQLQuery(parsed))
+  if (!isJoinedTugQLQuery(parsed))
     throw new Error('The direct OVDB query must contain a join.');
   const relations: QueryRelation[] = [];
   const visit = (relation: QueryRelation): void => {
@@ -951,22 +986,26 @@ async function runFederatedQueryInternal(
       value: string,
     ): Promise<Data> => {
       const url = `${baseUrl}/v1/databases/${lookup.database}/records/${lookup.collection}/${encodeURIComponent(value)}`;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // A self-retrying fetch already waits out transient and pending-mount answers (about 110 s in total):
+      // one attempt here, so the waits are never multiplied by this loop.
+      const selfRetrying = isSelfRetryingFetch(httpFetch);
+      const attempts = selfRetrying ? 1 : 3;
+      for (let attempt = 0; attempt < attempts; attempt++) {
         signal?.throwIfAborted();
         const timeout = new AbortController();
-        const timer = setTimeout(() => timeout.abort(), 15000);
+        const timer = setTimeout(() => timeout.abort(), selfRetrying ? 120000 : 15000);
         try {
-          const response = await httpFetch(url, {
+          const response = await nativeQueryFetch(httpFetch, url, {
             headers: { Accept: 'application/json', ...authHeaders },
             redirect: 'error',
             signal: signal
               ? AbortSignal.any([signal, timeout.signal])
               : timeout.signal,
-          });
+          }, 'query_execution', true);
           if (!response.ok) {
             if (
               [408, 429, 502, 503, 504].includes(response.status) &&
-              attempt < 2
+              attempt < attempts - 1
             ) {
               await retryDelay(attempt, signal);
               continue;
@@ -986,8 +1025,12 @@ async function runFederatedQueryInternal(
           return record.data;
         } catch (error) {
           signal?.throwIfAborted();
-          if (attempt === 2) throw error;
-          if (!timeout.signal.aborted && !(error instanceof TypeError))
+          if (attempt === attempts - 1) throw error;
+          if (
+            !timeout.signal.aborted &&
+            !(error instanceof TypeError) &&
+            nativeQueryDiagnostic(error)?.reason !== 'network'
+          )
             throw error;
           await retryDelay(attempt, signal);
         } finally {
@@ -1094,6 +1137,85 @@ async function runFederatedQueryInternal(
             }
           : {}),
       });
+      if (relation.schema) {
+        // A native PostgreSQL mount answers a schema-qualified read whole and refuses
+        // the snapshot paging headers (422 snapshot_unsupported), so ask once for the
+        // bounded result instead of opening a paged snapshot. The server returns at
+        // most NATIVE_POSTGRES_WHOLE_READ_ROWS rows; a read that could be cut there is
+        // refused rather than treated as the whole source.
+        const requested = Math.min(remaining ?? NATIVE_POSTGRES_WHOLE_READ_ROWS, NATIVE_POSTGRES_WHOLE_READ_ROWS);
+        const capped = remaining === undefined || remaining > NATIVE_POSTGRES_WHOLE_READ_ROWS;
+        stage = 'preparing';
+        report();
+        const response = await nativeQueryFetch(
+          httpFetch,
+          `${baseUrl}/v1/databases/${encodeURIComponent(relation.database || '')}/tugql`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/yaml',
+              Accept: 'application/json',
+              ...authHeaders,
+            },
+            body: JSON.stringify({
+              ...(JSON.parse(body) as Record<string, unknown>),
+              limit: requested,
+            }),
+            redirect: 'error',
+            signal,
+          },
+          'query_execution',
+          true,
+        );
+        if (response.status === 413)
+          throw new Error(
+            `OVDB ${relation.database} source exceeds the server limit.`,
+          );
+        if (!response.ok)
+          throw new Error(
+            `OVDB ${relation.database} query failed (${response.status}).`,
+          );
+        let whole: { readonly records?: unknown; readonly complete?: unknown };
+        try {
+          whole = strictJson(await response.text()) as typeof whole;
+        } catch {
+          throw new Error(`OVDB ${relation.database} returned an invalid result.`);
+        }
+        if (!whole || typeof whole !== 'object' || Array.isArray(whole))
+          throw new Error(`OVDB ${relation.database} returned an invalid result.`);
+        if (!rightsHandledByTransport) rights.accept({ database: relation.database as string, name: relation.name }, whole as unknown as Record<string, unknown>);
+        if (
+          !Array.isArray(whole.records) ||
+          whole.complete !== true ||
+          whole.records.length > requested
+        )
+          throw new Error(
+            `OVDB ${relation.database} returned an invalid result.`,
+          );
+        if (capped && whole.records.length === requested)
+          throw new Error(
+            `OVDB ${relation.database} ${relation.name} has more rows than one PostgreSQL read returns (${NATIVE_POSTGRES_WHOLE_READ_ROWS}). Add a scan limit to this source.`,
+          );
+        // Relational rows carry no OVDB record key; their position keys them within this read.
+        const records = (whole.records as readonly OvdbRecord[]).map(
+          (record, index): OvdbRecord => ({
+            ...record,
+            key: typeof record?.key === 'string' ? record.key : `#${index}`,
+          }),
+        );
+        rowsLoaded += records.length;
+        stage = 'loading';
+        report();
+        yield { records };
+        observer?.onSourceLoaded?.({
+          database: relation.database || '',
+          name: relation.name,
+          rows: records.length,
+          requests: 1,
+          elapsedMs: performance.now() - sourceStarted,
+        });
+        return;
+      }
       try {
         for (;;) {
           signal?.throwIfAborted();
@@ -1101,8 +1223,9 @@ async function runFederatedQueryInternal(
             stage = 'preparing';
             report();
           }
-          const response = await httpFetch(
-            `${baseUrl}/v1/databases/${encodeURIComponent(relation.database || '')}/dtql`,
+          const response = await nativeQueryFetch(
+            httpFetch,
+            `${baseUrl}/v1/databases/${encodeURIComponent(relation.database || '')}/tugql`,
             {
               method: 'POST',
               headers: {
@@ -1116,6 +1239,8 @@ async function runFederatedQueryInternal(
               redirect: 'error',
               signal,
             },
+            'query_execution',
+            true,
           );
           if (response.status === 410)
             throw new Error(
@@ -1186,7 +1311,7 @@ async function runFederatedQueryInternal(
           // Use a fresh signal because cancellation must not abort the release request.
           try {
             await httpFetch(
-              `${baseUrl}/v1/databases/${encodeURIComponent(relation.database || '')}/dtql`,
+              `${baseUrl}/v1/databases/${encodeURIComponent(relation.database || '')}/tugql`,
               {
                 method: 'POST',
                 headers: {
@@ -1385,7 +1510,7 @@ async function runFederatedQueryInternal(
     let records: QueryPage<Data>['records'];
     if (pagedJoin && !config.bounds?.runtime) {
       if (onOutputPage) {
-        let pages: AsyncIterable<QueryPage<Data>> = executeJoinedDTQLQueryPages(
+        let pages: AsyncIterable<QueryPage<Data>> = executeJoinedTugQLQueryPages(
           parsed,
           mode === 'visible'
             ? ({
@@ -1401,7 +1526,7 @@ async function runFederatedQueryInternal(
         return pagedResponse();
       }
       const paged: QueryPage<Data>['records'][number][] = [];
-      for await (const page of executeJoinedDTQLQueryPages(
+      for await (const page of executeJoinedTugQLQueryPages(
         parsed,
         executionOptions,
       ))
@@ -1409,7 +1534,7 @@ async function runFederatedQueryInternal(
       records = paged;
     } else {
       records = (
-        await executeJoinedDTQLQuery(
+        await executeJoinedTugQLQuery(
           executorFor(parsed.from),
           parsed,
           executionOptions,

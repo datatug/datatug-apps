@@ -42,9 +42,9 @@
   width: 100%;
   max-width: none;
   margin: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  border: 1px solid var(--ion-border-color, #d7d8da);
+  border-radius: 8px;
+  box-shadow: var(--ion-card-box-shadow);
 }
 .author-card ion-card-header {
   padding: 0;
@@ -52,6 +52,9 @@
 }
 .author-card ion-card-content {
   padding: 0;
+}
+@media (max-width: 991px) {
+  .results-placement { display: none; }
 }
 .author-card-title-row {
   --min-height: 2.75rem;
@@ -366,4 +369,10 @@
     margin: 0;
     --padding-start: 0;
   }
+}
+
+.query-read-only-note-link {
+  margin-left: 0.25rem;
+  color: var(--ion-color-primary);
+  text-decoration: underline;
 }

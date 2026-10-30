@@ -3,6 +3,7 @@ import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
 import { ENABLE_EMPTY_SHELL_PAGES } from '../../../core/feature-flags';
 import {
+  IonBadge,
   IonButton,
   IonButtons,
   IonIcon,
@@ -34,16 +35,26 @@ import {
   incidentProjectRouteScope,
 } from '../../../incidents/incident-navigation';
 import { PRODUCT_PROFILE } from '@datatug/product-profiles';
-import { projectPageHref } from '../../../nav/project-page-href';
+import {
+  projectPageHref,
+  projectRouterCommands,
+  type ProjectRouterCommand,
+} from '../../../nav/project-page-href';
 import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
 import { addIcons } from 'ionicons';
 import {
+  briefcaseOutline,
   chatbubblesOutline,
   idCardOutline,
   warningOutline,
 } from 'ionicons/icons';
 
-addIcons({ chatbubblesOutline, idCardOutline, warningOutline });
+addIcons({
+  briefcaseOutline,
+  chatbubblesOutline,
+  idCardOutline,
+  warningOutline,
+});
 
 interface IProjectTopLevelPage {
   path: ProjectTopLevelPage;
@@ -56,7 +67,13 @@ interface IProjectTopLevelPage {
 @Component({
   selector: 'sneat-datatug-project-menu-top',
   templateUrl: './project-menu-top.component.html',
+  // Each item sits in its own ion-menu-toggle, so the shared `.last-child-no-border`
+  // (ion-item:last-child) would match every item; drop the line under the last one only.
+  styles: [
+    'ion-menu-toggle:last-of-type > ion-item { --border-width: 0; --inner-border-width: 0; }',
+  ],
   imports: [
+    IonBadge,
     IonItem,
     IonMenuToggle,
     RouterLink,
@@ -173,7 +190,10 @@ export class ProjectMenuTopComponent implements OnDestroy {
     },
     ...ProjectMenuTopComponent.sortProjectPages([
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
+      { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
+      { path: 'watch', title: 'Watch', icon: 'eye-outline' },
       { path: 'incidents', title: 'Incidents', icon: 'warning-outline' },
+      { path: 'work', title: 'Work items', icon: 'briefcase-outline' },
       {
         path: 'sessions',
         title: 'Sessions',
@@ -204,12 +224,6 @@ export class ProjectMenuTopComponent implements OnDestroy {
         title: 'Boards',
         icon: 'easel-outline',
         count: (proj) => proj?.boards?.length,
-      },
-      {
-        path: 'entities',
-        title: 'Entities',
-        icon: 'book-outline',
-        count: (proj) => proj?.entities?.length,
       },
       {
         path: 'meanings',
@@ -265,9 +279,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
   constructor() {
     const syncSession = () => {
       this.currentUrl.set(this.router?.url || location.href);
-      const parsed = this.router
-        ? parseProjectUrl(this.router.url.split('?')[0])
-        : undefined;
+      const parsed = this.router ? parseProjectUrl(this.router.url) : undefined;
       this.inSessionWorkspace.set(
         !!parsed?.ok && /^\/sessions\/[^/]+(?:\/|$)/.test(parsed.rest),
       );
@@ -327,12 +339,12 @@ export class ProjectMenuTopComponent implements OnDestroy {
     return isCanonicalPublicDemo(this.project?.ref);
   }
 
-  incidentsProjectRoute(): string {
+  incidentsProjectRoute(): ProjectRouterCommand[] {
     const projectRef = this.project?.ref;
     if (projectRef) {
-      return projectPageHref(projectRef, 'incidents').split('?')[0];
+      return projectRouterCommands(projectPageHref(projectRef, 'incidents'));
     }
-    return '/incidents';
+    return ['/incidents'];
   }
 
   projectPageRoute(page: ProjectTopLevelPage): UrlTree | string {
@@ -351,7 +363,9 @@ export class ProjectMenuTopComponent implements OnDestroy {
           'quick-search',
           'queries',
           'checks',
+          'watch',
           'detective',
+          'work',
           'sessions',
           'boards',
           'cards',

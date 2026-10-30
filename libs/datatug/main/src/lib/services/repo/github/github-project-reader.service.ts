@@ -1,10 +1,15 @@
 import { IEnvironmentPresentation } from '../../../models/definition/environments';
-import { Injectable, InjectionToken, inject } from '@angular/core';
+import { DestroyRef, Injectable, InjectionToken, inject } from '@angular/core';
 import { Observable, defer, forkJoin, from, of, throwError } from 'rxjs';
 import { map, mergeMap, switchMap, toArray } from 'rxjs/operators';
 import { IParameterDef } from '../../../models/definition/parameter';
 import type { IQueryDef } from '../../../models/definition/query-def';
 import { IRecordsetDef } from '../../../models/definition/recordset';
+import {
+  IQueryBodyFile,
+  selectTugqlBodyFile,
+  TugqlBodyRepresentation,
+} from './query-body-files';
 import {
   GITHUB_DEFAULT_BRANCH_REF,
   GithubProjectIdError,
@@ -17,8 +22,18 @@ import {
   GITHUB_MIRROR_HOST,
   GITHUB_RAW_HOST,
   GithubFetch,
+  GithubOutcome,
   githubGet,
 } from './github-http';
+import {
+  ANONYMOUS_GITHUB_IDENTITY,
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+  GITHUB_USER_TOKEN,
+  githubIdentity,
+  usableGithubToken,
+} from './github-user-token';
+import { GITHUB_API_MEMORY } from './github-api-memory';
 import {
   GITHUB_RESOLVE_TTL_MS,
   GithubSetTimer,
@@ -166,6 +181,8 @@ export interface IGithubWireQueryItem {
   title?: string;
   type: string;
   text?: string;
+  /** Set by the GitHub reader from the body file name; see ./query-body-files.ts. */
+  representation?: 'text' | 'yaml';
   draft?: boolean;
   connectionId?: string;
   parameters?: IParameterDef[];
@@ -334,6 +351,13 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
 /** The listing of a commit is kept in the file cache under this name; no file path can be it (`#` is encoded). */
 const TREE_CACHE_PATH = '#tree';
+/** The cache entry of a listing GitHub answered in full (not truncated): what an inventory that must be complete reads. */
+const COMPLETE_TREE_CACHE_PATH = '#complete-tree-v1';
+/**
+ * How many listings at a commit this page keeps in memory: a listing at a commit never changes, so a second reader of
+ * it (the quick search's complete inventory, the meanings of the project at its own commit) asks GitHub nothing.
+ */
+const MAX_PINNED_TREES_IN_MEMORY = 4;
 
 /** The file that makes a folder a project. A project that is not there yet is not remembered as absent. */
 const PROJECT_FILE_NAME = 'datatug-project.json';
@@ -398,7 +422,18 @@ function startRead<T>(
 }
 
 /** Everything read for one `owner/repo@ref` during this page load: one commit, one listing, the files. */
+/**
+ * Who a read asks GitHub as: anonymous, or the signed-in user (by the fingerprint of the token, never the token in a
+ * key). Every answer of `api.github.com` is kept for its own identity only: a listing read with a token (which may be
+ * of a private repository) is never served to another identity, and is never written to the persistent cache.
+ */
+interface IGithubAuth {
+  readonly identity: string;
+  readonly token?: string;
+}
+
 interface IGithubSession {
+  readonly auth: IGithubAuth;
   readonly org: string;
   readonly repo: string;
   readonly ref?: string;
@@ -464,6 +499,37 @@ interface IGithubSession {
 export class GithubProjectReaderService {
   private readonly fetchFn = inject(GITHUB_FETCH);
   private readonly now = inject(GITHUB_CLOCK);
+  /** The signed-in user's GitHub token, when there is one: sent with the two `api.github.com` calls of a read. */
+  private readonly userToken = inject(GITHUB_USER_TOKEN);
+  /** The anonymous limit and the conditional answers, remembered across page loads (see `github-api-memory.ts`). */
+  private readonly apiMemory = inject(GITHUB_API_MEMORY);
+  /**
+   * Listing calls by address: one call however many ask at once, and an answer at a commit (immutable) kept for the
+   * page, bounded by {@link MAX_PINNED_TREES_IN_MEMORY}. Anything else is dropped once answered.
+   */
+  private readonly treeCalls = new Map<string, Promise<GithubOutcome>>();
+  /** The identity of the last read: when it changes (sign-out, another account), what the old one read is dropped. */
+  private lastIdentity = ANONYMOUS_GITHUB_IDENTITY;
+
+  constructor() {
+    // Sign-out, another account, or a replaced/forgotten/refused credential:
+    // what the old token read goes now, not at the next read. The app identity
+    // can stay the same across the last three, so the token identity is what
+    // the handler re-reads.
+    const signedOut = () => {
+      this.apiMemory.dropConditional();
+      void this.auth();
+    };
+    globalThis.addEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
+    globalThis.addEventListener?.(GITHUB_AUTHORITY_CHANGED_EVENT, signedOut);
+    inject(DestroyRef).onDestroy(() => {
+      globalThis.removeEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
+      globalThis.removeEventListener?.(
+        GITHUB_AUTHORITY_CHANGED_EVENT,
+        signedOut,
+      );
+    });
+  }
   // A cache that does not answer is no cache (see `guardGithubFileStore`): no read waits for it for long.
   private readonly store = guardGithubFileStore(
     inject(GITHUB_FILE_STORE),
@@ -471,6 +537,7 @@ export class GithubProjectReaderService {
   );
 
   private readonly sessions = new Map<string, IGithubSession>();
+  private readonly modificationCalls = new WeakMap<IGithubSession, Map<string, Promise<string | undefined>>>();
   /**
    * The answer of asking again about each remembered commit that was doubted: whether the visit moved to another
    * commit or the commit stands. Asked once per commit, whoever doubts it and however often, once GitHub has answered:
@@ -494,7 +561,7 @@ export class GithubProjectReaderService {
     const repoKey = `${org}/${repo}`.toLowerCase();
     this.generations.set(repoKey, this.generation(repoKey) + 1);
     for (const key of [...this.sessions.keys()]) {
-      if (key.startsWith(`${repoKey}@`)) {
+      if (key.slice(key.indexOf('|') + 1).startsWith(`${repoKey}@`)) {
         this.sessions.delete(key);
       }
     }
@@ -509,29 +576,59 @@ export class GithubProjectReaderService {
   // The commit: one per repo and ref, resolved once
   // ---------------------------------------------------------------------
 
-  private sessionKey(id: IGithubProjectId): string {
-    return `${id.org}/${id.repo}@${id.ref ?? GITHUB_DEFAULT_BRANCH_REF}`;
+  private sessionKey(id: IGithubProjectId, auth: IGithubAuth): string {
+    return `${auth.identity}|${id.org}/${id.repo}@${id.ref ?? GITHUB_DEFAULT_BRANCH_REF}`;
+  }
+
+  /**
+   * Who reads now. When that is no longer who read before (signed out, another account, a refused token), everything
+   * read with the earlier token is dropped from memory: its visits and its listings. Anonymous reads are kept.
+   */
+  private auth(): IGithubAuth {
+    const token = usableGithubToken(this.userToken());
+    const identity = githubIdentity(token);
+    if (identity !== this.lastIdentity) {
+      this.dropIdentity(this.lastIdentity);
+      this.lastIdentity = identity;
+    }
+    return token ? { identity, token } : { identity };
+  }
+
+  /** Drops what was read as `identity` (never the anonymous reads, which anyone may be served). */
+  public dropIdentity(identity: string): void {
+    if (identity === ANONYMOUS_GITHUB_IDENTITY) return;
+    this.apiMemory.dropConditional(identity);
+    for (const key of [...this.sessions.keys()]) {
+      if (key.startsWith(`${identity}|`)) this.sessions.delete(key);
+    }
+    for (const key of [...this.treeCalls.keys()]) {
+      if (key.startsWith(`${identity}|`)) this.treeCalls.delete(key);
+    }
   }
 
   /**
    * Changes whenever the commit this visit reads a project at is replaced: the visit moved to another commit (GitHub,
-   * asked again, named one), or the repository was forgotten. A caller that keeps something it read (the summary of
-   * the project) drops it when this is not what it was when it read it. Read-only: starts nothing. Throws for an id that
-   * is not valid.
+   * asked again, named one), the repository was forgotten, or who reads changed (a sign-in, a sign-out, another
+   * account: what one identity read is never kept for another). A caller that keeps something it read (the summary of
+   * the project, the quick-search snapshot) drops it when this is not what it was when it read it. Starts no read.
+   * Throws for an id that is not valid.
    */
   public visitEpoch(projectId: string): string {
     const id = readableId(projectId);
     const repoKey = `${id.org}/${id.repo}`.toLowerCase();
-    const session = this.sessions.get(this.sessionKey(id));
-    return `${this.generation(repoKey)}.${session?.epoch ?? 0}`;
+    const auth = this.auth();
+    const session = this.sessions.get(this.sessionKey(id, auth));
+    return `${auth.identity}.${this.generation(repoKey)}.${session?.epoch ?? 0}`;
   }
 
   private session(id: IGithubProjectId): IGithubSession {
-    const key = this.sessionKey(id);
+    const auth = this.auth();
+    const key = this.sessionKey(id, auth);
     let session = this.sessions.get(key);
     if (!session) {
-      const resolve = (fresh: boolean) => this.resolveCommit(id, fresh);
+      const resolve = (fresh: boolean) => this.resolveCommit(id, fresh, auth);
       session = {
+        auth,
         org: id.org,
         repo: id.repo,
         ref: id.ref,
@@ -550,6 +647,7 @@ export class GithubProjectReaderService {
   private async resolveCommit(
     id: IGithubProjectId,
     fresh: boolean,
+    auth: IGithubAuth,
   ): Promise<IGithubResolvedCommit> {
     const { org, repo, ref } = id;
     if (ref && COMMIT_SHA.test(ref)) {
@@ -561,7 +659,11 @@ export class GithubProjectReaderService {
     const memoKey = `${org}/${repo}@${ref ?? GITHUB_DEFAULT_BRANCH_REF}`;
     const repoKey = `${org}/${repo}`.toLowerCase();
     const generation = this.generation(repoKey);
-    const memo = fresh ? undefined : await this.store.getResolved(memoKey);
+    // The persistent memory of resolved commits is the anonymous reader's only: an answer given to a token (it may be
+    // of a private repository) is neither read from it nor written to it.
+    const persist = !auth.token;
+    const memo =
+      fresh || !persist ? undefined : await this.store.getResolved(memoKey);
     const now = this.now();
     if (memo) {
       const age = now - memo.at;
@@ -577,19 +679,22 @@ export class GithubProjectReaderService {
         accept: 'application/vnd.github.sha',
         detectMoved: true,
         timeoutMs: GITHUB_RESOLVE_TIMEOUT_MS,
+        token: auth.token,
+        memory: this.apiMemory,
+        now: this.now,
       },
     );
     if (out.kind === 'ok') {
       const sha = out.text.trim().toLowerCase();
       if (COMMIT_SHA.test(sha)) {
-        if (this.generation(repoKey) === generation) {
+        if (persist && this.generation(repoKey) === generation) {
           // Not when the repository was forgotten while this was asking: the answer is of the visit, not the memory.
           await this.store.putResolved(memoKey, { sha, at: now });
         }
         return { state: 'resolved', sha, remembered: false };
       }
     } else if (out.kind === 'moved' || out.kind === 'missing') {
-      if (fresh || memo) {
+      if (persist && (fresh || memo)) {
         // GitHub has answered that there is no such ref (or that the repository moved): what was remembered of it is
         // of no use. Only now, and only this ref's.
         await this.store.dropResolved(memoKey);
@@ -795,14 +900,16 @@ export class GithubProjectReaderService {
     )
       throw new Error('Complete project inventory unavailable');
     const treeCachePath = requireComplete
-      ? '#complete-tree-v1'
+      ? COMPLETE_TREE_CACHE_PATH
       : TREE_CACHE_PATH;
     if (commit.state === 'missing' || commit.state === 'moved') {
       return [];
     }
-    const commitKey = commit.sha
-      ? `${session.org}/${session.repo}@${commit.sha}`
-      : undefined;
+    // A listing asked with a token stays in this page's memory, for that identity only (see `IGithubAuth`).
+    const commitKey =
+      commit.sha && !session.auth.token
+        ? `${session.org}/${session.repo}@${commit.sha}`
+        : undefined;
     if (commitKey) {
       const hit = await this.store.getFile(commitKey, treeCachePath);
       const kept = hit?.text ? readCachedTree(hit.text) : undefined;
@@ -811,30 +918,32 @@ export class GithubProjectReaderService {
       }
     }
     const revision = commit.sha ?? session.ref ?? GITHUB_DEFAULT_BRANCH_REF;
-    const out = await githubGet(
-      this.fetchFn,
+    const out = await this.treeCall(
       `https://${GITHUB_API_HOST}/repos/${session.org}/${session.repo}/git/trees/${encodeURIComponent(revision)}?recursive=1`,
-      { maxBytes: MAX_TREE_BYTES, detectMoved: true },
+      !!commit.sha,
+      session.auth,
     );
     switch (out.kind) {
       case 'ok': {
         const response = JSON.parse(out.text) as IGithubGitTreeResponse;
-        if (
-          requireComplete &&
-          (response.truncated !== false ||
-            !Array.isArray(response.tree) ||
-            !response.tree.every(isTreeEntry))
-        )
+        const complete =
+          response.truncated === false &&
+          Array.isArray(response.tree) &&
+          response.tree.every(isTreeEntry);
+        if (requireComplete && !complete)
           throw new Error('Complete project inventory unavailable');
         const tree = (response.tree || []).map(({ path, type }) => ({
           path,
           type,
         }));
         if (commitKey) {
-          await this.store.putFile(commitKey, treeCachePath, {
-            text: JSON.stringify(tree),
-            bytes: out.bytes,
-          });
+          // One call answers both listings: the complete one is kept too when GitHub gave it in full, so an inventory
+          // that must be complete (the quick search) is not asked of GitHub a second time, now or on a later visit.
+          const kept = { text: JSON.stringify(tree), bytes: out.bytes };
+          await this.store.putFile(commitKey, TREE_CACHE_PATH, kept);
+          if (complete) {
+            await this.store.putFile(commitKey, COMPLETE_TREE_CACHE_PATH, kept);
+          }
         }
         return tree;
       }
@@ -872,6 +981,42 @@ export class GithubProjectReaderService {
       default:
         throw new GithubReadError('the project listing', [GITHUB_API_HOST]);
     }
+  }
+
+  /**
+   * The listing call at `url`: shared by every reader that asks while it is on its way, and kept for the page when it
+   * is at a commit (`pinned`) and GitHub answered it. Carries the user's token, when there is one.
+   */
+  private treeCall(
+    url: string,
+    pinned: boolean,
+    auth: IGithubAuth,
+  ): Promise<GithubOutcome> {
+    const key = `${auth.identity}|${url}`;
+    const known = this.treeCalls.get(key);
+    if (known) {
+      return known;
+    }
+    const call = githubGet(this.fetchFn, url, {
+      maxBytes: MAX_TREE_BYTES,
+      detectMoved: true,
+      token: auth.token,
+      memory: this.apiMemory,
+      now: this.now,
+    });
+    this.treeCalls.set(key, call);
+    void call.then((out) => {
+      if (!pinned || out.kind !== 'ok') {
+        if (this.treeCalls.get(key) === call) this.treeCalls.delete(key);
+        return;
+      }
+      const pinnedUrls = [...this.treeCalls.keys()];
+      while (this.treeCalls.size > MAX_PINNED_TREES_IN_MEMORY && pinnedUrls.length) {
+        const oldest = pinnedUrls.shift() as string;
+        if (oldest !== key) this.treeCalls.delete(oldest);
+      }
+    });
+    return call;
   }
 
   /**
@@ -966,7 +1111,12 @@ export class GithubProjectReaderService {
       return undefined;
     }
     const { org, repo } = session;
-    const commitKey = commit.sha ? `${org}/${repo}@${commit.sha}` : undefined;
+    // A visit read with a token neither reads nor writes the persistent cache: its commit may be of a private
+    // repository (see `IGithubAuth`). The file host is not API-limited, so this costs no `api.github.com` call.
+    const commitKey =
+      commit.sha && !session.auth.token
+        ? `${org}/${repo}@${commit.sha}`
+        : undefined;
     if (commitKey) {
       const hit = await this.store.getFile(commitKey, path);
       if (hit) {
@@ -1112,7 +1262,7 @@ export class GithubProjectReaderService {
     }
   }
 
-  /** Same as {@link getRawJson}, but for a plain-text body (a query's `.sql`/`.dtql`/`.http` sidecar). */
+  /** Same as {@link getRawJson}, but for a plain-text body (a query's `.sql`/`.tugql`/`.tugql.yaml`/`.http` sidecar). */
   public getRawText(
     projectId: string,
     relativePath: string,
@@ -1362,12 +1512,46 @@ export class GithubProjectReaderService {
     }));
   }
 
+  /** Last commit touching this exact file at the same immutable revision as its contents. */
+  public getFileModifiedAt(projectId: string, relativePath: string): Observable<string | undefined> {
+    return defer(() => {
+      const id = readableId(projectId);
+      const path = decodeURIComponent(projectFilePath(id.folder, relativePath));
+      const session = this.session(id);
+      let calls = this.modificationCalls.get(session);
+      if (!calls) { calls = new Map(); this.modificationCalls.set(session, calls); }
+      let pending = calls.get(path);
+      if (!pending) {
+        pending = (async () => {
+          const commit = await session.commit;
+          if (!('sha' in commit) || !commit.sha) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          const params = new URLSearchParams({ path, sha: commit.sha, per_page: '1' });
+          const response = await githubGet(this.fetchFn, `https://${GITHUB_API_HOST}/repos/${id.org}/${id.repo}/commits?${params}`, {
+            maxBytes: 64 * 1024, detectMoved: true, token: session.auth.token,
+            memory: this.apiMemory, now: this.now,
+          });
+          if (this.auth().identity !== session.auth.identity || this.session(id) !== session) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (response.kind === 'refused') throw new Error(GITHUB_RATE_LIMIT_MESSAGE);
+          if (response.kind !== 'ok') throw new GithubReadError(path, [GITHUB_API_HOST]);
+          const entries: unknown = JSON.parse(response.text);
+          if (!Array.isArray(entries)) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          if (!entries.length) return undefined;
+          const date = entries[0]?.commit?.committer?.date;
+          if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(date) || !Number.isFinite(Date.parse(date))) throw new GithubReadError(path, [GITHUB_API_HOST]);
+          return date;
+        })().catch(error => { calls?.delete(path); throw error; });
+        calls.set(path, pending);
+      }
+      return from(pending);
+    });
+  }
+
   // ---------------------------------------------------------------------
   // Queries
   // ---------------------------------------------------------------------
 
   /** File-name suffixes this reader recognizes as a query DEFINITION file
-   * (as opposed to a sidecar body file like `.sql`/`.dtql`/`.http`, or a
+   * (as opposed to a sidecar body file like `.sql`/`.tugql`/`.http`, or a
    * body file that happens to share a definition's own stem, e.g. the
    * legacy `<id>.sql` next to `<id>.sql.json`). Deliberately wider than
    * datatug-cli's own `all_queries`/`get_query` (which only recognize
@@ -1390,25 +1574,25 @@ export class GithubProjectReaderService {
     return name.slice(0, -'.sql.json'.length);
   }
 
-  /** The sidecar BODY file for one definition file — `<id>.query.json` ->
-   * `<id>.query.<ext>` (ext from `type`: sql/dtql/http); `<id>.sql.json` ->
-   * `<id>.sql` (the def filename itself, minus only the trailing `.json` —
-   * the legacy convention already spells the body's own extension into its
-   * "sql" segment). */
-  private static bodyFileNameFor(defFileName: string, type: string): string {
+  /** The sidecar BODY file for one definition file — `<id>.sql.json` ->
+   * `<id>.sql` (the legacy convention spells the body's own extension into
+   * its "sql" segment); a TugQL `<id>.query.json` -> the one
+   * body file {@link selectTugqlBodyFile} picks from the sibling file names;
+   * otherwise `<id>.query.http` for HTTP and `<id>.query.sql` for the rest.
+   */
+  private static bodyFileFor(
+    defFileName: string,
+    type: string,
+    siblingFileNames: ReadonlySet<string>,
+  ): IQueryBodyFile {
     if (defFileName.endsWith('.sql.json')) {
-      return defFileName.slice(0, -'.json'.length);
+      return { fileName: defFileName.slice(0, -'.json'.length) };
     }
     const stem = defFileName.slice(0, -'.json'.length);
-    const ext =
-      type === 'HTTP'
-        ? 'http'
-        : type === 'TugQL'
-          ? 'tugql'
-          : type === 'DTQL'
-            ? 'dtql'
-            : 'sql';
-    return `${stem}.${ext}`;
+    if (type === 'TugQL') {
+      return selectTugqlBodyFile(stem, siblingFileNames);
+    }
+    return { fileName: `${stem}.${type === 'HTTP' ? 'http' : 'sql'}` };
   }
 
   /** The full, recursively-nested query folder tree under `queries/` — one
@@ -1418,8 +1602,9 @@ export class GithubProjectReaderService {
    * matching datatug-cli's own `all_queries` (queries.service.ts's own doc
    * comment: "text is absent from all_queries' own response") — so this one
    * call stays cheap (one raw fetch per DEFINITION file only, no body
-   * fetches) and the query PAGE ({@link getQuery}) remains the only place a
-   * body is ever read. */
+   * fetches). A body is read only through {@link getQuery}: by the query page,
+   * and on demand by a query row's hover preview (one query at a time, after a
+   * hover-intent delay, cached per project by `QueryTextPreviewService`). */
   public getQueriesFolder(
     projectId: string,
   ): Observable<IGithubWireQueryFolder> {
@@ -1615,21 +1800,48 @@ export class GithubProjectReaderService {
           switchMap((def) => {
             const bareId = GithubProjectReaderService.defFileBareId(fileName);
             const type = def?.type || 'SQL';
-            const bodyFileName = GithubProjectReaderService.bodyFileNameFor(
-              fileName,
-              type,
+            const siblingPrefix = `${queriesPrefix}${folderName ? `${folderName}/` : ''}`;
+            const siblings = new Set(
+              tree
+                .filter(
+                  (entry) =>
+                    entry.type === 'blob' &&
+                    entry.path.startsWith(siblingPrefix) &&
+                    !entry.path.slice(siblingPrefix.length).includes('/'),
+                )
+                .map((entry) => entry.path.slice(siblingPrefix.length)),
             );
-            const bodyRelPath = folderName
-              ? `queries/${folderName}/${bodyFileName}`
-              : `queries/${bodyFileName}`;
-            return this.getRawText(projectId, bodyRelPath).pipe(
+            let body: IQueryBodyFile;
+            try {
+              body = GithubProjectReaderService.bodyFileFor(fileName, type, siblings);
+            } catch (err) {
+              return throwError(() => err);
+            }
+            const bodyDir = folderName ? `queries/${folderName}/` : 'queries/';
+            // The tree names the body file, so no request is wasted. Only when the tree lists no TugQL body at all (a
+            // truncated tree) is the YAML form probed after a 404 of the text form.
+            const stem = fileName.slice(0, -'.json'.length);
+            const probeYaml =
+              type === 'TugQL' &&
+              body.representation === 'text' &&
+              !siblings.has(`${stem}.tugql`);
+            return this.readQueryBody(
+              projectId,
+              bodyDir,
+              probeYaml
+                ? [body, { fileName: `${stem}.tugql.yaml`, representation: 'yaml' }]
+                : [body],
+            ).pipe(
               map(
-                (text): IGithubWireQueryItem => ({
+                (body): IGithubWireQueryItem => ({
                   id: def?.id || bareId,
                   title: def?.title,
                   createdAt: def?.createdAt,
                   type,
-                  text,
+                  text: body.text,
+                  ...(body.representation
+                    ? { representation: body.representation }
+                    : {}),
                   ...(def?.connectionId
                     ? { connectionId: def.connectionId }
                     : {}),
@@ -1651,6 +1863,23 @@ export class GithubProjectReaderService {
           }),
         );
       }),
+    );
+  }
+
+  /** The first candidate body that is not a 404 (`text` undefined when every one is). Any other failure fails the
+   * read: the next candidate is tried only when this one is absent. */
+  private readQueryBody(
+    projectId: string,
+    bodyDir: string,
+    candidates: readonly IQueryBodyFile[],
+  ): Observable<{ readonly text?: string; readonly representation?: TugqlBodyRepresentation }> {
+    const [candidate, ...rest] = candidates;
+    return this.getRawText(projectId, `${bodyDir}${candidate.fileName}`).pipe(
+      switchMap((text) =>
+        text === undefined && rest.length
+          ? this.readQueryBody(projectId, bodyDir, rest)
+          : of({ text, representation: candidate.representation }),
+      ),
     );
   }
 }

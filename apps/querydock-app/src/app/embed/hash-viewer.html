@@ -1,0 +1,133 @@
+<ion-app>
+  <ion-content>
+    <main class="embed">
+      @if (loading()) {
+      <p role="status"><ion-spinner name="crescent" /> {{ labels.loading }}</p>
+      } @if (error()) {
+      <section class="invalid" role="alert">
+        <h1>{{ labels.invalid }}</h1>
+        <p>{{ error() }}</p>
+      </section>
+      } @if (snapshot(); as example) {
+      <header>
+        <div class="heading">
+          <h1>{{ example.title }}</h1>
+          <p class="engine">
+            {{ engines[example.engine] }} {{ example.engineVersion }}
+          </p>
+        </div>
+        <a
+          class="open"
+          [href]="openUrl()"
+          target="_blank"
+          rel="noopener noreferrer"
+          >{{ labels.open }}</a
+        >
+      </header>
+      @if (example.schemaSql) {
+      <details>
+        <summary>{{ labels.schema }}</summary>
+        <pre tabindex="0">{{ example.schemaSql }}</pre>
+      </details>
+      } @if (seedSql() || seedTables().length) {
+      <details>
+        <summary>{{ labels.seed }}</summary>
+        @if (seedSql()) {
+        <pre tabindex="0">{{ seedSql() }}</pre>
+        } @for (table of seedTables(); track table.table) {
+        <h2>{{ table.table }} <small>{{ example.seed.format }}</small></h2>
+        <pre tabindex="0">{{ table.content }}</pre>
+        }
+      </details>
+      } @if (query(); as active) {
+      <details open>
+        <summary>{{ labels.query }}</summary>
+        <pre tabindex="0" class="query">{{ active.sql }}</pre>
+      </details>
+      } @if (parameters().length) {
+      <fieldset class="parameters">
+        <legend>{{ labels.parameters }}</legend>
+        @for (parameter of parameters(); track parameter.name) {
+        <div class="parameter">
+          @if (parameter.type === 'null') {
+          <span>:{{ parameter.name }}</span>
+          <output>NULL</output>
+          } @else {
+          <label [for]="'p-' + parameter.name">:{{ parameter.name }}</label>
+          @if (parameter.type === 'boolean') {
+          <input
+            type="checkbox"
+            [id]="'p-' + parameter.name"
+            [checked]="inputs()[parameter.name] === true"
+            (change)="setInput(parameter.name, $any($event.target).checked)"
+          />
+          } @else {
+          <input
+            type="text"
+            [id]="'p-' + parameter.name"
+            [attr.inputmode]="parameter.type === 'number' ? 'decimal' : null"
+            [value]="inputs()[parameter.name]"
+            (input)="setInput(parameter.name, $any($event.target).value)"
+          />
+          } }
+          <small>{{ parameter.type }}</small>
+        </div>
+        }
+      </fieldset>
+      }
+      <div class="actions">
+        <ion-button (click)="run()" [disabled]="!!phase()"
+          >{{ labels.run }}</ion-button
+        >
+        @if (phase(); as current) {
+        <ion-button fill="outline" (click)="cancel()"
+          >{{ labels.cancel }}</ion-button
+        >
+        <p role="status">
+          <ion-spinner name="crescent" /> {{ labels[current] }}
+        </p>
+        } @else if (!result() && !runError()) {
+        <p class="hint">{{ labels.nothingRun }}</p>
+        }
+      </div>
+      @if (runError()) {
+      <p role="alert" class="run-error">{{ runError() }}</p>
+      } @if (result(); as output) {
+      <section class="results" [attr.aria-label]="labels.results">
+        <p class="summary">
+          {{ output.rows.length }} {{ labels.rows }} · {{
+          output.durationMs.toFixed(0) }} ms
+        </p>
+        @if (output.truncated) {
+        <p role="status">{{ labels.truncated }}</p>
+        }
+        <div class="grid" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                @for (column of output.columns; track $index) {
+                <th scope="col">
+                  {{ column.name }} <small>{{ column.type }}</small>
+                </th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of output.rows; track $index) {
+              <tr>
+                @for (cell of row; track $index) {
+                <td>{{ cellText(cell) }}</td>
+                }
+              </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (!output.rows.length) {
+        <p>{{ labels.empty }}</p>
+        }
+      </section>
+      } }
+    </main>
+  </ion-content>
+</ion-app>

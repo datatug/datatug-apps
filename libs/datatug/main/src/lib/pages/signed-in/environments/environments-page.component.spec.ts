@@ -10,10 +10,14 @@ import {
   inject,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { ErrorLogger } from '@sneat/core';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
-import { EnvironmentsPageComponent } from './environments-page.component';
+import {
+  EnvironmentsPageComponent,
+  environmentManagementNote,
+} from './environments-page.component';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
@@ -125,32 +129,33 @@ describe('Environments management', () => {
     read: vi.fn<ProjectEnvironmentStateService['read']>(),
     status: vi.fn<ProjectEnvironmentStateService['status']>(),
   };
+  const providers = () => [
+    provideMockErrorLogger(),
+    {
+      provide: DatatugNavContextService,
+      useValue: { currentProject: project },
+    },
+    {
+      provide: SneatAuthStateService,
+      useValue: {
+        authState: of({ status: 'authenticated', user: { uid: 'u1' } }),
+      },
+    },
+    {
+      provide: ProjectAssetsReadService,
+      useValue: { legacyEnvironments: vi.fn() },
+    },
+    { provide: ProjectEnvironmentStateService, useValue: api },
+    { provide: EnvironmentOperationRecoveryService, useValue: recovery },
+    { provide: DatatugNavService, useValue: nav },
+    { provide: ErrorLogger, useValue: { logError: vi.fn() } },
+  ];
   beforeEach(async () => {
     vi.clearAllMocks();
     stored = undefined;
     await TestBed.configureTestingModule({
       imports: [EnvironmentsPageComponent],
-      providers: [
-        provideMockErrorLogger(),
-        {
-          provide: DatatugNavContextService,
-          useValue: { currentProject: project },
-        },
-        {
-          provide: SneatAuthStateService,
-          useValue: {
-            authState: of({ status: 'authenticated', user: { uid: 'u1' } }),
-          },
-        },
-        {
-          provide: ProjectAssetsReadService,
-          useValue: { legacyEnvironments: vi.fn() },
-        },
-        { provide: ProjectEnvironmentStateService, useValue: api },
-        { provide: EnvironmentOperationRecoveryService, useValue: recovery },
-        { provide: DatatugNavService, useValue: nav },
-        { provide: ErrorLogger, useValue: { logError: vi.fn() } },
-      ],
+      providers: providers(),
     })
       .overrideComponent(EnvironmentsPageComponent, {
         set: {
@@ -182,6 +187,71 @@ describe('Environments management', () => {
     expect(document.activeElement).toBe(
       fixture.nativeElement.querySelector('input'),
     );
+  });
+  it('lists environments in project order, then filters and sorts A-Z on request', async () => {
+    await TestBed.overrideComponent(EnvironmentsPageComponent, {
+      set: {
+        template: `@for (environment of visibleEnvironments(); track environment.id) { <i data-testid="row">{{environment.id}}</i> }`,
+      },
+    }).compileComponents();
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    const page = fixture.componentInstance as unknown as {
+      filter: { set(value: string): void };
+      sort: { set(value: string): void };
+      direction: { set(value: 'asc' | 'desc'): void };
+    };
+    fixture.detectChanges();
+    response.next({ state, items: state.environments });
+    await fixture.whenStable();
+    const ids = () =>
+      [...fixture.nativeElement.querySelectorAll('[data-testid="row"]')].map(
+        (row) => (row as HTMLElement).textContent,
+      );
+    expect(ids()).toEqual(['prod', 'local']);
+
+    page.sort.set('name');
+    await fixture.whenStable();
+    expect(ids()).toEqual(['local', 'prod']);
+
+    page.direction.set('desc');
+    await fixture.whenStable();
+    expect(ids()).toEqual(['prod', 'local']);
+
+    page.filter.set('LOC');
+    await fixture.whenStable();
+    expect(ids()).toEqual(['local']);
+  });
+  it('renders the real list card: count, name sort and a filter with no matches', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [EnvironmentsPageComponent],
+      providers: [provideRouter([]), ...providers()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    fixture.detectChanges();
+    response.next({ state, items: state.environments });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const rows = () =>
+      [...el.querySelectorAll('[data-testid="environment-list-item"]')].map(
+        (row) => row.textContent?.trim(),
+      );
+    expect(
+      el.querySelector('[data-testid="list-card-count"]')?.textContent,
+    ).toContain('2');
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toContain('prod');
+    const page = fixture.componentInstance as unknown as {
+      filter: { set(value: string): void };
+    };
+    page.filter.set('zzz');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(rows()).toHaveLength(0);
+    expect(
+      el.querySelector('[data-testid="list-card-no-matches"]'),
+    ).not.toBeNull();
   });
   it('repaints asynchronously and preserves canonical custom order with compact safety metadata', async () => {
     const fixture = TestBed.createComponent(EnvironmentsPageComponent);
@@ -313,5 +383,103 @@ describe('Environments management', () => {
     page.submit('order');
     expect(api.create).not.toHaveBeenCalled();
     expect(api.save).not.toHaveBeenCalled();
+  });
+  it('explains denied management with the agent reasons instead of offering controls', async () => {
+    await TestBed.overrideComponent(EnvironmentsPageComponent, {
+      set: {
+        template: `@if (managementNote(); as note) { <p data-testid="environment-management-note">{{ note }}</p> }
+          @if (recoveryReady() && state()?.capabilities?.canWriteOrder) { <button>Manage order</button> }
+          @if (recoveryReady() && state()?.capabilities?.canCreateEnvironment) { <button>Add environment</button> }`,
+      },
+    }).compileComponents();
+    const fixture = TestBed.createComponent(EnvironmentsPageComponent);
+    const page =
+      fixture.componentInstance as unknown as EnvironmentPageTestPort;
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="environment-management-note"]',
+      ),
+    ).toBeNull();
+    response.next({
+      state: {
+        ...state,
+        capabilities: {
+          canReadOrder: true,
+          canWriteOrder: false,
+          canCreateEnvironment: false,
+          reasons: {
+            canWriteOrder: 'The project folder is read-only.',
+            canCreateEnvironment: 'The project folder is read-only.',
+          },
+        },
+      },
+      items: state.environments,
+    });
+    await vi.waitFor(() => expect(page.recoveryReady()).toBe(true));
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement
+        .querySelector('[data-testid="environment-management-note"]')
+        ?.textContent.trim(),
+    ).toBe('The project folder is read-only.');
+    expect(fixture.nativeElement.querySelectorAll('button')).toHaveLength(0);
+  });
+  it.each([
+    [undefined, ''],
+    [state, ''],
+    [
+      {
+        ...state,
+        capabilities: {
+          ...state.capabilities,
+          canWriteOrder: false,
+          reasons: { canWriteOrder: ' Order is locked. ' },
+        },
+      },
+      'Order is locked.',
+    ],
+    [
+      {
+        ...state,
+        capabilities: {
+          canReadOrder: true,
+          canWriteOrder: false,
+          canCreateEnvironment: false,
+          reasons: {
+            canCreateEnvironment: 'Folder is read-only.',
+            canWriteOrder: 'Order is locked.',
+          },
+        },
+      },
+      'Folder is read-only. Order is locked.',
+    ],
+    [
+      {
+        ...state,
+        capabilities: {
+          canReadOrder: true,
+          canWriteOrder: false,
+          canCreateEnvironment: false,
+          // The exact reasons datatug-cli v0.113.0 sends without --allow-writes: no closing period.
+          reasons: {
+            canWriteOrder:
+              'Environment metadata write grant and --allow-writes are required',
+            canCreateEnvironment:
+              'Environment create grant and --allow-writes are required',
+          },
+        },
+      },
+      'Environment create grant and --allow-writes are required. Environment metadata write grant and --allow-writes are required.',
+    ],
+    [
+      {
+        ...state,
+        capabilities: { ...state.capabilities, canCreateEnvironment: false },
+      },
+      'Adding environments is unavailable for this project.',
+    ],
+  ])('environmentManagementNote(%#) is %j', (input, expected) => {
+    expect(environmentManagementNote(input)).toBe(expected);
   });
 });

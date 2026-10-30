@@ -29,8 +29,13 @@ test('the footer shows a real (non-placeholder) short git hash once expanded', a
   page,
 }) => {
   await page.goto('/');
-
-  const appVersion = page.locator('sneat-app-version');
+  // Document load precedes Angular bootstrap and the Home footer's component render.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
+  const appVersion = page.locator('sneat-datatug-home sneat-app-version');
+  await expect(appVersion).toBeVisible();
 
   // Collapsed by default — the version/hash lines aren't in the DOM at all
   // until the footer row is tapped.
@@ -70,8 +75,12 @@ test('/build-info.json is served by the built app and matches the menu', async (
   request,
 }) => {
   await page.goto('/');
-
-  const appVersion = page.locator('sneat-app-version');
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
+  const appVersion = page.locator('sneat-datatug-home sneat-app-version');
+  await expect(appVersion).toBeVisible();
 
   // See the sibling test above for why the chevron (not the row's default
   // center click point, which lands on the "Sneat.Work" link) is the

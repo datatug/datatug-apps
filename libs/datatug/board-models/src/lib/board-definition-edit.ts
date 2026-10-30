@@ -295,10 +295,11 @@ export function validateHostedBoardDefinition(board: Board): void {
 export function validateProjectCard(value: unknown): ProjectCard {
   if (
     !record(value) ||
-    !keys(value, ['id', 'title', 'description', 'parameters', 'display', 'widget']) ||
+    !keys(value, ['id', 'title', 'description', 'parameters', 'display', 'widget', 'createdAt']) ||
     typeof value['id'] !== 'string' ||
     !CARD_ID_PATTERN.test(value['id']) ||
     typeof value['title'] !== 'string' ||
+    (value['createdAt'] != null && typeof value['createdAt'] !== 'string') ||
     (value['description'] != null && typeof value['description'] !== 'string') ||
     (value['display'] != null && !['panel', 'tooltip'].includes(String(value['display'])))
   )

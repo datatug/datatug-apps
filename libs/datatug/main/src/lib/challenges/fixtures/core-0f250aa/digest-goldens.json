@@ -1,0 +1,65 @@
+{
+  "entries": [
+    {
+      "digest": "82ce792fa02f394eb94580c614b6aa64a56814662151c50c39183d25a15c2b19",
+      "id": "core-deduplicate-customers"
+    },
+    {
+      "digest": "a66e3610ce6666e2afb9ff97d1e0f79cb64456485df0b6d02ece4160aff45669",
+      "id": "core-retry-evidence"
+    },
+    {
+      "digest": "1f13c11b2bb20a4c1024525236a86aa3c976f6e0994f151d12e0c22f421f5a51",
+      "id": "public-delete-duplicates"
+    },
+    {
+      "digest": "e0ad74b9d279ef5a7b41203685564a9cc37ef9e9da241579fa4d9b25a3ef0d70",
+      "id": "public-html-escaping"
+    },
+    {
+      "digest": "dbddbf9cee13aa6c2c17397457b31f7ba0fdb3c24a851787154809675c153107",
+      "id": "public-numeric-values"
+    },
+    {
+      "digest": "2f71bc37d7c2e39de05e8d20bd2ea2ecaa667cd3aaacf565897cd8a0b95aef80",
+      "id": "public-optional-defaults-explicit"
+    },
+    {
+      "digest": "2f71bc37d7c2e39de05e8d20bd2ea2ecaa667cd3aaacf565897cd8a0b95aef80",
+      "id": "public-optional-defaults-omitted"
+    },
+    {
+      "digest": "c6b4af8c45389b192fae525646309a70c2f9848219e4f76cbbcc5335d88885b6",
+      "id": "public-optional-slices-empty"
+    },
+    {
+      "digest": "4f1c32f2f9d64c4e28a58c376f8fa8ff4ccec7df6fb02fd8c80d00b2d901aa96",
+      "id": "public-optional-slices-omitted"
+    },
+    {
+      "digest": "f44fe0e623deb9cca5aba9e98b12fd3b0ef77d646f031a53e0a0622b47705572",
+      "id": "public-surrogate-high"
+    },
+    {
+      "digest": "f44fe0e623deb9cca5aba9e98b12fd3b0ef77d646f031a53e0a0622b47705572",
+      "id": "public-surrogate-low"
+    },
+    {
+      "digest": "7cf4c3db0335c64836d929a3fe4df328f7c4d40db0b2815725caed631d1c86bf",
+      "id": "public-surrogate-pair"
+    },
+    {
+      "digest": "f44fe0e623deb9cca5aba9e98b12fd3b0ef77d646f031a53e0a0622b47705572",
+      "id": "public-surrogate-replacement"
+    },
+    {
+      "digest": "1f13c11b2bb20a4c1024525236a86aa3c976f6e0994f151d12e0c22f421f5a51",
+      "id": "public-whitespace"
+    }
+  ],
+  "generatedWith": {
+    "coreCommit": "4cf05dc1c91990c819312ad15fa47e336f914839",
+    "coreManifestCommit": "0f250aa56cb6187a9ef625d83c9181ab06be4b9f",
+    "publicSource": "datatug-demo-project@2367ff86532b01bb2309a5b5b6e79713446e4862:demo-project-1/challenges/delete-duplicates/1.json"
+  }
+}

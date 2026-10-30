@@ -1,0 +1,1 @@
+{"id":"customers","name":"Customer source rows","parameters":{},"sql":"SELECT CustomerId, FirstName, LastName, Country\nFROM Customer ORDER BY CustomerId;"}

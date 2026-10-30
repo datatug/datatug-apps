@@ -1,0 +1,1 @@
+{"id":"window","name":"Window output","parameters":{},"sql":"SELECT InvoiceId, CustomerId, Total,\n ROUND(SUM(Total) OVER (PARTITION BY CustomerId), 2) AS CustomerTotal\nFROM Invoice\nORDER BY CustomerId, InvoiceDate, InvoiceId;"}

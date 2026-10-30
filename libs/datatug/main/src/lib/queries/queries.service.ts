@@ -29,7 +29,7 @@ import { ProjectItemService } from '../services/repo/project-item-service';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { QUERY_PROJ_ITEM_SERVICE } from './queries.service.token';
 
-const isGithubStoreId = (storeId: string): boolean =>
+export const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
 
 /**
@@ -54,6 +54,14 @@ const isGithubStoreId = (storeId: string): boolean =>
  * showed the exact same shared folder tree as "Shared" — confirmed live
  * against the real demo project (S163, founder-reported follow-up).
  */
+/** Why the Queries list offers no New query / New folder / Delete for a project read straight from GitHub. */
+export const GITHUB_READ_ONLY_QUERIES_MESSAGE =
+  'This project is browsed read-only from GitHub — adding or changing queries needs a DataTug agent. Clone the repo and run `datatug serve --project <path>` to edit them.';
+
+/** True for a project read straight from GitHub by the in-browser reader (no agent, no cloud API): it cannot be written. */
+export const isGithubReadOnlyProject = (ref: IProjectRef | undefined): boolean =>
+  !!ref && isGithubStoreId(ref.storeId) && !ref.projectApi && ref.spaceID === undefined;
+
 export const GITHUB_PERSONAL_QUERIES_MESSAGE =
   'This project is browsed read-only from GitHub — personal queries need a DataTug agent. Clone the repo and run `datatug serve --project <path>` to see them.';
 
@@ -99,6 +107,8 @@ interface IWireQueryItem {
   title?: string;
   type: string;
   text?: string;
+  /** How a TugQL body is written; unset when the server does not say (then sniffed). */
+  representation?: 'text' | 'yaml';
   draft?: boolean;
   connectionId?: string;
   parameters?: IParameterDef[];
@@ -123,13 +133,17 @@ interface IWireQueryFolder {
  * path (this is the same server, the same flat shape, just reached through
  * `all_queries`/`get_query` instead). `text` is absent from `all_queries`'
  * own response (`loadModuleQueries`, datatug-cli, deliberately never reads
- * a query's SQL/DTQL/HTTP body — only `get_query` does, via
+ * a query's SQL/TugQL/HTTP body — only `get_query` does, via
  * `store.LoadQuery`), so the folder-list view's inline SQL preview
  * (`queries-tab.component.html`'s `sneat-datatug-sql`) renders empty for a
  * query reached that way; the query PAGE (opened via `get_query`) always
  * has the real text.
  */
-function toQueryRequest(type: string, text: string | undefined): IQueryRequest {
+function toQueryRequest(
+  type: string,
+  text: string | undefined,
+  representation?: 'text' | 'yaml',
+): IQueryRequest {
   if (type === QueryType.HTTP) {
     const httpRequest: IHttpQueryRequest = {
       queryType: QueryType.HTTP,
@@ -138,19 +152,20 @@ function toQueryRequest(type: string, text: string | undefined): IQueryRequest {
     };
     return httpRequest;
   }
-  // SQL and DTQL alike: the list/query-page views only ever branch on
+  // SQL and TugQL alike: the list/query-page views only ever branch on
   // `queryType === 'SQL'` for the inline-SQL-preview panel
-  // (queries-tab.component.html) — a DTQL query's `text` is its own YAML
+  // (queries-tab.component.html) — a TugQL query's `text` is its own YAML
   // body, harmlessly unused by that branch.
   return {
     queryType: type as QueryType,
     text: text ?? '',
+    ...(representation ? { representation } : {}),
   } as ITextQueryRequest;
 }
 
 function toQueryDef(item: IWireQueryItem): IQueryDef {
-  const { type, text, ...rest } = item;
-  const query = { ...rest, request: toQueryRequest(type, text) };
+  const { type, text, representation, ...rest } = item;
+  const query = { ...rest, request: toQueryRequest(type, text, representation) };
   validateQueryComparison(query);
   return query;
 }

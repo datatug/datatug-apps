@@ -8,6 +8,10 @@
 // Two readings of an id exist. `splitGithubProjectId` is lenient and never throws (the reader has always been
 // tolerant of a malformed id). `readGithubProjectId` is strict: it is the only reading that a URL is built from
 // and that a trust decision is made on.
+//
+// `readGithubProjectIdDetail` is that one strict reading plus the ref the caller explicitly spelled. The folded id
+// cannot answer "did the caller write `HEAD`, or no ref at all?" — a caller that must refuse an explicitly mutable
+// revision (a commit-pinned asset read) asks the detailed reading instead of splitting the id again here.
 
 /** The store id of GitHub-stored projects (`parseStoreRef` recognises it). */
 export const GITHUB_STORE_ID = 'github.com';
@@ -193,6 +197,19 @@ export function isValidGithubRef(ref: unknown): ref is string {
   return isSafePathSegment(ref) && !ref.includes('@');
 }
 
+/**
+ * The ref of a project id or of a project address (`…/<repo>[/<dir>…]?ref=<ref>`): a branch, tag or commit, whose
+ * name may hold `/` (`feature/x`), each `/`-separated piece a {@link isValidGithubRef}. In an address the `/` is
+ * written plainly in the query (`%2F` reads the same). Never `@`: it separates the parts of the id.
+ */
+export function isValidGithubRefName(ref: unknown): ref is string {
+  return (
+    typeof ref === 'string' &&
+    ref !== '' &&
+    ref.split('/').every((piece) => isValidGithubRef(piece))
+  );
+}
+
 export type GithubProjectIdProblem =
   | 'parts'
   | 'owner-or-repo'
@@ -204,14 +221,31 @@ export type GithubProjectIdReading =
   | { readonly ok: false; readonly reason: GithubProjectIdProblem };
 
 /**
+ * The strict reading of a project id plus the ref the id explicitly spelled. `explicitRef` is the fourth
+ * `@`-separated part exactly as written, so `HEAD` stays visible where {@link IGithubProjectId.ref} folds it away,
+ * and it is absent when the id names no ref at all (a two- or three-part id, or an empty fourth part). `id` is
+ * exactly what {@link readGithubProjectId} answers: normalized behaviour does not change.
+ */
+export type GithubProjectIdDetailReading =
+  | {
+      readonly ok: true;
+      readonly id: IGithubProjectId;
+      readonly explicitRef?: string;
+    }
+  | { readonly ok: false; readonly reason: GithubProjectIdProblem };
+
+/**
  * The strict reading of a project id: two to four `@`-separated parts, a real owner and repo name (ASCII, no `.git`
  * ending), a folder of safe segments (design 3.3: `''` is the root, a missing third part is `datatug`), and a safe
- * one-segment ref (empty or `HEAD` mean the default branch and read as no ref). Owner and repo come back lower
- * case. Never throws; anything that is not a valid id is a reason.
+ * one-segment ref. Owner and repo come back lower case; a ref of `HEAD` or an empty ref reads as no ref.
+ *
+ * This is the one strict parser; {@link readGithubProjectId} is its normalized form. A caller that must know the
+ * ref the id spelled (to refuse an explicitly mutable revision) reads this instead of splitting the id itself.
+ * Never throws; anything that is not a valid id is a reason.
  */
-export function readGithubProjectId(
+export function readGithubProjectIdDetail(
   projectId: unknown,
-): GithubProjectIdReading {
+): GithubProjectIdDetailReading {
   if (typeof projectId !== 'string') {
     return { ok: false, reason: 'parts' };
   }
@@ -230,10 +264,14 @@ export function readGithubProjectId(
   if (!isValidGithubFolder(folder)) {
     return { ok: false, reason: 'folder' };
   }
-  const named = ref && ref !== GITHUB_DEFAULT_BRANCH_REF ? ref : undefined;
-  if (named !== undefined && !isValidGithubRef(named)) {
+  const explicitRef = ref ? ref : undefined;
+  if (explicitRef !== undefined && !isValidGithubRefName(explicitRef)) {
     return { ok: false, reason: 'ref' };
   }
+  const named =
+    explicitRef !== undefined && explicitRef !== GITHUB_DEFAULT_BRANCH_REF
+      ? explicitRef
+      : undefined;
   return {
     ok: true,
     id: {
@@ -242,7 +280,19 @@ export function readGithubProjectId(
       folder,
       ...(named !== undefined ? { ref: named } : {}),
     },
+    ...(explicitRef !== undefined ? { explicitRef } : {}),
   };
+}
+
+/**
+ * The strict reading of a project id, normalized: empty and `HEAD` both mean the default branch, so they read as no
+ * ref. Exactly {@link readGithubProjectIdDetail}'s `id`; the ref the id spelled is not part of this answer.
+ */
+export function readGithubProjectId(
+  projectId: unknown,
+): GithubProjectIdReading {
+  const reading = readGithubProjectIdDetail(projectId);
+  return reading.ok ? { ok: true, id: reading.id } : reading;
 }
 
 /** Thrown when an id cannot be used to read a project from GitHub. */

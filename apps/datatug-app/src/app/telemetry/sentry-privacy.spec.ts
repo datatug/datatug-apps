@@ -1,5 +1,10 @@
 import type { Breadcrumb, ErrorEvent } from '@sentry/browser';
-import { isLinkRoute, redactResultIds, scrubText } from './link-privacy';
+import {
+  hasQuickSearchOrigin,
+  isLinkRoute,
+  redactResultIds,
+  scrubText,
+} from './link-privacy';
 import { TransactionEvent, withSentryLinkPrivacy } from './sentry-privacy';
 
 const BASE = '/store/http-127.0.0.1:8989/project/demo/env/local/db/chinook';
@@ -214,11 +219,40 @@ describe('withSentryLinkPrivacy', () => {
 
   it('runs a hook that was already configured after scrubbing', () => {
     const beforeSend = vi.fn((e: ErrorEvent) => e);
-    const wrapped = withSentryLinkPrivacy({ beforeSend });
+    const wrapped = withSentryLinkPrivacy({
+      beforeSend,
+      dataCollection: {
+        userInfo: true,
+        cookies: true,
+        httpHeaders: true,
+        httpBodies: ['outgoingRequest'],
+        urlQueryParams: true,
+        graphQL: { document: true, variables: true },
+        genAI: { inputs: true, outputs: true },
+        mcp: { inputs: true, outputs: true },
+        databaseQueryData: true,
+        queues: true,
+        stackFrameVariables: true,
+        frameContextLines: 5,
+      },
+    });
     visit(LINK_PAGES[3], `#pk=${KEY}`);
     wrapped.beforeSend?.({ message: `x #pk=${KEY}` } as ErrorEvent, {});
     expect(beforeSend.mock.calls[0][0].message).toBe('x ');
-    expect(wrapped.sendDefaultPii).toBe(false);
+    expect(wrapped.dataCollection).toEqual({
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      frameContextLines: 0,
+    });
   });
 });
 
@@ -582,4 +616,32 @@ describe('queued Check metadata query-mode Sentry privacy', () => {
     ])
       expect(JSON.stringify(out)).not.toContain(secret);
   });
+});
+
+describe('Postmortem report privacy', () => {
+  it.each([
+    '/space/space/store/firestore/project/project/work/report',
+    '/space/space/store/firestore/project/project/work/new',
+    '/my/work',
+    '/postmortems/shared',
+  ])('marks %s sensitive before render', (path) =>
+    expect(isLinkRoute(path)).toBe(true),
+  );
+  it('removes bare public share capabilities from diagnostic text', () =>
+    expect(
+      scrubText('/postmortems/shared#token=space.project.secret', false),
+    ).not.toContain('secret'));
+});
+
+it('preserves Work/Postmortem telemetry origin sensitivity after navigation away', () => {
+  expect(
+    hasQuickSearchOrigin({
+      url: 'https://api.sneat.cloud/v0/datatug/postmortems/actions',
+    }),
+  ).toBe(true);
+  expect(
+    hasQuickSearchOrigin({
+      url: '/space/space/store/firestore/project/project/work/report',
+    }),
+  ).toBe(true);
 });

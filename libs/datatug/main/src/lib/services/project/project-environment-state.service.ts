@@ -15,7 +15,11 @@ import {
   distinctUntilChanged,
 } from 'rxjs';
 import { IEnvironmentFull } from '../../models/definition/environments';
-import { equalProjectRef, IProjectRef } from '../../core/project-context';
+import {
+  equalProjectRef,
+  IProjectRef,
+  isPersonalCloudProjectRef,
+} from '../../core/project-context';
 import {
   EnvironmentState,
   EnvironmentMutation,
@@ -123,6 +127,15 @@ export class ProjectEnvironmentStateService {
     items: IEnvironmentFull[];
     reason?: string;
   }> {
+    // A personal cloud project has no environment state to read (the API answers 400 without a Space).
+    if (isPersonalCloudProjectRef(ref))
+      return legacy().pipe(
+        map((items) => ({
+          items,
+          reason:
+            'Environments are available for projects in a Space. Create the project in a Space to add environments.',
+        })),
+      );
     return this.read(ref).pipe(
       map((state) => ({ state, items: [...state.environments] })),
       catchError((error) => {
@@ -225,8 +238,12 @@ const isPublicGithubRead = (ref: IProjectRef, error: unknown): boolean =>
   ref.spaceID === undefined &&
   isHostedReadRefused(error);
 
-/** The last agent release that predates the `environment-state/1` contract. */
-const LAST_PRE_CONTRACT_VERSION = [0, 107, 0] as const;
+/**
+ * The first datatug-cli release that serves the `environment-state/1` contract (datatug/datatug-cli#472). Releases
+ * between v0.110.1 and this one (v0.111.0, v0.112.0) shipped without the route, so the gate is "below the first
+ * contract release", not "at or below the last known pre-contract release".
+ */
+export const FIRST_CONTRACT_VERSION = [0, 113, 0] as const;
 
 /**
  * The signals of a local agent that may predate the contract: its router answers the unmounted route with Go's plain
@@ -241,7 +258,10 @@ const isPreContractSignal = (error: unknown): boolean => {
   );
 };
 
-/** True when `/agent-info` reports a version of 0.107.0 or earlier; false for a newer or an unreadable version. */
+/**
+ * True when `/agent-info` reports a version below {@link FIRST_CONTRACT_VERSION}; false for that release or newer,
+ * and for an absent or unreadable version (its real error surfaces instead of a silent legacy read).
+ */
 export const isPreContractVersion = (info: unknown): boolean => {
   const version = (info as { version?: unknown } | null)?.version;
   const match =
@@ -251,8 +271,8 @@ export const isPreContractVersion = (info: unknown): boolean => {
   if (!match) return false;
   const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
   for (let i = 0; i < 3; i++) {
-    if (parts[i] !== LAST_PRE_CONTRACT_VERSION[i])
-      return parts[i] < LAST_PRE_CONTRACT_VERSION[i];
+    if (parts[i] !== FIRST_CONTRACT_VERSION[i])
+      return parts[i] < FIRST_CONTRACT_VERSION[i];
   }
-  return true;
+  return false;
 };

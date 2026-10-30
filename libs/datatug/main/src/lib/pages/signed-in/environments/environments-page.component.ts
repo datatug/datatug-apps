@@ -4,6 +4,7 @@ import {
   DestroyRef,
   Injector,
   afterNextRender,
+  computed,
   inject,
   signal,
   viewChild,
@@ -14,7 +15,6 @@ import {
   IonBackButton,
   IonButton,
   IonButtons,
-  IonCard,
   IonChip,
   IonContent,
   IonHeader,
@@ -24,6 +24,7 @@ import {
   IonLabel,
   IonList,
   IonMenuButton,
+  IonNote,
   IonReorder,
   IonReorderGroup,
   IonSkeletonText,
@@ -35,6 +36,7 @@ import { SneatAuthStateService } from '@sneat/auth-core';
 import {
   arrowUpOutline,
   arrowDownOutline,
+  listOutline,
   warningOutline,
 } from 'ionicons/icons';
 import { combineLatest, firstValueFrom, of, timeout } from 'rxjs';
@@ -65,7 +67,26 @@ import { DatatugNavContextService } from '../../../services/nav/datatug-nav-cont
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { ProjectEnvironmentStateService } from '../../../services/project/project-environment-state.service';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  ListSortOption,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+
+const ORDER_SORT: ListSortOption = {
+  id: 'order',
+  label: 'Order',
+  icon: listOutline,
+  ascLabel: 'Project order',
+  descLabel: 'Reversed',
+  defaultDirection: 'asc',
+};
 
 @Component({
   selector: 'sneat-datatug-environments',
@@ -77,7 +98,8 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonBackButton,
     IonButton,
     IonButtons,
-    IonCard,
+    ListCardComponent,
+    PageContentComponent,
     IonChip,
     IonContent,
     IonHeader,
@@ -87,6 +109,7 @@ import { SneatDatatugPageTitleComponent } from '../../../components/page-title/s
     IonLabel,
     IonList,
     IonMenuButton,
+    IonNote,
     IonReorder,
     IonReorderGroup,
     IonSkeletonText,
@@ -114,10 +137,50 @@ export class EnvironmentsPageComponent {
   >(undefined);
   protected readonly loadError = signal(false);
   protected readonly reason = signal('');
+  /** Why the verified state denies creating or reordering, so the page explains the missing controls. */
+  protected readonly managementNote = computed(() =>
+    environmentManagementNote(this.state()),
+  );
   protected readonly presentation = environmentPresentation;
   protected readonly warningIcon = warningOutline;
   protected readonly upIcon = arrowUpOutline;
   protected readonly downIcon = arrowDownOutline;
+  protected readonly sortOptions: readonly ListSortOption[] = [
+    ORDER_SORT,
+    SORT_BY_NAME,
+  ];
+  protected readonly filter = signal('');
+  protected readonly sort = signal<string>(ORDER_SORT.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
+  /** The rows shown: the draft while reordering (always in project order), otherwise filtered and sorted. */
+  protected readonly visibleEnvironments = computed(
+    (): readonly IEnvironmentFull[] => {
+      if (this.editing()) return this.draft();
+      const items = this.environments() ?? [];
+      const filter = this.filter();
+      const matching = items.filter((environment) =>
+        matchesListFilter(
+          filter,
+          environment.id,
+          environment.title,
+          environmentPresentation(environment).label,
+        ),
+      );
+      const direction = this.direction();
+      if (this.sort() === SORT_BY_NAME.id) {
+        return [...matching].sort((a, b) =>
+          applyListDirection(
+            compareNames(
+              environmentPresentation(a).label,
+              environmentPresentation(b).label,
+            ),
+            direction,
+          ),
+        );
+      }
+      return direction === 'asc' ? matching : [...matching].reverse();
+    },
+  );
   protected readonly editing = signal(false);
   protected readonly creating = signal(false);
   protected readonly busy = signal(false);
@@ -583,3 +646,35 @@ export class EnvironmentsPageComponent {
     }
   }
 }
+
+/**
+ * The reasons a verified state gives for denying environment management, one per denied capability, de-duplicated.
+ * A denied capability without a reason still gets a plain note, so the absent controls are never unexplained.
+ */
+export const environmentManagementNote = (
+  state: EnvironmentState | undefined,
+): string => {
+  const capabilities = state?.capabilities;
+  if (!capabilities) return '';
+  const notes = new Set<string>();
+  // The agent's reasons are bare phrases ("... are required"); end each as a sentence so two read as two.
+  const sentence = (reason: string | undefined, fallback: string): string => {
+    const text = reason?.trim() || fallback;
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  };
+  if (!capabilities.canCreateEnvironment)
+    notes.add(
+      sentence(
+        capabilities.reasons?.canCreateEnvironment,
+        'Adding environments is unavailable for this project.',
+      ),
+    );
+  if (!capabilities.canWriteOrder)
+    notes.add(
+      sentence(
+        capabilities.reasons?.canWriteOrder,
+        'Managing the shared environment order is unavailable for this project.',
+      ),
+    );
+  return [...notes].join(' ');
+};

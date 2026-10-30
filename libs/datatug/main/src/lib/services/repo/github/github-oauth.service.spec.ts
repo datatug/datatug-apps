@@ -40,6 +40,7 @@ import {
   GithubOAuthService,
   GithubSignInRedirecting,
 } from './github-oauth.service';
+import { GITHUB_AUTHORITY_CHANGED_EVENT } from './github-user-token';
 
 const popupBlocked = (): Error & { code: string } =>
   Object.assign(new Error('popup blocked'), { code: 'auth/popup-blocked' });
@@ -59,6 +60,36 @@ describe('GithubOAuthService', () => {
     service = TestBed.inject(GithubOAuthService);
   });
 
+  it('signs in without throwing when the browser blocks storage (the token is just not kept)', async () => {
+    linkWithPopupMock.mockResolvedValue({ user: { uid: 'user2' } });
+    credentialFromResultMock.mockReturnValue({ accessToken: 'gho_popup' });
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+    try {
+      await expect(service.signIn()).resolves.toBe('gho_popup');
+      expect(service.accessToken).toBeUndefined();
+      expect(service.isSignedIn).toBe(false);
+      expect(() => service.forget()).not.toThrow();
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    }
+  });
+
+  it('keeps the token with the Sneat user it was obtained for, and forgets both', async () => {
+    linkWithPopupMock.mockResolvedValue({ user: { uid: 'user2' } });
+    credentialFromResultMock.mockReturnValue({ accessToken: 'gho_popup' });
+    await service.signIn();
+    expect(sessionStorage.getItem('datatug:github:token-owner')).toBe('user2');
+    service.forget();
+    expect(sessionStorage.getItem('datatug:github:token')).toBeNull();
+    expect(sessionStorage.getItem('datatug:github:token-owner')).toBeNull();
+  });
+
   it('keeps the popup as the default path and remembers the token', async () => {
     linkWithPopupMock.mockResolvedValue({});
     credentialFromResultMock.mockReturnValue({ accessToken: 'gho_popup' });
@@ -69,6 +100,30 @@ describe('GithubOAuthService', () => {
     expect(signInWithRedirectMock).not.toHaveBeenCalled();
     expect(service.accessToken).toBe('gho_popup');
     expect(sessionStorage.getItem('datatug:github:token')).toBe('gho_popup');
+  });
+
+  it('announces a credential-authority change on a same-uid replacement/reconnect', async () => {
+    linkWithPopupMock.mockResolvedValue({ user: { uid: 'user1' } });
+    const events: string[] = [];
+    const listener = (event: Event): void => {
+      events.push(event.type);
+    };
+    globalThis.addEventListener(GITHUB_AUTHORITY_CHANGED_EVENT, listener);
+    try {
+      credentialFromResultMock.mockReturnValue({ accessToken: 'gho_first' });
+      await service.signIn();
+      credentialFromResultMock.mockReturnValue({ accessToken: 'gho_second' });
+      await service.signIn();
+    } finally {
+      globalThis.removeEventListener(GITHUB_AUTHORITY_CHANGED_EVENT, listener);
+    }
+    expect(sessionStorage.getItem('datatug:github:token')).toBe('gho_second');
+    expect(sessionStorage.getItem('datatug:github:token-owner')).toBe('user1');
+    // One announcement per actual replacement; the app user stayed the same.
+    expect(events).toEqual([
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+      GITHUB_AUTHORITY_CHANGED_EVENT,
+    ]);
   });
 
   it('falls back to a redirect when the browser blocks the popup', async () => {

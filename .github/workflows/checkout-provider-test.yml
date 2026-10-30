@@ -11,7 +11,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Authenticate private Core artifact verification
         id: core-artifact-token
         uses: ./.github/actions/private-core-artifact

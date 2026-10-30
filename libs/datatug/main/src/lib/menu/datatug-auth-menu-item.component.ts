@@ -32,6 +32,8 @@ import { Subject, takeUntil } from 'rxjs';
 @Component({
   selector: 'sneat-datatug-auth-menu-item',
   templateUrl: './datatug-auth-menu-item.component.html',
+  // Shared sneat class: no line under the card's last row (Plans and pricing, or the user row).
+  host: { class: 'last-child-no-border' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     RouterModule,
@@ -72,14 +74,18 @@ export class DatatugAuthMenuItemComponent implements OnDestroy {
       const params = new URLSearchParams(search);
       const checkout = params.get('checkout');
       const mode = params.get('mode');
-      const test = params.getAll('checkout').length <= 1 && params.getAll('mode').length <= 1 &&
-        (!checkout || checkout === 'test') && (!mode || mode === 'test') &&
+      const test =
+        params.getAll('checkout').length <= 1 &&
+        params.getAll('mode').length <= 1 &&
+        (!checkout || checkout === 'test') &&
+        (!mode || mode === 'test') &&
         (checkout === 'test' || mode === 'test');
       this.pricingUrl.set(this.pricingBase + (test ? '?checkout=test' : ''));
     };
     pricingLink(location.search);
     this.router.events.pipe(takeUntil(this.destroyed)).subscribe((event) => {
-      if (event instanceof NavigationEnd) pricingLink(event.urlAfterRedirects.split('?')[1]?.split('#')[0] ?? '');
+      if (event instanceof NavigationEnd)
+        pricingLink(event.urlAfterRedirects.split('?')[1]?.split('#')[0] ?? '');
     });
     this.userService.userState
       .pipe(takeUntil(this.destroyed))

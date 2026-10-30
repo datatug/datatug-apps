@@ -24,6 +24,7 @@ import {
   IonHeader,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonCheckbox,
@@ -59,6 +60,16 @@ import {
 import { useDetectivePageContext } from './detective-page-context';
 import { DetectiveDemoStarterComponent } from './detective-demo-starter.component';
 import { DetectiveAiPanelComponent } from './detective-ai-panel.component';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
 import { PublicScenariosPageComponent } from './public-scenarios-page.component';
 import { knowledgeSaveAttempt } from './knowledge-save-attempt';
 import {
@@ -123,6 +134,7 @@ const NEW_CASE = (): DetectiveCase => ({
     IonHeader,
     IonInput,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonCheckbox,
@@ -137,10 +149,15 @@ const NEW_CASE = (): DetectiveCase => ({
     DetectiveDemoStarterComponent,
     DetectiveAiPanelComponent,
     PublicScenariosPageComponent,
+    NoticeCardComponent,
+    PageContentComponent,
+    ListCardComponent,
   ],
 })
 export class CasesPageComponent {
-  private readonly sessionWorkspace = inject(SessionWorkspaceService, { optional: true });
+  private readonly sessionWorkspace = inject(SessionWorkspaceService, {
+    optional: true,
+  });
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -312,6 +329,27 @@ export class CasesPageComponent {
     );
   });
   protected readonly scenarios = computed(() => this.state()?.scenarios || []);
+  protected readonly scenarioSortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly scenarioFilter = signal('');
+  protected readonly scenarioSort = signal<string>(SORT_BY_NAME.id);
+  protected readonly scenarioDirection = signal<ListSortDirection>('asc');
+  /** The saved Scenarios, filtered by title, id and description, then sorted A-Z or newest first. */
+  protected readonly scenarioRows = computed(() => {
+    const filter = this.scenarioFilter();
+    return sortByNameOrCreatedAt(
+      this.scenarios()
+        .filter((scenario) =>
+          matchesListFilter(filter, scenario.title, scenario.id, scenario.description),
+        )
+        .map((scenario) => ({
+          scenario,
+          name: scenario.title || scenario.id,
+          createdAt: scenario.createdAt,
+        })),
+      this.scenarioSort(),
+      this.scenarioDirection(),
+    );
+  });
   protected readonly current = computed(() =>
     this.state()?.cases.find((item) => item.id === this.caseId()),
   );
@@ -466,12 +504,22 @@ export class CasesPageComponent {
   protected casesUrl(): string {
     return this.sessionPageHref('detective');
   }
-  protected pageRoute(href: string, params: Record<string, string> = {}): UrlTree {
-    const tree = this.router.parseUrl(href); tree.queryParams = { ...tree.queryParams, ...params }; return tree;
+  protected pageRoute(
+    href: string,
+    params: Record<string, string> = {},
+  ): UrlTree {
+    const tree = this.router.parseUrl(href);
+    tree.queryParams = { ...tree.queryParams, ...params };
+    return tree;
   }
   private sessionPageHref(page: string | string[]): string {
     const id = this.sessionWorkspace?.focusedSessionId();
-    return projectPageHref(this.scope.ref(), id ? ['sessions', id, ...(typeof page === 'string' ? [page] : page)] : page);
+    return projectPageHref(
+      this.scope.ref(),
+      id
+        ? ['sessions', id, ...(typeof page === 'string' ? [page] : page)]
+        : page,
+    );
   }
   protected caseUrl(id: string): string {
     return this.sessionPageHref(['detective', id]);
@@ -528,6 +576,12 @@ export class CasesPageComponent {
   }
 
   protected startNew(): void {
+    if (this.scope.context()?.kind === 'cloud') {
+      void this.router.navigateByUrl(
+        projectPageHref(this.scope.ref(), ['work', 'new']) + '?type=case',
+      );
+      return;
+    }
     this.draftScopeIdentity = this.pageIdentity() || '';
     const incident = this.queryParams().get('incident');
     this.incidentRef.set(
@@ -674,8 +728,15 @@ export class CasesPageComponent {
       if (this.isCurrentScope(identity)) this.busy.set(false);
     }
   }
+  protected workHref(item: DetectiveCase): string {
+    return projectPageHref(this.scope.ref(), ['work', item.workItemId || '']);
+  }
   protected startEdit(): void {
     const item = this.current();
+    if (item?.workItemId) {
+      void this.router.navigateByUrl(this.workHref(item));
+      return;
+    }
     if (item) {
       this.draftScopeIdentity = this.pageIdentity() || '';
       this.draft.set(structuredClone(item));
@@ -901,6 +962,7 @@ export class CasesPageComponent {
     }
   }
   protected closeCase(): Promise<boolean> {
+    if (this.current()?.workItemId) return Promise.resolve(false);
     const reason = this.closureReason().trim();
     if (!reason) {
       this.error.set('A closure reason is required.');
@@ -912,9 +974,11 @@ export class CasesPageComponent {
     );
   }
   protected reopenCase(): Promise<boolean> {
+    if (this.current()?.workItemId) return Promise.resolve(false);
     return this.updateCase({ status: 'active' }, 'Case reopened.');
   }
   protected archiveCase(): Promise<boolean> {
+    if (this.current()?.workItemId) return Promise.resolve(false);
     return this.updateCase({ status: 'archived' }, 'Case archived.');
   }
   protected async linkIncident(refOverride?: string): Promise<boolean> {
@@ -979,6 +1043,15 @@ export class CasesPageComponent {
     return this.linkIncident(ref);
   }
   protected async createIncident(): Promise<void> {
+    const workItemId = this.current()?.workItemId;
+    if (workItemId) {
+      void this.router.navigateByUrl(
+        projectPageHref(this.scope.ref(), ['work', 'new']) +
+          '?type=incident&parent=' +
+          encodeURIComponent(workItemId),
+      );
+      return;
+    }
     const context = this.scope.context();
     const identity = this.pageIdentity();
     const item = this.current();

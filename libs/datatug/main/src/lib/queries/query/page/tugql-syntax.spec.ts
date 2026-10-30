@@ -1,4 +1,11 @@
-import { tokenizeTugql } from './tugql-syntax';
+import { LanguageSupport } from '@codemirror/language';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import {
+  createTugqlEditorExtensions,
+  TUGQL_LANGUAGE_DESCRIPTIONS,
+  tokenizeTugql,
+} from './tugql-syntax';
 
 describe('tokenizeTugql', () => {
   it('classifies TugQL and SQL tokens without changing source bytes', () => {
@@ -109,5 +116,78 @@ describe('tokenizeTugql', () => {
         .filter((token) => token.kind === 'string')
         .map((token) => token.text),
     ).toContain('"./saved.tql"');
+  });
+});
+
+describe('TugQL // end-of-line comments', () => {
+  const commentTexts = (source: string) =>
+    tokenizeTugql(source)
+      .filter((token) => token.kind === 'comment')
+      .map((token) => token.text);
+
+  it('greys a // comment to the end of the line, like --', () => {
+    expect(commentTexts('select 1 // note\nfrom Invoice -- other')).toEqual([
+      '// note',
+      '-- other',
+    ]);
+  });
+
+  it('greys a whole-line // comment and leaves the next line as code', () => {
+    const tokens = tokenizeTugql('// all invoices\nselect 1');
+    expect(tokens[0]).toEqual({ text: '// all invoices', kind: 'comment' });
+    expect(tokens.at(-1)?.kind).not.toBe('comment');
+  });
+
+  it('does not treat // inside a string as a comment', () => {
+    const source = "select 'https://example.com/x' as url";
+    expect(commentTexts(source)).toEqual([]);
+    expect(
+      tokenizeTugql(source).find((token) => token.kind === 'string')?.text,
+    ).toBe("'https://example.com/x'");
+  });
+
+  it('does not treat // inside a quoted identifier as a comment', () => {
+    expect(commentTexts('select "a//b" from Invoice')).toEqual([]);
+  });
+
+  it('keeps a single / as the division operator', () => {
+    expect(commentTexts('select Total / 2 from Invoice')).toEqual([]);
+  });
+});
+
+describe('TugQL comment highlighting in the editor', () => {
+  const render = (source: string): EditorView => {
+    const support = TUGQL_LANGUAGE_DESCRIPTIONS[0].support as LanguageSupport;
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: source,
+        extensions: [support, ...createTugqlEditorExtensions('TugQL source')],
+      }),
+    });
+    // The stream parser is lazy: ask the viewport to be styled.
+    view.requestMeasure();
+    return view;
+  };
+
+  it('marks a -- comment line as a comment and not the code on the next line', () => {
+    const view = render('-- all invoices\nselect 1 from Invoice');
+    const [comment, code] = Array.from(view.dom.querySelectorAll('.cm-line'));
+
+    expect(comment.querySelector('.tugql-token-comment')?.textContent).toBe(
+      '-- all invoices',
+    );
+    expect(code.querySelector('.tugql-token-comment')).toBeNull();
+    expect(code.querySelector('.tugql-token-keyword')?.textContent).toBe(
+      'select',
+    );
+    view.destroy();
+  });
+
+  it('ends a trailing comment at the line break', () => {
+    const tokens = tokenizeTugql('select 1 -- note\nfrom Invoice');
+    expect(
+      tokens.filter((t) => t.kind === 'comment').map((t) => t.text),
+    ).toEqual(['-- note']);
   });
 });

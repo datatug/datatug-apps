@@ -78,6 +78,11 @@ function isStoreResultPath(path: string): boolean {
   );
 }
 
+/** The query of a URL as typed, with its `?` (`/a/b?x#y` gives `?x`), or `''`. */
+function queryOf(url: string): string {
+  return /^[^?#]*(\?[^#]*)?/.exec(url)?.[1] ?? '';
+}
+
 /** The path of a URL as typed (`https://host/a/b?x#y` and `/a/b?x#y` both give `/a/b`). */
 function pathOf(url: string): string {
   return /^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#]*)?([^?#]*)/i.exec(url)?.[1] ?? '';
@@ -306,9 +311,18 @@ export class DatatugNavContextService {
     this.$currentEnvDbTable.next(undefined);
   }
 
-  public setCurrentEnvironment(id?: string): void {
+  /**
+   * Select the current environment. `persist: false` is for a default the app picked (a query page's first
+   * environment, the environment a saved result ran in): it selects the environment for this page without
+   * remembering it for the tab, so viewing one query never changes the environment every later query starts in.
+   * Only an environment the visitor chose, or one the address names, is remembered.
+   */
+  public setCurrentEnvironment(
+    id?: string,
+    options?: { readonly persist?: boolean },
+  ): void {
     // console.log('DatatugNavContextService.setCurrentEnvironment()', id);
-    if (id) {
+    if (id && options?.persist !== false) {
       this.persistLastEnvId(id);
     }
     if (this.$currentEnv.value?.id === id) {
@@ -370,7 +384,8 @@ export class DatatugNavContextService {
    */
   private locationOf(rawUrl: string): IAddressedLocation {
     const path = pathOf(rawUrl);
-    const parsed = parseProjectUrl(path);
+    // With its query: a GitHub project's `?ref=` is part of which project the address names.
+    const parsed = parseProjectUrl(path + queryOf(rawUrl));
     if (startsWithProjectSegment(rawUrl)) {
       if (parsed.ok) {
         let route: ActivatedRouteSnapshot | undefined =

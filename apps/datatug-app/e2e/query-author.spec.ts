@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
@@ -71,17 +71,17 @@ const DEMO_REPO = process.env['DATATUG_E2E_GITHUB_FAKE'];
 const JOIN_DEMO_REPO = process.env['DATATUG_E2E_GITHUB_JOIN'] ?? DEMO_REPO;
 const GRAPH_DEMO_REPO = process.env['DATATUG_E2E_GITHUB_GRAPH'] ?? DEMO_REPO;
 const AUTHOR_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-invoice-author?id=chinook-invoice-author&editor=text&env=local';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-invoice-author?id=chinook-invoice-author&editor=text&env=local';
 const COUNT_AUTHOR_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-customer-invoice-count?id=chinook-customer-invoice-count&editor=text&env=local';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-invoice-count?id=chinook-customer-invoice-count&editor=text&env=local';
 const CTE_AUTHOR_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-customer-count-cte?id=chinook-customer-count-cte&editor=text&env=local';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-count-cte?id=chinook-customer-count-cte&editor=text&env=local';
 const CTE_GRAPH_AUTHOR_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-customer-count-graph?id=chinook-customer-count-graph&editor=text&env=local';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-count-graph?id=chinook-customer-count-graph&editor=text&env=local';
 const PLAYLIST_SQL_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-playlist-composition?id=chinook-playlist-composition&editor=text&env=dev';
-const LEGACY_DTQL_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices&editor=text&env=local';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-playlist-composition?id=chinook-playlist-composition&editor=text&env=dev';
+const LEGACY_TUGQL_URL =
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/customers%2Fcustomer-invoices?id=customers%2Fcustomer-invoices&editor=text&env=local';
 const LONG_HEADER_QUERY_TITLE =
   '請求書・顧客向けの長いタイトル — Invoice Author 🚀 東京';
 const LONG_HEADER_PROJECT_TITLE =
@@ -247,17 +247,12 @@ const codeMirrorMod = async (page: Page): Promise<'Meta' | 'ControlOrMeta'> =>
     ? 'Meta'
     : 'ControlOrMeta';
 
-const savedQuerySource = (queryId: string, repository = DEMO_REPO): string =>
-  readFileSync(
-    join(
-      repository ?? '',
-      'demo-project-1',
-      'queries',
-      'demodb',
-      `${queryId}.query.dtql`,
-    ),
-    'utf8',
-  );
+const savedQuerySource = (queryId: string, repository = DEMO_REPO): string => {
+  const dir = join(repository ?? '', 'demo-project-1', 'queries', 'demodb');
+  // A TugQL body is either `<id>.query.tugql` (text) or `<id>.query.tugql.yaml` (structured YAML).
+  const file = [`${queryId}.query.tugql`, `${queryId}.query.tugql.yaml`].find((name) => existsSync(join(dir, name)));
+  return readFileSync(join(dir, file ?? `${queryId}.query.tugql`), 'utf8');
+};
 
 const savedSqlSource = (queryId: string, repository = DEMO_REPO): string =>
   readFileSync(
@@ -271,8 +266,8 @@ const savedSqlSource = (queryId: string, repository = DEMO_REPO): string =>
     'utf8',
   );
 
-const savedLegacyDtqlSource = (repository = DEMO_REPO): string =>
-  readFileSync(join(repository ?? '', 'demo-project-1', 'queries', 'customers', 'customer-invoices.query.dtql'), 'utf8');
+const savedLegacyTugqlSource = (repository = DEMO_REPO): string =>
+  readFileSync(join(repository ?? '', 'demo-project-1', 'queries', 'customers', 'customer-invoices.query.tugql.yaml'), 'utf8');
 
 const installLongHeaderMetadataVariant = async (page: Page): Promise<void> => {
   if (!DEMO_REPO) throw new Error('The canonical DemoDB fixture is required');
@@ -280,7 +275,7 @@ const installLongHeaderMetadataVariant = async (page: Page): Promise<void> => {
   const variants = [
     {
       relativePath: 'demo-project-1/datatug-project.json',
-      originalTitle: 'DataTug Demo: DemoDB datasets',
+      originalTitle: 'DataTug Demo Project',
       title: LONG_HEADER_PROJECT_TITLE,
     },
     {
@@ -597,7 +592,7 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
   const author = page.getByTestId('tugql-author');
   await expect(author).toBeVisible({ timeout: 20_000 });
   await author.getByTestId('author-code-tab').click();
-  await expect(author.getByTestId('author-code-tab')).toHaveText('TugQL Query');
+  await expect(author.getByTestId('author-code-tab')).toHaveText('Source');
   const editor = author.getByTestId('query-body-text').locator('.cm-content');
   await expect(editor).toHaveAttribute('aria-label', 'TugQL Query');
   const original = savedQuerySource('chinook-invoice-author');
@@ -706,8 +701,25 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
   await page
     .locator('ion-app')
     .evaluate((app) => app.classList.remove('ion-palette-dark'));
-  await editor.press(`${mod}+Z`);
-  await expectEditorSource(page, editor, `${original}\n`);
+  // Native typing may form several history events when an assertion or browser
+  // action crosses CodeMirror's grouping interval. Every Undo must remove part
+  // of this edit while preserving the saved source and isolated newline.
+  const beforeTyping = `${original}\n`;
+  let undoSource = editedSource;
+  for (
+    let step = 0;
+    undoSource !== beforeTyping && step < editedSource.length - beforeTyping.length;
+    step++
+  ) {
+    await editor.press(`${mod}+Z`);
+    await expect.poll(() => copyEditorSource(page, editor)).not.toBe(undoSource);
+    const nextSource = await copyEditorSource(page, editor);
+    expect(nextSource.startsWith(beforeTyping)).toBe(true);
+    expect(editedSource.startsWith(nextSource)).toBe(true);
+    expect(nextSource.length).toBeLessThan(undoSource.length);
+    undoSource = nextSource;
+  }
+  await expectEditorSource(page, editor, beforeTyping);
   await editor.press(`${mod}+Z`);
   await expectEditorSource(page, editor, original);
 
@@ -781,7 +793,7 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
       };
     });
   await expect(author.locator('.author-code-label')).toHaveCount(0);
-  await expect(author.getByTestId('author-code-tab')).toHaveText('TugQL Query');
+  await expect(author.getByTestId('author-code-tab')).toHaveText('Source');
   await expect
     .poll(async () => {
       const geometry = await codeTabGeometry();
@@ -847,7 +859,7 @@ test('TugQL and SQL coloring preserves editable source, keyboard undo, and reada
     expect(mobileHeader.resultHeadingWidth).toBeGreaterThanOrEqual(60);
     expect(mobileHeader.buttons).toHaveLength(6);
     for (const button of mobileHeader.buttons) {
-      expect(button.label).toMatch(/Compose|TugQL Query|Preview SQL|Parameters|Sources|Related/u);
+      expect(button.label).toMatch(/Compose|Source|Preview SQL|Parameters|Sources|Related/u);
       expect(button.width).toBeGreaterThan(0);
       expect(button.textWidth).toBeLessThanOrEqual(button.textClientWidth + 1);
     }
@@ -1028,9 +1040,28 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
     await editor.focus();
     await editor.press(`${mod}+A`);
     const selection = editorHost.locator('.cm-selectionBackground').first();
-    await expect(selection).toBeVisible();
+    // CodeMirror keeps the primary iOS selection native for touch handles.
+    // Assert the complete real DOM selection; do not require a desktop-only layer.
+    const nativeSelection = (await editor.getAttribute('data-sql-native-selection')) === 'true';
+    if (/iPhone|iPad|iPod/u.test(await page.evaluate(() => navigator.userAgent))) expect(nativeSelection).toBe(true);
+    await expect.poll(() => editor.evaluate((element) => element.ownerDocument.getSelection()?.toString().replace(/\r\n|\r/gu, '\n'))).toBe(await copyEditorSource(page, editor));
+    if (!nativeSelection) await expect(selection).toBeVisible();
     const measure = async (focus: 'focused' | 'unfocused'): Promise<void> => {
-      const pair = await selection.evaluate((element) => {
+      const pair = nativeSelection ? await editor.locator('.sql-token-identifier').first().evaluate((token) => {
+        const surface = token.closest('.cm-editor');
+        if (!surface) throw new Error('SQL editor surface is missing.');
+        const styles = getComputedStyle(token, '::selection');
+        return {
+          foregroundColor: styles.color,
+          selectionBackgroundColor: styles.backgroundColor,
+          backgroundLayers: [styles.backgroundColor, getComputedStyle(surface).backgroundColor],
+          selectionOutline: styles.outline,
+          selectionOutlineColor: styles.outlineColor,
+          selectionOutlineStyle: styles.outlineStyle,
+          selectionOutlineWidth: styles.outlineWidth,
+          surfaceColor: getComputedStyle(surface).backgroundColor,
+        };
+      }) : await selection.evaluate((element) => {
         const token = element
           .closest('.cm-editor')
           ?.querySelector('.sql-token-identifier');
@@ -1051,6 +1082,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
           selectionOutlineColor: styles.outlineColor,
           selectionOutlineStyle: styles.outlineStyle,
           selectionOutlineWidth: styles.outlineWidth,
+          surfaceColor: getComputedStyle(element.closest('.cm-editor') ?? element).backgroundColor,
         };
       });
       console.info(
@@ -1063,12 +1095,15 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
       expect(contrast.ratio).toBeGreaterThanOrEqual(4.5);
       let outlineContrast: ReturnType<typeof contrastBetweenColors> | undefined;
       if (theme === 'forced-colors') {
-        expect(pair.selectionOutlineStyle).toBe('solid');
-        expect(pair.selectionOutlineWidth).toBe('2px');
-        outlineContrast = contrastBetweenColors(
-          pair.selectionOutlineColor,
-          pair.backgroundLayers,
-        );
+        if (nativeSelection) {
+          // Native ::selection does not support outlines: its system-color fill
+          // must instead visibly contrast with the editor surface.
+          outlineContrast = contrastBetweenColors(pair.selectionBackgroundColor, [pair.surfaceColor]);
+        } else {
+          expect(pair.selectionOutlineStyle).toBe('solid');
+          expect(pair.selectionOutlineWidth).toBe('2px');
+          outlineContrast = contrastBetweenColors(pair.selectionOutlineColor, pair.backgroundLayers);
+        }
         expect(outlineContrast.ratio).toBeGreaterThanOrEqual(3);
       }
       console.info(
@@ -1091,12 +1126,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await expect(keyword).toBeVisible();
   await expect(identifier).toBeVisible();
   await expect(number).toBeVisible();
-  const darkSurface = await keyword.evaluate((element) => {
-    const editorElement = element.closest('.cm-editor');
-    if (!editorElement) throw new Error('SQL editor surface is missing.');
-    return getComputedStyle(editorElement).backgroundColor;
-  });
-  expect(darkSurface).toBe('rgb(17, 24, 39)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
   const contrastSample = `${source}\n-- contrast sample\nSELECT 'sample', 42;`;
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('system-dark');
@@ -1105,12 +1135,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await expectEditorSource(page, editor, source);
 
   await page.emulateMedia({ colorScheme: 'light' });
-  const lightSurface = await keyword.evaluate((element) => {
-    const editorElement = element.closest('.cm-editor');
-    if (!editorElement) throw new Error('SQL editor surface is missing.');
-    return getComputedStyle(editorElement).backgroundColor;
-  });
-  expect(lightSurface).toBe('rgb(255, 255, 255)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('system-light');
   await logSelectionContrast('system-light');
@@ -1120,12 +1145,7 @@ test('native SQL editor highlights the saved query and runs it against Chinook',
   await page
     .locator('ion-app')
     .evaluate((app) => app.classList.add('ion-palette-dark'));
-  const classDarkSurface = await keyword.evaluate((element) => {
-    const editorElement = element.closest('.cm-editor');
-    if (!editorElement) throw new Error('SQL editor surface is missing.');
-    return getComputedStyle(editorElement).backgroundColor;
-  });
-  expect(classDarkSurface).toBe('rgb(17, 24, 39)');
+  await expect(editorHost.locator('.cm-editor')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
   await pasteCode(page, editor, contrastSample);
   await logTokenContrast('class-dark');
   await logSelectionContrast('class-dark');
@@ -1267,6 +1287,7 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
       button.height >= 44 && segment.getBoundingClientRect().height <= 56 &&
       document.documentElement.scrollWidth <= innerWidth + 1;
   })).toBe(true);
+  await expect.poll(() => tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: testInfo.outputPath('unified-sql-390.png') });
   testInfo.annotations.push({ type: 'screenshot', description: 'unified-sql-390.png: expected the initially selected SQL source tab fully visible within one 48px scrollable Ionic row; observed it in view with the editable saved SQL below and no page overflow.' });
   // A short desktop viewport so the page scrolls; resizing must keep the reader's place.
@@ -1292,12 +1313,15 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
   })).toBe(true);
   const verticalAfterResize = await content.evaluate(async (host) => {
     const scroll = await (host as HTMLIonContentElement).getScrollElement();
-    return scroll.scrollTop;
+    return { top: scroll.scrollTop, max: scroll.scrollHeight - scroll.clientHeight };
   });
-  expect(verticalAfterResize).toBeGreaterThan(20);
+  // Compact cards can fit the taller phone viewport: retain the reading position
+  // where scrolling remains possible, otherwise expect the browser's end clamp.
+  if (verticalAfterResize.max > 20) expect(verticalAfterResize.top).toBeGreaterThan(20);
+  else expect(verticalAfterResize.top).toBeCloseTo(verticalAfterResize.max, 0);
   // Two tabs fit at 390px: the selected Source tab needs no horizontal reveal,
   // and a view opened from More is added after Parameters.
-  expect(await tabs.evaluate((segment) => segment.scrollWidth <= segment.clientWidth + 1)).toBe(true);
+  await expect.poll(() => tabs.evaluate((segment) => segment.scrollWidth - segment.clientWidth)).toBeLessThanOrEqual(1);
   await expectEditorSource(page, editor, saved);
 
   await openView('tugql');
@@ -1335,8 +1359,8 @@ test('native SQL keeps one reachable workspace row and a read-only TugQL represe
 });
 
 // query-workspace#ac:shared-text-workspace — the saved YAML form remains the authoritative editable source.
-test('legacy DTQL YAML opens in its native source pane through a cold link and refresh', async ({ page }) => {
-  const source = savedLegacyDtqlSource();
+test('legacy TugQL YAML opens in its native source pane through a cold link and refresh', async ({ page }) => {
+  const source = savedLegacyTugqlSource();
   const writes: string[] = [];
   let workersStarted = 0;
   page.on('worker', () => workersStarted++);
@@ -1344,12 +1368,12 @@ test('legacy DTQL YAML opens in its native source pane through a cold link and r
     if (/^https:\/\/api\.github\.com\//u.test(request.url()) && !['GET', 'OPTIONS'].includes(request.method()))
       writes.push(request.url());
   });
-  await page.goto(LEGACY_DTQL_URL);
+  await page.goto(LEGACY_TUGQL_URL);
   const workspace = page.getByTestId('unified-text-workspace');
   const tabs = workspace.getByTestId('author-view-tabs');
-  const sourceTab = tabs.locator('ion-segment-button[value="dtql"]');
+  const sourceTab = tabs.locator('ion-segment-button[value="tugql-yaml"]');
   const parametersTab = tabs.locator('ion-segment-button[value="parameters"]');
-  // DTQL shares the SQL source's code component.
+  // TugQL shares the SQL source's code component.
   const editor = workspace.getByTestId('query-body-text').locator('.cm-content');
   // A required CustomerId opens the workspace on Parameters, so Run is never a dead end.
   await expect(parametersTab).toHaveClass(/segment-button-checked/u, { timeout: 20_000 });
@@ -1365,7 +1389,7 @@ test('legacy DTQL YAML opens in its native source pane through a cold link and r
   await workspace.getByTestId('workspace-more-tab').click();
   await page.getByTestId('workspace-more-tugql').click();
   await expect(page.locator('ion-popover[data-testid="workspace-more-menu"]')).toBeHidden();
-  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(/DTQL source uses the legacy representation.*TugQL import is unavailable/iu);
+  await expect(workspace.getByTestId('workspace-derived-tugql')).toContainText(/written as TugQL YAML.*conversion to the TugQL text form is unavailable/iu);
   await sourceTab.click();
   await pasteCode(page, editor, `${source}limit: 2\n`);
   await expect(sourceTab).toHaveClass(/segment-button-checked/u);
@@ -2104,7 +2128,7 @@ test('mobile editor actions format, undo, and open completion without executing'
           textRight: textBounds.right,
         };
       });
-      expect(textGeometry.label).toMatch(/Compose|TugQL Query|Preview SQL|Parameters|Sources|Related/u);
+      expect(textGeometry.label).toMatch(/Compose|Source|Preview SQL|Parameters|Sources|Related/u);
       expect(textGeometry.hostHeight).toBeGreaterThanOrEqual(44);
       expect(textGeometry.hostLeft).toBeGreaterThanOrEqual(textGeometry.segmentLeft - 1);
       expect(textGeometry.hostRight).toBeLessThanOrEqual(textGeometry.segmentRight + 1);
@@ -2342,7 +2366,7 @@ test('Invoice Customer join makes missing ON reviewable and opens an explicit ty
 }) => {
   test.setTimeout(60_000);
   await page.goto(
-    '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-customer-invoice-join?id=chinook-customer-invoice-join&editor=text&env=local',
+    '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-invoice-join?id=chinook-customer-invoice-join&editor=text&env=local',
   );
   const author = page.getByTestId('tugql-author');
   await expect(author).toBeVisible({ timeout: 20_000 });
@@ -2655,7 +2679,9 @@ test('cold saved CustomerId count supports parameterized HAVING thresholds in th
 test('cold saved Chinook query previews and runs the same bound TugQL plan in the real SQLite worker', async ({
   page,
 }, testInfo) => {
-  test.setTimeout(90_000);
+  // This journey executes three real workers and verifies join/apply/remove/Undo.
+  // Linux WebKit CI completed its assertions but exhausted 90s during teardown.
+  test.setTimeout(120_000);
   const isMobile = testInfo.project.use.isMobile === true;
   const errors: string[] = [];
   let workersStarted = 0;
@@ -2692,6 +2718,8 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   await expect(queriesPage).toHaveCount(1, { timeout: 20_000 });
   await expect(queriesPage.locator('ion-title')).toContainText('Queries');
   await expect(activePage(page)).toHaveCount(1);
+  // The Queries page opens on the flat "All" list; the folder tree is under "By folder".
+  await queriesPage.locator('ion-segment-button[value="folders"]').click();
   await queriesPage.locator('ion-item', { hasText: 'demodb' }).click();
   const invoiceQuery = queriesPage
     .locator('ion-item', { hasText: LONG_HEADER_QUERY_TITLE })
@@ -3255,7 +3283,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
     // chart controls must not push the first query row below the viewport.
     await expect(invoiceAuthorPage.getByRole('region', { name: 'Result chart' })).toHaveCount(0);
     await expect(invoiceAuthorPage.getByText(
-      'Full-result chart preview unavailable: Source usage rights are unavailable for this result. The rows remain inspectable. Loaded rows remain available in the grid.',
+      'No chart for this result. DataTug can’t confirm that the data’s source allows charting it. The rows are still in the grid.',
     )).toHaveCount(1);
     await expect(invoiceAuthorPage.locator(
       '.author-results > .ion-padding-horizontal > sneat-datatug-source-rights-notice',
@@ -4118,6 +4146,7 @@ test('query context counts stay inline through two digits and unavailable drafts
       const geometry = await contextTabGeometry();
       throw new Error(
         `${message}\nFull context tab geometry: ${JSON.stringify(geometry)}\nOriginal assertion: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
     const geometry = await contextTabGeometry();
@@ -4572,7 +4601,8 @@ test('query workspace clarity keeps inspected row visible through horizontal pan
   const current = page.getByTestId('author-current-row');
   await expect(current).toContainText('Position 1 of 1');
   const raw = await current.innerText();
-  const horizontal = page.locator('.author-result-grid-viewport .ag-body-horizontal-scroll-viewport');
+  // Pan the actual data viewport, rather than AG Grid's mirrored scrollbar.
+  const horizontal = page.locator('.author-result-grid-viewport .ag-grid-viewport');
   await horizontal.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await expect.poll(() => horizontal.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
   await expect.poll(() => grid.evaluate(element => {

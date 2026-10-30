@@ -1,0 +1,1 @@
+{"id":"scalar","name":"Scalar subquery","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName,\n COALESCE((SELECT ROUND(SUM(i.Total), 2)\n FROM Invoice AS i WHERE i.CustomerId = c.CustomerId), 0) AS Spending\nFROM Customer AS c\nORDER BY c.CustomerId;"}

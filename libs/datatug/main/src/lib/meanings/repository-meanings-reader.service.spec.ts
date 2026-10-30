@@ -20,9 +20,9 @@ const data = fixture as Record<
   { revision: string; files: Record<string, string> }
 >;
 const demo = 'https://github.com/datatug/datatug-demo-project';
-function setup() {
+function setup(source = data) {
   const gh = new FakeGithub();
-  for (const [repository, value] of Object.entries(data))
+  for (const [repository, value] of Object.entries(source))
     gh.addRepo(
       repository.replace('https://github.com/', ''),
       value.revision,
@@ -36,7 +36,7 @@ function setup() {
       return gh.fetch(url, init);
     },
   );
-  const files = data[demo].files,
+  const files = source[demo].files,
     ids = ['Customer', 'Invoice', 'Country'];
   const assets = {
     entities: vi.fn(() => of(ids.map((id) => ({ id })))),
@@ -136,6 +136,13 @@ describe('repository meanings reader with immutable real source fixtures', () =>
       referencesComplete: true,
     });
   });
+  it('verifies meaning uses of a TugQL query whose structured body is "<id>.query.tugql.yaml" against the declared type (demo#88)', async () => {
+    const { service, catalog } = setup();
+    await expect(
+      service.enrich({ storeId: 'github.com', projectId: catalog.scope.project }, catalog),
+    ).resolves.toMatchObject({ revision: catalog.revision });
+  });
+
   it('never reads anonymous GitHub for local or cloud-qualified private sources and preserves managed mutation authority', async () => {
     const { service, gh, assets, catalog } = setup();
     assets.entities.mockReturnValue(of([]));

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { projectPageHref } from './project-page-href';
+import {
+  projectPageHref,
+  projectPageInCurrentSession,
+} from './project-page-href';
 
 describe('projectPageHref (G-A1c)', () => {
   it.each([
@@ -20,13 +23,13 @@ describe('projectPageHref (G-A1c)', () => {
       'github',
       'r@o@d',
       'entities',
-      '/project/github.com/o/r/tree/HEAD/d/-/entities',
+      '/project/github.com/o/r/d/-/entities',
     ],
     [
       'github.com',
       'r@o@@v1.0.0',
       ['query', 'a/b'],
-      '/project/github.com/o/r/tree/v1.0.0/-/query/a%2Fb',
+      '/project/github.com/o/r/query/a%2Fb?ref=v1.0.0',
     ],
     ['localhost:8989', 'p1', undefined, '/store/localhost:8989/project/p1'],
     [
@@ -55,5 +58,17 @@ describe('projectPageHref (G-A1c)', () => {
     ['a project without a store', { storeId: '', projectId: 'p1' }],
   ])('is the root for %s', (_name, ref) => {
     expect(projectPageHref(ref, 'queries')).toBe('/');
+  });
+});
+
+describe('projectPageInCurrentSession', () => {
+  it('keeps Meanings inside the current session', () => {
+    const ref = { storeId: 'github.com', projectId: 'r@o@d' };
+    const url = '/project/github.com/o/r/d/-/sessions/abc/overview';
+    expect(projectPageInCurrentSession(ref, 'meanings', url)).toEqual([
+      'sessions',
+      'abc',
+      'meanings',
+    ]);
   });
 });
