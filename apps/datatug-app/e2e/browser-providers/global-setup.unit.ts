@@ -6,7 +6,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 import { test } from 'node:test';
-import { rawRequest } from './global-setup.ts';
+import { couchAdminStep, rawRequest } from './global-setup.ts';
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -160,4 +160,29 @@ test('rawRequest still resolves a complete response', async () => {
   } finally {
     await stop(server);
   }
+});
+
+test('couchAdminStep sends a refused admin request again until it is accepted', async () => {
+  const statuses = [401, 401, 201];
+  const response = await couchAdminStep('seed', async () => new Response('{}', { status: statuses.shift() }), { pauseMs: 1 });
+  assert.equal(response.status, 201);
+  assert.equal(statuses.length, 0);
+});
+
+test('couchAdminStep gives up on a lasting 401 and names the step and the answer', async () => {
+  await assert.rejects(
+    couchAdminStep('seed', async () => new Response('{"error":"unauthorized"}', { status: 401 }), { deadlineMs: 5, pauseMs: 1 }),
+    /CouchDB seed failed with HTTP 401: \{"error":"unauthorized"\}/u,
+  );
+});
+
+test('couchAdminStep fails at once on any other error, and accepts the statuses it is told to', async () => {
+  let sent = 0;
+  const conflict = async () => {
+    sent++;
+    return new Response('conflict', { status: 412 });
+  };
+  await assert.rejects(couchAdminStep('database', conflict), /CouchDB database failed with HTTP 412/u);
+  assert.equal(sent, 1);
+  assert.equal((await couchAdminStep('database', conflict, { accept: [412] })).status, 412);
 });

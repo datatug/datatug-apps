@@ -282,6 +282,26 @@ async function couchAdmin(
   });
 }
 
+/**
+ * Sends one CouchDB admin request until the admin is accepted, and fails with the step's name and the server's answer
+ * otherwise. `_up` says nothing about the admin, and a 401 changed nothing, so sending it again is safe.
+ */
+export async function couchAdminStep(
+  step: string,
+  send: () => Promise<Response>,
+  options: { readonly accept?: readonly number[]; readonly deadlineMs?: number; readonly pauseMs?: number } = {},
+): Promise<Response> {
+  const deadline = Date.now() + (options.deadlineMs ?? 60_000);
+  let response = await send();
+  while (response.status === 401 && Date.now() < deadline) {
+    await sleep(options.pauseMs ?? 500);
+    response = await send();
+  }
+  if (response.ok || options.accept?.includes(response.status)) return response;
+  const body = await response.text().catch(() => '');
+  throw new Error(`CouchDB ${step} failed with HTTP ${response.status}: ${body.slice(0, 300)}`);
+}
+
 interface PortBinding {
   readonly HostIp?: string;
   readonly HostPort?: string;
@@ -472,21 +492,30 @@ async function setup(): Promise<void> {
     return response.ok;
   });
 
-  await couchAdmin(couchDirect, adminPassword, 'PUT', '/_users').catch(() => undefined);
-  await couchAdmin(couchDirect, adminPassword, 'PUT', `/_users/org.couchdb.user:${reader}`, {
+  const couchStep = (
+    step: string,
+    method: string,
+    path: string,
+    body?: unknown,
+    accept?: readonly number[],
+  ): Promise<Response> =>
+    couchAdminStep(step, () => couchAdmin(couchDirect, adminPassword, method, path, body), { accept });
+  // 412: the system database already exists.
+  await couchStep('_users database', 'PUT', '/_users', undefined, [412]);
+  await couchStep('reader user', 'PUT', `/_users/org.couchdb.user:${reader}`, {
     name: reader,
     password: readerPassword,
     roles: [],
     type: 'user',
   });
-  await couchAdmin(couchDirect, adminPassword, 'PUT', `/${COUCH_DATABASE}`);
-  await couchAdmin(couchDirect, adminPassword, 'PUT', `/${COUCH_DATABASE}/_security`, {
+  await couchStep('database', 'PUT', `/${COUCH_DATABASE}`);
+  await couchStep('security', 'PUT', `/${COUCH_DATABASE}/_security`, {
     admins: { names: [], roles: [] },
     members: { names: [reader], roles: [] },
   });
   // The reader is a member, which CouchDB alone would let write. Make the
   // fixture server-enforced read-only: only the admin may write.
-  await couchAdmin(couchDirect, adminPassword, 'PUT', `/${COUCH_DATABASE}/_design/datatug_readonly`, {
+  await couchStep('read-only design document', 'PUT', `/${COUCH_DATABASE}/_design/datatug_readonly`, {
     validate_doc_update:
       'function(newDoc, oldDoc, userCtx) { if (userCtx.roles.indexOf("_admin") !== -1) { return; } throw({forbidden: "datatug browser fixture is read-only"}); }',
   });
@@ -500,14 +529,7 @@ async function setup(): Promise<void> {
       payload: { sequence, parity: sequence % 2 === 0 ? 'even' : 'odd' },
     };
   });
-  const seeded = await couchAdmin(
-    couchDirect,
-    adminPassword,
-    'POST',
-    `/${COUCH_DATABASE}/_bulk_docs`,
-    { docs },
-  );
-  if (!seeded.ok) throw new Error(`CouchDB seed failed with HTTP ${seeded.status}`);
+  const seeded = await couchStep('seed', 'POST', `/${COUCH_DATABASE}/_bulk_docs`, { docs });
   const seedBody = (await seeded.json()) as { errors?: unknown[] };
   if (seedBody.errors?.length) throw new Error('CouchDB seed reported document errors.');
 

@@ -96,8 +96,13 @@ const COMPLETION_INTERACTION_DELAY_MS = 75;
 // iPhone/iPad/iPod UAs as Mac and binds Mod to Meta.
 const generateAuthorPreview = async (author: Locator): Promise<void> => {
   const previewTab = author.getByTestId('author-preview-tab');
-  await previewTab.click();
-  await expect(previewTab).toHaveClass(/segment-button-checked/u);
+  // The page can still be moving when this runs (it follows a fill in the Parameters tab), so a click can land on what
+  // has just moved under its point: on WebKit CI the tab rose 54px and the click hit the Customer ID row. Selecting a
+  // tab is idempotent, so click again until it is selected; a tab that never selects still fails here.
+  await expect(async () => {
+    await previewTab.click();
+    await expect(previewTab).toHaveClass(/segment-button-checked/u, { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
   const nativeButton = author.getByTestId('author-preview').locator('button');
   await expect(nativeButton).toBeVisible();
   await nativeButton.scrollIntoViewIfNeeded();
