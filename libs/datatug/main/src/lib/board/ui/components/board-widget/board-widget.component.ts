@@ -1037,6 +1037,19 @@ export class BoardWidgetComponent {
     return check;
   }
 
+  /** A query on the app's own Firestore connection runs in the browser, on the visitor's Firebase session. */
+  private async readsBrowserFirestore(
+    projectRef: IProjectRef,
+    definition: IQueryDef | undefined,
+  ): Promise<boolean> {
+    if (!definition) return false;
+    try {
+      return await this.dispatcher.readsBrowserFirestore({ projectRef, definition });
+    } catch {
+      return false;
+    }
+  }
+
   private stillCurrent(
     generation: number,
     ref: IProjectRef,
@@ -1186,7 +1199,8 @@ export class BoardWidgetComponent {
       this.definition()?.request.queryType !== QueryType.SQL &&
       this.selectedRuntimeId() === 'snapshot' &&
       (!this.boardContext()?.executionTarget ||
-        this.boardContext()?.executionTarget?.kind === 'browser-sqlite')
+        this.boardContext()?.executionTarget?.kind === 'browser-sqlite') &&
+      !(await this.readsBrowserFirestore(ref, this.definition()))
     ) {
       this.runError.set(
         'Choose an open working copy to run this structured query.',

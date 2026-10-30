@@ -41,6 +41,7 @@ describe('BoardWidgetComponent', () => {
   let router: Router;
   const getQuery = vi.fn();
   const run = vi.fn();
+  const readsBrowserFirestore = vi.fn();
   const availableWorkingCopies = vi.fn(
     async () => [] as { selectionId: string; title: string }[],
   );
@@ -79,6 +80,7 @@ describe('BoardWidgetComponent', () => {
           useValue: {
             execute: run,
             executeHeld: async (...args: Parameters<typeof run>) => ({ result: await run(...args) }),
+            readsBrowserFirestore,
             runtimeRevision: runtimeRevision.asReadonly(),
             availableWorkingCopies,
           },
@@ -1238,6 +1240,36 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.componentInstance.heldSnapshot()?.evidenceIdentity).toBeUndefined();
     authState.next({status:'authenticated',user:{uid:'maya'}});
     expect(fixture.componentInstance.result()).toBeUndefined();expect(fixture.componentInstance.heldSnapshot()).toBeUndefined();
+  });
+
+  // my-data-project#ac:board-card-runs-firestore-query
+  it('runs a TugQL query on the app Firestore connection without a working copy', async () => {
+    configureShowcase();
+    const definition = { id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } };
+    getQuery.mockReturnValue(of(definition));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(fixture.componentInstance.runError()).toBeFalsy();
+    readsBrowserFirestore.mockReset();
+  });
+
+  it('still asks for a working copy when the connection is not Firestore, or the check fails', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'Other', connectionId: 'other',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(false);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.runError()).toMatch(/open working copy/u));
+    expect(run).not.toHaveBeenCalled();
+    readsBrowserFirestore.mockRejectedValue(new Error('offline'));
+    fixture.componentInstance.runError.set(undefined);
+    await fixture.componentInstance.run();
+    expect(fixture.componentInstance.runError()).toMatch(/open working copy/u);
+    expect(run).not.toHaveBeenCalled();
+    readsBrowserFirestore.mockReset();
   });
 
   it('runs a saved server TugQL definition by default without choosing a working copy', async () => {
