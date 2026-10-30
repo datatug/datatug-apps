@@ -18,7 +18,8 @@ import {
 } from './join-invite-storage';
 
 const joinInfo = {
-  space: { id: 'space_1', type: 'group', title: 'My first project' },
+  spaceID: 'space_1',
+  space: { type: 'group', title: 'My first project' },
   invite: {
     id: 'invite_1',
     pin: '1234',
@@ -321,6 +322,67 @@ describe('DatatugJoinPageComponent', () => {
         user: { uid: 'someone_else', isAnonymous: false },
       });
       await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+    });
+
+    it('opens the Overview for a stale record: the owner is refused the invite, and project_access confirms', async () => {
+      projectAccess.mockReturnValueOnce(of({ you: 'owner' }));
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(navigateByUrl).toHaveBeenCalledWith(
+        '/space/space_1/store/firestore/project/project_1/overview',
+      );
+    });
+
+    it('shows the invalid invite when project_access also denies it', async () => {
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.textContent).toContain('no longer valid');
+    });
+
+    it('does not ask project_access for a plan refusal', async () => {
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'plan_required' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).not.toHaveBeenCalled();
+    });
+
+    it('does nothing after the page is gone, whichever read was pending', async () => {
+      const access = new Subject<{ you: string }>();
+      projectAccess.mockReturnValueOnce(access);
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      userState.next(userRecord({ space_1: {} }));
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      fixture.destroy();
+      access.next({ you: 'viewer' });
+      expect(navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing when the page is gone before the record loads', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      fixture.destroy();
+      userState.next(userRecord({ space_1: {} }));
       expect(projectAccess).not.toHaveBeenCalled();
       expect(joinEligibility).not.toHaveBeenCalled();
     });

@@ -22,6 +22,7 @@
 import { APIRequestContext, Browser, Page, Request } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { expect, test } from './helpers/demodb-guard';
+import { SIGN_IN_BUTTON } from './helpers/sign-in-button';
 
 const authOrigin = 'http://127.0.0.1:9099';
 const firestoreOrigin = 'http://127.0.0.1:8180';
@@ -241,9 +242,7 @@ async function signIn(page: Page, user: SeededUser) {
   await login
     .locator('ion-input[type="password"] input:not(.cloned-input)')
     .fill(user.password);
-  await login
-    .getByRole('button', { name: /^Sign in\s+with password$/ })
-    .click();
+  await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 });
 }
 
@@ -764,7 +763,8 @@ async function friendOpensInvite(
   await page.route('**/v0/space/join_info', (route) =>
     route.fulfill({
       json: {
-        space: { id: project.spaceID, type: 'group', title: PROJECT },
+        spaceID: project.spaceID,
+        space: { type: 'group', title: PROJECT },
         invite: { status: 'active', from: { title: 'owner' } },
       },
     }),

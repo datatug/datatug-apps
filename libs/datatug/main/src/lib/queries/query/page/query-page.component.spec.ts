@@ -1132,7 +1132,9 @@ describe('QueryPageComponent — semantic parameter binding and run', () => {
     const appliedRules: [number, boolean][] = [];
     const nodes = rows.map((data, index) => ({
       data,
-      setData: vi.fn(() => appliedRules.push([index, rule({ data } as never)])),
+      updateData: vi.fn(() =>
+        appliedRules.push([index, rule({ data } as never)]),
+      ),
     }));
     const api = {
       getDisplayedRowAtIndex: () => ({ data: rows[1] }),
@@ -1148,8 +1150,8 @@ describe('QueryPageComponent — semantic parameter binding and run', () => {
       [0, false],
       [1, true],
     ]);
-    expect(nodes[0].setData).toHaveBeenCalledWith(rows[0]);
-    expect(nodes[1].setData).toHaveBeenCalledWith(rows[1]);
+    expect(nodes[0].updateData).toHaveBeenCalledWith(rows[0]);
+    expect(nodes[1].updateData).toHaveBeenCalledWith(rows[1]);
     const renderer = component.resultGridColumnDefs()[0].cellRenderer;
     const cell = renderer({
       data: rows[1],
