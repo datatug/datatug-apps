@@ -42,11 +42,12 @@ import {
 })
 class TestWalkthroughDockHostComponent {}
 
-describe('AppComponent', () => {
-  // ion-app schedules a 32ms timer that reads `window` when it connects. Let the last one fire before Vitest tears the
-  // environment down, or it fails the whole run as an unhandled rejection on a fast machine.
-  afterAll(() => new Promise((resolve) => setTimeout(resolve, 100)));
+// ion-app schedules a 32ms timer that reads `window` when it connects. Let the last one fire before Vitest tears the
+// environment down, or it fails the whole run as an unhandled rejection on a fast machine. File level: every describe
+// below connects one.
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 100)));
 
+describe('AppComponent', () => {
   let fixture: ComponentFixture<DatatugAppComponent>;
   let menuCtrl: { close: ReturnType<typeof vi.fn> };
 

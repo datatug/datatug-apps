@@ -34,8 +34,10 @@ class VerdictTest(unittest.TestCase):
                 return json.dumps({"tree": {"sha": "T"}, "parents": [{"sha": "P"}] if parents is None else parents}).encode()
             if path.startswith("/actions/workflows/ci.yml/runs?head_sha=H&event=pull_request&status=success"):
                 return json.dumps({"workflow_runs": [run] if runs is None else runs}).encode()
-            if path == "/actions/runs/7/artifacts?name=tested-tree-T":
-                names = [{"name": "tested-tree-T", "expired": False}] if artifacts is None else artifacts
+            if path == "/git/commits/P":
+                return json.dumps({"tree": {"sha": "B"}}).encode()
+            if path == "/actions/runs/7/artifacts?name=tested-tree-T-base-B":
+                names = [{"name": "tested-tree-T-base-B", "expired": False}] if artifacts is None else artifacts
                 return json.dumps({"artifacts": names}).encode()
             if path.startswith("/actions/runs/7/jobs"):
                 names = GREEN if jobs is None else jobs
@@ -62,10 +64,14 @@ class VerdictTest(unittest.TestCase):
 
     def test_a_run_that_tested_another_tree_is_not_reused(self):
         self.assertIsNone(self.run_with(artifacts=[]))
-        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-other", "expired": False}]))
+        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-other-base-B", "expired": False}]))
+
+    def test_the_same_tree_tested_on_another_base_is_not_reused(self):
+        # main moved and moved back: the run's `nx affected` diff did not cover what its base already held.
+        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-T-base-other", "expired": False}]))
 
     def test_an_expired_tree_record_is_not_reused(self):
-        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-T", "expired": True}]))
+        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-T-base-B", "expired": True}]))
 
     def test_a_docs_only_run_without_a_bundle_build_is_not_reused(self):
         self.assertIsNone(self.run_with(jobs=["build", "test", "deploy-gate"]))
