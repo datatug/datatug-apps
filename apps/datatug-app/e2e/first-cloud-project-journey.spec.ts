@@ -22,7 +22,6 @@
 import { APIRequestContext, Browser, Page, Request } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { expect, test } from './helpers/demodb-guard';
-import { SIGN_IN_BUTTON } from './helpers/sign-in-button';
 
 const authOrigin = 'http://127.0.0.1:9099';
 const firestoreOrigin = 'http://127.0.0.1:8180';
@@ -235,20 +234,17 @@ async function seedProPlan(request: APIRequestContext, account: string) {
 }
 
 async function signIn(page: Page, user: SeededUser) {
-  await page.goto('/checkout/sign-in?plan=pro&period=monthly&checkout=test');
-  const checkout = page.locator(
-    'datatug-checkout-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible):has([data-checkout-page="authentication"])',
-  );
-  await expect(checkout).toHaveCount(1);
-  await checkout.locator('ion-segment-button[value="in"]').click();
-  await page.locator('ion-input[name="email"] input').fill(user.email);
-  await page
+  // The plain login page: the checkout page would fetch its config from the hosted TEST checkout service.
+  await page.goto('/login');
+  const login = page.locator('sneat-login');
+  await login.locator('ion-input[name="email"] input').fill(user.email);
+  await login
     .locator('ion-input[type="password"] input:not(.cloned-input)')
     .fill(user.password);
-  await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
-  await expect(
-    page.getByText(`Signed in as ${user.email}`, { exact: true }),
-  ).toBeVisible({ timeout: 20_000 });
+  await login
+    .getByRole('button', { name: /^Sign in\s+with password$/ })
+    .click();
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 });
 }
 
 /** Key-step screenshots, saved only when DATATUG_FCP_SHOTS names a directory: `<variant>-<step>.png`. */
