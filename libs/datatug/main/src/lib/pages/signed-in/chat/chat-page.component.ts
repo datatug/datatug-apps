@@ -1,5 +1,5 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -9,7 +9,7 @@ import { AgGridReadyDirective } from '@datatug/ag-grid';
 import { AgGridAngular } from 'ag-grid-angular';
 import { type CellClickedEvent, type ColDef, type SelectionChangedEvent } from 'ag-grid-community';
 import {
-  IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonCol, IonContent, IonFooter, IonGrid, IonHeader,
+  IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonCol, IonContent, IonItemDivider, IonFooter, IonGrid, IonHeader,
   IonPopover, IonIcon, IonInput, IonItem, IonLabel, IonMenuButton, IonModal,
   IonRow, IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToolbar,
 } from '@ionic/angular';
@@ -17,8 +17,9 @@ import { addIcons } from 'ionicons';
 import {
   addOutline,
   ellipsisVerticalOutline,
-  optionsOutline,
+  saveOutline,
   sendOutline,
+  serverOutline,
 } from 'ionicons/icons';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
 import { ProjectAIService, defaultsToBrowserSqlite, type ProjectAIContext } from '../../../chat/project-ai.service';
@@ -40,6 +41,7 @@ import { ChatJoinAmbiguityError, ChatJoinCandidate, ambiguousChatJoinRequest, ch
 import { IProjectRef, equalProjectRef, isSharedProjectRef, isLocalProjectRef } from '../../../core/project-context';
 import { ProjectTracker } from '../../../services/nav/contexts/project.tracker';
 import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
+import { ChatSessionsNavService } from '../../../chat/chat-sessions-nav.service';
 import { ProjectAIEligibilityService, type ProjectAIEligibility } from '../../../services/project/project-ai-eligibility.service';
 
 type SponsorEligibilityCheck =
@@ -47,7 +49,37 @@ type SponsorEligibilityCheck =
   | { readonly kind: 'stale' }
   | { readonly kind: 'denied'; readonly message: string };
 
-addIcons({ addOutline, ellipsisVerticalOutline, optionsOutline, sendOutline });
+/** Only prefixes that identify one provider: a plain `sk-` key can be OpenAI or DeepSeek, so it changes nothing. */
+export function providerPresetFromKey(apiKey: string): 'Anthropic' | 'OpenAI' | undefined {
+  const key = apiKey.trim();
+  if (key.startsWith('sk-ant-')) return 'Anthropic';
+  if (key.startsWith('sk-proj-') || key.startsWith('sk-svcacct-')) return 'OpenAI';
+  return undefined;
+}
+
+const pendingQuestionKey = 'datatug.chat.pendingQuestion';
+const chatPath = (url: string | undefined) => (url || '').split(/[?#]/)[0];
+
+/** Storage can be unavailable (private mode, blocked site data); the question then just does not survive a redirect. */
+function readPendingQuestion(url: string | undefined): string {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(pendingQuestionKey) || 'null') as { path?: string; question?: string } | null;
+    return saved?.path === chatPath(url) ? saved?.question || '' : '';
+  } catch {
+    return '';
+  }
+}
+
+function writePendingQuestion(url: string | undefined, question: string): void {
+  try {
+    if (question) sessionStorage.setItem(pendingQuestionKey, JSON.stringify({ path: chatPath(url), question }));
+    else sessionStorage.removeItem(pendingQuestionKey);
+  } catch {
+    // See readPendingQuestion.
+  }
+}
+
+addIcons({ addOutline, ellipsisVerticalOutline, saveOutline, sendOutline, serverOutline });
 
 @Component({
   selector: 'sneat-datatug-chat-page',
@@ -56,7 +88,7 @@ addIcons({ addOutline, ellipsisVerticalOutline, optionsOutline, sendOutline });
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     FormsModule, DecimalPipe, NgTemplateOutlet, AgGridAngular, AgGridReadyDirective, IonHeader, IonToolbar, IonButtons, IonMenuButton,
-    IonTitle, IonContent, IonCard, IonCardContent, IonFooter, IonModal, IonGrid, IonRow, IonCol,
+    IonTitle, IonContent, IonCard, IonCardContent, IonItemDivider, IonFooter, IonModal, IonGrid, IonRow, IonCol,
     IonSelect, IonSelectOption, IonPopover, IonIcon, IonInput, IonButton, IonItem, IonLabel, IonText,
     IonSpinner, IonSegment, IonSegmentButton, IonTextarea, IonAlert, SneatDatatugPageTitleComponent, RouterLink,
   ],
@@ -91,6 +123,7 @@ export class ChatPageComponent {
 
   private readonly projectAssistant = inject(ProjectAIService);
   readonly managedGateway = inject(ManagedAIGatewayService);
+  private readonly sessionsNav = inject(ChatSessionsNavService);
   readonly managed = signal(!this.providers.selectedId() || this.providers.selectedId() === '__managed__');
   readonly projectContext = signal<ProjectAIContext | undefined>(undefined);
   readonly environment = signal(this.route.snapshot.queryParamMap?.get('env') || '');
@@ -173,15 +206,19 @@ export class ChatPageComponent {
   /** Chat settings (AI mode, provider, environment, connection, runtime) open in a modal, not the composer footer. */
   readonly settingsOpen = signal(false);
   /** The footer's short label for the current AI choice; the button opens Chat settings. */
+  /** What the composer's source chip reads: the environment and connection a question runs against. */
   readonly settingsSummary = computed(() =>
-    this.managed() ? 'Managed AI' : this.selectedProvider()?.name || 'Set up AI',
+    [this.environment(), this.connectionId()].filter(Boolean).join(' · ') || 'Choose source',
   );
-  /** Why Send is blocked by a chat setting, shown above the composer with a link to Chat settings. */
+  /** The chosen AI cannot answer yet: Managed AI needs sign-in, your own provider needs saving. */
+  readonly aiNeedsSetup = computed(() => (this.managed() ? this.signedOut() : !this.selectedProvider()));
+  /** A question asked before AI was set up. It survives the sign-in redirect and runs once AI is ready. */
+  readonly pendingQuestion = signal(readPendingQuestion(this.router?.url));
+  /** The visitor chose an AI that needs setup, before asking anything. */
+  readonly setupRequested = signal(false);
+  readonly setupCardVisible = computed(() => this.aiNeedsSetup() && (!!this.pendingQuestion() || this.setupRequested()));
+  /** Why Send is blocked by the data source, shown above the composer with a link to Chat settings. */
   readonly sendBlockedReason = computed(() => {
-    if (!this.managed() && !this.selectedProvider())
-      return 'Add or choose your own AI provider to send a question.';
-    if (this.managed() && this.signedOut())
-      return 'Sign in to use Managed AI, or choose your own provider.';
     const context = this.projectContext();
     if (!context) return '';
     const connection = this.connectionId();
@@ -191,6 +228,12 @@ export class ChatPageComponent {
       return 'Choose a connection available in the selected environment.';
     return '';
   });
+  /** Everything but the question itself that a question needs before it can run. */
+  private readonly contextBlocked = computed(() =>
+    ((this.managed() || !this.demoProject() || !!this.connectionId()) && (!this.projectContext() || !this.connectionId()))
+    || this.seedState() !== 'ready' || this.sessionState() !== 'ready' || this.submitting() || this.sessionBusy());
+  /** Asking never waits for AI setup: the setup card answers that send. */
+  readonly sendDisabled = computed(() => !this.question().trim() || this.submitting() || (!this.aiNeedsSetup() && this.contextBlocked()));
   readonly providerChoice = signal(this.providers.selectedId() || '__managed__');
   readonly providerError = signal<string | undefined>(undefined);
   readonly editingId = signal<string | undefined>(undefined);
@@ -205,6 +248,27 @@ export class ChatPageComponent {
   readonly errorView = chatErrorView;
 
   constructor() {
+    effect(() => {
+      const pending = this.pendingQuestion();
+      if (!pending || this.aiNeedsSetup() || this.contextBlocked()) return;
+      untracked(() => {
+        this.setPendingQuestion('');
+        this.question.set(pending);
+        void this.submit();
+      });
+    });
+    effect(() => {
+      const ref = this.projectRef();
+      this.sessionsNav.publish(ref?.projectId, this.sessions(), this.activeSessionId());
+    });
+    effect(() => {
+      const request = this.sessionsNav.request();
+      if (!request || this.sessionState() !== 'ready' || this.sessionBusy() || this.submitting()) return;
+      untracked(() => {
+        this.sessionsNav.request.set(undefined);
+        void (request.kind === 'new' ? this.newSession() : this.switchSession(request.id));
+      });
+    });
     this.auth.authState.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((state) => {
       const identity = state.status === 'authenticated' ? state.user?.uid : undefined;
       const changed = this.authIdentity() !== identity;
@@ -235,6 +299,7 @@ export class ChatPageComponent {
 
   async newSession(): Promise<void> {
     if (this.submitting() || this.sessionBusy()) return;
+    this.clearSetupPrompt();
     this.sessionBusy.set(true);
     const scope = this.scope();
     const ref = this.projectRef();
@@ -264,6 +329,7 @@ export class ChatPageComponent {
 
   async switchSession(id: string): Promise<void> {
     if (!id || id === this.activeSessionId() || this.submitting() || this.sessionBusy()) return;
+    this.clearSetupPrompt();
     const scope = this.scope();
     const ref = this.projectRef();
     const authRevision = this.authRevision();
@@ -392,6 +458,13 @@ export class ChatPageComponent {
     this.providerError.set(undefined);
   }
 
+  /** The setup card's key field: a key that names its provider selects that provider. */
+  updateSetupKey(apiKey: string): void {
+    const preset = providerPresetFromKey(apiKey);
+    if (preset && preset !== this.presetName()) this.choosePreset(preset);
+    this.updateDraft('apiKey', apiKey);
+  }
+
   saveProvider(): void {
     const draft = this.draft();
     if (!draft.name.trim() || !draft.baseUrl.trim() || !draft.model.trim() || !draft.apiKey.trim()) {
@@ -408,7 +481,7 @@ export class ChatPageComponent {
   }
 
   selectProvider(value: string): void {
-    if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.resetCurrentSession(true); return; }
+    if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.setupRequested.set(this.signedOut()); this.resetCurrentSession(true); return; }
     if (value === '__add_provider__') {
       this.choosePreset('DeepSeek');
       this.settingsOpen.set(false);
@@ -420,6 +493,12 @@ export class ChatPageComponent {
     if (this.managed()) { this.managed.set(false); this.resetCurrentSession(true); }
     this.providers.select(value);
     this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
+  }
+
+  /** The setup card's "More options": the full provider form, keeping what the card already holds. */
+  openProviderOptions(): void {
+    this.settingsOpen.set(false);
+    this.providerModalOpen.set(true);
   }
 
   closeProviderModal(): void {
@@ -447,15 +526,6 @@ export class ChatPageComponent {
     else this.runtimeId.set(value);
     this.resetCurrentSession(true);
     void this.router?.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', queryParams: { env: this.environment() || null, aiConnection: this.connectionId() || null, aiRuntime: this.runtimeId() || null }, replaceUrl: true });
-  }
-
-  chooseAIMode(managed: boolean): void {
-    if (managed) { this.selectProvider('__managed__'); return; }
-    const provider = this.providers.providers().find((item) => item.id === this.providers.selectedId()) || this.providers.providers()[0];
-    this.managed.set(false);
-    this.providers.select(provider?.id || '__byok__');
-    this.providerChoice.set(provider?.id || '__byok__');
-    this.resetCurrentSession(true);
   }
 
   cancelRequest(): void { this.requestController?.abort(); }
@@ -510,6 +580,11 @@ export class ChatPageComponent {
   }
 
   async submit(): Promise<void> {
+    if (this.aiNeedsSetup()) {
+      const asked = this.question().trim();
+      if (asked) { this.setPendingQuestion(asked); this.question.set(''); }
+      return;
+    }
     if (this.managed() || !this.demoProject() || this.connectionId()) { await this.submitManaged(); return; }
     const question = this.question().trim();
     const provider = this.selectedProvider();
@@ -1114,6 +1189,16 @@ export class ChatPageComponent {
     this.resetCurrentSession();
     this.sessionState.set('error');
     this.showSessionError(new Error('Project AI access could not be verified.'));
+  }
+
+  private setPendingQuestion(question: string): void {
+    this.pendingQuestion.set(question);
+    writePendingQuestion(this.router?.url, question);
+  }
+
+  private clearSetupPrompt(): void {
+    this.setPendingQuestion('');
+    this.setupRequested.set(false);
   }
 
   private resetCurrentSession(reseed = false): void {

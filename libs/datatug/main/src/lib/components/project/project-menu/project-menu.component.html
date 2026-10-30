@@ -1,10 +1,9 @@
-@if (metadataOnly()) {
-  <ion-card><sneat-datatug-project-menu-top /></ion-card>
-} @else {
-  <ion-card>
-    <ion-item-divider color="light">
-      <ion-segment [(ngModel)]="tab">
-        <ion-segment-button value="project">Project</ion-segment-button>
+<ion-card>
+  <ion-item-divider color="light">
+    <ion-segment [(ngModel)]="tab">
+      <ion-segment-button value="project">Menu</ion-segment-button>
+      <ion-segment-button value="chats">Chats</ion-segment-button>
+      @if (!metadataOnly()) {
         <ion-segment-button
           value="queries"
           title="Active Queries"
@@ -12,13 +11,16 @@
         >
           <ion-icon name="terminal-outline" color="medium" />
         </ion-segment-button>
-      </ion-segment>
-    </ion-item-divider>
-    @if (tab === 'project') {
-      <sneat-datatug-project-menu-top />
-    }
-    @if (tab === 'queries') {
-      <sneat-datatug-queries-menu />
-    }
-  </ion-card>
-}
+      }
+    </ion-segment>
+  </ion-item-divider>
+  @if (tab === 'project' || (tab === 'queries' && metadataOnly())) {
+    <sneat-datatug-project-menu-top />
+  }
+  @if (tab === 'chats') {
+    <sneat-datatug-chats-menu />
+  }
+  @if (tab === 'queries' && !metadataOnly()) {
+    <sneat-datatug-queries-menu />
+  }
+</ion-card>

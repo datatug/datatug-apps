@@ -190,7 +190,8 @@ ion-header > ion-toolbar {
 }
 
 // Section labels in lists use the same light background throughout DataTug.
-ion-item-divider,
+// A coloured divider keeps its colour: warning and danger headers are how a card asks for attention.
+ion-item-divider:not(.ion-color),
 ion-list-header {
   --background: var(--ion-color-light);
   background: var(--ion-color-light);
@@ -529,13 +530,22 @@ sneat-datatug-chat-page {
     min-width: 0;
   }
 
-  // Opens Chat settings; its label names the current AI choice.
+  // Opens Chat settings; its label names the environment and connection questions run against.
   .composer-settings {
-    flex: 0 0 140px;
+    flex: 0 1 auto;
     min-width: 0;
+    width: auto;
+    max-width: 40%;
+  }
+
+  .composer-provider {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
   }
 
   .composer-settings-button {
+    text-transform: none;
     margin: 0;
     min-height: 2.8rem;
     width: 100%;
@@ -554,7 +564,9 @@ sneat-datatug-chat-page {
   }
 
   .composer-send {
-    flex: 0 0 104px;
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
   }
 
   .composer-input-item {
@@ -589,6 +601,16 @@ sneat-datatug-chat-page {
   }
 
   @media (max-width: 540px) {
+    // Phones: the question gets the whole first line; everything else shares the next one.
+    .composer-question {
+      flex: 1 1 100%;
+    }
+
+    .composer-settings {
+      flex: 1 1 0;
+      max-width: none;
+    }
+
     .workspace-panel {
       border-left: 0;
       border-top: 1px solid var(--ion-color-light-shade);

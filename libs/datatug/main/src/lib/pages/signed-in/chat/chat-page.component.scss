@@ -104,7 +104,7 @@
 
 .chat-header-title { display: flex; align-items: center; gap: .5rem; min-width: 0; padding-inline: .5rem; }
 .chat-header-title > sneat-datatug-page-title { flex: 0 1 45%; min-width: 4.5rem; overflow: hidden; }
-.chat-header-title ion-select { min-width: 0; flex: 1 1 auto; max-width: 360px; overflow: hidden; }
+.chat-session-title { min-width: 0; flex: 1 1 auto; max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dt-text-muted); }
 .session-action-menu { display: flex; flex-direction: column; padding: .5rem; }
 .session-action-menu ion-button { min-height: 44px; }
 .managed-signed-out ion-button { margin: 0 0 .5rem; }
@@ -112,5 +112,20 @@
 @media (max-width: 540px) {
   .chat-header-title { padding-inline: .25rem; gap: .25rem; }
   .chat-header-title > sneat-datatug-page-title { flex: 1 1 auto; min-width: 6.5rem; }
-  .chat-header-title ion-select { flex: 0 1 auto; max-width: 42%; }
+  .chat-session-title { flex: 0 1 auto; max-width: 42%; }
+}
+
+.ai-setup-card { margin-inline: 0; }
+.ai-setup-section { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ai-setup-byok { display: block; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--ion-color-light-shade); }
+.ai-setup-byok h3 { margin: 0 0 .5rem; font-size: .875rem; font-weight: 500; }
+.ai-setup-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+.ai-setup-fields ion-select { flex: 1 1 140px; min-width: 0; }
+.ai-setup-fields ion-input { flex: 2 1 200px; min-width: 0; }
+.ai-setup-note { margin: 0; color: var(--dt-text-muted); font-size: .75rem; }
+.ai-setup-more { margin: 0; vertical-align: baseline; }
+/* Phones: the setup form needs the room the workspace panel would take. */
+@media (max-width: 540px) {
+  .setup-active .workspace-panel { display: none; }
+  .setup-active .chat-history { flex: 1 1 auto; }
 }

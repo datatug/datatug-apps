@@ -196,13 +196,11 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await page.getByLabel('Ask about project data').fill('Show last 100 orders');
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled({ timeout: 30_000 });
   expect(fixtureRequests).toBe(1);
-  await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
-  await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
-  await page.locator('ion-modal.chat-settings-modal .provider-select').click({ timeout: 5000 });
-  await page.getByRole('radio', { name: 'Add or edit providers…' }).click({ timeout: 5000 });
+  await expect(page.locator('ion-footer').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
+  await page.locator('ion-footer .provider-select').click({ timeout: 5000 });
+  await page.getByRole('radio', { name: 'Add your own provider (BYOK)…' }).click({ timeout: 5000 });
   await expect(page.getByText('API keys are stored in this browser origin')).toBeVisible();
   await expect(page.getByText('Key test-••••cret')).toBeVisible();
-  // The settings sheet's provider select is labelled "Add or edit providers…" too: pick the provider's own Edit.
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save provider' })).toBeVisible();
   await expect(page.getByLabel('API key')).toHaveValue('test-key-not-a-secret');
@@ -210,7 +208,7 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await page.getByRole('button', { name: 'Save provider' }).click();
   await page.reload();
   await waitForChatRoute(page);
-  await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /My DeepSeek/);
+  await expect(page.locator('ion-footer').getByLabel('AI provider')).toHaveAttribute('aria-label', /My DeepSeek/);
 
   await page.goto('/store/evil.example/project/datatug-demo-project/chat');
   await waitForChatRoute(page);
@@ -230,22 +228,19 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
 test('composer can add a provider and restore it after reload', async ({ page }) => {
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
   await waitForChatRoute(page);
-  await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
-  // A fresh visitor starts on Managed AI: switch the mode, then add a provider.
-  await page.locator('ion-modal.chat-settings-modal ion-segment[aria-label="AI mode"] ion-segment-button[value="byok"]').click();
-  await page.locator('ion-modal.chat-settings-modal').getByRole('button', { name: 'Add AI provider', exact: true }).click();
+  await page.locator('ion-footer .provider-select').click();
+  await page.getByRole('radio', { name: 'Add your own provider (BYOK)…' }).click();
   await expect(page.getByRole('heading', { name: 'Add AI provider' })).toBeVisible();
-  // The settings sheet keeps its own "Add AI provider" button open underneath: submit the provider modal's one.
   const providerModal = page.locator('ion-modal.provider-modal');
   await providerModal.getByRole('button', { name: 'Add AI provider' }).click();
   await expect(page.getByText('Enter a name, base URL, model, and API key.')).toBeVisible();
   await page.getByLabel('API key').fill('test-key-not-a-secret');
   await providerModal.getByRole('button', { name: 'Add AI provider' }).click();
   await expect(page.locator('ion-modal.provider-modal')).toBeHidden();
-  await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
+  await expect(page.locator('ion-footer').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
   await page.reload();
   await waitForChatRoute(page);
-  await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
+  await expect(page.locator('ion-footer').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
   await page.setViewportSize({ width: 390, height: 800 });
   await expect.poll(() => page.locator('ion-footer').evaluate((footer) => {
     const controls = ['.composer-question ion-input', '.composer-settings ion-button', '.composer-send ion-button'].map((selector) => {

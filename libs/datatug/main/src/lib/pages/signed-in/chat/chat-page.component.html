@@ -4,11 +4,7 @@
       <ion-buttons slot="start"><ion-menu-button /></ion-buttons>
       <div class="chat-header-title">
       <sneat-datatug-page-title pageTitle="Chat" [heading]="true" [compact]="true" />
-      <ion-select aria-label="Chat session" interface="popover" [value]="activeSessionId()" [selectedText]="activeSessionTitle()" (ionChange)="switchSession($event.detail.value)" [disabled]="sessionState() === 'loading' || submitting() || sessionBusy() || !sessions().length">
-        @for (session of sessions(); track session.id) {
-          <ion-select-option [value]="session.id">{{ session.title }}</ion-select-option>
-        }
-      </ion-select>
+      <span class="chat-session-title" data-testid="chat-session-title">{{ activeSessionTitle() }}</span>
       </div>
       <ion-buttons slot="end">
         <ion-button aria-label="New chat" title="New chat" (click)="newSession()" [disabled]="sessionState() === 'loading' || submitting() || sessionBusy()"><ion-icon slot="icon-only" name="add-outline" /></ion-button>
@@ -37,7 +33,7 @@
   </ng-template>
 
   <ion-content class="chat-content">
-    <div class="chat-workspace-layout">
+    <div class="chat-workspace-layout" [class.setup-active]="setupCardVisible()">
     <div class="chat-history">
     @if (sessionState() === 'loading') { <ion-item><ion-spinner name="dots" /><ion-label class="ion-padding-start">Restoring chat session…</ion-label></ion-item> }
     @if (sessionErrorView(); as failure) { <div class="ion-padding"><ng-container [ngTemplateOutlet]="failureView" [ngTemplateOutletContext]="{ $implicit: failure }" /></div> }
@@ -60,6 +56,7 @@
         @if (turn.actionSummary) { <p class="workspace-action-summary">{{ turn.actionSummary }}</p> }
         @if (turn.tugql) {
           <ion-card class="result-card">
+            <ion-item-divider color="light"><ion-label>Answer</ion-label></ion-item-divider>
             <ion-card-content>
               <ion-segment [value]="turnTab(turn)" (ionChange)="selectTurnTab(turn.id, $event.detail.value)">
                 <ion-segment-button value="rows">Rows {{ turn.rows?.length || 0 }}</ion-segment-button>
@@ -117,6 +114,32 @@
           </ion-card>
         }
       </section>
+    }
+    @if (pendingQuestion(); as pending) {
+      <section class="turn">
+        <div class="question-row"><strong>You</strong><p class="question-bubble">{{ pending }}</p></div>
+      </section>
+    }
+    @if (setupCardVisible()) {
+      <ion-card class="ai-setup-card" data-testid="ai-setup-card">
+        <ion-item-divider color="warning"><ion-label>Choose AI to answer</ion-label></ion-item-divider>
+        <ion-card-content>
+          <div class="ai-setup-section" role="status" aria-label="Managed AI status">
+            <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in for Managed AI</ion-button>
+            <span class="ai-setup-note">Uses your DataTug allowance. No API key needed.</span>
+          </div>
+          <div class="ai-setup-section ai-setup-byok" aria-label="AI provider setup">
+            <h3>Or use your own provider (BYOK)</h3>
+            <div class="ai-setup-fields">
+              <ion-select label="Provider" labelPlacement="stacked" aria-label="Provider" interface="popover" [value]="presetName()" (ionChange)="choosePreset($event.detail.value)">@for (preset of ['DeepSeek', 'OpenAI', 'Anthropic']; track preset) {<ion-select-option [value]="preset">{{ preset }}</ion-select-option>}</ion-select>
+              <ion-input label="API key" labelPlacement="stacked" aria-label="API key" type="password" placeholder="Paste your provider key" [value]="draft().apiKey" (ionInput)="updateSetupKey($event.detail.value || '')" (keyup.enter)="saveProvider()" />
+              <ion-button fill="outline" (click)="saveProvider()"><ion-icon slot="start" name="save-outline" aria-hidden="true" />Save and continue</ion-button>
+            </div>
+            @if (providerError()) { <ion-text color="danger"><p class="provider-error">{{ providerError() }}</p></ion-text> }
+            <p class="ai-setup-note">Requests go directly from this browser to the provider, and your key is stored in this browser. No sign-in needed. <ion-button class="ai-setup-more" fill="clear" size="small" (click)="openProviderOptions()">More options</ion-button></p>
+          </div>
+        </ion-card-content>
+      </ion-card>
     }
     </div>
 
@@ -239,21 +262,27 @@
       @if (sendBlockedReason(); as reason) {
         <p class="composer-hint" role="status" data-testid="composer-blocked-reason">
           {{ reason }}
-          @if (managed() && signedOut()) {
-            <ion-button size="small" fill="clear" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }">Sign in</ion-button>
-          }
           <ion-button size="small" fill="clear" (click)="settingsOpen.set(true)">Open chat settings</ion-button>
         </p>
       }
       <ion-grid class="ion-grid-layout composer-grid">
         <ion-row>
           <ion-col class="composer-question">
-            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" placeholder="Ask about this project’s schema and saved queries" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
+            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" [placeholder]="pendingQuestion() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="!!pendingQuestion()" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
           </ion-col>
           <ion-col class="composer-settings">
-            <ion-button class="composer-settings-button" fill="outline" color="medium" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)"><ion-icon slot="start" name="options-outline" aria-hidden="true" /><span class="composer-settings-label">{{ settingsSummary() }}</span></ion-button>
+            <ion-button class="composer-settings-button" fill="clear" color="medium" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)"><ion-icon slot="start" name="server-outline" aria-hidden="true" /><span class="composer-settings-label">{{ settingsSummary() }}</span></ion-button>
           </ion-col>
-          <ion-col class="composer-send"><ion-button fill="solid" color="primary" [disabled]="(!managed() && !selectedProvider()) || (managed() && signedOut()) || ((managed() || !demoProject() || connectionId()) && (!projectContext() || !connectionId())) || seedState() !== 'ready' || sessionState() !== 'ready' || !question().trim() || submitting() || sessionBusy()" (click)="submit()"><ion-icon slot="start" name="send-outline" />Send</ion-button></ion-col>
+          <ion-col class="composer-provider">
+            <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
+              <ion-select-option value="__managed__">Managed AI</ion-select-option>
+              @for (provider of providers.providers(); track provider.id) {
+                <ion-select-option [value]="provider.id">{{ provider.name }} (BYOK)</ion-select-option>
+              }
+              <ion-select-option value="__add_provider__">Add your own provider (BYOK)…</ion-select-option>
+            </ion-select>
+          </ion-col>
+          <ion-col class="composer-send"><ion-button fill="solid" color="primary" aria-label="Send" title="Send" [disabled]="sendDisabled()" (click)="submit()"><ion-icon slot="icon-only" name="send-outline" aria-hidden="true" /></ion-button></ion-col>
           @if (submitting() && (managed() || !demoProject() || connectionId())) { <ion-col><ion-button fill="clear" (click)="cancelRequest()">Cancel request</ion-button></ion-col> }
         </ion-row>
       </ion-grid>
@@ -265,33 +294,7 @@
     <ng-template>
       <ion-header><ion-toolbar color="light"><ion-title>Chat settings</ion-title><ion-buttons slot="end"><ion-button aria-label="Close" (click)="settingsOpen.set(false)"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons></ion-toolbar></ion-header>
       <ion-content class="chat-settings-content">
-      <ion-segment aria-label="AI mode" [value]="managed() ? 'managed' : 'byok'" (ionChange)="chooseAIMode($event.detail.value === 'managed')">
-        <ion-segment-button value="managed">Managed AI</ion-segment-button>
-        <ion-segment-button value="byok">Your own provider (BYOK)</ion-segment-button>
-      </ion-segment>
-      <!-- The segment chooses the mode; the provider list is for your own provider only. -->
-      @if (!managed() && providers.providers().length) {
-        <ion-item>
-          <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="selectProvider($event.detail.value)" placeholder="AI provider">
-            @for (provider of providers.providers(); track provider.id) {
-              <ion-select-option [value]="provider.id">{{ provider.name }}</ion-select-option>
-            }
-            <ion-select-option value="__add_provider__">Add or edit providers…</ion-select-option>
-          </ion-select>
-        </ion-item>
-      }
-      @if (!managed() && !providers.providers().length) {
-        <div class="ion-padding-horizontal" role="status" aria-label="AI provider setup">
-          <p>Add your own AI provider to send a question about this project. You’ll need a provider API key; requests go directly from this browser to that provider.</p>
-          <ion-button fill="outline" (click)="selectProvider('__add_provider__')">Add AI provider</ion-button>
-        </div>
-      }
-      @if (managed() && signedOut()) {
-        <div class="ion-padding-horizontal managed-signed-out" role="status" aria-label="Managed AI status">
-          <p>Sign in to ask questions with Managed AI. It uses your DataTug allowance, so no provider API key is needed. You can also use your own provider (BYOK) without signing in.</p>
-          <ion-button fill="solid" size="small" routerLink="/login" [fragment]="returnPath()" [queryParams]="{ reason: 'Sign in to use Managed AI' }" (click)="settingsOpen.set(false)">Sign in</ion-button>
-        </div>
-      } @else if (managed()) {
+      @if (managed() && !signedOut()) {
         <div class="ion-padding-horizontal" role="status" aria-label="Managed AI status">
           <p>Managed AI uses your signed-in DataTug allowance. No provider API key is needed. Select a source and ask about its schema and data.</p>
           @if (managedGateway.allowance(); as allowance) { <p>{{ allowance.limit - allowance.used > 0 ? allowance.limit - allowance.used : 0 }} / {{ allowance.limit }} {{ allowance.unit }} remaining · resets {{ allowance.resetsAt || 'as reported by the service' }}</p> }
