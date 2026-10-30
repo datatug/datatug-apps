@@ -823,9 +823,7 @@ async function friendOpensInvite(
   await login
     .locator('ion-input[type="password"] input:not(.cloned-input)')
     .fill(friend.password);
-  await login
-    .getByRole('button', { name: /^Sign in\s+with password$/ })
-    .click();
+  await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(page).toHaveURL(
     new RegExp(`/join/group\\?id=[^&]+&project=${project.projectID}`),
     { timeout: 20_000 },
