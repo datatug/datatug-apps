@@ -58,6 +58,7 @@ import type { QueryDispatchRequest, QueryExecutionSession, QueryResultPage } fro
 import type { BrowserProviderConnection } from '../../browser-provider-connection.service';
 import { normalizeBrowserProviderProfile } from '../../browser-provider-profile';
 import type { DetectiveState } from '../../../detective/models';
+import type { EvidenceShareSelection } from '../../../evidence/evidence-share-panel.component';
 import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
 import { ProductActivityService } from '../../../services/product-activity.service';
 import { graphFixturePlan } from '../../public-data/native-graph.spec-helper';
@@ -3601,6 +3602,59 @@ select (
       component.browserProviderConnection.set({ selectionId: 'provider-1' } as unknown as BrowserProviderConnection);
       expect(component.nativeRunBlock()).toBeUndefined();
       expect(component.nativeRunDisabled()).toBe(false);
+    });
+
+    describe('with a browser database connected', () => {
+      const provider = { selectionId: 'provider-1' } as unknown as BrowserProviderConnection;
+      const detectiveState = (canRun: boolean) =>
+        ({ capabilities: { canRun }, cases: [] }) as unknown as DetectiveState;
+      async function connected() {
+        await open({ ...customers, connectionId: 'server-side-source' }, false, []);
+        await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(false));
+      }
+
+      it('lets it run a Detective project query the user has no hosted run rights for, and hides the hosted notice', async () => {
+        await connected();
+        component.project = { ref, summary: { id: 'first', title: 'First', access: 'private' } };
+        component.hostedDetectiveState.set(detectiveState(false));
+        expect(component.hostedUnavailableNotice()).toBe(true);
+        expect(component.nativeRunBlock()?.message).toBe('Run is off: this project does not allow you to run queries.');
+        component.browserProviderConnection.set(provider);
+        expect(component.hostedUnavailableNotice()).toBe(false);
+        expect(component.nativeRunBlock()).toBeUndefined();
+      });
+
+      it('still keeps the hosted rules on a Detective project once it is disconnected', async () => {
+        await connected();
+        component.project = { ref, summary: { id: 'first', title: 'First', access: 'private' } };
+        component.hostedDetectiveState.set(detectiveState(true));
+        component.browserProviderConnection.set(provider);
+        component.browserProviderConnection.set(undefined);
+        expect(component.nativeRunBlock()?.message).toBe('Run is off: choose an environment first.');
+      });
+
+      it('refuses a scenario step run, which would not be recorded', async () => {
+        await connected();
+        vi.spyOn(component, 'hostedScenarioTarget').mockReturnValue({ caseId: 'c', applicationId: 'a', stepId: 's' });
+        component.browserProviderConnection.set(provider);
+        expect(component.nativeRunBlock()?.message).toContain('not recorded on this scenario step');
+        expect(component.nativeRunDisabled()).toBe(true);
+        component.runQuery();
+        expect(component.runError()).toContain('not recorded on this scenario step');
+        expect(fx.dispatchStart).not.toHaveBeenCalled();
+      });
+
+      it('refuses a run with an evidence selection, until the selection is cleared', async () => {
+        await connected();
+        component.queryEvidenceSelection.set({} as unknown as EvidenceShareSelection);
+        component.browserProviderConnection.set(provider);
+        expect(component.nativeRunBlock()?.message).toContain('cannot be shared as the selected evidence');
+        component.runQuery();
+        expect(component.runError()).toContain('cannot be shared as the selected evidence');
+        expect(fx.dispatchStart).not.toHaveBeenCalled();
+        component.queryEvidenceSelection.set(undefined);
+        expect(component.nativeRunBlock()).toBeUndefined();
+      });
     });
 
     it('runs an unsaved draft too, and waits for the catalog instead of falling back to the server', async () => {

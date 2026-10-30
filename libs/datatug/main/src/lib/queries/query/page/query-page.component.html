@@ -1453,7 +1453,7 @@
         </ion-item>
         @if (hostedDetectiveError(); as error) {
           <p class="ion-padding-horizontal" role="alert">{{ error }}</p>
-        } @else if (hostedDetectiveState() && !hostedDetectiveState()?.capabilities?.canRun) {
+        } @else if (hostedUnavailableNotice()) {
           <p class="ion-padding-horizontal" role="status">Hosted execution is unavailable for this project.</p>
         }
         <sneat-datatug-evidence-share-panel [environment]="hostedEnvironment()" [disabled]="running() || retainedQueryPending()" (selected)="chooseQueryEvidence($event)" />

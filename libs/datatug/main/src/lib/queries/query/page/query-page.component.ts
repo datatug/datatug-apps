@@ -2838,6 +2838,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         message:
           'Run is off: a browser database runs structured TugQL queries only.',
       };
+    const unrecorded = this.browserProviderUnrecordedRun();
+    if (unrecorded) return { message: unrecorded };
     const parameters = this.nativeParameterBlock();
     if (parameters) return parameters;
     if (this.hasBlockedBindings())
@@ -2874,6 +2876,25 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     )
       return { message: 'Run is off: choose a source to run against.' };
     return undefined;
+  }
+
+  /**
+   * A connected browser database runs here and records nothing on the server, so a run that has to be recorded (a
+   * scenario step, a chosen evidence selection) is refused instead of quietly leaving no record.
+   */
+  private browserProviderUnrecordedRun(): string | undefined {
+    if (!this.browserProviderConnection()) return undefined;
+    if (this.hostedScenarioTarget())
+      return 'Run is off: a browser database run is not recorded on this scenario step. Disconnect the browser database to run this step.';
+    if (this.queryEvidenceSelection())
+      return 'Run is off: a browser database run cannot be shared as the selected evidence. Clear the selection or disconnect the browser database.';
+    return undefined;
+  }
+
+  /** Hosted execution is off, and no connected browser database runs the query instead. */
+  public hostedUnavailableNotice(): boolean {
+    const state = this.hostedDetectiveState();
+    return !!state && !state.capabilities?.canRun && !this.browserProviderConnection();
   }
 
   /** The polite announcement for the Save button's progress. */
@@ -11373,6 +11394,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   ): void {
     if (!definition) {
       this.runError.set('The browser database query is unavailable.');
+      return;
+    }
+    const unrecorded = this.browserProviderUnrecordedRun();
+    if (unrecorded) {
+      this.runError.set(unrecorded);
       return;
     }
     if (definition.request.queryType !== QueryType.TugQL) {
