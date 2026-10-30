@@ -14,7 +14,7 @@ const feedbackSdkFixture = readFileSync(
   'utf8',
 );
 expect(createHash('sha256').update(feedbackSdkFixture).digest('hex')).toBe(
-  'd08c13b6124ed09299b0783db646fb58eb2e6a3ef3d850232accc9315dbada23',
+  'a0d1d885b2ac5dd95a323471f9caa9e14ad97388dbad70c6986ce0e230bb0e33',
 );
 const sdkFixture = String.raw`(()=>{
  const disabled='ga-disable-G-0Y3KSYJCEF';

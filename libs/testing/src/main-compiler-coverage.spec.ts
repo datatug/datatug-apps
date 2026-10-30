@@ -34,6 +34,49 @@ describe('actual compiler parity coverage gate', () => {
     expect(() => checkCoverage(valid(), source)).not.toThrow();
   });
 
+  it('accepts standard Istanbul whole-if first arm with an overlapping else arm', () => {
+    const report = valid();
+    report[fixturePath].branchMap[0].locations = [location(2, 6), location(4, 6)];
+    const checked = checkCoverage(report, source);
+    expect(checked.branches).toEqual([
+      { startLine: 2, endLine: 6, hits: 1 },
+      { startLine: 4, endLine: 6, hits: 1 },
+    ]);
+  });
+
+  it.each([0, 1])('rejects an unexecuted arm %s even with standard overlapping spans', (index) => {
+    const report = valid();
+    report[fixturePath].branchMap[0].locations = [location(2, 6), location(4, 6)];
+    report[fixturePath].b[0][index] = 0;
+    expect(() => checkCoverage(report, source)).toThrow('Both compiler parity branches must execute');
+  });
+
+  it('rejects a missing arm counter even with standard overlapping spans', () => {
+    const report = valid();
+    report[fixturePath].branchMap[0].locations = [location(2, 6), location(4, 6)];
+    report[fixturePath].b[0] = [1];
+    expect(() => checkCoverage(report, source)).toThrow('Both compiler parity branch counters required');
+  });
+
+  it.each([
+    [location(1, 7), location(4, 6)], // Whole function is not the if.
+    [location(2, 5), location(4, 6)], // Partial overlap is not a whole-if span.
+    [location(2), location(4, 6)], // The consequent return is absent.
+    [location(2, 6), location(2, 6)], // Else cannot be the whole if too.
+    [location(4, 6), location(2, 6)], // Swapped arms.
+    [location(2, 200), location(4, 6)], // Generated or out-of-function end.
+  ])('rejects false original-TS arm evidence %#', (positiveArm, negativeArm) => {
+    const report = valid();
+    report[fixturePath].branchMap[0].locations = [positiveArm, negativeArm];
+    expect(() => checkCoverage(report, source)).toThrow(/branch TS coordinates invalid/);
+  });
+
+  it('rejects an if map whose start is outside the original TS if', () => {
+    const report = valid();
+    report[fixturePath].branchMap[0].loc = location(200);
+    expect(() => checkCoverage(report, source)).toThrow('Compiler parity if branch missing or mapped away from original TS');
+  });
+
   it('rejects missing coverage, unmapped functions and generated statement lines', () => {
     expect(() => checkCoverage({}, source)).toThrow();
     const wrongFunction = valid();

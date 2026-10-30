@@ -15,8 +15,14 @@ function checkCoverage(report, source) {
   const ifLine = line('if (value > 0)');
   const positive = line("return 'positive'");
   const negative = line("return 'nonpositive'");
+  const elseLine = line('} else {');
   const throwFunction = line('export function compilerParityThrow(');
   const thrown = line("throw new Error('compiler parity sentinel')");
+  // Derive the closing line from original TS, never from the coverage map.
+  const ifEnd = lines.findIndex((text, index) =>
+    index + 1 > negative && index + 1 < throwFunction && text.trim() === '}') + 1;
+  assert.ok(ifLine < positive && positive < elseLine && elseLine < negative &&
+    negative < ifEnd && ifEnd < throwFunction, 'Compiler parity original TS branch structure invalid');
   const files = Object.entries(report).filter(([key, value]) =>
     key.replaceAll('\\', '/').endsWith(FIXTURE) && value.path?.replaceAll('\\', '/').endsWith(FIXTURE));
   assert.equal(files.length, 1, 'Original TS compiler parity fixture missing or ambiguous in coverage');
@@ -40,8 +46,14 @@ function checkCoverage(report, source) {
   const [branchId, branch] = branches[0];
   assert.equal(branch.locations.length, 2, 'Both compiler parity branch locations required');
   const contains = (location, expected) => location.start.line <= expected && location.end.line >= expected;
-  assert.ok(contains(branch.locations[0], positive) && !contains(branch.locations[0], negative), 'Positive branch TS coordinates invalid');
-  assert.ok(contains(branch.locations[1], negative) && !contains(branch.locations[1], positive), 'Negative branch TS coordinates invalid');
+  const [positiveArm, negativeArm] = branch.locations;
+  // Istanbul may map the first arm to the entire if, including its else arm.
+  // Also accept a consequent-only span, but never an arbitrary overlapping span.
+  const consequentOnly = positiveArm.start.line >= ifLine && positiveArm.end.line < elseLine;
+  const wholeIf = positiveArm.start.line === ifLine && positiveArm.end.line === ifEnd;
+  assert.ok(contains(positiveArm, positive) && (consequentOnly || wholeIf), 'Positive branch TS coordinates invalid');
+  assert.ok(contains(negativeArm, negative) && !contains(negativeArm, positive) &&
+    negativeArm.start.line >= elseLine && negativeArm.end.line <= ifEnd, 'Negative branch TS coordinates invalid');
   assert.equal(coverage.b[branchId]?.length, 2, 'Both compiler parity branch counters required');
   assert.ok(coverage.b[branchId].every((count) => count > 0), 'Both compiler parity branches must execute');
   return { file: FIXTURE, functions, statements, ifLine: branch.loc.start.line,
