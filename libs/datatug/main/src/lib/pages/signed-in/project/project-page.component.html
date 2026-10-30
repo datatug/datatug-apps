@@ -306,7 +306,19 @@
             fill="outline"
             (click)="addItem('board')"
             >+ Add</ion-button
-          ><ion-list listRows>
+          >
+          @if (boardError() && boards()) {
+            <!-- A re-read failed: one error pattern with Retry, above the boards that loaded and stay listed. -->
+            <sneat-datatug-error-state
+              compact
+              data-testid="overview-boards-stale"
+              what="the boards"
+              [error]="boardFailure()"
+              [hint]="boardErrorMessage() || 'The boards could not be refreshed.'"
+              (retry)="retryBoards()"
+            />
+          }
+          <ion-list listRows>
             @if (boardError() && !boards()) {
               <sneat-datatug-error-state
                 compact
@@ -316,14 +328,6 @@
                 (retry)="retryMetadata()"
               />
             } @else if (boards()) {
-              @if (boardError()) {
-                <!-- A re-read failed: the boards that loaded stay listed. -->
-                <ion-item lines="none" data-testid="overview-boards-stale">
-                  <ion-label color="danger"
-                    >{{ boardErrorMessage() || 'The boards could not be refreshed.' }}</ion-label
-                  >
-                </ion-item>
-              }
               @for (board of filteredBoards(); track board.id) {
                 <!-- The list ends at the card edge: no bottom rule under the last row. -->
                 <ion-item

@@ -618,6 +618,7 @@ export class ProjectPageComponent
     merge(
       of(undefined),
       this.projectAssets.boardsChanged(ref, SPACE_PROJECT_ENVIRONMENT),
+      this.boardsRetry,
     )
       .pipe(
         // A newer read replaces an older one still in flight; a failed read does not end the saves it waits for.
@@ -806,6 +807,12 @@ export class ProjectPageComponent
       // The summary just marked a DataTug Cloud project: with no tab chosen, open on Databases.
       if (!wasCloudProject) this.applyFragment(this.route.snapshot?.fragment);
     }
+  }
+
+  /** Retry on a failed re-read: reads the boards again and keeps the list that loaded on screen meanwhile. */
+  private readonly boardsRetry = new Subject<void>();
+  protected retryBoards(): void {
+    this.boardsRetry.next();
   }
 
   protected retryMetadata(): void {

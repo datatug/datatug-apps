@@ -1326,6 +1326,42 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).toBeNull();
   });
 
+  it('offers Retry on the stale-boards error, above the list, and the retry reads the boards again', async () => {
+    const saved = { id: 'sales', title: 'Sales dashboard' };
+    const changed = new Subject<void>();
+    let fail = false;
+    const boards = vi.fn((...args: unknown[]): Observable<{ id: string; title: string }[]> => {
+      void args;
+      return fail ? throwError(() => ({ status: 503 })) : of([saved]);
+    });
+    const { fixture } = await createSpacePage(boards, summary, changed);
+    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boardError(): boolean };
+    page.selectTab('boards');
+    await fixture.whenStable();
+    fail = true;
+    changed.next();
+    await fixture.whenStable();
+    const stale: HTMLElement = fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]');
+    expect(stale.tagName.toLowerCase()).toBe('sneat-datatug-error-state');
+    expect(stale.hasAttribute('compact')).toBe(true);
+    // One error pattern, in the Boards list card before the rows that stay listed, never a card inside it.
+    const panel = stale.parentElement as HTMLElement;
+    expect(panel.tagName.toLowerCase()).toBe('sneat-datatug-list-card');
+    const rows = panel.querySelector('ion-list[listRows]') as HTMLElement;
+    expect(stale.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panel.querySelector('ion-card')).toBeNull();
+    expect(rows.textContent).toContain('Sales dashboard');
+    const calls = boards.mock.calls.length;
+    fail = false;
+    // The error state's Retry output.
+    stale.dispatchEvent(new CustomEvent('retry'));
+    await fixture.whenStable();
+    expect(boards.mock.calls.length).toBe(calls + 1);
+    expect(page.boardError()).toBe(false);
+    expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Sales dashboard');
+  });
+
   it('names the Space and the project access in the header', async () => {
     const { fixture } = await createSpacePage();
     const page = fixture.componentInstance as unknown as { projectMetadata(): readonly { label: string; value: string }[] };
