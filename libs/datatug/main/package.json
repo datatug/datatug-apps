@@ -49,7 +49,7 @@
     "@sneat/components": "0.27.44",
     "@sneat/core": "0.27.46",
     "@sneat/core-public": "0.27.46",
-    "@sneat/data": "0.27.44",
+    "@sneat/data": "0.27.46",
     "@sneat/datagrid": "0.27.44",
     "@sneat/datatug-semantic": "*",
     "@sneat/grid": "0.27.44",
