@@ -7,7 +7,8 @@ import { expect, hasGuardRoute, test as guarded } from './helpers/demodb-guard';
  */
 const passive = guarded.extend({ demodbPassive: [true, { option: true }] as never });
 
-guarded.describe.configure({ mode: 'serial' });
+// A negative control: passing on a retry would hide a guard that once let a request through.
+guarded.describe.configure({ mode: 'serial', retries: 0 });
 
 let passiveWorker = -1;
 

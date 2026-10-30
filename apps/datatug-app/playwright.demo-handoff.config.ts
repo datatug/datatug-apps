@@ -19,6 +19,8 @@ export default defineConfig({
   // A private repository's runner has 2 vCPUs, where Playwright's default is one worker.
   workers: process.env['CI'] ? 2 : undefined,
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
+  // Asserts that the visitor's question reaches no address, storage or request: a leak seen once must never pass on retry.
+  retries: 0,
   reporter: [
     ['list'],
     demodbReporter,

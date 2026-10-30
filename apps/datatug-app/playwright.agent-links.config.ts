@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbChromiumLaunch, demodbReporter, demodbServerEnv } from './e2e/helpers/demodb-config';
+import { demodbChromiumLaunch, demodbReporter, demodbServerEnv, flakyReporter } from './e2e/helpers/demodb-config';
 
 /**
  * Card links (Feature claude-mod-web-links): the pages a DataTug Claude Code mod card links to, opened against a
@@ -19,9 +19,12 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
+  // One retry in CI: a timing hiccup must not turn a whole run red. flakyReporter keeps every such test visible.
+  retries: process.env['CI'] ? 1 : 0,
   reporter: [
     ['list'],
     demodbReporter,
+    flakyReporter,
     [
       'html',
       {
