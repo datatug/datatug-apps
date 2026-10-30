@@ -89,7 +89,7 @@ class VerdictTest(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertIsNone(self.run_with(parent_runs=[{**PARENT_RUN, field: value}]))
 
-    def test_a_later_green_parent_run_counts_after_a_failed_attempt(self):
+    def test_a_later_green_parent_run_counts_after_a_green_run_with_a_failed_job(self):
         self.assertEqual(self.run_with(parent_runs=[{**PARENT_RUN, "id": 4}, PARENT_RUN]), 7)
 
     def test_only_the_first_parent_is_the_one_on_main(self):
