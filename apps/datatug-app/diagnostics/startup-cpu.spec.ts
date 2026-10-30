@@ -1,7 +1,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, expect } from '../e2e/helpers/demodb-guard';
-import { type NumericRecord, blankRecord, classifyFrame, collectCase, numericProjection, reduceProfile, ScriptCounter, validateProfileWindow, performanceDurations, validateDocumentProfileWindow } from './startup-cpu';
+import { type NumericRecord, blankRecord, classifyFrame, collectCase, numericProjection, recollectingEmptyProfile, reduceProfile, ScriptCounter, validateProfileWindow, performanceDurations, validateDocumentProfileWindow } from './startup-cpu';
 
 const origin = 'http://localhost:4200';
 function profile(samples = [1, 2], timeDeltas = [5000, 7000]) {
@@ -143,6 +143,21 @@ test('committed startup profiling includes the first script after delayed naviga
   expect(record.queryUs).toBeGreaterThan(0);
 });
 
+test('an empty profile is collected once more, and only once; any other failure is not', async () => {
+  const record = (status: number, sampleCount: number) => ({ ...blankRecord(0), status, sampleCount });
+  const run = async (...answers: NumericRecord[]) => {
+    let calls = 0;
+    const result = await recollectingEmptyProfile(async () => answers[calls++] as NumericRecord);
+    return [calls, result.status];
+  };
+  expect(await run(record(0, 5))).toEqual([1, 0]);
+  expect(await run(record(2, 0), record(0, 5))).toEqual([2, 0]);
+  expect(await run(record(2, 0), record(2, 0))).toEqual([2, 2]);
+  expect(await run(record(2, 5))).toEqual([1, 2]);
+  expect(await run(record(1, 0))).toEqual([1, 1]);
+  expect(await run(record(5, 0))).toEqual([1, 5]);
+});
+
 test('bounded development startup diagnostic produces only numeric evidence', async ({ page, baseURL }, info) => {
   test.setTimeout(45_000); // Only this new probe; acceptance budgets are untouched.
   const probeDeadline = performance.now() + 42_000; // Shared absolute bound; reserve output/fixture teardown.
@@ -153,7 +168,7 @@ test('bounded development startup diagnostic produces only numeric evidence', as
       if (page.isClosed() || performance.now() >= probeDeadline - 2000) {
         const skipped = blankRecord(caseNumber); skipped.status = 4;
         records.push(skipped);
-      } else records.push(await collectCase(page, caseNumber, ownedOrigin, probeDeadline));
+      } else records.push(await recollectingEmptyProfile(() => collectCase(page, caseNumber, ownedOrigin, probeDeadline)));
     }
   } finally {
     // No open page remains for automatic failure DOM snapshots.

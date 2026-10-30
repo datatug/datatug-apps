@@ -238,6 +238,15 @@ async function bounded<T>(work: () => Promise<T>, deadline: number): Promise<T> 
 }
 
 /** Owned page only; no raw protocol/error output, and every session is detached. */
+/**
+ * Chromium intermittently answers Profiler.stop with an empty profile after a reload, though the page itself loaded
+ * normally. Nothing in the app can cause that, so one more collection is allowed. An empty profile twice stays a failure.
+ */
+export async function recollectingEmptyProfile(collect: () => Promise<NumericRecord>): Promise<NumericRecord> {
+  const first = await collect();
+  return first.status === 2 && first.sampleCount === 0 ? collect() : first;
+}
+
 export async function collectCase(page: Page, caseNumber: number, origin: string, probeDeadline: number): Promise<NumericRecord> {
   const started = performance.now(), deadline = Math.min(started + CASE_MS, probeDeadline - CLEANUP_MS);
   let result = blankRecord(caseNumber);
