@@ -14,10 +14,11 @@ import { ownedWorkerHarness, ownedWorkerSelf } from './federated-native-graph-wo
 const control = vi.hoisted(() => ({ commit: vi.fn(), rollback: vi.fn(), reserve: vi.fn(), read: vi.fn(), suspend: false, release: undefined as (() => void) | undefined, wireToken: undefined as string | undefined, wireRequests: [] as { from: { name: string }; where: { right: { values: string[] } } }[], fallbackFailure: false, initialPageLimit: 1000, stageFault: undefined as string | undefined }));
 
 // Exercise real engine -> actual Worker IndexedDB storage -> service result-set messages.
-// The only replaced seam is the still-closed canonical publication boundary, for one named synthetic fixture ID.
-vi.mock('./federated-query-executor', async (original) => {
-  const module = await original<typeof import('./federated-query-executor')>();
-  return { ...module, runFederatedQuery: async (...args: Parameters<typeof module.runFederatedQuery>) => {
+// The only replaced seam is the still-closed canonical publication boundary, for named synthetic fixture IDs.
+vi.mock('./federated-query-executor', (original) => {
+  // Fixture runs exercise NativeGraphExecution below. Keep the general executor
+  // on its real fallback without evaluating its unused graph during the first cold Worker admission.
+  return { runFederatedQuery: async (...args: Parameters<typeof import('./federated-query-executor').runFederatedQuery>) => {
     if (args[0].id === 'native-graph-history-transaction-fixture') {
       let generation = 0;
       const publish = async (count: number, locations: number, aliases: number): Promise<FederatedQueryResult> => {
@@ -32,7 +33,10 @@ vi.mock('./federated-query-executor', async (original) => {
       });
       return publish(150, 145, 115);
     }
-    if (args[0].id !== 'native-graph-storage-fixture' && args[0].id !== 'native-graph-p1-storage-fixture') return module.runFederatedQuery(...args);
+    if (args[0].id !== 'native-graph-storage-fixture' && args[0].id !== 'native-graph-p1-storage-fixture') {
+      const module = await original<typeof import('./federated-query-executor')>();
+      return module.runFederatedQuery(...args);
+    }
     const wireToken = control.wireToken, wireRequests = control.wireRequests, stageFault = control.stageFault;
     const fallbackFailure = control.fallbackFailure, initialPageLimit = control.initialPageLimit;
     const plan = args[0].federation?.nativeGraph ?? graphFixturePlan(), native = structuredClone(fixture.multiplicity);
