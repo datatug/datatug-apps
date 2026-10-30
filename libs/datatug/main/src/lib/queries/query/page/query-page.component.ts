@@ -510,6 +510,10 @@ import {
   isSharedProjectRef,
 } from '../../../core/project-context';
 import {
+  detectiveRoutesOpen,
+  projectKindOf,
+} from '../../../core/project-kind';
+import {
   fromProjectQueryWire,
   toProjectQueryWire,
 } from '../../project-query-contract';
@@ -1539,6 +1543,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly hostedDetectiveProjectRef = signal<IProjectRef | undefined>(
     undefined,
   );
+  /**
+   * Whether this project may call Detective, Work and query activity (`detectiveRoutesOpen`): false on a DataTug Cloud
+   * project, whose summary has `dedicatedSpace` (datatug-cloud refuses those routes for it), and while a Space
+   * project's summary has not arrived. A signal, written with `project`, so the hosted Detective read waits for the
+   * summary and starts when it says Detective/Shipping project.
+   */
+  readonly detectiveOpen = signal(false);
   private readonly hostedDetectiveLoadedScope = signal<string | undefined>(
     undefined,
   );
@@ -2666,7 +2677,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     ref: IProjectRef,
   ): DetectiveRequestContext | undefined {
     if (isSharedProjectRef(ref)) {
-      return ref.spaceID
+      // A DataTug Cloud project has no Detective (datatug-cloud refuses detective/state for it).
+      return ref.spaceID && this.detectiveOpen()
         ? {
             kind: 'cloud',
             storage: 'firestore',
@@ -8021,7 +8033,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.project?.summary?.environments?.length ===
             currentProject.summary?.environments?.length &&
           this.project?.summary?.access === currentProject.summary?.access &&
-          this.comparisonProjectAccess() === currentProject.summary?.access
+          this.comparisonProjectAccess() === currentProject.summary?.access &&
+          projectKindOf(this.project) === projectKindOf(currentProject)
         ) {
           this.restoreNavigationDraft(currentProject.ref);
           void this.restoreDemoTableDraft();
@@ -8034,6 +8047,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.invalidateHistoryScope();
         const previousRef = this.project?.ref;
         this.project = currentProject;
+        this.detectiveOpen.set(detectiveRoutesOpen(currentProject));
         if (this.challengeOwnsHost())
           this.challengeCoordinator?.setProject(currentProject.ref);
         this.backTarget.update((n) => n + 1);
@@ -8067,7 +8081,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
               });
           }
         }
-        if (hasQueryActivity(currentProject.ref)) {
+        if (this.queryActivityOpen(currentProject.ref)) {
           this.githubProjectActivity.resolve(currentProject.ref).subscribe({
             error: (error: unknown) =>
               this.errorLogger.logError(
@@ -8789,6 +8803,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.project = sameResolvedProject
       ? prevProject
       : newProjectContextFromRef(ref);
+    this.detectiveOpen.set(detectiveRoutesOpen(this.project));
     this.scheduleEntryRuntimeLoad();
     this.backTarget.update((n) => n + 1);
     this.refreshHostedProject(ref, prevProject?.ref);
@@ -11864,8 +11879,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
+  /**
+   * Query activity (`query_activity_context`) is recorded for a GitHub Business project and a Detective/Shipping Space
+   * project; datatug-cloud has none for a DataTug Cloud project (503 `activity_unavailable`).
+   */
+  private queryActivityOpen(ref?: IProjectRef): boolean {
+    return (
+      hasQueryActivity(ref) &&
+      (!isSharedProjectRef(ref as IProjectRef) || this.detectiveOpen())
+    );
+  }
+
   private reportGitHubQueryDispatch(ref?: IProjectRef): void {
-    if (!ref || !hasQueryActivity(ref)) {
+    if (!ref || !this.queryActivityOpen(ref)) {
       return;
     }
     this.githubProjectActivity
@@ -11885,7 +11911,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private reportGitHubQueryEdit(ref?: IProjectRef): void {
-    if (!ref || !hasQueryActivity(ref)) {
+    if (!ref || !this.queryActivityOpen(ref)) {
       return;
     }
     const key = JSON.stringify({

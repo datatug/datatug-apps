@@ -6,11 +6,15 @@ import {
   computed,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { Observable, finalize, map, shareReplay, tap, throwError } from 'rxjs';
 import { AgentInfo } from '../../contract/types';
 import { decodeAgentInfo } from '../../contract/decoders';
-import { DATATUG_AGENT_BASE_URL } from '../tokens/datatug-agent-base-url.token';
+import {
+  DATATUG_AGENT_BASE_URL,
+  DATATUG_AGENT_PROBE_ALLOWED,
+} from '../tokens/datatug-agent-base-url.token';
 
 /** A cached, reactive identity view for one explicit DataTug agent base URL. */
 export interface AgentContextHandle {
@@ -24,6 +28,8 @@ interface CachedAgentContext {
   readonly infoSignal: WritableSignal<AgentInfo | undefined>;
   readonly handle: AgentContextHandle;
   refreshing?: Observable<AgentInfo>;
+  /** `agent-info` has been requested at least once (the best-effort first fetch, or a refresh). */
+  started?: boolean;
 }
 
 /**
@@ -48,14 +54,25 @@ interface CachedAgentContext {
 export class AgentContextService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = inject(DATATUG_AGENT_BASE_URL);
+  private readonly probeAllowed = inject(DATATUG_AGENT_PROBE_ALLOWED);
   private readonly contexts = new Map<string, CachedAgentContext>();
-  private readonly defaultContext = this.contextFor(this.baseUrl);
+  /** Not fetched at construction: injecting this service (every project page does) must not call a local agent. */
+  private readonly defaultState = this.cachedContext(this.baseUrl);
 
-  /** `undefined` until the first {@link refresh} resolves. */
-  readonly info: Signal<AgentInfo | undefined> = this.defaultContext.info;
+  /**
+   * The default agent's identity, `undefined` until its first fetch resolves. Reading it is what starts that fetch,
+   * on a page the default agent can serve ({@link DATATUG_AGENT_PROBE_ALLOWED}); a read elsewhere starts nothing, and
+   * a later read on such a page still does.
+   */
+  get info(): Signal<AgentInfo | undefined> {
+    this.startDefault();
+    return this.defaultState.handle.info;
+  }
 
-  readonly securityContextId: Signal<string | undefined> =
-    this.defaultContext.securityContextId;
+  get securityContextId(): Signal<string | undefined> {
+    this.startDefault();
+    return this.defaultState.handle.securityContextId;
+  }
 
   /**
    * Returns one stable reactive handle per normalized agent base URL. The first
@@ -63,10 +80,16 @@ export class AgentContextService {
    * for the identity belonging to the same agent it will call.
    */
   contextFor(baseUrl: string): AgentContextHandle {
+    const state = this.cachedContext(baseUrl);
+    this.start(state);
+    return state.handle;
+  }
+
+  private cachedContext(baseUrl: string): CachedAgentContext {
     const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
     const cached = this.contexts.get(normalizedBaseUrl);
     if (cached) {
-      return cached.handle;
+      return cached;
     }
     const infoSignal = signal<AgentInfo | undefined>(undefined);
     const handle: AgentContextHandle = {
@@ -80,8 +103,20 @@ export class AgentContextService {
       handle,
     };
     this.contexts.set(normalizedBaseUrl, state);
-    this.refreshContext(state).subscribe({ error: () => undefined });
-    return handle;
+    return state;
+  }
+
+  private startDefault(): void {
+    if (!this.defaultState.started && this.probeAllowed())
+      this.start(this.defaultState);
+  }
+
+  /** The best-effort first fetch, once per context. Untracked: a read inside a computed or effect may start it. */
+  private start(state: CachedAgentContext): void {
+    if (state.started) return;
+    untracked(() =>
+      this.refreshContext(state).subscribe({ error: () => undefined }),
+    );
   }
 
   /** `GET /datatug/agent-info` — call again after a `STALE_CONTEXT` response to obtain a
@@ -99,6 +134,7 @@ export class AgentContextService {
   }
 
   private refreshContext(state: CachedAgentContext): Observable<AgentInfo> {
+    state.started = true;
     if (state.refreshing) {
       return state.refreshing;
     }

@@ -171,6 +171,48 @@ describe('shared metadata auth and scope isolation', () => {
       expect(states.at(-1)).toBe('failed');
     });
 
+    it('keeps the Firestore listener subscribed through a token refresh, and reads again only for a summary it lacks', () => {
+      const alice = { uid: 'alice', providerId: 'google.com' };
+      const summaries: (string | undefined)[] = [];
+      service.watch(a).subscribe((v) => summaries.push(v?.title));
+      expect(read).toHaveBeenCalledTimes(1);
+      streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+      // Mid-refresh (authenticating with the same user) the held read is still listening.
+      auth.next({
+        status: 'authenticating',
+        user: alice,
+        token: 't1',
+        loadingPhase: 'getting-token',
+      } as never);
+      expect(streams[0].observed).toBe(true);
+      auth.next({ status: 'authenticated', user: alice, token: 't2' } as never);
+      emitAuthTokenRefresh(auth, alice, 't3', 't2');
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(streams[0].observed).toBe(true);
+      // The same listener keeps delivering after the refresh.
+      streams[0].next({ id: 'same', title: 'A2', access: 'protected' });
+      expect(summaries).toEqual([undefined, 'A', 'A2']);
+    });
+
+    it('reads again on the new token when the read had not produced a summary', () => {
+      const alice = { uid: 'alice', providerId: 'google.com' };
+      service.watchStatus(a).subscribe();
+      emitAuthTokenRefresh(auth, alice, 't2', 't1');
+      // The read made before the refresh never answered: the authenticated state re-reads with the new token.
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(streams[0].observed).toBe(false);
+      expect(streams[1].observed).toBe(true);
+    });
+
+    it('drops the held read at once for a missing user, even mid-refresh', () => {
+      const states: string[] = [];
+      service.watchStatus(a).subscribe((v) => states.push(v.status));
+      streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+      auth.next({ status: 'authenticating', user: null } as never);
+      expect(states.at(-1)).toBe('pending');
+      expect(streams[0].observed).toBe(false);
+    });
+
     it('drops the held summary for another user and for a sign-out', () => {
       const states: string[] = [];
       service.watchStatus(a).subscribe((v) => states.push(v.status));

@@ -1430,7 +1430,8 @@
         <p class="ion-padding-horizontal" data-testid="browser-fixture-runtime-note">
           Runs in your browser on the {{ browserFixtureConnection()?.title || browserFixtureConnection()?.id }} snapshot. Nothing is sent to the server, and drafts run without saving.
         </p>
-      } @else if (isHostedProject) {
+      } @else if (isHostedProject && detectiveOpen()) {
+        <!-- Hosted Detective runs: not on a DataTug Cloud project (datatug-cloud has no Detective for it). -->
         <ion-item>
           <ion-label>Hosted environment</ion-label>
           <ion-select

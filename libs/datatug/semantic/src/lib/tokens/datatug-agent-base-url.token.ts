@@ -18,3 +18,18 @@ export const DATATUG_AGENT_BASE_URL = new InjectionToken<string>(
     factory: () => 'http://localhost:8989/datatug',
   },
 );
+
+/**
+ * Whether the page now showing can be served by the default local agent ({@link DATATUG_AGENT_BASE_URL}), asked each
+ * time the default agent's identity is read before it has been fetched. `AgentContextService` probes that agent's
+ * `agent-info` only on a page that answers true, so a page that never talks to a local agent (a Space project's pages:
+ * DataTug Cloud and Detective projects are served by datatug-cloud) makes no request to `localhost`. The app provides
+ * it from the current address; the default says every page may.
+ */
+export const DATATUG_AGENT_PROBE_ALLOWED = new InjectionToken<() => boolean>(
+  'DATATUG_AGENT_PROBE_ALLOWED',
+  {
+    providedIn: 'root',
+    factory: () => () => true,
+  },
+);

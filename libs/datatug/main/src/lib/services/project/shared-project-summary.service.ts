@@ -11,7 +11,6 @@ import {
   switchMap,
   tap,
   throwError,
-  EMPTY,
   defer,
   filter,
   merge,
@@ -92,49 +91,66 @@ export class SharedProjectSummaryService {
       return throwError(() => new Error('Invalid shared project reference'));
     let watch = this.watches.get(key);
     if (!watch) {
-      // The summary this watch last delivered, and for whom. Firebase refreshes an ID token by re-emitting the auth
-      // state: `authenticating` with the same user, then `authenticated` again. That keeps the summary, so an open
-      // page does not lose its admission (and unsaved work) every hour. A missing user, another user, or a failed
-      // read drops it at once.
-      let held: { user: string; summary: IProjectSummary } | undefined;
-      watch = this.auth.authState.pipe(
-        // Every session/auth transition cancels old delivery and clears its replay, even for the same UID.
-        switchMap((state) => {
-          const uid = state.user?.uid;
-          const user = uid
-            ? JSON.stringify([
-                uid,
-                (state.user as { providerId?: string }).providerId ?? '',
-              ])
-            : undefined;
-          const kept = !!user && held?.user === user;
-          if (!kept) held = undefined;
-          if (state.status !== 'authenticated' || !user) {
-            // The same user between two authenticated states (a token refresh) changes nothing: the replay keeps
-            // the held summary. Everything else is not yet an answer.
-            return kept ? EMPTY : of(PENDING);
-          }
-          const read$: Observable<ProjectSummaryStatus> = this.store
-            .getSharedProjectSummary(frozenRef)
-            .pipe(
-              map((summary): ProjectSummaryStatus =>
-                summary ? { status: 'ready', summary } : FAILED,
-              ),
-              // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
-              // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
-              catchError(() => this.backendSummary(frozenRef)),
+      watch = defer(() => {
+        // The summary this watch last delivered, and for whom, and the user whose authenticated read is live. Firebase
+        // refreshes an ID token by re-emitting the auth state for the same user (`onIdTokenChanged`: authenticating,
+        // then authenticated with the new token). Those states are dropped before the switchMap, so the live read
+        // and its Firestore listener carry on through the refresh and an open page keeps its summary (and admission,
+        // and unsaved work). A missing user, another user, or a failed read drops it at once.
+        let held: { user: string; summary: IProjectSummary } | undefined;
+        let reading: string | undefined;
+        return this.auth.authState.pipe(
+          map((state) => {
+            const uid = state.user?.uid;
+            return {
+              state,
+              user: uid
+                ? JSON.stringify([
+                    uid,
+                    (state.user as { providerId?: string }).providerId ?? '',
+                  ])
+                : undefined,
+            };
+          }),
+          // Same user as the live read: a not-yet-authenticated state is a token refresh in progress, and an
+          // authenticated one only adds a new token once that read has answered. A read that has not produced a
+          // summary yet (or failed) is read again on the new token.
+          filter(
+            ({ state, user }) =>
+              !user ||
+              user !== reading ||
+              (state.status === 'authenticated' && held?.user !== user),
+          ),
+          // Every other session/auth transition cancels old delivery and clears its replay, even for the same UID.
+          switchMap(({ state, user }) => {
+            held = undefined;
+            if (state.status !== 'authenticated' || !user) {
+              reading = undefined;
+              return of(PENDING);
+            }
+            reading = user;
+            const read$: Observable<ProjectSummaryStatus> = this.store
+              .getSharedProjectSummary(frozenRef)
+              .pipe(
+                map((summary): ProjectSummaryStatus =>
+                  summary ? { status: 'ready', summary } : FAILED,
+                ),
+                // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
+                // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
+                catchError(() => this.backendSummary(frozenRef)),
+              );
+            const timed$ = failedAfterTimeout(read$).pipe(
+              tap((result) => {
+                held =
+                  result.status === 'ready'
+                    ? { user, summary: result.summary }
+                    : undefined;
+              }),
             );
-          const timed$ = failedAfterTimeout(read$).pipe(
-            tap((result) => {
-              held =
-                result.status === 'ready'
-                  ? { user, summary: result.summary }
-                  : undefined;
-            }),
-          );
-          // The held summary stays the current value until the new read answers; nothing is emitted for it.
-          return kept ? timed$ : timed$.pipe(startWith(PENDING));
-        }),
+            return timed$.pipe(startWith(PENDING));
+          }),
+        );
+      }).pipe(
         finalize(() => {
           if (this.watches.get(key) === watch) this.watches.delete(key);
         }),

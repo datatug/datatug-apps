@@ -75,14 +75,7 @@ export class HostedBoardScope {
    * is read until the summary has arrived: only a summary that explicitly lacks `dedicatedSpace` takes the Detective
    * admission. `pending` waits (loading); `failed` is a summary that will not come, a neutral error.
    */
-  readonly projectKind = computed<
-    'pending' | 'failed' | 'cloud' | 'detective'
-  >(() => {
-    const project = this.page.project();
-    if (project?.summary)
-      return project.summary.dedicatedSpace === true ? 'cloud' : 'detective';
-    return project?.summaryFailed ? 'failed' : 'pending';
-  });
+  readonly projectKind = this.page.projectKind;
   readonly cloudProject = computed(() => this.projectKind() === 'cloud');
   readonly environment = computed(() => this.params().get('environment') || '');
   readonly environments = computed(() => this.state()?.environments ?? []);
