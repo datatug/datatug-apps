@@ -132,7 +132,7 @@ export default defineConfig({
         // so Angular dev metadata stays available, external hidden maps) and serve it through the owned
         // foreground static preview. The preview binds loopback only, answers cold routes from index.html, and
         // refuses public OVDB routes instead of forwarding them.
-        // DATATUG_E2E_PREBUILT: CI's app-bundles job already built this exact bundle.
+        // DATATUG_E2E_PREBUILT: CI's app-bundle jobs already built this exact bundle.
         command: `${process.env['DATATUG_E2E_PREBUILT'] ? '' : 'pnpm nx run datatug-app:build:e2e-optimized && '}node tools/serve-datatug-preview.mjs`,
         cwd: '../..',
         // Readiness uses the literal loopback address so the probe cannot pick ::1; the browser-side
