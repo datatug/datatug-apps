@@ -53,7 +53,7 @@
     "@sneat/data": "0.27.44",
     "@sneat/datagrid": "0.27.46",
     "@sneat/datatug-semantic": "*",
-    "@sneat/grid": "0.27.44",
+    "@sneat/grid": "0.27.46",
     "@sneat/random": "*",
     "@sneat/space-services": "0.27.44",
     "@sneat/api": "0.27.44",

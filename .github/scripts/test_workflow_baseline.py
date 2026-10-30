@@ -109,6 +109,10 @@ class BaselineTest(unittest.TestCase):
                 return json.dumps({"artifacts": artifacts if artifacts is not None else [marker]}).encode()
             if path == "/actions/workflows/deploy.yml":
                 return json.dumps({"id": 358505433, "path": ".github/workflows/deploy.yml"}).encode()
+            if path == "/actions/workflows/ci.yml":
+                return json.dumps({"id": 358505432, "path": ".github/workflows/ci.yml"}).encode()
+            if path.startswith("/actions/workflows/ci.yml/runs?"):
+                return json.dumps({"workflow_runs": []}).encode()
             if path == "/actions/runs/90":
                 return json.dumps(run if run is not None else deployed_run).encode()
             if "/actions/runs/90/jobs?" in path:
@@ -270,13 +274,13 @@ class WorkflowCancellationTest(unittest.TestCase):
         jobs, source = self.jobs()
         ordinary = " && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'"
         expected = {name: ordinary for name in (
-            "e2e-checkout", "e2e-app", "e2e-querydock", "e2e-query-mobile",
-            "e2e-demo-sqlite", "e2e-demo-handoff", "deploy-gate", "journey", "e2e-browser-providers",
+            "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-query-mobile",
+            "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "deploy-gate", "journey", "e2e-browser-providers",
         )}
         expected.update({"build": "", "test": "",
             "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
             "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
-        self.assertEqual(len(expected), 13)
+        self.assertEqual(len(expected), 15)
         for name, suffix in expected.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
@@ -290,8 +294,8 @@ class WorkflowCancellationTest(unittest.TestCase):
         gate = jobs["deploy-gate"]
         needs = gate.split("    needs:\n", 1)[1].split("    steps:\n", 1)[0]
         self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
-            "preflight", "build", "test", "e2e-checkout", "e2e-app", "e2e-querydock",
-            "e2e-query-mobile", "e2e-demo-sqlite", "e2e-demo-handoff", "journey",
+            "preflight", "build", "test", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock",
+            "e2e-query-mobile", "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "journey",
             "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
         })
         self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
