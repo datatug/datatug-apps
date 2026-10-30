@@ -226,6 +226,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # Same guard where `nx affected` actually reads NX_BASE: on a pull request or merge group, NX_BASE == NX_HEAD
       # means an empty diff, `nx affected` runs nothing and the job would go green having validated nothing.
@@ -401,6 +403,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # Same guard where `nx affected` actually reads NX_BASE: on a pull request or merge group, NX_BASE == NX_HEAD
       # means an empty diff, `nx affected` runs nothing and the job would go green having validated nothing.
@@ -484,6 +488,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # Same guard where `nx affected` actually reads NX_BASE: on a pull request or merge group, NX_BASE == NX_HEAD
       # means an empty diff, `nx affected` runs nothing and the job would go green having validated nothing.
@@ -564,6 +570,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # Same guard where `nx affected` actually reads NX_BASE: on a pull request or merge group, NX_BASE == NX_HEAD
       # means an empty diff, `nx affected` runs nothing and the job would go green having validated nothing.
@@ -734,6 +742,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       - name: Install checkout browsers
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -916,6 +926,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && github.event_name != 'workflow_dispatch' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # Same scope as the affected e2e lanes, plus this file, which holds the datatug-cloud pin (nx does not see it).
       # A manual run always runs. Every step below is gated on this answer, and the report check cannot pass without a run.
@@ -1132,6 +1144,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       - name: Install Playwright browsers
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -1417,6 +1431,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       - name: Install Playwright browsers
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -1549,6 +1565,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       - name: Install mobile WebKit browser
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -1659,6 +1677,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # DemoDB fixtures (see apps/datatug-app/e2e/helpers/demodb-guard.ts): the browser tests are served the pinned DemoDB
       # files from a local directory instead of the live demodb.dev hosts (the 2026-10-16 incident: ~25,500 requests for
@@ -1784,6 +1804,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       # DemoDB fixtures (see apps/datatug-app/e2e/helpers/demodb-guard.ts): the browser tests are served the pinned DemoDB
       # files from a local directory instead of the live demodb.dev hosts (the 2026-10-16 incident: ~25,500 requests for
@@ -1894,6 +1916,8 @@ jobs:
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
+        with:
+          lookup-strategy: per-commit
 
       - name: Install demo handoff browser
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}

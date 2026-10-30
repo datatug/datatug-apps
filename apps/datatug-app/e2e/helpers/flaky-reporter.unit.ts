@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { ciWarning } from './ci-warning.ts';
 import FlakyReporter, { flakyLine } from './flaky-reporter.ts';
 
 const fake = (outcome: string, title = 'a test') =>
@@ -87,4 +88,18 @@ test('a config without projects prints no project label', () => {
 test('an unwritable summary does not fail a green run', () => {
   process.env['GITHUB_STEP_SUMMARY'] = join(directory, 'missing', 'summary.md');
   assert.equal(printed('flaky').length, 1);
+});
+
+test('a warning that cannot be written is logged and does not throw', () => {
+  writeFileSync(join(directory, 'coverage'), 'a file where the directory should be');
+  process.env['GITHUB_WORKSPACE'] = directory;
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => lines.push(line);
+  try {
+    ciWarning('A title', 'a message');
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(lines, ['::warning title=A title::a message']);
 });
