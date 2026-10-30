@@ -574,6 +574,8 @@ describe('DatatugJoinPageComponent', () => {
       q('join-eligibility-retry')?.click();
       await fixture.whenStable();
       expect(projectAccess).toHaveBeenCalledTimes(2);
+      // join_eligibility counts a PIN attempt: repeated retries must not burn the limit.
+      expect(joinEligibility).toHaveBeenCalledTimes(1);
       expect(q('join-invite-invalid')).toBeNull();
       expect(navigateByUrl).toHaveBeenCalledWith(
         '/space/space_1/store/firestore/project/project_1/overview',
@@ -616,6 +618,43 @@ describe('DatatugJoinPageComponent', () => {
       expect(q('join-invite-invalid')).toBeNull();
       expect(q('join-eligibility-retry')).not.toBeNull();
       expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+    });
+
+    it('survives several outages in a row with one join_eligibility call, then shows a later denial', async () => {
+      const access = await refusedThenAsking();
+      access.error(new HttpErrorResponse({ status: 503 }));
+      await fixture.whenStable();
+      projectAccess.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 502 })),
+      );
+      q('join-eligibility-retry')?.click();
+      await fixture.whenStable();
+      expect(q('join-eligibility-retry')).not.toBeNull();
+      expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+
+      projectAccess.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 403 })),
+      );
+      q('join-eligibility-retry')?.click();
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(3);
+      expect(joinEligibility).toHaveBeenCalledTimes(1);
+      expect(q('join-invite-invalid')).not.toBeNull();
+      expect(q('join-eligibility-retry')).toBeNull();
+    });
+
+    it('shows the refusal, with no retry, when project_access says the project is gone', async () => {
+      const access = await refusedThenAsking();
+      access.error(
+        new HttpErrorResponse({
+          status: 410,
+          error: { error: { code: 'project_unavailable' } },
+        }),
+      );
+      await fixture.whenStable();
+      expect(q('join-invite-invalid')).not.toBeNull();
+      expect(q('join-eligibility-retry')).toBeNull();
+      expect(recallJoinInvite('invite_1')).toBeUndefined();
     });
 
     it('treats a network failure of project_access like an outage', async () => {
