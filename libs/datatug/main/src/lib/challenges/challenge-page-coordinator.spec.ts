@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto';
+import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { PopoverController } from '@ionic/angular';
+import { provideIonicAngular } from '@ionic/angular/provide';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CHALLENGE_RUNTIME,
@@ -9,15 +14,23 @@ import {
   challengeResultAsFederated,
   emptyExpectation,
   parseChallengeRoute,
+  type ChallengeNativeAttemptContext,
+  type ChallengeNativeValidation,
   type ChallengeQueryHost,
 } from './challenge-page-coordinator';
-import { ChallengeRuntime } from './challenge-runtime';
+import { ChallengeGuidedPanelComponent } from './challenge-guided-panel.component';
+import { ChallengeRuntime, type ChallengeWorkerLike } from './challenge-runtime';
 import {
   CHALLENGE_ATTEMPT_MEMORY_WARNING,
   ChallengeAttemptStore,
 } from './challenge-attempt-store';
-import { InProcessChallengeWorker } from './challenge-runtime.spec-helper';
+import {
+  DelayedReplyChallengeWorker,
+  InProcessChallengeWorker,
+} from './challenge-runtime.spec-helper';
 import { ChallengeRuntimeError } from './challenge-errors';
+import type { ChallengeDeclaredAssets } from './challenge-execution';
+import { sha256Hex } from './challenge-fixture-pin';
 import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import {
@@ -42,6 +55,28 @@ const PROJECT_REF = {
   projectId: PROJECT_ID,
   branch: 'main',
 };
+
+/**
+ * A real in-process engine whose replies land after `delayMs`, so a grading
+ * reply can be interleaved with an editor write that runs while it is pending.
+ */
+class DelayedEngineChallengeWorker implements ChallengeWorkerLike {
+  public onmessage: ChallengeWorkerLike['onmessage'] = null;
+  public onerror: ChallengeWorkerLike['onerror'] = null;
+  readonly #inner = new InProcessChallengeWorker();
+  public constructor(private readonly delayMs: number) {
+    this.#inner.onmessage = (event) => {
+      setTimeout(() => this.onmessage?.(event), this.delayMs);
+    };
+    this.#inner.onerror = (event) => this.onerror?.(event);
+  }
+  public postMessage(message: unknown): void {
+    this.#inner.postMessage(message);
+  }
+  public terminate(): void {
+    this.#inner.terminate();
+  }
+}
 
 class ControlledStorage implements Storage {
   public denyRemove = false;
@@ -77,6 +112,26 @@ class FakeHost implements ChallengeQueryHost {
   public confirm = true;
   public relinquished = false;
   public readonly edits: string[] = [];
+  public readonly attemptContexts: Array<
+    ChallengeNativeAttemptContext | undefined
+  > = [];
+  public readonly validations: ChallengeNativeValidation[] = [];
+  public declaredAssets?: ChallengeDeclaredAssets;
+  public declaredAssetsDeferred?: Promise<
+    ChallengeDeclaredAssets | undefined
+  >;
+  public onAttemptContext(context: ChallengeNativeAttemptContext | undefined): void {
+    this.attemptContexts.push(context);
+  }
+  public onValidatedAttempt(validation: ChallengeNativeValidation): void {
+    this.validations.push(validation);
+  }
+  public declaredChallengeAssets():
+    | ChallengeDeclaredAssets
+    | undefined
+    | Promise<ChallengeDeclaredAssets | undefined> {
+    return this.declaredAssetsDeferred ?? this.declaredAssets;
+  }
   public setEditorSql(sql: string): void {
     this.sql = sql;
     this.edits.push(sql);
@@ -115,9 +170,12 @@ function manifestBytes(timing?: 'off' | 'optional' | 'required'): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(manifest));
 }
 
-function binaryReader(timing?: 'off' | 'optional' | 'required') {
+function binaryReader(
+  timing?: 'off' | 'optional' | 'required',
+  manifestOverride?: Uint8Array,
+) {
   const fixtures = readPublicFixtures();
-  const manifest = manifestBytes(timing);
+  const manifest = manifestOverride ?? manifestBytes(timing);
   return {
     read: vi.fn(async (request: { readonly path: string }) => {
       if (request.path === `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`)
@@ -159,6 +217,116 @@ function binaryReader(timing?: 'off' | 'optional' | 'required') {
   };
 }
 
+function binaryAsset(bytes: Uint8Array, path: string) {
+  return {
+    bytes: bytes.slice(),
+    source: {
+      host: 'raw.githubusercontent.com',
+      identity: 'anonymous',
+      org: 'datatug',
+      repo: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      path,
+      repositoryPath: `demo-project-1/${path}`,
+      commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      bytes: bytes.byteLength,
+      fromMirror: false,
+    },
+  };
+}
+
+const AUTHORED_CHECK_EXPECTATION = {
+  id: 'no-duplicates',
+  scope: 'set',
+  kind: 'row-count',
+  severity: 'critical',
+  expected: { type: 'integer', value: '0' },
+} as const;
+const AUTHORED_CHECK_QUERY_ID = 'queries/prevention';
+const AUTHORED_CHECK_SQL =
+  'SELECT email FROM customers GROUP BY email HAVING COUNT(*) > 1;';
+
+/**
+ * The public delete-duplicates manifest with one Check-definition part whose
+ * cases use three of its already-pinned fixtures: `basic` and `multi-group`
+ * really contain duplicate groups (expected fail) and `no-duplicates` does not
+ * (expected pass). No fixture byte or pin changes.
+ */
+function checkManifestBytes(): Uint8Array {
+  const manifest = JSON.parse(
+    new TextDecoder().decode(readPublicManifestBytes()),
+  ) as Record<string, unknown>;
+  manifest['allowedOperation'] = 'read';
+  manifest['parts'] = [
+    {
+      id: 'check',
+      title: 'Duplicate-charge Check',
+      required: true,
+      answerKind: 'check-definition',
+      checkDefinition: {
+        queryIds: [AUTHORED_CHECK_QUERY_ID],
+        expectation: AUTHORED_CHECK_EXPECTATION,
+        cases: [
+          { fixture: 'basic', expectedOutcome: 'fail' },
+          { fixture: 'multi-group', expectedOutcome: 'fail' },
+          { fixture: 'no-duplicates', expectedOutcome: 'pass' },
+        ],
+      },
+    },
+  ];
+  manifest['referenceSolutions'] = [
+    {
+      partId: 'check',
+      answer: {
+        checkDefinition: {
+          queryId: AUTHORED_CHECK_QUERY_ID,
+          expectation: AUTHORED_CHECK_EXPECTATION,
+        },
+      },
+    },
+  ];
+  return new TextEncoder().encode(JSON.stringify(manifest));
+}
+
+/** A native training owner's declared bytes for {@link checkManifestBytes}. */
+async function declaredCheckAssets(
+  manifest: Uint8Array = checkManifestBytes(),
+): Promise<{
+  readonly assets: ChallengeDeclaredAssets;
+  readonly reader: ReturnType<typeof binaryReader>;
+}> {
+  const fixtures = readPublicFixtures();
+  const assets: ChallengeDeclaredAssets = {
+    manifest: {
+      path: 'training/check-challenge.json',
+      sha256: await sha256Hex(manifest),
+      bytes: manifest.byteLength,
+    },
+    fixtures: await Promise.all(
+      Object.entries(fixtures).map(async ([fixtureId, bytes]) => ({
+        fixtureId,
+        asset: {
+          path: `training/fixtures/${fixtureId}.db`,
+          sha256: await sha256Hex(bytes),
+          bytes: bytes.byteLength,
+        },
+      })),
+    ),
+  };
+  const reader = {
+    read: vi.fn(async (request: { readonly path: string }) => {
+      if (request.path === assets.manifest.path) {
+        return binaryAsset(manifest, request.path);
+      }
+      const match = /^training\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+      const bytes = match === null ? undefined : fixtures[match[1]];
+      if (bytes === undefined) throw new Error(`undeclared path ${request.path}`);
+      return binaryAsset(bytes, request.path);
+    }),
+  };
+  return { assets, reader };
+}
+
 function configure(
   timing?: 'off' | 'optional' | 'required',
   commit = CHALLENGE_PUBLIC_PROJECT_COMMIT,
@@ -168,6 +336,16 @@ function configure(
   options: {
     readonly keepStorage?: boolean;
     readonly reader?: ReturnType<typeof binaryReader>;
+    /** Mounts the real guided panel in this TestBed so a test can render it. */
+    readonly panel?: boolean;
+    /** A native training owner's package-declared challenge bytes. */
+    readonly declaredAssets?: ChallengeDeclaredAssets;
+    /** A cold training owner answer that settles only after its admission. */
+    readonly declaredAssetsDeferred?: Promise<
+      ChallengeDeclaredAssets | undefined
+    >;
+    /** The saved-query reader's answer for an ordinary (non-training) Check. */
+    readonly getQuery?: () => unknown;
   } = {},
 ): {
   readonly coordinator: ChallengePageCoordinator;
@@ -187,13 +365,26 @@ function configure(
     },
   };
   TestBed.configureTestingModule({
+    ...(options.panel === true
+      ? { imports: [ChallengeGuidedPanelComponent] }
+      : {}),
     providers: [
+      ...(options.panel === true
+        ? [
+            provideZonelessChangeDetection(),
+            provideIonicAngular(),
+            {
+              provide: PopoverController,
+              useValue: { dismiss: vi.fn(async () => true) },
+            },
+          ]
+        : []),
       ChallengePageCoordinator,
       { provide: ActivatedRoute, useValue: route },
       { provide: GithubProjectBinaryReaderService, useValue: reader },
       {
         provide: GithubProjectReaderService,
-        useValue: { getQuery: vi.fn() },
+        useValue: { getQuery: options.getQuery ?? vi.fn() },
       },
       {
         provide: CHALLENGE_RUNTIME,
@@ -203,6 +394,8 @@ function configure(
   });
   const coordinator = TestBed.inject(ChallengePageCoordinator);
   const host = new FakeHost();
+  host.declaredAssets = options.declaredAssets;
+  host.declaredAssetsDeferred = options.declaredAssetsDeferred;
   expect(coordinator.establish()).toBe(true);
   coordinator.attachHost(host);
   coordinator.setIdentity('anonymous');
@@ -217,6 +410,17 @@ async function opened(
   await context.coordinator.ensureOpen();
   expect(context.coordinator.phase()).toBe('ready');
   return context;
+}
+
+/**
+ * Renders the real guided panel against the coordinator this TestBed injected.
+ * The test module must have been built with `{ panel: true }`.
+ */
+async function renderPanel(): Promise<HTMLElement> {
+  const fixture = TestBed.createComponent(ChallengeGuidedPanelComponent);
+  fixture.detectChanges();
+  await fixture.whenStable();
+  return fixture.nativeElement as HTMLElement;
 }
 
 /** Drives the real store past its tab-wide 20-attempt bound and returns its notice. */
@@ -313,6 +517,96 @@ describe('ChallengePageCoordinator', () => {
     while (gates.length > 0) gates.shift()?.();
     await shared;
     expect(coordinator.phase()).toBe('ready');
+  });
+
+  it('waits for the native owner declared bytes and never reads a canonical challenge folder first', async () => {
+    const manifestBytes = readPublicManifestBytes();
+    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as {
+      fixtureSuite: { fixtures: readonly { id: string }[] };
+    };
+    const fixtureBytes = readPublicFixtures();
+    const sha256 = (bytes: Uint8Array): string =>
+      createHash('sha256').update(bytes).digest('hex');
+    const declared: ChallengeDeclaredAssets = {
+      manifest: {
+        path: 'training/challenge.json',
+        sha256: sha256(manifestBytes),
+        bytes: manifestBytes.byteLength,
+      },
+      fixtures: manifest.fixtureSuite.fixtures.map((fixture) => {
+        const bytes = fixtureBytes[fixture.id];
+        if (bytes === undefined)
+          throw new Error(`fixture ${fixture.id} is missing`);
+        return {
+          fixtureId: fixture.id,
+          asset: {
+            path: `training/${fixture.id}.db`,
+            sha256: sha256(bytes),
+            bytes: bytes.byteLength,
+          },
+        };
+      }),
+    };
+    const declaredFiles = new Map<string, Uint8Array>([
+      [declared.manifest.path, manifestBytes],
+      ...declared.fixtures.map(
+        (fixture) =>
+          [fixture.asset.path, fixtureBytes[fixture.fixtureId] as Uint8Array] as const,
+      ),
+    ]);
+    const reader = binaryReader('off');
+    reader.read.mockImplementation(async (request: { readonly path: string }) => {
+      const bytes = declaredFiles.get(request.path);
+      if (bytes === undefined)
+        throw new Error(`unexpected challenge asset read: ${request.path}`);
+      return {
+        bytes: bytes.slice(),
+        source: {
+          host: 'raw.githubusercontent.com',
+          identity: 'anonymous',
+          org: 'datatug',
+          repo: 'datatug-demo-project',
+          folder: 'demo-project-1',
+          path: request.path,
+          repositoryPath: `demo-project-1/${request.path}`,
+          commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+          bytes: bytes.byteLength,
+          fromMirror: false,
+        },
+      };
+    });
+
+    let admit!: (assets: ChallengeDeclaredAssets) => void;
+    const admitted = new Promise<ChallengeDeclaredAssets>((resolve) => {
+      admit = resolve;
+    });
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new InProcessChallengeWorker(),
+      }),
+      { reader, declaredAssetsDeferred: admitted },
+    );
+    // configure already asked for the admitted context; the cold training
+    // owner's answer is still pending, so no pinned byte may be read yet.
+    expect(coordinator.phase()).toBe('loading');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reader.read).not.toHaveBeenCalled();
+
+    admit(declared);
+    await vi.waitFor(() => expect(coordinator.phase()).toBe('ready'), {
+      timeout: 5_000,
+    });
+    const paths = reader.read.mock.calls.map(([request]) => request.path);
+    expect(paths).toContain(declared.manifest.path);
+    expect(
+      paths.some((path) =>
+        path.startsWith(
+          `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/`,
+        ),
+      ),
+    ).toBe(false);
   });
 
   it('opens afresh after a genuine identity invalidation, fencing the old read', async () => {
@@ -516,6 +810,406 @@ describe('ChallengePageCoordinator', () => {
     );
   });
 
+  it('reads only the package-declared manifest and fixture paths from the training owner', async () => {
+    const manifest = readPublicManifestBytes();
+    const fixtures = readPublicFixtures();
+    const declared: ChallengeDeclaredAssets = {
+      manifest: {
+        path: 'training/actual-challenge.json',
+        sha256: await sha256Hex(manifest),
+        bytes: manifest.byteLength,
+      },
+      fixtures: await Promise.all(
+        Object.entries(fixtures).map(async ([fixtureId, bytes]) => ({
+          fixtureId,
+          asset: {
+            path: `training/fixtures/${fixtureId}.db`,
+            sha256: await sha256Hex(bytes),
+            bytes: bytes.byteLength,
+          },
+        })),
+      ),
+    };
+    const declaredReader = {
+      read: vi.fn(async (request: { readonly path: string }) => {
+        if (request.path === declared.manifest.path) {
+          return binaryAsset(manifest, request.path);
+        }
+        const match = /^training\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+        const bytes = match === null ? undefined : fixtures[match[1]];
+        if (bytes === undefined)
+          throw new Error(`undeclared path ${request.path}`);
+        return binaryAsset(bytes, request.path);
+      }),
+    };
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declaredReader, declaredAssets: declared },
+    );
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('ready');
+    expect(coordinator.manifest()?.fixtureSuite.fixtures).toHaveLength(9);
+    const paths = declaredReader.read.mock.calls.map(([request]) => request.path);
+    expect(paths).toHaveLength(10);
+    expect(new Set(paths)).toEqual(
+      new Set([
+        declared.manifest.path,
+        ...declared.fixtures.map((fixture) => fixture.asset.path),
+      ]),
+    );
+    expect(paths).not.toContain(
+      `challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/1.json`,
+    );
+    expect(
+      paths.some((path) =>
+        path.startsWith(`challenges/${CHALLENGE_PUBLIC_CHALLENGE_ID}/fixtures/`),
+      ),
+    ).toBe(false);
+  });
+
+  it('grades the /2 Check from the learner draft, never the pinned saved body', async () => {
+    const manifest = checkManifestBytes();
+    const declared = await declaredCheckAssets(manifest);
+    const getQuery = vi.fn(() =>
+      of({
+        id: AUTHORED_CHECK_QUERY_ID,
+        type: 'SQL',
+        text: AUTHORED_CHECK_SQL,
+      }),
+    );
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets, getQuery },
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    expect(context.coordinator.trainingAuthoredCheck()).toBe(true);
+    context.coordinator.continueUntimed();
+    context.coordinator.setCheckExpectation(
+      'check',
+      AUTHORED_CHECK_EXPECTATION,
+    );
+
+    const checkOutcome = () =>
+      context.coordinator
+        .submission()
+        ?.parts.find((part) => part.partId === 'check');
+
+    // The saved reference body is correct, but with no authored draft the Check
+    // has no SQL. It must not read that saved body and must not pass.
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(false);
+    expect(checkOutcome()?.outcome).not.toBe('pass');
+    expect(checkOutcome()?.problem).toBe('observation-missing');
+    expect(getQuery).not.toHaveBeenCalled();
+
+    // A wrong authored draft fails even while the saved body stays correct.
+    context.coordinator.selectCheckPart('check');
+    context.coordinator.updateEditorSql('SELECT email FROM customers WHERE 1=0;');
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(false);
+    expect(checkOutcome()?.outcome).toBe('fail');
+    expect(getQuery).not.toHaveBeenCalled();
+
+    // An oversize draft is refused by the existing SQL guard and never passes.
+    context.coordinator.updateEditorSql('x'.repeat(64 * 1024 + 1));
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(false);
+    expect(checkOutcome()?.outcome).not.toBe('pass');
+    expect(checkOutcome()?.message).toContain('exceeds the SQL limit');
+
+    // The saved body is now wrong; only the correct authored draft can pass.
+    getQuery.mockReturnValue(
+      of({
+        id: AUTHORED_CHECK_QUERY_ID,
+        type: 'SQL',
+        text: 'SELECT email FROM customers WHERE 1=0;',
+      }),
+    );
+    context.coordinator.updateEditorSql(AUTHORED_CHECK_SQL);
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(checkOutcome()?.outcome).toBe('pass');
+    expect(getQuery).not.toHaveBeenCalled();
+
+    // The retained draft survives a reload with compatible store validation.
+    TestBed.resetTestingModule();
+    const second = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      {
+        keepStorage: true,
+        reader: declared.reader,
+        declaredAssets: declared.assets,
+        getQuery,
+      },
+    );
+    await second.coordinator.ensureOpen();
+    expect(second.coordinator.trainingAuthoredCheck()).toBe(true);
+    expect(second.coordinator.sqlDrafts()['check']).toBe(AUTHORED_CHECK_SQL);
+    expect(second.host.sql).toBe(AUTHORED_CHECK_SQL);
+  });
+
+  it('submits the exact editor snapshot, not a later edit', async () => {
+    const declared = await declaredCheckAssets();
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.continueUntimed();
+    context.coordinator.setCheckExpectation(
+      'check',
+      AUTHORED_CHECK_EXPECTATION,
+    );
+    context.coordinator.selectCheckPart('check');
+    context.coordinator.updateEditorSql(AUTHORED_CHECK_SQL);
+    const pending = context.coordinator.submit();
+    context.coordinator.updateEditorSql('SELECT email FROM customers WHERE 1=0;');
+    await pending;
+    expect(context.coordinator.completed()).toBe(true);
+    expect(
+      context.coordinator
+        .submission()
+        ?.parts.find((part) => part.partId === 'check')?.outcome,
+    ).toBe('pass');
+    expect(context.coordinator.sqlDrafts()['check']).toBe(
+      'SELECT email FROM customers WHERE 1=0;',
+    );
+  });
+
+  it('keeps ordinary saved-query Check grading outside a /2 training session', async () => {
+    const manifest = checkManifestBytes();
+    const getQuery = vi.fn(() =>
+      of({
+        id: AUTHORED_CHECK_QUERY_ID,
+        type: 'SQL',
+        text: AUTHORED_CHECK_SQL,
+      }),
+    );
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: binaryReader(undefined, manifest), getQuery },
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.trainingAuthoredCheck()).toBe(false);
+    context.coordinator.continueUntimed();
+    context.coordinator.setCheckQuery('check', AUTHORED_CHECK_QUERY_ID);
+    context.coordinator.setCheckExpectation(
+      'check',
+      AUTHORED_CHECK_EXPECTATION,
+    );
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(
+      context.coordinator
+        .submission()
+        ?.parts.find((part) => part.partId === 'check')?.outcome,
+    ).toBe('pass');
+    expect(getQuery).toHaveBeenCalledWith(
+      expect.any(String),
+      AUTHORED_CHECK_QUERY_ID,
+    );
+  });
+
+  it('retains independent SQL and Check drafts in the one editor', async () => {
+    const manifest = JSON.parse(
+      new TextDecoder().decode(readPublicManifestBytes()),
+    ) as Record<string, unknown>;
+    manifest['parts'] = [
+      ...(manifest['parts'] as readonly unknown[]),
+      {
+        id: 'check',
+        title: 'Duplicate-charge Check',
+        required: false,
+        answerKind: 'check-definition',
+        checkDefinition: {
+          queryIds: [AUTHORED_CHECK_QUERY_ID],
+          expectation: AUTHORED_CHECK_EXPECTATION,
+          cases: [{ fixture: 'basic', expectedOutcome: 'fail' }],
+        },
+      },
+    ];
+    const bytes = new TextEncoder().encode(JSON.stringify(manifest));
+    const declared = await declaredCheckAssets(bytes);
+    const context = configure(
+      undefined,
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.continueUntimed();
+
+    context.coordinator.selectCheckPart('check');
+    context.host.sql = 'SELECT email FROM customers;';
+    context.coordinator.updateEditorSql(context.host.sql);
+    context.coordinator.selectSqlPart('delete-duplicates');
+    context.host.sql = 'DELETE FROM customers;';
+    context.coordinator.updateEditorSql(context.host.sql);
+    expect(context.coordinator.sqlDrafts()['delete-duplicates']).toBe(
+      'DELETE FROM customers;',
+    );
+    context.coordinator.selectCheckPart('check');
+    expect(context.coordinator.trainingAuthoredCheck()).toBe(true);
+    expect(context.host.sql).toBe('SELECT email FROM customers;');
+    expect(context.coordinator.sqlDrafts()).toMatchObject({
+      check: 'SELECT email FROM customers;',
+      'delete-duplicates': 'DELETE FROM customers;',
+    });
+  });
+
+  it('migrates a legacy single-editor draft to the first SQL part, never a Check part', async () => {
+    const base = JSON.parse(
+      new TextDecoder().decode(readPublicManifestBytes()),
+    ) as Record<string, unknown>;
+    const checkPart = {
+      id: 'check',
+      title: 'Duplicate-charge Check',
+      required: false,
+      answerKind: 'check-definition',
+      checkDefinition: {
+        queryIds: [AUTHORED_CHECK_QUERY_ID],
+        expectation: AUTHORED_CHECK_EXPECTATION,
+        cases: [{ fixture: 'basic', expectedOutcome: 'fail' }],
+      },
+    };
+    base['allowedOperation'] = 'read';
+    // The Check is declared before any SQL part: a legacy editor text must not
+    // migrate into it just because it is first in the extended list.
+    base['parts'] = [checkPart, ...((base['parts'] as readonly unknown[]) ?? [])];
+    base['referenceSolutions'] = [
+      ...((base['referenceSolutions'] as readonly unknown[]) ?? []),
+      {
+        partId: 'check',
+        answer: {
+          checkDefinition: {
+            queryId: AUTHORED_CHECK_QUERY_ID,
+            expectation: AUTHORED_CHECK_EXPECTATION,
+          },
+        },
+      },
+    ];
+    const manifest = new TextEncoder().encode(JSON.stringify(base));
+    const declared = await declaredCheckAssets(manifest);
+    const first = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declared.reader, declaredAssets: declared.assets },
+    );
+    await first.coordinator.ensureOpen();
+    expect(first.coordinator.trainingAuthoredCheck()).toBe(true);
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: first.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const now = Date.now();
+    const legacyEditorSql = 'SELECT email FROM customers WHERE 1=0;';
+    const legacy = {
+      attemptId: 'attempt-legacy-check-first',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: legacyEditorSql,
+      // No sqlDrafts: this is the exact legacy single-editor shape.
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    expect(
+      store.startAttempt(
+        'anonymous',
+        pins,
+        store.open('anonymous', pins).lease,
+        legacy,
+      ).applied,
+    ).toBe(true);
+
+    TestBed.resetTestingModule();
+    const second = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      {
+        keepStorage: true,
+        reader: declared.reader,
+        declaredAssets: declared.assets,
+      },
+    );
+    await second.coordinator.ensureOpen();
+    expect(second.coordinator.phase()).toBe('ready');
+    expect(second.coordinator.sqlDrafts()['check']).toBeUndefined();
+    expect(second.coordinator.sqlDrafts()['delete-duplicates']).toBe(
+      legacyEditorSql,
+    );
+    expect(second.coordinator.selectedSqlPartId()).toBe('delete-duplicates');
+    expect(second.host.sql).toBe(legacyEditorSql);
+    expect(second.coordinator.sqlDrafts()).toEqual({
+      'delete-duplicates': legacyEditorSql,
+    });
+  });
+
+  it('refuses declared bytes that do not match the owner pin', async () => {
+    const manifest = readPublicManifestBytes();
+    const fixtures = readPublicFixtures();
+    const declared: ChallengeDeclaredAssets = {
+      manifest: {
+        path: 'training/actual-challenge.json',
+        sha256: 'a'.repeat(64),
+        bytes: manifest.byteLength,
+      },
+      fixtures: Object.entries(fixtures).map(([fixtureId, bytes]) => ({
+        fixtureId,
+        asset: {
+          path: `training/fixtures/${fixtureId}.db`,
+          sha256: 'b'.repeat(64),
+          bytes: bytes.byteLength,
+        },
+      })),
+    };
+    const declaredReader = {
+      read: vi.fn(async (request: { readonly path: string }) => {
+        if (request.path === declared.manifest.path) {
+          return binaryAsset(manifest, request.path);
+        }
+        const match = /^training\/fixtures\/([^/]+)\.db$/u.exec(request.path);
+        const bytes = match === null ? undefined : fixtures[match[1]];
+        if (bytes === undefined)
+          throw new Error(`undeclared path ${request.path}`);
+        return binaryAsset(bytes, request.path);
+      }),
+    };
+    const { coordinator } = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { reader: declaredReader, declaredAssets: declared },
+    );
+    await coordinator.ensureOpen();
+    expect(coordinator.phase()).toBe('error');
+    expect(coordinator.error()).toMatch(/SHA-256|length/iu);
+  });
+
   it('recovers a revoked empty-key pending lease with a fresh open and keeps the draft', async () => {
     const storage = new ControlledStorage();
     let purge: ChallengeAttemptStore | undefined;
@@ -680,6 +1374,207 @@ describe('ChallengePageCoordinator', () => {
     ).toBe(true);
   });
 
+  it('publishes only the native attempt identity and real whole-attempt results', async () => {
+    const { coordinator, host } = await opened('off');
+    await vi.waitFor(() => expect(host.attemptContexts.length).toBeGreaterThan(0));
+    const context = host.attemptContexts.at(-1);
+    expect(context).toBeDefined();
+    if (context === undefined) return;
+    expect(context.challengeId).toBe(CHALLENGE_PUBLIC_CHALLENGE_ID);
+    expect(context.attemptId.length).toBeGreaterThan(0);
+    expect(context.nextSubmissionGeneration).toBe(1);
+
+    coordinator.updateEditorSql('DELETE FROM customers;');
+    await coordinator.submit();
+    const failed = host.validations.at(-1);
+    expect(failed).toMatchObject({
+      outcome: 'failed',
+      complete: false,
+      submissionGeneration: 1,
+      attemptId: context.attemptId,
+    });
+
+    // Assistance is orthogonal: a hinted, genuinely complete pass still
+    // publishes the native whole-attempt verdict.
+    coordinator.requestHint();
+    const reference = coordinator.referenceFor(
+      coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    coordinator.updateEditorSql(reference ?? '');
+    host.sql = reference ?? '';
+    await coordinator.submit();
+    const passed = host.validations.at(-1);
+    expect(passed).toMatchObject({
+      outcome: 'passed',
+      complete: true,
+      assisted: true,
+      submissionGeneration: 2,
+      attemptId: context.attemptId,
+    });
+    expect(passed?.definitionDigest).toBe(coordinator.definitionDigest());
+  });
+
+  it('never publishes a stale grading against the store-owned attempt adopted on a dead lease', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new DelayedReplyChallengeWorker(60),
+      }),
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    expect(context.coordinator.attemptsHistory().length).toBeGreaterThan(0);
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    context.coordinator.updateEditorSql(reference ?? '');
+    context.host.sql = reference ?? '';
+    const validationsBefore = context.host.validations.length;
+
+    const submitted = context.coordinator.submit();
+    await vi.waitFor(() => expect(context.coordinator.submitting()).toBe(true));
+    // A second cached page replaces the active attempt while grading runs. The
+    // first page's lease is now dead and its store write cannot apply.
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: context.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const read = store.open('anonymous', pins);
+    const now = Date.now();
+    const replacement = {
+      attemptId: 'attempt-replacement',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: '',
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    expect(
+      store.startAttempt('anonymous', pins, read.lease, replacement).applied,
+    ).toBe(true);
+    await submitted;
+
+    expect(
+      context.host.validations.length,
+      'a grading that could not be recorded must not be published at all',
+    ).toBe(validationsBefore);
+    expect(
+      context.host.validations.some(
+        (validation) => validation.attemptId === replacement.attemptId,
+      ),
+    ).toBe(false);
+    expect(
+      context.coordinator
+        .attemptsHistory()
+        .some((attempt) => attempt.attemptId === replacement.attemptId),
+    ).toBe(true);
+    expect(context.coordinator.notice()).toContain('attempt changed while grading');
+  });
+
+  it('never records a stale grading into an attempt adopted by a mid-grading editor write', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({
+        createWorker: () => new DelayedEngineChallengeWorker(60),
+      }),
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.phase()).toBe('ready');
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    expect(reference).toBeTruthy();
+    context.coordinator.updateEditorSql(reference ?? '');
+    context.host.sql = reference ?? '';
+    const validationsBefore = context.host.validations.length;
+    const pins = {
+      projectId: PROJECT_ID,
+      projectPin: {
+        kind: 'git-commit' as const,
+        commit: CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      },
+      challengeId: CHALLENGE_PUBLIC_CHALLENGE_ID,
+      revision: 1,
+      definitionDigest: context.coordinator.definitionDigest() ?? '',
+    };
+    const store = new ChallengeAttemptStore(sessionStorage);
+    const now = Date.now();
+    const replacement = {
+      attemptId: 'attempt-replacement-mid-grading',
+      mode: 'untimed' as const,
+      started: true,
+      timingResumed: false,
+      editorSql: '',
+      hintsRevealed: 0,
+      revealed: false,
+      retries: 0,
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const submitted = context.coordinator.submit();
+    await vi.waitFor(() => expect(context.coordinator.submitting()).toBe(true));
+    // A second cached page replaces the active attempt while grading runs.
+    expect(
+      store.startAttempt(
+        'anonymous',
+        pins,
+        store.open('anonymous', pins).lease,
+        replacement,
+      ).applied,
+    ).toBe(true);
+    // The first page is still editable while grading: its keystroke goes
+    // through the now-stale lease and adopts the replacement before the reply.
+    context.coordinator.updateEditorSql('SELECT 999 AS stale_keystroke;');
+    expect(context.coordinator.completed()).toBe(false);
+    await submitted;
+
+    const stored = store
+      .open('anonymous', pins)
+      .state?.attempts.find(
+        (attempt) => attempt.attemptId === replacement.attemptId,
+      );
+    expect(
+      stored,
+      'the replacement attempt must stay exactly as its owner wrote it',
+    ).toEqual(replacement);
+    expect(stored?.completed).toBe(false);
+    expect(
+      context.host.validations.length,
+      'a grading that belongs to another attempt must not be published',
+    ).toBe(validationsBefore);
+    expect(
+      context.host.validations.some(
+        (validation) => validation.attemptId === replacement.attemptId,
+      ),
+    ).toBe(false);
+    expect(
+      context.coordinator
+        .attemptsHistory()
+        .find((attempt) => attempt.attemptId === replacement.attemptId)
+        ?.completed,
+    ).toBe(false);
+    expect(context.coordinator.completed()).toBe(false);
+    expect(context.coordinator.submission()).toBeUndefined();
+    expect(context.coordinator.notice()).toContain('attempt changed while grading');
+  });
+
   it('awards completion only from a passing submission and keeps it after reset', async () => {
     const { coordinator, host } = await opened('off');
     const reference = coordinator.referenceFor(
@@ -699,6 +1594,145 @@ describe('ChallengePageCoordinator', () => {
     expect(host.sql).toBe('');
     expect(coordinator.completed()).toBe(false);
     expect(coordinator.completedAttempts()).toHaveLength(1);
+  });
+
+  it('completes an optional untimed attempt without claiming a frozen or restored solve time', async () => {
+    const context = configure(
+      'optional',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.continueUntimed();
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.host.sql = reference ?? '';
+    context.coordinator.updateEditorSql(reference ?? '');
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.mode()).toBe('untimed');
+    expect(context.coordinator.frozenSolveMillis()).toBeUndefined();
+    const announcement = context.coordinator.announcement() ?? '';
+    expect(announcement).toContain('Every required part passed');
+    expect(announcement).toContain('untimed');
+    expect(announcement).toContain('no solve time');
+    expect(announcement).not.toMatch(/frozen|reload/iu);
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('untimed');
+    expect(completion?.textContent).toContain('no solve time recorded');
+    expect(completion?.textContent).not.toMatch(/frozen|reload|restored/iu);
+    expect(
+      element.querySelector('[data-testid="challenge-timer-digits"]'),
+    ).toBeNull();
+  });
+
+  it('completes a timing-off attempt without any frozen solve-time claim', async () => {
+    const context = configure(
+      'off',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    expect(context.coordinator.mode()).toBe('untimed');
+    expect(context.coordinator.started()).toBe(true);
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.host.sql = reference ?? '';
+    context.coordinator.updateEditorSql(reference ?? '');
+    await context.coordinator.submit();
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.frozenSolveMillis()).toBeUndefined();
+    const announcement = context.coordinator.announcement() ?? '';
+    expect(announcement).toContain('Every required part passed');
+    expect(announcement).toContain('no solve time');
+    expect(announcement).not.toMatch(/frozen|reload/iu);
+
+    const element = await renderPanel();
+    expect(
+      element.querySelector('[data-testid="challenge-solve-frozen"]'),
+    ).toBeNull();
+    const timing = element.querySelector('[data-testid="challenge-timing"]');
+    expect(timing?.textContent).toContain('no solve time is recorded');
+    expect(timing?.textContent).not.toMatch(/frozen|reload/iu);
+  });
+
+  it('renders a fresh timed zero-duration completion as a frozen 0.0s', async () => {
+    const context = configure(
+      'required',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    try {
+      context.coordinator.startTimed();
+      const reference = context.coordinator.referenceFor(
+        context.coordinator.manifest()?.parts[0] as never,
+      );
+      context.host.sql = reference ?? '';
+      context.coordinator.updateEditorSql(reference ?? '');
+      await context.coordinator.submit();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(context.coordinator.completed()).toBe(true);
+    expect(context.coordinator.frozenSolveMillis()).toBe(0);
+    expect(context.coordinator.announcement()).toContain(
+      'solve time is frozen',
+    );
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('0.0s');
+    expect(completion?.textContent).toContain('solve time frozen');
+    expect(completion?.textContent).not.toMatch(
+      /not retained|reload|untimed/iu,
+    );
+  });
+
+  it('renders the frozen duration of a positive timed completion', async () => {
+    const context = configure(
+      'required',
+      CHALLENGE_PUBLIC_PROJECT_COMMIT,
+      new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
+      { panel: true },
+    );
+    await context.coordinator.ensureOpen();
+    context.coordinator.startTimed();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const reference = context.coordinator.referenceFor(
+      context.coordinator.manifest()?.parts[0] as never,
+    );
+    context.host.sql = reference ?? '';
+    context.coordinator.updateEditorSql(reference ?? '');
+    await context.coordinator.submit();
+    const frozen = context.coordinator.frozenSolveMillis();
+    expect(frozen).toBeGreaterThan(0);
+    expect(context.coordinator.completed()).toBe(true);
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain(
+      `${((frozen ?? 0) / 1000).toFixed(1)}s`,
+    );
+    expect(completion?.textContent).toContain('solve time frozen');
+    expect(completion?.textContent).not.toMatch(
+      /not retained|reload|untimed/iu,
+    );
   });
 
   it('keeps assistance flags for an untimed attempt and never completes from Hint/Reveal', async () => {
@@ -800,7 +1834,7 @@ describe('ChallengePageCoordinator', () => {
       'optional',
       CHALLENGE_PUBLIC_PROJECT_COMMIT,
       new ChallengeRuntime({ createWorker: () => new InProcessChallengeWorker() }),
-      { keepStorage: true },
+      { keepStorage: true, panel: true },
     );
     await second.coordinator.ensureOpen();
     expect(second.host.sql).toBe(reference);
@@ -810,6 +1844,14 @@ describe('ChallengePageCoordinator', () => {
     expect(second.coordinator.frozenSolveMillis()).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 320));
     expect(second.coordinator.elapsedMillis()).toBe(0);
+
+    const element = await renderPanel();
+    const completion = element.querySelector(
+      '[data-testid="challenge-solve-frozen"]',
+    );
+    expect(completion?.textContent).toContain('Attempt complete');
+    expect(completion?.textContent).toContain('not retained');
+    expect(completion?.textContent).not.toMatch(/0\.0s|untimed/iu);
   });
 
   it('isolates persisted attempts by identity so a sign-out cannot restore private SQL', async () => {

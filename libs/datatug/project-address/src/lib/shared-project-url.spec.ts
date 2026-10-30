@@ -25,6 +25,8 @@ describe('Space-qualified metadata addresses', () => {
     'query/q',
     'checks',
     'checks/invoice-check',
+    'walkthrough/tour',
+    'walkthrough/tour/chapter-1',
     'work',
     'watch',
     'watch/new',

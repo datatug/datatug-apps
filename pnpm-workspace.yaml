@@ -19,6 +19,10 @@ packages:
 # pnpm 10+ reads settings from here (the package.json "pnpm" field is no longer read).
 # Allow these dependencies to run their install/build scripts.
 allowBuilds:
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb': true
+  '@dal-go/dalgo2libsql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql': true
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest': true
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime': true
   '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559': true
   '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb': true
   '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql': true
@@ -45,7 +49,7 @@ minimumReleaseAgeExclude:
   - '@sneat/app-auth@0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/auth-core@0.5.0 || 0.26.4 || 0.27.30 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/auth-models@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
-  - '@sneat/auth-ui@0.5.0 || 0.26.4 || 0.27.20 || 0.27.30 || 0.27.31 || 0.27.33 || 0.27.34 || 0.27.35 || 0.27.36 || 0.27.37 || 0.27.39 || 0.27.40 || 0.27.41 || 0.27.43 || 0.27.44'
+  - '@sneat/auth-ui@0.5.0 || 0.26.4 || 0.27.20 || 0.27.30 || 0.27.31 || 0.27.33 || 0.27.34 || 0.27.35 || 0.27.36 || 0.27.37 || 0.27.39 || 0.27.40 || 0.27.41 || 0.27.43 || 0.27.44 || 0.27.46'
   - '@sneat/components@0.5.0 || 0.26.4 || 0.27.23 || 0.27.31 || 0.27.32 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/core@0.5.0 || 0.26.4 || 0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/data@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
@@ -59,7 +63,7 @@ minimumReleaseAgeExclude:
   - '@ingitdb/client-github@0.1.2'
   - '@sneat/api-public@0.26.4 || 0.27.37 || 0.27.41'
   - '@sneat/core-public@0.26.4 || 0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
-  - '@sneat/extension-contactus-contract@0.12.5'
+  - '@sneat/extension-contactus-contract@0.12.5 || 0.12.12'
   - '@sneat/build-info@0.27.23 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@dalgo/core@0.1.0 || 0.7.1 || 0.7.2 || 0.7.3 || 0.7.4'
   - '@dalgo/indexeddb@0.1.0'

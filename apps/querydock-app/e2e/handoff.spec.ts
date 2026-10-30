@@ -46,7 +46,7 @@ async function openHarbour(page: Page) {
   ).toBeEnabled();
   await page.locator('[data-example="harbour"] ion-button').click();
   await expect(
-    page.getByRole('button', { name: 'Open in DataTug', exact: true }),
+    page.getByTestId('snippet-actions').getByRole('button', { name: 'Open in DataTug', exact: true }),
   ).toBeEnabled();
 }
 test('handoff: unsaved complete snapshot crosses origins privately, creates a fresh DataTug draft and runs only explicitly', async ({
@@ -58,12 +58,25 @@ test('handoff: unsaved complete snapshot crosses origins privately, creates a fr
   const original = await exported(page);
   const popupPending = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const popup = await popupPending;
+  await popup.emulateMedia({ colorScheme: 'dark' });
   await expect(
     popup.getByRole('status').filter({ hasText: 'Ready to run ·' }),
   ).toBeVisible();
+  const editors = popup.locator('sneat-datatug-sql .cm-editor');
+  await expect(editors).toHaveCount(3);
+  for (const editor of await editors.all()) {
+    await expect(editor).toHaveCSS('background-color', 'rgb(17, 24, 39)');
+    await expect(editor).toHaveCSS('color', 'rgb(249, 250, 251)');
+  }
+  await popup.getByTestId('theme-light').click();
+  for (const editor of await editors.all()) {
+    await expect(editor).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(editor).toHaveCSS('color', 'rgb(31, 41, 55)');
+  }
   expect(await exported(popup)).toEqual(original);
   await expect(popup.locator('.result-summary')).toHaveCount(0);
   const received = requests.filter((r) =>
@@ -154,7 +167,7 @@ test('handoff: validated exact saved digest uses only pinned reference; edited s
   await page.goto(`/sql/${id}/3`);
   await expect(page.locator('.title-field input')).toHaveValue(snapshot.title);
   await expect(
-    page.getByRole('button', { name: 'Open in DataTug', exact: true }),
+    page.getByTestId('snippet-actions').getByRole('button', { name: 'Open in DataTug', exact: true }),
   ).toBeEnabled();
   await context.route(
     `https://querydock.run/api/querydock/fiddles/${id}/revisions/3`,
@@ -170,6 +183,7 @@ test('handoff: validated exact saved digest uses only pinned reference; edited s
   );
   const pending = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const target = await pending;
@@ -180,6 +194,7 @@ test('handoff: validated exact saved digest uses only pinned reference; edited s
   await page.locator('.title-field input').fill('Edited local cargo');
   const second = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const local = await second;
@@ -229,6 +244,7 @@ test('handoff: edits and local navigation fence pending compression before targe
   await openHarbour(page);
   const opened = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const popup = await opened;
@@ -242,6 +258,7 @@ test('handoff: edits and local navigation fence pending compression before targe
   );
   const next = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const stale = await next;
@@ -270,6 +287,7 @@ test('handoff: oversized complete snapshot downloads losslessly without upload a
   await expect(page.locator('.title-field input')).toHaveValue(value.title);
   const opened = context.waitForEvent('page');
   await page
+    .getByTestId('snippet-actions')
     .getByRole('button', { name: 'Open in DataTug', exact: true })
     .click();
   const reserved = await opened;

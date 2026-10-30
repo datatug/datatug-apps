@@ -43,6 +43,7 @@ import type { ChallengeQueryResult, ChallengeResultValue } from './challenge-sql
 import type { OpenedChallengeBundle } from './challenge-bundle';
 import {
   ChallengeExecutionService,
+  type ChallengeDeclaredAssets,
   type ChallengePartAnswer,
   type ChallengeSubmissionResult,
 } from './challenge-execution';
@@ -73,6 +74,43 @@ export interface ChallengeRoutePin {
   readonly commit: string;
 }
 
+/**
+ * The narrow, native-owner summary of the attempt this challenge page actually
+ * opened. It is published only after the real attempt store restored or created
+ * that attempt, so a page-level URL or a caller's guess can never name one.
+ */
+export interface ChallengeNativeAttemptContext {
+  readonly challengeId: string;
+  readonly revision: number;
+  /** The exact git commit the manifest and fixtures were read at. */
+  readonly commit: string;
+  /** The execution-owned opaque attempt identity. */
+  readonly attemptId: string;
+  /**
+   * The submission generation the next real submit will report. A waiting
+   * walkthrough binds this value, so an older reply can never match.
+   */
+  readonly nextSubmissionGeneration: number;
+  readonly definitionDigest: string;
+}
+
+/**
+ * One real `ChallengeExecutionService.submit` result, summarised by the native
+ * owner. `complete` is the whole-attempt verdict over every required named
+ * part; `assisted` only records help used. It carries no SQL, rows or evidence.
+ */
+export interface ChallengeNativeValidation {
+  readonly challengeId: string;
+  readonly revision: number;
+  readonly commit: string;
+  readonly attemptId: string;
+  readonly submissionGeneration: number;
+  readonly definitionDigest: string;
+  readonly outcome: 'passed' | 'failed' | 'cancelled' | 'timed-out' | 'error';
+  readonly complete: boolean;
+  readonly assisted: boolean;
+}
+
 export interface ChallengeQueryHost {
   /** Writes training SQL into the page's existing editor (never a second editor). */
   setEditorSql(sql: string): void;
@@ -86,6 +124,34 @@ export interface ChallengeQueryHost {
   confirmReset(): boolean | Promise<boolean>;
   /** Closes the training editor identity when the page is left. */
   relinquishEditor(): void;
+  /**
+   * Optional: the page's admitted native attempt identity is now known (or has
+   * been cleared). Called only from the real attempt-restore/start path.
+   */
+  onAttemptContext?(context: ChallengeNativeAttemptContext | undefined): void;
+  /**
+   * Optional: one actual service submission settled against every required
+   * part. Called after the generation fence, never for an acknowledgement, a
+   * preview, a row count or an absent result.
+   */
+  onValidatedAttempt?(validation: ChallengeNativeValidation): void;
+  /**
+   * Optional: the exact package-declared manifest/fixture paths this page's
+   * challenge route is admitted with, from the native training owner. When it
+   * answers, those bytes are the only ones read; otherwise the ordinary
+   * canonical project path is used. A cold training target may answer only
+   * after the root walkthrough owner re-admits its package, so the answer may
+   * be a promise; the caller fences that await with its own open generation and
+   * abort signal.
+   */
+  declaredChallengeAssets?(
+    ref: IProjectRef,
+    pin: ChallengeRoutePin,
+    signal?: AbortSignal,
+  ):
+    | ChallengeDeclaredAssets
+    | undefined
+    | Promise<ChallengeDeclaredAssets | undefined>;
 }
 
 export interface ChallengePartFeedback {
@@ -131,6 +197,23 @@ const MAX_FEEDBACK_MESSAGE = 600;
  * normally enough; the bound keeps a pathological storage hook from looping.
  */
 const MAX_ATTEMPT_START_RETRIES = 3;
+
+/**
+ * An independent copy of the native owner's declared asset map, so a later
+ * caller mutation cannot retarget an open that already started.
+ */
+function copyDeclaredAssets(
+  source: ChallengeDeclaredAssets | undefined,
+): ChallengeDeclaredAssets | undefined {
+  if (source === undefined) return undefined;
+  return {
+    manifest: { ...source.manifest },
+    fixtures: source.fixtures.map((entry) => ({
+      fixtureId: entry.fixtureId,
+      asset: { ...entry.asset },
+    })),
+  };
+}
 
 export function parseChallengeRoute(
   data: unknown,
@@ -429,6 +512,13 @@ export class ChallengePageCoordinator {
   readonly checkExpectations = signal<
     Readonly<Record<string, ChallengeValidator>>
   >({});
+  /**
+   * True only when the native training owner admitted this route with
+   * package-declared challenge bytes. In that `/2` session a Check part grades
+   * the learner's own editor draft; the declared saved-query id is a binding,
+   * never the executable body.
+   */
+  readonly trainingAuthoredCheck = signal(false);
   /** The one shared editor's retained per-SQL-part drafts. */
   readonly sqlDrafts = signal<Readonly<Record<string, string>>>({});
   readonly selectedSqlPartId = signal<string | undefined>(undefined);
@@ -517,8 +607,18 @@ export class ChallengePageCoordinator {
   #lastPinKey = '';
   #suspended = false;
   #installed = false;
-  /** The retained drafts of the one shared editor, one per SQL part. */
+  /** Monotonic per-page submission generation reported to an external waiter. */
+  #submissionGeneration = 0;
+  /** The retained drafts of the one shared editor, one per editable answer part. */
   #sqlDraftByPart = new Map<string, string>();
+  /**
+   * The exact editor-draft snapshot one in-flight submission was built from.
+   * A Check resolution reads only this map, so an edit made after Submit (or
+   * another part's text) can never decide the submitted Check.
+   */
+  #submissionDrafts?: ReadonlyMap<string, string>;
+  /** Set from the already-validated owner handoff; never from a URL or flag. */
+  #trainingAuthoredCheck = false;
   /** In-memory only: first-release persistence keeps no solve duration. */
   readonly #solveMillis = new Map<string, number>();
 
@@ -554,9 +654,13 @@ export class ChallengePageCoordinator {
     });
   }
 
-  /** Binds the page's matched child route before `establish()`. */
+  /**
+   * Binds the page's matched child route before `establish()`. Ionic caches a
+   * routed page per URL, so a later page instance may bind the same coordinator
+   * after it is installed; the newest live page's route is always the authority
+   * (the coordinator itself is route-scoped and shared by those page instances).
+   */
   public bindRoute(route: ActivatedRoute): void {
-    if (this.#installed) return;
     this.#route = route;
   }
 
@@ -581,6 +685,17 @@ export class ChallengePageCoordinator {
     this.#host = host;
     if (this.#attempt !== undefined && this.active())
       host.setEditorSql(this.#attempt.editorSql);
+  }
+
+  /**
+   * Whether this page is the coordinator's current native owner. Ionic keeps
+   * previously routed query pages cached (hidden); only the visible page may
+   * drive editor installation, leave/re-enter suspension or teardown. A cached
+   * page's late lifecycle event must never overwrite or suspend the active
+   * page's challenge context.
+   */
+  public ownsHost(host: ChallengeQueryHost): boolean {
+    return this.#host === host;
   }
   public setIdentity(identity: string): void {
     if (identity === this.identity()) return;
@@ -710,17 +825,36 @@ export class ChallengePageCoordinator {
     const { ref, pin, controller, generation } = options;
     try {
       const source = challengeGithubSource(ref, pin.commit);
+      // A cold training target may be opened before the persistent walkthrough
+      // owner has re-admitted its package; that owner answers through this
+      // promise only for its exact declared pin. The await is fenced by the
+      // open's own generation and controller, so a superseded/left context
+      // never starts a read.
+      const declared = this.#host?.declaredChallengeAssets?.(
+        ref,
+        pin,
+        controller.signal,
+      );
+      const declaredAssets = copyDeclaredAssets(
+        declared instanceof Promise ? await declared : declared,
+      );
+      if (generation !== this.#generation || controller.signal.aborted) return;
       const assets = githubChallengeAssetReader({
         reader: this.#binary,
         projectRef: source,
         commit: pin.commit,
         signal: controller.signal,
         generation: () => this.#generation,
+        ...(declaredAssets === undefined ? {} : { declaredAssets }),
       });
       const service = new ChallengeExecutionService({
         assets,
         checkQueries: (queryId, options) =>
-          this.#resolveCheckQuery(queryId, options?.signal),
+          this.#resolveCheckQuery(
+            queryId,
+            options?.signal,
+            options?.partId,
+          ),
         runtime: this.#runtime,
       });
       const bundle = await service.open({
@@ -728,21 +862,25 @@ export class ChallengePageCoordinator {
         projectPin: { kind: 'git-commit', commit: pin.commit },
         challengeId: pin.challengeId,
         revision: pin.revision,
+        ...(declaredAssets === undefined ? {} : { declaredAssets }),
       });
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#service = service;
       this.#bundle = bundle;
+      this.#setTrainingAuthoredCheck(declaredAssets !== undefined);
       this.manifest.set(bundle.manifest);
       this.definitionDigest.set(bundle.definitionDigest);
       this.#restoreAttempt(bundle);
       this.phase.set('ready');
       this.error.set(undefined);
+      this.#publishAttemptContext();
       if (this.#attempt !== undefined)
         this.#host?.setEditorSql(this.#editorSql);
     } catch (error) {
       if (generation !== this.#generation || controller.signal.aborted) return;
       this.#bundle = undefined;
       this.#service = undefined;
+      this.#setTrainingAuthoredCheck(false);
       this.phase.set('error');
       this.error.set(recoverableMessage(error));
     }
@@ -905,9 +1043,18 @@ export class ChallengePageCoordinator {
     if (bundle === undefined || service === undefined || host === undefined)
       return;
     const generation = this.#generation;
+    // The exact native attempt this submission belongs to. A stale lease can
+    // make the store adopt a different active attempt below; the finished
+    // grading must then stay attributed to the attempt that actually ran.
+    const submittedAttemptId = this.#attempt?.attemptId;
+    // One immutable draft snapshot decides this submission's SQL and Check
+    // bodies. A later edit or another part's retained text cannot change it.
+    const drafts = new Map(this.#sqlDraftByPart);
+    this.#submissionDrafts = drafts;
     this.submitting.set(true);
     this.notice.set(undefined);
     this.#host?.setRunError(undefined);
+    const submissionGeneration = ++this.#submissionGeneration;
     // Grading compute is never part of the learner's solve time. A query pause
     // excludes the whole submission interval; an existing manual/hidden pause
     // stays in the set and is not resumed by this call.
@@ -915,8 +1062,23 @@ export class ChallengePageCoordinator {
     this.announcement.set('Grading the attempt…');
     let finished = false;
     try {
-      const result = await service.submit(bundle, this.#answers(bundle.manifest));
+      const result = await service.submit(bundle, this.#answers(bundle.manifest, drafts));
       if (generation !== this.#generation) return;
+      if (this.#attempt?.attemptId !== submittedAttemptId) {
+        // The page adopted a different store-owned attempt while grading ran
+        // (for example a stale editor write after another page replaced it).
+        // This result belongs to the captured attempt only: never apply it to
+        // the adopted one, record it under that one or publish it.
+        const pins = this.#pins;
+        if (pins !== undefined) this.#adoptStoredAttempt(pins);
+        this.announcement.set(
+          'Grading finished for an attempt that is no longer shown.',
+        );
+        this.notice.set(
+          'The attempt changed while grading, so this result was not recorded for it. The store-owned attempt is shown instead.',
+        );
+        return;
+      }
       this.submission.set(result);
       this.completed.update((value) => value || result.complete);
       if (!result.complete) {
@@ -928,16 +1090,41 @@ export class ChallengePageCoordinator {
         finished = true;
       }
       this.#syncTimer();
-      this.#persistAttempt();
+      // The write is fenced to the exact attempt that was graded, so a stale
+      // lease can never write this result into a replacement attempt.
+      const persisted = this.#persistAttempt(submittedAttemptId);
+      const published = persisted && submittedAttemptId !== undefined;
+      if (published && submittedAttemptId !== undefined) {
+        this.#publishValidation(
+          result,
+          submissionGeneration,
+          submittedAttemptId,
+        );
+      }
       if (result.cancelled) {
         this.announcement.set('Grading was cancelled.');
         this.notice.set(
           'Grading was cancelled. Your edits and the exploration copy remain available.',
         );
       } else if (result.complete) {
-        this.announcement.set(
-          'Grading complete. Every required part passed and the solve time is frozen.',
-        );
+        // The completion announcement must match the mode that actually ran:
+        // only a timed attempt has a solve time to freeze. An untimed attempt
+        // records no solve time at all, and a timed result without a retained
+        // duration must not claim one.
+        const mode = this.mode();
+        if (mode === 'timed') {
+          this.announcement.set(
+            this.frozenSolveMillis() === undefined
+              ? 'Grading complete. Every required part passed; the solve time is not available.'
+              : 'Grading complete. Every required part passed and the solve time is frozen.',
+          );
+        } else {
+          this.announcement.set(
+            mode === 'untimed'
+              ? 'Grading complete. Every required part passed; this untimed attempt recorded no solve time.'
+              : 'Grading complete. Every required part passed.',
+          );
+        }
         this.notice.set(
           'Every required part passed. This attempt is recorded as complete.',
         );
@@ -947,6 +1134,14 @@ export class ChallengePageCoordinator {
         );
         this.notice.set(undefined);
       }
+      if (!published) {
+        // A dead/superseded lease adopted store-owned history instead of
+        // recording this attempt. Never publish this grading against the
+        // adopted attempt: say so and leave the store's attempt authoritative.
+        this.notice.set(
+          'The attempt changed while grading, so this result was not recorded for it. The store-owned attempt is shown instead.',
+        );
+      }
     } catch (error) {
       if (generation === this.#generation) {
         this.announcement.set('Grading failed.');
@@ -955,6 +1150,7 @@ export class ChallengePageCoordinator {
         );
       }
     } finally {
+      if (this.#submissionDrafts === drafts) this.#submissionDrafts = undefined;
       if (generation === this.#generation) {
         this.submitting.set(false);
         if (!finished) this.#endQuery();
@@ -1015,14 +1211,38 @@ export class ChallengePageCoordinator {
 
   /** Selects which SQL part the one shared editor is showing; drafts are retained. */
   public selectSqlPart(partId: string): void {
+    this.#selectDraftPart(partId, 'sql');
+  }
+
+  /**
+   * Selects a Check-definition part in that same editor during an admitted `/2`
+   * training challenge. The editor is loaded from this part's own retained
+   * draft only; a saved query's body is never preloaded.
+   */
+  public selectCheckPart(partId: string): void {
+    if (!this.trainingAuthoredCheck()) return;
+    this.#selectDraftPart(partId, 'check-definition');
+  }
+
+  #selectDraftPart(
+    partId: string,
+    answerKind: 'sql' | 'check-definition',
+  ): void {
     if (!this.canSolve()) return;
     const parts = this.manifest()?.parts ?? [];
-    if (!parts.some((part) => part.id === partId && part.answerKind === 'sql'))
+    if (
+      !parts.some(
+        (part) => part.id === partId && part.answerKind === answerKind,
+      )
+    )
       return;
     if (this.selectedSqlPartId() === partId) return;
     const current = this.selectedSqlPartId();
     if (current !== undefined) {
-      this.#sqlDraftByPart.set(current, this.#host?.readEditorSql() ?? this.#editorSql);
+      this.#sqlDraftByPart.set(
+        current,
+        this.#host?.readEditorSql() ?? this.#editorSql,
+      );
     }
     this.selectedSqlPartId.set(partId);
     this.#editorSql = this.#sqlDraftByPart.get(partId) ?? '';
@@ -1210,12 +1430,30 @@ export class ChallengePageCoordinator {
     );
   }
 
-  #answers(manifest: ChallengeManifest): readonly ChallengePartAnswer[] {
+  #answers(
+    manifest: ChallengeManifest,
+    drafts: ReadonlyMap<string, string> = this.#sqlDraftByPart,
+  ): readonly ChallengePartAnswer[] {
+    const checkQueries: Record<string, string> = {
+      ...this.checkQuerySelections(),
+    };
+    if (this.#trainingAuthoredCheck) {
+      // The declared saved-query id is the Check's honest binding. In a `/2`
+      // training challenge its saved body is never the executable answer, so
+      // the binding is fixed to the first declared id when the learner has not
+      // chosen one. The SQL still comes only from this part's editor draft.
+      for (const part of manifest.parts) {
+        if (part.answerKind !== 'check-definition') continue;
+        if ((checkQueries[part.id] ?? '') !== '') continue;
+        const declared = part.checkDefinition?.queryIds[0];
+        if (declared !== undefined) checkQueries[part.id] = declared;
+      }
+    }
     return challengePartAnswers(
       manifest,
-      Object.fromEntries(this.#sqlDraftByPart),
+      Object.fromEntries(drafts),
       this.structuredSelections(),
-      this.checkQuerySelections(),
+      checkQueries,
       this.checkExpectations(),
     );
   }
@@ -1223,7 +1461,16 @@ export class ChallengePageCoordinator {
   async #resolveCheckQuery(
     queryId: string,
     signal: AbortSignal | undefined,
+    partId: string | undefined,
   ): Promise<string | undefined> {
+    if (this.#trainingAuthoredCheck) {
+      // A `/2` training Check grades the learner's disposable editor draft for
+      // exactly this part. No saved query is read and no other part's text can
+      // stand in. An empty draft resolves to no SQL, which never passes.
+      if (partId === undefined) return undefined;
+      if (signal?.aborted) return undefined;
+      return this.#submissionDrafts?.get(partId);
+    }
     const ref = this.#projectRef;
     const pin = this.pin();
     if (ref === undefined || pin === undefined || queryId === '') return undefined;
@@ -1260,6 +1507,98 @@ export class ChallengePageCoordinator {
       snapshot.paramMap,
       snapshot.queryParamMap,
     );
+  }
+
+  /**
+   * Publishes exactly the native attempt this page restored or created. This is
+   * the only source of an attempt identity for an external waiter; it is called
+   * from the real attempt owner path, never from a URL, a rendering effect or a
+   * caller-supplied value.
+   */
+  #publishAttemptContext(): void {
+    const host = this.#host;
+    if (host?.onAttemptContext === undefined) return;
+    const manifest = this.manifest();
+    const pin = this.pin();
+    const attempt = this.#attempt;
+    if (
+      manifest === undefined ||
+      pin === undefined ||
+      attempt === undefined ||
+      this.phase() !== 'ready' ||
+      this.#bundle === undefined
+    ) {
+      host.onAttemptContext(undefined);
+      return;
+    }
+    host.onAttemptContext({
+      challengeId: manifest.challengeId,
+      revision: manifest.revision,
+      commit: pin.commit,
+      attemptId: attempt.attemptId,
+      nextSubmissionGeneration: this.#submissionGeneration + 1,
+      definitionDigest: this.#bundle.definitionDigest,
+    });
+  }
+
+  /**
+   * Reports one settled native submission. `complete` is the execution owner's
+   * whole-attempt verdict; assistance is orthogonal. No structural guess is
+   * reported when no result exists (a thrown grading failure leaves the attempt
+   * incomplete and publishes nothing).
+   */
+  #publishValidation(
+    result: ChallengeSubmissionResult,
+    submissionGeneration: number,
+    submittedAttemptId: string,
+  ): void {
+    const host = this.#host;
+    if (host?.onValidatedAttempt === undefined) return;
+    const manifest = this.manifest();
+    const pin = this.pin();
+    const attempt = this.#attempt;
+    if (
+      manifest === undefined ||
+      pin === undefined ||
+      attempt === undefined ||
+      attempt.attemptId !== submittedAttemptId ||
+      this.#bundle === undefined ||
+      this.#bundle.definitionDigest !== result.definitionDigest
+    ) {
+      return;
+    }
+    const deadline = result.errors.some(
+      (error) => error.code === 'submission_deadline',
+    );
+    const outcome: ChallengeNativeValidation['outcome'] = result.cancelled
+      ? 'cancelled'
+      : deadline
+        ? 'timed-out'
+        : result.complete
+          ? 'passed'
+          : result.errors.length > 0
+            ? 'error'
+            : 'failed';
+    host.onValidatedAttempt({
+      challengeId: manifest.challengeId,
+      revision: manifest.revision,
+      commit: pin.commit,
+      attemptId: attempt.attemptId,
+      submissionGeneration,
+      definitionDigest: this.#bundle.definitionDigest,
+      outcome,
+      complete: outcome === 'passed' && result.complete,
+      assisted: this.hintsRevealed() > 0 || this.revealed(),
+    });
+    // A failed attempt may be corrected and submitted again. Republishing the
+    // attempt context advances the next generation an external waiter binds, so
+    // the next genuine submit can match without weakening stale-reply fencing.
+    this.#publishAttemptContext();
+  }
+
+  #setTrainingAuthoredCheck(value: boolean): void {
+    this.#trainingAuthoredCheck = value;
+    this.trainingAuthoredCheck.set(value);
   }
 
   #setPin(pin: ChallengeRoutePin): void {
@@ -1422,6 +1761,7 @@ export class ChallengePageCoordinator {
     this.revealed.set(attempt.revealed);
     this.retries.set(attempt.retries);
     this.completed.set(attempt.completed);
+    this.#publishAttemptContext();
     this.attemptsHistory.set(this.#state?.attempts ?? []);
     this.submission.set(undefined);
     this.structuredSelections.set({});
@@ -1435,7 +1775,12 @@ export class ChallengePageCoordinator {
     this.frozenSolveMillis.set(undefined);
     this.#initSqlDrafts(
       attempt,
-      this.manifest()?.parts.filter((part) => part.answerKind === 'sql') ?? [],
+      this.manifest()?.parts.filter(
+        (part) =>
+          part.answerKind === 'sql' ||
+          (this.#trainingAuthoredCheck &&
+            part.answerKind === 'check-definition'),
+      ) ?? [],
     );
     if (attempt.completed) {
       // A completed result never restarts its clock, not even after a reload.
@@ -1465,9 +1810,11 @@ export class ChallengePageCoordinator {
     const known = new Set(sqlParts.map((part) => part.id));
     const drafts = new Map<string, string>();
     if (attempt.sqlDrafts === undefined) {
-      // A legacy record had one editor text for the first SQL part only.
-      const first = sqlParts[0]?.id;
-      if (first !== undefined) drafts.set(first, attempt.editorSql);
+      // A legacy record had one editor text for the first SQL part only. A
+      // Check-definition part is never an SQL answer, so it cannot inherit that
+      // text even when it is declared first.
+      const firstSql = sqlParts.find((part) => part.answerKind === 'sql')?.id;
+      if (firstSql !== undefined) drafts.set(firstSql, attempt.editorSql);
     } else {
       for (const [partId, text] of Object.entries(attempt.sqlDrafts)) {
         // A part no longer declared is ignored rather than shown under another
@@ -1477,22 +1824,36 @@ export class ChallengePageCoordinator {
         }
       }
     }
-    const first = sqlParts[0]?.id;
+    const firstSql = sqlParts.find((part) => part.answerKind === 'sql')?.id;
     const requested = attempt.activeSqlPartId;
     const selected =
-      requested !== undefined && drafts.has(requested) ? requested : first;
+      requested !== undefined && drafts.has(requested)
+        ? requested
+        : attempt.sqlDrafts === undefined && firstSql !== undefined
+          ? firstSql
+          : sqlParts[0]?.id;
     this.#sqlDraftByPart = drafts;
     this.selectedSqlPartId.set(selected);
     this.sqlDrafts.set(Object.fromEntries(drafts));
     this.#editorSql = selected === undefined ? '' : (drafts.get(selected) ?? '');
   }
 
-  #persistAttempt(): void {
+  #persistAttempt(expectedAttemptId?: string): boolean {
     const state = this.#state;
     const pins = this.#pins;
     const attempt = this.#attempt;
     if (state === undefined || pins === undefined || attempt === undefined)
-      return;
+      return false;
+    if (
+      expectedAttemptId !== undefined &&
+      attempt.attemptId !== expectedAttemptId
+    ) {
+      // A grading result may only ever be recorded under the exact attempt
+      // that ran. The page adopted another store-owned attempt meanwhile, so
+      // refuse before building or writing anything and show the store's one.
+      this.#adoptStoredAttempt(pins);
+      return false;
+    }
     const updated: ChallengeAttemptRecord = {
       ...attempt,
       ...(this.mode() === undefined ? {} : { mode: this.mode() }),
@@ -1515,7 +1876,7 @@ export class ChallengePageCoordinator {
     const lease = this.#lease;
     if (lease === undefined) {
       this.#adoptStoredAttempt(pins);
-      return;
+      return false;
     }
     const written = this.#attemptStore.update(
       this.identity(),
@@ -1527,7 +1888,7 @@ export class ChallengePageCoordinator {
       // A dead or superseded lease must not remove or rewrite what another
       // page retained. Adopt the store-owned history instead.
       this.#adoptStoredAttempt(pins);
-      return;
+      return false;
     }
     if (written.lease !== undefined) this.#lease = written.lease;
     if (written.state !== undefined) {
@@ -1553,6 +1914,9 @@ export class ChallengePageCoordinator {
     // address or identity/credential authority) or the page reloads.
     if (written.evictionNotice !== undefined)
       this.evictionNotice.set(written.evictionNotice);
+    // The published attempt must still be the one this write recorded. A store
+    // write that applied for a different native attempt is never this result's.
+    return this.#attempt?.attemptId === updated.attemptId;
   }
 
   /**
@@ -1685,7 +2049,10 @@ export class ChallengePageCoordinator {
     this.selectedSqlPartId.set(undefined);
     this.announcement.set(undefined);
     this.#sqlDraftByPart = new Map();
+    this.#submissionDrafts = undefined;
+    this.#setTrainingAuthoredCheck(false);
     this.#editorSql = '';
+    this.#host?.onAttemptContext?.(undefined);
   }
 
   /** Removes every trace of the old challenge identity after an invalid address. */
@@ -1707,6 +2074,8 @@ export class ChallengePageCoordinator {
     // A genuine context/authority invalidation makes any in-flight open belong
     // to a different admitted context, so a later ensureOpen must not join it.
     ++this.#contextEpoch;
+    this.#submissionDrafts = undefined;
+    this.#setTrainingAuthoredCheck(false);
     this.#abortLoad();
     this.#service?.cancel();
     this.#service = undefined;
@@ -1727,6 +2096,11 @@ export class ChallengePageCoordinator {
     this.#attempt = undefined;
     this.#pins = undefined;
     this.#editorSql = '';
+    this.#sqlDraftByPart = new Map();
+    this.#submissionDrafts = undefined;
+    this.sqlDrafts.set({});
+    this.selectedSqlPartId.set(undefined);
+    this.#setTrainingAuthoredCheck(false);
     this.manifest.set(undefined);
     this.definitionDigest.set(undefined);
     this.submission.set(undefined);
@@ -1742,6 +2116,7 @@ export class ChallengePageCoordinator {
     this.#host?.clearResult();
     this.#host?.setRunning(false);
     this.#host?.setEditorSql('');
+    this.#host?.onAttemptContext?.(undefined);
   }
 }
 

@@ -19,6 +19,11 @@ const situations = [
 ];
 
 async function readyCheckout(page: Page, kind: 'authentication' | 'purchase') {
+  // A cold document can load before Angular restores the checkout route/account.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
   const checkout = page.locator(
     `datatug-checkout-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible):has([data-checkout-page="${kind}"])`,
   );
@@ -533,6 +538,11 @@ for (const plan of ['pro', 'business'])
       expect(fake.seen.some((x) => x.path.includes('project'))).toBe(false);
       fake.confirm();
       await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
+      // The cold document must bootstrap Angular before checkout/auth interactivity.
+      await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+        'ng-version',
+        /^\d/,
+      );
       if (plan === 'business') {
         await readyCheckout(page, 'purchase');
         await expect(
@@ -613,6 +623,11 @@ test('Business recovery: delayed reconciliation and permission retry never repay
   const fake = await paymentFake(page),
     email = await seed(page, true);
   await page.goto('/pricing/return?mode=test&session_id=cs_test_fixture');
+  // Document load precedes Angular bootstrap and the checkout route's auth redirect.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
   await expect(page).toHaveURL(/\/checkout\/sign-in\?/);
   await expect(page).toHaveTitle('Complete your DataTug subscription');
   await expect(

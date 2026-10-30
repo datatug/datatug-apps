@@ -19,7 +19,7 @@ import { Firestore } from 'firebase/firestore';
 import { parseTugQL, parseTugQLYaml, resolveTugQL } from '@dalgo/core';
 import { ErrorLogger } from '@sneat/core';
 import { RANDOM_ID_OPTIONS, RandomIdService } from '@sneat/random';
-import { AgentContextService, InvestigationContextService, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
+import { AgentContextService, InvestigationContextService, LimitationHeaderComponent, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
 import { BehaviorSubject, Observable, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { QueryPageComponent, extractLinkedEntityNames } from './query-page.component';
 import { IQueryEditorState, IQueryState } from '../../../editor/models';
@@ -51,11 +51,16 @@ import { testAuthorProof } from './author-query-proof.spec-helper';
 import { GitHubProjectActivityService } from '../../../services/project/github-project-activity.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../../../detective/detective-client.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
+import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
-import type { QueryDispatchRequest } from '../../query-dispatch';
+import type { QueryDispatchRequest, QueryExecutionSession, QueryResultPage } from '../../query-dispatch';
+import type { BrowserProviderConnection } from '../../browser-provider-connection.service';
+import { normalizeBrowserProviderProfile } from '../../browser-provider-profile';
 import type { DetectiveState } from '../../../detective/models';
+import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
+import { ProductActivityService } from '../../../services/product-activity.service';
 import { graphFixturePlan } from '../../public-data/native-graph.spec-helper';
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { createOutputStores, replaceGraphOutput, openLocalResult, deleteLocalResult, type LocalResultDescriptor } from '../../federated-local-results';
@@ -65,6 +70,12 @@ import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helpe
 import { SqlEditorHostStub, agentContextStub, asReadWire, clearCurrentRouterNavigation, createDispatchFixtures, detectiveClientStub, githubProjectActivityStub, queryDispatchTestStub, resolve, setRouteId, setRouterNavigation } from './query-page.spec-helper';
 
 const fx = createDispatchFixtures();
+
+function expectDefined<T>(value: T | undefined | null, what: string): T {
+  if (value === undefined || value === null)
+    throw new Error(`Expected ${what} to be defined.`);
+  return value;
+}
 
 describe('SqlEditorPage', () => {
   let component: QueryPageComponent;
@@ -1759,6 +1770,111 @@ select i.InvoiceId
     expect(component.resultPageIndex()).toBe(1);
     expect(component.resultPageLoading()).toBe(false);
     expect(component.resultTotalRows()).toBe(101);
+  });
+
+  it('treats a full shared-size page as continuing and a shorter page as the end', async () => {
+    component = await createTugQLAuthor(authorSource);
+    expect(component.resultPageSize).toBe(QUERY_RESULT_PAGE_SIZE);
+    const pageRows = (from: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer' as const, value: String(from + offset) },
+      ]);
+    const firstPage = pageRows(1, QUERY_RESULT_PAGE_SIZE);
+    const lastPage = pageRows(101, 50);
+    component.runResult.set({
+      ...historyResultFor(queryDef),
+      recordset: {
+        columns: [{ name: 'InvoiceId', type: 'integer' }],
+        rows: firstPage,
+      },
+      totalRows: undefined,
+      hasMore: true,
+    } as FederatedQueryResult);
+    (component as unknown as {
+      resultPageRows: { set(rows: unknown): void };
+    }).resultPageRows.set(firstPage);
+    expect(component.visibleResultRows()).toHaveLength(QUERY_RESULT_PAGE_SIZE);
+    fx.dispatchPageResponse.mockResolvedValueOnce(lastPage as never);
+
+    await component.changeResultPage(1);
+
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component.visibleResultRows()).toEqual(lastPage);
+    expect(component.resultTotalRows()).toBe(150);
+    expect(component.resultHasMore()).toBe(false);
+  });
+
+  it('cancels an in-flight later provider page and keeps the accepted rows', async () => {
+    component = await createComponent();
+    const acceptedRows = [[{ type: 'integer' as const, value: '1' }]];
+    const result = {
+      recordset: {
+        columns: [{ name: 'id', type: 'integer' }],
+        rows: acceptedRows,
+      },
+      totalRows: 2,
+      hasMore: true,
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      provenance: {
+        observedAt: '2026-10-27T00:00:00Z',
+        queryId: queryDef.id,
+        source: 'Browser provider postgrest',
+        mode: 'live',
+        executionProfile: 'protected',
+      },
+    } as FederatedQueryResult;
+    component.runResult.set(result);
+    (
+      component as unknown as { resultPageRows: { set(rows: unknown): void } }
+    ).resultPageRows.set(acceptedRows);
+    let resolvePage!: (page: QueryResultPage) => void;
+    const cancel = vi.fn(async () => undefined);
+    const dispose = vi.fn(async () => undefined);
+    (
+      component as unknown as { activeDispatchSession: QueryExecutionSession }
+    ).activeDispatchSession = {
+      result: new Promise<FederatedQueryResult>(() => undefined),
+      cancel,
+      dispose,
+      getPageWithMetadata: () =>
+        new Promise<QueryResultPage>((resolve) => {
+          resolvePage = resolve;
+        }),
+    };
+    component.browserProviderConnection.set({
+      selectionId: 'provider-page-cancel',
+    } as unknown as BrowserProviderConnection);
+
+    const pending = component.changeResultPage(1);
+    await Promise.resolve();
+    expect(component.resultPageLoading()).toBe(true);
+    expect(component.running()).toBe(false);
+    expect(component.browserProviderCancelAvailable()).toBe(true);
+
+    component.cancelBrowserProviderQuery();
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(component.resultPageLoading()).toBe(false);
+    expect(component.browserProviderCancelAvailable()).toBe(false);
+    expect(component.runResult()).toBe(result);
+    expect(component.resultPageIndex()).toBe(0);
+    expect(component.visibleResultRows()).toEqual(acceptedRows);
+    expect(component.runError()).toBeUndefined();
+
+    resolvePage({
+      rows: [[{ type: 'integer', value: '2' }]],
+      hasMore: false,
+      truncated: false,
+      limitations: [],
+    });
+    await pending;
+
+    expect(component.runResult()).toBe(result);
+    expect(component.resultPageIndex()).toBe(0);
+    expect(component.visibleResultRows()).toEqual(acceptedRows);
+    expect(component.runError()).toBeUndefined();
   });
 
   it.each(['new result', 'query scope invalidation'])(
@@ -4008,6 +4124,118 @@ select (
     await runFixture.whenStable();
     expect(component.runResult()).toBeUndefined();
     expect(component.workingCopyOptions()).toEqual([]);
+  });
+
+  it('dispatches the explicitly selected browser provider runtime and refuses SQL before any agent call', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'folder/products',
+      connectionId: undefined,
+      parameters: [],
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: products}\nlimit: 10',
+      } as ITextQueryRequest,
+    };
+    component = await createComponent({}, definition);
+    const scope = expectDefined(
+      component.browserProviderScope(),
+      'browser provider scope',
+    );
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-44444444-4444-4444-4444-444444444444',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    const connection = {
+      selectionId: 'provider-runtime-1',
+      title: 'Test Database · products',
+      scope,
+      profile,
+      revision: 1,
+    };
+    expect(component.selectBrowserProviderConnection(connection)).toBe(true);
+    const result: FederatedQueryResult = {
+      recordset: {
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+        rows: [[{ type: 'integer', value: '1' }, { type: 'string', value: 'One' }]],
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      browserExecution: {
+        runtime: 'browser-provider',
+        providerId: 'test-db',
+        profileId: profile.id,
+      },
+      provenance: {
+        source: 'Browser provider test-db',
+        queryId: definition.id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+      },
+    };
+    fx.dispatchOvdbResponse.mockResolvedValue(result);
+    component.runQuery();
+    expect(fx.dispatchStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectRef: scope.projectRef,
+        principal: scope.principal,
+        environment: scope.environment,
+        target: { kind: 'browser-provider' },
+        runtimeSelectionId: 'provider-runtime-1',
+        definition,
+      }),
+    );
+    await runFixture.whenStable();
+    expect(component.runResult()?.recordset.rows[0][0]).toEqual({
+      type: 'integer',
+      value: '1',
+    });
+    expect(component.committedRun()?.scope.target).toBe(
+      'Browser database Test Database · products',
+    );
+  });
+
+  it('refuses SQL on a selected browser provider before any agent or HTTP dispatch', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'folder/raw-sql',
+      connectionId: undefined,
+      parameters: [],
+      request: { queryType: QueryType.SQL, text: 'select 1' } as ISqlQueryRequest,
+    };
+    component = await createComponent({}, definition);
+    const scope = expectDefined(
+      component.browserProviderScope(),
+      'browser provider scope',
+    );
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-55555555-5555-5555-5555-555555555555',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    expect(
+      component.selectBrowserProviderConnection({
+        selectionId: 'provider-runtime-sql',
+        title: 'Test Database · products',
+        scope,
+        profile,
+        revision: 1,
+      }),
+    ).toBe(true);
+    fx.dispatchStart.mockClear();
+    component.runQuery();
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    expect(component.runError()).toContain('structured TugQL queries only');
   });
 
   it('applies a Board runtime hint after live options load and keeps an unavailable hint fenced', async () => {
@@ -6452,6 +6680,10 @@ select (
       paramMap?: Observable<ReturnType<typeof convertToParamMap>>;
       editor?: Observable<IQueryEditorState>;
       project: Observable<IProjectContext | undefined>;
+      authState?: Observable<{
+        status: string;
+        user?: { uid?: string };
+      }>;
       sessionId?: string;
       sessionWorkspace?: unknown;
       realEditor?: boolean;
@@ -6472,6 +6704,7 @@ select (
     fx.localResultFixture = vi.fn();
     fx.federationResultFixture = vi.fn();
     fx.dispatchPageResponse = vi.fn();
+    fx.dispatchPageMetadataResponse = vi.fn();
     fx.dispatchBrowserResponse.mockReset();
     fx.dispatchOvdbResponse.mockReset();
     fx.dispatchHostedResponse.mockReset();
@@ -6483,7 +6716,7 @@ select (
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         { provide: ProjectMeaningsService, useValue: {} },
-        {provide:SneatAuthStateService,useValue:{authState:of({status:'authenticated',user:{uid:'sarah'}})}},
+        {provide:SneatAuthStateService,useValue:{authState:navigation?.authState ?? of({status:'authenticated',user:{uid:'sarah'}})}},
         {
           provide: GitHubProjectActivityService,
           useValue: githubProjectActivityStub(),
@@ -6624,6 +6857,9 @@ select (
               : []),
             ...(template.includes('<ion-select')
               ? [IonSelect, IonSelectOption]
+              : []),
+            ...(template.includes('<sneat-datatug-limitation-header')
+              ? [LimitationHeaderComponent]
               : []),
           ],
           template,
@@ -7925,6 +8161,25 @@ select (
     }
     return `${'  @if (runResult(); as result) {'}${resultTemplate.split(resultSectionBoundary)[0]}`;
   };
+  /**
+   * The production previous-run inspector only. This keeps the real executed
+   * text/pin markup while avoiding a compile of the whole 2k-line page for a
+   * single result block (the reason this case sat at the suite's 5s budget).
+   */
+  const previousCommittedResultTemplate = (): string => {
+    const queryTemplate = readFileSync(
+      resolve(
+        'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
+      ),
+      'utf8',
+    );
+    const start = '  @if (previousCommittedRun(); as previous) {';
+    const next = '\n  @if (runResult(); as result) {';
+    const section = queryTemplate.split(start)[1]?.split(next)[0];
+    if (!section)
+      throw new Error('Could not locate the previous committed result template.');
+    return `${start}${section}`;
+  };
 
   it('retains a frozen successful receipt across a failed and partial rerun, then clears it on scope change', async () => {
     const definition = historyDefinition();
@@ -8212,12 +8467,7 @@ select (
     component = await createComponent(
       {},
       definition,
-      readFileSync(
-        resolve(
-          'libs/datatug/main/src/lib/queries/query/page/query-page.component.html',
-        ),
-        'utf8',
-      ),
+      previousCommittedResultTemplate(),
       { editor, project: new BehaviorSubject(project) },
     );
     fx.federationResultFixture.mockResolvedValue(historyResultFor(definition));
@@ -9544,7 +9794,9 @@ select (
     expect(component.resultTotalRows()).toBe(120_000);
     expect(component.visibleResultRows()).toHaveLength(1);
     await component.changeResultPage(1);
-    expect(fx.dispatchPageResponse).toHaveBeenCalledWith(1, 'affiliations');
+    // The primary recordset declares no separate name, so the runtime receives
+    // "the primary set" (no set id) rather than this page's local alias.
+    expect(fx.dispatchPageResponse).toHaveBeenCalledWith(1, undefined);
     expect(component.visibleResultRows()).toEqual([
       [{ type: 'integer', value: '101' }],
     ]);
@@ -9563,6 +9815,109 @@ select (
     expect(component.committedRun()).toBeUndefined();
     expect(component.selectedHistoricalResult()).toBeUndefined();
     expect(component.historicalDefinition()).toBeUndefined();
+  });
+
+  it('shows a late safety tail as truncated instead of treating its short page as complete', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'provider-customers',
+      title: 'Provider customers',
+      parameters: undefined,
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: customers}\nlimit: 1000',
+      } as ITextQueryRequest,
+      recordsets: [{
+        name: 'customers',
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+      }],
+    };
+    component = await createComponent({}, definition, historyResultTemplate());
+    const pageRows = (from: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer' as const, value: String(from + offset) },
+        { type: 'string' as const, value: `row-${from + offset}` },
+      ]);
+    const selectionId = 'provider-runtime-test';
+    component.selectedWorkingCopy.set(selectionId);
+    const internals = component as unknown as {
+      workingCopyScope: string;
+      currentWorkingCopyScope(): string;
+    };
+    internals.workingCopyScope = internals.currentWorkingCopyScope();
+    component.workingCopyOptions.set([{ selectionId, title: 'PostgREST test' }]);
+    fx.dispatchOvdbResponse.mockResolvedValue({
+      recordset: {
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+        rows: pageRows(0, QUERY_RESULT_PAGE_SIZE),
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      hasMore: true,
+      browserExecution: {
+        runtime: 'browser-provider',
+        providerId: 'postgrest',
+        profileId: 'browser-provider-test',
+      },
+      provenance: {
+        source: 'Browser provider postgrest',
+        collection: 'public.customers',
+        queryId: definition.id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+        executionProfile: 'protected',
+      },
+    } as FederatedQueryResult);
+    fx.dispatchPageMetadataResponse.mockResolvedValue({
+      rows: pageRows(100, 50),
+      hasMore: false,
+      truncated: true,
+      totalRows: 150,
+      limitations: [{
+        policy:
+          'More provider rows are available, but this browser result reached its page, row or byte budget. Narrow the query.',
+        rowsFiltered: false,
+        hiddenColumns: [],
+      }],
+    });
+
+    component.runQuery();
+    await runFixture.whenStable();
+    expect(component.runResult()?.recordset.rows).toHaveLength(
+      QUERY_RESULT_PAGE_SIZE,
+    );
+    expect(component.runResult()?.hasMore).toBe(true);
+    expect(component.runResult()?.truncated).toBe(false);
+    expect(component.resultHasMore()).toBe(true);
+    expect(fx.dispatchPageMetadataResponse).not.toHaveBeenCalled();
+
+    await component.changeResultPage(1);
+
+    expect(fx.dispatchPageMetadataResponse).toHaveBeenCalledWith(
+      1,
+      undefined,
+    );
+    expect(fx.dispatchPageResponse).not.toHaveBeenCalled();
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component.visibleResultRows()).toHaveLength(50);
+    expect(component.resultTotalRows()).toBe(150);
+    expect(component.resultHasMore()).toBe(false);
+    expect(component.runResult()?.truncated).toBe(true);
+    expect(component.runResult()?.limitations[0]?.policy).toMatch(
+      /row or byte budget/u,
+    );
+    await runFixture.whenStable();
+    expect(runFixture.nativeElement.textContent).toContain(
+      'More provider rows are available',
+    );
   });
 
   it('binds a parameter from context when no selection binding is present', async () => {
@@ -10642,6 +10997,1386 @@ select (
     expect(agentContext.refresh).toHaveBeenCalled();
     expect(component.runError()).toContain('session changed');
   });
+
+  describe('native saved-query route.loaded activity', () => {
+    const routeRef: IProjectRef = {
+      storeId: 'localhost:8989',
+      projectId: 'demo-project',
+    };
+
+    const savedQuery = (id: string): IQueryDef => ({
+      ...queryDef,
+      id,
+      parameters: [],
+      request: {
+        queryType: QueryType.SQL,
+        text: 'SELECT 1',
+      } as ISqlQueryRequest,
+    });
+
+    const fact = (id: string): WalkthroughActivity => ({
+      signal: 'route.loaded',
+      project: routeRef,
+      routeKind: 'query',
+      assetIds: [id],
+    });
+
+    function seenActivities(): WalkthroughActivity[] {
+      const seen: WalkthroughActivity[] = [];
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      return seen;
+    }
+
+    async function mountDelayedQuery(
+      id: string,
+      options: {
+        readonly project?: Observable<IProjectContext | undefined>;
+        readonly authState?: Observable<{
+          status: string;
+          user?: { uid?: string };
+        }>;
+      } = {},
+    ): Promise<{
+      readonly delayed: Subject<IQueryDef>;
+      readonly getQuery: ReturnType<typeof vi.fn>;
+      readonly seen: WalkthroughActivity[];
+    }> {
+      const delayed = new Subject<IQueryDef>();
+      const getQuery = vi.fn(() => delayed);
+      component = await createComponent({}, queryDef, '<p></p>', {
+        realEditor: true,
+        project: options.project ?? of({ ref: routeRef }),
+        routeRef,
+        routeId: id,
+        queries: { getQuery },
+        ...(options.authState ? { authState: options.authState } : {}),
+      });
+      component.ionViewWillEnter();
+      const seen = seenActivities();
+      await vi.waitFor(() => expect(getQuery).toHaveBeenCalled());
+      return { delayed, getQuery, seen };
+    }
+
+    it('publishes only after the addressed saved-query metadata resolves, once per visible visit', async () => {
+      const id = 'carrier/booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+
+      expect(component.queryDef()).toBeUndefined();
+      expect(seen).toEqual([]);
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen).toEqual([fact(id)]);
+      expect(component.queryDef()?.id).toBe(id);
+
+      // A later draft/editor emission in the same visit is not a second route.
+      const editor = TestBed.inject(QueryEditorStateService);
+      const settled = editor.getQueryState(id);
+      if (!settled) throw new Error('the resolved query state is missing');
+      editor.updateQueryState({
+        ...settled,
+        title: 'Edited title',
+      });
+      await runFixture.whenStable();
+      expect(seen).toHaveLength(1);
+
+      // A genuine leave and re-entry is a new visible visit of the same query.
+      component.ionViewWillLeave();
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id), fact(id)]);
+    });
+
+    it('publishes nothing while hidden and publishes the resolved query on a genuine re-entry', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      component.ionViewWillLeave();
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id)]);
+    });
+
+    it('refuses a load that settles under a different full project', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      component.project = {
+        ref: { storeId: 'localhost:8989', projectId: 'another-project' },
+      };
+
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+
+      // Positive control: under the addressed project the same visit publishes.
+      component.project = { ref: routeRef };
+      component.ionViewWillLeave();
+      component.ionViewWillEnter();
+      expect(seen).toEqual([fact(id)]);
+    });
+
+    it('refuses a load that settles under a different signed-in identity', async () => {
+      const id = 'carrier-booking';
+      const auth = new Subject<{ status: string; user?: { uid?: string } }>();
+      auth.next({ status: 'authenticated', user: { uid: 'sarah' } });
+      const { delayed, seen } = await mountDelayedQuery(id, {
+        authState: auth,
+      });
+
+      auth.next({ status: 'authenticated', user: { uid: 'mallory' } });
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await vi.waitFor(() => expect(component.queryDef()?.id).toBe(id));
+      expect(seen).toEqual([]);
+    });
+
+    it('does not publish a stale load for a query the page no longer addresses', async () => {
+      const first = 'carrier-booking';
+      const second = 'orders-at-risk';
+      const firstLoad = new Subject<IQueryDef>();
+      const secondLoad = new Subject<IQueryDef>();
+      const getQuery = vi.fn((_ref: IProjectRef, id: string) =>
+        id === first ? firstLoad : secondLoad,
+      );
+      component = await createComponent({}, queryDef, '<p></p>', {
+        realEditor: true,
+        project: of({ ref: routeRef }),
+        routeRef,
+        routeId: first,
+        queries: { getQuery },
+      });
+      component.ionViewWillEnter();
+      const seen = seenActivities();
+      await vi.waitFor(() => expect(getQuery).toHaveBeenCalledWith(routeRef, first));
+
+      TestBed.inject(QueryEditorStateService).openQuery(second);
+      await vi.waitFor(() => expect(component.queryId).toBe(second));
+      firstLoad.next(savedQuery(first));
+      firstLoad.complete();
+      await vi.waitFor(() =>
+        expect(
+          TestBed.inject(QueryEditorStateService).getQueryState(first)?.def?.id,
+        ).toBe(first),
+      );
+      expect(seen).toEqual([]);
+
+      secondLoad.next(savedQuery(second));
+      secondLoad.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      expect(seen).toEqual([fact(second)]);
+    });
+
+    it('publishes nothing when no saved-query metadata ever resolves', async () => {
+      const { delayed, getQuery, seen } = await mountDelayedQuery(
+        'carrier-booking',
+      );
+      expect(getQuery).toHaveBeenCalledTimes(1);
+      await runFixture.whenStable();
+      expect(seen).toEqual([]);
+      // The still-open read has not settled; completing it later is covered by
+      // the missing-state path above and must not be inferred from the URL.
+      delayed.complete();
+      await runFixture.whenStable();
+      expect(seen).toEqual([]);
+    });
+
+    it('publishes nothing when the page is destroyed before the metadata settles', async () => {
+      const id = 'carrier-booking';
+      const { delayed, seen } = await mountDelayedQuery(id);
+      runFixture.destroy();
+      delayed.next(savedQuery(id));
+      delayed.complete();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+    });
+  });
+
+  describe('native query.completed activity', () => {
+    const localDefinition = (): IQueryDef => ({
+      ...queryDef,
+      parameters: [],
+    });
+
+    const localResult = (
+      rows: number,
+      overrides: Partial<FederatedQueryResult> = {},
+    ): FederatedQueryResult => ({
+      recordset: {
+        columns: [{ name: 'InvoiceId', type: 'integer' }],
+        rows: Array.from({ length: rows }, (_, index) => [
+          { type: 'integer' as const, value: String(index + 1) },
+        ]),
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      provenance: {
+        source: 'chinook',
+        queryId: localDefinition().id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+        executionProfile: 'protected',
+      },
+      ...overrides,
+    });
+
+    const seenActivities = (): WalkthroughActivity[] => {
+      const seen: WalkthroughActivity[] = [];
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      return seen;
+    };
+
+    async function prepareLocalRun(
+      definition: IQueryDef,
+      projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      },
+      authState?: Observable<{ status: string; user?: { uid?: string } }>,
+    ): Promise<void> {
+      component = authState
+        ? await createComponent({}, definition, undefined, {
+            project: of({ ref: projectRef }),
+            authState,
+          })
+        : await createComponent({}, definition);
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+    }
+
+    async function prepareTugqlAuthorRun(
+      isNew: boolean,
+    ): Promise<IQueryDef> {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'chinook-invoice-author',
+        connectionId: 'chinook-sqlite',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: authorSource,
+        } as ITextQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      component.project = {
+        ref: {
+          storeId: 'github.com',
+          projectId: 'demo@buyer@project',
+          projectApi: 'cloud',
+          branch: 'main',
+        },
+      };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'chinook-sqlite',
+        queryType: QueryType.TugQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      component.setAuthorMode('code');
+      component.authorCustomerId.set('1');
+      component.authorPlan.set({
+        draftRevision: component.authorDraftRevision(),
+      } as never);
+      return definition;
+    }
+
+    it('publishes one scoped success fact for an ordinary saved-query Run with the exact full ref', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      };
+      await prepareLocalRun(definition, projectRef);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()?.recordset.rows).toHaveLength(2);
+      expect(component.runError()).toBeUndefined();
+    });
+
+    it('publishes rowCount 0 for a completed saved query with no rows', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(of(localResult(0)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        expect.objectContaining({
+          signal: 'query.completed',
+          queryId: definition.id,
+          ok: true,
+          rowCount: 0,
+        }),
+      ]);
+    });
+
+    it('publishes the exact reported total for a complete result holding one page', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(
+        of(localResult(2, { totalRows: 5 })),
+      );
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        expect.objectContaining({
+          signal: 'query.completed',
+          queryId: definition.id,
+          ok: true,
+          rowCount: 5,
+        }),
+      ]);
+    });
+
+    it('publishes once for each distinct explicit Run', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const first = new Subject<FederatedQueryResult>();
+      const second = new Subject<FederatedQueryResult>();
+      fx.localResultFixture
+        .mockReturnValueOnce(first)
+        .mockReturnValueOnce(second);
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(fx.localResultFixture).toHaveBeenCalledTimes(1),
+      );
+      first.next(localResult(1));
+      first.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      await vi.waitFor(() => expect(component.running()).toBe(false));
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(fx.localResultFixture).toHaveBeenCalledTimes(2),
+      );
+      second.next(localResult(3));
+      second.complete();
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+
+      expect(
+        seen.map((activity) =>
+          activity.signal === 'query.completed' ? activity.rowCount : -1,
+        ),
+      ).toEqual([1, 3]);
+    });
+
+    it('leaves the displayed result and ordinary session behavior unchanged with no listener', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const result = localResult(2);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(component.runResult()).toBe(result);
+      expect(component.committedRun()?.result.recordset.rows).toHaveLength(2);
+      expect(component.runError()).toBeUndefined();
+    });
+
+    it('delivers the same fixed payload to a later listener when an earlier listener navigates', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        projectApi: 'local',
+        branch: 'feature',
+      };
+      await prepareLocalRun(definition, projectRef);
+      const seen: WalkthroughActivity[] = [];
+      const router = TestBed.inject(Router);
+      TestBed.inject(ProductActivityService).subscribe((activity) => {
+        component.project = {
+          ref: { ...projectRef, projectId: 'navigated-away' },
+        };
+        void router.navigate(['/elsewhere']);
+        seen.push(activity);
+      });
+      TestBed.inject(ProductActivityService).subscribe((activity) =>
+        seen.push(activity),
+      );
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+
+      expect(seen[0]).toEqual(seen[1]);
+      expect(seen[1]).toEqual({
+        signal: 'query.completed',
+        project: projectRef,
+        queryId: definition.id,
+        ok: true,
+        rowCount: 2,
+      });
+    });
+
+    const fullProjectRef: IProjectRef = {
+      storeId: 'localhost:8989',
+      projectId: 'demo-project',
+      spaceID: 'space-7',
+      projectApi: 'local',
+      branch: 'feature',
+    };
+
+    it.each<[string, IProjectRef]>([
+      ['every optional field', fullProjectRef],
+      [
+        'only the required address fields',
+        { storeId: 'localhost:8989', projectId: 'demo-project' },
+      ],
+      [
+        'a Space without a branch or API',
+        {
+          storeId: 'localhost:8989',
+          projectId: 'demo-project',
+          spaceID: 'space-7',
+        },
+      ],
+      [
+        'a branch without a Space or API',
+        {
+          storeId: 'localhost:8989',
+          projectId: 'demo-project',
+          branch: 'feature',
+        },
+      ],
+    ])(
+      'publishes exactly the project ref captured at dispatch: %s',
+      async (_name, projectRef) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition, projectRef);
+        const seen = seenActivities();
+        fx.localResultFixture.mockReturnValue(of(localResult(1)));
+
+        component.runQuery();
+        await runFixture.whenStable();
+        await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+        expect(seen).toEqual([
+          {
+            signal: 'query.completed',
+            project: projectRef,
+            queryId: definition.id,
+            ok: true,
+            rowCount: 1,
+          },
+        ]);
+        const fact = seen[0] as Extract<
+          WalkthroughActivity,
+          { signal: 'query.completed' }
+        >;
+        expect(Object.keys(fact.project).sort()).toEqual(
+          Object.keys(projectRef).sort(),
+        );
+      },
+    );
+
+    it.each<[string, (ref: IProjectRef) => IProjectRef]>([
+      ['storeId', (ref) => ({ ...ref, storeId: 'other-store' })],
+      ['projectId', (ref) => ({ ...ref, projectId: 'other-project' })],
+      ['branch', (ref) => ({ ...ref, branch: 'other-branch' })],
+      ['Space', (ref) => ({ ...ref, spaceID: 'other-space' })],
+      ['project API', (ref) => ({ ...ref, projectApi: 'cloud' })],
+      [
+        'branch presence',
+        (ref) => {
+          const next = { ...ref } as Record<string, unknown>;
+          delete next['branch'];
+          return next as unknown as IProjectRef;
+        },
+      ],
+    ])(
+      'suppresses the completion when the ambient %s changes mid-flight',
+      async (_name, mutate) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition, { ...fullProjectRef });
+        const seen = seenActivities();
+        const pending = new Subject<FederatedQueryResult>();
+        fx.localResultFixture.mockReturnValue(pending);
+
+        component.runQuery();
+        component.project = { ref: mutate(fullProjectRef) };
+        pending.next(localResult(2));
+        pending.complete();
+        await runFixture.whenStable();
+
+        expect(seen).toEqual([]);
+      },
+    );
+
+    it('suppresses the completion when the signed-in identity changes mid-flight', async () => {
+      const definition = localDefinition();
+      const authState = new BehaviorSubject<{
+        status: string;
+        user?: { uid?: string };
+      }>({ status: 'authenticated', user: { uid: 'sarah' } });
+      await prepareLocalRun(definition, { ...fullProjectRef }, authState);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      authState.next({ status: 'authenticated', user: { uid: 'another-actor' } });
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('publishes only when the local run has already left running for a listener', async () => {
+      const definition = localDefinition();
+      const projectRef: IProjectRef = { ...fullProjectRef };
+      await prepareLocalRun(definition, projectRef);
+      const observed: { running: boolean; committedStore?: string }[] = [];
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        observed.push({
+          running: component.running(),
+          committedStore: component.committedRun()?.scope.storeId,
+        });
+        component.project = { ref: { ...projectRef, branch: 'navigated' } };
+      });
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(observed).toHaveLength(1));
+
+      expect(observed[0]).toEqual({
+        running: false,
+        committedStore: projectRef.storeId,
+      });
+    });
+
+    it('keeps the federated local-history association on the dispatched ref when a listener changes the project', async () => {
+      const definition = historyDefinition();
+      const projectRef: IProjectRef = {
+        storeId: 'localhost:8989',
+        projectId: 'demo-project',
+        spaceID: 'space-1',
+        projectApi: 'local',
+        branch: 'main',
+      };
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of({ ref: projectRef }),
+      });
+      component.project = { ref: projectRef };
+      const federated = TestBed.inject(FederatedQueryService) as unknown as {
+        listLocalResults: ReturnType<typeof vi.fn>;
+      };
+      federated.listLocalResults.mockResolvedValue([]);
+      const seen = seenActivities();
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        component.project = { ref: { ...projectRef, branch: 'other' } };
+      });
+      const result: FederatedQueryResult = {
+        ...historyResultFor(definition),
+        totalRows: 2,
+        recordset: {
+          columns: [{ name: 'Affiliation', type: 'string' }],
+          rows: [
+            [{ type: 'string', value: 'first' }],
+            [{ type: 'string', value: 'second' }],
+          ],
+        },
+      };
+      fx.federationResultFixture.mockResolvedValue(result);
+
+      component.runQuery();
+      const session = component['activeDispatchSession'] as unknown as {
+        associateLocalResult: ReturnType<typeof vi.fn>;
+      };
+      const associate = vi.fn(async () => undefined);
+      session.associateLocalResult = associate;
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(associate).toHaveBeenCalledWith(
+        projectRef,
+        definition.id,
+        expect.anything(),
+      );
+      expect(seen[0]).toEqual({
+        signal: 'query.completed',
+        project: projectRef,
+        queryId: definition.id,
+        ok: true,
+        rowCount: 2,
+      });
+      for (const [request] of federated.listLocalResults.mock.calls)
+        expect(request).toEqual({ projectRef, queryId: definition.id });
+    });
+
+    it('starts hosted validator work against the dispatched scenario before a listener can change it', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'hosted-invoices',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: Invoice\n',
+        } as ITextQueryRequest,
+      };
+      const projectRef: IProjectRef = {
+        storeId: 'firestore',
+        spaceID: 'space_1',
+        projectId: 'project_1',
+      };
+      component = await createComponent({}, definition, undefined, {
+        project: of({ ref: projectRef }),
+        queries: { capabilities: vi.fn(() => of({ querySave: true })) },
+      });
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const caseItem = {
+        id: 'case-old',
+        title: 'Old case',
+        status: 'active',
+        version: 1,
+        context: {},
+        incidentRefs: [],
+        scenarioRefs: [],
+        runRefs: [],
+        evidence: [],
+        findings: [],
+        timeline: [],
+        scenarioApplications: [
+          {
+            id: 'application-old',
+            scenarioId: 'scenario-old',
+            scenarioVersion: 1,
+            appliedAt: '2026-10-13T00:00:00Z',
+            appliedBy: 'user',
+            snapshot: {
+              id: 'scenario-old',
+              title: 'Old scenario',
+              version: 1,
+              inputs: [],
+              steps: [{ id: 'step-old', kind: 'query', ref: definition.id }],
+            },
+            steps: [{ stepId: 'step-old', status: 'pending' }],
+          },
+        ],
+      };
+      component.hostedDetectiveState.set({
+        checks: [],
+        validators: [],
+        queryValidators: [],
+        cases: [caseItem],
+        runs: [],
+        scenarios: [],
+        runsHasMore: false,
+        environments: ['demo'],
+        capabilities: {
+          localOnly: false,
+          canRead: true,
+          canWrite: true,
+          canRun: true,
+          maxRows: 1000,
+          maxFanout: 100,
+        },
+      } as never);
+      component.hostedEnvironment.set('demo');
+      Object.defineProperty(
+        TestBed.inject(ActivatedRoute).snapshot,
+        'queryParamMap',
+        {
+          value: convertToParamMap({
+            caseId: 'case-old',
+            applicationId: 'application-old',
+            scenarioStepId: 'step-old',
+          }),
+          configurable: true,
+        },
+      );
+      const execution = {
+        storeId: 'firestore',
+        projectId: 'project_1',
+        executionId: 'hosted-execution-old',
+      };
+      const result = localResult(2, {
+        provenance: {
+          source: 'hosted',
+          queryId: definition.id,
+          mode: 'live',
+          observedAt: '2026-10-27T00:00:00Z',
+          executionProfile: 'protected',
+        },
+        execution,
+      });
+      fx.dispatchHostedResponse.mockReturnValue({
+        result,
+        queryRevision: 'rev-1',
+        resultFingerprint: 'sha256-1',
+      });
+      const action = vi
+        .spyOn(TestBed.inject(DetectiveClientService), 'action')
+        .mockReturnValue(of({ run: undefined }) as never);
+      const seen = seenActivities();
+      TestBed.inject(ProductActivityService).subscribe(() => {
+        component.hostedDetectiveState.set(undefined);
+      });
+
+      component.runQuery();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(action).toHaveBeenCalledWith(
+        expect.objectContaining({ spaceID: 'space_1', project: 'project_1' }),
+        expect.objectContaining({
+          type: 'run-query-validators',
+          queryId: definition.id,
+          caseId: 'case-old',
+        }),
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(component['hostedExecution']()?.result).toBe(result);
+    });
+
+    it('suppresses a federated completion after the credential generation changes', async () => {
+      const definition = historyDefinition();
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of(project),
+      });
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.federationResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component['setOvdbToken']('rotated-token');
+      pending.next(historyResultFor(definition));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes an old run that completes after a replacement run', async () => {
+      const definition = historyDefinition();
+      const editor = new BehaviorSubject(historyStateFor(definition));
+      component = await createComponent({}, definition, undefined, {
+        editor,
+        project: of(project),
+      });
+      const seen = seenActivities();
+      let finishOld!: (result: FederatedQueryResult) => void;
+      let finishNew!: (result: FederatedQueryResult) => void;
+      fx.federationResultFixture
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishOld = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishNew = resolve;
+            }),
+        );
+
+      component.runQuery();
+      const original = structuredClone(definition);
+      Object.assign(definition.federation?.nativeGraph ?? {}, {
+        aliases: false,
+      });
+      editor.next(historyStateFor(definition));
+      component.runQuery();
+      expect(component.running()).toBe(true);
+      finishOld(historyResultFor(original));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+
+      const replacement = historyResultFor(
+        definition,
+        'datatug-output-100000-new',
+      );
+      finishNew({ ...replacement, totalRows: 3 });
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen[0]).toMatchObject({
+        signal: 'query.completed',
+        queryId: definition.id,
+        ok: true,
+        rowCount: 3,
+      });
+    });
+
+    it('publishes for the admitted public SQLite TugQL Run', async () => {
+      const definition = await prepareTugqlAuthorRun(false);
+      const seen = seenActivities();
+      const result = localResult(2);
+      vi.spyOn(
+        TestBed.inject(PublicSqliteQueryService),
+        'runTugQL',
+      ).mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: component.project?.ref,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('publishes for the admitted browser SQLite Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'browser-sql',
+        connectionId: 'chinook-sqlite',
+        parameters: [],
+        request: { queryType: QueryType.SQL, text: 'SELECT 1' } as ISqlQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      const projectRef: IProjectRef = {
+        storeId: 'github.com',
+        projectId: 'demo@buyer@project',
+        projectApi: 'cloud',
+        branch: 'main',
+      };
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'chinook-sqlite',
+        queryType: QueryType.SQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const seen = seenActivities();
+      fx.dispatchBrowserResponse.mockReturnValue(localResult(2));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('publishes for the admitted working-copy Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'folder/current-customers',
+        connectionId: 'logical-ledger-v7',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: "customers"\nlimit: 10\n',
+        } as ITextQueryRequest,
+      };
+      component = await createComponent({}, definition);
+      const projectRef: IProjectRef = {
+        storeId: 'github.com',
+        projectId: 'r@o@@main',
+        projectApi: 'cloud',
+        branch: 'main',
+      };
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        connectionId: 'logical-ledger-v7',
+        queryType: QueryType.TugQL,
+        request: definition.request,
+        def: definition,
+        title: definition.title,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      const dispatcher = TestBed.inject(QueryDispatchService) as unknown as {
+        availableWorkingCopies: ReturnType<typeof vi.fn>;
+      };
+      dispatcher.availableWorkingCopies.mockResolvedValue([
+        { selectionId: 'runtime-17', title: 'Edited copy' },
+      ]);
+      await component.loadWorkingCopies();
+      component.selectWorkingCopy('runtime-17');
+      const seen = seenActivities();
+      fx.dispatchOvdbResponse.mockResolvedValue(localResult(2));
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('publishes for the admitted hosted Run', async () => {
+      const definition: IQueryDef = {
+        ...queryDef,
+        id: 'hosted-invoices',
+        parameters: [],
+        request: {
+          queryType: QueryType.TugQL,
+          text: 'from:\n  name: Invoice\n',
+        } as ITextQueryRequest,
+      };
+      const projectRef: IProjectRef = {
+        storeId: 'firestore',
+        spaceID: 'space_1',
+        projectId: 'project_1',
+      };
+      component = await createComponent({}, definition, undefined, {
+        project: of({ ref: projectRef }),
+        queries: {
+          capabilities: vi.fn(() => of({ querySave: true })),
+        },
+      });
+      component.project = { ref: projectRef };
+      component.queryState = {
+        ...component.queryState,
+        id: definition.id,
+        def: definition,
+        title: definition.title,
+        request: definition.request,
+        isNew: false,
+        isSaving: false,
+      };
+      component.queryDef.set(definition);
+      component.hostedDetectiveState.set({
+        checks: [],
+        validators: [],
+        queryValidators: [],
+        cases: [],
+        runs: [],
+        scenarios: [],
+        runsHasMore: false,
+        environments: ['demo'],
+        capabilities: {
+          localOnly: false,
+          canRead: true,
+          canWrite: true,
+          canRun: true,
+          maxRows: 1000,
+          maxFanout: 100,
+        },
+      });
+      component.hostedEnvironment.set('demo');
+      const execution = {
+        storeId: 'firestore',
+        projectId: 'project_1',
+        executionId: 'hosted-execution-1',
+      };
+      const result = localResult(2, {
+        provenance: {
+          source: 'hosted',
+          queryId: definition.id,
+          mode: 'live',
+          observedAt: '2026-10-27T00:00:00Z',
+          executionProfile: 'protected',
+        },
+        execution,
+      });
+      fx.dispatchHostedResponse.mockReturnValue({
+        result,
+        queryRevision: 'rev-1',
+        resultFingerprint: 'sha256-1',
+      });
+      vi.spyOn(TestBed.inject(DetectiveClientService), 'action').mockReturnValue(
+        of({ run: undefined }) as never,
+      );
+      const seen = seenActivities();
+
+      component.runQuery();
+      await vi.waitFor(() =>
+        expect(
+          fx.dispatchStart,
+          component.runError(),
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            target: { kind: 'hosted-cloud' },
+            queryId: definition.id,
+          }),
+        ),
+      );
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: projectRef,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('publishes for the admitted federated Run', async () => {
+      const definition = historyDefinition();
+      component = await createComponent({}, definition, undefined, {
+        editor: new BehaviorSubject(historyStateFor(definition)),
+        project: new BehaviorSubject(project),
+      });
+      const seen = seenActivities();
+      const result: FederatedQueryResult = {
+        ...historyResultFor(definition),
+        totalRows: 2,
+        recordset: {
+          columns: [{ name: 'Affiliation', type: 'string' }],
+          rows: [
+            [{ type: 'string', value: 'first' }],
+            [{ type: 'string', value: 'second' }],
+          ],
+        },
+      };
+      fx.federationResultFixture.mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+
+      expect(seen).toEqual([
+        {
+          signal: 'query.completed',
+          project: project.ref,
+          queryId: definition.id,
+          ok: true,
+          rowCount: 2,
+        },
+      ]);
+    });
+
+    it('never publishes a late result after the query identity changes', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component.queryDef.set({ ...definition, title: 'Changed while running' });
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBeUndefined();
+    });
+
+    it('never publishes after the page is left', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      component.ionViewWillLeave();
+      pending.next(localResult(2));
+      pending.complete();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes after the page is destroyed', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const pending = new Subject<FederatedQueryResult>();
+      fx.localResultFixture.mockReturnValue(pending);
+
+      component.runQuery();
+      runFixture.destroy();
+      pending.next(localResult(2));
+      pending.complete();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(seen).toEqual([]);
+    });
+
+    it('never publishes a transport failure and keeps the existing error', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      fx.localResultFixture.mockReturnValue(
+        throwError(() => new Error('network down')),
+      );
+
+      component.runQuery();
+      await runFixture.whenStable();
+      await vi.waitFor(() =>
+        expect(component.runError()).toContain('network down'),
+      );
+
+      expect(seen).toEqual([]);
+    });
+
+    it.each([
+      ['truncated', { truncated: true }],
+      ['has more', { hasMore: true }],
+    ])('never publishes an incomplete result: %s', async (_name, patch) => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2, patch as Partial<FederatedQueryResult>);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it.each([-1, 1.5, Number.NaN, 1])(
+      'never publishes an unsafe or inconsistent rowCount: %s',
+      async (totalRows) => {
+        const definition = localDefinition();
+        await prepareLocalRun(definition);
+        const seen = seenActivities();
+        const result = localResult(2, { totalRows });
+        fx.localResultFixture.mockReturnValue(of(result));
+
+        component.runQuery();
+        await runFixture.whenStable();
+
+        expect(seen).toEqual([]);
+        expect(component.runResult()).toBe(result);
+      },
+    );
+
+    it('never publishes a recorded-snapshot replay as a live completion', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const request = {
+        project: 'demo-project',
+        environment: 'production',
+        securityContextId: 'sctx-1',
+        queryId: definition.id,
+        parameters: {},
+        bindingOrigins: [],
+        mode: 'live' as const,
+      };
+      component['lastRequest'] = request as never;
+      component['lastRequestScope'] = {
+        project: 'demo-project',
+        environment: 'production',
+        securityContextId: 'sctx-1',
+      };
+      component.availableSnapshot.set({ snapshotId: 'snapshot-1' } as never);
+      fx.localResultFixture.mockReturnValue(of(localResult(2)));
+
+      component.runSnapshot();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()?.recordset.rows).toHaveLength(2);
+    });
+
+    it('never publishes a device-personal query', async () => {
+      const definition = {
+        ...localDefinition(),
+        id: 'device-personal-123e4567-e89b-12d3-a456-426614174000',
+      };
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      fx.localResultFixture.mockReturnValue(of(result));
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('never publishes an author-unsaved query', async () => {
+      const definition = await prepareTugqlAuthorRun(true);
+      const seen = seenActivities();
+      const result = localResult(2);
+      vi.spyOn(
+        TestBed.inject(PublicSqliteQueryService),
+        'runTugQL',
+      ).mockResolvedValue(result);
+
+      component.runQuery();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+      expect(definition.id).toBe(component.queryId);
+    });
+
+    it('never publishes a restored/copied result', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      const route = TestBed.inject(ActivatedRoute);
+      Object.defineProperty(route, 'snapshot', {
+        configurable: true,
+        value: {
+          ...route.snapshot,
+          queryParamMap: convertToParamMap({ id: definition.id }),
+          paramMap: convertToParamMap({ queryId: definition.id }),
+        },
+      });
+      (
+        TestBed.inject(Router) as unknown as {
+          routerState: { root: unknown };
+        }
+      ).routerState = { root: route };
+      (
+        QueryPageComponent as unknown as {
+          pendingSemanticCopy?: {
+            id: string;
+            result: FederatedQueryResult;
+            definition: IQueryDef;
+            environment: string;
+            selectedSource?: string;
+          };
+        }
+      ).pendingSemanticCopy = {
+        id: definition.id,
+        result,
+        definition,
+        environment: 'production',
+      };
+
+      component.ionViewWillEnter();
+      component.ionViewDidEnter();
+      await runFixture.whenStable();
+
+      expect(seen).toEqual([]);
+      expect(component.runResult()).toBe(result);
+    });
+
+    it('never publishes a retained history result or a result page', async () => {
+      const definition = localDefinition();
+      await prepareLocalRun(definition);
+      const seen = seenActivities();
+      const result = localResult(2);
+      component.runResult.set(result);
+      const federated = TestBed.inject(FederatedQueryService) as unknown as {
+        openLocalResult: ReturnType<typeof vi.fn>;
+        getPage: ReturnType<typeof vi.fn>;
+      };
+      federated.openLocalResult.mockResolvedValue({
+        result,
+        executedDefinition: definition,
+      });
+
+      await component.openHistoricalResult('retained-1');
+      expect(seen).toEqual([]);
+
+      component.runResult.set({
+        ...result,
+        localResult: { id: 'retained-2', generation: 1 },
+        hasMore: true,
+        totalRows: 3,
+      });
+      fx.dispatchPageResponse.mockResolvedValue([
+        [{ type: 'integer', value: '3' }],
+      ]);
+      await component.changeResultPage(1);
+
+      expect(seen).toEqual([]);
+    });
+  });
+
 });
 
 /**
@@ -10878,6 +12613,7 @@ describe('QueryPageComponent — clearing a required parameter blocks Run (S96)'
       }),
     );
   });
+
 });
 
 /**
@@ -11422,6 +13158,62 @@ describe('QueryPageComponent — query text and linked entities display (S155)',
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
     component.onNativeParameterPicked(customer, { value: '012', key: { type: 'string', value: '012' } });
     expect(component.nativeParameterHint(customer)).not.toContain('from lookup');
+  });
+
+  it('publishes a native parameter only for a committed valid user value, not a lookup pick', async () => {
+    const albumId: IParameterDef = { id: 'AlbumId', type: 'integer' };
+    component = await createComponent({ ...legacySqlDef, parameters: [albumId] });
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) => seen.push(activity));
+
+    // An in-progress keystroke commits the binding but is not the user's commit.
+    component.setNativeParameterInput(albumId, '12', false);
+    expect(seen).toEqual([]);
+    // The input's own change commit publishes the lossless native lexeme.
+    component.setNativeParameterInput(albumId, '12');
+    // Invalid drafts and a clear are not parameter values.
+    component.setNativeParameterInput(albumId, 'abc');
+    component.setNativeParameterInput(albumId, '');
+    // A lookup pick still applies its ordinary value, but its asynchronous
+    // origin is withheld to B2: it must not publish as this query's activity.
+    component.onNativeParameterPicked(albumId, {
+      value: 7,
+      key: { type: 'integer', value: '7' },
+    });
+
+    expect(component.nativeParameterValue(albumId.id)).toBe('7');
+    expect(component.nativeParameterHint(albumId)).toContain('from lookup');
+    expect(seen).toEqual([
+      {
+        signal: 'parameter.set',
+        project: project.ref,
+        owner: 'query',
+        ownerId: legacySqlDef.id,
+        name: 'AlbumId',
+        value: { kind: 'number', lexeme: '12' },
+      },
+    ]);
+  });
+
+  it('publishes a canonical native decimal commit beyond the JS Number range', async () => {
+    const amount: IParameterDef = { id: 'Amount', type: 'decimal' };
+    component = await createComponent({ ...legacySqlDef, parameters: [amount] });
+    const seen: WalkthroughActivity[] = [];
+    TestBed.inject(ProductActivityService).subscribe((activity) => seen.push(activity));
+    const huge = `${'9'.repeat(400)}.${'0'.repeat(40)}1`;
+
+    component.setNativeParameterInput(amount, huge);
+
+    expect(seen).toEqual([
+      {
+        signal: 'parameter.set',
+        project: project.ref,
+        owner: 'query',
+        ownerId: legacySqlDef.id,
+        name: 'Amount',
+        value: { kind: 'number', lexeme: huge },
+      },
+    ]);
   });
 
   it('blocks direct Run for invalid optional SQL input before agent dispatch and accepts lossless signed integers', async () => {

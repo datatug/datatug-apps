@@ -654,12 +654,26 @@ export interface ChallengeView {
   readonly editor: Locator;
 }
 
+/**
+ * The one active challenge panel. Ionic caches previously routed query pages in the DOM and
+ * hides them with `.ion-page-hidden` (`display:none`), so an unscoped test-id lookup can match a
+ * previous challenge page's panel and its old draft, feedback or outcomes. Every challenge-owned
+ * lookup goes through this locator, which resolves only the visible active panel. The walkthrough
+ * shell and dialogue stay page-global: they persist across the chapter route.
+ */
+export const challengePanel = (page: Page): Locator =>
+  page.locator('[data-testid="challenge-guided-panel"]:visible');
+
+/** One challenge-owned control inside the one active visible panel. */
+export const challengeControl = (page: Page, id: string): Locator =>
+  challengePanel(page).getByTestId(id);
+
 /** Waits for the real ready panel after a client-side re-entry (never navigates). */
 export async function waitChallengeReady(page: Page): Promise<ChallengeView> {
-  const panel = page.locator('[data-testid="challenge-guided-panel"]:visible');
+  const panel = challengePanel(page);
   await expect(panel).toBeVisible({ timeout: 30_000 });
-  const error = page.locator('[data-testid="challenge-error"]:visible');
-  const readiness = page.locator('[data-testid="challenge-readiness"]:visible');
+  const error = challengeControl(page, 'challenge-error');
+  const readiness = challengeControl(page, 'challenge-readiness');
   await expect
     .poll(
       async () => ((await error.isVisible()) || (await readiness.isVisible()) ? 'settled' : 'loading'),
@@ -704,9 +718,11 @@ export async function setSql(page: Page, sql: string): Promise<void> {
   await expect
     .poll(
       async () => {
-        const draft = page.getByTestId('challenge-sql-draft');
+        // Only the active panel owns the current draft: a cached previous query page keeps its
+        // own stale draft and must never satisfy this typed input.
+        const draft = challengeControl(page, 'challenge-sql-draft');
         if ((await draft.count()) === 0) return 'missing';
-        return sqlSha256((await draft.first().textContent()) ?? '');
+        return sqlSha256((await draft.textContent()) ?? '');
       },
       {
         message:
@@ -1318,12 +1334,14 @@ export const workerObservations = async (
  * second submission can never pass on the first submission's still-visible feedback.
  */
 export async function submit(page: Page): Promise<void> {
-  const feedback = page.getByTestId('challenge-feedback');
+  // Feedback, submission state and the announcement all belong to the active panel: a cached
+  // previous query page's feedback must never count as this submission's outcome.
+  const feedback = challengeControl(page, 'challenge-feedback');
   const feedbackBefore = (await feedback.count()) > 0;
   const before = await workerActivity(page);
-  await page.getByTestId('challenge-submit').click();
+  await challengeControl(page, 'challenge-submit').click();
   await expect(feedback).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId('challenge-announcement')).not.toHaveText(
+  await expect(challengeControl(page, 'challenge-announcement')).not.toHaveText(
     'Grading the attempt…',
     { timeout: 60_000 },
   );
@@ -1343,9 +1361,10 @@ export async function submit(page: Page): Promise<void> {
 }
 
 export const outcome = (page: Page, partId: string): Locator =>
-  page.getByTestId(`challenge-outcome-${partId}`);
+  challengeControl(page, `challenge-outcome-${partId}`);
 
-export const cases = (page: Page): Locator => page.getByTestId('challenge-case');
+export const cases = (page: Page): Locator =>
+  challengeControl(page, 'challenge-case');
 
 /**
  * Every store-owned attempt record in this tab, keyed by its own session key.
@@ -1389,12 +1408,11 @@ export async function confirmReset(
   // The timing policy is stable before the click and decides what a new attempt
   // shows: timing=off starts immediately with the editor mounted; optional and
   // required await the learner's Start/Continue choice and leave it unmounted.
-  const untimedOff = !!(await page
-    .getByTestId('challenge-timing')
+  const untimedOff = !!(await challengeControl(page, 'challenge-timing')
     .getByText('Untimed attempt · no solve time is recorded.', { exact: true })
     .count());
   const dialogPromise = page.waitForEvent('dialog');
-  const clickPromise = page.getByTestId('challenge-reset').click();
+  const clickPromise = challengeControl(page, 'challenge-reset').click();
   const prompt = await dialogPromise;
   expect(prompt.type()).toBe('confirm');
   expect(prompt.message()).toContain('Reset this challenge attempt?');
@@ -1418,7 +1436,7 @@ export async function confirmReset(
         },
       )
       .toHaveLength(1);
-    await expect(page.getByTestId('challenge-notice')).toContainText(
+    await expect(challengeControl(page, 'challenge-notice')).toContainText(
       'Reset restored the pinned fixture',
     );
     if (untimedOff) {
@@ -1438,16 +1456,16 @@ export async function confirmReset(
       // unmounts the editor and shows the mask with the Start control. The
       // caller chooses the mode next; this helper must not choose one for it
       // or sleep/retry waiting for an editor the policy intentionally removed.
-      await expect(page.getByTestId('challenge-masked')).toBeVisible();
-      await expect(page.getByTestId('challenge-start-timed')).toBeVisible();
+      await expect(challengeControl(page, 'challenge-masked')).toBeVisible();
+      await expect(challengeControl(page, 'challenge-start-timed')).toBeVisible();
       await expect(editorOf(page)).toHaveCount(0);
     }
   }
 }
 
 export async function startTimed(page: Page): Promise<void> {
-  await page.getByTestId('challenge-start-timed').click();
-  await expect(page.getByTestId('challenge-timer')).toBeVisible();
+  await challengeControl(page, 'challenge-start-timed').click();
+  await expect(challengeControl(page, 'challenge-timer')).toBeVisible();
 }
 
 /** Matches the lane's 20-second expect budget so a missing click target fails promptly. */
@@ -1457,26 +1475,30 @@ const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 /**
- * The accessible trigger button Ionic renders inside a labelled `ion-select`'s shadow root. The host
- * is not a reliable hit target (Ionic covers its clipped native button with a visual wrapper), so
- * tests operate the actual control a user or assistive technology activates. The name prefix stays
- * valid after a selection, when Ionic appends `, <selected text>` to the same trigger.
+ * The visible IonSelect host containing the genuinely labelled accessible trigger. The relative
+ * role lookup carries no ancestor scope, so it remains valid when resolved beneath each host.
+ * The name prefix stays valid when Ionic appends `, <selected text>` after a selection.
  */
 export function labelledSelect(page: Page, label: string): Locator {
-  return page.getByRole('button', {
-    name: new RegExp(`^${escapeRegExp(label)}(?:,|$)`, 'u'),
+  return page.locator('ion-select:visible').filter({
+    has: page.getByRole('button', {
+      name: new RegExp(`^${escapeRegExp(label)}(?:,|$)`, 'u'),
+    }),
   });
 }
 
 /** Opens a real IonSelect through its accessible trigger and returns the presented popover. */
 export async function openSelect(
   page: Page,
-  trigger: Locator,
+  host: Locator,
 ): Promise<Locator> {
-  await expect(
-    trigger,
-    'the real IonSelect trigger must be visible',
-  ).toBeVisible();
+  await expect(host, 'the real IonSelect host must be visible').toBeVisible();
+  // Keyboard activation does not scroll an offscreen host into view. Ionic positions its popover
+  // from this host, while its clipped native button need not intersect the viewport.
+  await host.scrollIntoViewIfNeeded({ timeout: UI_ACTION_TIMEOUT });
+  await expect(host, 'the IonSelect host must be in the viewport').toBeInViewport();
+  const trigger = host.getByRole('button');
+  await expect(trigger, 'the real IonSelect trigger must be visible').toBeVisible();
   // Ionic's trigger is a clipped native button covered by its own visual wrapper, so pointer
   // hit-testing resolves to that wrapper rather than the button. Activate the accessible button by
   // keyboard (Enter), exactly as an assistive-technology user operates it.
@@ -1489,10 +1511,10 @@ export async function openSelect(
 /** Clicks one real Ionic single-select radio; Ionic commits the value and closes the popover. */
 export async function chooseSelect(
   page: Page,
-  trigger: Locator,
+  host: Locator,
   option: string,
 ): Promise<void> {
-  const popover = await openSelect(page, trigger);
+  const popover = await openSelect(page, host);
   const choice = popover.getByText(option, { exact: true }).first();
   await expect(choice).toBeVisible();
   await choice.click({ timeout: UI_ACTION_TIMEOUT });
@@ -1506,10 +1528,10 @@ export async function chooseSelect(
  */
 export async function chooseMultiSelect(
   page: Page,
-  trigger: Locator,
+  host: Locator,
   options: readonly string[],
 ): Promise<void> {
-  const popover = await openSelect(page, trigger);
+  const popover = await openSelect(page, host);
   for (const option of options) {
     const choice = popover.getByText(option, { exact: true }).first();
     await expect(choice).toBeVisible();
@@ -1520,8 +1542,8 @@ export async function chooseMultiSelect(
 }
 
 export async function continueUntimed(page: Page): Promise<void> {
-  await page.getByTestId('challenge-continue-untimed').click();
-  await expect(page.getByTestId('challenge-timer')).toContainText('Untimed');
+  await challengeControl(page, 'challenge-continue-untimed').click();
+  await expect(challengeControl(page, 'challenge-timer')).toContainText('Untimed');
 }
 
 /** A screenshot whose attachment states what was expected and what the pixels observed. */

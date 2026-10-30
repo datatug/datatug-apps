@@ -337,7 +337,8 @@
                     [class.ion-invalid]="!!previewInputError()[p.id]"
                     [class.ion-touched]="true"
                     [value]="previewText()[p.id]"
-                    (ionInput)="setPreviewText(p.id, val($event))"
+                    (ionInput)="setPreviewText(p.id, val($event), false)"
+                    (ionChange)="onPreviewCommit(p.id, val($event))"
                   />
                 } @else {
                   <ion-input
@@ -347,7 +348,8 @@
                     [attr.data-preview]="p.id"
                     [value]="previewText()[p.id]"
                     [helperText]="previewPicked()[p.id] ? 'from lookup' : undefined"
-                    (ionInput)="setPreviewText(p.id, val($event))"
+                    (ionInput)="setPreviewText(p.id, val($event), false)"
+                    (ionChange)="onPreviewCommit(p.id, val($event))"
                   >
                     <sneat-datatug-parameter-lookup-button
                       slot="end"

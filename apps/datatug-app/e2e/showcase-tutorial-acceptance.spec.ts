@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { type Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { readFileSync } from 'node:fs';
@@ -22,6 +23,15 @@ const cardTitles = (page: Page) =>
   page
     .locator('sneat-datatug-board-card > ion-card > ion-card-header ion-card-title')
     .allTextContents();
+
+// Each full navigation recreates the lazy tutorial shell. Settle its bootstrap
+// requests before spending the existing assertion budget on visitor controls.
+// The saved board can come from browser storage on subsequent navigations.
+async function openCountryBoard(page: Page, tutorial = false) {
+  await page.goto(tutorial ? `${countryBoardURL}?mode=tutorial` : countryBoardURL, {
+    waitUntil: 'networkidle',
+  });
+}
 
 async function changeStep(
   tutorial: ReturnType<Page['locator']>,
@@ -66,7 +76,7 @@ test('every guided stage opens the canonical full board without storing country 
     source,
     testInfo.project.use.baseURL ?? 'http://localhost',
   );
-  await page.goto(countryBoardURL);
+  await openCountryBoard(page);
   const expectedTitles = canonical.rows.flatMap(
     (row: { cards: { title: string }[] }) =>
       row.cards.map((card) => card.title),
@@ -80,7 +90,15 @@ test('every guided stage opens the canonical full board without storing country 
   let stageCount = 0,
     totalSteps = 1;
   for (let stage = 0; stage < totalSteps; stage++) {
-    await page.goto(`${countryBoardURL}?mode=tutorial`);
+    await openCountryBoard(page, true);
+    // A quiet network can precede the lazy board route's first rendered view.
+    // Admit that route before spending the unchanged control assertion budget.
+    await waitForAngularRoot(page);
+    await expect(
+      page.locator(
+        'ion-router-outlet#main-content > sneat-datatug-board-page.ion-page:not(.ion-page-hidden)',
+      ),
+    ).toBeVisible();
     const tutorial = page.locator('.tutorial-panel');
     await expect(
       tutorial.getByRole('button', { name: 'Restart', exact: true }),
@@ -135,7 +153,7 @@ test('every guided stage opens the canonical full board without storing country 
   await expect(inspector).toContainText('30 of 830 orders shipped to Canada');
   // Route exit creates a new board scope; ordinary full load is repeatably canonical.
   await page.goto('/home');
-  await page.goto(countryBoardURL);
+  await openCountryBoard(page);
   await expect(inspector).toContainText('830 rows · 14 columns');
   await expect(inspector).not.toContainText('of 830 orders shipped to Canada');
   expect(await renderedBoard(page)).toEqual(canonical);
@@ -161,7 +179,7 @@ test('tutorial country selection follows the present chart and clears on restart
     source,
     testInfo.project.use.baseURL ?? 'http://localhost',
   );
-  await page.goto(`${countryBoardURL}?mode=tutorial`);
+  await openCountryBoard(page, true);
   const tutorial = page.locator('.tutorial-panel');
   await tutorial.getByRole('button', { name: 'Restart', exact: true }).click();
   const steps = tutorial.getByRole('group', { name: 'Tutorial steps' });
@@ -185,6 +203,12 @@ test('tutorial country selection follows the present chart and clears on restart
     exact: true,
   });
   await expect(canada).toBeVisible();
+  await Promise.all([
+    ledger.answered('customer-northwind'),
+    ledger.answered('customer-chinook'),
+  ]);
+  expect(ledger.posts.filter((kind) => kind === 'customer-northwind')).toHaveLength(1);
+  expect(ledger.posts.filter((kind) => kind === 'customer-chinook')).toHaveLength(1);
   const storage = await page.evaluate(() =>
     JSON.stringify({ ...sessionStorage }),
   );
@@ -210,7 +234,7 @@ test('tutorial country selection follows the present chart and clears on restart
   await expect(tutorial).toHaveCount(0);
   await expect(inspector).toContainText('830 rows · 14 columns');
   await expect(inspector).not.toContainText('of 830 orders shipped to Canada');
-  await page.goto(`${countryBoardURL}?mode=tutorial`);
+  await openCountryBoard(page, true);
   await expect(tutorial).toBeVisible();
   await ordersPanel(inspector);
   await canada.click();
@@ -241,7 +265,7 @@ test('guided trend, source and race views replay one held result with reduced mo
     source,
     testInfo.project.use.baseURL ?? 'http://localhost',
   );
-  await page.goto(`${countryBoardURL}?mode=tutorial`);
+  await openCountryBoard(page, true);
   const tutorial = page.locator('.tutorial-panel');
   await tutorial.getByRole('button', { name: 'Restart', exact: true }).click();
   await changeStep(tutorial, 'Next Step');
@@ -296,6 +320,7 @@ test('guided trend, source and race views replay one held result with reduced mo
   ).toHaveValue('5');
   expect(ledger.posts).toEqual(baseline);
   await page.reload();
+  await waitForAngularRoot(page);
   await expect(tutorial).toBeVisible();
   await expect(race).toContainText('830 source orders');
   await expect(

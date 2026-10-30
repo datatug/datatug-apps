@@ -109,4 +109,23 @@ describe('MyStoresComponent', () => {
       ).map((icon: Element) => icon.getAttribute('name')),
     ).toEqual(['cloud-outline', 'logo-github', 'terminal-outline']);
   });
+
+  it('offers the intro film as a click-to-load poster: no YouTube iframe or request before a click', () => {
+    const thumb = fixture.nativeElement.querySelector(
+      '.stores-video sneat-datatug-video-thumb',
+    );
+    expect(thumb).toBeTruthy();
+    expect(thumb.querySelector('a.video-thumb').getAttribute('href')).toContain(
+      'youtu.be/',
+    );
+    expect(fixture.nativeElement.querySelector('iframe')).toBeNull();
+    expect(fixture.nativeElement.innerHTML).not.toContain(
+      'youtube-nocookie',
+    );
+    // card images carry their intrinsic size, so the card height is final before they load
+    for (const img of fixture.nativeElement.querySelectorAll('img')) {
+      expect(img.getAttribute('width')).toMatch(/^\d+$/);
+      expect(img.getAttribute('height')).toMatch(/^\d+$/);
+    }
+  });
 });

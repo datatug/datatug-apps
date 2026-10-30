@@ -25,8 +25,12 @@ import { RetainedRunIntent } from '../../../evidence/run-intent';
 import { useNativeRunLifetime } from '../../../evidence/native-run-lifetime';
 import { DemoTableDraftService } from '../../demo-table-draft.service';
 import { isSavedPublicChartQueryId } from '../../public-data/public-chart-query';
-import { ChallengePageCoordinator } from '../../../challenges/challenge-page-coordinator';
+import {
+  ChallengePageCoordinator,
+  type ChallengeQueryHost,
+} from '../../../challenges/challenge-page-coordinator';
 import { ChallengeGuidedPanelComponent } from '../../../challenges/challenge-guided-panel.component';
+import { WalkthroughRouteCoordinator } from '../../../walkthroughs/walkthrough-route-coordinator';
 import { queryContextScope } from '../../../session-context/session-query-scope';
 import {
   savedMeaningChoices,
@@ -70,6 +74,7 @@ import {
   type TugQLFormatOptions,
 } from '@dalgo/core';
 import { isTugqlYamlRequest } from '../../tugql-representation';
+import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { queryTypeDisplayName } from '../../query-type-display';
 import { NgTemplateOutlet } from '@angular/common';
 import { HeldResultPresentationComponent } from '../../../board/ui/components/held-result-presentation/held-result-presentation.component';
@@ -285,6 +290,37 @@ interface QueryRunTiming {
   readonly noRecords: boolean;
 }
 
+/** Exact saved-query identity captured before a native run is dispatched. */
+interface QueryCompletionActivitySnapshot {
+  readonly project: WalkthroughActivityProject;
+  readonly queryId: string;
+  /**
+   * Full project identity (every optional field) at dispatch time. A branch,
+   * Space or API change mid-flight suppresses the fact instead of relabeling it.
+   */
+  readonly projectRefKey: string;
+  /** Signed-in identity at dispatch time: a different actor cannot inherit this fact. */
+  readonly identity: string;
+  /** OVDB credential generation at dispatch time: a rotated/cleared token suppresses it. */
+  readonly credentialGeneration: number;
+  /** Activity-only visit identity: leaving or destroying the page suppresses it. */
+  readonly visit: number;
+}
+
+/**
+ * The exact identity of one native saved-query load attempt. It is captured
+ * while the addressed query is loading, so a later settle under a different
+ * full project, principal, credential generation or visible visit is stale and
+ * cannot publish a route fact.
+ */
+interface QueryRouteLoadAttempt {
+  readonly projectRefKey: string;
+  readonly identity: string;
+  readonly credentialGeneration: number;
+  readonly visit: number;
+  readonly queryId: string;
+}
+
 interface PendingAuthorLookupNavigation {
   readonly targetId: string;
   readonly requestRevision: number;
@@ -447,6 +483,7 @@ import {
   IonToolbar,
   ViewDidEnter,
   AlertController,
+  ModalController,
 } from '@ionic/angular';
 import {
   AgentContextService,
@@ -497,6 +534,16 @@ import {
   IParameter,
   IParameterDef,
 } from '../../../models/definition/parameter';
+import { ProductActivityService } from '../../../services/product-activity.service';
+import {
+  activityNumberScalar,
+  activityProjectFromRef,
+  activityScalarFromTypedValue,
+} from '../../../services/product-activity-projection';
+import type {
+  WalkthroughActivityProject,
+  WalkthroughActivityScalar,
+} from '@datatug/product-profiles/tab-runtime';
 import { httpRequestSaveProblem } from '../../http-request-rules';
 import {
   IHttpQueryRequest,
@@ -545,7 +592,17 @@ import type {
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
-import type { QueryExecutionSession } from '../../query-dispatch';
+import type { QueryExecutionSession, QueryResultPage } from '../../query-dispatch';
+import {
+  BrowserProviderConnectionCoordinator,
+  type BrowserProviderConnection,
+  type BrowserProviderDialogOwner,
+} from '../../browser-provider-connection.service';
+import { BrowserProviderConnectionDialogComponent } from '../../browser-provider-connection-dialog.component';
+import {
+  browserProviderScopeMatches,
+  type BrowserProviderScope,
+} from '../../browser-provider-profile';
 import type { QueryRuntimeOption } from '../../query-runtime-registry.service';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import {
@@ -843,6 +900,24 @@ function nativeTypedValue(parameter: IParameterDef, raw: string): TypedValue {
   return value;
 }
 
+/** One validated native editor value as the accepted activity scalar; numbers keep the editor lexeme. */
+function nativeParameterScalar(
+  value: TypedValue,
+  raw: string,
+): WalkthroughActivityScalar | undefined {
+  if (value.type === 'boolean')
+    return typeof value.value === 'boolean'
+      ? { kind: 'boolean', value: value.value }
+      : undefined;
+  if (value.type === 'integer' || value.type === 'decimal')
+    // Already a canonical native decimal string: keep it losslessly, however long.
+    return activityNumberScalar(value.value);
+  if (value.type === 'number')
+    // The native owner already validated a JS number; keep its shortest exact form.
+    return activityNumberScalar(raw) ?? activityScalarFromTypedValue(value.value);
+  return activityScalarFromTypedValue(value.value);
+}
+
 /** A parameter's declared default (the saved demo value), typed; undefined when absent or invalid. */
 function declaredParameterDefault(
   parameter: IParameterDef,
@@ -973,6 +1048,43 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly challengeEditorLocked = computed(
     () => this.challengeCoordinator?.editorLocked() === true,
   );
+  /**
+   * This page instance's own native-owner identity. Ionic caches routed pages,
+   * so the route-scoped coordinator can be shared by more than one query page;
+   * only the page that actually owns the coordinator may install the editor or
+   * drive leave/re-enter/teardown.
+   */
+  private readonly challengeHost: ChallengeQueryHost = {
+    setEditorSql: (sql) => this.setChallengeEditorSql(sql),
+    readEditorSql: () => this.readChallengeEditorSql(),
+    showResult: (result) => this.showAttemptResult(result),
+    clearResult: () => {
+      this.setDisplayedResult(undefined);
+      this.committedRun.set(undefined);
+    },
+    setRunError: (message) => this.runError.set(message),
+    setRunning: (running) => this.running.set(running),
+    confirmReset: () =>
+      confirm(
+        'Reset this challenge attempt? Your edits, helpful hints and exploration changes will be lost. Previous completed attempts stay in this tab’s history.',
+      ),
+    relinquishEditor: () => this.relinquishChallengeEditor(),
+    onAttemptContext: (context) =>
+      this.walkthroughCoordinator()?.acceptChallengeAttemptContext(context),
+    onValidatedAttempt: (validation) =>
+      this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
+    declaredChallengeAssets: (ref, pin, signal) =>
+      this.walkthroughCoordinator()?.declaredChallengeAssetsForRoute(
+        this.route,
+        ref,
+        pin,
+        signal,
+      ),
+  };
+  /** True while this page is the coordinator's current native owner. */
+  private challengeOwnsHost(): boolean {
+    return this.challengeCoordinator?.ownsHost(this.challengeHost) === true;
+  }
   private challengeDraftSql = '';
   private readonly contextSessionId = toSignal(
     this.route.paramMap.pipe(map((params) => params.get('sessionId') ?? '')),
@@ -989,6 +1101,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly sqlQueryType = QueryType.SQL;
 
   private readonly injector = inject(Injector);
+  /**
+   * The one walkthrough session owner, resolved only on a real challenge page.
+   * Ordinary query pages never construct it. It is the same root coordinator the
+   * persistent guide binds; no second service or event bus is introduced.
+   */
+  private walkthroughCoordinator(): WalkthroughRouteCoordinator | undefined {
+    if (!this.challengeActive()) return undefined;
+    try {
+      return this.injector.get(WalkthroughRouteCoordinator);
+    } catch {
+      return undefined;
+    }
+  }
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly randomIdService = inject(RandomIdService);
   private readonly datatugNavContextService = inject(DatatugNavContextService);
@@ -1334,7 +1459,420 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.stopFederatedRun();
     this.setDisplayedResult(undefined);
     this.selectedWorkingCopy.set(selectionId);
+    this.browserProviderConnection.set(undefined);
+    this.browserProviderError.set(undefined);
     return true;
+  }
+
+  private readonly modalController = inject(ModalController, {
+    optional: true,
+  });
+  private readonly browserProviderCoordinator = inject(
+    BrowserProviderConnectionCoordinator,
+  );
+  public readonly browserProviderConnection = signal<
+    BrowserProviderConnection | undefined
+  >(undefined);
+  public readonly browserProviderError = signal<string | undefined>(undefined);
+  public readonly browserProviderOptions =
+    this.browserProviderCoordinator.activeConnections;
+  private browserProviderModal?: HTMLIonModalElement;
+  private browserProviderOwner?: BrowserProviderDialogOwner;
+  private browserProviderContextKey = '';
+  /** Bumped by every context change and by destroy; fences pending opens. */
+  private browserProviderLifetime = 0;
+  private browserProviderOpening?: {
+    readonly key: string;
+    readonly lifetime: number;
+    readonly promise: Promise<void>;
+  };
+
+  /** The live device-local browser database selected as this query's source. */
+  public browserProviderScope(): BrowserProviderScope | undefined {
+    const ref = this.project?.ref;
+    const principal = this.authUserId();
+    if (!ref || !principal) return undefined;
+    return {
+      principal,
+      projectRef: ref,
+      environment: this.browserProviderEnvironment(),
+    };
+  }
+
+  /**
+   * A context session owns its own admitted execution plan; the ordinary
+   * browser-provider selector stays out of that route instead of bypassing it.
+   */
+  public browserProviderSelectable(): boolean {
+    return (
+      !this.challengeActive() &&
+      !(this.sessionWorkspace && this.contextSessionId())
+    );
+  }
+
+  private browserProviderEnvironment(): string {
+    return this.queryState.activeEnv?.id ?? this.envId ?? 'device';
+  }
+
+  public openBrowserProviderConnection(): Promise<void> {
+    if (
+      this.challengeActive() ||
+      !this.browserProviderSelectable() ||
+      !this.browserProviderPageOwnsContext()
+    )
+      return Promise.resolve();
+    const principal = this.authUserId();
+    if (!principal) {
+      this.browserProviderError.set(
+        'Sign in to connect a database from this browser.',
+      );
+      return Promise.resolve();
+    }
+    const scope = this.browserProviderScope();
+    if (!scope) {
+      this.browserProviderError.set(
+        'Open a project before connecting a browser database.',
+      );
+      return Promise.resolve();
+    }
+    const modalController = this.modalController;
+    if (!modalController) {
+      this.browserProviderError.set(
+        'The database connection dialog is unavailable on this page.',
+      );
+      return Promise.resolve();
+    }
+    const key = this.browserProviderContextKeyOf(scope);
+    const pending = this.browserProviderOpening;
+    // One dialog per context: a second click joins the pending open instead of
+    // creating and presenting a competing modal.
+    if (
+      pending &&
+      pending.key === key &&
+      pending.lifetime === this.browserProviderLifetime
+    )
+      return pending.promise;
+    const lifetime = this.browserProviderLifetime;
+    const opening = this.openBrowserProviderConnectionFor(
+      scope,
+      key,
+      lifetime,
+    ).finally(() => {
+      if (this.browserProviderOpening?.promise === opening)
+        this.browserProviderOpening = undefined;
+    });
+    this.browserProviderOpening = { key, lifetime, promise: opening };
+    return opening;
+  }
+
+  private async openBrowserProviderConnectionFor(
+    scope: BrowserProviderScope,
+    key: string,
+    lifetime: number,
+  ): Promise<void> {
+    const modalController = this.modalController;
+    if (!modalController) return;
+    const lease = await this.browserProviderCoordinator.beginScope(scope);
+    // A stale or superseded open must never re-assert a coordinator scope: the
+    // shared coordinator may already belong to another active page.
+    if (!lease || !this.browserProviderLifetimeIs(lifetime, key)) return;
+    // Claim before creating the overlay so leave/destroy can revoke this
+    // dialog's ownership synchronously, before Ionic finishes dismissal.
+    const owner = this.browserProviderCoordinator.createOwner();
+    this.browserProviderCoordinator.claimOwner(owner);
+    this.browserProviderOwner = owner;
+    const owned = (): boolean => this.browserProviderOwns(lifetime, key, owner);
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      return;
+    }
+    const modalId = `browser-provider-dialog-${crypto.randomUUID()}`;
+    let modal: HTMLIonModalElement;
+    try {
+      modal = await modalController.create({
+        id: modalId,
+        component: BrowserProviderConnectionDialogComponent,
+        componentProps: { scope, owner, modalId },
+      });
+    } catch {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      if (this.browserProviderLifetimeIs(lifetime, key))
+        this.browserProviderError.set(
+          'The database connection dialog could not be opened.',
+        );
+      return;
+    }
+    // The context changed while the modal was being created: never present a
+    // dialog bound to the old principal/project/environment.
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      this.discardUnpresentedBrowserProviderModal(modal);
+      return;
+    }
+    this.browserProviderModal = modal;
+    void modal
+      .onWillDismiss()
+      .then(({ data, role }) => {
+        if (this.browserProviderModal === modal)
+          this.browserProviderModal = undefined;
+        if (this.browserProviderOwner === owner) {
+          this.browserProviderOwner = undefined;
+          this.browserProviderCoordinator.releaseOwner(owner);
+        }
+        if (!this.browserProviderLifetimeIs(lifetime, key)) return;
+        if (role === 'confirm' && data)
+          this.selectBrowserProviderConnection(
+            data as BrowserProviderConnection,
+          );
+        else this.refreshBrowserProviderSelection();
+      })
+      .catch(() => undefined);
+    try {
+      await modal.present();
+    } catch {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      if (this.browserProviderModal === modal)
+        this.browserProviderModal = undefined;
+      await modal.dismiss().catch(() => undefined);
+      if (this.browserProviderLifetimeIs(lifetime, key))
+        this.browserProviderError.set(
+          'The database connection dialog could not be opened.',
+        );
+      return;
+    }
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      if (this.browserProviderModal === modal)
+        this.browserProviderModal = undefined;
+      await modal.dismiss().catch(() => undefined);
+    }
+  }
+
+  private browserProviderPageOwnsContext(): boolean {
+    return this.authorViewActive && this.isCurrentRoute();
+  }
+
+  private browserProviderOwns(
+    lifetime: number,
+    key: string,
+    owner: BrowserProviderDialogOwner,
+  ): boolean {
+    return (
+      this.browserProviderOwner === owner &&
+      this.browserProviderCoordinator.isOwnerCurrent(owner) &&
+      this.browserProviderLifetimeIs(lifetime, key)
+    );
+  }
+
+  private browserProviderContextKeyOf(scope: BrowserProviderScope): string {
+    return JSON.stringify({
+      project: scope.projectRef,
+      principal: scope.principal,
+      environment: scope.environment,
+    });
+  }
+
+  private browserProviderLifetimeIs(
+    lifetime: number,
+    key: string,
+  ): boolean {
+    if (lifetime !== this.browserProviderLifetime) return false;
+    const scope = this.browserProviderScope();
+    return (
+      !!scope &&
+      this.browserProviderContextKeyOf(scope) === key &&
+      this.browserProviderCoordinator.isScopeCurrent(scope)
+    );
+  }
+
+  private discardUnpresentedBrowserProviderModal(
+    modal: HTMLIonModalElement,
+  ): void {
+    if (this.browserProviderModal === modal)
+      this.browserProviderModal = undefined;
+    try {
+      modal.remove();
+    } catch {
+      // An overlay that never entered the DOM is already gone.
+    }
+  }
+
+  /**
+   * Ends this page's ownership of browser-provider dialogs. Ionic caches the
+   * page, so leave must fence pending opens and close the current dialog just
+   * like destroy. A completion that arrives later is discarded without touching
+   * the shared coordinator, which may already belong to another page.
+   */
+  private fenceBrowserProviderDialog(): void {
+    ++this.browserProviderLifetime;
+    this.browserProviderOpening = undefined;
+    const owner = this.browserProviderOwner;
+    this.browserProviderOwner = undefined;
+    // Revoke ownership before the asynchronous Ionic dismissal destroys the
+    // component. A newer dialog keeps its own lifetime because releaseOwner
+    // only aborts operations whose token matches this page's dialog.
+    if (owner) this.browserProviderCoordinator.releaseOwner(owner);
+    const modal = this.browserProviderModal;
+    this.browserProviderModal = undefined;
+    if (modal) void modal.dismiss().catch(() => undefined);
+  }
+
+  public selectBrowserProviderConnection(
+    connection: BrowserProviderConnection,
+  ): boolean {
+    const scope = this.browserProviderScope();
+    if (!scope || !browserProviderScopeMatches(connection.scope, scope)) {
+      this.browserProviderError.set(
+        'This browser database belongs to another project, account or environment.',
+      );
+      return false;
+    }
+    if (this.browserProviderConnection()?.selectionId === connection.selectionId)
+      return true;
+    this.invalidateFederatedRun();
+    this.stopFederatedRun();
+    this.setDisplayedResult(undefined);
+    this.committedRun.set(undefined);
+    this.selectedWorkingCopy.set('project');
+    this.unavailableWorkingCopy.set(false);
+    this.workingCopyError.set(undefined);
+    this.browserProviderConnection.set(connection);
+    this.browserProviderError.set(undefined);
+    return true;
+  }
+
+  public selectBrowserProvider(selectionId: string): void {
+    if (!selectionId) {
+      void this.disconnectBrowserProvider();
+      return;
+    }
+    const connection =
+      this.browserProviderCoordinator.resolveConnection(selectionId);
+    if (!connection) {
+      this.browserProviderError.set(
+        'The selected browser database is no longer open. Connect it again.',
+      );
+      return;
+    }
+    this.selectBrowserProviderConnection(connection);
+  }
+
+  public async disconnectBrowserProvider(): Promise<void> {
+    const connection = this.browserProviderConnection();
+    const scope = this.browserProviderScope();
+    if (!connection || !scope) return;
+    this.invalidateFederatedRun();
+    this.stopFederatedRun();
+    this.setDisplayedResult(undefined);
+    this.committedRun.set(undefined);
+    this.browserProviderConnection.set(undefined);
+    this.browserProviderError.set(undefined);
+    await this.browserProviderCoordinator.disconnect(
+      scope,
+      connection.selectionId,
+    );
+  }
+
+  /**
+   * Stops the running browser-provider query without disconnecting its
+   * runtime. The shared session aborts the provider request; the runtime stays
+   * available for the next query on the same connection.
+   *
+   * A later provider page read is cancelled on its own: only the request in
+   * flight is aborted, while the session keeps the provider cursor it already
+   * retained. Next can then retry the same page with that cursor instead of
+   * running the whole query again. The rows the user already accepted stay
+   * readable, and the cancelled attempt stays charged to the session budgets.
+   */
+  public cancelBrowserProviderQuery(): void {
+    if (!this.browserProviderConnection()) return;
+    const pageRequest = this.resultPageLoading();
+    if (!this.running() && !pageRequest) return;
+    if (pageRequest) {
+      // Starting a page read clears the displayed rows. Fence the aborted
+      // request first, then put back the page the user already accepted so a
+      // late rejection (or a late resolution) cannot replace or empty it.
+      ++this.resultPageRequestGeneration;
+      this.resultPageLoading.set(false);
+      this.resultPageRows.set(this.acceptedResultPageRows);
+      const session = this.activeDispatchSession;
+      if (session?.abortPage) {
+        session.abortPage();
+        // The session now holds a retryable cursor, not a running query.
+        if (!this.running()) return;
+      }
+    }
+    this.stopFederatedRun();
+    // Settle the run indicator now; the aborted session's own settlement is
+    // fenced and must not drive the UI after this explicit cancel.
+    if (this.running()) this.running.set(false);
+  }
+
+  private refreshBrowserProviderSelection(): void {
+    const connection = this.browserProviderConnection();
+    if (!connection) return;
+    const scope = this.browserProviderScope();
+    if (
+      !scope ||
+      !browserProviderScopeMatches(connection.scope, scope) ||
+      !this.browserProviderCoordinator.resolveConnection(connection.selectionId)
+    ) {
+      this.browserProviderConnection.set(undefined);
+      this.browserProviderError.set(
+        'The browser database connection closed. Connect a database again.',
+      );
+    }
+  }
+
+  private reconcileBrowserProviderContext(force = false): void {
+    const key = JSON.stringify({
+      project: this.project?.ref,
+      principal: this.authUserId(),
+      environment: this.browserProviderEnvironment(),
+    });
+    if (!this.browserProviderContextKey) {
+      this.browserProviderContextKey = key;
+      return;
+    }
+    const changed = key !== this.browserProviderContextKey;
+    if (changed) {
+      this.browserProviderContextKey = key;
+      // Every pending open, created modal and dismissal callback from the old
+      // context is now stale, including one whose create() is still in flight.
+      // Local cleanup is unconditional; only the shared coordinator mutation
+      // waits for this page to be the active route.
+      ++this.browserProviderLifetime;
+      this.browserProviderOpening = undefined;
+      const owner = this.browserProviderOwner;
+      this.browserProviderOwner = undefined;
+      if (owner) this.browserProviderCoordinator.releaseOwner(owner);
+      void this.browserProviderModal?.dismiss().catch(() => undefined);
+      this.browserProviderModal = undefined;
+      const hadConnection = !!this.browserProviderConnection();
+      if (hadConnection) {
+        this.invalidateFederatedRun();
+        this.stopFederatedRun();
+        this.setDisplayedResult(undefined);
+        this.committedRun.set(undefined);
+        this.browserProviderConnection.set(undefined);
+        this.browserProviderError.set(
+          'The browser database connection closed because the project, account or environment changed.',
+        );
+      }
+    }
+    // A cached page must not re-enter its old project just because its
+    // constructor effect still runs. Only the active page on its own route may
+    // mutate the shared coordinator; reentry force-reconciles because the
+    // context key itself may not change.
+    if (!this.browserProviderPageOwnsContext()) return;
+    if (!changed && !force) return;
+    const scope = this.browserProviderScope();
+    if (scope) void this.browserProviderCoordinator.invalidateScope(scope);
+    else void this.browserProviderCoordinator.reset();
   }
 
   private scheduleEntryRuntimeLoad(): void {
@@ -1449,6 +1987,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly agentContext = inject(AgentContextService);
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly coordinator = inject(Coordinator);
+  private readonly productActivity = inject(ProductActivityService);
+  /** Activity-only visit identity; it never gates execution or its result. */
+  private activityVisit = 0;
+  /** True only while this routed query page is the visible visit. */
+  private routeLoadedVisible = false;
+  private routeLoadAttempt?: QueryRouteLoadAttempt;
+  private lastRouteLoadedKey?: string;
   private readonly queryEditorStateService = inject(QueryEditorStateService);
   private readonly githubAuthorization = inject(GithubAuthorizationStateService);
   readonly githubRequestFloor = signal(this.githubAuthorization.captureFloor());
@@ -2260,6 +2805,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         message:
           'Run is off: the selected working copy is not open. Choose another runtime.',
       };
+    if (
+      this.browserProviderConnection() &&
+      this.queryDef()?.request.queryType !== QueryType.TugQL
+    )
+      return {
+        message:
+          'Run is off: a browser database runs structured TugQL queries only.',
+      };
     const parameters = this.nativeParameterBlock();
     if (parameters) return parameters;
     if (this.hasBlockedBindings())
@@ -2284,7 +2837,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (
       !this.queryDef()?.connectionId &&
       this.availableTargets().length > 0 &&
-      !this.selectedSource()
+      !this.selectedSource() &&
+      !this.browserProviderConnection()
     )
       return { message: 'Run is off: choose a source to run against.' };
     return undefined;
@@ -2376,7 +2930,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.isChanged)) ||
       (!this.queryDef()?.connectionId &&
         this.availableTargets().length > 0 &&
-        !this.selectedSource())
+        !this.selectedSource() &&
+        !this.browserProviderConnection())
     );
   }
 
@@ -2641,7 +3196,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     FederatedQueryProgress | undefined
   >(undefined);
   public readonly resultPageIndex = signal(0);
-  public readonly resultPageSize = 100;
+  public readonly resultPageSize = QUERY_RESULT_PAGE_SIZE;
   public readonly federatedMode = signal<'full' | 'visible'>('full');
   public readonly visibleModeSupport = computed(() => {
     const definition = this.queryDef();
@@ -2684,6 +3239,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly resultPageRows = signal<
     RunQueryResponse['recordset']['rows']
   >([]);
+  /** Rows of the page already accepted, restored when a page read is cancelled. */
+  private acceptedResultPageRows: RunQueryResponse['recordset']['rows'] = [];
+  /**
+   * Cancel applies to a running provider query and to a provider page read that
+   * outlives it: the first result clears `running` before a later page loads.
+   */
+  public readonly browserProviderCancelAvailable = computed(
+    () =>
+      !!this.browserProviderConnection() &&
+      (this.running() || this.resultPageLoading()),
+  );
   /** In-memory OVDB credential for the current query only. */
   public readonly ovdbToken = signal('');
   /** Changes fence work authorized by a previous token without storing token bytes. */
@@ -4013,8 +4579,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    ++this.activityVisit;
+    this.routeLoadedVisible = false;
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
-    this.challengeCoordinator?.leave();
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.leave();
+    // Ionic retains this component after navigation, so destroy alone cannot
+    // fence a dialog whose creation is still in flight.
+    this.fenceBrowserProviderDialog();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
     this.fencePublicSqlHandoff();
@@ -6830,22 +7401,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     challenge?.bindRoute(this.route);
     if (challenge?.establish()) {
       this.installChallengeEditor();
-      challenge.attachHost({
-        setEditorSql: (sql) => this.setChallengeEditorSql(sql),
-        readEditorSql: () => this.readChallengeEditorSql(),
-        showResult: (result) => this.showAttemptResult(result),
-        clearResult: () => {
-          this.setDisplayedResult(undefined);
-          this.committedRun.set(undefined);
-        },
-        setRunError: (message) => this.runError.set(message),
-        setRunning: (running) => this.running.set(running),
-        confirmReset: () =>
-          confirm(
-            'Reset this challenge attempt? Your edits, helpful hints and exploration changes will be lost. Previous completed attempts stay in this tab’s history.',
-          ),
-        relinquishEditor: () => this.relinquishChallengeEditor(),
-      });
+      challenge.attachHost(this.challengeHost);
       challenge.setIdentity(
         this.authUserId() ? `user:${this.authUserId()}` : 'anonymous',
       );
@@ -6900,6 +7456,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     effect(() => {
       this.agentContext.securityContextId();
       untracked(() => this.scheduleEntryRuntimeLoad());
+    });
+    effect(() => {
+      // Project, principal and environment changes invalidate the browser
+      // provider candidates and runtimes; no old-scope completion may activate.
+      this.entryContextRevision();
+      this.authUserId();
+      this.browserProviderEnvironment();
+      untracked(() => this.reconcileBrowserProviderContext());
     });
     effect(() => {
       const hint = this.entryRuntimeHint();
@@ -7329,12 +7893,34 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     } catch (e) {
       this.errorLogger.logError(e, 'Failed to process ionViewDidEnter event');
     }
+    // A re-entered cached page legitimately reclaims the shared coordinator
+    // even when its project/principal/environment key did not change.
+    this.reconcileBrowserProviderContext(true);
   }
 
   ionViewWillEnter(): void {
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
-    this.challengeCoordinator?.reenter();
+    const challenge = this.challengeCoordinator;
+    if (challenge) {
+      // This page is the one actually becoming visible (Ionic may have kept a
+      // previously routed page cached), so it re-claims the shared coordinator
+      // and re-reads the now-current matched route before reopening.
+      challenge.attachHost(this.challengeHost);
+      challenge.bindRoute(this.route);
+      // A hidden cached page's project subscription is fenced so it can never
+      // overwrite the active page's context. Re-assert this page's own project
+      // as it becomes visible again; otherwise the coordinator can keep
+      // another page's project while this route's challenge pin is current.
+      challenge.setProject(this.project?.ref);
+      challenge.syncFromRoute();
+      challenge.reenter();
+    }
     this.authorViewActive = true;
+    this.routeLoadedVisible = true;
+    // A genuine re-entry is a new visible visit: metadata that settled while
+    // this cached page was hidden may now be published under the new visit.
+    this.routeLoadAttempt = undefined;
+    this.publishRouteLoadedIfCurrent();
   }
 
   private readonly onQueryEditorStateChanged = (
@@ -7649,10 +8235,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         'Failed to process query editor state change',
       );
     }
+    // The ordinary saved-query metadata has settled through its native owner.
+    // This never reads the URL or a navigation promise: the guards below see
+    // the live editor state, current project/query and this visible visit.
+    this.publishRouteLoadedIfCurrent();
   };
 
   ngOnDestroy(): void {
-    this.challengeCoordinator?.destroy();
+    ++this.activityVisit;
+    this.routeLoadedVisible = false;
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.destroy();
+    // Leaving the page invalidates any modal that is still being created and
+    // prevents its dismissal or confirm callback from touching the page.
+    this.fenceBrowserProviderDialog();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
     this.demoDraftCancelled.next();
@@ -7778,7 +8373,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       .pipe(takeUntil(this.destroyed))
       .subscribe((currentProject) => {
         if (!currentProject) {
-          this.challengeCoordinator?.setProject(undefined);
+          if (this.challengeOwnsHost())
+            this.challengeCoordinator?.setProject(undefined);
           if (this.project) {
             this.comparisonAccessProjectRef = undefined;
             this.comparisonProjectAccess.set(undefined);
@@ -7812,7 +8408,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.invalidateHistoryScope();
         const previousRef = this.project?.ref;
         this.project = currentProject;
-        this.challengeCoordinator?.setProject(currentProject.ref);
+        if (this.challengeOwnsHost())
+          this.challengeCoordinator?.setProject(currentProject.ref);
         this.backTarget.update((n) => n + 1);
         this.updateResultTitle();
         this.refreshHostedProject(currentProject.ref, previousRef);
@@ -8199,6 +8796,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private trackQueryParams(): void {
+    // A challenge's identity is in the PATH (`/challenge/:challengeId/v/:revision`),
+    // not only in the query string. A chapter transition changes those params
+    // while the route (and a cached page) is reused, so the pin must be re-read
+    // here; otherwise the guide advances while the mounted page keeps the
+    // previous chapter's manifest, draft and pin.
+    this.route.paramMap
+      .pipe(takeUntil(this.destroyed))
+      .subscribe(() => {
+        if (!this.challengeContext() || !this.challengeOwnsHost()) return;
+        this.challengeCoordinator?.bindRoute(this.route);
+        this.challengeCoordinator?.syncFromRoute();
+        this.installChallengeEditor();
+      });
     combineLatest([this.route.queryParamMap, this.route.fragment ?? of(this.route.snapshot.fragment ?? null)])
       .pipe(takeUntil(this.destroyed)).subscribe({
       next: ([queryParams, fragment]) => {
@@ -8210,6 +8820,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.fencePublicSqlHandoff();
         }
         if (challengeRoute || this.challengeActive()) {
+          if (!this.challengeOwnsHost()) return;
           // A challenge identity comes only from its explicit route data,
           // challenge/revision params and exact commit. `q`/`queryType`/
           // `connection` and a legacy `sql`/`run` fragment are ignored while it
@@ -8442,7 +9053,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   private onProjRefChanged = (ref: IProjectRef) => {
     this.captureGithubVisit(ref);
-    this.challengeCoordinator?.setProject(ref);
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.setProject(ref);
     this.comparisonRouteProjectRef = ref;
     const prevProject = this.project;
     if (prevProject && !equalProjectRef(prevProject.ref, ref)) {
@@ -9218,7 +9829,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public onNativeParameterPicked(parameter: IParameterDef, pick: ParameterLookupPick): void {
-    this.setNativeParameterInput(parameter, String(pick.value));
+    // Ordinary pick application only. Publishing a lookup pick as activity is
+    // withheld to B2: the lookup child captures only its parameter, awaits the
+    // modal/API, and its host reuse key omits store/branch/Space/transport, so
+    // an old pick cannot be proven to belong to the current query/project/auth
+    // visit here. Manual native commits still publish (see setNativeParameterInput).
+    this.setNativeParameterInput(parameter, String(pick.value), false);
     if (!this.nativeParameterErrors().has(parameter.id) && this.nativeParameterValue(parameter.id) === String(pick.value))
       this.lookupPickedParameters.set(new Set(this.lookupPickedParameters()).add(parameter.id));
   }
@@ -9278,6 +9894,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public setNativeParameterInput(
     parameter: IParameterDef,
     input: string | null | undefined,
+    commit = true,
   ): void {
     if (this.isHostedProject && this.retainedQueryPending()) {
       this.runError.set(
@@ -9304,6 +9921,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ),
       );
       this.editBinding(parameter.id, value);
+      if (commit) this.publishNativeParameter(parameter, value, raw);
     } catch {
       this.clearBinding(parameter.id);
       this.nativeParameterErrors.set(
@@ -9313,6 +9931,32 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ),
       );
     }
+  }
+
+  /**
+   * Publishes one valid native user commit (typed input or lookup pick) for the
+   * ordinary saved query actually open. Defaults, rebinds, restores and invalid
+   * drafts never reach here, and an in-progress keystroke (`commit = false`)
+   * waits for the input's own change commit.
+   */
+  private publishNativeParameter(
+    parameter: IParameterDef,
+    value: TypedValue,
+    raw: string,
+  ): void {
+    const project = activityProjectFromRef(this.project?.ref);
+    const queryId = this.queryId;
+    if (!project || !queryId) return;
+    const scalar = nativeParameterScalar(value, raw);
+    if (!scalar) return;
+    this.productActivity.publish({
+      signal: 'parameter.set',
+      project,
+      owner: 'query',
+      ownerId: queryId,
+      name: parameter.id,
+      value: scalar,
+    });
   }
 
   public chooseContextCohort(parameterId: string, factKey: string): void {
@@ -9535,6 +10179,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       return result.provenance.source || 'Open working copy';
     if (result?.browserExecution?.runtime === 'sqlite-fixture')
       return result.provenance.source || 'Published browser SQLite snapshot';
+    if (result?.browserExecution?.runtime === 'browser-provider') {
+      const title = this.browserProviderConnection()?.title;
+      return title ? `Browser database ${title}` : 'Browser database';
+    }
     const federationBase = definition?.federation?.ovdbBaseUrl;
     if (federationBase) {
       try {
@@ -9588,6 +10236,165 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       result.hasMore !== true &&
       !runtimePages.some((page) => !page.complete || page.possiblyMore)
     );
+  }
+
+  /**
+   * A lossless, order-independent identity for the full project ref the page is
+   * executing under. Missing optional fields are distinct from every present
+   * value, so a branch/Space/API change is never treated as the same project.
+   */
+  private projectRefKey(ref: IProjectRef | undefined): string | undefined {
+    if (!ref) return undefined;
+    return JSON.stringify([
+      ref.storeId,
+      ref.projectId,
+      ref.spaceID ?? null,
+      ref.projectApi ?? null,
+      ref.branch ?? null,
+    ]);
+  }
+
+  /**
+   * Captures the exact saved-query run identity before any asynchronous
+   * dispatch. A later accepted result is published with this frozen snapshot,
+   * never with the ambient project/query at completion time.
+   */
+  private captureQueryCompletionActivity(
+    projectRef: IProjectRef | undefined,
+    queryId: string | undefined,
+  ): QueryCompletionActivitySnapshot | undefined {
+    if (!queryId || this.queryState.isNew || isDevicePersonalQuery(queryId))
+      return undefined;
+    const project = activityProjectFromRef(projectRef);
+    const projectRefKey = this.projectRefKey(projectRef);
+    if (!project || !projectRefKey) return undefined;
+    return Object.freeze({
+      project: Object.freeze(project),
+      queryId,
+      projectRefKey,
+      identity: this.authUserId(),
+      credentialGeneration: this.ovdbCredentialGeneration(),
+      visit: this.activityVisit,
+    });
+  }
+
+  /**
+   * Publishes one ordinary saved-query completion fact after the path's own
+   * admission fence accepted a complete result. A listener receives a fixed
+   * snapshot: it may navigate, but the payload never picks up that change.
+   * The native path must already have finished its ordinary bookkeeping (set
+   * the hosted execution and start validation, associate federated local
+   * history, settle the local running state); a synchronous listener therefore
+   * cannot mutate the scope of that postwork.
+   */
+  private publishQueryCompleted(
+    activity: QueryCompletionActivitySnapshot | undefined,
+    result: FederatedQueryResult,
+  ): void {
+    if (
+      !activity ||
+      activity.visit !== this.activityVisit ||
+      activity.identity !== this.authUserId() ||
+      activity.credentialGeneration !== this.ovdbCredentialGeneration() ||
+      activity.projectRefKey !== this.projectRefKey(this.project?.ref) ||
+      !this.hasCompleteResult(result)
+    )
+      return;
+    const rowCount = result.totalRows ?? result.recordset.rows.length;
+    if (
+      !Number.isSafeInteger(rowCount) ||
+      rowCount < 0 ||
+      rowCount < result.recordset.rows.length
+    )
+      return;
+    this.productActivity.publish({
+      signal: 'query.completed',
+      project: activity.project,
+      queryId: activity.queryId,
+      ok: true,
+      rowCount,
+    });
+  }
+
+  /**
+   * Publishes the one ordinary `route.loaded` fact for the saved query this
+   * visible page actually opened.
+   *
+   * The fact is derived only from the native editor owner's settled metadata
+   * (`queryState.def`, not loading, not a new/draft query, no load error) for
+   * the addressed query under this page's current full project identity. It
+   * never comes from a URL, a navigation promise, a query run, a snapshot, a
+   * history entry, a training session or a cached query for another address.
+   * A load attempt records the project, principal, credential generation and
+   * visible visit while it is still loading, so a late settle after any of
+   * them changed is refused instead of relabeled.
+   *
+   * One fact is published per visible visit; a genuine leave and re-enter is a
+   * new visit. Nothing here runs, saves or navigates the query.
+   */
+  private publishRouteLoadedIfCurrent(): void {
+    if (!this.routeLoadedVisible || this.challengeActive()) return;
+    const queryId = this.queryId;
+    if (!queryId || isDevicePersonalQuery(queryId)) return;
+    const queryState = this.getQueryState(queryId);
+    if (!queryState || queryState.id !== queryId) return;
+    const ref = this.project?.ref;
+    const project = activityProjectFromRef(ref);
+    const projectRefKey = this.projectRefKey(ref);
+    if (!project || !projectRefKey) return;
+    const identity = this.authUserId();
+    const credentialGeneration = this.ovdbCredentialGeneration();
+    const attempt = this.routeLoadAttempt;
+    const sameAttempt =
+      attempt !== undefined &&
+      attempt.queryId === queryId &&
+      attempt.projectRefKey === projectRefKey &&
+      attempt.identity === identity &&
+      attempt.credentialGeneration === credentialGeneration &&
+      attempt.visit === this.activityVisit;
+    const resolved =
+      queryState.def !== undefined &&
+      queryState.loadError === undefined &&
+      queryState.isLoading !== true &&
+      queryState.isNew !== true;
+    if (!resolved) {
+      if (!sameAttempt) {
+        this.routeLoadAttempt = {
+          projectRefKey,
+          identity,
+          credentialGeneration,
+          visit: this.activityVisit,
+          queryId,
+        };
+      }
+      return;
+    }
+    // A settle that belongs to a different captured attempt is stale. Nothing
+    // captured (a cached state already settled at mount/re-entry) is accepted
+    // only because every current-identity guard above already holds.
+    if (attempt !== undefined && !sameAttempt) return;
+    this.routeLoadAttempt = {
+      projectRefKey,
+      identity,
+      credentialGeneration,
+      visit: this.activityVisit,
+      queryId,
+    };
+    const key = JSON.stringify([
+      projectRefKey,
+      identity,
+      credentialGeneration,
+      this.activityVisit,
+      queryId,
+    ]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project,
+      routeKind: 'query',
+      assetIds: [queryId],
+    });
   }
 
   private commitSuccessfulResult(
@@ -9761,6 +10568,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     };
     const projectKey = JSON.stringify(ref);
     const definitionKey = JSON.stringify(definition);
+    const activity = this.captureQueryCompletionActivity(ref, queryId);
     const lifetime = ++this.federatedRunLifetime;
     const current = (): boolean =>
       !native.signal.aborted &&
@@ -9838,6 +10646,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.hostedExecution.set(executed);
         if (selection) {
           this.running.set(false);
+          this.publishQueryCompleted(activity, result);
           return;
         }
         const validateReceipt = (attempt: number): void => {
@@ -9931,6 +10740,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             });
         };
         validateReceipt(0);
+        // Publish only after the hosted execution and the validator kickoff
+        // (which reads the scenario target) have observed the dispatched scope.
+        this.publishQueryCompleted(activity, result);
       })
       .catch((error: unknown) => {
         this.retainedQueryIntent.rejectConflict(error);
@@ -10377,6 +11189,117 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
   }
 
+  private runBrowserProviderQuery(
+    connection: BrowserProviderConnection,
+    projectRef: IProjectRef,
+    queryId: string,
+    definition: IQueryDef | undefined,
+    runRequestedAt: number,
+  ): void {
+    if (!definition) {
+      this.runError.set('The browser database query is unavailable.');
+      return;
+    }
+    if (definition.request.queryType !== QueryType.TugQL) {
+      this.runError.set(
+        'Browser database connections run structured TugQL queries only. This query uses SQL.',
+      );
+      return;
+    }
+    if (
+      this.effectiveBindings().length ||
+      (definition.parameters?.length ?? 0) > 0
+    ) {
+      this.runError.set(
+        'This browser database does not support query parameters. Remove them before running.',
+      );
+      return;
+    }
+    if (this.running()) return;
+    const scope = this.browserProviderScope();
+    if (!scope || !browserProviderScopeMatches(connection.scope, scope)) {
+      this.runError.set(
+        'The selected browser database belongs to another project, account or environment. Connect it again.',
+      );
+      return;
+    }
+    const executedDefinition = structuredClone(definition);
+    const runScope = this.historyScope();
+    const selectionId = connection.selectionId;
+    const revision = this.queryDispatch.runtimeRevision();
+    const dispatchScope = JSON.stringify([
+      projectRef.storeId,
+      projectRef.projectId,
+      projectRef.spaceID ?? '',
+      projectRef.branch ?? '',
+      projectRef.projectApi ?? '',
+      scope.principal,
+      scope.environment,
+    ]);
+    const lifetime = ++this.federatedRunLifetime;
+    const current = (): boolean =>
+      lifetime === this.federatedRunLifetime &&
+      this.historyScope() === runScope &&
+      this.browserProviderConnection()?.selectionId === selectionId &&
+      JSON.stringify([
+        this.project?.ref.storeId,
+        this.project?.ref.projectId,
+        this.project?.ref.spaceID ?? '',
+        this.project?.ref.branch ?? '',
+        this.project?.ref.projectApi ?? '',
+        this.authUserId(),
+        this.browserProviderEnvironment(),
+      ]) === dispatchScope &&
+      this.queryDispatch.runtimeRevision() === revision &&
+      JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
+    this.running.set(true);
+    this.runError.set(undefined);
+    let retainsPages = false;
+    const session = this.queryDispatch.start({
+      projectRef,
+      principal: scope.principal,
+      environment: scope.environment,
+      definition: executedDefinition,
+      queryId,
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: selectionId,
+    });
+    void this.activeDispatchSession?.cancel().catch(() => undefined);
+    this.activeDispatchSession = session;
+    void session.result
+      .then((result) => {
+        if (!current()) return;
+        retainsPages = result.hasMore === true;
+        this.showAttemptResult(result);
+        const timing: QueryRunTiming = {
+          allResultsLoadedMs: Math.max(0, monotonicTime() - runRequestedAt),
+          noRecords: result.recordset.rows.length === 0,
+        };
+        this.queryRunTiming.set(timing);
+        if (!result.truncated && !result.hasMore)
+          this.commitSuccessfulResult(result, executedDefinition, timing);
+      })
+      .catch((error: unknown) => {
+        if (
+          current() &&
+          !(error instanceof Error && error.name === 'AbortError')
+        )
+          this.runError.set(
+            error instanceof Error
+              ? error.message
+              : 'The browser database query failed.',
+          );
+      })
+      .finally(() => {
+        if (!(this.activeDispatchSession === session && retainsPages)) {
+          if (this.activeDispatchSession === session)
+            this.activeDispatchSession = undefined;
+          void session.dispose();
+        }
+        if (lifetime === this.federatedRunLifetime) this.running.set(false);
+      });
+  }
+
   private runQueryWithPinnedInput(): void {
     if (this.challengeActive()) return;
     if (this.demoDraftRecovery() || this.demoDraftLoading()) return;
@@ -10447,6 +11370,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     this.historySelection++;
     this.queryRunTiming.set(undefined);
+    const providerConnection = this.browserProviderConnection();
+    if (providerConnection) {
+      this.runBrowserProviderQuery(
+        providerConnection,
+        projectRef,
+        queryId,
+        definition,
+        runRequestedAt,
+      );
+      return;
+    }
     if (
       projectRef &&
       this.isHostedProject &&
@@ -10487,6 +11421,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const customerId = this.authorCustomerId();
       const queryIdSnapshot = this.queryId;
       const projectSnapshot = JSON.stringify(projectRef);
+      const activity = this.captureQueryCompletionActivity(
+        projectRef,
+        queryIdSnapshot,
+      );
       const lifetime = ++this.federatedRunLifetime;
       const controller = new AbortController();
       this.authorRunAbort = controller;
@@ -10522,6 +11460,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           };
           this.queryRunTiming.set(timing);
           this.commitSuccessfulResult(result, executedDefinition, timing);
+          this.publishQueryCompleted(activity, result);
         })
         .catch((error: unknown) => {
           if (
@@ -10592,6 +11531,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const scope = this.historyScope();
       const dispatchScope = this.currentBrowserDispatchScope();
       const revision = this.queryDispatch.runtimeRevision();
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const lifetime = ++this.federatedRunLifetime;
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
@@ -10602,6 +11542,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
       this.running.set(true);
       this.runError.set(undefined);
+      /** The delivered result still has readable pages beyond the first. */
+      let retainsPages = false;
       const session = this.queryDispatch.start({
         projectRef,
         definition: executedDefinition,
@@ -10615,14 +11557,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       void session.result
         .then((result) => {
           if (!current()) return;
+          retainsPages = result.hasMore === true;
           this.showAttemptResult(result);
           const timing: QueryRunTiming = {
             allResultsLoadedMs: Math.max(0, monotonicTime() - runRequestedAt),
             noRecords: result.recordset.rows.length === 0,
           };
           this.queryRunTiming.set(timing);
-          if (!result.truncated && !result.hasMore)
+          if (!result.truncated && !result.hasMore) {
             this.commitSuccessfulResult(result, executedDefinition, timing);
+            this.publishQueryCompleted(activity, result);
+          }
         })
         .catch((error: unknown) => {
           if (current())
@@ -10633,9 +11578,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             );
         })
         .finally(() => {
-          if (this.activeDispatchSession === session)
-            this.activeDispatchSession = undefined;
-          void session.dispose();
+          // A result with continuation keeps its session owner so every admitted
+          // page stays readable; the next run or a scope change cancels it.
+          if (!(this.activeDispatchSession === session && retainsPages)) {
+            if (this.activeDispatchSession === session)
+              this.activeDispatchSession = undefined;
+            void session.dispose();
+          }
           if (lifetime === this.federatedRunLifetime) this.running.set(false);
         });
       return;
@@ -10704,6 +11653,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const dispatchScope = this.currentBrowserDispatchScope();
       const executedDefinition = structuredClone(definition);
       const executedBindings = JSON.stringify(effective);
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const lifetime = ++this.federatedRunLifetime;
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
@@ -10758,6 +11708,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             executedDefinition,
             timing,
           );
+          this.publishQueryCompleted(activity, displayedResult);
         })
         .catch((error: unknown) => {
           if (current()) {
@@ -10793,6 +11744,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         lifetime = ++this.federatedRunLifetime;
       const executedDefinition = structuredClone(definition);
       const executedIdentity = graphStableIdentity(executedDefinition);
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const credentialGeneration = this.ovdbCredentialGeneration();
       const runtimeToken = this.ovdbToken().trim();
       let reportedTotalRows: number | undefined;
@@ -10872,22 +11824,29 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             this.showAttemptResult(completedResult);
             resultPublished = true;
             publishedGeneration = this.displayedResultGeneration();
-            if (runMode === 'full' && allResultsComplete)
+            if (runMode === 'full' && allResultsComplete) {
               this.commitSuccessfulResult(
                 completedResult,
                 executedDefinition,
                 timing,
               );
-            if (completedResult.localResult && this.project?.ref) {
+            }
+            if (completedResult.localResult && projectRef) {
               void Promise.resolve(
                 session.associateLocalResult?.(
-                  this.project.ref,
+                  // The dispatched ref, never the ambient one a synchronous
+                  // listener could change during the completion publication.
+                  projectRef,
                   queryId,
                   completedResult.localResult,
                 ),
               )
                 .then(() =>
-                  current() ? this.refreshLocalHistory() : undefined,
+                  current() &&
+                  this.projectRefKey(this.project?.ref) ===
+                    this.projectRefKey(projectRef)
+                    ? this.refreshLocalHistory()
+                    : undefined,
                 )
                 .catch((error: unknown) => {
                   if (current())
@@ -10897,6 +11856,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
                         : 'Cannot associate the local result.',
                     );
                 });
+            }
+            // Publish last: the local-history association above already used
+            // the dispatched ref/query id, so a synchronous listener cannot
+            // relabel or re-scope that ordinary postwork.
+            if (runMode === 'full' && allResultsComplete) {
+              this.publishQueryCompleted(activity, completedResult);
             }
           }
         })
@@ -11045,13 +12010,36 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           : cachedRows;
     const requestGeneration = ++this.resultPageRequestGeneration;
     const selection = this.historySelection,
-      set = this.relatedResultSet();
+      related = this.relatedResultSet(),
+      // `affiliations` is this page's id for the result's primary recordset,
+      // which declares no separate name here. A runtime that only serves the
+      // recordset the saved query declares must receive "the primary set"
+      // (no set id), never that page-local alias.
+      set = related === 'affiliations' ? undefined : related;
+    this.acceptedResultPageRows = previousRows;
     this.resultPageRows.set([]);
     this.resultPageLoading.set(true);
+    const pageRequestCurrent = (): boolean =>
+      requestGeneration === this.resultPageRequestGeneration &&
+      selection === this.historySelection &&
+      related === this.relatedResultSet() &&
+      this.runResult() === result;
     try {
       const historicalRef = this.selectedHistoricalResult();
-      const rows =
-        historicalRef || result?.localResult
+      // A metadata-capable runtime carries continuation truth with the rows, so a
+      // short tail is never mistaken for semantic completion.
+      const metadataSession =
+        !historicalRef &&
+        !result?.localResult &&
+        typeof this.activeDispatchSession?.getPageWithMetadata === 'function'
+          ? this.activeDispatchSession
+          : undefined;
+      const page = metadataSession
+        ? await metadataSession.getPageWithMetadata?.(next, set)
+        : undefined;
+      const rows = page
+        ? page.rows
+        : historicalRef || result?.localResult
           ? await this.federatedQuery.getPage(
               next,
               set,
@@ -11060,37 +12048,32 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           : await this.activeDispatchSession?.getPage?.(next, set);
       if (!rows) throw new Error('The result pages are unavailable.');
       const current = this.runResult();
-      if (
-        selection === this.historySelection &&
-        set === this.relatedResultSet() &&
-        current === result
-      ) {
-        if (rows.length === 0 && next > 0) {
-          this.resultPageRows.set(previousRows);
+      if (!current || !pageRequestCurrent()) return;
+      if (rows.length === 0 && next > 0) {
+        this.resultPageRows.set(previousRows);
+        this.runResult.set(
+          page
+            ? this.resultWithPageMetadata(current, page)
+            : {
+                ...current,
+                totalRows: next * this.resultPageSize,
+                hasMore: false,
+              },
+        );
+      } else {
+        this.resultPageIndex.set(next);
+        this.resultPageRows.set(rows);
+        if (page)
+          this.runResult.set(this.resultWithPageMetadata(current, page));
+        else if (current.hasMore && rows.length < this.resultPageSize)
           this.runResult.set({
             ...current,
-            totalRows: next * this.resultPageSize,
+            totalRows: next * this.resultPageSize + rows.length,
             hasMore: false,
           });
-        } else {
-          this.resultPageIndex.set(next);
-          this.resultPageRows.set(rows);
-          if (current.hasMore && rows.length < this.resultPageSize)
-            this.runResult.set({
-              ...current,
-              totalRows: next * this.resultPageSize + rows.length,
-              hasMore: false,
-            });
-        }
       }
     } catch (error) {
-      const current = this.runResult();
-      if (
-        selection !== this.historySelection ||
-        set !== this.relatedResultSet() ||
-        current !== result
-      )
-        return;
+      if (!pageRequestCurrent()) return;
       this.resultPageRows.set(previousRows);
       this.runError.set(
         error instanceof Error ? error.message : 'Cannot load result page.',
@@ -11099,6 +12082,24 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       if (requestGeneration === this.resultPageRequestGeneration)
         this.resultPageLoading.set(false);
     }
+  }
+
+  /**
+   * Applies the runtime's atomic page metadata without mutating the previous
+   * immutable result. `totalRows` is the admitted total on a final page; while
+   * more pages remain the known total is left untouched.
+   */
+  private resultWithPageMetadata(
+    current: FederatedQueryResult,
+    page: QueryResultPage,
+  ): FederatedQueryResult {
+    return {
+      ...current,
+      hasMore: page.hasMore,
+      truncated: page.truncated,
+      limitations: page.limitations,
+      ...(page.totalRows !== undefined ? { totalRows: page.totalRows } : {}),
+    };
   }
 
   public async refreshLocalHistory(): Promise<void> {
@@ -11412,6 +12413,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.currentResultTargetIdentity() === targetIdentity;
     const projectRef = this.project?.ref;
     if (!projectRef) return;
+    // A recorded-snapshot replay is a different execution than the live run
+    // that failed; it never publishes a live completion fact.
+    const activity =
+      request.mode === 'live'
+        ? this.captureQueryCompletionActivity(projectRef, request.queryId)
+        : undefined;
     const session = this.queryDispatch.start({
       projectRef,
       definition: executedDefinition,
@@ -11455,6 +12462,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.queryRunTiming.set(timing);
         this.commitSuccessfulResult(response, executedDefinition, timing);
         this.running.set(false);
+        // Publish after the local running state settles so a listener observes
+        // the same ordinary settled page state a no-listener run would.
+        this.publishQueryCompleted(activity, response);
       })
       .catch((err: unknown) => {
         if (current()) this.handleRunError(err, request, requestScope);

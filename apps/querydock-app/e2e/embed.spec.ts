@@ -442,3 +442,213 @@ test('embed: running native PostgreSQL remains cancellable and enforces the real
     'DO $loop$ BEGIN LOOP PERFORM 1; END LOOP; END $loop$;',
   );
 });
+
+// ---- Account-free hash-carried embed (/sql/embed#…) ----
+const HASH_EMBED =
+  "/sql/embed#engine=sqlite&title=Ships+%26+%3Cb%3Etonnage%3C%2Fb%3E&schema=CREATE+TABLE+ship(name+TEXT,+tons+INTEGER);&seed=INSERT+INTO+ship+VALUES('Aurora',+7),('Brig',+3),('Clipper',+12);&query=SELECT+name,+tons+FROM+ship+WHERE+tons+%3E+:min+ORDER+BY+tons+DESC&p.min:number=5";
+const hashParent = (target: string) =>
+  `${process.env['QUERYDOCK_EMBED_PARENT']}/?path=${encodeURIComponent(target)}`;
+const shot = (name: string) =>
+  process.env['QUERYDOCK_EMBED_SHOTS']
+    ? `${process.env['QUERYDOCK_EMBED_SHOTS']}/${name}`
+    : test.info().outputPath(name);
+
+for (const theme of ['light', 'dark'] as const)
+  test(`hash embed: cross-site ${theme} frame reads only its fragment and runs only on request`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error('Missing owned edge origin');
+    await page.emulateMedia({ colorScheme: theme });
+    const requests: { url: string; method: string }[] = [];
+    context.on('request', (r) =>
+      requests.push({ url: r.url(), method: r.method() }),
+    );
+    let workers = 0;
+    page.on('worker', () => workers++);
+    await page.goto(hashParent(HASH_EMBED));
+    expect(new URL(page.url()).origin).not.toBe(baseURL);
+    const frame = page.frameLocator('iframe');
+    await expect(frame.getByRole('heading', { level: 1 })).toHaveText(
+      'Ships & <b>tonnage</b>',
+    );
+    await expect(frame.locator('b, img')).toHaveCount(0);
+    await expect(frame.locator('pre.query')).toHaveText(
+      'SELECT name, tons FROM ship WHERE tons > :min ORDER BY tons DESC',
+    );
+    await expect(
+      frame.getByText('Nothing runs until you press Run.'),
+    ).toBeVisible();
+    await expect(
+      frame.getByRole('link', { name: 'Open in QueryDock' }),
+    ).toHaveAttribute(
+      'href',
+      'https://querydock.run' + HASH_EMBED.replace('/embed', '/'),
+    );
+    await expect(
+      frame.getByRole('button', { name: /save|sign|share|fork|delete/i }),
+    ).toHaveCount(0);
+    const child = page.frames().find((f) => f.url().includes('/sql/embed'));
+    if (!child) throw new Error('Missing hash embed frame');
+    expect(
+      await child.evaluate(() =>
+        document.documentElement.classList.contains('ion-palette-dark'),
+      ),
+    ).toBe(theme === 'dark');
+    expect(workers).toBe(0);
+    await page.screenshot({
+      path: shot(`hash-embed-${theme}-before-run.png`),
+      fullPage: true,
+    });
+    const min = frame.locator('.parameters input[type=text]');
+    await expect(min).toHaveValue('5');
+    await min.fill('2');
+    await frame.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(frame.locator('tbody tr')).toHaveCount(3, { timeout: 65000 });
+    await expect(frame.locator('tbody tr').first()).toContainText('Clipper');
+    await expect(frame.locator('tbody')).toContainText('Brig');
+    expect(workers).toBe(1);
+    await page.screenshot({
+      path: shot(`hash-embed-${theme}-after-run.png`),
+      fullPage: true,
+    });
+    expect(
+      await child.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    expect(
+      await child.evaluate(
+        () => (window as unknown as { __embedStores: string[] }).__embedStores,
+      ),
+    ).toEqual([]);
+    const parentOrigin = new URL(process.env['QUERYDOCK_EMBED_PARENT'] ?? '')
+      .origin;
+    expect(
+      requests.filter(
+        (r) =>
+          r.method !== 'GET' ||
+          /\/api\/|identitytoolkit|securetoken|auth\.sneat|apis\.google|googletagmanager|google-analytics/.test(
+            r.url,
+          ) ||
+          (!r.url.startsWith(baseURL + '/') &&
+            !r.url.startsWith(parentOrigin + '/')),
+      ),
+    ).toEqual([]);
+    expect(
+      requests.some((r) =>
+        /Aurora|INSERT|tonnage|engine=/.test(r.url.replace(/\?path=.*/, '')),
+      ),
+    ).toBe(false);
+    // A writer edits the iframe source: the frame re-reads it and runs nothing.
+    await page.evaluate(() => {
+      const iframe = document.querySelector('iframe') as HTMLIFrameElement;
+      iframe.src = iframe.src.replace(
+        /query=[^&]*/,
+        'query=SELECT+count(*)+AS+ships+FROM+ship',
+      );
+    });
+    await expect(frame.locator('pre.query')).toHaveText(
+      'SELECT count(*) AS ships FROM ship',
+    );
+    await expect(frame.locator('tbody')).toHaveCount(0);
+    expect(workers).toBe(1);
+  });
+
+test('hash embed: malformed, unsupported and oversized fragments are explained and never run', async ({
+  page,
+}) => {
+  let workers = 0;
+  page.on('worker', () => workers++);
+  for (const [target, expected] of [
+    ['/sql/embed', /no example in its link/],
+    ['/sql/embed#engine=mysql&query=SELECT+1', /Unsupported engine "mysql"/],
+    [
+      '/sql/embed#engine=sqlite&query=1&query=2',
+      /"query" appears more than once/,
+    ],
+    [
+      '/sql/embed#engine=postgres&v=9&query=1',
+      /Unsupported PostgreSQL version "9"/,
+    ],
+    [
+      '/sql/embed#engine=sqlite&query=:x&p.x:number=many',
+      /p\.x:number needs a number/,
+    ],
+  ] as const) {
+    await page.goto(hashParent(target));
+    const frame = page.frameLocator('iframe');
+    await expect(frame.getByRole('alert')).toContainText(expected);
+    await expect(
+      frame.getByRole('button', { name: 'Run', exact: true }),
+    ).toHaveCount(0);
+  }
+  await page.evaluate(() => {
+    const iframe = document.querySelector('iframe') as HTMLIFrameElement;
+    iframe.src = new URL(
+      '/sql/embed#engine=sqlite&query=' + 'x'.repeat(140 * 1024),
+      iframe.src,
+    ).href;
+  });
+  await expect(page.frameLocator('iframe').getByRole('alert')).toContainText(
+    '128 KiB limit',
+  );
+  expect(workers).toBe(0);
+});
+
+test('hash embed: the edge frames exactly /sql/embed, noindex, and denies everything else', async ({
+  baseURL,
+  request,
+}) => {
+  for (const target of ['/sql/embed', '/sql/embed/']) {
+    const response = await request.get(baseURL + target);
+    expect(response.status()).toBe(200);
+    expect(response.headers()['x-frame-options']).toBeUndefined();
+    expect(response.headers()['content-security-policy']).toContain(
+      'frame-ancestors *',
+    );
+    expect(response.headers()['content-security-policy']).not.toMatch(
+      /auth.sneat|apis.google|googletagmanager/,
+    );
+    expect(response.headers()['x-robots-tag']).toBe('noindex');
+  }
+  for (const target of ['/sql/embed/x', '/sql/', '/sql/embeds']) {
+    const response = await request.get(baseURL + target);
+    expect(response.headers()['x-frame-options'], target).toBe('DENY');
+  }
+});
+
+test('hash embed: Open in QueryDock target imports the same fragment as a new local draft without running', async ({
+  page,
+}) => {
+  let workers = 0;
+  page.on('worker', () => workers++);
+  await page.goto('/sql/');
+  await expect(page.locator('.title-field input')).toBeVisible();
+  await page.locator('.title-field input').fill('Keep my existing draft');
+  await expect(page.locator('.save-footer')).toContainText(/saved/i);
+  const options = page
+    .locator('.workspace-controls ion-select')
+    .first()
+    .locator('ion-select-option');
+  const count = await options.count();
+  await page.goto(HASH_EMBED.replace('/sql/embed', '/sql/'));
+  await expect(page.locator('.title-field input')).toHaveValue(
+    'Ships & <b>tonnage</b>',
+  );
+  await expect(
+    page.getByText(
+      'Query opened locally. Nothing has run; your other drafts are preserved.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(options).toHaveCount(count + 1);
+  await expect(
+    options.filter({ hasText: 'Keep my existing draft' }),
+  ).toHaveCount(1);
+  expect(new URL(page.url()).hash).not.toContain('engine=');
+  expect(workers).toBe(0);
+});

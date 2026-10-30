@@ -8,6 +8,9 @@ import {
 } from './query-fragment';
 import { WebsiteAnalytics } from './website-analytics/website-analytics';
 import { WebsiteConsentComponent } from './website-analytics/website-consent.component';
+import { ImproveItFeedbackComponent } from '@datatug/product-profiles';
+import { productFeedbackAllowed, QUERYDOCK_FEEDBACK } from './product-feedback';
+import { ThemeService, ThemeSwitcherComponent } from '@datatug/query-ui/theme';
 import { LocalWorkspaceController } from '@datatug/querydock-ui/controller';
 import { LocalWorkspaceComponent } from '@datatug/querydock-ui/workspace';
 import { assertSafeAuthLocation } from './publishing/auth-location';
@@ -23,6 +26,7 @@ import {
   signal,
   effect,
   untracked,
+  viewChild,
 } from '@angular/core';
 import {
   AlertController,
@@ -31,6 +35,7 @@ import {
   IonCardContent,
   IonItemDivider,
   IonLabel,
+  IonModal,
 } from '@ionic/angular';
 import {
   IndexedDbQueryDockDraftRepository,
@@ -38,7 +43,13 @@ import {
   exportSnapshot,
   snapshotDigest,
 } from '@datatug/querydock';
-import { iframeMarkup } from './embed/route';
+import { EmbedDialogComponent } from './embed/embed-dialog.component';
+import {
+  EmbedFragmentError,
+  decodeEmbedFragment,
+  hasReadableEmbed,
+  withoutEmbedFields,
+} from './embed/fragment';
 import { SAMPLE_SNAPSHOT, blankSnapshot } from './sample';
 import { EXAMPLES } from './examples';
 import { CURATED_ROUTE, readCuratedExample } from './curated-examples';
@@ -92,24 +103,51 @@ export const QUERYDOCK_WORKSPACE =
 @Component({
   selector: 'querydock-root',
   imports: [
+    ThemeSwitcherComponent,
     WebsiteConsentComponent,
+    ImproveItFeedbackComponent,
     LocalWorkspaceComponent,
     IonButton,
     IonCard,
     IonCardContent,
     IonItemDivider,
     IonLabel,
+    IonModal,
+    EmbedDialogComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App extends LocalWorkspaceController {
+  readonly feedbackConfig = QUERYDOCK_FEEDBACK;
+  private readonly feedbackPageAllowed = signal(
+    productFeedbackAllowed(location),
+  );
+  readonly feedbackAllowed = this.feedbackPageAllowed.asReadonly();
+  private readonly feedbackAuthentication = signal(false);
+  readonly feedbackAuthActive = this.feedbackAuthentication.asReadonly();
+  private readonly feedbackView = viewChild(ImproveItFeedbackComponent);
+  readonly feedbackEligibility = () =>
+    this.feedbackAllowed() &&
+    !this.feedbackAuthActive() &&
+    productFeedbackAllowed(location);
+  readonly theme = inject(ThemeService);
+  readonly themeLabels = computed(() =>
+    this.locale() === 'ru'
+      ? {
+          name: 'Цветовая тема',
+          light: 'Светлая',
+          dark: 'Тёмная',
+          auto: 'Системная',
+        }
+      : { name: 'Colour theme', light: 'Light', dark: 'Dark', auto: 'System' },
+  );
   readonly websiteAnalytics = new WebsiteAnalytics(window, document);
   readonly examples = EXAMPLES;
   readonly examplesView = signal(/\/examples\/$/.test(location.pathname));
   readonly homepage = signal(
-    /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+    location.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
       location.pathname,
     ),
   );
@@ -169,6 +207,19 @@ export class App extends LocalWorkspaceController {
   });
   readonly publicNotice = signal('');
   readonly copiedLink = signal('');
+  readonly embedOpen = signal(false);
+  readonly embedInvalid = computed(
+    () =>
+      !this.workspace.ready() ||
+      !!this.workspace.validationError() ||
+      this.hasParameterError(),
+  );
+  /** The existing exact-digest check: only an unchanged saved revision gets a short link. */
+  readonly embedShortUrl = computed(() =>
+    this.embedInvalid()
+      ? null
+      : (this.publication.shareReceipt()?.canonicalUrl ?? null),
+  );
   readonly curatedError = signal(false);
   readonly pendingDeletions = computed(() =>
     Object.entries(this.publication.metadata()).flatMap(([localId, data]) =>
@@ -343,6 +394,7 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:hashchange')
   onQueryHashChange(): void {
+    this.updateFeedbackAllowed();
     if (
       sourceAddress(location.href) === this.#querySource &&
       this.#queryRouteReady
@@ -486,9 +538,9 @@ export class App extends LocalWorkspaceController {
     super.selectFiddle(id);
     this.reconcileQuerySelection(before);
   }
-  override async deleteFiddle(): Promise<void> {
+  override async deleteFiddle(id = this.workspace.drafts.activeDraft().id): Promise<void> {
     const before = this.querySelectionKey();
-    await super.deleteFiddle();
+    await super.deleteFiddle(id);
     this.reconcileQuerySelection(before);
   }
   override async importFile(
@@ -520,6 +572,7 @@ export class App extends LocalWorkspaceController {
     const authQueryId = this.snapshot().activeQueryId;
     let removedQuery = false;
     this.#authActive = true;
+    this.setFeedbackAuthentication(true);
     try {
       const q = fragmentValues(location.hash, 'q');
       if (
@@ -546,6 +599,7 @@ export class App extends LocalWorkspaceController {
       return await this.#login(this.locale());
     } finally {
       this.#authActive = false;
+      this.setFeedbackAuthentication(false);
       if (
         (removedQuery || this.snapshot().activeQueryId !== authQueryId) &&
         sourceAddress(location.href) === authSource &&
@@ -554,44 +608,56 @@ export class App extends LocalWorkspaceController {
         this.writeQueryFragment();
     }
   }
+  private setFeedbackAuthentication(active: boolean): void {
+    this.feedbackAuthentication.set(active);
+    if (active) this.feedbackView()?.cancel();
+  }
+  private updateFeedbackAllowed(): void {
+    const allowed = productFeedbackAllowed(location);
+    this.feedbackPageAllowed.set(allowed);
+    if (!allowed) this.feedbackView()?.cancel();
+  }
   private applyLocalRoute(): void {
+    this.updateFeedbackAllowed();
     this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
-    if (match) {
-      this.locale.set(match[1] as 'en' | 'ru');
-      document.documentElement.lang = match[1];
-    }
-    if (match) {
-      document
-        .querySelector('link[rel="canonical"]')
-        ?.setAttribute('href', `https://querydock.run${location.pathname}`);
-      for (const alternate of document.querySelectorAll(
-        'link[rel="alternate"][hreflang]',
-      )) {
-        const language = alternate.getAttribute('hreflang');
-        if (language === 'en' || language === 'ru')
-          alternate.setAttribute(
-            'href',
-            `https://querydock.run${location.pathname.replace(/^\/(en|ru)\//, `/${language}/`)}`,
-          );
+    const home = location.pathname === '/' || /^\/(en|ru)\/$/.test(location.pathname);
+    if (match || location.pathname === '/') {
+      this.locale.set(match?.[1] === 'ru' ? 'ru' : 'en');
+      document.documentElement.lang = this.locale();
+      const canonical = home && this.locale() === 'en' ? '/' : location.pathname;
+      const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+        ?? document.head.appendChild(document.createElement('link'));
+      canonicalLink.rel = 'canonical';
+      canonicalLink.href = `https://querydock.run${canonical}`;
+      for (const language of ['en', 'ru', 'x-default']) {
+        const alternate = document.querySelector<HTMLLinkElement>(`link[rel="alternate"][hreflang="${language}"]`)
+          ?? document.head.appendChild(document.createElement('link'));
+        const targetLocale = language === 'ru' ? 'ru' : 'en';
+        const path = home ? (targetLocale === 'en' ? '/' : '/ru/')
+          : location.pathname.replace(/^\/(en|ru)\//, `/${targetLocale}/`);
+        alternate.rel = 'alternate';
+        alternate.hreflang = language;
+        alternate.href = `https://querydock.run${path}`;
       }
-      document
-        .querySelector('meta[property="og:url"]')
-        ?.setAttribute('content', `https://querydock.run${location.pathname}`);
+      const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]')
+        ?? document.head.appendChild(document.createElement('meta'));
+      ogUrl.setAttribute('property', 'og:url');
+      ogUrl.content = `https://querydock.run${canonical}`;
     }
     this.examplesView.set(/\/examples\/$/.test(location.pathname));
-    this.homepage.set(
-      /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
-        location.pathname,
-      ),
-    );
+    this.homepage.set(home || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(location.pathname));
+    const engine = /^\/(en|ru)\/sql\/(postgres|sqlite|duckdb)\/run\/$/.exec(location.pathname)?.[2];
+    const engineName = engine === 'postgres' ? 'PostgreSQL' : engine === 'sqlite' ? 'SQLite' : 'DuckDB';
     document.title = this.examplesView()
-      ? this.locale() === 'ru'
-        ? 'Примеры SQL — QueryDock'
-        : 'SQL examples — QueryDock'
-      : this.locale() === 'ru'
-        ? 'QueryDock — ваша гавань для SQL'
-        : 'QueryDock — your harbour for SQL';
+      ? this.locale() === 'ru' ? 'Бесплатные примеры SQL — QueryDock' : 'Free SQL examples — QueryDock'
+      : engine
+        ? this.locale() === 'ru' ? `${engineName} — бесплатная SQL-песочница QueryDock` : `Free ${engineName} playground — QueryDock`
+        : this.locale() === 'ru' ? 'Бесплатная SQL-песочница — QueryDock' : 'Free SQL playground — QueryDock';
+    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]')
+      ?? document.head.appendChild(document.createElement('meta'));
+    ogTitle.setAttribute('property', 'og:title');
+    ogTitle.content = document.title;
   }
   navigateLocal(examples: boolean, locale = this.locale()): void {
     // Retain all raw buffers in this mounted controller; no document reload.
@@ -599,7 +665,8 @@ export class App extends LocalWorkspaceController {
     this.#publicReadController?.abort();
     this.#handoffGeneration++;
     this.#handoffController?.abort();
-    history.pushState(null, '', `/${locale}/${examples ? 'examples/' : ''}`);
+    const path = examples ? `/${locale}/examples/` : locale === 'en' ? '/' : '/ru/';
+    history.pushState(null, '', path);
     this.applyLocalRoute();
     this.acceptQueryRoute();
   }
@@ -732,7 +799,14 @@ export class App extends LocalWorkspaceController {
   saveOnline(): void {
     void this.publication.save(() => this.confirm(this.p('unlisted')));
   }
-  async shareOnline(embed = false): Promise<void> {
+  openEmbed(): void {
+    this.embedOpen.set(true);
+  }
+  /** Signed-in Save first from the Embed dialog: the existing flow, including its confirmation. */
+  saveForShortLink(): void {
+    if (this.signedIn()) this.saveOnline();
+  }
+  async shareOnline(): Promise<void> {
     this.publicNotice.set('');
     try {
       const frame = this.snapshot(),
@@ -749,13 +823,9 @@ export class App extends LocalWorkspaceController {
         this.workspace.validationError()
       )
         throw new Error(this.p('needsSave'));
-      await navigator.clipboard.writeText(
-        embed
-          ? iframeMarkup(saved.canonicalUrl, frame.title)
-          : saved.canonicalUrl,
-      );
+      await navigator.clipboard.writeText(saved.canonicalUrl);
       this.copiedLink.set(saved.canonicalUrl);
-      this.publicNotice.set(this.p(embed ? 'embedCopied' : 'copied'));
+      this.publicNotice.set(this.p('copied'));
     } catch (error) {
       this.publicNotice.set(
         error instanceof Error ? error.message : this.t('failed'),
@@ -827,6 +897,19 @@ export class App extends LocalWorkspaceController {
         );
       return;
     }
+    const workspacePath = /^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname);
+    if (workspacePath && hasReadableEmbed(location.hash)) {
+      // Embed "Open in QueryDock" carries the same readable fragment.
+      const hash = location.hash;
+      await this.openIncoming(
+        async (signal) =>
+          // Inside the import fence: an oversized link fails as a message.
+          (await decodeEmbedFragment(withFragmentValue(hash, 'q'), signal))
+            .snapshot,
+        true,
+      );
+      return;
+    }
     let portable: string | undefined;
     try {
       portable = incomingSnapshotFragment(location.hash);
@@ -836,7 +919,7 @@ export class App extends LocalWorkspaceController {
       );
       return;
     }
-    if (/^(?:\/(?:en|ru))?\/sql\/?$/.test(location.pathname) && portable) {
+    if (workspacePath && portable) {
       const snapshotFragment = portable;
       await this.openIncoming(
         (signal) => decodeSnapshotFragment(snapshotFragment, signal),
@@ -949,7 +1032,7 @@ export class App extends LocalWorkspaceController {
             '',
             location.pathname +
               location.search +
-              withFragmentValue(location.hash, 's'),
+              withoutEmbedFields(location.hash),
           );
           this.#querySource = sourceAddress(location.href);
         } else
@@ -975,18 +1058,22 @@ export class App extends LocalWorkspaceController {
             : 'Local saving is not confirmed. Keep the original link and download JSON.',
         );
       }
-    } catch {
+    } catch (error) {
       if (
         generation !== this.#publicRead ||
         sourceAddress(address) !== sourceAddress(location.href)
       )
         return;
       this.curatedError.set(!portable);
+      // A readable embed link names the exact field or limit that failed.
+      const detail =
+        error instanceof EmbedFragmentError ? ' ' + error.message : '';
       this.publicNotice.set(
         portable
-          ? this.locale() === 'ru'
-            ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
-            : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.'
+          ? (this.locale() === 'ru'
+              ? 'Не удалось открыть ссылку. Проверьте формат и поддерживаемую версию движка. Черновики не изменены.'
+              : 'Unable to open this link. Check its format and supported engine version. Your drafts are unchanged.') +
+              detail
           : this.locale() === 'ru'
             ? 'Не удалось загрузить пример. Повторите загрузку или создайте новый запрос. Черновики не изменены.'
             : 'Unable to load this example. Retry or start a new query. Your drafts are unchanged.',

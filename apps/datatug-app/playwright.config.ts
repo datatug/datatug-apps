@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import {
+  DEMODB_LIVE_MODE,
+  GITHUB_LIVE_MODE,
   demodbChromiumLaunch,
   demodbReporter,
   demodbServerEnv,
@@ -8,6 +10,9 @@ import {
 // Specs import `test` from ./e2e/helpers/demodb-guard, which serves *.demodb.dev from local fixtures (the app downloads
 // chinook.sqlite itself) and fails a test that sends a live request.
 const e2ePort = process.env.DATATUG_E2E_PORT || '4200';
+// Offline lanes run the compressed e2e preview build behind the owned static preview. Explicit live runs keep
+// the developer server because the preview refuses every public OVDB route instead of forwarding.
+const liveDevServer = DEMODB_LIVE_MODE || GITHUB_LIVE_MODE;
 
 export default defineConfig({
   testDir: './e2e',
@@ -15,10 +20,10 @@ export default defineConfig({
   // run it through playwright.sso.config.ts or the Keycloak profile instead.
   // error-dialog.spec.ts (S167) needs the PRODUCTION build configuration
   // (real Sentry DSN, non-"localhost" hostname) to mean anything — this
-  // config's webServer always serves `serve:development` on "localhost",
-  // where Sentry capture is unconditionally skipped
-  // (`ErrorLoggerService.logError()`), so running it here would pass
-  // vacuously rather than proving anything. Run it through
+  // config's offline webServer keeps the DEVELOPMENT environment and serves
+  // the e2e preview build on "localhost", where Sentry capture is
+  // unconditionally skipped (`ErrorLoggerService.logError()`), so running it
+  // here would pass vacuously rather than proving anything. Run it through
   // playwright.error-dialog.config.ts instead. demo-handoff.spec.ts (G-0) is
   // the same: it asserts what the PRODUCTION build reports to Sentry and
   // analytics, so it has its own config (playwright.demo-handoff.config.ts).
@@ -63,6 +68,14 @@ export default defineConfig({
     // pinned commits and all three browsers: playwright.challenges.config.ts
     // (CI target e2e-challenges). Its specs never run under this config.
     'challenges/**',
+    // Real CouchDB/PostgREST/libSQL services behind Docker global setup: the
+    // dedicated e2e-browser-providers job and
+    // playwright.browser-providers.config.ts own these specs.
+    'browser-providers/**',
+    // PRODUCTION public-route transfer budget: its own production build and
+    // preview (playwright.public-payload.config.ts, CI target e2e-public-payload).
+    // A development/e2e-optimized transfer number would be meaningless.
+    'public-route-payload.spec.ts',
   ],
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
@@ -99,17 +112,33 @@ export default defineConfig({
   },
   // Shared by every project below, including "journey": the app resolves
   // which agent to talk to at runtime from the `:storeId` URL segment (see
-  // e2e/README.md), so the journey project needs no dev-server instance or
+  // e2e/README.md), so the journey project needs no app-server instance or
   // env var of its own — it reuses this one and navigates to a URL that
   // names its own agent's host:port.
-  webServer: {
-    // Acceptance does not edit templates; avoid template-HMR bootstrap requests.
-    command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort} --hmr=false`,
-    url: `http://localhost:${e2ePort}`,
-    reuseExistingServer: !process.env.CI,
-    env: demodbServerEnv,
-    timeout: 120_000,
-  },
+  webServer: liveDevServer
+    ? {
+        // Explicit live modes need the developer server's OVDB transport. DEMODB_E2E_MODE=live and
+        // GITHUB_E2E_MODE=live are manual lanes only; an unset mode never reaches this branch.
+        command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort} --hmr=false`,
+        url: `http://localhost:${e2ePort}`,
+        reuseExistingServer: !process.env.CI,
+        env: demodbServerEnv,
+        timeout: 120_000,
+      }
+    : {
+        // Offline lanes build once (development environment, generated build-info/license, unoptimized scripts
+        // so Angular dev metadata stays available, external hidden maps) and serve it through the owned
+        // foreground static preview. The preview binds loopback only, answers cold routes from index.html, and
+        // refuses public OVDB routes instead of forwarding them.
+        command: `pnpm nx run datatug-app:build:e2e-optimized && node tools/serve-datatug-preview.mjs`,
+        cwd: '../..',
+        // Readiness uses the literal loopback address so the probe cannot pick ::1; the browser-side
+        // baseURLs stay the required localhost/datatug.localhost hostnames.
+        url: `http://127.0.0.1:${e2ePort}`,
+        reuseExistingServer: !process.env.CI,
+        env: { ...demodbServerEnv, DATATUG_E2E_PORT: e2ePort },
+        timeout: 120_000,
+      },
   projects: [
     {
       name: 'chromium',
@@ -148,6 +177,10 @@ export default defineConfig({
         'journey/**',
         // Own production preview, pins and browser matrix (see the top-level list).
         'challenges/**',
+        // Dedicated e2e-browser-providers job owns their real services (see the top-level list).
+        'browser-providers/**',
+        // Dedicated production build and preview (see the top-level list).
+        'public-route-payload.spec.ts',
       ],
       use: {
         ...devices['Desktop Chrome'],

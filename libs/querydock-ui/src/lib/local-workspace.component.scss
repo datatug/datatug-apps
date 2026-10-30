@@ -1,23 +1,10 @@
 :host {
   display: block;
   color: var(--ion-text-color);
-  --ion-background-color: #0b111b;
-  --ion-text-color: #e6edf5;
-  --ion-card-background: #0f1724;
-  --ion-item-background: #0f1724;
-  --ion-toolbar-background: #0f1724;
-  --ion-color-light: #192537;
-  --ion-color-light-rgb: 25, 37, 55;
-  --ion-color-light-contrast: #e6edf5;
-  --ion-color-primary: #ff9a4d;
-  --ion-color-primary-rgb: 255, 154, 77;
-  --ion-color-primary-contrast: #201207;
-  --ion-color-primary-shade: #e68944;
-  --ion-color-primary-tint: #ffa45f;
 }
 ion-toolbar {
-  --background: #0f1724;
-  --color: #e6edf5;
+  --background: var(--ion-color-light);
+  --color: var(--ion-text-color);
 }
 .brand-mark,
 .brand-suffix {
@@ -81,7 +68,7 @@ ion-card-content {
 ion-card {
   margin: 0 0 0.65rem;
   box-shadow: none;
-  border: 1px solid #263347;
+  border: 1px solid var(--qd-border);
   border-radius: 0.5rem;
 }
 ion-item-divider {
@@ -129,7 +116,7 @@ sneat-datatug-sql {
   line-height: 1.5;
 }
 .privacy strong {
-  color: #8fe0a6;
+  color: var(--qd-success);
 }
 .query-tabs {
   display: flex;
@@ -153,7 +140,7 @@ sneat-datatug-sql {
   align-items: center;
   gap: 0.3rem;
   padding: 0.25rem;
-  border-top: 1px solid #263347;
+  border-top: 1px solid var(--qd-border);
 }
 .parameter-row > strong {
   flex: 0 1 6rem;
@@ -202,8 +189,8 @@ sneat-datatug-sql {
   min-width: 0;
   max-width: 100%;
   overflow: auto;
-  background: white;
-  color: #1f2937;
+  background: var(--ion-card-background);
+  color: var(--ion-text-color);
 }
 .chart-fields > ion-item {
   flex: 1 1 12rem;
@@ -246,69 +233,8 @@ sneat-datatug-sql {
   align-items: center;
   gap: 0.5rem;
 }
-.save-footer {
-  display: flex;
-  flex-wrap: nowrap;
-  justify-content: space-between;
-  align-items: center;
-  position: relative;
-  height: 44px;
-  gap: 0.75rem;
-  padding: 0 0.75rem;
-  background: #173e49;
-  color: #f4f8f1;
-  border-top: 1px solid #0c2c39;
-  box-shadow: 0 -3px 12px #0b24362b;
-  font-size: 0.85rem;
-}
-.storage-summary {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.storage-summary.error {
-  color: #ffd27f;
-}
-.storage-summary:focus-visible {
-  outline: 2px solid currentColor;
-}
-.storage-details {
-  position: absolute;
-  bottom: calc(100% + 0.4rem);
-  left: 0.75rem;
-  width: min(30rem, calc(100% - 1.5rem));
-  max-height: 60vh;
-  overflow: auto;
-  padding: 0.8rem;
-  border: 1px solid var(--ion-color-light);
-  border-radius: 0.4rem;
-  background: var(--ion-card-background);
-  color: var(--ion-text-color);
-  box-shadow: 0 4px 20px #0004;
-}
-.storage-details p {
-  line-height: 1.5;
-  margin: 0 0 0.75rem;
-}
-.footer-run {
-  --background: #e8b943;
-  --color: #203e45;
-  flex: none;
-  min-height: 44px;
-  height: 44px;
-  margin: 0;
-}
-.save-footer details {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.results-card {
+  scroll-margin-top: 2.5rem;
 }
 @media (max-width: 1100px) {
   .workbench {
@@ -356,7 +282,7 @@ sneat-datatug-sql {
 
 ion-segment-button {
   --color: var(--local-workspace-muted-color, #bdcadc);
-  --color-checked: #ff9a4d;
+  --color-checked: var(--ion-color-primary);
 }
 
 .publication-panel {
@@ -376,4 +302,62 @@ ion-segment-button {
 .engine-status ion-spinner {
   width: 1.2rem;
   height: 1.2rem;
+}
+
+.workspace-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 20rem) minmax(0, 1fr);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+  padding: 0.4rem 0.75rem;
+}
+.workspace-brand {
+  font-size: 1.15rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.workspace-brand-group { display: flex; align-items: center; min-width: 0; }
+.workspace-brand-group ion-button, .workspace-heading ion-buttons ion-button { min-height: 44px; }
+.workspace-heading ion-buttons {
+  justify-self: end;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.workspace-appearance {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  background: var(--ion-background-color);
+  color: var(--ion-text-color);
+}
+.snippet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.snippet-header .title-field { flex: 1 1 14rem; min-width: 0; }
+.snippet-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.snippet-actions ion-button { min-height: 44px; margin: 0; text-transform: none; }
+.action-compact { display: none; }
+// The homepage retains a sidebar above 720px; compact controls must use its remaining width.
+@media (max-width: 1100px) {
+  .workspace-heading { grid-template-columns: minmax(0, 1fr) 132px minmax(0, 1fr); gap: 0.25rem; padding-inline: 0.5rem; }
+  .workspace-appearance { justify-self: center; width: 132px; }
+  .workspace-brand { font-size: 1rem; }
+  .workspace-brand-group { gap: 0.25rem; }
+  .workspace-brand-group ion-button, .workspace-heading ion-buttons ion-button { min-width: 44px; margin: 0; --padding-start: 0.35rem; --padding-end: 0.35rem; }
+}
+@media (max-width: 720px) {
+  .workspace-brand { font-size: 0.75rem; }
+  .workspace-brand .brand-mark { display: none; }
+  .workspace-brand .brand-suffix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .snippet-header { display: block; }
+  .snippet-actions { margin-block: 0.25rem; }
+}
+@media (max-width: 360px) {
+  .workspace-brand .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .workspace-brand .brand-mark { display: inline; font-size: 1.1rem; margin: 0; }
 }

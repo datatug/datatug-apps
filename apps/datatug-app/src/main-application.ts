@@ -30,6 +30,7 @@ import {
   provideGithubRedirectCapture,
   provideGithubSignOutForget,
 } from './github-redirect-capture';
+import { provideHomeMemoryForget } from './home-memory-forget';
 import { TelegramAuthService } from '@sneat/auth-core';
 import {
   AUTH_PANEL_UI_CONFIG,
@@ -71,6 +72,8 @@ import { notFoundRoute, routes } from './app/datatug-app-routes';
 import { provideDatatugErrorLogger } from './app/errors/datatug-error-logger';
 import { datatugErrorHandler } from './app/errors/datatug-crash-handler';
 import { DatatugAppComponent } from './app/datatug-app.component';
+import { BROWSER_PROVIDER_FACTORIES } from '@datatug/browser-provider';
+import { productionBrowserProviderFactories } from './app/browser-providers/browser-provider-factories';
 import { configureAgGrid } from '@datatug/ag-grid';
 import { AG_GRID_LICENSE_KEY } from './ag-grid-license';
 import { buildInfo } from './build-info';
@@ -256,6 +259,8 @@ bootstrapApplication(DatatugAppComponent, {
     provideSneatAuthenticatedProviders(datatugAppEnvironmentConfig),
     // Sign-out and account switch remove the GitHub token (github-redirect-capture.ts).
     provideGithubSignOutForget(),
+    // Sign-out and account switch forget the Home page's remembered project count (home-memory-forget.ts).
+    provideHomeMemoryForget(),
     // DataTug: the shared AnalyticsService sends nothing without the same consent, never identifies, and starts no
     // PostHog of its own (register-posthog.ts is the one init, with the app's scrubber).
     provideConsentGatedAnalytics(
@@ -279,6 +284,12 @@ bootstrapApplication(DatatugAppComponent, {
     {
       provide: APP_INFO,
       useValue: { appId: 'datatug', appTitle: 'DataTug.app' },
+    },
+    // The real browser database providers offered by this production build.
+    // Each factory owns its merged DALgo adapter; the library ships none.
+    {
+      provide: BROWSER_PROVIDER_FACTORIES,
+      useValue: productionBrowserProviderFactories,
     },
     // Feeds the side menu's build-info footer — @sneat/components'
     // AppVersionComponent (`<sneat-app-version />`, wired in

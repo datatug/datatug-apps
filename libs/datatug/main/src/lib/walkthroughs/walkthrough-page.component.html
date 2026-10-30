@@ -1,0 +1,419 @@
+<ion-header>
+  <ion-toolbar>
+    <ion-buttons slot="start">
+      <ion-back-button
+        [defaultHref]="state.chapter() ? state.indexHref() : state.projectHref()"
+      />
+    </ion-buttons>
+    <ion-title>{{ title() }}</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content color="light">
+  <sneat-datatug-page-content>
+    @if (state.phase() === 'loading') {
+      <ion-card data-testid="walkthrough-loading">
+        <ion-item-divider color="light">
+          <ion-label>Loading walkthrough</ion-label>
+        </ion-item-divider>
+        <ion-card-content>
+          <p role="status">Reading the declaration from its project…</p>
+        </ion-card-content>
+      </ion-card>
+    } @else if (state.failure(); as failure) {
+      <sneat-datatug-notice-card
+        cardTitle="Walkthrough unavailable"
+        tone="danger"
+        icon="alert-circle-outline"
+        testId="walkthrough-failure"
+      >
+        <p role="alert">{{ failureMessage(failure) }}</p>
+        @if (failure.kind === 'declaration') {
+          @for (
+            issue of failure.issues;
+            track issue.code + issue.path + issue.message
+          ) {
+            <p>
+              <code>{{ issue.path || '/' }}</code> {{ issue.message }}
+            </p>
+          }
+        }
+        <a noticeActions [routerLink]="state.projectHref()">Back to project</a>
+      </sneat-datatug-notice-card>
+    } @else {
+      @if (state.storageWarning(); as warning) {
+        <sneat-datatug-notice-card
+          cardTitle="Walkthrough state in this tab"
+          tone="warning"
+          icon="save-outline"
+          testId="walkthrough-storage-warning"
+        >
+          <p role="status">{{ warning }}</p>
+        </sneat-datatug-notice-card>
+      }
+
+      @if (state.chapter(); as chapter) {
+        @switch (state.access()?.kind) {
+          @case ('sign-in') {
+            <sneat-datatug-notice-card
+              cardTitle="Sign in to open this chapter"
+              tone="warning"
+              icon="log-in-outline"
+              testId="walkthrough-access-signin"
+            >
+              <p>{{ chapter.requiresReason }}</p>
+              <p>
+                Signing in returns to this chapter. This tab keeps its
+                walkthrough progress; signing in does not make the declaring
+                project writable.
+              </p>
+              <ion-button noticeActions (click)="state.signIn()"
+                >Sign in</ion-button
+              >
+            </sneat-datatug-notice-card>
+            <p class="walkthrough-links">
+              <a [routerLink]="state.indexHref()">Walkthrough index</a>
+              @if (state.previousChapter(); as previous) {
+                <a [routerLink]="chapterHref(previous.id)">
+                  Previous: {{ previous.title }}
+                </a>
+              }
+            </p>
+          }
+          @case ('training-copy') {
+            <sneat-datatug-notice-card
+              cardTitle="Training copy needed"
+              tone="warning"
+              icon="copy-outline"
+              testId="walkthrough-access-copy"
+            >
+              <p>{{ chapter.requiresReason }}</p>
+              @if (state.trainingCopy(); as copy) {
+                @switch (copy.kind) {
+                  @case ('none') {
+                    <p>
+                      This chapter opens only in your own copy of the declaring
+                      project. The copy keeps the walkthrough, assets and their
+                      ids; the declaration stays read from the original project.
+                    </p>
+                    <ion-button
+                      noticeActions
+                      [disabled]="state.trainingCopyBusy()"
+                      (click)="state.requestTrainingCopy()"
+                      >Clone project</ion-button
+                    >
+                  }
+                  @case ('unavailable') {
+                    <p>{{ copy.message }}</p>
+                    <p>
+                      <small>Unavailable until: {{ copy.ownerDependency }}</small>
+                    </p>
+                  }
+                  @case ('ready') {
+                    <p>
+                      A ready copy exists, but this page is not that copy's
+                      chapter address, so the chapter was not opened here.
+                    </p>
+                  }
+                }
+              } @else {
+                <p role="status">Checking for a ready training copy…</p>
+              }
+            </sneat-datatug-notice-card>
+            <p class="walkthrough-links">
+              <a [routerLink]="state.indexHref()">Walkthrough index</a>
+              @if (state.previousChapter(); as previous) {
+                <a [routerLink]="chapterHref(previous.id)">
+                  Previous: {{ previous.title }}
+                </a>
+              }
+            </p>
+          }
+          @case ('unknown-requirement') {
+            <sneat-datatug-notice-card
+              cardTitle="This chapter needs a newer version"
+              tone="danger"
+              icon="alert-circle-outline"
+              testId="walkthrough-access-unknown"
+            >
+              <p role="alert">
+                This chapter declares an access requirement this version of
+                DataTug does not know, so it was not opened.
+              </p>
+              <a noticeActions [routerLink]="state.indexHref()"
+                >Walkthrough index</a
+              >
+            </sneat-datatug-notice-card>
+          }
+          @case ('allowed') {
+            <ion-card data-testid="walkthrough-chapter">
+              <ion-item-divider color="light">
+                <ion-label class="ion-text-wrap">
+                  <h1
+                    #chapterHeading
+                    tabindex="-1"
+                    data-testid="walkthrough-chapter-heading"
+                  >
+                    {{ chapter.title }}
+                  </h1>
+                  <p>{{ chapter.why }}</p>
+                </ion-label>
+              </ion-item-divider>
+              <ion-card-content>
+                @if (state.guidedAvailable()) {
+                  <ion-segment
+                    [value]="state.mode()"
+                    aria-label="Walkthrough mode"
+                    (ionChange)="changeMode($event.detail.value)"
+                  >
+                    <ion-segment-button value="explore">
+                      <ion-label>Explore</ion-label>
+                    </ion-segment-button>
+                    <ion-segment-button value="guided">
+                      <ion-label>Guided</ion-label>
+                    </ion-segment-button>
+                  </ion-segment>
+                } @else {
+                  <p class="walkthrough-mode-note">
+                    Explore mode. This chapter has no guided steps.
+                  </p>
+                }
+                <ion-list lines="full">
+                  @for (row of state.steps(); track row.step.id) {
+                    <ion-item
+                      [class.walkthrough-step-next]="row.next"
+                      [attr.data-testid]="'walkthrough-step-' + row.step.id"
+                    >
+                      <ion-icon
+                        slot="start"
+                        [name]="stepIcon(row)"
+                        [color]="stepColor(row)"
+                        aria-hidden="true"
+                      />
+                      <ion-label class="ion-text-wrap">
+                        <h2>
+                          {{ row.step.title }}
+                          @if (row.next) {
+                            <ion-badge color="primary">Next</ion-badge>
+                          }
+                        </h2>
+                        <p>{{ row.step.why }}</p>
+                        @if (row.needsNewer) {
+                          <p class="walkthrough-step-note">
+                            This step needs a newer version of DataTug.
+                          </p>
+                        }
+                        @if (row.blocked) {
+                          <p class="walkthrough-step-note">
+                            Waiting for the chapter prerequisite@if (
+                              state.prerequisiteChapter();
+                              as prerequisite
+                            ) {
+                              : {{ prerequisite.title }}
+                            }.
+                          </p>
+                        }
+                        <p
+                          class="walkthrough-step-note"
+                          [attr.data-status]="row.status"
+                        >
+                          {{ stepStatusLabel(row) }}
+                        </p>
+                        @if (caseHref(row); as caseLink) {
+                          <p class="walkthrough-step-note">
+                            <a
+                              [href]="caseLink"
+                              (click)="openInApp($event, caseLink)"
+                              [attr.data-testid]="
+                                'walkthrough-case-link-' + row.step.id
+                              "
+                              [attr.aria-label]="
+                                'Show Case: ' + row.step.title
+                              "
+                              >Show Case</a
+                            >
+                          </p>
+                        }
+                      </ion-label>
+                    </ion-item>
+                  }
+                </ion-list>
+
+                @if (state.terminal(); as terminal) {
+                  <p
+                    class="walkthrough-terminal"
+                    data-testid="walkthrough-terminal"
+                    role="status"
+                  >
+                    @if (terminal === 'complete') {
+                      All steps in this mode are completed.
+                    } @else {
+                      No steps remain in this mode; skipped steps are not
+                      completed.
+                    }
+                  </p>
+                }
+              </ion-card-content>
+            </ion-card>
+
+            @if (state.readinessNotice(); as readinessNotice) {
+              <sneat-datatug-notice-card
+                cardTitle="Chapter prerequisite"
+                tone="warning"
+                icon="warning-outline"
+                testId="walkthrough-readiness"
+              >
+                <p role="status">{{ readinessNotice }}</p>
+                @if (state.prerequisiteChapter(); as prerequisite) {
+                  <p>
+                    This chapter continues from
+                    <a
+                      [routerLink]="
+                        state.chapterHref(prerequisite.id, state.mode())
+                      "
+                      >{{ prerequisite.title }}</a
+                    >.
+                  </p>
+                } @else if (chapter.continuesFrom) {
+                  <p>
+                    The chapter it continues from is not declared in this
+                    walkthrough.
+                  </p>
+                }
+                <a noticeActions [routerLink]="state.indexHref()"
+                  >Walkthrough index</a
+                >
+              </sneat-datatug-notice-card>
+            }
+
+            @if (state.caseRefusal(); as refusal) {
+              <sneat-datatug-notice-card
+                cardTitle="Training Case unavailable"
+                tone="danger"
+                icon="alert-circle-outline"
+                testId="training-case-refusal"
+              >
+                <p role="alert">{{ caseRefusalMessage(refusal) }}</p>
+                <a
+                  noticeActions
+                  [href]="state.caseGuideHref()"
+                  (click)="openInApp($event, state.caseGuideHref())"
+                  >Back to guide</a
+                >
+                <a noticeActions [routerLink]="state.indexHref()"
+                  >Walkthrough index</a
+                >
+              </sneat-datatug-notice-card>
+            } @else if (state.caseView(); as caseView) {
+              <sneat-datatug-walkthrough-training-case
+                [view]="caseView"
+                [guideHref]="state.caseGuideHref()"
+                [active]="entered()"
+              />
+            }
+          }
+          @default {
+            <sneat-datatug-notice-card
+              cardTitle="Chapter not admitted"
+              tone="danger"
+              icon="lock-closed-outline"
+              testId="walkthrough-access-unadmitted"
+            >
+              <p role="alert">
+                This chapter was not admitted, so it was not opened.
+              </p>
+              <a noticeActions [routerLink]="state.indexHref()"
+                >Walkthrough index</a
+              >
+            </sneat-datatug-notice-card>
+          }
+        }
+      } @else if (state.declaration(); as declaration) {
+        <ion-card data-testid="walkthrough-index">
+          <ion-item-divider color="light">
+            <ion-label class="ion-text-wrap">
+              <h1>{{ declaration.title }}</h1>
+              @if (declaration.summary) {
+                <p>{{ declaration.summary }}</p>
+              }
+            </ion-label>
+          </ion-item-divider>
+          <ion-card-content>
+            <p>
+              {{ state.chapters().length }} chapters ·
+              {{ stepCount() }} steps
+            </p>
+          </ion-card-content>
+        </ion-card>
+
+        @if (state.trainingSummary(); as summary) {
+          <ion-card data-testid="walkthrough-training-summary">
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h2>{{ summary.solvedLabel }}</h2>
+                <p>{{ summary.checkpointLabel }}</p>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              <p>{{ summary.assistanceLabel }}</p>
+              <p class="walkthrough-step-note">{{ summary.revisionLabel }}</p>
+              <p>{{ summary.completionLabel }}</p>
+            </ion-card-content>
+          </ion-card>
+        }
+
+        @if (state.resume(); as resume) {
+          <ion-card data-testid="walkthrough-resume">
+            <ion-item-divider color="light">
+              <ion-label>Continue where you left off</ion-label>
+            </ion-item-divider>
+            <ion-card-content class="walkthrough-resume">
+              <p>{{ resume.title }}</p>
+              <ion-button
+                (click)="state.openChapter(resume.chapterId, resume.mode)"
+                >Resume chapter</ion-button
+              >
+            </ion-card-content>
+          </ion-card>
+        }
+
+        <ion-card data-testid="walkthrough-chapters">
+          <ion-item-divider color="light">
+            <ion-label>Chapters</ion-label>
+          </ion-item-divider>
+          <ion-card-content>
+            <ion-list lines="full">
+              @for (row of state.chapters(); track row.chapter.id) {
+                <ion-item
+                  button
+                  [attr.data-testid]="'walkthrough-chapter-link-' + row.chapter.id"
+                  (click)="state.openChapter(row.chapter.id)"
+                >
+                  <ion-label class="ion-text-wrap">
+                    <h2>{{ row.chapter.title }}</h2>
+                    <p>{{ row.chapter.why }}</p>
+                    @if (row.requirement !== 'anonymous') {
+                      <p>
+                        <ion-badge
+                          [color]="row.requirement === 'unknown' ? 'warning' : 'medium'"
+                          >{{ requirementLabel(row) }}</ion-badge
+                        >
+                        {{ row.chapter.requiresReason }}
+                      </p>
+                    }
+                    <p>{{ chapterStatusLabel(row) }}</p>
+                  </ion-label>
+                  <ion-icon
+                    slot="end"
+                    name="chevron-forward-outline"
+                    aria-hidden="true"
+                  />
+                </ion-item>
+              }
+            </ion-list>
+          </ion-card-content>
+        </ion-card>
+      }
+    }
+  </sneat-datatug-page-content>
+</ion-content>

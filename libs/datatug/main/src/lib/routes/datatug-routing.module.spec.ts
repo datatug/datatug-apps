@@ -75,6 +75,8 @@ describe('datatugRoutes', () => {
       'card',
       'cards',
       'boards',
+      'walkthrough/:walkthroughId',
+      'walkthrough/:walkthroughId/:chapterId',
       'sessions',
       'work/new',
       'work/:workItemId',
@@ -115,6 +117,14 @@ describe('datatugRoutes', () => {
     }
     expect(matches([...base, 'meanings', 'unknown'])).toBe(false);
     expect(matches([...base, 'meanings', 'field', 'extra'])).toBe(false);
+    expect(matches([...base, 'walkthrough'])).toBe(false);
+    expect(matches([...base, 'walkthrough', 'tour'])).toBe(true);
+    expect(matches([...base, 'walkthrough', 'tour', 'find'])).toBe(true);
+    expect(matches([...base, 'walkthrough', 'Tour'])).toBe(false);
+    expect(matches([...base, 'walkthrough', 'tour', 'Find'])).toBe(false);
+    expect(matches([...base, 'walkthrough', 'tour', 'find', 'extra'])).toBe(
+      false,
+    );
     expect(matches([...base, 'queries'])).toBe(true);
     expect(matches([...base, 'quick-search'])).toBe(true);
     expect(matches([...base, 'tags'])).toBe(true);

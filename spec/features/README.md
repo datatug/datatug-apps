@@ -31,9 +31,11 @@ Feature specifications for this project.
 | [Project cards](project-cards/README.md) | Approved | Save a dashboard card as a standalone, parameterised project card; reference it from dashboards; and show the matching card beside a grid when the user selects a cell (for example a `CustomerID` on an orders list), with cached results. |
 | [Shipping working copy controls](shipping-working-copy-controls/README.md) | Draft | Expose the published Backend v0.42 working-copy lifecycle in the native hosted project web UI. This is one bounded part of the [shipping investigation story](https://github.com/datatug/backstage/tree/main/spec/features/unsigned-shipping-investigation), not recording-readiness proof. |
 | [HTTP Query Editor](http-query-editor/README.md) | Implementing | Postman-like create, edit, save and run of HTTP queries in the DataTug web app. |
+| [HTTP Query Parameters](http-query-parameters/README.md) | Draft | Declare parameters on a saved HTTP query, reference them as `{name}` placeholders in its URL, headers and body, bind their values from a selected result row, the session context bag or manual entry, and substitute them safely, with one placeholder contract shared with the DataTug CLI. |
 | [Shared project environment order](shared-project-environment-order/README.md) | Implementing | Persist and apply one project-owned environment order from least risky to most risky across every environment reader and selector. |
 | [Independent chart source composition](independent-chart-sources/README.md) | Implementing | Add a compatible independently executed saved query to a normal chart, with the same action in the guided session. |
 | [Work and Watch integration](work-watch-integration/README.md) | Implementing | Create or link canonical Incident, Detective Case and Task work from shared Watch events through a trusted, context-scoped handoff, retaining history and Check evidence. |
+| [First DataTug Cloud project journey](first-cloud-project-journey/README.md) | Draft | A signed-in user creates a DataTug Cloud project in its own Space, adds a DemoDB.dev database, browses it, saves a first query, puts it on a dashboard, asks chat, learns about the CLI and invites a friend; the project Overview shows a collapsible "What you can do and where to start" video panel. |
 
 ## Open Questions
 

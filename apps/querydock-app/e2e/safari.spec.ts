@@ -1,5 +1,39 @@
 import { test, expect } from '@playwright/test';
 
+for (const route of ['/en/', '/sql/']) {
+  for (const dark of [false, true]) {
+    test(`Safari: editor palette matches its workspace on ${route} (${dark ? 'dark' : 'light'})`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+      await page.goto(route);
+      await expect(
+        page.getByRole('textbox', { name: 'Query', exact: true }),
+      ).toBeVisible();
+      const editors = page.locator('sneat-datatug-sql .cm-editor');
+      await expect(editors).toHaveCount(3);
+      for (const editor of await editors.all()) {
+        await expect(editor).toHaveCSS(
+          'background-color',
+          dark ? 'rgb(17, 24, 39)' : 'rgb(255, 255, 255)',
+        );
+        await expect(editor).toHaveCSS(
+          'color',
+          dark ? 'rgb(249, 250, 251)' : 'rgb(31, 41, 55)',
+        );
+        await expect(editor.locator('.cm-gutters')).toHaveCSS(
+          'background-color',
+          dark ? 'rgb(31, 41, 55)' : 'rgb(243, 244, 246)',
+        );
+        await expect(editor.locator('.sql-token-keyword').first()).toHaveCSS(
+          'color',
+          dark ? 'rgb(147, 197, 253)' : 'rgb(23, 79, 145)',
+        );
+      }
+    });
+  }
+}
+
 test('Safari: nested worker spawning stays denied while same-origin modules load', async ({
   page,
   context,
@@ -103,6 +137,11 @@ test('Safari: execution card follows Query and compact footer exposes details an
   expect(order[1]).toContain('run-card');
   expect(order[2]).toContain('results-card');
   const footer = page.locator('.save-footer');
+  expect(
+    await footer.evaluate((node) =>
+      parseFloat(getComputedStyle(node).paddingTop),
+    ),
+  ).toBeGreaterThanOrEqual(4);
   const box = await footer.boundingBox();
   expect(box?.height).toBeLessThanOrEqual(60);
   await expect(
@@ -265,11 +304,107 @@ test('Safari: query tabs survive reload, numeric links and history without execu
   ).toHaveAttribute('aria-pressed', 'true');
   const selected = page.locator('[data-draft-id][aria-current="true"]');
   const originalId = await selected.getAttribute('data-draft-id');
-  await page.getByRole('button', { name: 'Clone', exact: true }).click();
+  await page.getByTestId('snippet-actions').getByRole('button', { name: 'Clone', exact: true }).click();
   await expect(selected).not.toHaveAttribute('data-draft-id', originalId ?? '');
   const cloneId = await selected.getAttribute('data-draft-id');
   await page.reload();
   await expect(selected).toHaveAttribute('data-draft-id', cloneId ?? '');
   expect(workers).toBe(0);
   await expect(page.locator('.result-summary')).toHaveCount(0);
+});
+
+for (const route of ['/en/', '/sql/'])
+  test(`Safari: footer Run reveals completed result cells on ${route}`, async ({
+    page,
+    isMobile,
+  }) => {
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto(route);
+    await expect(
+      page.getByRole('textbox', { name: 'Query', exact: true }),
+    ).toBeVisible();
+    const results = page.locator('.results-card');
+    await expect(results).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+    await expect(results.locator('ion-item-divider').first()).toBeInViewport();
+    await expect(page.locator('.result-summary')).toContainText('2 rows', {
+      timeout: 65000,
+    });
+    const cell = page
+      .locator('.grid-pane .ag-cell')
+      .filter({ hasText: /^Aurora$/ })
+      .first();
+    await expect(cell).toBeInViewport();
+    await expect
+      .poll(() =>
+        cell.evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          const content = node.closest('ion-content')?.getBoundingClientRect();
+          const footer = document
+            .querySelector('ion-footer')
+            ?.getBoundingClientRect();
+          return (
+            !!content &&
+            !!footer &&
+            bounds.top >= content.top &&
+            bounds.bottom <= footer.top
+          );
+        }),
+      )
+      .toBe(true);
+  });
+
+test('Safari: completed footer Run respects deliberate query focus', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 600 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let release!: () => void,
+    requested!: () => void,
+    held = false;
+  const gate = new Promise<void>((yes) => {
+    release = yes;
+  });
+  const seen = new Promise<void>((yes) => {
+    requested = yes;
+  });
+  await context.route('**/*.wasm', async (route) => {
+    if (!held) {
+      held = true;
+      requested();
+      await gate;
+    }
+    await route.continue();
+  });
+  try {
+    await page.goto('/sql/');
+    const query = page.getByRole('textbox', { name: 'Query', exact: true });
+    await expect(query).toBeVisible();
+    await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
+    await seen;
+    await expect(page.locator('.footer-run ion-spinner')).toBeVisible();
+    await query.click();
+    await expect(query).toBeFocused();
+    release();
+    await expect(page.locator('.result-summary')).toContainText('2 rows', {
+      timeout: 65000,
+    });
+    const cell = page
+      .locator('.grid-pane .ag-cell')
+      .filter({ hasText: /^Aurora$/ })
+      .first();
+    await expect(cell).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(query).toBeInViewport();
+    await expect(cell).not.toBeInViewport();
+  } finally {
+    release();
+  }
 });

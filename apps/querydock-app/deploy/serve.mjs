@@ -24,7 +24,7 @@ export function createHandler(scriptHashes = []) {
       document
         ? embed
           ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'`
-          : `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com${analyticsScript} ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:${analyticsConnect}; frame-src 'self' https://auth.sneat.co; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${analyticsConnect}; worker-src 'self'; object-src 'none'; base-uri 'self'`
+          : `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://improveit.now${analyticsScript} ${scriptHashes.map((hash) => `'${hash}'`).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:${analyticsConnect}; frame-src 'self' https://auth.sneat.co https://improveit.now; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${analyticsConnect}; worker-src 'self'; object-src 'none'; base-uri 'self'`
         : "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self'",
     );
     headers.set('Referrer-Policy', 'no-referrer');
@@ -44,7 +44,7 @@ export function createHandler(scriptHashes = []) {
         });
       const url = new URL(request.url);
       const localized =
-        /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        url.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
           url.pathname,
         );
       const publicRoute =
@@ -52,23 +52,28 @@ export function createHandler(scriptHashes = []) {
           url.pathname,
         );
       const curated = /^\/sql\/example(?:\/.*)?$/.test(url.pathname);
+      // The account-free embed: its example lives only in the URL fragment.
+      const hashEmbed = /^\/sql\/embed\/?$/.test(url.pathname);
       const sql =
         curated ||
+        hashEmbed ||
         /^\/sql(?:\/(?:postgres|sqlite|duckdb))?\/?$/.test(url.pathname) ||
         (!!publicRoute &&
           (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));
       const website =
-        /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname) && !url.search;
+        (url.pathname === '/' || /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname)) && !url.search;
       if (localized || sql) {
         url.pathname = localized
           ? `${url.pathname}index.html`
           : '/sql/index.html';
-        return secure(
+        const response = secure(
           await env.ASSETS.fetch(new Request(url, request)),
           true,
           /\/embed\/?$/.test(new URL(request.url).pathname),
           website,
         );
+        if (hashEmbed) response.headers.set('X-Robots-Tag', 'noindex');
+        return response;
       }
       if (!url.pathname.startsWith('/_querydock/'))
         return new Response(null, { status: 404 });

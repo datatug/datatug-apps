@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { expect, test } from './helpers/demodb-guard';
 
 const project =
@@ -20,6 +21,7 @@ test('canonical public demo Sessions starts with the read-only sample journey at
   for (const width of [1440, 900, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${project}/-/sessions`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Sessions' }),
     ).toBeVisible();

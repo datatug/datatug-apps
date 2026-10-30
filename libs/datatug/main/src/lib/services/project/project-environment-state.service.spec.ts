@@ -60,6 +60,20 @@ describe('ProjectEnvironmentStateService scope', () => {
       ],
     });
   });
+  it('never asks for environment state of a personal cloud project, which the API refuses without a Space', async () => {
+    const legacy = vi.fn(() => of([]));
+    const view = await firstValueFrom(
+      TestBed.inject(ProjectEnvironmentStateService).view(
+        { storeId: 'firestore', projectId: 'N4qxYiAK' },
+        legacy,
+      ),
+    );
+    expect(api.environmentState).not.toHaveBeenCalled();
+    expect(view.items).toEqual([]);
+    expect(view.state).toBeUndefined();
+    expect(view.reason).toMatch(/Space/);
+  });
+
   it('validates wire scope while keeping canonical custom order', async () => {
     api.environmentState.mockReturnValue(of(response));
     const result = await firstValueFrom(

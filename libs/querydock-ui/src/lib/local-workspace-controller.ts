@@ -26,6 +26,7 @@ export class LocalWorkspaceController {
   readonly query = this.workspace.query;
   readonly seedTableIndex = signal(0);
   readonly actionError = signal('');
+  readonly deletingFiddle = signal<string | null>(null);
   readonly parameterErrors = signal<Readonly<Record<string, string>>>({});
   readonly parameterBuffers = signal<Readonly<Record<string, string>>>({});
   readonly mappingBuffer = signal<string | null>(null);
@@ -194,9 +195,39 @@ export class LocalWorkspaceController {
   duplicateFiddle(): void {
     this.mutate((drafts) => drafts.duplicateFiddle(drafts.activeDraft().id));
   }
-  async deleteFiddle(): Promise<void> {
-    if (await this.confirm(this.t('confirmDelete')))
-      this.mutate((drafts) => drafts.deleteFiddle(drafts.activeDraft().id));
+  async deleteFiddle(id = this.workspace.drafts.activeDraft().id): Promise<void> {
+    if (!this.workspace.ready() || this.workspace.running() || this.deletingFiddle())
+      return;
+    const target = this.workspace.drafts.workspace().drafts.find(
+      (draft) => draft.id === id,
+    );
+    if (!target) return;
+    this.deletingFiddle.set(id);
+    this.actionError.set('');
+    try {
+      const message = this.locale() === 'ru'
+        ? `Удалить локальный черновик «${target.snapshot.title}» из этого браузера? Онлайн-копии не изменятся.`
+        : `Delete local draft “${target.snapshot.title}” from this browser? Online copies are unchanged.`;
+      if (!(await this.confirm(message))) return;
+      if (!this.workspace.ready() || this.workspace.running()) return;
+      const active = this.workspace.drafts.activeDraft().id === id;
+      const replacement = this.workspace.drafts.workspace().drafts.length === 1
+        ? blankSnapshot(target.snapshot.engine, this.t('defaultTitle'))
+        : undefined;
+      const remove = () => this.workspace.drafts.deleteFiddle(
+        id,
+        replacement,
+      );
+      // Another row's deletion must not replace active raw parameters/editor state.
+      if (active) this.mutate(remove);
+      else this.attempt(remove);
+    } catch (error) {
+      this.actionError.set(
+        error instanceof Error ? error.message : this.t('failed'),
+      );
+    } finally {
+      this.deletingFiddle.set(null);
+    }
   }
   selectFiddle(id: string): void {
     this.mutate((drafts) => drafts.selectFiddle(id));

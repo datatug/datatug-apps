@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { expect, test } from './helpers/demodb-guard';
 
 const project =
@@ -10,6 +11,7 @@ for (const width of [1440, 900, 390]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${project}/-/sessions`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Sessions' }),
     ).toBeVisible();
@@ -79,6 +81,7 @@ for (const width of [1440, 900, 390]) {
     ).toBeVisible();
 
     await page.goto(`${project}/-/sessions/examples/${sessionExample}`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', {
         level: 1,
@@ -86,6 +89,7 @@ for (const width of [1440, 900, 390]) {
       }),
     ).toBeVisible();
     await page.goto(`${project}/-/sessions/examples/not-a-sample`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Session unavailable' }),
     ).toBeVisible();
@@ -103,8 +107,30 @@ for (const width of [1440, 900, 390]) {
         page.locator('ion-router-outlet > .ion-page:not(.ion-page-hidden)'),
       ).toHaveCount(1);
       await page.locator('ion-menu-button.app-level-menu-button:visible').click();
+      const menu = page.locator('ion-menu');
+      await expect
+        .poll(() =>
+          menu.evaluate(async (element) =>
+            (element as unknown as { isOpen(): Promise<boolean> }).isOpen(),
+          ),
+        )
+        .toBe(true);
+      await page.getByTestId('incidents-project-menu-item').click();
+      await expect
+        .poll(() =>
+          menu.evaluate(async (element) =>
+            (element as unknown as { isOpen(): Promise<boolean> }).isOpen(),
+          ),
+        )
+        .toBe(false);
+      await expect(menu).not.toHaveClass(/show-menu/);
+      await expect(page.locator('body')).not.toHaveClass(/backdrop-no-scroll/);
+      const mainOutlet = page.locator('ion-router-outlet#main-content');
+      await expect(mainOutlet).not.toHaveClass(/menu-content-open/);
+      await expect(mainOutlet).not.toHaveAttribute('aria-hidden', 'true');
+    } else {
+      await page.getByTestId('incidents-project-menu-item').click();
     }
-    await page.getByTestId('incidents-project-menu-item').click();
     await expect(page).toHaveURL(
       `${new URL(page.url()).origin}${project}/-/incidents`,
     );
@@ -129,6 +155,7 @@ for (const width of [1440, 900, 390]) {
       page.getByRole('heading', { name: 'Sample Incidents' }),
     ).toBeVisible();
     await page.goto(`${project}/-/incidents/examples/customer-coverage-gap`);
+    await waitForAngularRoot(page);
     const incident = page.getByRole('article');
     await expect(
       incident.getByRole('heading', {
@@ -143,6 +170,7 @@ for (const width of [1440, 900, 390]) {
       .scrollIntoViewIfNeeded();
     await expect(incident).toContainText('web UI link');
     await page.goto(`${project}/-/incidents/examples/not-a-sample`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Incident unavailable' }),
     ).toBeVisible();
@@ -156,6 +184,7 @@ test('rapid browser Back from a linked query leaves the sample session interacti
   page,
 }) => {
   await page.goto(`${project}/-/sessions/examples/${sessionExample}`);
+  await waitForAngularRoot(page);
   await expect(
     page.getByRole('heading', {
       level: 1,
