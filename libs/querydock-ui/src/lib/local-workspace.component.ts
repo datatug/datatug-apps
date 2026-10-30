@@ -16,7 +16,6 @@ import {
 } from '@angular/core';
 import { IonApp } from '@ionic/angular/ion-app';
 import { IonButton } from '@ionic/angular/ion-button';
-import { IonButtons } from '@ionic/angular/ion-buttons';
 import { IonCard } from '@ionic/angular/ion-card';
 import { IonCardContent } from '@ionic/angular/ion-card-content';
 import { IonCheckbox } from '@ionic/angular/ion-checkbox';
@@ -46,7 +45,6 @@ import { WorkspaceFooterComponent } from './workspace-footer.component';
     ThemeSwitcherComponent,
     IonApp,
     IonButton,
-    IonButtons,
     IonCard,
     IonCardContent,
     IonCheckbox,
@@ -219,6 +217,31 @@ export class LocalWorkspaceComponent {
     this.focused.set(!this.focused());
     this.collapsed.set(this.focused());
     this.mobileOpen.set(false);
+  }
+  readonly queryInTabs = signal(false);
+  readonly inputPane = signal<'schema' | 'seed' | 'query'>('schema');
+  readonly queryLayoutLabel = computed(() => {
+    const russian = this.controller().locale() === 'ru';
+    return this.queryInTabs()
+      ? russian
+        ? 'Переместить запрос в правую колонку'
+        : 'Move Query to right column'
+      : russian
+        ? 'Переместить запрос во вкладки'
+        : 'Move Query into tabs';
+  });
+  selectInputPane(value: unknown): void {
+    if (
+      value === 'schema' ||
+      value === 'seed' ||
+      (value === 'query' && this.queryInTabs())
+    ) {
+      this.inputPane.set(value);
+    }
+  }
+  toggleQueryLayout(): void {
+    this.queryInTabs.set(!this.queryInTabs());
+    this.inputPane.set(this.queryInTabs() ? 'query' : 'schema');
   }
   readonly focused = signal(false);
   readonly footer = viewChild(WorkspaceFooterComponent);

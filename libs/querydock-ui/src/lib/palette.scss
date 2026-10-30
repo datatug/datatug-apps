@@ -24,6 +24,9 @@ datatug-local-workspace {
   --qd-selected: #dce6dc;
   --qd-success: #176b3b;
 }
+datatug-local-workspace .title-field input.native-input {
+  font-weight: 700;
+}
 .ion-palette-dark datatug-local-workspace {
   --ion-background-color: #0b111b;
   --ion-text-color: #e6edf5;
