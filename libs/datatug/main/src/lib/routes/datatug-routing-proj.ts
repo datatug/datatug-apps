@@ -1,4 +1,6 @@
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
+import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
+import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { RouterModule, Routes } from '@angular/router';
 import { savedQueryIsMissing } from './project-query-exists.guard';
 import { NgModule } from '@angular/core';
@@ -70,6 +72,20 @@ const emptyShellProjectRoutes: Routes = [
 export const datatugProjectRoutes: Routes = [
   ...projectMeaningsRoutes,
   {
+    path: 'data-models',
+    loadComponent: () =>
+      import('../pages/signed-in/logical-models/data-models-page.component').then(
+        (m) => m.DataModelsPageComponent,
+      ),
+  },
+  {
+    path: 'data-models/:modelId/versions/:commit',
+    loadComponent: () =>
+      import('../pages/signed-in/logical-models/data-models-page.component').then(
+        (m) => m.DataModelsPageComponent,
+      ),
+  },
+  {
     path: 'quick-search',
     loadComponent: () =>
       import('../quick-search/quick-search-page.component').then(
@@ -92,6 +108,10 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.QuickSearchPageComponent,
       ),
   },
+  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(path => ({
+    path,
+    loadComponent: () => import('../pages/project-database/project-database.component').then(m => m.ProjectDatabaseComponent),
+  })),
   {
     path: 'browser-db/:connectionId/table/:table',
     loadComponent: () =>
@@ -105,6 +125,21 @@ export const datatugProjectRoutes: Routes = [
       import('../pages/project-browser-db/project-browser-db.component').then(
         (m) => m.ProjectBrowserDbComponent,
       ),
+  },
+  {
+    path: 'watch/new',
+    loadComponent: () =>
+      import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
+  },
+  {
+    path: 'watch/:watchId',
+    loadComponent: () =>
+      import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
+  },
+  {
+    path: 'watch',
+    loadComponent: () =>
+      import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
   },
   {
     path: 'checks/:checkId',
@@ -256,11 +291,10 @@ export const datatugProjectRoutes: Routes = [
       import('../cards/cards-page.component').then((m) => m.CardsPageComponent),
   },
   {
+    // Meanings is the one entity screen (a project's entity files and its meaning definitions in one list).
     path: 'entities',
-    loadComponent: () =>
-      import('../pages/signed-in/entities/entities-page.component').then(
-        (m) => m.EntitiesPageComponent,
-      ),
+    pathMatch: 'full',
+    redirectTo: 'meanings',
   },
   {
     path: 'new-entity',
@@ -301,7 +335,7 @@ export const datatugProjectRoutes: Routes = [
   {
     path: 'entity',
     pathMatch: 'full',
-    redirectTo: 'entities',
+    redirectTo: 'meanings',
   },
   {
     path: 'env/:' + routingParamEnvironmentId,
@@ -326,6 +360,19 @@ export const datatugProjectRoutes: Routes = [
           ),
       },
     ],
+  },
+  {
+    // Guided challenge mode: the existing query page, with an explicit
+    // training context and a page-scoped coordinator. The URL carries the
+    // immutable challenge revision; `?commit=<40-hex>` pins the project bytes.
+    // There is deliberately no business challenge id in shared components.
+    path: 'challenge/:challengeId/v/:revision',
+    data: { challenge: true },
+    providers: [ChallengePageCoordinator],
+    loadComponent: () =>
+      import('../queries/query/page/query-page.component').then(
+        (m) => m.QueryPageComponent,
+      ),
   },
   {
     // S158 (NG04002 on the founder's own reported URL, production build
@@ -415,6 +462,9 @@ export const datatugProjectRoutes: Routes = [
       ),
   },
   ...(ENABLE_EMPTY_SHELL_PAGES ? emptyShellProjectRoutes : []),
+  // Ordinary /1 walkthrough: the declaration is read from this project by its
+  // exact path; neither page opens a target or runs SQL/Check.
+  ...walkthroughRoutes,
   {
     // Any other address inside a project: a friendly 404 with a way back to its Boards and Queries, instead of
     // NG04002 and the crash-report dialog. Last on purpose; every page above is tried first.
@@ -438,8 +488,12 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'search-schema/:dbModelId',
       'board/:board',
       'boards',
-      'entities',
       'entity/:entityId',
+      'meanings',
+      'meanings/new-entity',
+      'meanings/entity',
+      'meanings/new-field',
+      'meanings/field',
       'env/:environmentId',
       'query',
       'queries',
@@ -450,6 +504,12 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'detective/:caseId',
     ].includes(route.path ?? ''),
 );
+// Meanings is the one entity screen here too: the old `entities` address resolves inside a session.
+sessionWorkspacePages.push({
+  path: 'entities',
+  pathMatch: 'full',
+  redirectTo: 'meanings',
+});
 sessionWorkspacePages.push({
   path: 'invoice-overview',
   loadComponent: () =>
@@ -478,6 +538,24 @@ sessionWorkspacePages.push({
       (m) => m.SessionBagPageComponent,
     ),
 });
+datatugProjectRoutes.unshift(
+  {
+    path: 'work/new',
+    data: { newWork: true },
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
+  {
+    path: 'work/:workItemId',
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
+  {
+    path: 'work',
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
+);
 datatugProjectRoutes.unshift({
   path: 'sessions',
   providers: [SessionWorkspaceService],

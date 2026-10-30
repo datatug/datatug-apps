@@ -1,3 +1,4 @@
+import { ImagePlaceholderDirective } from '../image-placeholder.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -10,7 +11,6 @@ import {
   IonCardContent,
   IonIcon,
   IonItem,
-  IonItemDivider,
   IonLabel,
   IonList,
 } from '@ionic/angular';
@@ -29,6 +29,8 @@ import {
   IDatatugStoreContext,
   parseDatatugStoreRef,
 } from '../../../nav/nav-models';
+import { VideoThumbComponent } from '../video-thumb/video-thumb.component';
+import { currentUiLanguage, introVideoForLanguage } from '../intro-video';
 import { LoadingItemsComponent } from '../loading-items-component';
 import { addIcons } from 'ionicons';
 import {
@@ -51,11 +53,12 @@ addIcons({
   styleUrl: './my-stores.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ImagePlaceholderDirective,
+    VideoThumbComponent,
     LoadingItemsComponent,
     IonCard,
     IonCardContent,
     IonItem,
-    IonItemDivider,
     IonLabel,
     IonIcon,
     IonList,
@@ -72,6 +75,9 @@ export class MyStoresComponent implements OnDestroy {
   public readonly stores = signal<IDatatugStoreBriefWithId[] | undefined>(
     undefined,
   );
+
+  /** The intro film for the app's UI language (English unless the UI is Russian). */
+  public readonly introVideo = introVideoForLanguage(currentUiLanguage());
 
   public readonly storageOptions = [
     {

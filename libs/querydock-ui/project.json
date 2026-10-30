@@ -1,0 +1,7 @@
+{
+  "name": "querydock-ui",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/querydock-ui/src",
+  "projectType": "library",
+  "tags": ["scope:querydock", "type:ui"]
+}

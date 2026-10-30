@@ -4,7 +4,7 @@ import {
   LanguageSupport,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { StandardSQL } from '@codemirror/lang-sql';
+import { SQLDialect, StandardSQL } from '@codemirror/lang-sql';
 import { EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
@@ -15,6 +15,21 @@ export const SQL_LANGUAGE_DESCRIPTIONS = [
     name: 'SQL',
     alias: ['sql'],
     support: new LanguageSupport(StandardSQL.language),
+  }),
+];
+
+/**
+ * The same grammar, plus `#` line comments, for saved TugQL sources whose body
+ * is YAML (`# note`). Comments keep the standard SQL comment tag, so they get
+ * the same `sql-token-comment` colour as `-- note` in both themes.
+ */
+export const SQL_HASH_COMMENT_LANGUAGE_DESCRIPTIONS = [
+  LanguageDescription.of({
+    name: 'SQL',
+    alias: ['sql'],
+    support: new LanguageSupport(
+      SQLDialect.define({ ...StandardSQL.spec, hashComments: true }).language,
+    ),
   }),
 ];
 
@@ -63,6 +78,15 @@ const sqlEditorTheme = EditorView.theme({
   '.cm-selectionBackground': {
     backgroundColor: 'var(--sql-selection, #dbeafe)',
   },
+  // iOS retains its native main selection and handles; desktop drawn selections
+  // override the background transparently through CodeMirror's higher precedence.
+  '.cm-content[data-sql-native-selection="true"] ::selection, .cm-content[data-sql-native-selection="true"]::selection':
+    {
+      backgroundColor:
+        'var(--sql-native-selection, var(--sql-selection, #dbeafe))',
+      color:
+        'var(--sql-native-selection-foreground, var(--sql-foreground, #1f2937))',
+    },
   '.sql-token-keyword': {
     color: 'var(--sql-keyword, #174f91)',
     fontWeight: '700',
@@ -149,9 +173,19 @@ export const createSqlEditorExtensions = (
     ]),
   ),
   syntaxHighlighting(sqlHighlightStyle),
-  EditorView.contentAttributes.of({
-    'aria-label': label,
-    'aria-multiline': 'true',
+  EditorView.contentAttributes.of((view) => {
+    const browser = view.dom.ownerDocument.defaultView?.navigator;
+    // Match the pinned CodeMirror iOS native-main-selection boundary. Desktop
+    // and Android keep their drawn layer and its existing contrast treatment.
+    const nativeSelection =
+      !!browser &&
+      /Apple Computer/.test(browser.vendor) &&
+      (/Mobile\/\w+/.test(browser.userAgent) || browser.maxTouchPoints > 2);
+    return {
+      'aria-label': label,
+      'aria-multiline': 'true',
+      'data-sql-native-selection': nativeSelection ? 'true' : 'false',
+    };
   }),
   sqlEditorTheme,
   sqlSelectionTheme,

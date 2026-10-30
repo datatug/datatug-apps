@@ -6,6 +6,9 @@ import { ErrorLogger, STORE_ID_GITHUB_COM } from '@sneat/core';
 import { map, of, Subject, throwError } from 'rxjs';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 
+import { provideRouter } from '@angular/router';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { SelectableChipsComponent } from '../../../components/selectable-chips/selectable-chips.component';
 import { ServersPageComponent } from './servers-page.component';
 import { ProjectDatabaseSourcesComponent } from './project-database-sources.component';
 import { ProjectContextService } from '../../../services/project/project-context.service';
@@ -30,7 +33,7 @@ const noopEnvironmentServiceProvider = {
 };
 const noopProjectServiceProvider = {
   provide: ProjectService,
-  useValue: { getFull: vi.fn(() => of({})) },
+  useValue: { getFull: vi.fn(() => of({})), watchProjectSummary: vi.fn(() => of({ databases: [] })) },
 };
 const noopProjectQueryApiProvider = {
   provide: ProjectQueryApiService,
@@ -231,14 +234,21 @@ describe('ServersPage signed-out public GitHub declarations', () => {
       },
     });
     expect(view.row('chinook')).toContain('Registered catalog');
+    expect(view.row('chinook')).toContain('chinook (dev)');
     expect(view.row('chinook')).toContain('sqlite3');
     expect(view.html).not.toContain('private');
     expect(view.html).not.toContain('Environments could not be loaded');
   });
 
-  it.each([{ status: 500 }, { status: 0 }, new Error('boom')])(
-    'keeps the error banner and does not read the repository when the API fails with %o',
-    async (apiError) => {
+  it.each([
+    ['409 github_not_connected', { status: 409, error: { error: { code: 'github_not_connected' } } }],
+    ['409 reauthorization_required', { status: 409, error: { error: { code: 'reauthorization_required' } } }],
+    ['503 unavailable', { status: 503 }],
+    ['500', { status: 500 }],
+    ['a network failure', new Error('boom')],
+  ])(
+    'still lists Northwind from the repository for a signed-in visitor when the catalogue API fails with %s',
+    async (_, apiError) => {
       const view = await render({
         apiError,
         files: {
@@ -247,7 +257,15 @@ describe('ServersPage signed-out public GitHub declarations', () => {
           }),
         },
       });
-      expect(view.listDirectory).not.toHaveBeenCalled();
+      expect(view.row('northwind')).toContain('northwind-sqlite');
+      expect(view.html).not.toContain('could not be loaded');
+    },
+  );
+
+  it.each([{ status: 500 }, { status: 0 }, new Error('boom')])(
+    'keeps the error banner when the API fails with %o and the repository has no connections',
+    async (apiError) => {
+      const view = await render({ apiError, files: {} });
       expect(view.row('northwind')).toBeUndefined();
       expect(view.html).toContain(
         'Database connection declarations could not be loaded.',
@@ -348,6 +366,7 @@ describe('ServersPage source discovery lifecycle', () => {
         {
           provide: ProjectService,
           useValue: {
+            watchProjectSummary: vi.fn(() => of({ databases: [] })),
             getFull: vi.fn(() => {
               const result = new Subject<IEnvironmentFull[]>();
               environmentsByRequest.push(result);
@@ -372,6 +391,28 @@ describe('ServersPage source discovery lifecycle', () => {
       .compileComponents();
     fixture = TestBed.createComponent(ServersPageComponent);
     fixture.detectChanges();
+  });
+
+  it('renders connection declarations when optional project metadata is unavailable', async () => {
+    vi.mocked(TestBed.inject(ProjectService).watchProjectSummary).mockReturnValue(of(undefined));
+    current$.next({ storeId: 'http://agent', projectId: 'p' });
+    serversByRequest[0].next([]); environmentsByRequest[0].next([]);
+    catalogsByRequest[0].next({ connections: [{ id: 'music', dataset: 'music', storage: 'postgresql' }] });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('music');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading database sources');
+  });
+
+  it.each([true, false])('links an actual OVDB database entry to its project browser with matching catalog: %s', async (hasCatalog) => {
+    const service = TestBed.inject(ProjectService);
+    vi.mocked(service.watchProjectSummary).mockReturnValue(of({ id: 'p', title: 'Project', access: 'public', databases: [{ id: 'music', connectionId: 'music-postgresql', ovdb: { baseUrl: 'https://public.example', databaseId: 'music-postgresql' } }] }));
+    current$.next({ storeId: 'http://agent', projectId: 'p' });
+    serversByRequest[0].next([]);
+    environmentsByRequest[0].next([]);
+    catalogsByRequest[0].next({ connections: hasCatalog ? [{ id: 'music-postgresql', dataset: 'music', storage: 'postgresql', environments: [] }] : [] });
+    await fixture.whenStable();
+    fixture.nativeElement.querySelector('[data-testid="database-database:music"] .instance-action').click();
+    expect(navigateForward).toHaveBeenCalledWith('/store/http-agent/project/p/database/music');
   });
 
   it('shows six datasets while keeping their 18 declared formats and access requirements distinct', async () => {
@@ -505,9 +546,9 @@ describe('ServersPage source discovery lifecycle', () => {
       [...fixture.nativeElement.querySelectorAll('ion-badge')].map((badge) =>
         badge.textContent?.trim(),
       ),
-    ).toEqual(['2', '2 databases']);
+    ).toEqual(['2']);
     expect(
-      fixture.nativeElement.querySelectorAll('.instance-action'),
+      fixture.nativeElement.querySelectorAll('.instance-action:not([target])'),
     ).toHaveLength(2);
 
     fixture.nativeElement
@@ -517,6 +558,29 @@ describe('ServersPage source discovery lifecycle', () => {
       .click();
     expect(navigateForward).toHaveBeenCalledWith(
       '/store/http-agent/project/ordinary/env/production/db/accounting',
+    );
+
+    // The text filter matches a server by driver and by host:port (the removed server-only filter did).
+    const page = fixture.componentInstance as unknown as {
+      filterText: { set(value: string): void };
+    };
+    const rows = () =>
+      fixture.nativeElement.querySelectorAll('[data-testid^="database-"]')
+        .length;
+    for (const [text, expected] of [
+      ['postgres', 2],
+      ['db.internal:5432', 2],
+      ['db.internal', 2],
+      ['mysql', 1],
+      ['nomatch', 0],
+    ] as const) {
+      page.filterText.set(text);
+      fixture.detectChanges();
+      expect(rows(), text).toBe(expected);
+    }
+    // The footer counts do not follow the filter (one basis with the card count).
+    expect(fixture.nativeElement.textContent).toContain(
+      'Total: 2 databases · 3 source instances',
     );
   });
 
@@ -1117,7 +1181,6 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     storeId: STORE_ID_GITHUB_COM,
     projectId: 'datatug-demo-projects@datatug@demo-project-1',
   };
-  const environmentIds = ['local', 'dev', 'prod', 'QA', 'UAT'];
   const environments: IEnvironmentFull[] = [
     {
       id: 'local',
@@ -1170,25 +1233,13 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     },
   ];
 
-  function environmentCheckboxes(): NodeListOf<Element> {
-    return fixture.nativeElement.querySelectorAll('ion-checkbox');
-  }
-
-  /** Dispatches a real `ionChange` DOM event on one environment's checkbox
-   * — the same event Ionic's real `<ion-checkbox>` fires — so this exercises
-   * the template's `(ionChange)="toggleEnvironment(...)"` binding rather
-   * than calling a component method directly. Works under
-   * `CUSTOM_ELEMENTS_SCHEMA` because Angular's `(ionChange)` binding is just
-   * a plain `addEventListener('ionChange', ...)` on the host DOM node, which
-   * exists (inert, un-upgraded) regardless of whether Ionic's own JS ever
-   * loads. */
-  function uncheckEnvironment(envId: string): void {
-    const index = environmentIds.indexOf(envId);
-    environmentCheckboxes()
-      .item(index)
-      .dispatchEvent(
-        new CustomEvent('ionChange', { detail: { checked: false } }),
-      );
+  /** Clicks one environment's chip, exactly as a user does. */
+  function toggleEnvironmentChip(envId: string): void {
+    (
+      fixture.nativeElement.querySelector(
+        `[data-chip-id="${envId}"]`,
+      ) as HTMLElement
+    ).click();
   }
 
   // `innerHTML` substring checks, not `.textContent` — this test environment
@@ -1244,6 +1295,7 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
       imports: [ServersPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
+        provideRouter([]),
         {
           provide: ProjectContextService,
           useValue: {
@@ -1278,7 +1330,11 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
       // FormsModule/Ionic directives never shadow the test-double services.
       .overrideComponent(ServersPageComponent, {
         set: {
-          imports: [ProjectDatabaseSourcesComponent],
+          imports: [
+            ProjectDatabaseSourcesComponent,
+            ListCardComponent,
+            SelectableChipsComponent,
+          ],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
           providers: [],
         },
@@ -1313,7 +1369,7 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     fixture.detectChanges();
     await fixture.whenStable();
 
-    uncheckEnvironment('prod');
+    toggleEnvironmentChip('prod');
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -1355,11 +1411,13 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
     expect(dbTabBadgeText()).toBe('6');
 
     await type('postgres');
+    fixture.detectChanges();
     expect(databaseLabelText()).toBeUndefined();
-    expect(dbTabBadgeText()).toBe('0');
-    expect(html()).toContain('No database sources match the current filters.');
+    expect(dbTabBadgeText()).toBe('6');
+    expect(instanceCount()).toBe(0);
 
     await type('');
+    fixture.detectChanges();
     expect(databaseLabelText()).toBe('chinook-local');
     expect(dbTabBadgeText()).toBe('6');
   });
@@ -1464,7 +1522,7 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
       'a GitHub project (in a folder) with a host and a port',
       oldDemo,
       withHostAndPort,
-      '/project/github.com/datatug/datatug-demo-projects/tree/HEAD/demo-project-1/-/servers/db/sqlserver/localhost%3A1433',
+      '/project/github.com/datatug/datatug-demo-projects/demo-project-1/-/servers/db/sqlserver/localhost%3A1433',
     ],
     [
       'an agent project with a host and a port (unchanged)',

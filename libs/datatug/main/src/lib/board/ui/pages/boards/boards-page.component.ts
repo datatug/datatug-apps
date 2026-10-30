@@ -1,9 +1,13 @@
+import { ProjectItemCreationService } from '../../../../services/project/project-item-creation.service';
+import { githubRefQuery } from '@datatug/project-address';
+import { DatePipe } from '@angular/common';
 import { ErrorStateComponent } from '../../../../components/error-state/error-state.component';
 import {
   Component,
   OnDestroy,
   OnInit,
   computed,
+  effect,
   inject,
   signal,
   viewChild,
@@ -11,14 +15,21 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import {
   IonBackButton,
-  IonButton,
   IonButtons,
+  IonButton,
+  IonCard,
+  IonChip,
   IonContent,
   IonHeader,
+  IonIcon,
+  IonItem,
+  IonItemDivider,
+  IonLabel,
+  IonList,
   IonMenuButton,
+  IonNote,
   IonToolbar,
 } from '@ionic/angular';
-import { SneatCardListComponent } from '@sneat/components';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { BehaviorSubject, combineLatest, of, Subject } from 'rxjs';
 import {
@@ -30,16 +41,23 @@ import {
   tap,
 } from 'rxjs/operators';
 import { DatatugCoreModule } from '../../../../core/datatug-core.module';
+import { SelectableChipsComponent } from '../../../../components/selectable-chips/selectable-chips.component';
+import { ListCardComponent } from '../../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+  applyListDirection,
+  compareNames,
+} from '../../../../components/list-card/list-sort';
+import { PageContentComponent } from '../../../../components/page-content/page-content.component';
 import { HostedBoardListComponent } from './hosted-board-list.component';
 import { isSharedProjectRef } from '../../../../core/project-context';
 import { equalProjectRef } from '../../../../core/project-context';
-import {
-  IProjBoard,
-  IProjItemBrief,
-} from '../../../../models/definition/project';
+import { IProjBoard } from '../../../../models/definition/project';
 import { IProjectContext } from '../../../../nav/nav-models';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
-import { DatatugNavService } from '../../../../services/nav/datatug-nav.service';
 import { ProjectAssetsReadService } from '../../../../services/project/project-assets-read.service';
 import { qualifiedLocalReadVersionGuidance } from '../../../../services/project/project-query-api.service';
 import { DatatugServicesNavModule } from '../../../../services/nav/datatug-services-nav.module';
@@ -54,6 +72,7 @@ import { projectPageHref } from '../../../../nav/project-page-href';
   selector: 'sneat-datatug-boards',
   templateUrl: './boards-page.component.html',
   imports: [
+    DatePipe,
     ErrorStateComponent,
     // `DatatugNavContextService` (injected below) was a plain `@Injectable()`
     // provided by `DatatugServicesNavModule` (it and its whole dependency
@@ -75,24 +94,74 @@ import { projectPageHref } from '../../../../nav/project-page-href';
     DatatugServicesProjectModule,
     DatatugServicesStoreModule,
     DatatugServicesUnsortedModule,
-    SneatCardListComponent,
+    ListCardComponent,
+    SelectableChipsComponent,
+    PageContentComponent,
     SneatDatatugPageTitleComponent,
     IonHeader,
     IonButtons,
-    IonBackButton,
     IonButton,
+    IonBackButton,
     IonMenuButton,
     IonToolbar,
     IonContent,
+    IonCard,
+    IonChip,
+    IonIcon,
+    IonItem,
+    IonItemDivider,
+    IonLabel,
+    IonList,
+    IonNote,
     RouterLink,
   ],
 })
 export class BoardsPageComponent implements OnInit, OnDestroy {
+  private readonly creation = inject(ProjectItemCreationService);
+  newBoard(): void { void this.creation.open(this.project()?.ref, 'board'); }
   private readonly datatugNavContextService = inject(DatatugNavContextService);
-  private readonly datatugNavService = inject(DatatugNavService);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly choices = inject(BoardChoicesService);
+  readonly accountFavorites = computed(() => !!this.choices.favorites.actor());
+  readonly favoriteState = computed(() => this.choices.favorites.state(this.project()?.ref));
+  retryFavorites(): void { this.choices.favorites.load(this.project()?.ref, true); }
   private readonly router = inject(Router);
+  protected readonly sortOptions = [SORT_BY_NAME, { ...SORT_BY_NEWEST, label: 'Last modified' }] as const;
+  readonly modificationDates = signal<Record<string, string>>({});
+  readonly modificationLoading = signal(false);
+  readonly modificationError = signal<string | undefined>(undefined);
+  private readonly dateReload = signal(0);
+  retryDates(): void { this.dateReload.update(value => value + 1); }
+  readonly filter = signal('');
+  readonly selectedTags = signal<ReadonlySet<string>>(new Set());
+  readonly tagItems = computed(() => [...new Set((this.boards() ?? []).flatMap((board) => board.tags ?? []))].sort(compareNames).map((tag) => ({ id: tag, label: tag })));
+  readonly sort = signal<string>(SORT_BY_NAME.id);
+  readonly direction = signal<ListSortDirection>('asc');
+  protected readonly filteredBoards = computed(() => {
+    const sort = this.sort();
+    const dates = this.modificationDates();
+    const filter = this.filter();
+    const direction = this.direction();
+    const selected = this.selectedTags();
+    return (this.boards() ?? [])
+      .filter((board) => (!selected.size || (board.tags ?? []).some(tag => selected.has(tag))) && matchesListFilter(filter, board.title, board.id, ...(board.tags ?? [])))
+      .sort((a, b) => {
+        if (sort === SORT_BY_NEWEST.id) {
+          const aDate = dates[a.id], bDate = dates[b.id];
+          if (!aDate && bDate) return 1;
+          if (aDate && !bDate) return -1;
+          if (aDate && bDate) {
+            const compared = applyListDirection(Date.parse(aDate) - Date.parse(bDate), direction);
+            if (compared) return compared;
+          }
+          return compareNames(a.title || a.id, b.title || b.id);
+        }
+        return applyListDirection(
+          compareNames(a.title || a.id, b.title || b.id),
+          direction,
+        );
+      });
+  });
   readonly favoriteBoards = computed(() => {
     const ref = this.project()?.ref;
     return ref
@@ -147,11 +216,27 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
   private readonly refresh = new BehaviorSubject(0);
 
   constructor() {
+    effect(() => { this.choices.favorites.actor(); this.choices.favorites.load(this.project()?.ref); });
+    effect(onCleanup => {
+      this.dateReload();
+      const ref = this.project()?.ref;
+      const boards = this.boards();
+      if (this.sort() !== SORT_BY_NEWEST.id || !ref || !boards) return;
+      this.modificationDates.set({});
+      this.modificationLoading.set(true);
+      this.modificationError.set(undefined);
+      const subscription = this.assets.boardModificationDates(ref, boards).subscribe({
+        next: dates => { this.modificationDates.set(dates); this.modificationLoading.set(false); },
+        error: () => { this.modificationLoading.set(false); this.modificationError.set('Modification dates could not be loaded. Try again.'); },
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
     combineLatest([this.datatugNavContextService.currentProject, this.refresh])
       .pipe(
         tap(([currentProject]) => {
           if (!equalProjectRef(currentProject?.ref, this.project()?.ref)) {
             this.boards.set(undefined);
+            this.selectedTags.set(new Set());
             this.loadError.set(undefined);
           }
           this.project.set(currentProject);
@@ -218,29 +303,13 @@ export class BoardsPageComponent implements OnInit, OnDestroy {
       this.refresh.next(this.refresh.value + 1);
   }
 
-  protected getLinkToBoard = (item: unknown) => {
-    const projItemBrief = item as IProjItemBrief;
-    const project = this.project();
-    return (
-      (project &&
-        this.datatugNavService.projectPageUrl(
-          project.ref,
-          'board',
-          projItemBrief.id,
-        )) ||
-      ''
-    );
-  };
-
   ngOnInit() {
+    // A GitHub project's `?ref=` is part of its address: the parent page keeps it.
     this.defaultHref =
-      location.pathname.split('/').slice(0, -1).join('/') + 's';
-  }
-
-  public goBoard(item: unknown): void {
-    const project = this.project();
-    if (project) {
-      this.datatugNavService.goBoard(project, <IProjItemBrief>item);
-    }
+      location.pathname.split('/').slice(0, -1).join('/') +
+      's' +
+      githubRefQuery(
+        new URLSearchParams(location.search).get('ref') ?? undefined,
+      );
   }
 }

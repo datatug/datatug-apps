@@ -129,7 +129,7 @@ describe('BoardWidgetComponent', () => {
     });
 
     expect(renderedQueryLink()).toBe(
-      '/project/github.com/o/r/tree/v1.0.0/-/query/demodb%2Fchinook-top-customer-spend?id=demodb%2Fchinook-top-customer-spend&runtime=project',
+      '/project/github.com/o/r/query/demodb%2Fchinook-top-customer-spend?ref=v1.0.0&id=demodb%2Fchinook-top-customer-spend&runtime=project',
     );
   });
 
@@ -147,7 +147,7 @@ describe('BoardWidgetComponent', () => {
     fixture.componentRef.setInput('boardContext', { environment: 'dev' });
 
     expect(renderedQueryLink()).toBe(
-      '/project/github.com/o/r/tree/feature/-/query/demodb%2Fq?projectApi=cloud&branch=feature&id=demodb%2Fq&env=dev&runtime=project',
+      '/project/github.com/o/r/query/demodb%2Fq?ref=feature&projectApi=cloud&branch=feature&id=demodb%2Fq&env=dev&runtime=project',
     );
   });
 
@@ -166,6 +166,38 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.nativeElement.textContent).toContain(
       'This saved query is unavailable.',
     );
+  });
+
+  function renderBoardCard(queryId: string): void {
+    fixture.componentRef.setInput('projectRef', { storeId: 'github.com', projectId: 'r@o' });
+    fixture.componentRef.setInput('boardId', 'board1');
+    fixture.componentRef.setInput('cardId', 'top');
+    fixture.componentRef.setInput('readBoardForRun', vi.fn());
+    fixture.componentRef.setInput('widgetDef', { name: 'SQL', data: { sql: { queryId } } });
+    fixture.detectChanges();
+  }
+
+  it('asks a runnable board card to be run (demo walk item 5)', () => {
+    renderBoardCard('demodb/chinook-top-customer-spend');
+    expect(renderedHeaderActions()).toContain('Run on board');
+    expect(fixture.nativeElement.textContent).toContain('Not run yet. Press ▶ Run on board to see its rows here.');
+  });
+
+  it('marks a saved SQL query with nowhere to run as browse-only instead of offering a failing Run (demo walk item 5)', () => {
+    // The Northwind board's queries name no connection: a public project without an agent cannot run them.
+    getQuery.mockReturnValue(
+      of({
+        id: 'northwind-reorder-watchlist',
+        title: 'Reorder Watchlist',
+        request: { queryType: QueryType.SQL, text: 'select 1' },
+      }),
+    );
+    renderBoardCard('demodb/northwind-reorder-watchlist');
+    expect(renderedHeaderActions()).not.toContain('Run on board');
+    expect(renderedHeaderActions()).toContain('Open saved query');
+    expect(fixture.nativeElement.textContent).toContain('Browse only: this saved query has no database it can run on here.');
+    expect(fixture.nativeElement.textContent).not.toContain('Not run yet');
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('dispatches an arbitrary catalog connection after re-reading the board and query', async () => {
@@ -292,7 +324,7 @@ describe('BoardWidgetComponent', () => {
         title: 'Customers',
         connectionId: 'logical-ledger-v7',
         request: {
-          queryType: QueryType.DTQL,
+          queryType: QueryType.TugQL,
           text: 'from:\n  name: "customers"\nlimit: 10\n',
         },
       }),
@@ -368,7 +400,7 @@ describe('BoardWidgetComponent', () => {
         title: 'Customers',
         connectionId: 'logical-ledger-v7',
         request: {
-          queryType: QueryType.DTQL,
+          queryType: QueryType.TugQL,
           text: 'from:\n  name: "customers"\nlimit: 10\n',
         },
       }),
@@ -1105,7 +1137,7 @@ describe('BoardWidgetComponent', () => {
         queryId: publicQueryId,
         mode: 'snapshot' as const,
         observedAt: '2026-10-16T14:00:00Z',
-        endpoint: 'https://demodb.dev/ovdb/v1/databases/northwind/dtql',
+        endpoint: 'https://demodb.dev/ovdb/v1/databases/northwind/tugql',
         databaseId: 'northwind',
       },
       sqliteReceipt: {
@@ -1128,7 +1160,7 @@ describe('BoardWidgetComponent', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('dispatches a native-demo DTQL saved query from the canonical SQL widget to the explicit hosted target', async () => {
+  it('dispatches a native-demo TugQL saved query from the canonical SQL widget to the explicit hosted target', async () => {
     const queryId = 'detective/invoice-detail';
     const { board, readBoard } = configureShowcase({
       name: 'SQL',
@@ -1143,7 +1175,7 @@ describe('BoardWidgetComponent', () => {
       id: 'invoice-detail',
       title: 'Invoice totals and customer',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from: {database: invoices-db, name: InvoiceDetail}',
       },
       parameters: [{ id: 'invoice_id', type: 'integer', isRequired: true }],
@@ -1208,10 +1240,10 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.componentInstance.result()).toBeUndefined();expect(fixture.componentInstance.heldSnapshot()).toBeUndefined();
   });
 
-  it('runs a saved server DTQL definition by default without choosing a working copy', async () => {
+  it('runs a saved server TugQL definition by default without choosing a working copy', async () => {
     configureShowcase();
     getQuery.mockReturnValue(of({ id: publicQueryId, title: 'Server countries',
-      request: { queryType: QueryType.DTQL, text: 'from: {database: northwind, name: Orders, alias: orders}' },
+      request: { queryType: QueryType.TugQL, text: 'from: {database: northwind, name: Orders, alias: orders}' },
       federation: { ovdbBaseUrl: 'https://ovdb.demodb.dev', tables: [{ database: 'northwind', name: 'Orders', fields: ['ShipCountry'] }] } }));
     run.mockResolvedValue(countryResult());
     fixture.detectChanges();
@@ -1335,6 +1367,33 @@ describe('BoardWidgetComponent', () => {
     expect(run).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
+  it('remembers a saved-query chart run and displays its choice after reopening', async () => {
+    configureShowcase();
+    fixture.componentRef.setInput('boardId', 'chart-board');
+    fixture.componentRef.setInput('readBoardForRun', () => of({
+      id: 'chart-board', title: 'Chart board',
+      rows: [{ cards: [{ id: 'countries', widget: countryWidget }] }],
+    }));
+    run.mockResolvedValue(countryResult());
+    fixture.detectChanges();
+    await fixture.componentInstance.run();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.choices.read(
+      fixture.componentInstance.projectRef(), 'chart-board',
+    ).selectedQueryId).toBe(publicQueryId);
+    expect(fixture.nativeElement.textContent).toContain(
+      'Last selected from this board in this browser',
+    );
+    fixture.componentRef.setInput('widgetDef', { name: 'text', data: { text: 'Other' } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Last selected from this board');
+    fixture.componentRef.setInput('widgetDef', countryWidget);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Last selected from this board in this browser');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('dispatches saved SQL with the selected browser target', async () => {
     configureShowcase();
     fixture.componentRef.setInput('boardContext', {
@@ -1818,7 +1877,7 @@ describe('BoardWidgetComponent', () => {
     if (!seeded) throw new Error('Missing seeded widget');
     const { readBoard } = configureShowcase(seeded);
     readBoard.mockReturnValue(of(board));
-    getQuery.mockImplementation((_ref, id: string) => of({ id, title: id, request: { queryType: QueryType.DTQL, text: 'from: { name: Customer }' }, federation: { ovdbBaseUrl: 'https://cloud.openvaultdb.com', tables: [{ database: id.endsWith('/n') ? 'northwind' : 'chinook', name: 'Customer', fields: ['Country'] }] } }));
+    getQuery.mockImplementation((_ref, id: string) => of({ id, title: id, request: { queryType: QueryType.TugQL, text: 'from: { name: Customer }' }, federation: { ovdbBaseUrl: 'https://cloud.openvaultdb.com', tables: [{ database: id.endsWith('/n') ? 'northwind' : 'chinook', name: 'Customer', fields: ['Country'] }] } }));
     const runtime = TestBed.inject(TutorialBoardRuntime);
     const ref = fixture.componentInstance.projectRef();
     if (!ref) throw new Error('Missing project reference');

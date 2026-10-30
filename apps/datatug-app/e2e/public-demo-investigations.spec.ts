@@ -1,7 +1,7 @@
 import { expect, test } from './helpers/demodb-guard';
 
 const project =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1';
 const sessionExample = 'customer-coverage-investigation';
 
 for (const width of [1440, 900, 390]) {
@@ -103,8 +103,30 @@ for (const width of [1440, 900, 390]) {
         page.locator('ion-router-outlet > .ion-page:not(.ion-page-hidden)'),
       ).toHaveCount(1);
       await page.locator('ion-menu-button.app-level-menu-button:visible').click();
+      const menu = page.locator('ion-menu');
+      await expect
+        .poll(() =>
+          menu.evaluate(async (element) =>
+            (element as unknown as { isOpen(): Promise<boolean> }).isOpen(),
+          ),
+        )
+        .toBe(true);
+      await page.getByTestId('incidents-project-menu-item').click();
+      await expect
+        .poll(() =>
+          menu.evaluate(async (element) =>
+            (element as unknown as { isOpen(): Promise<boolean> }).isOpen(),
+          ),
+        )
+        .toBe(false);
+      await expect(menu).not.toHaveClass(/show-menu/);
+      await expect(page.locator('body')).not.toHaveClass(/backdrop-no-scroll/);
+      const mainOutlet = page.locator('ion-router-outlet#main-content');
+      await expect(mainOutlet).not.toHaveClass(/menu-content-open/);
+      await expect(mainOutlet).not.toHaveAttribute('aria-hidden', 'true');
+    } else {
+      await page.getByTestId('incidents-project-menu-item').click();
     }
-    await page.getByTestId('incidents-project-menu-item').click();
     await expect(page).toHaveURL(
       `${new URL(page.url()).origin}${project}/-/incidents`,
     );

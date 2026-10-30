@@ -9,7 +9,7 @@
 </ion-header>
 
 <ion-content color="light">
-  <div class="detective-page">
+  <sneat-datatug-page-content class="detective-page">
     @if (scope.unsupported()) {
       <ion-card>
         <ion-card-content role="status">
@@ -33,12 +33,12 @@
       }
       @if (scenario(); as item) {
         <ion-card>
-          <ion-item color="light" lines="full">
+          <ion-item-divider color="light">
             <ion-label class="ion-text-wrap">
               <h1>{{ item.title }}</h1>
               <p>{{ item.id }} · v{{ item.version }}</p>
             </ion-label>
-          </ion-item>
+          </ion-item-divider>
           <ion-card-content>
             @if (item.description) {
               <p>{{ item.description }}</p>
@@ -100,5 +100,5 @@
         </ion-card>
       }
     }
-  </div>
+  </sneat-datatug-page-content>
 </ion-content>

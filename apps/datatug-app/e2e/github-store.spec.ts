@@ -8,6 +8,12 @@ import { join } from 'node:path';
 import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 import { activePage } from './journey/helpers/active-page';
+import { drainRoutes } from './helpers/drain-routes';
+
+// Stop producers before removing routes; draining with wait keeps real request
+// errors visible and lets the guard account for every in-flight request before
+// its automatic fixture summarizes this test's counters.
+test.afterEach(async ({ context }) => drainRoutes(context));
 
 /**
  * S136 (founder ruling 2026-09-11: "Not a single page is loading from side
@@ -46,10 +52,18 @@ import { activePage } from './journey/helpers/active-page';
  */
 const GITHUB_FAKE_DIR = process.env['DATATUG_E2E_GITHUB_FAKE'];
 
+/** The Meanings row of a project entity file (not a bare meaning definition from another graph of the same name). */
+const entityFileRow = (page: Page, name: string) =>
+  activePage(page)
+    .getByTestId('meaning-row')
+    .and(activePage(page).locator('[data-source="entity-file"], [data-source="both"]'))
+    .filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+
 const projectOverviewButton = (page: Page, name: string) =>
   activePage(page)
-    .getByRole('group', { name: 'Project overview sections' })
-    .getByRole('button', { name, exact: true });
+    .getByRole('tablist', { name: 'Project overview sections' })
+    .locator('ion-segment-button')
+    .filter({ hasText: new RegExp(`^\\s*${name}`) });
 
 test.skip(
   process.env['DATATUG_E2E_OFFLINE'] === '1' && !GITHUB_FAKE_DIR,
@@ -65,7 +79,7 @@ const PROJECT_ID = 'datatug-demo-project@datatug@demo-project-1';
 // `datatug/datatug-demo-project`, folder `demo-project-1`, default branch (`HEAD`); its pages follow the `/-/`
 // that ends the locator. The old address of the same project, `OLD_PROJECT_URL`, keeps working.
 const PROJECT_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1';
 const PAGES_URL = `${PROJECT_URL}/-`;
 const OLD_PROJECT_URL = `/store/github.com/project/${PROJECT_ID}`;
 
@@ -150,30 +164,11 @@ function installErrorLoggerWatch(page: Page): string[] {
   return errors;
 }
 
-/**
- * `query-page.component.html` only renders a body EDITOR for
- * `queryState.queryType === "HTTP"` (`<sneat-datatug-http-query-editor />`)
- * — the SQL editor is commented out in the template and there is no DTQL
- * branch at all, so a SQL or DTQL query's own body text never appears
- * anywhere in the DOM for Playwright's text locators to find (confirmed
- * live, S136; pre-existing, applies to every store, not GitHub-specific —
- * well beyond this task's own scope to add a missing editor UI for). Reading
- * the loaded component's own `queryState.request.text` field directly is
- * how this suite still proves `GithubProjectReaderService.getQuery()`
- * actually fetched the sidecar body file content (deliverable: the body
- * came from the repo, not just the definition JSON, which never carries
- * `text`) without depending on that missing UI.
- */
-function getQueryBodyText(page: Page): Promise<string | undefined> {
-  return page.locator('sneat-datatug-sql-editor').evaluate((el) => {
-    const ng = (
-      window as unknown as { ng?: { getComponent(el: Element): unknown } }
-    ).ng;
-    const comp = ng?.getComponent(el) as
-      | { queryState?: { request?: { text?: string } } }
-      | undefined;
-    return comp?.queryState?.request?.text;
-  });
+/** Read the visible source editor, including in production without Angular debug APIs. */
+async function getQueryBodyText(page: Page): Promise<string> {
+  const editor = activePage(page);
+  await editor.getByTestId(/^workspace-(?:sql|tugql-yaml)-tab$/u).click();
+  return editor.getByTestId('query-body-text').locator('.cm-content').innerText();
 }
 
 /** Every request the page makes to the three hosts a GitHub project is read from. */
@@ -237,16 +232,25 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
   }) => {
     const github = watchGithubRequests(page);
     const errors = installErrorLoggerWatch(page);
+    const waitForQueryCatalog = async () => {
+      await projectOverviewButton(page, 'Queries').click();
+      const panel = activePage(page).getByTestId('overview-queries-panel');
+      // Boards and Meanings can render while the recursive query read is still
+      // running. Only this ready-state filter and a real row establish that
+      // the full catalog is available before we measure or reload it.
+      await expect(panel.getByRole('textbox', { name: 'Filter queries', exact: true }))
+        .toBeVisible({ timeout: 20_000 });
+      await expect(panel.locator('sneat-datatug-query-list-item').first()).toBeVisible();
+    };
 
     await page.goto(PROJECT_URL);
     await expect(projectOverviewButton(page, 'Boards')).toBeVisible({
       timeout: 20_000,
     });
-    await page
-      .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
-      })
-      .click();
+    await waitForQueryCatalog();
+    // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
+    // also discovers meaning graphs in other repositories, which this request budget does not cover.
+    await projectOverviewButton(page, 'Meanings').click();
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -286,11 +290,10 @@ test.describe('GitHub-store project — request budget (G-A2)', () => {
     await expect(projectOverviewButton(page, 'Boards')).toBeVisible({
       timeout: 20_000,
     });
-    await page
-      .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
-      })
-      .click();
+    await waitForQueryCatalog();
+    // The overview's Meanings tab lists the project's entity files from the one tree read; the Meanings page itself
+    // also discovers meaning graphs in other repositories, which this request budget does not cover.
+    await projectOverviewButton(page, 'Meanings').click();
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -348,10 +351,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
     ).toBeVisible({ timeout: 15_000 });
     // Board detail and saved-query navigation are covered by the Boards slice.
 
-    // --- Entities (side-menu click) ---------------------------------------
+    // --- Meanings: the one entity screen (side-menu click) -----------------
     await page
       .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
+        hasText: 'Meanings',
       })
       .click();
     for (const entityId of [
@@ -364,14 +367,15 @@ test.describe('GitHub-store project — every side-menu page loads without error
       'Person',
       'Track',
     ]) {
-      await expect(
-        activePage(page).getByText(entityId, { exact: true }),
-      ).toBeVisible({
+      // Other meaning graphs can name a concept the same way: pin the row backed by a project entity file.
+      await expect(entityFileRow(page, entityId)).toBeVisible({
         timeout: 15_000,
       });
     }
-    await activePage(page).getByText('Album', { exact: true }).click();
-    await expect(activePage(page).getByText('Title', { exact: true })).toBeVisible({
+    // A row opens its meaning; the meaning links to the project's entity definition (fields, types, preview).
+    await entityFileRow(page, 'Album').click();
+    await activePage(page).getByTestId('entity-file-link').click();
+    await expect(activePage(page).getByRole('heading', { name: 'Title', exact: true })).toBeVisible({
       timeout: 15_000,
     });
     await expect(
@@ -425,7 +429,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     );
     await expect(chinookSource).toContainText('sqlite3', { timeout: 15_000 });
     await chinookSource
-      .getByRole('button', { name: 'Registered catalog', exact: true })
+      .getByRole('button', { name: 'chinook (local)', exact: true })
       .click();
     await expect(page).toHaveURL(`${PAGES_URL}/env/local/db/chinook`);
     await expect(
@@ -439,6 +443,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
       .locator('sneat-datatug-project-menu-top ion-item', {
         hasText: 'Queries',
       })
+      .click();
+    // The Queries page opens on the flat list; the folder tree is under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
       .click();
     for (const folder of [
       'albums',
@@ -456,16 +464,42 @@ test.describe('GitHub-store project — every side-menu page loads without error
     }
 
     // The whole walk of the side menu, read at ONE commit: 2 calls to the API (the commit, the listing), every
-    // file once, no mirror (design 4.5).
-    const raw = github.filter((u) =>
-      u.startsWith('https://raw.githubusercontent.com/'),
+    // file once, no mirror (design 4.5). The Meanings page also discovers the meaning graphs the project points at;
+    // those repositories are listed here with a cap each, so any other repository, or a fan-out, still fails.
+    const repoOf = (u: string): string => {
+      const url = new URL(u);
+      const parts = url.pathname.split('/').filter(Boolean);
+      return url.hostname === 'api.github.com'
+        ? `${parts[1]}/${parts[2]}`
+        : `${parts[0]}/${parts[1]}`;
+    };
+    const perRepo = new Map<string, { api: number; raw: number }>();
+    for (const u of github) {
+      const entry = perRepo.get(repoOf(u)) ?? { api: 0, raw: 0 };
+      if (new URL(u).hostname === 'api.github.com') entry.api++;
+      else entry.raw++;
+      perRepo.set(repoOf(u), entry);
+    }
+    console.log(`full walk: ${JSON.stringify([...perRepo])}`);
+    const caps: Record<string, { api: number; raw: number }> = {
+      'datatug/datatug-demo-project': { api: 2, raw: 130 },
+      'demo-db/northwind': { api: 1, raw: 5 },
+      'demo-db/chinook': { api: 1, raw: 5 },
+      'meaninggraph/core': { api: 1, raw: 12 },
+      'meaninggraph/registry': { api: 1, raw: 5 },
+      'datatug/datatug-meta-iso': { api: 1, raw: 5 },
+    };
+    for (const [repo, used] of perRepo) {
+      const cap = caps[repo];
+      expect(cap, `unexpected GitHub repository ${repo}`).toBeDefined();
+      expect(used.api, `${repo} API calls`).toBeLessThanOrEqual(cap.api);
+      expect(used.raw, `${repo} raw reads`).toBeLessThanOrEqual(cap.raw);
+    }
+    expect(perRepo.get('datatug/datatug-demo-project')?.api).toBe(2);
+    const raw = github.filter(
+      (u) =>
+        u.startsWith('https://raw.githubusercontent.com/datatug/datatug-demo-project/'),
     );
-    console.log(
-      `full walk: api.github.com=${github.filter((u) => u.startsWith('https://api.github.com/')).length} raw=${raw.length}`,
-    );
-    expect(
-      github.filter((u) => u.startsWith('https://api.github.com/')),
-    ).toHaveLength(2);
     expect(
       github.filter((u) => u.startsWith('https://cdn.jsdelivr.net/')),
     ).toEqual([]);
@@ -516,7 +550,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
     const topSpendCard = board.locator('ion-card', {
       hasText: 'Top customer spend',
     });
-    await topSpendCard.getByRole('button', { name: 'Run on board' }).click();
+    // The live demo uses chart cards backed by the same saved query; older
+    // pinned fixtures use query cards. Both actions must execute that source.
+    await topSpendCard.getByRole('button', { name: /^Run (?:on board|chart)(?: ·|$)/u }).click();
     await expect(topSpendCard).toContainText('Environment: dev');
     await expect(topSpendCard.getByText(/\d+ rows · \d+ columns/)).toBeVisible({
       timeout: 25_000,
@@ -559,6 +595,44 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await expect(
       page.locator('sneat-datatug-sql-editor .query-page-title'),
     ).toContainText('Top Customer Spend', { timeout: 20_000 });
+    expect(errors).toEqual([]);
+  });
+
+  /**
+   * Demo walk item 2 (2026-10-23): opening a query that needs an agent (`albums/albums_by_title`) or an HTTP query
+   * wrote `sessionStorage["datatug:lastEnv:…"] = "local"`, and every browser-SQLite query in the tab then failed with
+   * "The selected connection is unavailable in this environment". Viewing a query must not remember an environment
+   * the visitor never chose, and a remembered one the query cannot use must not break it.
+   */
+  test('viewing agent and HTTP queries never poisons the environment of a browser-SQLite query', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = installErrorLoggerWatch(page);
+    const lastEnvKey = `datatug:lastEnv:github.com:${PROJECT_ID}`;
+    const openQuery = async (id: string, title: RegExp) => {
+      await page.goto(`${PAGES_URL}/query/${encodeURIComponent(id)}?id=${encodeURIComponent(id)}`);
+      await expect(page.locator('sneat-datatug-sql-editor .query-page-title')).toContainText(title, { timeout: 20_000 });
+    };
+    const runBrowserQuery = async () => {
+      const run = page.getByTestId('workspace-run');
+      await expect(run).toBeVisible();
+      await run.click();
+      // Ionic keeps earlier query pages in the DOM, hidden: only the visible page's Results count.
+      const results = page.getByRole('region', { name: 'Results' }).filter({ visible: true });
+      await expect(results.getByText(/^\s*\d+ rows\s*$/).first()).toBeVisible({ timeout: 25_000 });
+      await expect(page.getByText('unavailable in this environment')).toHaveCount(0);
+    };
+
+    await openQuery('albums/albums_by_title', /album/i);
+    await openQuery('reference/currency-rate-on-date', /currency/i);
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), lastEnvKey)).toBeNull();
+
+    await openQuery('northwind/orders-by-customer', /orders/i);
+    await runBrowserQuery();
+
+    // A tab that already remembers an environment this connection does not serve still runs the pinned fixture.
+    await page.evaluate((key) => sessionStorage.setItem(key, 'local'), lastEnvKey);
+    await openQuery('demodb/chinook-top-customer-spend', /Top Customer Spend/);
+    await runBrowserQuery();
     expect(errors).toEqual([]);
   });
 
@@ -619,7 +693,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     expect(errors).toEqual([]);
   });
 
-  test('a saved DTQL query page shows its definition and body', async ({
+  test('a saved TugQL query page shows its definition and body', async ({
     page,
   }) => {
     const errors = installErrorLoggerWatch(page);
@@ -641,6 +715,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
       })
       .click();
     await expect(page).toHaveURL(`${PAGES_URL}/queries`);
+    // The flat "All" list is the default; the folder tree is under "By folder".
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
     await activePage(page).getByText('customers', { exact: true }).click();
     await activePage(page)
       .locator('ion-item', { hasText: 'Customer invoices' })
@@ -652,11 +730,10 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await expect(
       activePage(page).getByRole('heading', { level: 1 }),
     ).toHaveText('Customer invoices', { timeout: 20_000 });
-    // The query BODY (from the .query.dtql sidecar file) — proves get_query's
+    // The query BODY (from the .query.tugql.yaml sidecar file) — proves get_query's
     // GitHub equivalent actually read the file content, not just the
     // definition JSON (which never carries `text` for the folder-list view).
-    // See `getQueryBodyText()`'s own doc comment for why this reads
-    // component state instead of DOM text.
+    // Read the source tab rather than Angular debug state, so production is covered too.
     await expect
       .poll(() => getQueryBodyText(page), { timeout: 15_000 })
       .toMatch(/from:/);
@@ -684,6 +761,9 @@ test.describe('GitHub-store project — every side-menu page loads without error
         hasText: 'Queries',
       })
       .click();
+    await activePage(page)
+      .locator('ion-segment-button[value="folders"]')
+      .click();
     await activePage(page).getByText('albums', { exact: true }).click();
     await activePage(page)
       .locator('ion-item', { hasText: 'Albums by title' })
@@ -694,20 +774,29 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await expect(
       activePage(page).getByRole('heading', { level: 1 }),
     ).toHaveText('Albums by title', { timeout: 20_000 });
-    // See `getQueryBodyText()`'s own doc comment: this query type has no
-    // body editor UI at all currently, so read component state instead.
+    // The visible source must contain the body loaded from the SQL sidecar.
     await expect
       .poll(() => getQueryBodyText(page), { timeout: 15_000 })
       .toMatch(/SELECT/);
 
     // Both of this query's own parameters are optional (no value required),
-    // so — unlike the DTQL query in the previous test — "Run" is enabled and
+    // so — unlike the TugQL query in the previous test — "Run" is enabled and
     // reachable here: deliverable 2, "an explicit, friendly notice [that
     // running a query needs a DataTug agent], not a thrown error" for a
     // read-only GitHub-store project.
-    await activePage(page).getByRole('button', { name: /run/i }).click();
+    // Anchored: the query's connection now shows the "Execution runtime" select, whose name also contains "run".
+    await activePage(page).getByRole('button', { name: /^run\b/i }).click();
+    // The pinned checkout's query needs an agent (the friendly notice); the live demo project's current revision
+    // declares a browser projection, so the same Run shows rows (live or its recorded snapshot). Either is a
+    // non-error Run.
     await expect(
-      activePage(page).getByText(/datatug serve --project/),
+      activePage(page)
+        .getByText(/datatug serve --project/)
+        .or(
+          page
+            .getByLabel('Result pages')
+            .filter({ hasText: /Rows 1–\d+\s+of \d+/ }),
+        ),
     ).toBeVisible({ timeout: 10_000 });
 
     // The friendly Run message is not itself an ErrorLoggerService.logError
@@ -727,7 +816,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
    * / `QueriesService.getQuery()` — unchanged by this task, see
    * `github-project-reader.service.spec.ts`'s own `getQuery` coverage and
    * `queries.service.spec.ts`'s new GitHub-store describe block) — the query
-   * page template itself never rendered any of it (no SQL/DTQL body editor
+   * page template itself never rendered any of it (no SQL/TugQL body editor
    * at all, no "linked entities" section anywhere), AND a separate ordering
    * bug in `trackQueryParams()` (processed `env=` before `id=`) threw a
    * user-visible "Something went wrong: An attempt to set unknown env as an
@@ -810,7 +899,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
     await expect(pageTitle).toContainText('Artists with albums', {
       timeout: 20_000,
     });
-    await expect(pageTitle).toContainText('DataTug Demo: DemoDB datasets');
+    await expect(pageTitle).toContainText('DataTug Demo Project');
 
     const bodyText = page.getByRole('textbox', { name: 'SQL query' });
     await expect(bodyText).toBeVisible({ timeout: 20_000 });
@@ -864,7 +953,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
         join(project, 'datatug-project.json'),
         JSON.stringify({
           id: 'datatug-demo-project',
-          title: 'DataTug Demo: DemoDB datasets',
+          title: 'DataTug Demo Project',
           environments: [{ id: 'local' }],
         }),
       );
@@ -940,7 +1029,7 @@ test.describe('GitHub-store project — every side-menu page loads without error
       // that *something* rendered where the Servers list used to be.
       const pageTitle = dbServerPage.locator('sneat-datatug-page-title');
       await expect(pageTitle).toContainText('DB server:', { timeout: 15_000 });
-      await expect(pageTitle).toContainText('DataTug Demo: DemoDB datasets');
+      await expect(pageTitle).toContainText('DataTug Demo Project');
 
       // The rest of the detail page's own structure — Host/Environments/
       // Databases cards (dbserver-page.component.html) — renders even though
@@ -1009,7 +1098,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
     });
 
     for (const [item, page_] of [
-      ['Entities', 'entities'],
+      ['Meanings', 'meanings'],
       ['Queries', 'queries'],
       ['Servers', 'servers'],
     ] as const) {
@@ -1020,6 +1109,28 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
         .poll(() => pathOf(page), { timeout: 15_000 })
         .toBe(`${PAGES_URL}/${page_}`);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('a list filter in the address survives a reload (the pre-Angular hand-off script must leave it alone)', async ({
+    page,
+  }) => {
+    const errors = installErrorLoggerWatch(page);
+    await page.goto(`${PAGES_URL}/meanings`);
+    const filter = () =>
+      activePage(page).getByRole('textbox', { name: /^Filter / });
+    await expect(filter()).toBeVisible({ timeout: 20_000 });
+    await filter().fill('Alb');
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('filter'), {
+        timeout: 10_000,
+      })
+      .toBe('Alb');
+
+    await page.reload();
+    await expect(filter()).toBeVisible({ timeout: 20_000 });
+    await expect(filter()).toHaveValue('Alb');
+    expect(new URL(page.url()).searchParams.get('filter')).toBe('Alb');
     expect(errors).toEqual([]);
   });
 
@@ -1036,12 +1147,12 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
 
     await page
       .locator('sneat-datatug-project-menu-top ion-item', {
-        hasText: 'Entities',
+        hasText: 'Meanings',
       })
       .click();
     await expect
       .poll(() => pathOf(page), { timeout: 15_000 })
-      .toBe(`${PAGES_URL}/entities`);
+      .toBe(`${PAGES_URL}/meanings`);
     await expect(
       activePage(page).getByText('Album', { exact: true }),
     ).toBeVisible({
@@ -1079,7 +1190,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
     await expect(connections.getByText('Demo databases')).toBeVisible({
       timeout: 15_000,
     });
-    await expect(connections.locator('ion-item')).toHaveCount(6);
+    await expect(connections.locator('[data-testid^="dataset-"]')).toHaveCount(6);
     const chinook = connections.getByTestId('dataset-chinook');
     await expect(chinook).toContainText('SQLite');
     await expect(chinook).toContainText('PostgreSQL');

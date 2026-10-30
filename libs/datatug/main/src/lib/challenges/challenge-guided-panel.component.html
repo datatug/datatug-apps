@@ -1,0 +1,425 @@
+<ion-card data-testid="challenge-guided-panel">
+  <ion-item-divider color="light">
+    <ion-label>
+      <span role="heading" aria-level="2">{{ challenge.manifest()?.title ?? 'Challenge' }}</span>
+    </ion-label>
+    <ion-badge slot="end" color="primary">v{{ challenge.pin()?.revision }}</ion-badge>
+  </ion-item-divider>
+
+  <ion-card-content>
+    <span class="challenge-live" role="status" data-testid="challenge-announcement">{{ challenge.announcement() }}</span>
+    @if (challenge.phase() === 'loading') {
+      <ion-item lines="none" data-testid="challenge-loading">
+        <ion-spinner name="dots" slot="start" />
+        <ion-label class="ion-text-wrap" role="status">Loading the pinned challenge definition and fixtures…</ion-label>
+      </ion-item>
+    }
+
+    @if (challenge.phase() === 'error') {
+      <ion-item lines="none" color="warning" data-testid="challenge-error">
+        <ion-icon name="warning-outline" slot="start" aria-hidden="true" />
+        <ion-label class="ion-text-wrap">
+          <p role="alert">{{ challenge.error() }}</p>
+        </ion-label>
+        <ion-button slot="end" fill="outline" (click)="retryOpen()">Retry</ion-button>
+      </ion-item>
+    }
+
+    @if (challenge.manifest(); as manifest) {
+      <ion-item lines="none" data-testid="challenge-objective">
+        <ion-label class="ion-text-wrap">
+          <p>{{ manifest.objective }}</p>
+        </ion-label>
+      </ion-item>
+      <ion-item lines="none">
+        <ion-label class="ion-text-wrap">
+          <p data-testid="challenge-pin">
+            Pinned {{ manifest.challengeId }} revision {{ manifest.revision }} at commit
+            {{ challenge.pin()?.commit ? shortCommit(challenge.pin()?.commit ?? '') : 'unknown' }} ·
+            {{ manifest.allowedOperation }} · grades with {{ manifest.gradingVersion }}
+          </p>
+          <p data-testid="challenge-readiness" role="status">
+            {{ manifest.fixtureSuite.fixtures.length }} pinned fixtures verified for
+            <strong>{{ manifest.fixtureSuite.fixtures[0]?.label }}</strong> exploration.
+          </p>
+        </ion-label>
+      </ion-item>
+
+      @if (challenge.storageWarning(); as warning) {
+        <ion-item lines="none" color="warning" data-testid="challenge-storage-warning">
+          <ion-label class="ion-text-wrap"><p role="alert">{{ warning }}</p></ion-label>
+        </ion-item>
+      }
+      @if (challenge.evictionNotice(); as notice) {
+        <ion-item lines="none" color="warning" data-testid="challenge-eviction-notice">
+          <ion-label class="ion-text-wrap"><p role="status">{{ notice }}</p></ion-label>
+        </ion-item>
+      }
+      @if (challenge.notice(); as notice) {
+        <ion-item lines="none" data-testid="challenge-notice">
+          <ion-label class="ion-text-wrap"><p role="status">{{ notice }}</p></ion-label>
+        </ion-item>
+      }
+      @if (challenge.timingResumed()) {
+        <ion-item lines="none" data-testid="challenge-timing-resumed">
+          <ion-label class="ion-text-wrap"><p role="status">Timing resumed after reload. Browser time is self-reported.</p></ion-label>
+        </ion-item>
+      }
+
+      <div class="challenge-timing" data-testid="challenge-timing">
+        @if (manifest.timing === 'off') {
+          <ion-note>Untimed attempt · no solve time is recorded.</ion-note>
+        } @else if (!challenge.started()) {
+          <ion-button data-testid="challenge-start-timed" (click)="challenge.startTimed()">
+            Start timed
+          </ion-button>
+          @if (manifest.timing === 'optional') {
+            <ion-button fill="outline" data-testid="challenge-continue-untimed" (click)="challenge.continueUntimed()">
+              Continue untimed
+            </ion-button>
+          }
+        } @else {
+          @if (challenge.completed()) {
+            <ion-note data-testid="challenge-solve-frozen">
+              @let frozen = challenge.frozenSolveMillis();
+              @if (frozen !== undefined) {
+                Attempt complete · <span data-testid="challenge-timer-digits">{{ (frozen / 1000).toFixed(1) }}s</span> active · solve time frozen.
+              } @else if (challenge.mode() === 'untimed') {
+                Attempt complete · untimed · no solve time recorded.
+              } @else {
+                Attempt complete · solve time is not retained in this session.
+              }
+            </ion-note>
+          } @else {
+            <ion-note data-testid="challenge-timer" aria-live="off">
+              {{ challenge.mode() === 'timed' ? 'Timed' : 'Untimed' }} ·
+              <span data-testid="challenge-timer-digits">{{ (challenge.elapsedMillis() / 1000).toFixed(1) }}s</span> active (self-reported)
+            </ion-note>
+            @if (challenge.mode() === 'timed') {
+              @if (challenge.paused()) {
+                <ion-button fill="outline" data-testid="challenge-resume" (click)="challenge.resumeTimed()">Resume</ion-button>
+              } @else {
+                <ion-button fill="clear" data-testid="challenge-pause" (click)="challenge.pauseTimed()">Pause</ion-button>
+              }
+            }
+          }
+        }
+      </div>
+
+      @if (challenge.editorLocked()) {
+        <ion-item lines="none" color="warning" data-testid="challenge-masked">
+          <ion-icon name="lock-closed-outline" slot="start" aria-hidden="true" />
+          <ion-label class="ion-text-wrap"><p role="status">{{ challenge.lockReason() }}</p></ion-label>
+        </ion-item>
+      }
+
+      <ion-list lines="none" class="challenge-schema" data-testid="challenge-visible-schema" aria-label="Visible schema">
+        <ion-item-divider color="light"><ion-label>Visible schema</ion-label></ion-item-divider>
+        @for (table of manifest.visibleSchema.tables; track table.name) {
+          <ion-item>
+            <ion-label class="ion-text-wrap">
+              <h3>{{ table.name }}</h3>
+              <p>
+                @for (column of table.columns; track column.name) {
+                  <span>{{ column.name }} {{ column.type }}{{ column.primaryKey ? ' PRIMARY KEY' : '' }}{{ column.notNull ? ' NOT NULL' : '' }}{{ column.collation ? ' COLLATE ' + column.collation : '' }}; </span>
+                }
+              </p>
+            </ion-label>
+          </ion-item>
+        }
+      </ion-list>
+
+      @if (!challenge.editorLocked()) {
+      <ion-list lines="none" class="challenge-parts" data-testid="challenge-parts" aria-label="Challenge parts">
+        <ion-item-divider color="light"><ion-label>Parts</ion-label></ion-item-divider>
+        @for (part of manifest.parts; track part.id) {
+          <ion-item lines="none" [attr.data-testid]="'challenge-part-' + part.id">
+            <ion-label class="ion-text-wrap">
+              <h3>{{ part.title }}{{ part.required ? ' · required' : '' }}</h3>
+              <p>{{ part.answerKind }}{{ part.required ? '' : ' · optional' }}</p>
+            </ion-label>
+          </ion-item>
+          @if (part.answerKind === 'sql') {
+            <ion-item lines="none">
+              <ion-label class="ion-text-wrap">
+                <p>Write this answer in the SQL editor below, then Submit. Run only explores the disposable fixture and never awards credit.</p>
+              </ion-label>
+              @if (manifest.parts.length > 1) {
+                <ion-button
+                  slot="end"
+                  fill="outline"
+                  size="small"
+                  [color]="sqlPartSelected(part.id) ? 'primary' : 'medium'"
+                  [attr.data-testid]="'challenge-edit-sql-' + part.id"
+                  [disabled]="!challenge.canSolve() || challenge.submitting()"
+                  (click)="selectSqlPart(part.id)">
+                  {{ sqlPartSelected(part.id) ? 'Editing' : 'Edit answer' }}
+                </ion-button>
+              }
+            </ion-item>
+            @if (sqlPartSelected(part.id) && sqlDraft(part.id)) {
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap"><p data-testid="challenge-sql-draft">{{ sqlDraft(part.id) }}</p></ion-label>
+              </ion-item>
+            }
+          }
+          @if (part.answerKind === 'structured') {
+            @for (field of part.structured?.fields ?? []; track field.id) {
+              <ion-item>
+                <ion-select
+                  [label]="field.label"
+                  labelPlacement="stacked"
+                  interface="popover" [interfaceOptions]="overlayOptions"
+                  [multiple]="field.cardinality === 'multi'"
+                  [value]="structuredValue(part, field)"
+                  [disabled]="!challenge.canSolve() || challenge.submitting()"
+                  [attr.aria-label]="field.label"
+                  (ionChange)="selectStructured(part, field, $event)">
+                  @for (option of field.options; track option.id) {
+                    <ion-select-option [value]="option.id">{{ option.label }}</ion-select-option>
+                  }
+                </ion-select>
+              </ion-item>
+            }
+          }
+          @if (part.answerKind === 'check-definition') {
+            @if (challenge.trainingAuthoredCheck()) {
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p [attr.data-testid]="'challenge-check-binding-' + part.id">
+                    Declared training query binding: <strong>{{ declaredCheckBinding(part) }}</strong>.
+                    Its saved body is not used; this Check grades the query you author in the editor.
+                  </p>
+                </ion-label>
+                <ion-button
+                  slot="end"
+                  fill="outline"
+                  size="small"
+                  [color]="checkPartSelected(part.id) ? 'primary' : 'medium'"
+                  [attr.data-testid]="'challenge-edit-check-' + part.id"
+                  [disabled]="!challenge.canSolve() || challenge.submitting()"
+                  (click)="selectCheckPart(part.id)">
+                  {{ checkPartSelected(part.id) ? 'Editing Check query' : 'Edit Check query' }}
+                </ion-button>
+              </ion-item>
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p>Write this Check query in the SQL editor below, then Submit. Run only explores the disposable fixture and never awards credit.</p>
+                </ion-label>
+              </ion-item>
+              @if (checkPartSelected(part.id) && checkDraft(part.id)) {
+                <ion-item lines="none">
+                  <ion-label class="ion-text-wrap"><p data-testid="challenge-sql-draft">{{ checkDraft(part.id) }}</p></ion-label>
+                </ion-item>
+              } @else if (checkPartSelected(part.id)) {
+                <ion-item lines="none">
+                  <ion-label class="ion-text-wrap"><p data-testid="challenge-check-draft-empty" role="status">The Check query draft is empty; grading will refuse it.</p></ion-label>
+                </ion-item>
+              }
+            } @else {
+            <ion-item>
+              <ion-select
+                label="Saved training query"
+                labelPlacement="stacked"
+                interface="popover" [interfaceOptions]="overlayOptions"
+                [value]="checkValue(part)"
+                [disabled]="!challenge.canSolve() || challenge.submitting()"
+                [attr.data-testid]="'challenge-check-query-' + part.id"
+                aria-label="Saved training query"
+                (ionChange)="selectCheck(part, $event)">
+                <ion-select-option value="">Choose a saved query</ion-select-option>
+                @for (queryId of part.checkDefinition?.queryIds ?? []; track queryId) {
+                  <ion-select-option [value]="queryId">{{ queryId }}</ion-select-option>
+                }
+              </ion-select>
+            </ion-item>
+            }
+            <ion-item>
+              <ion-select
+                label="Check scope"
+                labelPlacement="stacked"
+                interface="popover" [interfaceOptions]="overlayOptions"
+                [value]="expectation(part).scope"
+                [disabled]="!challenge.canSolve() || challenge.submitting()"
+                [attr.data-testid]="'challenge-check-scope-' + part.id"
+                aria-label="Check scope"
+                (ionChange)="selectExpectation(part, 'scope', $event)">
+                <ion-select-option value="">Choose a scope</ion-select-option>
+                <ion-select-option value="set">set</ion-select-option>
+                <ion-select-option value="row">row</ion-select-option>
+              </ion-select>
+            </ion-item>
+            <ion-item>
+              <ion-select
+                label="Check kind"
+                labelPlacement="stacked"
+                interface="popover" [interfaceOptions]="overlayOptions"
+                [value]="expectation(part).kind"
+                [disabled]="!challenge.canSolve() || challenge.submitting()"
+                [attr.data-testid]="'challenge-check-kind-' + part.id"
+                aria-label="Check kind"
+                (ionChange)="selectExpectation(part, 'kind', $event)">
+                <ion-select-option value="">Choose a kind</ion-select-option>
+                <ion-select-option value="row-count">row-count</ion-select-option>
+                <ion-select-option value="unique">unique</ion-select-option>
+                <ion-select-option value="non-null">non-null</ion-select-option>
+                <ion-select-option value="equals-fields">equals-fields</ion-select-option>
+                <ion-select-option value="sum-equals">sum-equals</ion-select-option>
+                <ion-select-option value="check">check</ion-select-option>
+              </ion-select>
+            </ion-item>
+            <ion-item>
+              <ion-select
+                label="Check severity"
+                labelPlacement="stacked"
+                interface="popover" [interfaceOptions]="overlayOptions"
+                [value]="expectation(part).severity"
+                [disabled]="!challenge.canSolve() || challenge.submitting()"
+                [attr.data-testid]="'challenge-check-severity-' + part.id"
+                aria-label="Check severity"
+                (ionChange)="selectExpectation(part, 'severity', $event)">
+                <ion-select-option value="">Choose a severity</ion-select-option>
+                <ion-select-option value="critical">critical</ion-select-option>
+                <ion-select-option value="error">error</ion-select-option>
+                <ion-select-option value="warning">warning</ion-select-option>
+                <ion-select-option value="info">info</ion-select-option>
+              </ion-select>
+            </ion-item>
+            <ion-item>
+              <ion-label position="stacked">Expected row count</ion-label>
+              <input
+                type="number"
+                min="0"
+                max="1000"
+                inputmode="numeric"
+                [value]="expectationCount(part)"
+                [disabled]="!challenge.canSolve() || challenge.submitting()"
+                [attr.data-testid]="'challenge-check-count-' + part.id"
+                aria-label="Expected row count"
+                (input)="countExpectation(part, $event)" />
+            </ion-item>
+          }
+        }
+      </ion-list>
+      }
+
+      @if (!challenge.editorLocked()) {
+      <div class="challenge-assistance" data-testid="challenge-assistance">
+        <ion-item-divider color="light"><ion-label>Hints and reference</ion-label></ion-item-divider>
+        @for (hint of challenge.hints(); track hint.id) {
+          <ion-item lines="none" [attr.data-testid]="'challenge-hint-' + hint.id">
+            <ion-label class="ion-text-wrap"><p>{{ hint.text }}</p></ion-label>
+          </ion-item>
+        }
+        @if (challenge.hasMoreHints()) {
+          <ion-button fill="outline" data-testid="challenge-hint" [disabled]="!challenge.canSolve() || challenge.submitting()" (click)="challenge.requestHint()">
+            Show next hint
+          </ion-button>
+        }
+        <ion-button fill="clear" data-testid="challenge-reveal" [disabled]="!challenge.canSolve() || challenge.submitting()" (click)="challenge.revealReference()">
+          Reveal reference answer
+        </ion-button>
+        @if (isAssisted()) {
+          <ion-badge color="warning" data-testid="challenge-assisted">Assisted · hints do not complete the attempt</ion-badge>
+        }
+        @if (challenge.revealed()) {
+          @for (part of manifest.parts; track part.id) {
+            @if (challenge.referenceFor(part); as reference) {
+              <ion-item lines="none" [attr.data-testid]="'challenge-reference-' + part.id">
+                <ion-label class="ion-text-wrap">
+                  <h3>Reference · {{ part.title }}</h3>
+                  <pre><code>{{ reference }}</code></pre>
+                </ion-label>
+              </ion-item>
+            }
+          }
+        }
+      </div>
+      }
+
+      <div class="challenge-actions">
+        <ion-button data-testid="challenge-submit" [disabled]="!canSubmit()" (click)="submit()">
+          @if (challenge.submitting()) { <ion-spinner name="dots" slot="start" /> }
+          Submit for grading
+        </ion-button>
+        @if (challenge.submitting()) {
+          <ion-button fill="outline" color="medium" data-testid="challenge-cancel" (click)="challenge.cancelSubmission()">
+            Cancel grading
+          </ion-button>
+        } @else if (challenge.running()) {
+          <ion-button fill="outline" color="medium" data-testid="challenge-cancel" (click)="challenge.cancelExploration()">
+            Cancel run
+          </ion-button>
+        }
+        <ion-button fill="outline" color="warning" data-testid="challenge-reset" [disabled]="!challenge.ready()" (click)="reset()">
+          Reset attempt
+        </ion-button>
+      </div>
+
+      @if (!challenge.editorLocked() && challenge.submission(); as submission) {
+        <div data-testid="challenge-feedback" aria-live="polite">
+          <ion-item-divider color="light">
+            <ion-label>
+              {{ submission.complete ? 'Attempt complete' : 'Attempt incomplete' }}
+              @if (submission.cancelled) { · cancelled }
+            </ion-label>
+          </ion-item-divider>
+          @for (feedback of challenge.feedback(); track feedback.partId) {
+            <ion-item lines="none" [attr.data-testid]="'challenge-outcome-' + feedback.partId">
+              <ion-label class="ion-text-wrap">
+                <h3>{{ feedback.title }}</h3>
+                <p>
+                  {{ feedback.outcome }} · {{ feedback.executionStatus }}
+                  @if (feedback.problem) { · {{ feedback.problem }} }
+                  @if (feedback.message) { · {{ feedback.message }} }
+                </p>
+              </ion-label>
+              <ion-badge slot="end" [color]="feedback.outcome === 'pass' ? 'success' : feedback.outcome === 'fail' ? 'danger' : 'medium'">
+                {{ feedback.outcome }}
+              </ion-badge>
+            </ion-item>
+            @for (item of feedback.cases; track $index) {
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p data-testid="challenge-case">
+                    Fixture {{ item.label }}{{ item.fixture !== '-' ? ' (' + item.fixture + ')' : '' }} ·
+                    {{ item.outcome }}{{ item.problem ? ' · ' + item.problem : '' }}{{ item.invariantId ? ' · invariant ' + item.invariantId : '' }}
+                  </p>
+                  @if (item.message) { <p>{{ item.message }}</p> }
+                  @if (item.examples?.length) {
+                    <ul class="challenge-diff-examples">
+                      @for (example of item.examples; track $index) {
+                        <li data-testid="challenge-diff-example">{{ example }}</li>
+                      }
+                    </ul>
+                  }
+                </ion-label>
+              </ion-item>
+            }
+            @for (field of feedback.fields; track field.fieldId) {
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p>{{ field.fieldId }} · {{ field.outcome }}{{ field.problem ? ' · ' + field.problem : '' }}</p>
+                  @if (field.message) { <p>{{ field.message }}</p> }
+                </ion-label>
+              </ion-item>
+            }
+          }
+          @for (error of submission.errors; track $index) {
+            <ion-item lines="none" color="warning">
+              <ion-label class="ion-text-wrap"><p role="alert">{{ error.code }}: {{ error.message }}</p></ion-label>
+            </ion-item>
+          }
+        </div>
+      }
+
+      @if (challenge.completedAttempts().length) {
+        <ion-item lines="none" data-testid="challenge-completed-history">
+          <ion-label class="ion-text-wrap">
+            <p>{{ challenge.completedAttempts().length }} completed attempt(s) kept on this tab. A newer attempt never erases them.</p>
+          </ion-label>
+        </ion-item>
+      }
+    }
+  </ion-card-content>
+</ion-card>

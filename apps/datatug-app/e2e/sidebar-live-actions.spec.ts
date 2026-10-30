@@ -1,7 +1,7 @@
 import { expect, test } from './helpers/demodb-guard';
 
 const project =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1';
 
 test('project sidebar offers active queries and a working saved-query path at wide and narrow widths', async ({
   page,
@@ -9,9 +9,28 @@ test('project sidebar offers active queries and a working saved-query path at wi
   for (const width of [1440, 900, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(project);
+    await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+      'ng-version',
+      /^\d/,
+    );
+    const projectPage = page.locator(
+      'sneat-datatug-project:not(.ion-page-hidden)',
+    );
+    // Document load precedes Angular bootstrap and the lazy route host becoming attached.
+    await expect(projectPage).toBeAttached();
+    await expect(
+      projectPage.getByRole('heading', {
+        name: 'DataTug Demo Project',
+        exact: true,
+      }),
+    ).toBeVisible();
     const menu = page.locator('sneat-datatug-project-menu');
     if (width < 992) {
-      await page.locator('ion-menu-button.app-level-menu-button:visible').click();
+      // The shell menu yields to this page's adopted toolbar after navigation.
+      // Target its accessible control instead of retaining the outgoing shell.
+      await projectPage
+        .getByRole('button', { name: 'Open navigation menu', exact: true })
+        .click();
     }
     await expect(menu).toBeVisible();
     await expect(

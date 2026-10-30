@@ -83,6 +83,8 @@ export interface CheckDefinition {
   version: number;
   inputs: CheckInput[];
   steps: CheckStep[];
+  /** Optional RFC3339 creation time; lists sort by it ("Newest"), undated last. */
+  createdAt?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -111,6 +113,8 @@ export interface CaseEvent {
 }
 
 export interface DetectiveCase {
+  /** Canonical shared metadata; evidence remains in the specialised Case. */
+  workItemId?: string;
   id: string;
   title: string;
   status: 'active' | 'closed' | 'archived';
@@ -143,6 +147,8 @@ export interface InvestigationScenario {
   version: number;
   inputs: CheckInput[];
   steps: ScenarioStep[];
+  /** Optional RFC3339 creation time; lists sort by it ("Newest"), undated last. */
+  createdAt?: string;
 }
 
 export interface ScenarioStepReceipt {

@@ -15,7 +15,7 @@ const definition = {
   id: 'q',
   title: 'q',
   request: {
-    queryType: QueryType.DTQL,
+    queryType: QueryType.TugQL,
     text: 'from: {database: db, name: items, alias: i}\ncolumns: [{field: name, source: i}]\n',
   },
   federation: {
@@ -73,7 +73,7 @@ describe('finite native query failure', () => {
   it('retains capability parse and contract causes within the executor', async () => {
     for (const body of [
       '{bad',
-      JSON.stringify({ id: 'wrong', capabilities: { dtql: true } }),
+      JSON.stringify({ id: 'wrong', capabilities: { tugql: true } }),
     ]) {
       const error = await execute(
         vi.fn<typeof fetch>(async () => new Response(body)),
@@ -163,5 +163,34 @@ describe('finite native query failure', () => {
         },
       ),
     ).rejects.toBe(cause);
+  });
+
+  it('nativeQueryFetch with networkErrorsOnly maps only the browser network failure', async () => {
+    const network = nativeQueryFetch(
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }) as unknown as typeof fetch,
+      'https://ovdb.example.test/x?t=1',
+      {},
+      'query_execution',
+      true,
+    );
+    await expect(network).rejects.toMatchObject({
+      message:
+        'OVDB query could not be reached. Retry or open the saved query to inspect it.',
+      diagnostic: { stage: 'query_execution', reason: 'network' },
+    });
+    const budget = new Error('Run exceeded its byte bound.');
+    await expect(
+      nativeQueryFetch(
+        vi.fn(async () => {
+          throw budget;
+        }) as unknown as typeof fetch,
+        'x',
+        {},
+        'query_execution',
+        true,
+      ),
+    ).rejects.toBe(budget);
   });
 });

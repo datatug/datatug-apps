@@ -1,0 +1,1 @@
+{"id":"top","name":"Top three per customer","parameters":{},"sql":"WITH numbered AS (\n SELECT InvoiceId, CustomerId, Total,\n ROW_NUMBER() OVER (\n PARTITION BY CustomerId ORDER BY Total DESC, InvoiceId\n ) AS Position FROM Invoice\n)\nSELECT InvoiceId, CustomerId, Total, Position\nFROM numbered WHERE Position <= 3\nORDER BY CustomerId, Position;"}

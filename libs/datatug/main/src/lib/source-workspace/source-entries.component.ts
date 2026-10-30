@@ -10,7 +10,7 @@ import {
 import { RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { useDetectivePageContext } from '../detective/detective-page-context';
-import { projectPageHref } from '../nav/project-page-href';
+import { projectPageHref, withQuery } from '../nav/project-page-href';
 import { NativeSourceInvalidationService } from '../evidence/native-source-invalidation';
 import { equalProjectRef } from '../core/project-context';
 import { SOURCE_ADAPTER_REGISTRATIONS } from './source-workspace-contract';
@@ -42,17 +42,11 @@ import { SOURCE_ADAPTER_REGISTRATIONS } from './source-workspace-contract';
       margin: 0.25rem 0;
     }
   `,
-  template: `@if (registrations.length) {
+  // The section shows only when it has an action to offer: a heading over nothing (still checking, or no source
+  // applies to this project) reads as something broken.
+  template: `@if (entries()?.length) {
     <section aria-label="Source actions">
       <h2>Source actions</h2>
-      @if (loading()) {
-        <p role="status">Checking current source access…</p>
-      }
-      @if (unavailable()) {
-        <p role="status">
-          Source actions unavailable for the current project context.
-        </p>
-      }
       <ul>
         @for (entry of entries(); track entry.sourceId) {
           <li>
@@ -145,7 +139,7 @@ export class SourceEntriesComponent {
           if (!value) return undefined;
           let href = projectPageHref(ref, ['sources', registration.sourceId]);
           if (environment)
-            href += '?environment=' + encodeURIComponent(environment);
+            href = withQuery(href, 'environment=' + encodeURIComponent(environment));
           return { sourceId: registration.sourceId, ...value, href };
         }),
       ).then((results) => {

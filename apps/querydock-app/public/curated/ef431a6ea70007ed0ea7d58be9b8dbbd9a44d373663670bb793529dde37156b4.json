@@ -1,0 +1,1 @@
+{"id":"filter-ex1","name":"Exercise solution: customers 1–3 with totals over 38","parameters":{},"sql":"SELECT CustomerId, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice\nWHERE CustomerId <= 3\nGROUP BY CustomerId\nHAVING SUM(Total) > 38\nORDER BY CustomerId;"}

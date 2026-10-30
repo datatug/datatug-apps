@@ -17,6 +17,9 @@ describe('PublicDemoInvestigationPreviewComponent', () => {
   let project$: BehaviorSubject<{ ref: typeof DEMO_PROJECT_REF } | undefined>;
   let params$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
 
+  const cardTitle = (selector: string): string | undefined =>
+    fixture.debugElement.query(By.css(selector))?.componentInstance.cardTitle();
+
   async function render(section: 'sessions' | 'incidents', exampleId?: string) {
     project$ = new BehaviorSubject<
       { ref: typeof DEMO_PROJECT_REF } | undefined
@@ -53,9 +56,9 @@ describe('PublicDemoInvestigationPreviewComponent', () => {
 
   it('renders a Session sample entry and a detail with all actual public destinations', async () => {
     await render('sessions');
-    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain(
-      'Sample Sessions',
-    );
+    expect(cardTitle('sneat-datatug-list-card')).toBe('Sample Sessions');
+    // Sessions explain what they are for, in generic words.
+    expect(cardTitle('sneat-datatug-notice-card')).toBe('What Sessions are for');
     expect(
       fixture.nativeElement.querySelector('ion-item h2')?.textContent,
     ).toContain('Customer coverage investigation');
@@ -91,6 +94,13 @@ describe('PublicDemoInvestigationPreviewComponent', () => {
       ),
     ).toBe(true);
     expect(links.some((url) => url.endsWith('/sessions'))).toBe(true);
+  });
+
+  it('lists incidents without the Sessions explainer and keeps the copy generic', async () => {
+    await render('incidents');
+    expect(cardTitle('sneat-datatug-list-card')).toBe('Sample Incidents');
+    expect(fixture.nativeElement.querySelector('[data-testid=sessions-intro]')).toBeNull();
+    expect(fixture.nativeElement.innerHTML).not.toContain('Chinook');
   });
 
   it('renders the pinned baseline incident with the expected and observed counts', async () => {
@@ -152,14 +162,12 @@ describe('PublicDemoInvestigationPreviewComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain(
-      'Sample Sessions',
-    );
+    expect(cardTitle('sneat-datatug-list-card')).toBe('Sample Sessions');
   });
 
   it('keeps unknown examples and non-demo references useful without exposing sample content', async () => {
     await render('incidents', 'missing-example');
-    expect(fixture.nativeElement.textContent).toContain(
+    expect(cardTitle('sneat-datatug-notice-card')).toBe(
       'Sample Incident unavailable',
     );
     expect(fixture.nativeElement.textContent).not.toContain(

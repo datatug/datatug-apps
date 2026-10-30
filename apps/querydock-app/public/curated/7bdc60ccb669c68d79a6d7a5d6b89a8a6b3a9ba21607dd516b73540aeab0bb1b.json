@@ -1,0 +1,1 @@
+{"id":"null-exists","name":"NOT EXISTS with NULL","parameters":{},"sql":"WITH candidates(value) AS (VALUES (1), (NULL))\nSELECT 2 AS Candidate\nWHERE NOT EXISTS (SELECT 1 FROM candidates WHERE value = 2);"}

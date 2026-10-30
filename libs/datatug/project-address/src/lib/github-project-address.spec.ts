@@ -9,6 +9,7 @@ import {
   isValidGithubProjectApiFolder,
   isValidGithubRef,
   readGithubProjectId,
+  readGithubProjectIdDetail,
   readNewProjectFolder,
   splitGithubProjectId,
 } from './github-project-address';
@@ -116,7 +117,8 @@ describe('readGithubProjectId (the strict reading)', () => {
     ['r@o@a\u0000', 'folder'],
     ['r@o@a\u007f', 'folder'],
     ['r@o@d@..', 'ref'],
-    ['r@o@d@a/b', 'ref'],
+    ['r@o@d@a//b', 'ref'],
+    ['r@o@d@a/../b', 'ref'],
     ['r@o@d@a b ', 'ref'],
     ['r@o@d@a%b', 'ref'],
   ])('refuses %j (%s)', (id, reason) => {
@@ -146,6 +148,136 @@ describe('readGithubProjectId (the strict reading)', () => {
     expect(isValidGithubRef('v1.0.0')).toBe(true);
     expect(isValidGithubRef('')).toBe(false);
     expect(isValidGithubRef('a@b')).toBe(false);
+  });
+});
+
+describe('readGithubProjectIdDetail: the strict reading plus the ref it spelled', () => {
+  it.each([
+    // [id, normalized id, explicit ref]
+    ['r@o', { repo: 'r', org: 'o', folder: 'datatug' }, undefined],
+    ['R@O@Dir', { repo: 'r', org: 'o', folder: 'Dir' }, undefined],
+    ['r@o@', { repo: 'r', org: 'o', folder: '' }, undefined],
+    ['r@o@d@', { repo: 'r', org: 'o', folder: 'd' }, undefined],
+    // `HEAD` is spelled, and stays visible here, while the normalized id has no ref.
+    ['r@o@d@HEAD', { repo: 'r', org: 'o', folder: 'd' }, 'HEAD'],
+    ['r@o@@HEAD', { repo: 'r', org: 'o', folder: '' }, 'HEAD'],
+    // A branch, a tag and a commit are named refs, in the id as well.
+    ['r@o@d@main', { repo: 'r', org: 'o', folder: 'd', ref: 'main' }, 'main'],
+    [
+      'r@o@d@feature/x',
+      { repo: 'r', org: 'o', folder: 'd', ref: 'feature/x' },
+      'feature/x',
+    ],
+    [
+      'r@o@d@v1.0.0',
+      { repo: 'r', org: 'o', folder: 'd', ref: 'v1.0.0' },
+      'v1.0.0',
+    ],
+    ['r@o@@' + SHA, { repo: 'r', org: 'o', folder: '', ref: SHA }, SHA],
+    [
+      'r@o@d@' + SHA.toUpperCase(),
+      { repo: 'r', org: 'o', folder: 'd', ref: SHA.toUpperCase() },
+      SHA.toUpperCase(),
+    ],
+  ])('reads %s', (id, normalized, explicitRef) => {
+    const reading = readGithubProjectIdDetail(id);
+    const viaNormalized = readGithubProjectId(id);
+    expect(reading.ok).toBe(true);
+    if (!reading.ok || !viaNormalized.ok) {
+      throw new Error('expected a reading');
+    }
+    expect(reading.id).toStrictEqual(normalized);
+    expect(reading.explicitRef).toBe(explicitRef);
+    // The spelling is extra information, never a second normalization.
+    expect(reading.id).toStrictEqual(viaNormalized.id);
+  });
+
+  it('refuses exactly what the strict reading refuses, with the same reason', () => {
+    for (const [id, reason] of [
+      ['', 'parts'],
+      ['r', 'parts'],
+      ['r@o@d@v1@x', 'parts'],
+      ['r@o@@@', 'parts'],
+      ['r@@', 'owner-or-repo'],
+      ['@o@', 'owner-or-repo'],
+      ['r.git@o@', 'owner-or-repo'],
+      ['chinooK-demo@datatug@', 'owner-or-repo'],
+      ['r@o@..', 'folder'],
+      ['r@o@a//b', 'folder'],
+      ['r@o@a\\b', 'folder'],
+      ['r@o@d@..', 'ref'],
+      ['r@o@d@a//b', 'ref'],
+      ['r@o@d@a b ', 'ref'],
+      ['r@o@d@a%b', 'ref'],
+      ['r@o@d@HEAD ', 'ref'],
+    ]) {
+      expect(readGithubProjectIdDetail(id)).toStrictEqual({
+        ok: false,
+        reason,
+      });
+      expect(readGithubProjectId(id)).toStrictEqual({
+        ok: false,
+        reason,
+      });
+    }
+    for (const v of [
+      undefined,
+      null,
+      1,
+      ['r@o'],
+      { split: () => ['r', 'o'] },
+    ]) {
+      expect(readGithubProjectIdDetail(v)).toStrictEqual({
+        ok: false,
+        reason: 'parts',
+      });
+    }
+  });
+
+  it('leaves readGithubProjectId exactly as it was: `{ ok, id }`, with no spelling', () => {
+    for (const id of [
+      'r@o',
+      'r@o@d',
+      'r@o@',
+      'r@o@d@',
+      'r@o@d@HEAD',
+      'r@o@@HEAD',
+      'r@o@d@main',
+      'r@o@d@v1.0.0',
+    ]) {
+      const normalized = readGithubProjectId(id);
+      expect(Object.keys(normalized)).toStrictEqual(['ok', 'id']);
+      if (!normalized.ok) {
+        throw new Error('expected a reading');
+      }
+      expect(Object.keys(normalized.id)).not.toContain('explicitRef');
+    }
+    expect(readGithubProjectId('r@o@d@HEAD')).toStrictEqual({
+      ok: true,
+      id: { repo: 'r', org: 'o', folder: 'd' },
+    });
+    expect(readGithubProjectId('r@o@d@')).toStrictEqual({
+      ok: true,
+      id: { repo: 'r', org: 'o', folder: 'd' },
+    });
+  });
+
+  it('still round-trips the one id after normalization', () => {
+    for (const id of [
+      'r@o',
+      'r@o@d@HEAD',
+      'r@o@d@main',
+      'r@o@d@v1.0.0',
+      'r@o@@' + SHA,
+    ]) {
+      const reading = readGithubProjectIdDetail(id);
+      if (!reading.ok) {
+        throw new Error('expected a reading');
+      }
+      expect(formatGithubProjectId(reading.id)).toBe(
+        formatGithubProjectId(splitGithubProjectId(id)),
+      );
+    }
   });
 });
 

@@ -1,0 +1,1 @@
+{"id":"filter-outer","name":"Filter an already grouped CTE","parameters":{},"sql":"WITH CustomerTotals AS (\n  SELECT CustomerId, COUNT(*) AS InvoiceCount, SUM(Total) AS CustomerTotal\n  FROM Invoice\n  GROUP BY CustomerId\n)\nSELECT CustomerId, InvoiceCount, ROUND(CustomerTotal, 2) AS CustomerTotal\nFROM CustomerTotals\nWHERE CustomerTotal > 45\nORDER BY CustomerId;"}

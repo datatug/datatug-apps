@@ -12,7 +12,8 @@ test('home composition introduces DataTug, the public demo, and two other entry 
   ).toBeVisible();
   await expect(hero.locator('img.hero-visual')).toBeVisible();
   await expect(hero.locator('img.hero-visual')).toHaveAttribute(
-    'alt', /ship named DATA/,
+    'alt',
+    /ship named DATA/,
   );
   await expect(hero.locator('ion-item[color="light"]')).toHaveCount(0);
   await expect(hero.locator('ion-list')).toHaveCount(0);
@@ -26,10 +27,7 @@ test('home composition introduces DataTug, the public demo, and two other entry 
   expect(rowsPaddingTop).toBe('0px');
 
   const demo = page.locator('[data-demo-slot="GitHub"]');
-  await expect(demo.locator('.demo-visual')).toHaveAttribute(
-    'alt',
-    '',
-  );
+  await expect(demo.locator('.demo-visual')).toHaveAttribute('alt', '');
   await expect(demo).toContainText('Browse the project');
   await expect(demo).toContainText('three saved Chinook SQL examples');
   await expect(
@@ -47,6 +45,39 @@ test('home composition introduces DataTug, the public demo, and two other entry 
     block.getByRole('heading', { name: 'Other ways to use DataTug' }),
   ).toBeVisible();
   await expect(block.locator('.part')).toHaveCount(2);
+  await expect(block.locator('ion-card ion-card')).toHaveCount(0);
+  await expect(
+    block.locator('ion-card > ion-item-divider[color="light"]'),
+  ).toHaveCount(2);
+  await expect(
+    block.getByRole('heading', { name: 'AI Agents', exact: true }),
+  ).toBeVisible();
+  const incident = page.getByTestId('home-incident');
+  await expect(incident.locator('img')).toHaveAttribute(
+    'src',
+    'assets/home/demo-detective-pencil.webp',
+  );
+  const terminalBounds = await block
+    .locator('[data-part="terminal"]')
+    .boundingBox();
+  const agentBounds = await block.locator('[data-part="agent"]').boundingBox();
+  const incidentBounds = await incident.boundingBox();
+  expect(terminalBounds).toBeTruthy();
+  expect(agentBounds).toBeTruthy();
+  expect(incidentBounds).toBeTruthy();
+  if (!incidentBounds || !terminalBounds || !agentBounds) throw new Error('Expected visible home cards');
+  expect(Math.abs(incidentBounds.x - terminalBounds.x)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(
+    Math.abs(
+      incidentBounds.x +
+        incidentBounds.width -
+        agentBounds.x -
+        agentBounds.width,
+    ),
+  ).toBeLessThanOrEqual(1);
+
   await expect(block.locator('[data-part="terminal"]')).toContainText('TugQL');
   await expect(block.locator('[data-part="terminal"]')).toContainText(
     'datatug CLI',
@@ -168,3 +199,39 @@ test('the incidentius profile shows no DALgo credit', async ({ page }) => {
   await expect(page.locator('sneat-app-version')).toBeVisible();
   await expect(page.getByTestId('powered-by-dalgo')).toHaveCount(0);
 });
+
+for (const mode of ['md', 'ios']) {
+  for (const width of [390, 1280]) {
+    test(`home card edges align in ${mode} mode at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/?ionic:mode=${mode}`);
+      const hero = page.getByTestId('home-hero');
+      await expect(hero).toBeVisible();
+      await page
+        .locator('sneat-datatug-home ion-card')
+        .evaluateAll((cards, mode) => {
+          for (const card of cards) {
+            card.classList.remove('md', 'ios');
+            card.classList.add(mode);
+          }
+        }, mode);
+      const cards = [
+        hero,
+        page.locator('[data-part="terminal"]'),
+        page.locator('[data-part="agent"]'),
+        page.getByTestId('home-incident'),
+      ];
+      const bounds = await Promise.all(cards.map((card) => card.boundingBox()));
+      const [heroBounds, terminal, agent, incident] = bounds;
+      expect(bounds.every(Boolean)).toBe(true);
+      if (!incident || !heroBounds || !terminal || !agent) throw new Error('Expected visible home cards');
+      expect(Math.abs(incident.x - heroBounds.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(terminal.x - incident.x)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(agent.x + agent.width - incident.x - incident.width),
+      ).toBeLessThanOrEqual(1);
+    });
+  }
+}

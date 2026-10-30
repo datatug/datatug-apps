@@ -1,6 +1,9 @@
+import { ProjectAIService } from '../../../chat/project-ai.service';
+import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.service';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import type { SelectionChangedEvent } from 'ag-grid-community';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
@@ -9,10 +12,11 @@ import { ChatJoinService } from '../../../chat/chat-join.service';
 import { ChatProviderService, providerPresets } from '../../../chat/chat-provider.service';
 import { ChatSessionService } from '../../../chat/chat-session.service';
 import { ChatTurn } from '../../../chat/chat.types';
-import { emptyChatWorkspace } from '../../../chat/chat-workspace';
+import { ChatWorkspaceAction, ChatWorkspaceState, emptyChatWorkspace } from '../../../chat/chat-workspace';
 import { ChinookChatDataService } from '../../../chat/chinook-chat-data.service';
 import { ChatPageComponent } from './chat-page.component';
 import { ProjectAIEligibilityService } from '../../../services/project/project-ai-eligibility.service';
+import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 
 const engineError = 'join_aggregate at orderBy[0]: c.Country is neither aggregated nor present in GROUP BY';
 const session = {
@@ -36,10 +40,13 @@ describe('ChatPageComponent failed turns', () => {
     create: vi.fn(async () => session),
     load: vi.fn(async () => ({ session, turns: restored })),
     listBookmarks: vi.fn(async () => []),
+    workspaceAction: vi.fn<(scope: string, session: string, action: ChatWorkspaceAction) => Promise<ChatWorkspaceState>>(
+      async () => emptyChatWorkspace(),
+    ),
     context: vi.fn(() => ''),
     appendQuestion: vi.fn(async (_scope: string, _session: string, question: string): Promise<ChatTurn> => ({ id: 'new', question, state: 'loading' })),
-    bindRecordSet: vi.fn(async (_scope: string, _session: string, dtql: string) => ({
-      dtql,
+    bindRecordSet: vi.fn(async (_scope: string, _session: string, tugql: string) => ({
+      tugql,
       parentRecordSetId: undefined,
     })),
     failQuestion: vi.fn(
@@ -50,11 +57,13 @@ describe('ChatPageComponent failed turns', () => {
         error: message,
       }),
     ),
+    completeQuery: vi.fn(async (_scope: string, _session: string, id: string) => ({ id, question: 'Question', state: 'empty' as const })),
     completeWorkspaceAction: vi.fn(async (_scope: string, _session: string, id: string) => ({
       workspace: emptyChatWorkspace(),
       turn: { id, question: 'Sales by country?', state: 'result' as const },
     })),
   };
+  const assistant = { workingCopies: () => [], context: vi.fn(async (ref) => ({ ref, connections: [], environments: [], queries: [], entities: [] })), answer: vi.fn(async () => ({ tugql: 'from: Equipment', generatedTugql: '{}', tugqlYaml: '', sql: '', rows: [], columns: [], source: '', metrics: { requestBytes: 0, responseBytes: 0, interpretMs: 0, queryMs: 0 } })) };
   const data = {
     ensureSeed: vi.fn<(...args: Parameters<ChinookChatDataService['ensureSeed']>) => Promise<void>>(
       async () => undefined,
@@ -64,7 +73,7 @@ describe('ChatPageComponent failed turns', () => {
   const joiner = { candidates: vi.fn((): unknown[] => []) };
   const interpreter = {
     interpret: vi.fn<ChatInterpretService['interpret']>(async () => ({
-      dtql: '{}',
+      tugql: '{}',
       metrics: { requestBytes: 0, responseBytes: 0, interpretMs: 0 },
     })),
   };
@@ -73,6 +82,7 @@ describe('ChatPageComponent failed turns', () => {
   let deferredRouteParams: Subject<ReturnType<typeof convertToParamMap>> | undefined;
   let routeQuery: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let authState: BehaviorSubject<{ status: string; user?: { uid: string } }>;
+  let navProject: BehaviorSubject<unknown>;
 
   const text = (): string => (fixture.nativeElement as HTMLElement).textContent ?? '';
   const details = (): HTMLDetailsElement | null => (fixture.nativeElement as HTMLElement).querySelector('details.error-detail');
@@ -91,6 +101,7 @@ describe('ChatPageComponent failed turns', () => {
     deferredRouteParams = deferProjectRef ? new Subject() : undefined;
     routeQuery = new BehaviorSubject(convertToParamMap(query));
     authState = new BehaviorSubject<{ status: string; user?: { uid: string } }>({ status: 'authenticated', user: { uid: 'actor-1' } });
+    navProject = new BehaviorSubject<unknown>(undefined);
     const route = {
       get snapshot() {
         return { paramMap: routeParams.value, queryParamMap: routeQuery.value };
@@ -102,12 +113,15 @@ describe('ChatPageComponent failed turns', () => {
       imports: [ChatPageComponent],
       providers: [
         provideZonelessChangeDetection(),
+      { provide: ProjectAIService, useValue: assistant },
+      { provide: ManagedAIGatewayService, useValue: { allowance: signal(undefined), usageState: signal('unavailable'), usageError: signal(undefined), reset: vi.fn() } },
         { provide: ActivatedRoute, useValue: route },
         { provide: ChatSessionService, useValue: store },
         { provide: ChinookChatDataService, useValue: data },
         { provide: ChatInterpretService, useValue: interpreter },
         { provide: ChatJoinService, useValue: joiner },
         { provide: ProjectAIEligibilityService, useValue: eligibility },
+        { provide: DatatugNavContextService, useValue: { currentProject: navProject.asObservable() } },
         {
           provide: SneatAuthStateService,
           useValue: { authState: authState.asObservable() },
@@ -145,9 +159,147 @@ describe('ChatPageComponent failed turns', () => {
     joiner.candidates.mockImplementation(() => []);
     eligibility.read.mockImplementation(() => of({ aiAllowed: true }));
     interpreter.interpret.mockImplementation(async () => ({
-      dtql: '{}',
+      tugql: '{}',
       metrics: { requestBytes: 0, responseBytes: 0, interpretMs: 0 },
     }));
+  });
+
+  describe('result grid selection while a workspace save is in flight', () => {
+    const turn: ChatTurn = { id: 't1', question: 'Show customers', state: 'result', recordSetId: 'rs1' };
+    const gridEvent = (rows: number[]) => ({
+      source: 'checkboxSelected',
+      api: { getSelectedNodes: () => rows.map((index) => ({ data: { __sourceRowIndex: index } })) },
+    }) as unknown as SelectionChangedEvent;
+    const selectedState = (rows: number[]): ChatWorkspaceState => ({
+      ...emptyChatWorkspace(),
+      currentSelectionId: 'sel1',
+      selections: { sel1: { id: 'sel1', viewId: 'v1', title: `${rows.length} selected rows`, rows, columns: [], ranges: [], createdAt: '2026-10-26T00:00:00Z' } },
+    });
+    let saves: { action: ChatWorkspaceAction; done: (state: ChatWorkspaceState) => void }[];
+
+    beforeEach(() => {
+      saves = [];
+      store.workspaceAction.mockImplementation((_scope, _session, action) => new Promise((done) => saves.push({ action, done })));
+    });
+
+    it('saves the latest grid selection after the save in flight instead of dropping it', async () => {
+      await render([]);
+      const component = fixture.componentInstance;
+      component.onGridSelection(turn, gridEvent([0, 1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(1));
+      expect(saves.map((save) => save.action)).toEqual([{ kind: 'select', recordSetId: 'rs1', rows: [0, 1], title: '2 selected rows' }]);
+      // Two more toggles while the first save is still running: only the newest grid state is saved, once.
+      component.onGridSelection(turn, gridEvent([1]));
+      component.onGridSelection(turn, gridEvent([0, 1, 2]));
+      expect(saves).toHaveLength(1);
+      saves[0].done(selectedState([0, 1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(2));
+      expect(saves[1].action).toEqual({ kind: 'select', recordSetId: 'rs1', rows: [0, 1, 2], title: '3 selected rows' });
+      saves[1].done(selectedState([0, 1, 2]));
+      await fixture.whenStable();
+      expect(component.currentSelection()?.rows).toEqual([0, 1, 2]);
+      expect(saves).toHaveLength(2);
+    });
+
+    it('clears the selection when the last checkbox is unticked while the previous change is saving', async () => {
+      await render([]);
+      const component = fixture.componentInstance;
+      component.onGridSelection(turn, gridEvent([1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(1));
+      component.onGridSelection(turn, gridEvent([]));
+      expect(saves).toHaveLength(1);
+      saves[0].done(selectedState([1]));
+      await vi.waitFor(() => expect(saves).toHaveLength(2));
+      expect(saves[1].action).toEqual({ kind: 'clearSelection' });
+      saves[1].done(emptyChatWorkspace());
+      await fixture.whenStable();
+      expect(component.currentSelection()).toBeUndefined();
+    });
+  });
+
+  it.each(['rename', 'clear', 'delete'] as const)('waits for the session menu dismissal before %s', async (kind) => {
+    await render([]);
+    const component = fixture.componentInstance;
+    let resolve!: (dismissed: boolean) => void;
+    const popover = { dismiss: vi.fn(() => new Promise<boolean>((done) => { resolve = done; })) };
+    const pending = component.selectSessionAction(popover, kind);
+    expect(popover.dismiss).toHaveBeenCalledOnce();
+    expect(component.renameModalOpen()).toBe(false);
+    expect(component.sessionAction()).toBeUndefined();
+    resolve(true);
+    await pending;
+    if (kind === 'rename') expect(component.renameModalOpen()).toBe(true);
+    else expect(component.sessionAction()).toEqual({ kind, id: 's1' });
+  });
+
+  it.each(['cancelled', 'identity changed', 'session changed', 'busy', 'destroyed'] as const)('does not open a session action after menu dismissal when %s', async (change) => {
+    await render([]);
+    const component = fixture.componentInstance;
+    let resolve!: (dismissed: boolean) => void;
+    const pending = component.selectSessionAction({ dismiss: () => new Promise<boolean>((done) => { resolve = done; }) }, 'delete');
+    if (change === 'identity changed') authState.next({ status: 'authenticated', user: { uid: 'other-actor' } });
+    if (change === 'session changed') component.activeSessionId.set('other-session');
+    if (change === 'busy') component.sessionBusy.set(true);
+    if (change === 'destroyed') fixture.destroy();
+    resolve(change !== 'cancelled');
+    await pending;
+    expect(component.sessionAction()).toBeUndefined();
+    expect(component.renameModalOpen()).toBe(false);
+  });
+
+  it.each(['auth', 'environment', 'connection'])('cancels generic AI and prevents stale result persistence when %s changes', async (change) => {
+    await render([], { storeId: 'local', projectId: 'equipment-project' }, { env: 'prod', aiConnection: 'factory' });
+    const component = fixture.componentInstance;
+    component.managed.set(true);
+    let resolve!: (value: Awaited<ReturnType<typeof assistant.answer>>) => void;
+    let signal: AbortSignal | undefined;
+    assistant.answer.mockImplementationOnce(async (...args: unknown[]) => {
+      signal = args[5] as AbortSignal;
+      return new Promise((done) => { resolve = done; });
+    });
+    component.question.set('Show equipment');
+    const pending = component.submit();
+    await vi.waitFor(() => expect(resolve).toBeDefined());
+    if (change === 'auth') authState.next({ status: 'authenticated', user: { uid: 'other-actor' } });
+    else routeQuery.next(convertToParamMap({ env: change === 'environment' ? 'test' : 'prod', aiConnection: change === 'connection' ? 'shipping' : 'factory' }));
+    expect(signal?.aborted).toBe(true);
+    resolve({ tugql: 'from: Equipment', generatedTugql: '{}', tugqlYaml: '', sql: '', rows: [], columns: [], source: '', metrics: { requestBytes: 0, responseBytes: 0, interpretMs: 0, queryMs: 0 } });
+    await pending;
+    expect(store.completeQuery).not.toHaveBeenCalled();
+    expect(component.turns()).toEqual([]);
+    expect(store.failQuestion).toHaveBeenCalledWith(expect.any(String), 's1', 'new', 'This request was interrupted. Ask it again to retry.');
+  });
+
+  it('shows the project title from the navigation context instead of the raw project id', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    expect(component.projectTitle()).toBe('datatug-demo-project');
+    navProject.next({ ref: { projectId: 'datatug-demo-project' }, brief: { title: 'DataTug Demo Project' } });
+    await fixture.whenStable();
+    expect(component.projectTitle()).toBe('DataTug Demo Project');
+    expect(text()).toContain('DataTug Demo Project · Chat');
+    expect(component.projectReference().title).toBe('DataTug Demo Project');
+    navProject.next({ ref: { projectId: 'another-project' }, brief: { title: 'Another project' } });
+    await fixture.whenStable();
+    expect(component.projectTitle()).toBe('datatug-demo-project');
+  });
+
+  it('asks a signed-out visitor to sign in for Managed AI instead of reporting the allowance as unavailable', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    component.managed.set(true);
+    authState.next({ status: 'notAuthenticated' });
+    await fixture.whenStable();
+    expect(component.signedOut()).toBe(true);
+    const status = (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Managed AI status"]');
+    expect(status?.textContent).toContain('Sign in to ask questions with Managed AI');
+    expect(status?.querySelector('ion-button')?.textContent).toContain('Sign in');
+    expect(text()).not.toContain('Allowance unavailable');
+    expect(text()).not.toContain('Refresh allowance');
+    authState.next({ status: 'authenticated', user: { uid: 'actor-1' } });
+    await fixture.whenStable();
+    expect(component.signedOut()).toBe(false);
+    expect(text()).toContain('Allowance unavailable');
   });
 
   it('explains why a fresh visitor cannot send and opens the existing provider flow', async () => {
@@ -346,7 +498,7 @@ describe('ChatPageComponent failed turns', () => {
     component.question.set('Sales by country?');
     await component.submit();
     expect(eligibility.read).not.toHaveBeenCalled();
-    expect(interpreter.interpret).toHaveBeenCalledTimes(1);
+    expect(assistant.answer).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a restore failure from the previous full project ref', async () => {
@@ -525,7 +677,7 @@ describe('ChatPageComponent failed turns', () => {
       question: 'Customers?',
       state: 'result',
       recordSetId: 'rs1',
-      dtql: '{}',
+      tugql: '{}',
       rows: [{ CustomerId: 1 }],
     };
     const relatedError = (): HTMLElement | null => (fixture.nativeElement as HTMLElement).querySelector('.join-candidates .turn-error');
@@ -566,7 +718,7 @@ describe('ChatPageComponent failed turns', () => {
     it('shows a failure of the local Chinook data in plain language, with the raw text on demand', async () => {
       data.ensureSeed.mockRejectedValueOnce(new Error('QuotaExceededError: the quota has been exceeded'));
       await render([]);
-      expect(alert()?.querySelector('ion-text')?.textContent).toBe('The local Chinook data could not be loaded.');
+      expect(alert()?.querySelector('ion-text')?.textContent).toBe('Project context could not be loaded.');
       expect(alert()?.querySelector('details.error-detail pre')?.textContent).toBe('QuotaExceededError: the quota has been exceeded');
     });
 

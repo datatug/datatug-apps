@@ -166,6 +166,21 @@ export function serverOwnsSourceAdmission(request: QueryDispatchRequest): boolea
     isLocalProjectRef(request.projectRef);
 }
 
+/**
+ * `true` when a saved query that names no connection can still be sent somewhere: a runtime binding, a hosted or
+ * local-agent project, or a federation plan. A board shows the query as browse-only instead of offering a Run that can
+ * only fail with "Choose a supported execution target".
+ */
+export function hasRuntimeTargetWithoutConnection(request: QueryDispatchRequest): boolean {
+  if (request.target || request.runtimeSelectionId) return true;
+  try {
+    inferRuntimeTarget(undefined, request);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function inferRuntimeTarget(
   connection: QueryConnectionDescriptor | undefined,
   request: QueryDispatchRequest,
@@ -226,9 +241,9 @@ function validateRuntimeTarget(
       !connection.fixtureSha256 || !/^[a-f0-9]{64}$/u.test(connection.fixtureSha256) ||
       binding.descriptor.canonical?.sha256 !== connection.fixtureSha256)
       throw new QueryDispatchError('The selected OVDB runtime does not match the query connection in this project.');
-    if (request.definition.request.queryType !== QueryType.TugQL && request.definition.request.queryType !== QueryType.DTQL)
-      throw new QueryDispatchError('This OVDB runtime supports structured DTQL queries; raw SQL is unavailable.');
-    if (binding.descriptor.capabilities.query !== true && binding.descriptor.capabilities.dtql !== true)
+    if (request.definition.request.queryType !== QueryType.TugQL)
+      throw new QueryDispatchError('This OVDB runtime supports structured TugQL queries; raw SQL is unavailable.');
+    if (binding.descriptor.capabilities.query !== true && binding.descriptor.capabilities.tugql !== true)
       throw new QueryDispatchError('The selected OVDB runtime does not support query execution.');
   }
   if (target.kind === 'local-agent' && (!target.agentStoreId || !request.environment || !request.securityContextId || !request.queryId))

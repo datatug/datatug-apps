@@ -7,11 +7,11 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import {
   IonBackButton,
   IonButton,
+  IonBadge,
   IonButtons,
   IonChip,
   IonContent,
@@ -22,13 +22,23 @@ import {
   IonList,
   IonMenuButton,
   IonNote,
-  IonSearchbar,
   IonSkeletonText,
   IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { addOutline, idCardOutline } from 'ionicons/icons';
 import type { ProjectCardBrief } from '@datatug/board-models';
+import { ErrorStateComponent } from '../components/error-state/error-state.component';
+import { ListCardComponent } from '../components/list-card/list-card.component';
+import { matchesListFilter } from '../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+} from '../components/list-card/list-sort';
+import { NoticeCardComponent } from '../components/notice-card/notice-card.component';
+import { PageContentComponent } from '../components/page-content/page-content.component';
+import { sortByNameOrCreatedAt } from '../lists/created-at-sort';
 import { SneatDatatugPageTitleComponent } from '../components/page-title/sneat-datatug-page-title.component';
 import { DatatugCoreModule } from '../core/datatug-core.module';
 import { DatatugServicesNavModule } from '../services/nav/datatug-services-nav.module';
@@ -40,8 +50,6 @@ import { displayLabel, parameterChips } from './card-model';
 import { ProjectCardsService } from './project-cards.service';
 
 addIcons({ addOutline, idCardOutline });
-
-const FILTER_FROM = 8;
 
 interface CardRow {
   readonly card: ProjectCardBrief;
@@ -64,11 +72,15 @@ interface CardRow {
     DatatugServicesProjectModule,
     DatatugServicesStoreModule,
     DatatugServicesUnsortedModule,
-    FormsModule,
     RouterLink,
+    ErrorStateComponent,
+    ListCardComponent,
+    NoticeCardComponent,
+    PageContentComponent,
     SneatDatatugPageTitleComponent,
     IonBackButton,
     IonButton,
+    IonBadge,
     IonButtons,
     IonChip,
     IonContent,
@@ -79,7 +91,6 @@ interface CardRow {
     IonList,
     IonMenuButton,
     IonNote,
-    IonSearchbar,
     IonSkeletonText,
     IonToolbar,
   ],
@@ -103,131 +114,128 @@ interface CardRow {
     </ion-header>
 
     <ion-content color="light">
-      @if (ctx.needsEnvironment()) {
-        <div class="state" role="status">
-          <h2>Choose an environment</h2>
-          <p>
-            Cards of a shared project live in an environment. Add
-            <code>?environment=&lt;name&gt;</code> to the address, or open the
-            project from an environment.
-          </p>
-        </div>
-      } @else if (error(); as message) {
-        <div class="state">
-          <p role="alert">{{ message }}</p>
-          <ion-button fill="outline" (click)="reload()">Retry</ion-button>
-        </div>
-      } @else if (!rows()) {
-        <ion-list aria-label="Loading cards" lines="full">
-          @for (n of [1, 2, 3]; track n) {
-            <ion-item>
-              <ion-label>
-                <ion-skeleton-text [animated]="true" style="width: 40%" />
-                <ion-skeleton-text [animated]="true" style="width: 70%" />
-              </ion-label>
-            </ion-item>
-          }
-        </ion-list>
-      } @else if (!rows()!.length) {
-        <div class="state empty">
-          <ion-icon name="id-card-outline" aria-hidden="true" />
-          <h2>No cards yet</h2>
-          <p>
-            A card shows one thing about a record: a customer, an order, a
-            device. Select a matching cell in a table or a query result and the
-            card appears beside the grid, ready to read without leaving the
-            data.
-          </p>
-          @if (ctx.canWrite()) {
-            <ion-button [routerLink]="ctx.url(['cards', 'new'])">
-              <ion-icon slot="start" name="add-outline" />
-              New card
-            </ion-button>
-          } @else {
-            <p class="muted">Cards of this project are read-only here.</p>
-          }
-        </div>
-      } @else {
-        @if (showFilter()) {
-          <ion-searchbar
-            placeholder="Filter cards"
-            [debounce]="100"
-            (ionInput)="filter.set($any($event).detail.value ?? '')"
+      <sneat-datatug-page-content>
+        @if (ctx.needsEnvironment()) {
+          <sneat-datatug-notice-card cardTitle="Choose an environment">
+            <p>
+              Cards of a shared project live in an environment. Add
+              <code>?environment=&lt;name&gt;</code> to the address, or open the
+              project from an environment.
+            </p>
+          </sneat-datatug-notice-card>
+        } @else if (error(); as failure) {
+          <sneat-datatug-error-state
+            what="the cards"
+            [error]="failure"
+            (retry)="reload()"
           />
-        }
-        <ion-list aria-label="Project cards" lines="full">
-          @for (row of visible(); track row.card.id) {
-            <ion-item button detail [routerLink]="ctx.url(['card', row.card.id])">
-              <ion-label>
-                <h2>{{ row.card.title || row.card.id }}</h2>
-                @if (row.card.description) {
-                  <p>{{ row.card.description }}</p>
+        } @else {
+          <sneat-datatug-list-card
+            cardTitle="Cards"
+            filterNoun="cards"
+            testId="cards-list-card"
+            [count]="rows()?.length"
+            [matchCount]="visible().length"
+            [hideSort]="!rows()?.length"
+            [sortOptions]="sortOptions"
+            [syncUrl]="true"
+            [(filter)]="filter"
+            [(sort)]="sort"
+            [(direction)]="direction"
+          >
+            @if (!rows()) {
+              <ion-list aria-label="Loading cards" lines="full">
+                @for (n of [1, 2, 3]; track n) {
+                  <ion-item>
+                    <ion-label>
+                      <ion-skeleton-text [animated]="true" style="width: 40%" />
+                      <ion-skeleton-text [animated]="true" style="width: 70%" />
+                    </ion-label>
+                  </ion-item>
                 }
-                @if (row.chips.length) {
-                  <div class="chips">
-                    @for (chip of row.chips; track chip) {
-                      <ion-chip outline>{{ chip }}</ion-chip>
+              </ion-list>
+            }
+            @if (rows()) {
+              <ion-list listRows aria-label="Project cards">
+                @for (row of visible(); track row.card.id) {
+                  <ion-item
+                    button
+                    detail
+                    [lines]="$last ? 'none' : undefined"
+                    [routerLink]="ctx.url(['card', row.card.id])"
+                  >
+                    <ion-icon
+                      slot="start"
+                      name="id-card-outline"
+                      color="medium"
+                      aria-hidden="true"
+                    />
+                    <ion-label>
+                      <h2>
+                        <strong>{{ row.card.title || row.card.id }}</strong>
+                      </h2>
+                      @if (row.card.description) {
+                        <p>{{ row.card.description }}</p>
+                      }
+                      @if (row.chips.length) {
+                        <p>
+                          @for (chip of row.chips; track chip) {
+                            <ion-chip outline>{{ chip }}</ion-chip>
+                          }
+                        </p>
+                      }
+                    </ion-label>
+                    <ion-badge slot="end" color="medium">{{
+                      row.display
+                    }}</ion-badge>
+                  </ion-item>
+                } @empty {
+                  <ion-item lines="none" data-testid="cards-empty">
+                    <ion-label color="medium">
+                      <h2>No cards yet</h2>
+                      <p>
+                        A card shows one thing about a record: a customer, an
+                        order, a device. Select a matching cell in a table or a
+                        query result and the card appears beside the grid,
+                        ready to read without leaving the data.
+                      </p>
+                    </ion-label>
+                    @if (ctx.canWrite()) {
+                      <ion-button
+                        slot="end"
+                        [routerLink]="ctx.url(['cards', 'new'])"
+                      >
+                        <ion-icon slot="start" name="add-outline" />
+                        New card
+                      </ion-button>
                     }
-                  </div>
+                  </ion-item>
                 }
-              </ion-label>
-              <ion-note slot="end">{{ row.display }}</ion-note>
-            </ion-item>
-          } @empty {
-            <ion-item lines="none">
-              <ion-label>No card matches "{{ filter() }}".</ion-label>
-            </ion-item>
-          }
-        </ion-list>
-        @if (!ctx.canWrite()) {
-          <p class="muted ion-padding">
-            Cards of this project are read-only here.
-          </p>
+              </ion-list>
+            }
+            @if (rows() && !ctx.canWrite()) {
+              <ion-list listFooter>
+                <ion-item lines="none">
+                  <ion-note>Cards of this project are read-only here.</ion-note>
+                </ion-item>
+              </ion-list>
+            }
+          </sneat-datatug-list-card>
         }
-      }
+      </sneat-datatug-page-content>
     </ion-content>
   `,
-  styles: [
-    `
-      .state {
-        max-width: 34rem;
-        margin: 0 auto;
-        padding: 2rem 1rem;
-      }
-      .state.empty {
-        text-align: center;
-      }
-      .state.empty ion-icon {
-        font-size: 2.5rem;
-        color: var(--dt-text-muted);
-      }
-      .state h2 {
-        margin: 0.5rem 0;
-      }
-      .muted {
-        color: var(--dt-text-muted);
-      }
-      .chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.25rem;
-        margin-top: 0.25rem;
-      }
-      ion-chip {
-        margin: 0;
-        min-height: 1.5rem;
-        font-size: 0.8rem;
-      }
-    `,
-  ],
 })
 export class CardsPageComponent {
   private readonly cards = inject(ProjectCardsService);
   protected readonly ctx = injectCardsContext();
 
   protected readonly briefs = signal<ProjectCardBrief[] | undefined>(undefined);
-  protected readonly error = signal<string | undefined>(undefined);
+  protected readonly error = signal<unknown>(undefined);
   protected readonly filter = signal('');
+  protected readonly sortOptions = [SORT_BY_NAME, SORT_BY_NEWEST] as const;
+  protected readonly sort = signal<string>(SORT_BY_NAME.id);
+  protected readonly direction = signal<ListSortDirection>('asc');
   private readonly reloads = signal(0);
   private forceReload = false;
 
@@ -238,19 +246,26 @@ export class CardsPageComponent {
       display: displayLabel(card.display),
     })),
   );
-  protected readonly showFilter = computed(
-    () => (this.rows()?.length ?? 0) >= FILTER_FROM,
-  );
   protected readonly visible = computed(() => {
-    const rows = this.rows() ?? [];
-    const q = this.filter().trim().toLowerCase();
-    return q
-      ? rows.filter((r) =>
-          `${r.card.title} ${r.card.id} ${r.card.description ?? ''}`
-            .toLowerCase()
-            .includes(q),
-        )
-      : rows;
+    const filter = this.filter();
+    const matching = (this.rows() ?? []).filter((r) =>
+      matchesListFilter(
+        filter,
+        r.card.title,
+        r.card.id,
+        r.card.description,
+        ...r.chips,
+      ),
+    );
+    return sortByNameOrCreatedAt(
+      matching.map((row) => ({
+        row,
+        name: row.card.title || row.card.id,
+        createdAt: row.card.createdAt,
+      })),
+      this.sort(),
+      this.direction(),
+    ).map((entry) => entry.row);
   });
 
   constructor() {
@@ -270,12 +285,7 @@ export class CardsPageComponent {
         .listCards(ref, environment, force)
         .subscribe({
           next: (briefs) => this.briefs.set(briefs),
-          error: (err: unknown) =>
-            this.error.set(
-              err instanceof Error && err.message
-                ? err.message
-                : 'The cards could not be loaded.',
-            ),
+          error: (err: unknown) => this.error.set(err ?? new Error()),
         });
       onCleanup(() => subscription.unsubscribe());
     });

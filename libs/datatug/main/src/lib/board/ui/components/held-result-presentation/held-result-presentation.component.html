@@ -168,7 +168,7 @@
                   [style.width.%]="(bar.value / maxValue) * 100"
                 ></span
               ></span>
-              <strong>{{ numberFormat.format(bar.value) }}</strong>
+              <strong>{{ displayMeasure(bar.value) }}</strong>
             </button>
             @if (selectionEnabled) {
               <button
@@ -325,7 +325,7 @@
         </p>
         @if (!result.sourceRights?.length) {
           <p role="status">
-            Source usage rights are unavailable for this public result.
+            DataTug can’t confirm that this public data’s source allows reuse.
           </p>
         }
       }

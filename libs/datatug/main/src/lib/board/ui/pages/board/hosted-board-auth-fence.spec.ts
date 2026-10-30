@@ -1,3 +1,4 @@
+import { ProjectFavoritesService } from '../../../../services/project/project-favorites.service';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import {
@@ -39,6 +40,7 @@ describe('Hosted Board native mutation auth/scope fence', () => {
     TestBed.configureTestingModule({
       imports: [HostedBoardWorkspaceComponent],
       providers: [
+        { provide: ProjectFavoritesService, useValue: { load: vi.fn(), state: () => undefined, contains: () => false, set: vi.fn() } },
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -98,6 +100,18 @@ describe('Hosted Board native mutation auth/scope fence', () => {
     await fixture.whenStable();
     return { auth, project, params, query, bridge, http, fixture };
   }
+  it('refuses to favorite the old board after route identity changes before effects', async () => {
+    const f = await mount();
+    const component = f.fixture.componentInstance;
+    expect(component.favoriteReady()).toBe(true);
+    f.params.next(convertToParamMap({ board: 'other' }));
+    expect(component.favoriteReady()).toBe(false);
+    expect(component.isFavorite()).toBe(false);
+    component.toggleFavorite();
+    expect(TestBed.inject(ProjectFavoritesService).set).not.toHaveBeenCalled();
+    f.fixture.destroy();
+    f.http.verify({ ignoreCancelled: true });
+  });
   it.each(['actor', 'project', 'environment', 'board'] as const)(
     'cancels token wait synchronously on actual native %s stream change',
     async (change) => {

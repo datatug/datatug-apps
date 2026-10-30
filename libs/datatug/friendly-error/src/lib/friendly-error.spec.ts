@@ -220,7 +220,7 @@ describe('friendlyError', () => {
   it('names the service, and says to run `datatug serve`, for a loopback failure', () => {
     const e = friendlyError({
       status: 0,
-      url: 'http://127.0.0.1:50501/v1/databases/countries/dtql?key=abc',
+      url: 'http://127.0.0.1:50501/v1/databases/countries/tugql?key=abc',
       message:
         'Http failure response for http://127.0.0.1:50501/v1: 0 Unknown Error',
     });
@@ -311,6 +311,37 @@ describe('friendlyError', () => {
       expect(e.retryable).toBe(false);
       expect(e.report).toBe('warning');
     }
+  });
+
+  it('words a refused load by what was being loaded, never as a mistake the visitor typed', () => {
+    const e = friendlyError(
+      { status: 400, url: 'https://api.sneat.app/v0/datatug/boards/all_boards' },
+      'this project',
+    );
+    expect(e.title).toBe('DataTug did not accept the request for this project');
+    expect(e.hint).not.toMatch(/what was entered|go back/i);
+    expect(e.hint).toMatch(/support/);
+  });
+
+  it('keeps the check-your-input words for a refused submission (409, 422)', () => {
+    for (const status of [409, 422]) {
+      expect(friendlyError({ status }).hint).toBe(
+        'Go back and check what was entered, then try again.',
+      );
+    }
+  });
+
+  it('copies the words shown on screen with the code', () => {
+    const e = friendlyError({ status: 400 }, 'this project');
+    const report = errorReport(e).split('\n');
+    expect(report[0]).toBe(e.title);
+    expect(report[1]).toBe(e.hint);
+    expect(report).toContain('Code: HTTP-400');
+    expect(
+      errorReport(e, { title: 'Boards failed', hint: 'Shown hint' })
+        .split('\n')
+        .slice(0, 2),
+    ).toEqual(['Boards failed', 'Shown hint']);
   });
 
   it('reports outages as warnings, a crash as an error, a visitor situation not at all', () => {

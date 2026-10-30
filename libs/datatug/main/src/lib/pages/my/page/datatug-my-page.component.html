@@ -8,15 +8,16 @@
 </ion-header>
 
 <ion-content>
+  <ion-item routerLink="/my/work" detail
+    ><ion-label>My Work</ion-label></ion-item
+  >
   <ion-list>
     <ion-list-header>
       <ion-label>Appearance</ion-label>
     </ion-list-header>
     <ion-item lines="none">
       <ion-label class="ion-text-wrap">
-        <p>
-          Auto follows your device setting. Saved on this device only.
-        </p>
+        <p>Auto follows your device setting. Saved on this device only.</p>
       </ion-label>
     </ion-item>
     <ion-item lines="none">
@@ -74,8 +75,8 @@
     }
   </ion-list>
   <sneat-subscription-recovery title="Finish DataTug Business setup" />
-  <!-- Sign-in methods: connect GitHub, Google, Apple or Microsoft to this
-       account. The messaging-apps section is Sneat.app-specific. -->
+  <!-- Shared Quick logins includes Telegram. The other messaging apps are
+       Sneat.app-specific. -->
   <sneat-user-auth-accounts [showMessagingApps]="false" />
   <ion-list>
     <ion-list-header>

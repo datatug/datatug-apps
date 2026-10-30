@@ -1,3 +1,6 @@
+import { ToastController } from '@ionic/angular';
+import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
+import type { GithubReauthorizationReason } from '../../services/project/project-query-api.service';
 import { DemoProjectContinuationService } from './demo-project-continuation.service';
 import { demoSqliteCatalog } from '../../queries/demo-sqlite-catalog';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
@@ -94,9 +97,15 @@ async function harness(
   const createCloud = vi.fn(() => of('cloud-id'));
   const createStatus = vi.fn(() => of({ ...created, status: 'pending_merge' }));
   const pendingGithubProjectSetups = vi.fn(() => of({ setups: [] as PendingGithubProjectSetup[], truncated: false }));
-  const githubReauthorizationRequired = new Subject<{ ref: IProjectRef; requiredScopes: readonly ('repo' | 'workflow')[] }>();
-  const reportGithubReauthorizationRequired = vi.fn((ref: IProjectRef, requiredScopes: readonly ('repo' | 'workflow')[] = ['repo']) =>
-    githubReauthorizationRequired.next({ ref, requiredScopes }));
+  const githubReauthorizationRequired = new Subject<{
+    ref: IProjectRef;
+    requiredScopes: readonly ('repo' | 'workflow')[];
+    reason: GithubReauthorizationReason;
+  }>();
+  const reportGithubReauthorizationRequired = vi.fn(
+    (ref: IProjectRef, requiredScopes: readonly ('repo' | 'workflow')[], reason: GithubReauthorizationReason) =>
+      githubReauthorizationRequired.next({ ref, requiredScopes, reason }),
+  );
   const spaceResult = new Subject<{ id: string; dbo: { title: string } }>();
   const startResult = new Subject<{ authorizationURL: string }>();
   const createSpace = vi.fn(() => spaceResult);
@@ -111,6 +120,8 @@ async function harness(
     user: authenticated ? { uid: actorID } : undefined,
   });
   const nav = { goProject: vi.fn() };
+  const toast = { present: vi.fn(() => Promise.resolve()) };
+  const toasts = { create: vi.fn(() => Promise.resolve(toast)) };
   const router = {
     navigate: vi.fn(() => Promise.resolve(true)),
     navigateByUrl: vi.fn(() => Promise.resolve(true)),
@@ -137,6 +148,8 @@ async function harness(
           createStatus,
           pendingGithubProjectSetups,
           reportGithubReauthorizationRequired,
+          beginGithubSetupCheck: (ref: IProjectRef, operationID: string, kind: string) => ({ ref, operation: `setup:${kind}:${operationID}`, requestID: 1, authGeneration: 1 }),
+          resolveGithubSetupCheck: vi.fn(),
           githubReauthorizationRequired,
         },
       },
@@ -148,6 +161,7 @@ async function harness(
         useValue: { userState },
       },
       { provide: DatatugNavService, useValue: nav },
+      { provide: ToastController, useValue: toasts },
       { provide: Router, useValue: router },
       {
         provide: ActivatedRoute,
@@ -194,8 +208,58 @@ async function harness(
     nav,
     router,
     select,
+    toasts,
+    toast,
   };
 }
+
+describe('project created notice', () => {
+  it('opens the new cloud project and says it was created, with a Close button', async () => {
+    const h = await harness();
+    h.component.store.set('cloud');
+    h.component.title.set('Sales');
+    h.component.create();
+    expect(h.nav.goProject).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: { projectId: 'cloud-id', storeId: 'firestore' } }),
+      undefined,
+      { replaceUrl: true },
+    );
+    expect(h.toasts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Project "Sales" was successfully created.',
+        buttons: [{ text: 'Close', role: 'cancel' }],
+      }),
+    );
+    await vi.waitFor(() => expect(h.toast.present).toHaveBeenCalled());
+  });
+
+  it('does not claim a creation when it only opens an already pending setup', async () => {
+    const h = await harness();
+    h.component.title.set('Draft typed in the form');
+    (h.component as unknown as { dismissAndGo(ref: object): void }).dismissAndGo({
+      storeId: 'github.com',
+      projectId: 'owner/repo/datatug',
+      projectApi: 'cloud',
+      branch: 'main',
+    });
+    expect(h.nav.goProject).toHaveBeenCalled();
+    expect(h.toasts.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('setup visit authorization scope', () => {
+  it('invalidates old attempts on leave and captures a fresh floor on reentry', async () => {
+    const h = await harness();
+    const state = TestBed.inject(GithubAuthorizationStateService);
+    const oldAttempt = state.beginRequest();
+    expect(h.component.githubRequestFloor()).toBeLessThan(oldAttempt);
+    h.component.ionViewWillLeave();
+    expect(h.component.githubRequestFloor()).toBe(Number.MAX_SAFE_INTEGER);
+    h.component.ionViewWillEnter();
+    expect(h.component.githubRequestFloor()).toBe(oldAttempt);
+    expect(state.beginRequest()).toBeGreaterThan(h.component.githubRequestFloor());
+  });
+});
 
 describe('New project through authenticated common API', () => {
   it('offers an explicit plan choice without changing the personal default', async () => {
@@ -429,6 +493,19 @@ describe('New project through authenticated common API', () => {
     expect(h.component['pendingGithubSetups']()).toEqual([]);
   });
 
+  it.each([
+    ['authorization_required', 'access_denied'],
+    ['reauthorization_required', 'expired'],
+    ['github_not_connected', 'not_connected'],
+  ] as const)('reports %s on a replayed setup as %s, never claiming expiry without evidence', async (code, reason) => {
+    const h = await harness();
+    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    h.create.mockReturnValue(throwError(() => ({ status: 409, error: { error: { code } } })) as never);
+    h.component['reloadPendingGithubSetups']();
+    h.component['resumePendingSetup'](pendingSetup);
+    expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(expect.anything(), ['repo'], reason, expect.objectContaining({ operation: `setup:create:${pendingSetup.operationID}` }));
+  });
+
   it('requests combined scopes when replaying a CI setup requires workflow authorization', async () => {
     const h = await harness();
     h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
@@ -442,6 +519,8 @@ describe('New project through authenticated common API', () => {
     expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(
       expect.objectContaining({ storeId: 'github.com', projectId: 'repo@owner@datatug' }),
       ['repo', 'workflow'],
+      'scope_required',
+      expect.objectContaining({ operation: `setup:create:${pendingSetup.operationID}` }),
     );
     expect(h.component['isRefreshingPendingSetup'](pendingSetup)).toBe(false);
     const reauthRef = h.reportGithubReauthorizationRequired.mock.calls[0][0];
@@ -1804,6 +1883,10 @@ describe('New project through authenticated common API', () => {
     [
       { status: 409, error: { error: { code: 'reauthorization_required' } } },
       'Reconnect GitHub',
+    ],
+    [
+      { status: 409, error: { error: { code: 'github_not_connected' } } },
+      'Connect GitHub, then try',
     ],
   ])(
     'explains a definitive create denial and preserves operation identity on retry',

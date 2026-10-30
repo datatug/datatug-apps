@@ -9,10 +9,10 @@ import { docData, docSnapshots } from './firestore-observables';
 
 /**
  * Collection the DataTug cloud backend writes projects to
- * (`datatug_projects/{projectID}` — see `datatug/backend`'s
+ * (`ext/datatug/projects/{projectID}` — see `datatug/backend`'s
  * `models4datatug.ProjectsCollection`).
  */
-export const FIRESTORE_PROJECTS_COLLECTION = 'datatug_projects';
+export const FIRESTORE_PROJECTS_COLLECTION = 'ext/datatug/projects';
 
 // `providedIn: 'root'` — needed so `DatatugStoreServiceFactory` (also
 // root-provided) can resolve this dependency regardless of which route
@@ -63,8 +63,29 @@ export class DatatugStoreFirestoreService implements IDatatugStoreService {
         if (!project) return undefined;
         if (typeof project.title !== 'string' || project.access !== 'protected')
           throw new Error('Invalid shared project metadata');
-        // No private ownership list or fabricated item summaries: creation writes title/access/created only.
-        return { id: projectId, title: project.title, access: project.access };
+        // Preserve the manifest descriptor, never operational credentials or
+        // private ownership lists. Watch validates the endpoint before use.
+        const coordination = project.coordination;
+        if (
+          coordination &&
+          (typeof coordination.endpoint !== 'string' ||
+            typeof coordination.namespace !== 'string' ||
+            !coordination.namespace.trim())
+        )
+          throw new Error('Invalid project coordinator metadata');
+        return {
+          id: projectId,
+          title: project.title,
+          access: project.access,
+          ...(coordination
+            ? {
+                coordination: {
+                  endpoint: coordination.endpoint,
+                  namespace: coordination.namespace,
+                },
+              }
+            : {}),
+        };
       }),
     );
   }
@@ -76,7 +97,7 @@ export class DatatugStoreFirestoreService implements IDatatugStoreService {
     if (path && !path.startsWith('/')) {
       return throwError(() => 'path should start with a "/", got: ' + path);
     }
-    path = `datatug_projects/${projectId}${path || ''}`;
+    path = `${FIRESTORE_PROJECTS_COLLECTION}/${projectId}${path || ''}`;
     const d = doc(this.db, path);
 
     return docSnapshots(d).pipe(

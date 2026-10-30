@@ -63,13 +63,32 @@ ion-card {
   filter: grayscale(1);
 }
 
-@media (max-width: 600px) {
-  .storage-visual { height: 96px; margin-top: 12px; }
+// The intro film sits in the card's spare height on wide screens. It takes the same minimum height as the
+// picture it replaces (so a short row is exactly as tall as before) and grows into any extra room the
+// taller "My projects" card leaves; its poster is positioned inside, so it never sizes the card itself.
+.stores-video {
+  display: none;
 }
 
-ion-item-divider h3 {
-  margin: 0;
-  font-size: 0.85rem;
+@media (min-width: 1200px) {
+  .stores-video {
+    position: relative;
+    display: block;
+    flex: 1 1 auto;
+    min-height: clamp(150px, 16vw, 180px);
+    margin: 12px 16px 16px;
+  }
+
+  .storage-visual {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .storage-visual {
+    height: 96px;
+    margin-top: 12px;
+  }
 }
 
 // The pencil sketches are dark line art on white paper, drawn with multiply; on a dark surface invert them
@@ -77,4 +96,7 @@ ion-item-divider h3 {
 :host-context(.ion-palette-dark) .storage-visual {
   mix-blend-mode: screen;
   filter: grayscale(1) invert(1);
+  // Pre-inverted so the loading placeholder reads dark after the filter (see image-placeholder.directive.ts).
+  --dt-img-placeholder-base: #f0f0f0;
+  --dt-img-placeholder-highlight: rgb(0 0 0 / 0.1);
 }

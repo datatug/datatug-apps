@@ -5,10 +5,6 @@
 
   @if (authStatus() === 'authenticated') {
     <ion-list lines="full" class="connected-stores">
-      <ion-item-divider color="light">
-        <ion-label><h3>Connected stores</h3></ion-label>
-      </ion-item-divider>
-
       @if (stores()) {
         @for (store of stores() || []; track store.id) {
           <ion-item button (click)="goStore(store)">
@@ -60,7 +56,15 @@
       </ion-list>
     </ion-card-content>
   }
+  <!--
+    Wide screens only (CSS): the intro film fills the empty space above the picture, which it
+    replaces there. Hidden below 1200px, so phones and tablets neither load the poster nor grow.
+  -->
+  <div class="stores-video" data-testid="stores-video">
+    <sneat-datatug-video-thumb [video]="introVideo" />
+  </div>
   <img
+    sneatImagePlaceholder
     class="storage-visual"
     src="assets/home/storage-harbour-pencil.webp"
     alt=""

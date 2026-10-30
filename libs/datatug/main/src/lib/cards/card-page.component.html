@@ -32,7 +32,10 @@
       }
     </ion-buttons>
   </ion-toolbar>
-  <ion-toolbar>
+
+</ion-header>
+
+<ion-content>
     <ion-segment
       [value]="tab()"
       aria-label="Card editor view"
@@ -48,10 +51,7 @@
         <ion-label>JSON</ion-label>
       </ion-segment-button>
     </ion-segment>
-  </ion-toolbar>
-</ion-header>
 
-<ion-content>
   @if (ctx.needsEnvironment()) {
     <div class="state" role="status">
       <h2>Choose an environment</h2>
@@ -338,7 +338,8 @@
                     [class.ion-invalid]="!!previewInputError()[p.id]"
                     [class.ion-touched]="true"
                     [value]="previewText()[p.id]"
-                    (ionInput)="setPreviewText(p.id, val($event))"
+                    (ionInput)="setPreviewText(p.id, val($event), false)"
+                    (ionChange)="onPreviewCommit(p.id, val($event))"
                   />
                 } @else {
                   <ion-input
@@ -348,7 +349,8 @@
                     [attr.data-preview]="p.id"
                     [value]="previewText()[p.id]"
                     [helperText]="previewPicked()[p.id] ? 'from lookup' : undefined"
-                    (ionInput)="setPreviewText(p.id, val($event))"
+                    (ionInput)="setPreviewText(p.id, val($event), false)"
+                    (ionChange)="onPreviewCommit(p.id, val($event))"
                   >
                     <sneat-datatug-parameter-lookup-button
                       slot="end"

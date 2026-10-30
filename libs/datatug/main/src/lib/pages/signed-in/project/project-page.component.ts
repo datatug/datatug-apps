@@ -1,6 +1,8 @@
+import { ProjectItemCreationService, NewProjectItem } from '../../../services/project/project-item-creation.service';
+import { ProjectChallengesComponent } from '../../../challenges/project-challenges.component';
+import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { SharedEvidenceLinkComponent } from '../../../evidence/shared-evidence-link.component';
 import { BusinessClockChipComponent } from '../../../source-workspace/business-clock-chip.component';
-import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { race, Subject, of, Observable } from 'rxjs';
@@ -14,17 +16,17 @@ import {
   IonButton,
   IonButtons,
   IonCard,
-  IonCardContent,
   IonChip,
-  IonCardHeader,
-  IonCardTitle,
   IonContent,
   IonHeader,
   IonIcon,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonMenuButton,
+  IonSegment,
+  IonSegmentButton,
   IonSkeletonText,
   IonTitle,
   IonToolbar,
@@ -63,16 +65,29 @@ import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatu
 import { ProjectAssetsReadService } from '../../../services/project/project-assets-read.service';
 import { qualifiedLocalReadVersionGuidance } from '../../../services/project/project-query-api.service';
 import { DemoDbConnectionsComponent } from './demo-db-connections.component';
-import { QueriesService } from '../../../queries/queries.service';
+import { QueriesService, isGithubReadOnlyProject } from '../../../queries/queries.service';
 import type { IQueryFolder } from '../../../models/definition/query-def';
-import {
-  ProjectQueriesPreviewComponent,
-  countProjectQueries,
-} from './project-queries-preview.component';
+import { ProjectQueriesPreviewComponent } from './project-queries-preview.component';
 import { ProjectDatabaseServersPreviewComponent } from './project-database-servers-preview.component';
+import { NoticeCardComponent } from '../../../components/notice-card/notice-card.component';
+import {
+  MetaBadge,
+  MetaBadgesComponent,
+} from '../../../components/meta-badges/meta-badges.component';
+import { PageContentComponent } from '../../../components/page-content/page-content.component';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  applyListDirection,
+  compareNames,
+} from '../../../components/list-card/list-sort';
+import { ListCardComponent } from '../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../components/list-card/list-filter';
 import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
+import { ProjectQuickSearchBoxComponent } from '../../../quick-search/project-quick-search-box.component';
 import { projectPageHref } from '../../../nav/project-page-href';
 import { GitHubReauthorizationBannerComponent } from '../../../project/new-project/github-reauthorization-banner.component';
+import { GithubAuthorizationStateService } from '../../../services/project/github-authorization-state.service';
 import { readGithubProjectId } from '@datatug/project-address';
 import {
   isHostedReadRefused,
@@ -97,10 +112,11 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   styleUrls: ['./project-page.component.scss'],
   imports: [
     SharedEvidenceLinkComponent,
+    SourceEntriesComponent,
+    ProjectChallengesComponent,
     BusinessClockChipComponent,
     RouterLink,
     ErrorStateComponent,
-    SourceEntriesComponent,
     DatatugCoreModule,
     DatatugServicesNavModule,
     DatatugServicesProjectModule,
@@ -109,6 +125,11 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     DemoDbConnectionsComponent,
     ProjectQueriesPreviewComponent,
     ProjectDatabaseServersPreviewComponent,
+    NoticeCardComponent,
+    MetaBadgesComponent,
+    PageContentComponent,
+    ListCardComponent,
+    ProjectQuickSearchBoxComponent,
     GitHubReauthorizationBannerComponent,
     IonHeader,
     IonToolbar,
@@ -118,12 +139,12 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
     IonTitle,
     IonContent,
     IonCard,
-    IonCardContent,
     IonChip,
-    IonCardHeader,
-    IonCardTitle,
+    IonSegment,
+    IonSegmentButton,
     IonButton,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonIcon,
     IonList,
@@ -133,6 +154,10 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
 export class ProjectPageComponent
   implements OnDestroy, ViewWillEnter, ViewDidLeave
 {
+  private readonly creation = inject(ProjectItemCreationService);
+  addItem(kind: NewProjectItem): void { void this.creation.open(this.project()?.ref, kind); }
+  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  protected readonly githubRequestFloor = signal(0);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -141,7 +166,6 @@ export class ProjectPageComponent
   private readonly auth = inject(SneatAuthStateService);
   private readonly projectAssets = inject(ProjectAssetsReadService);
   private readonly queriesService = inject(QueriesService);
-  protected readonly queryCount = signal<number | undefined>(undefined);
   protected readonly querySource = signal<
     Observable<IQueryFolder | null | undefined> | undefined
   >(undefined);
@@ -177,37 +201,23 @@ export class ProjectPageComponent
     }
     return ref.projectId;
   });
-  protected readonly projectMetadata = computed(() => {
+  protected readonly projectMetadata = computed((): readonly MetaBadge[] => {
     const project = this.project();
-    if (!project) return [] as string[];
+    if (!project) return [];
     const { ref } = project;
     return [
       ref.storeId !== 'firestore'
-        ? `Store: ${this.storeDisplayLabel(ref.storeId)}`
+        ? { label: 'Store', value: this.storeDisplayLabel(ref.storeId) }
         : undefined,
-      ref.branch ? `Branch: ${ref.branch}` : undefined,
-      ref.spaceID ? `Space: ${ref.spaceID}` : undefined,
-      project.brief?.access ? `Access: ${project.brief.access}` : undefined,
-    ].filter((value): value is string => !!value);
+      ref.branch ? { label: 'Branch', value: ref.branch } : undefined,
+      ref.spaceID ? { label: 'Space', value: ref.spaceID } : undefined,
+      project.brief?.access
+        ? { label: 'Access', value: project.brief.access }
+        : undefined,
+    ].filter((value): value is MetaBadge => !!value);
   });
+  /** The overview Quick Search text; cleared when the project changes. */
   readonly quickSearchQuery = signal('');
-  updateQuickSearch(event: Event): void {
-    if (event.target instanceof HTMLInputElement)
-      this.quickSearchQuery.set(event.target.value);
-  }
-  submitQuickSearch(event: Event): void {
-    event.preventDefault();
-    const ref = this.project()?.ref,
-      q = this.quickSearchQuery().trim();
-    if (!ref || !q) return;
-    const destination = this.router.parseUrl(
-      projectPageHref(ref, ['quick-search']),
-    );
-    destination.queryParams = { ...destination.queryParams, q };
-    void this.router
-      .navigateByUrl(destination)
-      .catch(() => this.errorLogger.logError('Could not open Quick Search'));
-  }
 
   protected readonly publicDataHref = computed(() => {
     const ref = this.project()?.ref;
@@ -247,7 +257,7 @@ export class ProjectPageComponent
   protected readonly overviewTabs = [
     { id: 'boards', label: 'Boards' },
     { id: 'queries', label: 'Queries' },
-    { id: 'entities', label: 'Entities' },
+    { id: 'entities', label: 'Meanings' },
     { id: 'databases', label: 'Databases' },
   ] as const;
   protected readonly environments = signal<IEnvironmentFull[] | undefined>(
@@ -277,6 +287,51 @@ export class ProjectPageComponent
   protected readonly entityError = signal(false);
   protected readonly entityErrorMessage = signal<string | undefined>(undefined);
   protected readonly environmentPresentation = environmentPresentation;
+  protected readonly canListChallenges = isGithubReadOnlyProject;
+  /** Quick client-side filters typed in the Boards and Entities overview cards. */
+  readonly boardFilter = signal('');
+  readonly entityFilter = signal('');
+  /** Boards and entities have no date, so A-Z / Z-A is their only ordering. */
+  protected readonly nameSortOptions = [SORT_BY_NAME] as const;
+  readonly boardSort = signal<string>(SORT_BY_NAME.id);
+  readonly boardDirection = signal<ListSortDirection>('asc');
+  readonly entitySort = signal<string>(SORT_BY_NAME.id);
+  readonly entityDirection = signal<ListSortDirection>('asc');
+  protected readonly filteredBoards = computed(() => {
+    const filter = this.boardFilter();
+    const direction = this.boardDirection();
+    return (this.boards() ?? [])
+      .filter((board) => matchesListFilter(filter, board.title, board.id))
+      .sort((a, b) =>
+        applyListDirection(
+          compareNames(a.title || a.id, b.title || b.id),
+          direction,
+        ),
+      );
+  });
+  protected readonly filteredEntities = computed(() => {
+    const filter = this.entityFilter();
+    const direction = this.entityDirection();
+    return (this.entities() ?? [])
+      .filter((entity) =>
+        matchesListFilter(filter, entity.dbo?.title, entity.id),
+      )
+      .sort((a, b) =>
+        applyListDirection(
+          compareNames(a.dbo?.title || a.id, b.dbo?.title || b.id),
+          direction,
+        ),
+      );
+  });
+  /** Each overview card's title links to the section's full page. */
+  protected readonly sectionHref = computed(() => {
+    const ref = this.project()?.ref;
+    return {
+      boards: ref ? projectPageHref(ref, 'boards') : undefined,
+      entities: ref ? projectPageHref(ref, 'meanings') : undefined,
+      servers: ref ? projectPageHref(ref, 'servers') : undefined,
+    };
+  });
   protected readonly sandboxHref = computed(() => {
     const ref = this.project()?.ref;
     return isCanonicalDemoDbProject(ref)
@@ -297,6 +352,9 @@ export class ProjectPageComponent
       'ProjectPageComponent.constructor()',
       route?.snapshot?.paramMap,
     );
+    route.fragment
+      ?.pipe(takeUntil(this.destroyed))
+      .subscribe((fragment) => this.applyFragment(fragment));
     this.projectTracker = new ProjectTracker(this.destroyed, route);
     this.projectTracker.projectRef.subscribe({
       next: this.setProjRef,
@@ -308,6 +366,7 @@ export class ProjectPageComponent
 
   private setProjRef = (ref: IProjectRef) => {
     try {
+      this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
       this.scopeChanged.next();
       if (!equalProjectRef(this.project()?.ref, ref))
         this.quickSearchQuery.set('');
@@ -318,12 +377,13 @@ export class ProjectPageComponent
       this.metadataState.set('loading');
       this.metadataReadError.set(undefined);
       this.metadataFailure.set(undefined);
-      this.activeTab.set(isCanonicalDemoDbProject(ref) ? 'queries' : 'boards');
-      this.queryCount.set(undefined);
+      this.applyFragment(this.route.snapshot?.fragment);
       this.querySource.set(undefined);
       this.environments.set(undefined);
       this.entities.set(undefined);
       this.boards.set(undefined);
+      this.boardFilter.set('');
+      this.entityFilter.set('');
       this.environmentError.set(false);
       this.environmentErrorMessage.set(undefined);
       this.environmentFailure.set(undefined);
@@ -342,10 +402,6 @@ export class ProjectPageComponent
           .getQueriesFolder(ref, '~', 'shared')
           .pipe(shareReplay({ bufferSize: 1, refCount: true }));
         this.querySource.set(queries$);
-        queries$.pipe(takeUntil(cancel$)).subscribe({
-          next: (folder) => this.queryCount.set(countProjectQueries(folder)),
-          error: () => this.queryCount.set(undefined),
-        });
         const environments$ = this.projectAssets.environments(ref);
         environments$
           .pipe(
@@ -462,10 +518,12 @@ export class ProjectPageComponent
   };
 
   ionViewWillEnter(): void {
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
     this.isActiveView = true;
   }
 
   ionViewDidLeave(): void {
+    this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
     this.isActiveView = false;
   }
 
@@ -490,10 +548,24 @@ export class ProjectPageComponent
     this.datatugNavService.goEnvironment(this.project(), projEnv);
   }
 
-  protected selectTab(
-    tab: 'boards' | 'queries' | 'entities' | 'databases',
-  ): void {
-    this.activeTab.set(tab);
+  private applyFragment(fragment: string | null | undefined): void {
+    const tab = fragment?.startsWith('tab=') ? fragment.slice(4) : undefined;
+    const known = this.overviewTabs.find((candidate) => candidate.id === tab);
+    this.activeTab.set(
+      known?.id ??
+        (isCanonicalDemoDbProject(this.project()?.ref) ? 'queries' : 'boards'),
+    );
+  }
+
+  protected selectTab(tab: unknown): void {
+    const known = this.overviewTabs.find((candidate) => candidate.id === tab);
+    if (!known || known.id === this.activeTab()) return;
+    this.activeTab.set(known.id);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParamsHandling: 'preserve',
+      fragment: `tab=${known.id}`,
+    });
   }
 
   // noinspection JSUnusedGlobalSymbols

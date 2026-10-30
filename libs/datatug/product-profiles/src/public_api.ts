@@ -29,3 +29,8 @@ export {
   NOOP_USAGE_EVENT_SINK,
   isUsageEventName,
 } from './lib/usage-events';
+// The one guarded tab sessionStorage, shared by the app shell and the DataTug library (blocked storage is undefined).
+export { tabStorage } from './lib/tab-storage';
+// Persistent product feedback for the Angular app shells, with static context only.
+export { ImproveItFeedbackComponent } from './lib/feedback/improveit-feedback.component';
+export type { FeedbackConfig } from './lib/feedback/improveit-embed';

@@ -1,0 +1,1 @@
+{"id":"derived","name":"Subquery in FROM","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName, COALESCE(s.Spending, 0) AS Spending\nFROM Customer AS c\nLEFT JOIN (\n SELECT CustomerId, ROUND(SUM(Total), 2) AS Spending\n FROM Invoice GROUP BY CustomerId\n) AS s ON s.CustomerId = c.CustomerId\nORDER BY c.CustomerId;"}

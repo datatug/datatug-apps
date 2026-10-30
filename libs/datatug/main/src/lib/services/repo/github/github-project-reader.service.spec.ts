@@ -87,7 +87,7 @@ const DEMO_TREE = {
     },
     { path: 'demo-project-1/queries/customers', type: 'tree' },
     {
-      path: 'demo-project-1/queries/customers/customer-invoices.query.dtql',
+      path: 'demo-project-1/queries/customers/customer-invoices.query.tugql.yaml',
       type: 'blob',
     },
     {
@@ -126,6 +126,29 @@ function setup(bodies: Record<string, string> = {}) {
 }
 
 const first = <T>(o: Parameters<typeof firstValueFrom<T>>[0]) => firstValueFrom(o);
+
+it('reads board modification time from file history at the same pinned revision and caches it', async () => {
+  const gh = new FakeGithub(); gh.addRepo(REPO, SHA, demoFiles());
+  const history: URL[] = [];
+  TestBed.configureTestingModule({ providers: [
+    { provide: GITHUB_FETCH, useValue: async (url: string, init: RequestInit) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith('/commits')) {
+        history.push(parsed);
+        return new Response(JSON.stringify([{ commit: { committer: { date: '2026-10-20T10:00:00Z' } } }]));
+      }
+      return gh.fetch(url, init);
+    } },
+    { provide: GITHUB_FILE_STORE, useValue: NO_GITHUB_FILE_STORE },
+  ] });
+  const service = TestBed.inject(GithubProjectReaderService);
+  expect(await first(service.getFileModifiedAt(PROJECT_ID, 'boards/board1/board.json'))).toBe('2026-10-20T10:00:00Z');
+  expect(await first(service.getFileModifiedAt(PROJECT_ID, 'boards/board1/board.json'))).toBe('2026-10-20T10:00:00Z');
+  expect(history).toHaveLength(1);
+  expect(history[0].searchParams.get('sha')).toBe(SHA);
+  expect(history[0].searchParams.get('path')).toBe('demo-project-1/boards/board1/board.json');
+  expect(history[0].searchParams.get('per_page')).toBe('1');
+});
 
 describe('GithubProjectReaderService', () => {
   it.each(['missing', 'null'])('uses a neutral fallback for an existing environment folder with %s metadata', async (mode) => {
@@ -526,7 +549,7 @@ describe('GithubProjectReaderService', () => {
       const { service } = setup({
         'demo-project-1/queries/albums/albums_by_title.sql.json': '{"title":"Albums by title"}',
         'demo-project-1/queries/customers/customer-invoices.query.json':
-          '{"id":"customer-invoices","title":"Customer invoices","type":"DTQL","connectionId":"chinook-sqlite"}',
+          '{"id":"customer-invoices","title":"Customer invoices","type":"TugQL","connectionId":"chinook-sqlite"}',
       });
       const result = await first(service.getQueriesFolder(PROJECT_ID));
 
@@ -540,7 +563,7 @@ describe('GithubProjectReaderService', () => {
       expect(customers?.items?.[0]).toMatchObject({
         id: 'customer-invoices',
         title: 'Customer invoices',
-        type: 'DTQL',
+        type: 'TugQL',
         connectionId: 'chinook-sqlite',
       });
       // datatug-cli's own `all_queries` never includes the body — this
@@ -583,11 +606,11 @@ describe('GithubProjectReaderService', () => {
         'demo-project-1/queries/customers/customer-invoices.query.json':
           JSON.stringify({
             id: 'customer-invoices',
-            type: 'DTQL',
+            type: 'TugQL',
             publicData,
             federation,
           }),
-        'demo-project-1/queries/customers/customer-invoices.query.dtql': '{}',
+        'demo-project-1/queries/customers/customer-invoices.query.tugql.yaml': '{}',
       });
       const result = await first(
         service.getQuery(PROJECT_ID, 'customers/customer-invoices'),
@@ -595,10 +618,10 @@ describe('GithubProjectReaderService', () => {
       expect(result).toMatchObject({
         publicData,
         federation,
-        type: 'DTQL',
+        type: 'TugQL',
         text: '{}',
       });
-      expect(gh.requests.every((call) => !call.url.includes('/dtql'))).toBe(
+      expect(gh.requests.every((call) => !call.url.includes('/tugql'))).toBe(
         true,
       );
     });
@@ -607,16 +630,67 @@ describe('GithubProjectReaderService', () => {
     it('resolves a bare id, fetching both the definition and its sidecar body', async () => {
       const { service } = setup({
         'demo-project-1/queries/customers/customer-invoices.query.json':
-          '{"id":"customer-invoices","title":"Customer invoices","type":"DTQL","connectionId":"chinook-sqlite"}',
-        'demo-project-1/queries/customers/customer-invoices.query.dtql': 'from:\n  name: Invoice\n',
+          '{"id":"customer-invoices","title":"Customer invoices","type":"TugQL","connectionId":"chinook-sqlite"}',
+        'demo-project-1/queries/customers/customer-invoices.query.tugql.yaml': 'from:\n  name: Invoice\n',
       });
       const result = await first(service.getQuery(PROJECT_ID, 'customer-invoices'));
 
       expect(result).toMatchObject({
         id: 'customer-invoices',
-        type: 'DTQL',
+        type: 'TugQL',
         connectionId: 'chinook-sqlite',
         text: 'from:\n  name: Invoice\n',
+      });
+    });
+
+    describe('TugQL body files', () => {
+      const DEF = 'demo-project-1/queries/fresh/fresh-query.query.json';
+      const BODY = 'demo-project-1/queries/fresh/fresh-query.query';
+
+      it('reads <id>.query.tugql as the TugQL text form', async () => {
+        const { service } = setup({
+          [DEF]: '{"id":"fresh-query","type":"TugQL"}',
+          [`${BODY}.tugql`]: 'from Invoice\n',
+        });
+        const result = await first(service.getQuery(PROJECT_ID, 'fresh/fresh-query'));
+        expect(result).toMatchObject({ type: 'TugQL', representation: 'text', text: 'from Invoice\n' });
+      });
+
+      it('reads <id>.query.tugql.yaml as the TugQL YAML form', async () => {
+        const { service } = setup({
+          [DEF]: '{"id":"fresh-query","type":"TugQL"}',
+          [`${BODY}.tugql.yaml`]: 'from:\n  name: Invoice\n',
+        });
+        const result = await first(service.getQuery(PROJECT_ID, 'fresh/fresh-query'));
+        expect(result).toMatchObject({ type: 'TugQL', representation: 'yaml', text: 'from:\n  name: Invoice\n' });
+      });
+
+      it('rejects a query that has both body files', async () => {
+        const { service } = setup({
+          [DEF]: '{"id":"fresh-query","type":"TugQL"}',
+          [`${BODY}.tugql`]: 'from Invoice\n',
+          [`${BODY}.tugql.yaml`]: 'from:\n  name: Invoice\n',
+        });
+        await expect(first(service.getQuery(PROJECT_ID, 'fresh/fresh-query'))).rejects.toThrow(
+          /more than one body file/,
+        );
+      });
+
+      it('no longer loads a legacy DTQL definition as TugQL', async () => {
+        const { service, gh } = setup({
+          [DEF]: '{"id":"fresh-query","type":"DTQL"}',
+          [`${BODY}.dtql`]: 'from:\n  name: Invoice\n',
+        });
+        const result = await first(service.getQuery(PROJECT_ID, 'fresh/fresh-query'));
+        expect(result.type).toBe('DTQL');
+        expect(result).not.toHaveProperty('representation');
+        expect(gh.urls().some((u) => u.endsWith('.dtql'))).toBe(false);
+      });
+
+      it('lists a legacy DTQL definition under its own type, not TugQL', async () => {
+        const { service } = setup({ [DEF]: '{"id":"fresh-query","type":"DTQL"}' });
+        const folder = await first(service.getQueriesFolder(PROJECT_ID));
+        expect(folder.folders?.find((f) => f.id === 'fresh')?.items?.[0].type).toBe('DTQL');
       });
     });
 
@@ -634,11 +708,11 @@ describe('GithubProjectReaderService', () => {
       const { service } = setup({
         'demo-project-1/queries/demodb/chinook-customer-invoice-join.query.json': JSON.stringify({
           id: 'chinook-customer-invoice-join',
-          type: 'DTQL',
+          type: 'TugQL',
           connectionId: 'chinook-sqlite',
           relationshipBindings,
         }),
-        'demo-project-1/queries/demodb/chinook-customer-invoice-join.query.dtql':
+        'demo-project-1/queries/demodb/chinook-customer-invoice-join.query.tugql.yaml':
           'from Invoice as i\njoin Customer as c\n  on i.CustomerId = c.CustomerId\n',
       });
 
@@ -652,11 +726,143 @@ describe('GithubProjectReaderService', () => {
     it('resolves a folder-qualified id the same way', async () => {
       const { service } = setup({
         'demo-project-1/queries/customers/customer-invoices.query.json':
-          '{"id":"customer-invoices","type":"DTQL"}',
-        'demo-project-1/queries/customers/customer-invoices.query.dtql': 'body',
+          '{"id":"customer-invoices","type":"TugQL"}',
+        'demo-project-1/queries/customers/customer-invoices.query.tugql.yaml': 'body',
       });
       const result = await first(service.getQuery(PROJECT_ID, 'customers/customer-invoices'));
       expect(result.id).toBe('customer-invoices');
+    });
+
+    describe('TugQL body forms (selectTugqlBodyFile: the file name decides)', () => {
+      const DEF =
+        'demo-project-1/queries/fresh/fresh-query.query.json';
+      const BODY = 'demo-project-1/queries/fresh/fresh-query.query';
+      const TUGQL_DEF =
+        '{"id":"fresh-query","title":"Fresh query","type":"TugQL"}';
+
+      it('reads the text form "<id>.query.tugql" as TugQL', async () => {
+        const { service, gh } = setup({
+          [DEF]: TUGQL_DEF,
+          [`${BODY}.tugql`]: 'from Invoice as i\n',
+        });
+        const result = await first(
+          service.getQuery(PROJECT_ID, 'fresh/fresh-query'),
+        );
+        expect(result).toMatchObject({
+          type: 'TugQL',
+          representation: 'text',
+          text: 'from Invoice as i\n',
+        });
+        expect(
+          gh
+            .urls()
+            .filter(
+              (u) =>
+                u.includes('fresh-query.query.') && !u.endsWith('.json'),
+            ),
+        ).toEqual([expect.stringMatching(/fresh-query\.query\.tugql$/u)]);
+      });
+
+      it('reads the structured YAML form "<id>.query.tugql.yaml" as the structured document, with no 404 probe', async () => {
+        const { service, gh } = setup({
+          [DEF]: TUGQL_DEF,
+          [`${BODY}.tugql.yaml`]: 'from:\n  name: Invoice\n',
+        });
+        const result = await first(
+          service.getQuery(PROJECT_ID, 'fresh/fresh-query'),
+        );
+        expect(result).toMatchObject({
+          type: 'TugQL',
+          representation: 'yaml',
+          text: 'from:\n  name: Invoice\n',
+        });
+        expect(
+          gh
+            .urls()
+            .filter(
+              (u) =>
+                u.includes('fresh-query.query.') && !u.endsWith('.json'),
+            ),
+        ).toEqual([
+          expect.stringMatching(/fresh-query\.query\.tugql\.yaml$/u),
+        ]);
+      });
+
+      it('falls back from "<id>.query.tugql" to "<id>.query.tugql.yaml" on a 404 when the tree lists neither', async () => {
+        const gh = new FakeGithub();
+        const files = demoFiles({
+          [DEF]: TUGQL_DEF,
+          [`${BODY}.tugql.yaml`]: 'from:\n  name: Invoice\n',
+        });
+        gh.addRepo(REPO, SHA, files);
+        // A tree that does not list the query's body files (truncated or stale): the reader has to probe.
+        const fetchWithoutBodiesInTree: typeof gh.fetch = async (url, init) => {
+          const response = await gh.fetch(url, init);
+          if (!url.includes('/git/trees/')) return response;
+          const json = (await response.json()) as { tree: { path: string }[] };
+          json.tree = json.tree.filter(
+            (e) => !e.path.startsWith(`${BODY}.`) || e.path.endsWith('.json'),
+          );
+          return new Response(JSON.stringify(json), {
+            status: response.status,
+            headers: response.headers,
+          });
+        };
+        TestBed.configureTestingModule({
+          providers: [
+            { provide: GITHUB_FETCH, useValue: fetchWithoutBodiesInTree },
+            { provide: GITHUB_CLOCK, useValue: () => 1_000_000 },
+            { provide: GITHUB_FILE_STORE, useValue: NO_GITHUB_FILE_STORE },
+          ],
+        });
+        const service = TestBed.inject(GithubProjectReaderService);
+        const result = await first(
+          service.getQuery(PROJECT_ID, 'fresh/fresh-query'),
+        );
+        expect(result).toMatchObject({
+          type: 'TugQL',
+          representation: 'yaml',
+          text: 'from:\n  name: Invoice\n',
+        });
+        const bodyUrls = gh
+          .urls()
+          .filter(
+            (u) =>
+              u.includes('fresh-query.query.') && !u.endsWith('.json'),
+          );
+        expect(bodyUrls[0]).toMatch(/fresh-query\.query\.tugql$/u);
+        expect(bodyUrls.at(-1)).toMatch(
+          /fresh-query\.query\.tugql\.yaml$/u,
+        );
+        expect(bodyUrls.some((u) => u.endsWith('.dtql'))).toBe(false);
+      });
+
+      it('refuses a TugQL query with both a text and a YAML body file, reading neither', async () => {
+        const { service, gh } = setup({
+          [DEF]: TUGQL_DEF,
+          [`${BODY}.tugql`]: 'from Invoice as i\n',
+          [`${BODY}.tugql.yaml`]: 'from:\n  name: Invoice\n',
+        });
+        await expect(
+          first(service.getQuery(PROJECT_ID, 'fresh/fresh-query')),
+        ).rejects.toThrow(/more than one body file/u);
+        expect(gh.urls().some((u) => /\.query\.tugql(\.yaml)?$/u.test(u))).toBe(false);
+      });
+
+      it('does not fall back past a failure that is not a 404', async () => {
+        const { service, gh } = setup({
+          [DEF]: TUGQL_DEF,
+          [`${BODY}.tugql`]: 'from Invoice as i\n',
+        });
+        gh.fail.raw = (u: URL) =>
+          u.pathname.endsWith('.tugql') ? 500 : undefined;
+        gh.fail.mirror = (u: URL) =>
+          u.pathname.endsWith('.tugql') ? 500 : undefined;
+        await expect(
+          first(service.getQuery(PROJECT_ID, 'fresh/fresh-query')),
+        ).rejects.toThrow();
+        expect(gh.urls().some((u) => u.endsWith('.tugql.yaml'))).toBe(false);
+      });
     });
 
     it('resolves the legacy "<id>.sql.json" shape, body = def filename minus ".json"', async () => {
@@ -780,7 +986,7 @@ describe('strict schema inventory completeness', () => {
       ),
     ).rejects.toThrow();
   });
-  it('does not reuse a permissive listing and reuses a proven strict tree across directories', async () => {
+  it('answers the permissive and the strict listing from one call, re-checking it for the strict one', async () => {
     const { service, gh } = strictSetup();
     await first(service.listDirectory(PROJECT_ID, 'dbmodels'));
     await first(
@@ -792,7 +998,7 @@ describe('strict schema inventory completeness', () => {
       }),
     );
     expect(gh.urls().filter((url) => url.includes('/git/trees/'))).toHaveLength(
-      2,
+      1,
     );
   });
   it('accepts an explicitly complete empty tree', async () => {

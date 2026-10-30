@@ -174,9 +174,37 @@ describe('generic saved SQL dispatcher with pinned browser fixtures', () => {
     expect(reads).toEqual(['/assets/showcase/chinook.sqlite']);
   });
 
-  it('rejects changed publication bytes and explicit incompatible environments', async () => {
+  it('rejects changed publication bytes, also when an environment the fixture does not serve was requested', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(1348))));
     await expect(execute(dispatcher, definition('chinook-billing-browser-sqlite'))).rejects.toThrow(/hash differs/);
-    await expect(dispatcher.execute({ projectRef: ref, definition: definition('chinook-billing-browser-sqlite'), environment: 'QA' })).rejects.toThrow(/unavailable in this environment/);
+    // Demo walk item 2: an incompatible environment falls back to the fixture's own one; the pin is still verified.
+    await expect(dispatcher.execute({ projectRef: ref, definition: definition('chinook-billing-browser-sqlite'), environment: 'QA' })).rejects.toThrow(/hash differs/);
   });
+  it('runs full Chinook populations through the real read-only worker with provider evidence', async () => {
+    const result = await execute(dispatcher, { id: 'unsaved', connectionId: 'chinook-sqlite',
+      request: { queryType: QueryType.SQL,
+        text: 'SELECT (SELECT COUNT(*) FROM Customer) AS Customers, COUNT(*) OVER () AS Invoices FROM Invoice LIMIT 1;' } as ISqlQueryRequest });
+    expect(result.recordset.rows[0].map(cell => Number(cell.value))).toEqual([59, 412]);
+    expect(result.runtime).toBe('browser-sqlite');
+    const provider = result.sourceRights?.[0].pins.find(pin => pin.role === 'provider');
+    expect(provider).toMatchObject({ repository: 'https://github.com/demo-db/chinook',
+      sha256: activeCatalog.connections[1].fixtureSha256, bytes: 1007616 });
+    expect(result.sourceRights?.[0].source.databaseId).toBe('chinook');
+  });
+
+  it('refuses tampered full Chinook rights bytes before starting SQLite', async () => {
+    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (new URL(input).pathname === '/assets/showcase/chinook-source-rights.json') {
+        const payload = JSON.parse(read('chinook-source-rights.json').toString());
+        payload.sourceRights[0].pins[0].sha256 = '0'.repeat(64);
+        return new Response(JSON.stringify(payload));
+      }
+      return original(input);
+    }));
+    await expect(execute(dispatcher, { id: 'forged', connectionId: 'chinook-sqlite',
+      request: { queryType: QueryType.SQL, text: 'SELECT 1;' } as ISqlQueryRequest })).rejects.toThrow(/size|SHA|digest|fingerprint|snapshot|bytes/i);
+    expect(reads).not.toContain('/assets/showcase/chinook.sqlite');
+  });
+
 });
