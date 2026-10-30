@@ -1,3 +1,4 @@
+import { RouterLink, type UrlTree } from '@angular/router';
 import { HeldResultControlsComponent } from './held-result-controls.component';
 import {
   groupedDifferenceAvailable,
@@ -51,12 +52,18 @@ import {
     LimitationHeaderComponent,
     SourceRightsNoticeComponent,
     HeldResultControlsComponent,
+    RouterLink,
   ],
   templateUrl: './held-result-presentation.component.html',
   styleUrl: './held-result-presentation.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class HeldResultPresentationComponent implements OnChanges {
+  /** Where a row links to; a row without a target has no link. */
+  @Input() rowHref?: (
+    row: readonly { readonly value?: unknown }[],
+    columns: readonly { readonly name: string }[],
+  ) => UrlTree | undefined;
   @Input() result:
     | Result
     | FederatedQueryResult

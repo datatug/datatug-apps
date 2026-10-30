@@ -124,6 +124,30 @@ describe('BoardCardComponent', () => {
     expect(el.querySelectorAll('sneat-datatug-board-card')).toHaveLength(1);
   });
 
+  // dashboards#ac:project-card-waits-for-parameter
+  it('waits to render a referenced card until its required parameter has a value', async () => {
+    getCard.mockReturnValue(of({
+      id: 'customer', title: 'Customer',
+      parameters: [{ id: 'projectId', type: 'string', title: 'Project ID', isRequired: true }],
+      widget: { name: 'text', data: { markdown: 'x' } },
+    }));
+    fixture.componentRef.setInput('boarCardDef', {
+      id: 'cell', title: '',
+      ref: { cardId: 'customer', parameters: [{ id: 'projectId', boardParameterId: 'projectId' }] },
+    });
+    fixture.componentRef.setInput('projectRef', { storeId: 's', projectId: 'p' });
+    fixture.componentRef.setInput('boardContext', { mode: 'view', environment: 'dev', parameters: {} });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.refMissing().map((p) => p.id)).toEqual(['projectId']);
+    expect(fixture.nativeElement.textContent).toContain('Set Project ID to see this card.');
+    fixture.componentRef.setInput('boardContext', {
+      mode: 'view', environment: 'dev', parameters: { projectId: { type: 'string', value: 'p1' } },
+    });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.refMissing()).toEqual([]);
+    expect(fixture.nativeElement.textContent).not.toContain('Set Project ID');
+  });
+
   it('loads a referenced card again only when the environment changes, not for every parameter change', async () => {
     const project = { storeId: 's', projectId: 'p' };
     fixture.componentRef.setInput('boarCardDef', { id: 'cell', title: '', ref: { cardId: 'customer' } });

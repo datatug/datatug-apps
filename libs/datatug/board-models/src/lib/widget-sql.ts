@@ -23,6 +23,57 @@ export interface SQLWidgetSettings {
   presentationFilter?: { selectionId: string; column: string };
   /** Binds the referenced query's parameters. */
   parameters?: WidgetParameterBinding[];
+  /** Links each result row to another board of the same project. */
+  rowLink?: SQLRowLink;
+}
+
+/**
+ * Mirrors `SQLRowLink` (boards.go). `boardId` may hold `{column}` placeholders
+ * filled from the row, so rows of one table can open different boards.
+ */
+export interface SQLRowLink {
+  boardId: string;
+  parameters?: SQLRowLinkParameter[];
+}
+
+/** One target board parameter, from a result column or a literal: exactly one of them. */
+export interface SQLRowLinkParameter {
+  id: string;
+  column?: string;
+  value?: string;
+}
+
+/** A row link's filled-in board id: the board id pattern, plus dots for store ids such as github.com. */
+const ROW_LINK_BOARD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** A row's target, or `undefined` when a value it needs is missing or the board id is not safe. */
+export function resolveRowLink(
+  link: SQLRowLink,
+  row: Readonly<Record<string, unknown>>,
+): { boardId: string; parameters: Record<string, string> } | undefined {
+  const text = (column: string): string | undefined => {
+    const value = row[column];
+    return typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+      ? String(value)
+      : undefined;
+  };
+  let complete = true;
+  const boardId = link.boardId.replace(/\{([^{}]+)\}/g, (_, column: string) => {
+    const value = text(column);
+    if (value === undefined) complete = false;
+    return value ?? '';
+  });
+  if (!complete || !ROW_LINK_BOARD_ID.test(boardId)) return undefined;
+  const parameters: Record<string, string> = {};
+  for (const parameter of link.parameters ?? []) {
+    const value =
+      parameter.column === undefined ? parameter.value : text(parameter.column);
+    if (value === undefined) return undefined;
+    parameters[parameter.id] = value;
+  }
+  return { boardId, parameters };
 }
 
 /**
