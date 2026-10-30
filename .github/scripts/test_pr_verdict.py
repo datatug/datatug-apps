@@ -1,6 +1,7 @@
 """Fake-API tests for reusing a pull request's CI verdict on the merge push."""
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -22,9 +23,12 @@ class VerdictTest(unittest.TestCase):
         patcher = patch.object(verdict, "LOOKUP_DELAY_SECONDS", 0)
         patcher.start()
         self.addCleanup(patcher.stop)
+        stderr = patch("sys.stderr", io.StringIO())
+        self.stderr = stderr.start()
+        self.addCleanup(stderr.stop)
 
     def fake(self, pulls=None, runs=None, jobs=None, artifacts=None, parents=None, pull_lookups=None,
-             parent_runs=None, parent_jobs=None):
+             parent_runs=None, parent_jobs=None, unfinished_jobs=()):
         pull = {"merge_commit_sha": "M", "merged_at": "2026-10-30T00:00:00Z", "base": {"ref": "main"},
                 "head": {"sha": "H", "repo": {"full_name": REPO}}}
         run = {"id": 7, "head_sha": "H", "head_repository": {"full_name": REPO}}
@@ -35,7 +39,7 @@ class VerdictTest(unittest.TestCase):
                 return json.dumps(answer).encode()
             if path == "/git/commits/M":
                 return json.dumps({"tree": {"sha": "T"}, "parents": [{"sha": "P"}] if parents is None else parents}).encode()
-            if path.startswith("/actions/workflows/ci.yml/runs?head_sha=H&event=pull_request&status=success"):
+            if path.startswith("/actions/workflows/ci.yml/runs?head_sha=H&event=pull_request&per_page"):
                 return json.dumps({"workflow_runs": [run] if runs is None else runs}).encode()
             if path.startswith("/actions/workflows/ci.yml/runs?head_sha=P&event=push&status=success&branch=main"):
                 return json.dumps({"workflow_runs": [PARENT_RUN] if parent_runs is None else parent_runs}).encode()
@@ -55,7 +59,8 @@ class VerdictTest(unittest.TestCase):
                 return json.dumps({"artifacts": names}).encode()
             if path.startswith("/actions/runs/7/jobs"):
                 names = GREEN if jobs is None else jobs
-                return json.dumps({"total_count": len(names), "jobs": [{"name": n, "conclusion": "success"} for n in names]}).encode()
+                listed = [{"name": n, "conclusion": "success"} for n in names] + [{"name": n, "conclusion": None} for n in unfinished_jobs]
+                return json.dumps({"total_count": len(listed), "jobs": listed}).encode()
             raise AssertionError(path)
         return api
 
@@ -70,6 +75,24 @@ class VerdictTest(unittest.TestCase):
     def test_a_failed_or_unfinished_parent_is_not_reused(self):
         # A pull request's run covers only its own diff: the parent must already be verified on main.
         self.assertIsNone(self.run_with(parent_runs=[]))
+
+    def test_a_run_that_passed_deploy_gate_is_reused_while_github_still_lists_it_as_running(self):
+        # The merge of #659 ran in full: its run's jobs had finished, but the run only completed 5 minutes later.
+        running = {"id": 7, "head_sha": "H", "head_repository": {"full_name": REPO}, "status": "in_progress", "conclusion": None}
+        self.assertEqual(self.run_with(runs=[running], unfinished_jobs=["e2e-first-cloud-project"]), 7)
+
+    def test_a_run_whose_required_job_has_not_finished_is_not_reused(self):
+        self.assertIsNone(self.run_with(jobs=["build", "test", "app-bundle-production"], unfinished_jobs=["deploy-gate"]))
+
+    def test_each_way_of_not_reusing_says_why(self):
+        for kwargs, reason in (({"parents": []}, "no parent"), ({"parent_runs": []}, "parent P"),
+                               ({"pulls": []}, "no single merged pull request"), ({"runs": []}, "no run of H")):
+            with self.subTest(reason=reason):
+                self.stderr.truncate(0)
+                self.stderr.seek(0)
+                self.assertIsNone(self.run_with(**kwargs))
+                self.assertIn("::notice::No verdict reuse: ", self.stderr.getvalue())
+                self.assertIn(reason, self.stderr.getvalue())
 
     def test_a_verified_parent_that_is_not_the_latest_verified_push_is_reused(self):
         # An older commit's run can finish after its child's, as it did for the merge of #655.

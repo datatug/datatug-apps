@@ -874,9 +874,9 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
     # Not in deploy-gate yet, so a failure cannot stop deploy-app or deploy-querydock, which need only that gate. This keeps
     # the run green for what does read its conclusion: workflow-baseline.py and nx-set-shas take the last successful run on
-    # main as their base, and pr-verdict.py reuses only a successful run, on a verified parent. So a failure here does not
-    # cost the next merges their reuse, and a merge that reuses a verdict does not rerun this lane: its result is on the pull
-    # request. Remove this when the lane joins the gate.
+    # main as their base, and pr-verdict.py needs a verified parent. So a failure here does not cost the next merges their
+    # reuse, and a merge that reuses a verdict does not rerun this lane: its result is on the pull request. Remove this when
+    # the lane joins the gate.
     continue-on-error: true
     # Seven tests at the config's 5-minute limit, plus about 10 minutes of cold setup.
     timeout-minutes: 50
