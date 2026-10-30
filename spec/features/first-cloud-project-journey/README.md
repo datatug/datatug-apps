@@ -225,7 +225,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 1. The owner (Free or Pro) calls `create_invite` with a role (default `viewer`). The server writes a Space contact with no user linked, a Sneat invite, and a pending `invites[<inviteID>]` record on the project. This consumes no quota and writes no role edge. The project stays `private`.
 2. The friend opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>` on the DataTug app, which shows `join_info`, and signs in at Join.
 3. The page calls `join_eligibility`, which has no side effects.
-4. The friend presses Join, which calls `join_project`. Before any write, the server allows the join if the joiner has their own Pro (no owner quota consumed), or if the owner has Pro with quota left (owner quota consumed). Otherwise it returns `402 plan_required`, writes nothing, and the invite stays pending.
+4. The friend presses Join, which calls `join_project`. Before any write, the server allows the join if the joiner has their own Pro (no owner quota consumed), or if the owner has Pro with quota left (owner quota consumed). Otherwise it returns `402 plan_required`. A refusal before the claim writes nothing and the invite stays pending; a refusal after the claim spends the invite (backend #130), the server undoes the Space membership and releases the reservation, and the owner re-invites.
 5. If allowed, the server claims the invite (the user becomes a Space member), writes the role edge, removes the pending record, sets `protected` on the first join, and returns the project ref.
 6. The app navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
 
@@ -246,7 +246,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 5. The server checks the plan before any write:
    - **Joiner has their own Pro:** allowed, and consumes no quota.
    - **Owner has Pro with quota left:** allowed, and consumes owner quota.
-   - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Nothing is written, and the invite stays pending.
+   - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Before the claim, nothing is written and the invite stays pending. After the claim (backend #130), the invite is spent, the Space membership is undone and the reservation released: nothing is left but the spent invite, and the owner re-invites.
 6. When allowed, the server claims the invite through the invitus facade, writes the project role edge from the pending record, and turns the project `protected` on the first join.
 
 7. It returns the project ref. The page navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
@@ -446,11 +446,12 @@ Given a Pro owner with quota left and a Free friend, when the friend joins, then
 
 ### AC: join-refused-has-no-side-effects
 
-Given a Free owner and a Free friend, when the friend presses Join, then:
+Given a Free owner and a Free friend, when the friend opens the invite, then:
 
-- `join_eligibility` and `join_project` return `plan_required`, and the page shows the upgrade prompt;
-- no Space member, role edge, quota or access change is written;
-- the invite stays pending and still works after the friend upgrades.
+- `join_eligibility` returns `plan_required`; nothing is written and the invite stays pending. The page shows "Joining needs a Pro plan… Nothing has changed, and your invite stays valid after you upgrade." and no Join button.
+- a `join_project` refusal (`plan_required`) leaves no Space member, role edge, quota or access change. Before the claim the invite stays pending; after the claim it is spent (backend #130) and the owner re-invites. The page cannot tell which, so it shows "Joining needs a Pro plan… You have not joined. Upgrade, then ask for a new invite link if this one no longer works."
+
+Verified by `apps/datatug-app/src/app/join/datatug-join-page.component.spec.ts` (both copies), the Free owner + Free friend variant of `apps/datatug-app/e2e/first-cloud-project-journey.spec.ts` (the `join_eligibility` refusal, nothing written), and datatug/backend#130 (the after-claim undo).
 
 ### AC: join-only-through-datatug
 
