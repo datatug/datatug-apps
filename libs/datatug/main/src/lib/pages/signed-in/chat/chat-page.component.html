@@ -275,7 +275,7 @@
       <div class="composer">
         <div class="composer-chips">
           @if (phone()) { <ng-container [ngTemplateOutlet]="aiSelect" /> }
-          <ion-button class="composer-attach" size="small" fill="outline" (click)="attachNoticeOpen.set(true)"><ion-icon slot="start" name="add-outline" aria-hidden="true" />Attach</ion-button>
+          <ion-button class="composer-attach" size="small" fill="outline" aria-label="Attach" title="Attach" (click)="attachNoticeOpen.set(true)"><ion-icon [slot]="phone() ? 'icon-only' : 'start'" name="add-outline" aria-hidden="true" />@if (!phone()) { Attach }</ion-button>
           <ion-chip class="context-chip database-chip" outline role="button" tabindex="0" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)" (keydown.enter)="settingsOpen.set(true)">
               <ion-icon name="server-outline" aria-hidden="true" /><ion-label>{{ settingsSummary() }}</ion-label>
             </ion-chip>

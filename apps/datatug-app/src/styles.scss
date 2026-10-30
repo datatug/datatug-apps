@@ -189,6 +189,18 @@ ion-header > ion-toolbar {
   --background: var(--ion-color-light);
 }
 
+// The chat composer's input is exactly as many lines as its `rows`, not Ionic's taller default.
+ion-textarea.composer-question,
+ion-textarea.composer-question .textarea-wrapper,
+ion-textarea.composer-question .native-wrapper {
+  min-height: 0;
+}
+
+ion-textarea.composer-question .native-textarea {
+  height: auto;
+  min-height: 0;
+}
+
 // Section labels in lists use the same light background throughout DataTug.
 // A coloured divider keeps its colour: warning and danger headers are how a card asks for attention.
 ion-item-divider:not(.ion-color),
