@@ -10,7 +10,7 @@ import {
  * The first DataTug Cloud project, end to end (first-cloud-project-journey AC whole-journey-e2e): the real
  * datatug-cloud HTTP service (`DATATUG_CLOUD_BIN`, built from datatug/datatug-cloud) against the Firebase Auth and
  * Firestore emulators, and the app's `first-cloud-project-e2e` build (an Overview film configured through the
- * environment token). Nothing intercepts the DataTug API. The Chinook file comes from the app's own bundled,
+ * environment token). Nothing stands in for the DataTug API. The Chinook file comes from the app's own bundled,
  * hash-pinned asset; DemoDB.dev and GitHub are guarded as in every other lane.
  *
  * Ports: Auth 9099 and Firestore 8180 (firebase.json), datatug-cloud 8090 (the app's Sneat and DataTug API base on

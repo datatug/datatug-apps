@@ -281,7 +281,12 @@ const header = (page: Page) =>
   page.locator('.ion-page:not(.ion-page-hidden) ion-header').last();
 const sideMenu = (page: Page) => page.getByRole('navigation', { name: 'menu' });
 
-/** DataTug API response bodies, read on arrival: Chromium drops a body once its page navigates. */
+/**
+ * The DataTug API calls whose answer a stage asserts, passed through to the real service from Node so the body can be
+ * kept: in CI Chromium sporadically has no body to give for a finished response, with no navigation in between.
+ */
+const readThroughApi =
+  /:8090\/v0\/datatug\/projects\/(connection_catalog|create_invite|join_eligibility|join_project)(\?|$)/;
 const apiBodies = new WeakMap<Request, Promise<string>>();
 
 /** Requests the mechanism assertions need, recorded per page. */
@@ -313,13 +318,21 @@ function recordRequests(page: Page) {
   // Every refused DataTug API call, in the test output: the first thing to read when a stage fails.
   page.on('response', async (response) => {
     const url = new URL(response.url());
-    if (url.port !== '8090') return;
-    const text = response.text().catch(() => '');
-    apiBodies.set(response.request(), text);
-    if (response.status() >= 400)
+    if (url.port === '8090' && response.status() >= 400)
       console.log(
-        `[api] ${response.status()} ${response.request().method()} ${url.pathname} ${(await text).slice(0, 200)}`,
+        `[api] ${response.status()} ${response.request().method()} ${url.pathname} ${(await response.text().catch(() => '')).slice(0, 200)}`,
       );
+  });
+  void page.route(readThroughApi, async (route) => {
+    const fetched = route.fetch();
+    apiBodies.set(
+      route.request(),
+      fetched.then(
+        (response) => response.text(),
+        () => '',
+      ),
+    );
+    await route.fulfill({ response: await fetched });
   });
   return log;
 }
@@ -348,7 +361,9 @@ function called(log: RequestLog, endpoint: string): Request {
 async function responseJSON(request: Request): Promise<unknown> {
   const response = await request.response();
   expect(response, `${request.url()} answered`).not.toBeNull();
-  return JSON.parse((await apiBodies.get(request)) ?? 'null');
+  const text = apiBodies.get(request);
+  expect(text, `${request.url()} was read through`).toBeDefined();
+  return JSON.parse((await text) as string);
 }
 
 /** The Managed AI gateway test double: a bounded SELECT for the browser-sqlite runtime. */
@@ -482,9 +497,8 @@ async function stage2AddChinook(page: Page, log: RequestLog) {
   });
   const chinook = content(page).getByRole('link', { name: /^Chinook/ });
   await expect(chinook).toBeVisible();
-  const catalog = lastCall(log, 'connection_catalog');
   const entries = JSON.stringify(
-    (await (await catalog?.response())?.json()) ?? {},
+    await responseJSON(called(log, 'connection_catalog')),
   );
   expect(entries, 'connection_catalog carries the pinned fixture').toContain(
     'fixtureSha256',
