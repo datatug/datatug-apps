@@ -18,7 +18,8 @@ import {
 } from './join-invite-storage';
 
 const joinInfo = {
-  space: { id: 'space_1', type: 'group', title: 'My first project' },
+  spaceID: 'space_1',
+  space: { type: 'group', title: 'My first project' },
   invite: {
     id: 'invite_1',
     pin: '1234',

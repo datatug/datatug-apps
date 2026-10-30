@@ -5747,8 +5747,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (previous === inspected) return;
     this.authorResultGridApi?.forEachNode?.((node) => {
       const snapshot = node.data && this.resultGridRowSnapshots.get(node.data);
+      // updateData, not setData: both re-apply the row class rules, but setData also rebuilds every cell renderer in
+      // the row. That replaces the Look up invoices button while it holds focus or is under a pressed mouse button.
       if (node.data && (snapshot === previous || snapshot === inspected))
-        node.setData(node.data);
+        node.updateData(node.data);
     });
     this.authorResultGridApi?.refreshCells?.({
       columns: ['result_0'],

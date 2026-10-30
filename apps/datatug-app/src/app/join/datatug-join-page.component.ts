@@ -50,6 +50,9 @@ type JoinPageState =
   | 'joining'
   | 'join-failed';
 
+/** `join_info` sends the Space's ID as a top-level `spaceID`; its `space` brief carries no ID. */
+type JoinInfo = IJoinSpaceInfoResponse & { readonly spaceID?: string };
+
 /**
  * DataTug's own join page for a project invite, `/join/:spaceType?id=<inviteID>&project=<projectID>#pin=<pin>`
  * (first-cloud-project-journey REQ share-with-a-friend). It reads `join_info` anonymously through contactus's
@@ -261,9 +264,7 @@ export class DatatugJoinPageComponent {
   private readonly pin?: string;
 
   protected readonly state = signal<JoinPageState>('loading');
-  protected readonly info = signal<IJoinSpaceInfoResponse | undefined>(
-    undefined,
-  );
+  protected readonly info = signal<JoinInfo | undefined>(undefined);
   protected readonly eligibility = signal<JoinEligibility | undefined>(
     undefined,
   );
@@ -339,7 +340,7 @@ export class DatatugJoinPageComponent {
 
   private projectInvite(): IProjectInvite | undefined {
     const invite = this.invite();
-    const spaceID = this.info()?.space?.id;
+    const spaceID = this.info()?.spaceID;
     return invite && spaceID ? { ...invite, spaceID } : undefined;
   }
 

@@ -2367,6 +2367,30 @@ test('Format diagnostics navigate the unchanged draft without another run', asyn
     await page.setViewportSize(originalViewport);
 });
 
+test('Look up invoices opens on a mouse click held as long as a person holds it, on a row not yet inspected', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.goto(
+    '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-invoice-join?id=chinook-customer-invoice-join&editor=text&env=local',
+  );
+  const author = page.getByTestId('tugql-author');
+  await expect(author).toBeVisible({ timeout: 20_000 });
+  await generateAuthorPreview(author);
+  await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
+  await (await openCustomerId(author)).fill('1');
+  await author.getByTestId('author-run').click();
+  await expect(page.getByTestId('author-execution-receipt')).toContainText('7 rows');
+  const row = gridRows(page).nth(3);
+  await expect(row).not.toHaveClass(/author-inspected-row/u);
+  // Pressing the button makes its row the inspected one while the mouse is still down. The press has to outlast that
+  // update: a button rebuilt under the mouse gets no click, and Playwright's default click is too short to show it.
+  await row
+    .getByRole('button', { name: 'Look up invoices for Customer ID 1' })
+    .click({ delay: 120 });
+  await expect(page).toHaveURL(/id=chinook-invoice-author/u);
+});
+
 test('Invoice Customer join makes missing ON reviewable and opens an explicit typed lookup', async ({
   page,
 }) => {
