@@ -58,13 +58,23 @@ test('document anchors reject stale equal-duration and truncated profiles', () =
   // The old duration-only envelope admits this 200ms stale profile; its
   // absolute browser timestamps precede the current document and are rejected.
   expect(validateProfileWindow(200_000, 0, 200, 250, 251).profileWindowStatus).toBe(0);
-  expect(validateDocumentProfileWindow(700_000, 900_000, 1_000_000, 1_200_000, 1_205_000).documentProfileStatus).toBe(2);
-  expect(validateDocumentProfileWindow(1_000_000, 1_100_000, 1_000_000, 1_800_000, 1_805_000).documentProfileStatus).toBe(3);
-  expect(validateDocumentProfileWindow(1_020_000, 1_200_000, 1_000_000, 1_195_000, 1_205_000).documentProfileStatus).toBe(2);
-  expect(validateDocumentProfileWindow(1_000_000, 1_230_000, 1_000_000, 1_195_000, 1_205_000).documentProfileStatus).toBe(3);
-  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, Number.NaN, 1_195_000, 1_205_000).documentProfileStatus).toBe(1);
-  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, 1_000_000, 1_205_000, 1_195_000).documentProfileStatus).toBe(1);
-  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, 1_000_000, 1_195_000, 1_205_000).documentProfileStatus).toBe(0);
+  expect(validateDocumentProfileWindow(700_000, 900_000, 1_000_000, 1_200_000, 1_205_000, 900_000).documentProfileStatus).toBe(2);
+  expect(validateDocumentProfileWindow(1_000_000, 1_100_000, 1_000_000, 1_800_000, 1_805_000, 990_000).documentProfileStatus).toBe(3);
+  expect(validateDocumentProfileWindow(1_020_000, 1_200_000, 1_000_000, 1_195_000, 1_205_000, 990_000).documentProfileStatus).toBe(2);
+  expect(validateDocumentProfileWindow(1_000_000, 1_230_000, 1_000_000, 1_195_000, 1_205_000, 990_000).documentProfileStatus).toBe(3);
+  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, Number.NaN, 1_195_000, 1_205_000, 990_000).documentProfileStatus).toBe(1);
+  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, 1_000_000, 1_205_000, 1_195_000, 990_000).documentProfileStatus).toBe(1);
+  expect(validateDocumentProfileWindow(1_000_000, 1_200_000, 1_000_000, 1_195_000, 1_205_000, 990_000).documentProfileStatus).toBe(0);
+});
+
+test('document profile accepts an earlier in-scope start while rejecting stale and late starts', () => {
+  // CI retained the recorder for 107094us before document init. This interval
+  // covers the document when its start is after our own initial browser stamp.
+  expect(validateDocumentProfileWindow(892_906, 3_182_918, 1_000_000, 3_165_995, 3_183_918, 891_906).documentProfileStatus).toBe(0);
+  expect(validateDocumentProfileWindow(892_906, 3_182_918, 1_000_000, 3_165_995, 3_183_918, 950_000).documentProfileStatus).toBe(2);
+  expect(validateDocumentProfileWindow(1_020_000, 3_182_918, 1_000_000, 3_165_995, 3_183_918, 891_906).documentProfileStatus).toBe(2);
+  expect(validateDocumentProfileWindow(892_906, 1_092_906, 1_000_000, 3_165_995, 3_183_918, 891_906).documentProfileStatus).toBe(3);
+  expect(validateDocumentProfileWindow(892_906, 3_182_918, 1_000_000, 3_165_995, 3_183_918, Number.NaN).documentProfileStatus).toBe(1);
 });
 
 test('thread-duration aggregation distinguishes valid, missing and reset counters', () => {

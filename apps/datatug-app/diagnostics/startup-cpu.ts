@@ -155,20 +155,23 @@ export function validateProfileWindow(
 /** Browser-domain anchors establish that the returned profile belongs to the new
  * document and covers readiness. All inputs use Chromium's monotonic TimeTicks,
  * in microseconds; no host epoch, URLs, frame/loader IDs or raw profile survive.
- * Status: 0 usable; 1 missing/invalid; 2 misaligned start; 3 incomplete/stale end.
+ * An earlier start is complete when it belongs to this collection; Chromium
+ * may retain or restart profiling across navigation. Reject starts before our
+ * independent initial timestamp and starts after the new document opens.
+ * Status: 0 usable; 1 missing/invalid; 2 out-of-scope start; 3 incomplete/stale end.
  */
 export function validateDocumentProfileWindow(
   startUs: number, endUs: number, documentInitUs: number,
-  beforeStopUs: number, afterStopUs: number,
+  beforeStopUs: number, afterStopUs: number, recordingStartUs: number,
 ): NumericRecord {
   const result = { documentProfileStatus: 1, documentStartDeltaUs: -1, documentEndDeltaUs: -1 };
-  if (![startUs, endUs, documentInitUs, beforeStopUs, afterStopUs].every(Number.isFinite) ||
-      Math.min(startUs, documentInitUs, beforeStopUs) <= 0 || startUs > endUs ||
-      documentInitUs > beforeStopUs || beforeStopUs > afterStopUs) return result;
+  if (![startUs, endUs, documentInitUs, beforeStopUs, afterStopUs, recordingStartUs].every(Number.isFinite) ||
+      Math.min(startUs, documentInitUs, beforeStopUs, recordingStartUs) <= 0 || startUs > endUs ||
+      recordingStartUs > documentInitUs || documentInitUs > beforeStopUs || beforeStopUs > afterStopUs) return result;
   const toleranceUs = SAMPLE_INTERVAL_US * 2 + 5_000;
   result.documentStartDeltaUs = startUs - documentInitUs;
   result.documentEndDeltaUs = endUs - beforeStopUs;
-  result.documentProfileStatus = Math.abs(result.documentStartDeltaUs) > toleranceUs ? 2
+  result.documentProfileStatus = startUs < recordingStartUs - toleranceUs || startUs > documentInitUs + toleranceUs ? 2
     : endUs < beforeStopUs - toleranceUs || endUs > afterStopUs + toleranceUs ? 3 : 0;
   return result;
 }
@@ -322,6 +325,7 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
           currentLoaderId && currentLoaderId === documentLoaderId ? documentInitUs : Number.NaN,
           (final.get('Timestamp') ?? Number.NaN) * 1_000_000,
           (afterStop.get('Timestamp') ?? Number.NaN) * 1_000_000,
+          (initial.get('Timestamp') ?? Number.NaN) * 1_000_000,
         );
         const status = result.status || cpu.status || (window.profileWindowStatus || documentWindow.documentProfileStatus ? 5 : 0);
         Object.assign(result, window, documentWindow);
