@@ -99,8 +99,9 @@ type JoinPageState =
               </ion-item-divider>
               <ion-card-content>
                 <p>
-                  Ask the person who invited you to copy the invite link again,
-                  and open it as it is.
+                  Open the invite link you were sent again, in this browser. If
+                  that does not help, ask the person who invited you to copy it
+                  again.
                 </p>
               </ion-card-content>
             </ion-card>
@@ -344,10 +345,11 @@ export class DatatugJoinPageComponent {
         this.info.set(info);
         this.state.set('ready');
       },
-      error: (error: unknown) =>
-        this.state.set(
-          isInviteGoneFailure(error) ? 'invite-gone' : 'info-failed',
-        ),
+      error: (error: unknown) => {
+        const gone = isInviteGoneFailure(error);
+        if (gone) forgetJoinInvite(invite.inviteID);
+        this.state.set(gone ? 'invite-gone' : 'info-failed');
+      },
     });
   }
 
@@ -386,7 +388,11 @@ export class DatatugJoinPageComponent {
     this.eligibilityFailed.set(false);
     this.eligibility.set(undefined);
     this.eligibilityRead = this.sharing.joinEligibility(invite).subscribe({
-      next: (eligibility) => this.eligibility.set(eligibility),
+      next: (eligibility) => {
+        if (joinPageRefusal(eligibility)?.reason === 'invite_invalid')
+          forgetJoinInvite(invite.inviteID);
+        this.eligibility.set(eligibility);
+      },
       error: () => this.eligibilityFailed.set(true),
     });
   }
@@ -398,7 +404,7 @@ export class DatatugJoinPageComponent {
       project: invite.projectID,
       pin: invite.pin,
     });
-    // The pin stays out of the address: it is kept in sessionStorage across the round trip.
+    // The pin stays out of the address: it is kept in localStorage across the round trip, and for the email link's new tab.
     const returnTo = this.router.serializeUrl(
       this.router.createUrlTree(['/join', this.spaceType], {
         queryParams: { id: invite.inviteID, project: invite.projectID },
@@ -417,6 +423,8 @@ export class DatatugJoinPageComponent {
       error: (error: unknown) => {
         const refusal = joinPageRefusal(error);
         if (refusal) {
+          if (refusal.reason === 'invite_invalid')
+            forgetJoinInvite(invite.inviteID);
           this.joinRefusal.set(refusal);
           this.state.set('ready');
         } else {

@@ -71,6 +71,7 @@ describe('DatatugJoinPageComponent', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     sessionStorage.clear();
     authState = new BehaviorSubject<unknown>(signedOut);
     info = new Subject();
@@ -136,7 +137,7 @@ describe('DatatugJoinPageComponent', () => {
     });
   });
 
-  it('after sign-in, restores the pin from sessionStorage and the #pin fragment, shows the title, and joins', async () => {
+  it('after sign-in, restores the pin from storage and the #pin fragment, shows the title, and joins', async () => {
     rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
     authState.next(signedIn);
     const eligibility = new Subject();
@@ -274,6 +275,80 @@ describe('DatatugJoinPageComponent', () => {
     expect(q('join-button')).not.toBeNull();
   });
 
+  it('keeps the invite for the new tab the email sign-in link opens, which has its own sessionStorage', async () => {
+    rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
+    // A new tab of the same browser: sessionStorage starts empty, and the sign-in return address has no pin.
+    sessionStorage.clear();
+    await create(link, null);
+    expect(q('join-invalid')).toBeNull();
+    expect(getSpaceJoinInfo).toHaveBeenCalledWith('invite_1', '1234');
+  });
+
+  it('forgets the pin when the join completes', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    joinProject.mockReturnValueOnce(
+      of({ spaceID: 'space_1', projectID: 'project_1', role: 'viewer' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
+  it('forgets the pin when join_info says the invite is gone', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 403 })),
+    );
+    await create(link, 'pin=1234');
+    expect(q('join-invite-gone')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+  });
+
+  it('keeps the pin after a failed join_info: the outage says nothing about the invite', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 503 })),
+    );
+    await create(link, 'pin=1234');
+    expect(q('join-info-failed')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('forgets the pin when join_eligibility says invite_invalid', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: false, reason: 'invite_invalid' }),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    expect(q('join-invite-invalid')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+  });
+
+  it('forgets the pin when join_project says invite_invalid', async () => {
+    authState.next(signedIn);
+    joinEligibility.mockReturnValueOnce(
+      of({ allowed: true, basis: 'owner_quota' }),
+    );
+    joinProject.mockReturnValueOnce(
+      throwError(() =>
+        Object.assign(new Error('refused'), { reason: 'invite_invalid' }),
+      ),
+    );
+    await create(link, 'pin=1234');
+    info.next(joinInfo);
+    await fixture.whenStable();
+    q('join-button')?.click();
+    await fixture.whenStable();
+    expect(q('join-invite-invalid')).not.toBeNull();
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+  });
+
   it('says the link is incomplete without an id, project or pin, and calls nothing', async () => {
     await create({ id: 'invite_1', project: 'project_1' }, null);
     expect(q('join-invalid')).not.toBeNull();
@@ -343,7 +418,25 @@ describe('DatatugJoinPageComponent', () => {
 });
 
 describe('join invite storage', () => {
-  beforeEach(() => sessionStorage.clear());
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.useRealTimers());
+
+  it('expires a record after a day, and sweeps the expired records of other invites', () => {
+    vi.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z') });
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T09:59:00Z'));
+    expect(recallJoinInvite('i1')).toEqual({ project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    rememberJoinInvite('i2', { project: 'p2', pin: '2' });
+    expect(localStorage.getItem('datatug.join.i1')).toBeNull();
+    expect(recallJoinInvite('i2')).toEqual({ project: 'p2', pin: '2' });
+  });
+
+  it('leaves other localStorage keys alone', () => {
+    localStorage.setItem('emailForSignIn', 'a@example.test');
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    expect(localStorage.getItem('emailForSignIn')).toBe('a@example.test');
+  });
 
   it('reads the pin from the fragment only when it is well formed', () => {
     expect(pinFromFragment('pin=1234')).toBe('1234');
@@ -358,9 +451,12 @@ describe('join invite storage', () => {
     expect(recallJoinInvite('i1')).toEqual({ project: 'p1', pin: '1' });
     forgetJoinInvite('i1');
     expect(recallJoinInvite('i1')).toBeUndefined();
-    sessionStorage.setItem('datatug.join.i2', '{"project":"p/../x","pin":"1"}');
+    localStorage.setItem(
+      'datatug.join.i2',
+      JSON.stringify({ project: 'p/../x', pin: '1', savedAt: Date.now() }),
+    );
     expect(recallJoinInvite('i2')).toBeUndefined();
-    sessionStorage.setItem('datatug.join.i3', 'not json');
+    localStorage.setItem('datatug.join.i3', 'not json');
     expect(recallJoinInvite('i3')).toBeUndefined();
   });
 
@@ -368,7 +464,10 @@ describe('join invite storage', () => {
     const blocked = () => {
       throw new Error('blocked');
     };
-    vi.stubGlobal('sessionStorage', {
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return blocked();
+      },
       getItem: blocked,
       setItem: blocked,
       removeItem: blocked,
