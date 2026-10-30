@@ -242,7 +242,8 @@ it.each(['disabled', 'app', 'origin'] as const)(
     const fixture = create();
     await fixture.whenStable();
     fixture.nativeElement.querySelector('button').click();
-    const original = PRODUCT_PROFILES.datatug.feedback!;
+    const original = PRODUCT_PROFILES.datatug.feedback;
+    if (!original) throw new Error('Product feedback configuration is missing');
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else
       fixture.componentRef.setInput(
@@ -292,10 +293,12 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     (
       browser as unknown as Window & { ImproveIt: { close(): void } }
     ).ImproveIt.close();
+    const original = PRODUCT_PROFILES.datatug.feedback;
+    if (!original) throw new Error('Product feedback configuration is missing');
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else if (change === 'config')
       fixture.componentRef.setInput('config', {
-        ...PRODUCT_PROFILES.datatug.feedback!,
+        ...original,
         app: 'changed-app',
       });
     else allowed = false;
