@@ -16,6 +16,8 @@ export default defineConfig({
   // another, so they run in parallel (Playwright's default: half the CPU cores in CI). On one worker the
   // 116 tests took 9 minutes.
   fullyParallel: true,
+  // A private repository's runner has 2 vCPUs, where Playwright's default is one worker.
+  workers: process.env['CI'] ? 2 : undefined,
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
   reporter: [
     ['list'],
@@ -33,7 +35,14 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: `pnpm nx run datatug-app:serve:production --host 127.0.0.1 --port ${port}`,
+    // DATATUG_E2E_PREBUILT: CI's app-bundles job already built the production bundle, so serve it statically.
+    ...(process.env['DATATUG_E2E_PREBUILT']
+      ? {
+          command: 'node tools/serve-datatug-preview.mjs',
+          cwd: '../..',
+          env: { DATATUG_E2E_PORT: port },
+        }
+      : { command: `pnpm nx run datatug-app:serve:production --host 127.0.0.1 --port ${port}` }),
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: !process.env['CI'],
     timeout: 180_000,

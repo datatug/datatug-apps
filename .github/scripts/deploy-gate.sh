@@ -22,7 +22,7 @@
 #    the main-tip check.
 #
 # Inputs (env): EVENT_NAME REPO REF SHA GH_TOKEN, optional RUN_ATTEMPT; for
-# workflow_run: WR_ID WR_SHA WR_EVENT WR_BRANCH WR_HEAD_REPO; for
+# push: DEPLOY_GATE_RESULT, optional SKIP_DEPLOY_RECEIPT; for
 # workflow_dispatch: OVERRIDE (true|false) REASON ACTOR.
 # Output: `deploy=true|false` to $GITHUB_OUTPUT.
 set -euo pipefail
@@ -91,19 +91,16 @@ if [[ "$ATTEMPT" =~ ^[0-9]+$ ]] && [ "$ATTEMPT" -gt 1 ]; then
 fi
 
 case "$EVENT_NAME" in
-workflow_run)
-  [ "$WR_EVENT" = push ] || skip "CI run was a '$(clean "$WR_EVENT")' event, not a push to main."
-  [ "$WR_BRANCH" = main ] || skip "CI run was for branch '$(clean "$WR_BRANCH")', not main."
-  [ "$WR_HEAD_REPO" = "$REPO" ] || skip "CI run came from '$(clean "$WR_HEAD_REPO")', not this repository."
-  # cf-deploy checks out SHA. It must be the commit CI validated...
-  [ "$SHA" = "$WR_SHA" ] || skip "CI validated $(clean "$WR_SHA") but this run would build $(clean "$SHA"). The newer commit deploys after its own CI."
-  # ...and main's CURRENT tip, so a late run or a 'Re-run jobs' of an old
-  # deploy run can never overwrite a newer deploy with an older commit.
+push)
+  # The deploy-app / deploy-querydock jobs of ci.yml, in the run that validated SHA. The run is still in progress, so
+  # its own deploy-gate result is passed in rather than looked up among completed runs.
+  [ "$REF" = refs/heads/main ] || skip "CI run was for '$(clean "$REF")', not main."
+  [ "${DEPLOY_GATE_RESULT:-}" = success ] || skip "This CI run's deploy-gate ended with '$(clean "${DEPLOY_GATE_RESULT:-missing}")' for $(clean "$SHA")."
+  # A late run or a 'Re-run jobs' of an old run can never overwrite a newer deploy with an older commit.
   fetch_tip
   [ "$SHA" = "$TIP" ] || skip "$(clean "$SHA") is no longer main's tip ($(clean "$TIP")); not deploying an older commit (run_attempt=$ATTEMPT). The tip deploys after its own CI."
-  gate_green "$WR_ID" || skip "CI run $(clean "$WR_ID") has no green deploy-gate job for $(clean "$WR_SHA") (failed, cancelled, skipped or still missing)."
-  skip_if_already_deployed
-  allow "Deploying $(clean "$SHA") (main's tip): CI run $(clean "$WR_ID") deploy-gate passed."
+  [ "${SKIP_DEPLOY_RECEIPT:-false}" = true ] || skip_if_already_deployed
+  allow "Deploying $(clean "$SHA") (main's tip): this CI run's deploy-gate passed."
   ;;
 workflow_dispatch)
   [ "$REF" = refs/heads/main ] || refuse "Manual deploys run only from main (got $(clean "$REF"))."
