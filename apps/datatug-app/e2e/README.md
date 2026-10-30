@@ -2,8 +2,7 @@
 
 ## Lane matrix: which lanes run when, and which touch live hosts
 
-CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests, merge groups
-or pushes (the live PostgreSQL test is the `e2e-postgres-ovdb` job of `ci.yml`). Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
+CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host never runs on pull requests or merge groups; the live lanes (`e2e-postgres-ovdb`, `github-live-smoke`) are jobs of `ci.yml` that run on a push to main or by hand. Rule of the repo: no live request from a per-PR path (on 2026-10-16 about 25,500 CI requests for one
 `chinook.demodb.dev` file got the whole demodb.dev zone rate limited with HTTP 429).
 
 | Lane (job) | pull_request / merge_group / push | In `deploy-gate` | Live hosts |
