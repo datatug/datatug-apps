@@ -2,9 +2,8 @@
 // `VaultExplorerService.loadCollections`/`loadRootCollectionSchema`/
 // `loadRecords`/`listSubcollections`, which in turn only ever call the
 // read APIs of `@ingitdb/client-github`. Never add a write call (putFile/
-// deleteFile/createCommit or the pending-changes stores) here — this is the
-// GitHub/inGitDB sibling of the Firestore "explore your own raw data"
-// transparency viewer (see space-explorer-page.component.ts), not an editor.
+// deleteFile/createCommit or the pending-changes stores) here — this is a
+// read-only transparency viewer for a GitHub/inGitDB vault, not an editor.
 //
 // Ported from the standalone Vite SPA of the archived sneat-mod-datatug repo
 // (its ng/src/main.ts): connect form → root collections from

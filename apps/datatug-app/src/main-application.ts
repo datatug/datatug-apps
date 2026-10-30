@@ -72,6 +72,8 @@ import { notFoundRoute, routes } from './app/datatug-app-routes';
 import { provideDatatugErrorLogger } from './app/errors/datatug-error-logger';
 import { datatugErrorHandler } from './app/errors/datatug-crash-handler';
 import { DatatugAppComponent } from './app/datatug-app.component';
+import { BROWSER_PROVIDER_FACTORIES } from '@datatug/browser-provider';
+import { productionBrowserProviderFactories } from './app/browser-providers/browser-provider-factories';
 import { configureAgGrid } from '@datatug/ag-grid';
 import { AG_GRID_LICENSE_KEY } from './ag-grid-license';
 import { buildInfo } from './build-info';
@@ -287,6 +289,12 @@ bootstrapApplication(DatatugAppComponent, {
     {
       provide: APP_INFO,
       useValue: { appId: 'datatug', appTitle: 'DataTug.app' },
+    },
+    // The real browser database providers offered by this production build.
+    // Each factory owns its merged DALgo adapter; the library ships none.
+    {
+      provide: BROWSER_PROVIDER_FACTORIES,
+      useValue: productionBrowserProviderFactories,
     },
     // Feeds the side menu's build-info footer — @sneat/components'
     // AppVersionComponent (`<sneat-app-version />`, wired in

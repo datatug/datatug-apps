@@ -120,6 +120,35 @@ describe('signal-driven browser draft coordinator', () => {
     expect(() => coordinator.deleteFiddle(duplicate)).toThrow('at least one');
     await coordinator.flush();
   });
+  it('atomically replaces the last local draft only with an explicit valid snapshot', async () => {
+    const { coordinator, repository } = setup();
+    await coordinator.initialize();
+    expect(() => coordinator.deleteFiddle('first')).toThrow('at least one');
+    const before = coordinator.workspace();
+    expect(() => coordinator.deleteFiddle('first', { ...snapshot(), queries: [] })).toThrow();
+    expect(coordinator.workspace()).toBe(before);
+    const blank = validateSnapshot({ ...snapshot(), title: 'Blank local draft', schemaSql: '', seed: { format: 'sql', sql: '' }, queries: [{ id: 'blank', name: 'Query', sql: '', parameters: {} }], activeQueryId: 'blank' });
+    coordinator.deleteFiddle('first', blank);
+    expect(coordinator.workspace().drafts).toHaveLength(1);
+    expect(coordinator.activeDraft().id).not.toBe('first');
+    expect(coordinator.activeDraft().snapshot).toEqual(blank);
+    await coordinator.flush();
+    expect(repository.value).toEqual(coordinator.workspace());
+  });
+  it('keeps selection on another deletion and selects the next then previous surviving row', async () => {
+    const { coordinator } = setup();
+    await coordinator.initialize();
+    const second = coordinator.createFiddle(snapshot());
+    const third = coordinator.createFiddle(snapshot());
+    coordinator.selectFiddle(second);
+    coordinator.deleteFiddle('first');
+    expect(coordinator.activeDraft().id).toBe(second);
+    coordinator.deleteFiddle(second);
+    expect(coordinator.activeDraft().id).toBe(third);
+    const fourth = coordinator.createFiddle(snapshot());
+    coordinator.deleteFiddle(fourth);
+    expect(coordinator.activeDraft().id).toBe(third);
+  });
   it('validates every mutation before changing visible state or queuing writes', async () => {
     const { coordinator, repository } = setup();
     await coordinator.initialize();

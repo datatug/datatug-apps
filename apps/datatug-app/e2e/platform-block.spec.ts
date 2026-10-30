@@ -1,9 +1,11 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { expect, test } from './helpers/demodb-guard';
 
 test('home composition introduces DataTug, the public demo, and two other entry points', async ({
   page,
 }) => {
   await page.goto('/');
+  await waitForAngularRoot(page);
 
   const hero = page.getByTestId('home-hero');
   await expect(hero).toBeVisible();
@@ -100,6 +102,7 @@ test('the home sections keep the landing, other ways, and project cards in order
   page,
 }) => {
   await page.goto('/');
+  await waitForAngularRoot(page);
   const content = page.locator('sneat-datatug-home ion-content');
   const hero = content.getByTestId('home-hero');
   const platform = content.getByTestId('platform-block');
@@ -145,6 +148,7 @@ for (const width of [360, 390, 768, 1280]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
+    await waitForAngularRoot(page);
     await expect(page.getByTestId('home-hero')).toBeVisible();
     const overflow = await page.evaluate(() => {
       const scroller = document
@@ -178,6 +182,7 @@ test('the home footer credits DALgo next to the build info, as a keyboard-focusa
   page,
 }) => {
   await page.goto('/');
+  await waitForAngularRoot(page);
   const credit = page.getByTestId('powered-by-dalgo');
   await expect(credit).toBeVisible();
   await expect(credit).toHaveText(/Powered by DALgo/);
@@ -195,6 +200,7 @@ test('the home footer credits DALgo next to the build info, as a keyboard-focusa
 
 test('the incidentius profile shows no DALgo credit', async ({ page }) => {
   await page.goto('/?profile=incidentius');
+  await waitForAngularRoot(page);
   await expect(page).toHaveURL('/incidents');
   await expect(page.locator('sneat-app-version')).toBeVisible();
   await expect(page.getByTestId('powered-by-dalgo')).toHaveCount(0);
@@ -207,6 +213,7 @@ for (const mode of ['md', 'ios']) {
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/?ionic:mode=${mode}`);
+      await waitForAngularRoot(page);
       const hero = page.getByTestId('home-hero');
       await expect(hero).toBeVisible();
       await page

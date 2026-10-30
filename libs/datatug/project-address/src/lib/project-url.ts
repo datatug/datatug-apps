@@ -6,6 +6,7 @@
 
 import {
   asciiLowerCase,
+  DEFAULT_GITHUB_PROJECT_FOLDER,
   formatGithubProjectId,
   GITHUB_DEFAULT_BRANCH_REF,
   GITHUB_OWNER_PATTERN,
@@ -39,6 +40,19 @@ export const DEMO_PROJECT_REF: IProjectRef = {
     org: 'datatug',
     repo: 'datatug-demo-project',
     folder: 'demo-project-1',
+  }),
+};
+
+/**
+ * "My DataTug Data": `datatug/my-data`, project in the default `datatug` folder. Its saved TugQL queries read the
+ * signed-in user's own Firestore data through the `SneatUserID` / `SneatUserPersonalSpaceID` context variables.
+ */
+export const MY_DATA_PROJECT_REF: IProjectRef = {
+  storeId: GITHUB_STORE_ID,
+  projectId: formatGithubProjectId({
+    org: 'datatug',
+    repo: 'my-data',
+    folder: DEFAULT_GITHUB_PROJECT_FOLDER,
   }),
 };
 

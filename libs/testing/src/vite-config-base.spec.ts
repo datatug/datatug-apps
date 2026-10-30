@@ -7,6 +7,33 @@ import {
   specFilesNeedingModuleIsolation,
 } from '../../../vite.config.base';
 
+const angularPlugin = vi.hoisted(() => ({
+  options: [] as Record<string, unknown>[],
+}));
+
+vi.mock('@analogjs/vite-plugin-angular', () => ({
+  default: (options: Record<string, unknown>) => {
+    angularPlugin.options.push(options);
+    return { name: 'test:analog-angular' };
+  },
+}));
+
+const lastAngularOptions = (): Record<string, unknown> =>
+  angularPlugin.options[angularPlugin.options.length - 1] ?? {};
+
+const withVitestEnv = <T>(value: string | undefined, run: () => T): T => {
+  const previous = process.env['VITEST'];
+  try {
+    if (value === undefined) delete process.env['VITEST'];
+    else process.env['VITEST'] = value;
+    return run();
+  } finally {
+    if (previous === undefined) delete process.env['VITEST'];
+    else process.env['VITEST'] = previous;
+  }
+};
+
+
 /**
  * Guard for the shared Vitest config (datatug-apps#528). Every project built on `createBaseViteConfig` must run in
  * forks with a fresh module graph per spec file. Vitest 4 forces `isolate: false` for the vm pools (`vmThreads`,
@@ -158,4 +185,33 @@ describe('datatug-main shared/isolated partition', () => {
     };
     expect(project.targets.test.dependsOn).toContain('test-isolated');
   });
+});
+
+describe('createBaseViteConfig fast compilation', () => {
+  const mainDir = resolve(__dirname, '..');
+
+  it('passes fastCompile to Angular only when an actual Vitest run opts in', () => {
+    for (const hint of [undefined, 'false', '1']) {
+      withVitestEnv(hint, () => {
+        angularPlugin.options.length = 0;
+        createBaseViteConfig({ dirname: mainDir, name: 'guard', fastCompile: true });
+        expect(lastAngularOptions()).toMatchObject({
+          jit: true,
+          tsconfig: './tsconfig.spec.json',
+        });
+        expect(lastAngularOptions()).not.toHaveProperty('fastCompile');
+      });
+    }
+
+    withVitestEnv('true', () => {
+      angularPlugin.options.length = 0;
+      createBaseViteConfig({ dirname: mainDir, name: 'guard', fastCompile: true });
+      expect(lastAngularOptions()).toMatchObject({ jit: true, fastCompile: true });
+
+      angularPlugin.options.length = 0;
+      createBaseViteConfig({ dirname: mainDir, name: 'guard' });
+      expect(lastAngularOptions()).not.toHaveProperty('fastCompile');
+    });
+  });
+
 });

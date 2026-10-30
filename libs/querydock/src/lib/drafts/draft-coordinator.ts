@@ -162,20 +162,29 @@ export class QueryDockDraftCoordinator {
     const source = this.#draft(id).snapshot;
     return this.createFiddle({ ...source, title: title ?? source.title });
   }
-  deleteFiddle(id: string): void {
+  /** The final row requires an explicit validated replacement; never publishes an empty workspace. */
+  deleteFiddle(id: string, replacement?: QueryDockSnapshot): void {
     this.#editable();
     this.#draft(id);
     const current = this.#workspace();
-    if (current.drafts.length === 1)
+    if (current.drafts.length === 1 && !replacement)
       throw new Error(
         'Keep at least one local fiddle. Create a replacement before deleting the last one.',
       );
-    const drafts = current.drafts.filter((draft) => draft.id !== id);
+    const index = current.drafts.findIndex((draft) => draft.id === id);
+    const drafts = current.drafts.length === 1
+      ? [{
+          id: this.#id(current.drafts.map((draft) => draft.id)),
+          snapshot: validateSnapshot(replacement),
+        }]
+      : current.drafts.filter((draft) => draft.id !== id);
     this.#change({
       ...current,
       drafts,
       activeFiddleId:
-        current.activeFiddleId === id ? drafts[0].id : current.activeFiddleId,
+        current.activeFiddleId === id
+          ? drafts[Math.min(index, drafts.length - 1)].id
+          : current.activeFiddleId,
     });
   }
   selectFiddle(id: string): void {

@@ -6,13 +6,14 @@
 <datatug-improveit-feedback
   class="product-feedback"
   [config]="feedbackConfig"
+  [eligibility]="feedbackEligibility"
   [disabled]="!feedbackAllowed() || feedbackAuthActive()"
 />
 @if (examplesView()) {
 <main class="examples-page">
   <header>
     <a
-      [href]="'/' + locale() + '/'"
+      [href]="locale() === 'en' ? '/' : '/ru/'"
       (click)="$event.preventDefault(); navigateLocal(false)"
       >← QueryDock</a
     >
