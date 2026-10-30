@@ -21,7 +21,8 @@ class VerdictTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def fake(self, pulls=None, runs=None, jobs=None, artifacts=None, parents=None, pull_lookups=None):
+    def fake(self, pulls=None, runs=None, jobs=None, artifacts=None, parents=None, pull_lookups=None,
+             parent_runs=None, parent_jobs=None):
         pull = {"merge_commit_sha": "M", "merged_at": "2026-10-30T00:00:00Z", "base": {"ref": "main"},
                 "head": {"sha": "H", "repo": {"full_name": REPO}}}
         run = {"id": 7, "head_sha": "H", "head_repository": {"full_name": REPO}}
@@ -34,6 +35,12 @@ class VerdictTest(unittest.TestCase):
                 return json.dumps({"tree": {"sha": "T"}, "parents": [{"sha": "P"}] if parents is None else parents}).encode()
             if path.startswith("/actions/workflows/ci.yml/runs?head_sha=H&event=pull_request&status=success"):
                 return json.dumps({"workflow_runs": [run] if runs is None else runs}).encode()
+            if path.startswith("/actions/workflows/ci.yml/runs?head_sha=P&event=push&status=success"):
+                green = [{"id": 5, "head_sha": "P", "head_repository": {"full_name": REPO}}]
+                return json.dumps({"workflow_runs": green if parent_runs is None else parent_runs}).encode()
+            if path.startswith("/actions/runs/5/jobs"):
+                names = ["build", "test", "deploy-gate"] if parent_jobs is None else parent_jobs
+                return json.dumps({"jobs": [{"name": n, "conclusion": "success"} for n in names]}).encode()
             if path == "/git/commits/P":
                 return json.dumps({"tree": {"sha": "B"}}).encode()
             if path == "/actions/runs/7/artifacts?name=tested-tree-T-base-B":
@@ -45,10 +52,9 @@ class VerdictTest(unittest.TestCase):
             raise AssertionError(path)
         return api
 
-    def run_with(self, verified_parent="P", **kwargs):
+    def run_with(self, **kwargs):
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": REPO}), \
-                patch.object(verdict.baseline, "api", self.fake(**kwargs)), \
-                patch.object(verdict.baseline, "latest", lambda mode: verified_parent):
+                patch.object(verdict.baseline, "api", self.fake(**kwargs)):
             return verdict.verified_run("M")
 
     def test_a_verified_parent_and_a_full_green_run_of_this_tree_is_reused(self):
@@ -56,8 +62,14 @@ class VerdictTest(unittest.TestCase):
 
     def test_a_failed_or_unfinished_parent_is_not_reused(self):
         # A pull request's run covers only its own diff: the parent must already be verified on main.
-        self.assertIsNone(self.run_with(verified_parent="older"))
-        self.assertIsNone(self.run_with(verified_parent=None))
+        self.assertIsNone(self.run_with(parent_runs=[]))
+
+    def test_a_parent_run_without_the_required_jobs_is_not_reused(self):
+        self.assertIsNone(self.run_with(parent_jobs=["build", "test"]))
+
+    def test_a_parent_run_of_another_commit_or_repository_is_not_reused(self):
+        self.assertIsNone(self.run_with(parent_runs=[{"id": 5, "head_sha": "X", "head_repository": {"full_name": REPO}}]))
+        self.assertIsNone(self.run_with(parent_runs=[{"id": 5, "head_sha": "P", "head_repository": {"full_name": "evil/r"}}]))
 
     def test_a_commit_without_parents_is_not_reused(self):
         self.assertIsNone(self.run_with(parents=[]))
