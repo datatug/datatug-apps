@@ -286,6 +286,13 @@ class WorkflowCancellationTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("        if:") and "always()" in line
                             for line in source.splitlines()))
 
+    def test_lane_outside_the_gate_cannot_stop_automatic_deploys(self):
+        # deploy.yml and deploy-querydock.yml start only on a whole-run conclusion of success, so a lane out of
+        # deploy-gate must not be able to fail the run. Move it into the gate and drop this together.
+        jobs, _ = self.jobs()
+        self.assertRegex(jobs["e2e-first-cloud-project"], r"(?m)^    continue-on-error: true$")
+        self.assertNotIn("e2e-first-cloud-project", jobs["deploy-gate"])
+
     def test_cancellable_deploy_gate_still_requires_every_original_lane(self):
         jobs, _ = self.jobs()
         gate = jobs["deploy-gate"]

@@ -605,6 +605,8 @@ jobs:
   # output can stand in. See apps/datatug-app/e2e/README.md "First DataTug Cloud project".
   e2e-first-cloud-project:
     if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
+    # Not in deploy-gate yet (see the comment there); remove this when it joins, or a failure here stops every deploy.
+    continue-on-error: true
     # Seven tests at the config's 5-minute limit, plus about 10 minutes of cold setup.
     timeout-minutes: 50
     runs-on: ubuntu-latest
@@ -702,7 +704,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: tmp/datatug-cloud-bin
-          key: datatug-cloud-bin-v1-${{ env.DATATUG_CLOUD_REF }}
+          key: datatug-cloud-bin-v2-${{ env.DATATUG_CLOUD_REF }}
 
       - name: Mint read-only DataTug token
         if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
@@ -715,7 +717,7 @@ jobs:
           repositories: datatug-cloud,backend
           permission-contents: read
 
-      # datatug-cloud's private module graph is most of sneat-co and changes with the pin, so this one is org-wide.
+      # The sneat-co modules datatug-cloud's build reads at this pin. A bump that adds one fails the build, on that PR.
       - name: Mint read-only Sneat modules token
         if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
         id: sneat-read
@@ -724,6 +726,7 @@ jobs:
           client-id: Iv23li26w131Kv6u3IdM
           private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
           owner: sneat-co
+          repositories: assetus,calendarius,commitius,contactus,listus,paymentus,sneat-bots,sneat-core-modules,sneat-ext-contracts,sneat-go-core,sneat-go-host,sneat-translations,trackus
           permission-contents: read
 
       - name: Check out datatug-cloud at the pin
@@ -741,7 +744,8 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: tmp/datatug-cloud-src/go.mod
-          cache-dependency-path: tmp/datatug-cloud-src/go.sum
+          # The binary cache above already covers warm runs.
+          cache: false
 
       # The credentials live in this step's process environment only, never in a Git config or the journey's environment.
       - name: Build datatug-cloud
@@ -1532,8 +1536,9 @@ jobs:
   # gate despite dependency failures, then require exact success per lane;
   # agent-links alone may be skipped. Cancelled workflows stop this job too:
   # deployment still requires successful whole CI and this exact-head gate.
-  # Add new lanes here. e2e-first-cloud-project joins once it has proven stable; until then it runs and shows red without
-  # blocking a merge to main.
+  # Add new lanes here. e2e-first-cloud-project joins once it has proven stable; until then its failure shows red on the
+  # job without blocking a merge to main or an automatic deploy (deploy.yml and deploy-querydock.yml start only when the
+  # whole CI run concludes success, so the job needs continue-on-error until it joins).
   deploy-gate:
     name: deploy-gate
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
