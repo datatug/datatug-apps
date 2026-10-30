@@ -112,6 +112,8 @@ import {
  */
 /** The environment `create_cloud_project` makes, which board reads and saves of a Space project use. */
 const SPACE_PROJECT_ENVIRONMENT = 'dev';
+/** Stands for "the boards read failed" in the stream of reads, so the list already on screen is left alone. */
+const KEEP_LISTED_BOARDS = Symbol('keep-listed-boards');
 
 function refusedReadHint(error: unknown, what: string): string | undefined {
   if (isSignedOut(error)) return `Sign in to see ${what}.`;
@@ -631,18 +633,18 @@ export class ProjectPageComponent
                   'Failed to load overview boards',
                   { show: false },
                 );
-              return of(undefined);
+              return of(KEEP_LISTED_BOARDS);
             }),
           ),
         ),
         takeUntil(this.spaceCancel),
       )
       .subscribe((items) => {
-        if (items) {
-          this.boardError.set(false);
-          this.boardFailure.set(undefined);
-          this.boardErrorMessage.set(undefined);
-        }
+        // A failed re-read leaves a list that loaded once on screen; the error is shown beside it.
+        if (items === KEEP_LISTED_BOARDS) return;
+        this.boardError.set(false);
+        this.boardFailure.set(undefined);
+        this.boardErrorMessage.set(undefined);
         this.boards.set(items);
       });
   }

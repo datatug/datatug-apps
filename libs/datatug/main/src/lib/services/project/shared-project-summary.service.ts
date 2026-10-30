@@ -11,7 +11,11 @@ import {
   switchMap,
   tap,
   throwError,
-  timeout,
+  EMPTY,
+  defer,
+  filter,
+  merge,
+  timer,
 } from 'rxjs';
 import {
   IProjectRef,
@@ -37,6 +41,25 @@ const FAILED: ProjectSummaryStatus = { status: 'failed' };
 
 /** How long an authenticated summary read may take to answer before it counts as failed. */
 export const SUMMARY_READ_TIMEOUT_MS = 20_000;
+
+/**
+ * The read's answers, plus `failed` if none has come within `SUMMARY_READ_TIMEOUT_MS`. The read keeps listening, so
+ * a summary that arrives later still becomes `ready`.
+ */
+function failedAfterTimeout(
+  read$: Observable<ProjectSummaryStatus>,
+): Observable<ProjectSummaryStatus> {
+  return defer(() => {
+    let answered = false;
+    return merge(
+      read$.pipe(tap(() => (answered = true))),
+      timer(SUMMARY_READ_TIMEOUT_MS).pipe(
+        filter(() => !answered),
+        map((): ProjectSummaryStatus => FAILED),
+      ),
+    );
+  });
+}
 
 /** Rules-gated metadata only. Read success grants no mutation, execution or paid entitlement. */
 @Injectable({ providedIn: 'root' })
@@ -69,24 +92,28 @@ export class SharedProjectSummaryService {
       return throwError(() => new Error('Invalid shared project reference'));
     let watch = this.watches.get(key);
     if (!watch) {
-      // The summary this watch last delivered, and for whom. A re-emitted auth state for the same user (a token
-      // refresh) keeps it, so an open page does not lose its admission every hour; any other user, a signed-out
-      // or not yet authenticated state, or a failed read drops it at once.
+      // The summary this watch last delivered, and for whom. Firebase refreshes an ID token by re-emitting the auth
+      // state: `authenticating` with the same user, then `authenticated` again. That keeps the summary, so an open
+      // page does not lose its admission (and unsaved work) every hour. A missing user, another user, or a failed
+      // read drops it at once.
       let held: { user: string; summary: IProjectSummary } | undefined;
       watch = this.auth.authState.pipe(
         // Every session/auth transition cancels old delivery and clears its replay, even for the same UID.
         switchMap((state) => {
-          const uid = state.status === 'authenticated' && state.user?.uid;
-          if (!uid) {
-            held = undefined;
-            return of(PENDING);
-          }
-          const user = JSON.stringify([
-            uid,
-            (state.user as { providerId?: string }).providerId ?? '',
-          ]);
-          const kept = held?.user === user;
+          const uid = state.user?.uid;
+          const user = uid
+            ? JSON.stringify([
+                uid,
+                (state.user as { providerId?: string }).providerId ?? '',
+              ])
+            : undefined;
+          const kept = !!user && held?.user === user;
           if (!kept) held = undefined;
+          if (state.status !== 'authenticated' || !user) {
+            // The same user between two authenticated states (a token refresh) changes nothing: the replay keeps
+            // the held summary. Everything else is not yet an answer.
+            return kept ? EMPTY : of(PENDING);
+          }
           const read$: Observable<ProjectSummaryStatus> = this.store
             .getSharedProjectSummary(frozenRef)
             .pipe(
@@ -96,19 +123,17 @@ export class SharedProjectSummaryService {
               // A private DataTug Cloud project is not rules-readable metadata: its owner reads it through the
               // backend's project_summary instead (first-cloud-project-endpoints REQ private-owner-authority).
               catchError(() => this.backendSummary(frozenRef)),
-              timeout({
-                first: SUMMARY_READ_TIMEOUT_MS,
-                with: () => of(FAILED),
-              }),
-              tap((result) => {
-                held =
-                  result.status === 'ready'
-                    ? { user, summary: result.summary }
-                    : undefined;
-              }),
             );
+          const timed$ = failedAfterTimeout(read$).pipe(
+            tap((result) => {
+              held =
+                result.status === 'ready'
+                  ? { user, summary: result.summary }
+                  : undefined;
+            }),
+          );
           // The held summary stays the current value until the new read answers; nothing is emitted for it.
-          return kept ? read$ : read$.pipe(startWith(PENDING));
+          return kept ? timed$ : timed$.pipe(startWith(PENDING));
         }),
         finalize(() => {
           if (this.watches.get(key) === watch) this.watches.delete(key);

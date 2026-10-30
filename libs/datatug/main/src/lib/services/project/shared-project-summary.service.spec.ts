@@ -2,6 +2,10 @@ import { TestBed } from '@angular/core/testing';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import {
+  emitAuthRestore,
+  emitAuthTokenRefresh,
+} from '../../testing/firebase-auth-sequences.spec-helper';
+import {
   SharedProjectSummaryService,
   SUMMARY_READ_TIMEOUT_MS,
 } from './shared-project-summary.service';
@@ -142,29 +146,26 @@ describe('shared metadata auth and scope isolation', () => {
     });
   });
   describe('watchStatus', () => {
-    it('is pending through the whole auth restore and a token refresh, ready on the summary', () => {
+    it('is pending through the whole Firebase restore, never failed, then ready on the summary', () => {
       auth.next({ status: 'authenticating', user: null });
       const states: string[] = [];
       service.watchStatus(a).subscribe((v) => states.push(v.status));
-      auth.next({ status: 'authenticating', user: { uid: 'u' } });
-      auth.next({ status: 'authenticated', user: null });
-      auth.next({ status: 'authenticated', user: { uid: 'u' } });
-      streams.at(-1)?.next({ id: 'same', title: 'A', access: 'protected' });
-      auth.next({ status: 'authenticated', user: { uid: 'u' } });
+      emitAuthRestore(auth, { uid: 'u' });
       expect(states).not.toContain('failed');
-      // The refresh of the same user keeps the held summary instead of dropping back to pending.
-      expect(states.at(-1)).toBe('ready');
+      expect(states.at(-1)).toBe('pending');
       streams.at(-1)?.next({ id: 'same', title: 'A', access: 'protected' });
       expect(states.at(-1)).toBe('ready');
     });
 
-    it('keeps the held summary through a token refresh of the same user and surfaces a later failure', () => {
+    it('keeps the held summary through the real Firebase token refresh and surfaces a later failure', () => {
       const states: string[] = [];
+      const alice = { uid: 'alice', providerId: 'google.com' };
       service.watchStatus(a).subscribe((v) => states.push(v.status));
       streams[0].next({ id: 'same', title: 'A', access: 'protected' });
       expect(states).toEqual(['pending', 'ready']);
-      auth.next({ status: 'authenticated', user: { uid: 'alice', providerId: 'google.com' } });
-      auth.next({ status: 'authenticated', user: { uid: 'alice', providerId: 'google.com' } });
+      emitAuthTokenRefresh(auth, alice, 't2', 't1');
+      emitAuthTokenRefresh(auth, alice, 't3', 't2');
+      // Not one emission: the board that is open never sees a pending or failed state.
       expect(states).toEqual(['pending', 'ready']);
       streams.at(-1)?.error({ code: 'permission-denied' });
       expect(states.at(-1)).toBe('failed');
@@ -197,6 +198,35 @@ describe('shared metadata auth and scope isolation', () => {
       service.watchStatus(a).subscribe((v) => states.push(v.status));
       streams[0].next(undefined);
       expect(states.at(-1)).toBe('failed');
+    });
+
+    it('is failed at the timeout, but keeps listening so a late summary still becomes ready', () => {
+      vi.useFakeTimers();
+      try {
+        const states: string[] = [];
+        service.watchStatus(a).subscribe((v) => states.push(v.status));
+        vi.advanceTimersByTime(SUMMARY_READ_TIMEOUT_MS + 1);
+        expect(states.at(-1)).toBe('failed');
+        expect(streams[0].observed).toBe(true);
+        vi.advanceTimersByTime(5000);
+        streams[0].next({ id: 'same', title: 'Late', access: 'protected' });
+        expect(states.at(-1)).toBe('ready');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is not failed by the timer once the read has answered', () => {
+      vi.useFakeTimers();
+      try {
+        const states: string[] = [];
+        service.watchStatus(a).subscribe((v) => states.push(v.status));
+        streams[0].next({ id: 'same', title: 'A', access: 'protected' });
+        vi.advanceTimersByTime(SUMMARY_READ_TIMEOUT_MS * 2);
+        expect(states).toEqual(['pending', 'ready']);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('is failed when no answer comes within the read timeout', () => {

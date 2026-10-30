@@ -17,6 +17,7 @@ import {
 } from 'rxjs';
 import {
   IProjectRef,
+  equalProjectRef,
   isPersonalCloudProjectRef,
   isSharedProjectRef,
 } from '../../core/project-context';
@@ -97,11 +98,7 @@ export class ProjectAssetsReadService {
     return this.hosted.boardSaved$.pipe(
       filter(
         (saved) =>
-          saved.environment === environment &&
-          saved.ref.storeId === ref.storeId &&
-          saved.ref.spaceID === ref.spaceID &&
-          saved.ref.projectId === ref.projectId &&
-          saved.ref.branch === ref.branch,
+          saved.environment === environment && equalProjectRef(saved.ref, ref),
       ),
       map(() => undefined),
     );

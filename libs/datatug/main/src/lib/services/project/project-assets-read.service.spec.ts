@@ -299,7 +299,7 @@ describe('ProjectAssetsReadService', () => {
 
   it('reports a saved board only for its own project and environment', () => {
     const saves = new Subject<{
-      ref: { storeId: string; spaceID?: string; projectId: string };
+      ref: { storeId: string; spaceID?: string; projectId: string; projectApi?: 'cloud' | 'local' };
       environment: string;
     }>();
     TestBed.overrideProvider(ProjectAssetsApiService, {
@@ -315,5 +315,10 @@ describe('ProjectAssetsReadService', () => {
     saves.next({ ref: { ...ref, spaceID: 'S2' }, environment: 'dev' });
     saves.next({ ref: { ...ref, projectId: 'other' }, environment: 'dev' });
     expect(seen).toEqual(['changed']);
+    // The same project reference, by the same comparison the rest of the app uses.
+    saves.next({ ref: { ...ref }, environment: 'dev' });
+    expect(seen).toEqual(['changed', 'changed']);
+    saves.next({ ref: { ...ref, projectApi: 'cloud' }, environment: 'dev' });
+    expect(seen).toHaveLength(2);
   });
 });

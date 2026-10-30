@@ -8,6 +8,10 @@ import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import { resolveIncidentRouteScope } from '../../incidents/incident-route-context';
 import { ErrorLogger } from '@sneat/core';
 import { NEVER, Observable, Subject, map, of, throwError } from 'rxjs';
+import {
+  emitAuthRestore,
+  emitAuthTokenRefresh,
+} from '../../testing/firebase-auth-sequences.spec-helper';
 import { SUMMARY_READ_TIMEOUT_MS } from '../project/shared-project-summary.service';
 import { parseDatatugStoreRef } from '../../nav/nav-models';
 
@@ -965,10 +969,6 @@ describe('Space-scoped navigation metadata lifecycle', () => {
 
 describe('Project summary status from the real SharedProjectSummaryService', () => {
   const ref = { storeId: 'firestore', spaceID: 'S1', projectId: 'p' };
-  const authenticated = (uid: string) => ({
-    status: 'authenticated',
-    user: { uid },
-  });
 
   async function setUp(backend: () => Observable<unknown>) {
     const { BehaviorSubject } = await import('rxjs');
@@ -1027,30 +1027,27 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
 
   afterEach(() => vi.useRealTimers());
 
-  it('never reports a failure while auth restores (four states) and the token refreshes, only the summary arriving', async () => {
+  it('never reports a failure while Firebase restores auth, and keeps the summary through real token refreshes', async () => {
     const t = await setUp(() => throwError(() => ({ status: 403 })));
-    // Firebase restore: no user, user set, token null, token set - then a token refresh re-emits the state.
-    t.auth.next({ status: 'authenticating', user: { uid: 'u' } });
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: null });
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    const u = { uid: 'u' };
+    emitAuthRestore(t.auth, u);
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
     t.firestore.next({ title: 'P', access: 'protected' });
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't2' });
+    const afterSummary = t.values.length;
+    emitAuthTokenRefresh(t.auth, u, 't2', 't1');
+    emitAuthTokenRefresh(t.auth, u, 't3', 't2');
+    // The project never loses the summary, and nothing fails, across the refreshes.
+    expect(t.values.slice(afterSummary).every((v) => !!v?.summary)).toBe(true);
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
-    // The refresh of the same user keeps the summary: the project never loses it.
-    expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
-    const afterRefresh = t.values.length;
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't3' });
-    expect(t.values.slice(afterRefresh).every((v) => !!v?.summary)).toBe(true);
   });
 
   it('drops the summary at once for another user or a sign-out', async () => {
     const t = await setUp(() => throwError(() => ({ status: 403 })));
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    emitAuthRestore(t.auth, { uid: 'u' });
     t.firestore.next({ title: 'P', access: 'protected' });
     expect(t.values.at(-1)?.summary).toMatchObject({ title: 'P' });
-    t.auth.next({ status: 'authenticated', user: { uid: 'other' }, token: 't1' });
+    emitAuthTokenRefresh(t.auth, { uid: 'other' }, 't1');
     expect(t.values.at(-1)?.summary).toBeUndefined();
     expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
     t.firestore.next({ title: 'Q', access: 'protected' });
@@ -1060,16 +1057,17 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
 
   it('surfaces a failure for the same user after a refresh', async () => {
     const t = await setUp(() => throwError(() => ({ status: 500 })));
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't1' });
+    const u = { uid: 'u' };
+    emitAuthRestore(t.auth, u);
     t.firestore.next({ title: 'P', access: 'protected' });
-    t.auth.next({ status: 'authenticated', user: { uid: 'u' }, token: 't2' });
+    emitAuthTokenRefresh(t.auth, u, 't2', 't1');
     t.firestore.error({ code: 'permission-denied' });
     expect(t.values.at(-1)?.summaryFailed).toBe(true);
   });
 
   it('sets summaryFailed when the summary read really fails (Firestore refused and the backend failed)', async () => {
     const t = await setUp(() => throwError(() => ({ status: 500 })));
-    t.auth.next(authenticated('u'));
+    emitAuthRestore(t.auth, { uid: 'u' });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
     t.firestore.error({ code: 'permission-denied' });
     expect(t.values.at(-1)?.summaryFailed).toBe(true);
@@ -1080,7 +1078,7 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
     const t = await setUp(() =>
       of({ title: 'Mine', access: 'private', dedicatedSpace: true }),
     );
-    t.auth.next(authenticated('u'));
+    emitAuthRestore(t.auth, { uid: 'u' });
     t.firestore.error({ code: 'permission-denied' });
     expect(t.values.some((v) => v?.summaryFailed)).toBe(false);
     expect(t.values.at(-1)?.summary).toMatchObject({ dedicatedSpace: true });
@@ -1089,7 +1087,7 @@ describe('Project summary status from the real SharedProjectSummaryService', () 
   it('sets summaryFailed when no answer comes within the read timeout', async () => {
     vi.useFakeTimers();
     const t = await setUp(() => NEVER);
-    t.auth.next(authenticated('u'));
+    emitAuthRestore(t.auth, { uid: 'u' });
     vi.advanceTimersByTime(SUMMARY_READ_TIMEOUT_MS - 1);
     expect(t.values.at(-1)?.summaryFailed).toBeUndefined();
     vi.advanceTimersByTime(2);

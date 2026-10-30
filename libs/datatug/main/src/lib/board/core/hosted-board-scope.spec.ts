@@ -13,6 +13,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DetectiveClientService } from '../../detective/detective-client.service';
 import { ProjectEnvironmentStateService } from '../../services/project/project-environment-state.service';
 import { ProjectQueryApiService } from '../../services/project/project-query-api.service';
+import { emitAuthTokenRefresh } from '../../testing/firebase-auth-sequences.spec-helper';
 import { HostedBoardScope, hostedBoardAccessError } from './hosted-board-scope';
 @Component({
   template:
@@ -295,11 +296,6 @@ describe('HostedBoardScope on a DataTug Cloud project', () => {
 
 describe('HostedBoardScope across an auth token refresh (real SharedProjectSummaryService)', () => {
   const ref = { storeId: 'firestore', spaceID: 'space', projectId: 'p1' };
-  const signedIn = (uid: string, token: string) => ({
-    status: 'authenticated',
-    user: { uid },
-    token,
-  });
 
   async function setUp() {
     const { SharedProjectSummaryService } = await import(
@@ -308,7 +304,11 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     const { DatatugStoreFirestoreService } = await import(
       '../../services/repo/datatug-store.service.firestore'
     );
-    const auth = new BehaviorSubject<unknown>(signedIn('owner', 't1'));
+    const auth = new BehaviorSubject<unknown>({
+      status: 'authenticated',
+      user: { uid: 'owner' },
+      token: 't1',
+    });
     const summary = {
       id: 'p1',
       title: 'P',
@@ -386,8 +386,10 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     const scope = t.f.componentInstance.scope;
     await vi.waitFor(() => expect(scope.admitted()).toBe(true));
     expect(t.environmentState.read).toHaveBeenCalledTimes(1);
+    let previous = 't1';
     for (const token of ['t2', 't3']) {
-      t.auth.next(signedIn('owner', token));
+      emitAuthTokenRefresh(t.auth, { uid: 'owner' }, token, previous);
+      previous = token;
       await t.f.whenStable();
       expect(scope.admitted(), token).toBe(true);
       expect(scope.loading(), token).toBe(false);
@@ -401,7 +403,7 @@ describe('HostedBoardScope across an auth token refresh (real SharedProjectSumma
     const t = await setUp();
     const scope = t.f.componentInstance.scope;
     await vi.waitFor(() => expect(scope.admitted()).toBe(true));
-    t.auth.next(signedIn('someone-else', 't9'));
+    emitAuthTokenRefresh(t.auth, { uid: 'someone-else' }, 't9');
     await t.f.whenStable();
     expect(scope.projectKind()).toBe('pending');
     expect(scope.admitted()).toBe(false);

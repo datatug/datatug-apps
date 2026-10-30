@@ -1298,6 +1298,34 @@ describe('ProjectPage of a DataTug Cloud project in its own Space (first-cloud-p
     expect(fixture.nativeElement.innerHTML).not.toContain('No boards have been created yet.');
   });
 
+  it('keeps the boards that loaded on screen when a later re-read fails, and shows the error beside them', async () => {
+    const saved = { id: 'sales', title: 'Sales dashboard' };
+    const changed = new Subject<void>();
+    let fail = false;
+    const boards = vi.fn((...args: unknown[]): Observable<{ id: string; title: string }[]> => {
+      void args;
+      return fail ? throwError(() => ({ status: 503 })) : of([saved]);
+    });
+    const { fixture } = await createSpacePage(boards, summary, changed);
+    const page = fixture.componentInstance as unknown as { selectTab(tab: string): void; boards(): unknown[] | undefined; boardError(): boolean };
+    page.selectTab('boards');
+    await fixture.whenStable();
+    expect(page.boards()).toEqual([saved]);
+    fail = true;
+    changed.next();
+    await fixture.whenStable();
+    expect(page.boardError()).toBe(true);
+    expect(page.boards()).toEqual([saved]);
+    expect(fixture.nativeElement.innerHTML).toContain('Sales dashboard');
+    expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).not.toBeNull();
+    // The next successful read clears the error.
+    fail = false;
+    changed.next();
+    await fixture.whenStable();
+    expect(page.boardError()).toBe(false);
+    expect(fixture.nativeElement.querySelector('[data-testid="overview-boards-stale"]')).toBeNull();
+  });
+
   it('names the Space and the project access in the header', async () => {
     const { fixture } = await createSpacePage();
     const page = fixture.componentInstance as unknown as { projectMetadata(): readonly { label: string; value: string }[] };
