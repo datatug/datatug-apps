@@ -818,17 +818,17 @@ test('homepage: editor layouts preserve SQL, width and Focus order', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto('/');
+  await ready(page);
   const schema = page.getByRole('textbox', { name: 'Schema', exact: true });
   const seed = page.getByRole('textbox', { name: 'Seed', exact: true });
   const query = page.getByRole('textbox', { name: 'Query', exact: true });
   await expect(schema).toBeVisible();
-  const schemaSql = (await schema.textContent()) + '\n-- preserve schema';
+  const schemaSql = (await schema.innerText()) + '\n-- preserve schema';
   await schema.fill(schemaSql);
   await page.locator('#seed-editor-tab').click();
-  const seedSql = (await seed.textContent()) + '\n-- preserve seed';
+  const seedSql = (await seed.innerText()) + '\n-- preserve seed';
   await seed.fill(seedSql);
-  const querySql = (await query.textContent()) + '\n-- preserve query';
+  const querySql = (await query.innerText()) + '\n-- preserve query';
   await query.fill(querySql);
   await query.press('ControlOrMeta+End');
   await query.press('Backspace');
@@ -847,20 +847,20 @@ test('homepage: editor layouts preserve SQL, width and Focus order', async ({
     .click();
   await expect(page.locator('.query-card')).toHaveCount(1);
   await expect(page.locator('.query-card ion-item-divider')).toBeHidden();
-  await expect(query).toHaveText(editedQuerySql);
+  await expect.poll(() => query.innerText()).toBe(editedQuerySql);
   const tabbedBox = await page.locator('.input-card').boundingBox();
   if (!tabbedBox) throw new Error('Tabbed editor geometry unavailable');
   expect(Math.abs(tabbedBox.width - columnsBox.width)).toBeLessThanOrEqual(2);
   await page.locator('#schema-editor-tab').click();
-  await expect(schema).toHaveText(schemaSql);
+  await expect.poll(() => schema.innerText()).toBe(schemaSql);
   await page.locator('#seed-editor-tab').click();
-  await expect(seed).toHaveText(seedSql);
+  await expect.poll(() => seed.innerText()).toBe(seedSql);
   await page
     .getByRole('button', { name: 'Move Query to right column', exact: true })
     .click();
-  await expect(query).toHaveText(editedQuerySql);
+  await expect.poll(() => query.innerText()).toBe(editedQuerySql);
   await query.press('ControlOrMeta+z');
-  await expect(query).toHaveText(querySql);
+  await expect.poll(() => query.innerText()).toBe(querySql);
   await expect(page.locator('.query-card .query-card-footer')).toBeVisible();
   await page
     .locator('ion-footer')
@@ -904,7 +904,7 @@ for (const pane of ['Schema', 'Seed']) {
       }
     });
     try {
-      await page.goto('/');
+      await ready(page);
       await expect(
         page.getByRole('textbox', { name: 'Query', exact: true }),
       ).toBeVisible();
