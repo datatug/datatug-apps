@@ -8,6 +8,10 @@ for (const width of [1440, 900, 390]) {
   test(`public sample investigations link to runnable data and survive cold links at ${width}px`, async ({
     page,
   }) => {
+    // Five cold documents (sessions list, sample, unknown sample, incident, unknown incident), each a full Angular start
+    // before its first check: about 6-8 s here, but on a 2-vCPU runner with two workers the last one (the incident page)
+    // was cut off by the default 30 s. One journey, so the budget is raised rather than the cold links split apart.
+    test.setTimeout(60_000);
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${project}/-/sessions`);
     await expect(
