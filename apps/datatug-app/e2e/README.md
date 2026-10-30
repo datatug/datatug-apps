@@ -11,7 +11,7 @@ CI is `.github/workflows/ci.yml`. A lane that needs a live third-party host neve
 | `e2e-checkout` | yes, `nx affected` | yes | none |
 | `e2e-cloud-logs` | yes | yes | none |
 | `e2e-first-cloud-project` (real datatug-cloud at `DATATUG_CLOUD_REF`; also manual) | yes, when `datatug-app` is affected or `ci.yml` changed | no, until proven stable; a failure shows on the job only | none: third parties stubbed or from local fixtures |
-| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
+| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts. `e2e-query-mobile` keeps a trace only from a CI retry, so a local run has none: add `--trace on` when you need one |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
 | `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |

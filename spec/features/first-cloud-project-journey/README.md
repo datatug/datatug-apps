@@ -438,7 +438,7 @@ Given an owner (Free or Pro) with Chinook, `Customers` and `Sales`, and a Pro fr
 
 ### AC: join-sign-in-keeps-invite
 
-Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id`, `project` and `pin` intact. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
+Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id` and `project` in the address and the `pin` restored from this device, never from the address. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
 
 ### AC: join-attempts-exceeded
 
@@ -448,7 +448,7 @@ Given a friend whom `join_eligibility` or `join_project` answers with `429 invit
 
 Given a Pro owner with quota left and a Free friend, when the friend joins, then the join succeeds and owner quota is consumed once. Given the owner's quota is full, the same Join shows the upgrade prompt.
 
-### AC: join-refused-has-no-side-effects
+### AC: join-refused-grants-nothing
 
 Given a Free owner and a Free friend, when the friend opens the invite, then `join_eligibility` returns `plan_required`, nothing is written, the invite stays pending, and the page shows "Joining needs a Pro plan… Nothing has changed, and your invite stays valid after you upgrade." with no Join button.
 

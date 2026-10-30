@@ -14,7 +14,7 @@ export interface StoredJoinInvite {
 
 const PREFIX = 'datatug.join.';
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
-/** Long enough to find the sign-in mail later that day; a friend who never comes back leaves no pin behind. */
+/** Long enough to find the sign-in mail later that day. Past it the pin is never read, and goes at the next app start. */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function isJoinId(value: unknown): value is string {

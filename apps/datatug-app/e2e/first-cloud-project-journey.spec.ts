@@ -481,11 +481,17 @@ async function stage1Create(
 
 /** Stage 2: Databases -> Add database -> Chinook; it appears without a reload and lists its 11 tables. */
 async function stage2AddChinook(page: Page, log: RequestLog) {
+  const ionicErrors: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('[Ionic Error]'))
+      ionicErrors.push(message.text());
+  });
   await content(page).getByRole('button', { name: 'Add database' }).click();
   const sheet = page
     .locator('ion-modal')
     .filter({ has: page.getByTestId('demodb-picks') });
   await expect(sheet.getByTestId('demodb-pick-chinook')).toBeVisible();
+  expect(ionicErrors).toEqual([]);
   await expect(sheet.locator('[data-testid^="demodb-pick-"]')).toHaveCount(2);
   await expect(sheet.getByTestId('demodb-pick-northwind')).toBeVisible();
   // Stage 7 too: the Add database sheet links to the CLI pointer.
@@ -817,9 +823,7 @@ async function friendOpensInvite(
   await login
     .locator('ion-input[type="password"] input:not(.cloned-input)')
     .fill(friend.password);
-  await login
-    .getByRole('button', { name: /^Sign in\s+with password$/ })
-    .click();
+  await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(page).toHaveURL(
     new RegExp(`/join/group\\?id=[^&]+&project=${project.projectID}`),
     { timeout: 20_000 },
