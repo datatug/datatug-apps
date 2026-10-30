@@ -370,7 +370,7 @@ jobs:
 
       - name: Download prebuilt production bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && (steps.affected-app.outputs.datatug_app == 'true') }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-production
           path: dist/apps/datatug-app
@@ -1153,7 +1153,7 @@ jobs:
 
       - name: Download prebuilt datatug-app-e2e-optimized bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-e2e-optimized
           path: dist/apps/datatug-app
@@ -1280,7 +1280,7 @@ jobs:
       - name: Download prebuilt e2e-optimized bundle
         id: startup-preview-build
         if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.app-bundle-e2e-optimized.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-e2e-optimized
           path: dist/apps/datatug-app
@@ -1310,7 +1310,7 @@ jobs:
 
       - name: Download prebuilt production bundle
         if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.app-bundle-production.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-production
           path: dist/apps/datatug-app
@@ -1570,7 +1570,7 @@ jobs:
 
       - name: Download prebuilt datatug-app-e2e-optimized bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-e2e-optimized
           path: dist/apps/datatug-app
@@ -1680,7 +1680,7 @@ jobs:
 
       - name: Download prebuilt datatug-app-production bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-production
           path: dist/apps/datatug-app
@@ -1805,7 +1805,7 @@ jobs:
 
       - name: Download prebuilt datatug-app-production bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-production
           path: dist/apps/datatug-app
@@ -1908,7 +1908,7 @@ jobs:
       # development build.
       - name: Download prebuilt datatug-app-production bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-production
           path: dist/apps/datatug-app
@@ -2211,7 +2211,7 @@ jobs:
 
       - name: Download prebuilt datatug-app-e2e-optimized bundle
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: datatug-app-e2e-optimized
           path: dist/apps/datatug-app
