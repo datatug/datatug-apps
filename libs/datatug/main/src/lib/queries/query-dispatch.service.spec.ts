@@ -1001,6 +1001,9 @@ describe('QueryDispatchService Cloud project catalog memo', () => {
     catalog.mockReturnValue(of({ connections: [{ id: 'datatug', storage: 'firestore' }] }));
     await expect(service.readsBrowserFirestore(request)).resolves.toBe(true);
     await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, connectionId: 'other' } })).resolves.toBe(false);
+    catalog.mockClear();
+    await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, federation: {} } as typeof request.definition })).resolves.toBe(false);
+    expect(catalog).not.toHaveBeenCalled();
   });
 
   it('drops a project\'s shared catalog read when the Cloud API announces a saved connection, before later listeners read', async () => {

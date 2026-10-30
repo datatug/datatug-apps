@@ -204,8 +204,8 @@ export class QueryDispatchService {
     const connectionId = request.definition.connectionId;
     if (!connectionId || request.definition.request.queryType !== QueryType.TugQL) return false;
     // A Space project's server owns its other sources, but it never runs this one: the catalog decides, as it does for
-    // a pinned browser fixture. A local agent project has no such catalog.
-    if (!isSharedProjectRef(request.projectRef) && serverOwnsSourceAdmission(request as QueryDispatchRequest)) return false;
+    // a pinned browser fixture, and a federation is not looked up there either. A local agent project has no such catalog.
+    if (isSharedProjectRef(request.projectRef) ? request.definition.federation : serverOwnsSourceAdmission(request as QueryDispatchRequest)) return false;
     const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
     return matches.length === 1 && isBrowserFirestoreConnection(matches[0]);
   }
