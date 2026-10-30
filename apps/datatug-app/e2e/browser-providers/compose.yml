@@ -17,7 +17,7 @@
 # the daemon's actual HostIp binding, not this comment.
 services:
   postgres:
-    image: postgres:17
+    image: postgres:18
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
