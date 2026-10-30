@@ -256,29 +256,14 @@
   <ion-footer class="composer-footer">
     <ion-toolbar>
       <div class="composer-body">
-      @if (workspace().attachments.length) {
-        <div class="attachment-chips" aria-label="Attached context">
-          @for (reference of workspace().attachments; track reference.kind + reference.objectId) {
-            <ion-button size="small" fill="outline" (click)="workspaceAction({ kind: 'detach', reference })">{{ reference.title }} ×</ion-button>
-          }
-        </div>
-      }
       @if (sendBlockedReason(); as reason) {
         <p class="composer-hint" role="status" data-testid="composer-blocked-reason">
           {{ reason }}
           <ion-button size="small" fill="clear" (click)="settingsOpen.set(true)">Open chat settings</ion-button>
         </p>
       }
-      <ion-grid class="ion-grid-layout composer-grid">
-        <ion-row>
-          <ion-col class="composer-question">
-            <ion-item class="composer-input-item" lines="none"><ion-input aria-label="Ask about project data" [placeholder]="inputLocked() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="inputLocked()" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keyup.enter)="submit()" /></ion-item>
-          </ion-col>
-          <ion-col class="composer-settings">
-            <ion-button class="composer-settings-button" fill="clear" color="medium" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)"><ion-icon slot="start" name="server-outline" aria-hidden="true" /><span class="composer-settings-label">{{ settingsSummary() }}</span></ion-button>
-          </ion-col>
-          <ion-col class="composer-provider">
-            <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="onProviderChange($event)" placeholder="AI provider">
+      <ng-template #aiSelect>
+        <ion-select class="provider-select" aria-label="AI provider" interface="popover" [value]="providerChoice()" (ionChange)="onProviderChange($event)" placeholder="AI provider">
               <ion-select-option value="__managed__">Managed AI</ion-select-option>
               @for (provider of providers.providers(); track provider.id) {
                 <ion-select-option [value]="provider.id">{{ provider.name }} (BYOK)</ion-select-option>
@@ -286,11 +271,34 @@
               <ion-select-option value="__add_provider__">Add your own provider (BYOK)…</ion-select-option>
               @if (providers.providers().length) { <ion-select-option value="__manage_providers__">Manage providers…</ion-select-option> }
             </ion-select>
-          </ion-col>
-          <ion-col class="composer-send"><ion-button fill="solid" color="primary" aria-label="Send" title="Send" [disabled]="sendDisabled()" (click)="submit()"><ion-icon slot="icon-only" name="send-outline" aria-hidden="true" /></ion-button></ion-col>
-          @if (submitting() && (managed() || !demoProject() || connectionId())) { <ion-col><ion-button fill="clear" (click)="cancelRequest()">Cancel request</ion-button></ion-col> }
-        </ion-row>
-      </ion-grid>
+      </ng-template>
+      <div class="composer">
+        <div class="composer-chips">
+          @if (phone()) { <ng-container [ngTemplateOutlet]="aiSelect" /> }
+          <ion-button class="composer-attach" size="small" fill="outline" (click)="attachNoticeOpen.set(true)"><ion-icon slot="start" name="add-outline" aria-hidden="true" />Attach</ion-button>
+          <ion-chip class="context-chip database-chip" outline role="button" tabindex="0" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)" (keydown.enter)="settingsOpen.set(true)">
+              <ion-icon name="server-outline" aria-hidden="true" /><ion-label>{{ settingsSummary() }}</ion-label>
+            </ion-chip>
+          @if (workspace().attachments.length) {
+            <div class="attachment-chips" aria-label="Attached context">
+              @for (reference of workspace().attachments; track reference.kind + reference.objectId) {
+                <ion-chip class="context-chip" outline>
+                  <ion-icon [name]="contextIcon(reference.kind)" [attr.aria-label]="reference.kind" role="img" />
+                  <ion-label>{{ reference.title }}</ion-label>
+                  <ion-button class="context-chip-remove" fill="clear" size="small" color="medium" [attr.aria-label]="'Remove ' + reference.title" (click)="workspaceAction({ kind: 'detach', reference })"><ion-icon slot="icon-only" name="close-outline" aria-hidden="true" /></ion-button>
+                </ion-chip>
+              }
+            </div>
+          }
+        </div>
+        <div class="composer-box">
+          <ion-textarea class="composer-question" aria-label="Ask about project data" [placeholder]="inputLocked() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="inputLocked()" [rows]="phone() ? 1 : 2" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keydown.enter)="onQuestionEnter($event)" />
+          @if (!phone()) { <div class="composer-provider"><ng-container [ngTemplateOutlet]="aiSelect" /></div> }
+          <ion-button class="composer-send" fill="solid" color="primary" aria-label="Send" title="Send" [disabled]="sendDisabled()" (click)="submit()"><ion-icon slot="icon-only" name="send-outline" aria-hidden="true" /></ion-button>
+        </div>
+        @if (submitting() && (managed() || !demoProject() || connectionId())) { <ion-button fill="clear" size="small" (click)="cancelRequest()">Cancel request</ion-button> }
+      </div>
+      <ion-toast [isOpen]="attachNoticeOpen()" message="Sorry, not implemented yet. Coming soon!" [duration]="3000" (didDismiss)="attachNoticeOpen.set(false)" />
       </div>
     </ion-toolbar>
   </ion-footer>

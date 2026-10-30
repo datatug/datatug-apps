@@ -309,7 +309,7 @@ describe('ChatPageComponent failed turns', () => {
     expect(card?.querySelector('[aria-label="Managed AI status"]')?.textContent).toContain('Sign in for Managed AI');
     expect(card?.querySelector('[aria-label="AI provider setup"]')?.textContent).toContain('Save and continue');
     expect(text()).toContain('Which table has the most rows?');
-    expect((element.querySelector('.composer-input-item ion-input') as unknown as { disabled?: boolean } | null)?.disabled).toBe(true);
+    expect((element.querySelector('ion-textarea.composer-question') as unknown as { disabled?: boolean } | null)?.disabled).toBe(true);
     expect(text()).not.toContain('Allowance unavailable');
   });
 
@@ -434,6 +434,34 @@ describe('ChatPageComponent failed turns', () => {
     authState.next({ status: 'notAuthenticated' });
     await fixture.whenStable();
     expect(card()?.textContent).toContain('Sign in for Managed AI');
+  });
+
+  it('sends on Enter and leaves Shift+Enter to start a new line', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const submit = vi.spyOn(component, 'submit').mockResolvedValue();
+    await vi.waitFor(() => expect(component.sessionState()).toBe('ready'));
+    component.question.set('Show customers');
+    await fixture.whenStable();
+    const shift = { shiftKey: true, preventDefault: vi.fn() };
+    component.onQuestionEnter(shift as unknown as Event);
+    expect(shift.preventDefault).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    const enter = { shiftKey: false, preventDefault: vi.fn() };
+    component.onQuestionEnter(enter as unknown as Event);
+    expect(enter.preventDefault).toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('says Attach is coming soon, and labels attachments by type with an icon', async () => {
+    await render([]);
+    const component = fixture.componentInstance;
+    const element = fixture.nativeElement as HTMLElement;
+    element.querySelector('.composer-attach')?.dispatchEvent(new Event('click'));
+    await fixture.whenStable();
+    expect(component.attachNoticeOpen()).toBe(true);
+    expect(component.contextIcon('table')).toBe('grid-outline');
+    expect(component.contextIcon('view')).toBe('eye-outline');
   });
 
   it('returns the question to the input on Cancel', async () => {

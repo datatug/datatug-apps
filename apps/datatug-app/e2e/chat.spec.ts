@@ -225,6 +225,13 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await expect(page.getByText('Show last 100 orders')).toHaveCount(0);
 });
 
+test('Attach says it is coming soon', async ({ page }) => {
+  await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
+  await waitForChatRoute(page);
+  await page.locator('ion-footer').getByRole('button', { name: 'Attach' }).click();
+  await expect(page.getByText('Sorry, not implemented yet. Coming soon!')).toBeVisible();
+});
+
 test('composer can add a provider and restore it after reload', async ({ page }) => {
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
   await waitForChatRoute(page);
@@ -243,7 +250,7 @@ test('composer can add a provider and restore it after reload', async ({ page })
   await expect(page.locator('ion-footer').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
   await page.setViewportSize({ width: 390, height: 800 });
   await expect.poll(() => page.locator('ion-footer').evaluate((footer) => {
-    const controls = ['.composer-question ion-input', '.composer-settings ion-button', '.composer-send ion-button'].map((selector) => {
+    const controls = ['.composer-question', '.provider-select', 'ion-button.composer-send'].map((selector) => {
       const element = footer.querySelector(selector);
       if (!element) return null;
       const rect = element.getBoundingClientRect();
@@ -253,12 +260,12 @@ test('composer can add a provider and restore it after reload', async ({ page })
     const [input, dropdown, send] = controls;
     return {
       visible: controls.every((control) => control?.visible === true),
-      // Phones: the question gets the whole first line; Chat settings and Send share the next one.
-      inputFullWidthAbove: !!input && !!dropdown && input.rect.bottom <= dropdown.rect.top && input.rect.width >= 300,
-      providerBeforeSend: !!dropdown && !!send && dropdown.rect.right < send.rect.left,
+      // Phones: the AI dropdown and chips come first; the question and Send share the last line.
+      dropdownAboveInput: !!input && !!dropdown && dropdown.rect.bottom <= input.rect.top,
+      inputBeforeSend: !!input && !!send && input.rect.right <= send.rect.left,
       sendWithinViewport: !!send && send.rect.right <= 390,
     };
-  })).toEqual({ visible: true, inputFullWidthAbove: true, providerBeforeSend: true, sendWithinViewport: true });
+  })).toEqual({ visible: true, dropdownAboveInput: true, inputBeforeSend: true, sendWithinViewport: true });
   const stored = await page.evaluate(() => ({
     providers: JSON.parse(localStorage.getItem('datatug.chat.providers.v1') || '[]') as { id: string; name: string }[],
     selected: localStorage.getItem('datatug.chat.selected-provider.v1'),

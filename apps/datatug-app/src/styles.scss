@@ -504,10 +504,6 @@ sneat-datatug-chat-page {
     }
   }
 
-  .composer-grid ion-row {
-    align-items: center;
-    gap: 0.5rem;
-  }
 
   // One block inside the footer toolbar: iOS lays a toolbar's children out in a row, which squeezed the
   // status text, the composer and the status bar into three narrow columns on phones.
@@ -525,37 +521,10 @@ sneat-datatug-chat-page {
     min-width: 0;
   }
 
-  .composer-question {
-    flex: 1 1 0;
-    min-width: 0;
-  }
 
-  // Opens Chat settings; its label names the environment and connection questions run against.
-  .composer-settings {
-    flex: 0 1 auto;
-    min-width: 0;
-    width: auto;
-    max-width: 40%;
-  }
 
-  .composer-provider {
-    flex: 0 0 auto;
-    width: auto;
-    max-width: none;
-  }
 
-  .composer-settings-button {
-    text-transform: none;
-    margin: 0;
-    min-height: 2.8rem;
-    width: 100%;
-  }
 
-  .composer-settings-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 
   .composer-hint {
     color: var(--dt-text-muted);
@@ -563,54 +532,11 @@ sneat-datatug-chat-page {
     margin: 0 0 0.4rem;
   }
 
-  .composer-send {
-    flex: 0 0 auto;
-    width: auto;
-    max-width: none;
-  }
 
-  .composer-input-item {
-    --background: var(--ion-color-light);
-    --inner-padding-end: 0;
-    --padding-start: 0;
-    border: 1px solid var(--ion-color-light-shade);
-    border-radius: 0.6rem;
 
-    ion-input {
-      --padding-start: 0.75rem;
-      --padding-end: 0.75rem;
-      min-width: 0;
-    }
-  }
 
-  .provider-select {
-    --padding-start: 0.5rem;
-    --padding-end: 0.5rem;
-    background: var(--ion-color-light);
-    border: 1px solid var(--ion-color-light-shade);
-    border-radius: 0.6rem;
-    min-height: 2.8rem;
-    width: 100%;
-  }
-
-  .composer-send ion-button {
-    --padding-start: 0.85rem;
-    --padding-end: 0.85rem;
-    margin: 0;
-    width: 100%;
-  }
 
   @media (max-width: 540px) {
-    // Phones: the question gets the whole first line; everything else shares the next one.
-    .composer-question {
-      flex: 1 1 100%;
-    }
-
-    .composer-settings {
-      flex: 1 1 0;
-      max-width: none;
-    }
-
     .workspace-panel {
       border-left: 0;
       border-top: 1px solid var(--ion-color-light-shade);

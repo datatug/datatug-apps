@@ -9,14 +9,22 @@ import { AgGridReadyDirective } from '@datatug/ag-grid';
 import { AgGridAngular } from 'ag-grid-angular';
 import { type CellClickedEvent, type ColDef, type SelectionChangedEvent } from 'ag-grid-community';
 import {
-  IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonCol, IonContent, IonItemDivider, IonFooter, IonGrid, IonHeader,
+  IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonChip, IonContent, IonItemDivider, IonList, IonFooter, IonHeader,
   IonPopover, IonIcon, IonInput, IonItem, IonLabel, IonMenuButton, IonModal,
-  IonRow, IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToolbar,
+  IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToast, IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import {
   addOutline,
+  bookmarkOutline,
+  checkboxOutline,
+  closeOutline,
+  codeSlashOutline,
   ellipsisVerticalOutline,
+  eyeOutline,
+  folderOutline,
+  gridOutline,
+  listOutline,
   saveOutline,
   sendOutline,
   serverOutline,
@@ -32,7 +40,7 @@ import { ChatJoinChoice, ChatProvider, ChatTurn, CHINOOK_SCHEMA } from '../../..
 import { isJoinedTugQLQuery } from '@dalgo/core';
 import { ChatSession, ChatSessionService } from '../../../chat/chat-session.service';
 import {
-  chatBookmarkRows, ChatBookmark, ChatContextReference, ChatDock, ChatWorkspaceAction, emptyChatWorkspace,
+  chatBookmarkRows, ChatBookmark, ChatContextKind, ChatContextReference, ChatDock, ChatWorkspaceAction, emptyChatWorkspace,
 } from '../../../chat/chat-workspace';
 import { chatTugqlYaml, chatSQLite } from '../../../chat/chat-query-format';
 import { chatErrorView, type ChatErrorView } from '../../../chat/chat-error-message';
@@ -57,6 +65,7 @@ export function providerPresetFromKey(apiKey: string): 'Anthropic' | 'OpenAI' | 
   return undefined;
 }
 
+const phoneQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 540px)') : undefined;
 const pendingQuestionKey = 'datatug.chat.pendingQuestion';
 const pendingQuestionMaxAgeMs = 30 * 60 * 1000;
 
@@ -90,7 +99,18 @@ function writePendingQuestion(url: string | undefined, question: string): void {
   }
 }
 
-addIcons({ addOutline, ellipsisVerticalOutline, saveOutline, sendOutline, serverOutline });
+addIcons({ addOutline, bookmarkOutline, checkboxOutline, closeOutline, codeSlashOutline, ellipsisVerticalOutline, eyeOutline, folderOutline, gridOutline, listOutline, saveOutline, sendOutline, serverOutline });
+
+const contextIcons: Record<ChatContextKind, string> = {
+  project: 'folder-outline',
+  source: 'server-outline',
+  table: 'grid-outline',
+  query: 'code-slash-outline',
+  recordset: 'list-outline',
+  view: 'eye-outline',
+  selection: 'checkbox-outline',
+  bookmark: 'bookmark-outline',
+};
 
 @Component({
   selector: 'sneat-datatug-chat-page',
@@ -99,9 +119,9 @@ addIcons({ addOutline, ellipsisVerticalOutline, saveOutline, sendOutline, server
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     FormsModule, DecimalPipe, NgTemplateOutlet, AgGridAngular, AgGridReadyDirective, IonHeader, IonToolbar, IonButtons, IonMenuButton,
-    IonTitle, IonContent, IonCard, IonCardContent, IonItemDivider, IonFooter, IonModal, IonGrid, IonRow, IonCol,
+    IonTitle, IonContent, IonCard, IonCardContent, IonChip, IonItemDivider, IonFooter, IonList, IonModal,
     IonSelect, IonSelectOption, IonPopover, IonIcon, IonInput, IonButton, IonItem, IonLabel, IonText,
-    IonSpinner, IonSegment, IonSegmentButton, IonTextarea, IonAlert, SneatDatatugPageTitleComponent, RouterLink,
+    IonSpinner, IonSegment, IonSegmentButton, IonTextarea, IonToast, IonAlert, SneatDatatugPageTitleComponent, RouterLink,
   ],
 })
 export class ChatPageComponent {
@@ -250,6 +270,10 @@ export class ChatPageComponent {
     ((this.managed() || !this.demoProject() || !!this.connectionId()) && (!this.projectContext() || !this.connectionId()))
     || this.seedState() !== 'ready' || this.sessionState() !== 'ready' || this.submitting() || this.sessionBusy());
   /** Asking never waits for AI setup: the setup card answers that send. */
+  /** The composer's phone layout moves the AI dropdown into the chip flow, so the template needs to know. */
+  /** Attaching files is planned; until then the button says so. */
+  readonly attachNoticeOpen = signal(false);
+  readonly phone = signal(phoneQuery?.matches ?? false);
   readonly sendDisabled = computed(() => !this.question().trim() || this.submitting() || (!this.aiNeedsSetup() && this.contextBlocked()));
   readonly providerChoice = signal(this.providers.selectedId() || '__managed__');
   readonly providerError = signal<string | undefined>(undefined);
@@ -321,7 +345,10 @@ export class ChatPageComponent {
       const runtime = params.get('aiRuntime') || '';
       if (environment !== this.environment() || connection !== this.connectionId() || runtime !== this.runtimeId()) { this.environment.set(environment); this.connectionId.set(connection); this.runtimeId.set(runtime); this.resetCurrentSession(true); }
     });
+    const onPhoneChange = (event: MediaQueryListEvent) => this.phone.set(event.matches);
+    phoneQuery?.addEventListener('change', onPhoneChange);
     this.destroyRef.onDestroy(() => {
+      phoneQuery?.removeEventListener('change', onPhoneChange);
       this.sessionsNav.request.set(undefined);
       this.sessionsNav.publish(this.projectRef(), this.sessions(), this.activeSessionId(), false, this.router?.url);
       this.requestController?.abort();
@@ -540,6 +567,17 @@ export class ChatPageComponent {
     if (this.managed()) { this.managed.set(false); this.resetCurrentSession(true); }
     this.providers.select(value);
     this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
+  }
+
+  contextIcon(kind: ChatContextKind): string {
+    return contextIcons[kind] ?? 'list-outline';
+  }
+
+  /** Enter sends; Shift+Enter starts a new line. */
+  onQuestionEnter(event: Event): void {
+    if ((event as KeyboardEvent).shiftKey) return;
+    event.preventDefault();
+    if (!this.sendDisabled()) void this.submit();
   }
 
   /** The add and manage entries only open a dialog, so the dropdown goes back to showing the AI in use. */
