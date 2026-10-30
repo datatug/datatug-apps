@@ -1,4 +1,16 @@
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { waitForAngularRoot } from './app-readiness';
+
+export const activeChatRoute = (page: Page): Locator =>
+  page.locator(
+    'ion-router-outlet#main-content > sneat-datatug-chat-page:not(.ion-page-hidden)',
+  );
+
+/** Admit the actual route before its initially loading state can be tested. */
+export async function waitForChatRoute(page: Page): Promise<void> {
+  await waitForAngularRoot(page);
+  await expect(activeChatRoute(page)).toBeVisible();
+}
 
 // These legacy Chat journeys execute Chinook in DALgo/IndexedDB. Supply their
 // local agent's navigation metadata too, so an absent localhost agent does not

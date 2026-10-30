@@ -35,7 +35,7 @@ it('hides and restores the panel after navigation without recreating the router 
         { path: '**', children: [] },
       ]),
       { provide: MenuController, useValue: { close: async () => true } },
-      { provide: ErrorLogger, useValue: {} },
+      { provide: ErrorLogger, useValue: { logError: vi.fn() } },
       {
         provide: SneatAuthStateService,
         useValue: { authStatus: of('authenticated') },

@@ -26,6 +26,7 @@ import {
   signal,
   effect,
   untracked,
+  viewChild,
 } from '@angular/core';
 import {
   AlertController,
@@ -120,8 +121,17 @@ export const QUERYDOCK_WORKSPACE =
 })
 export class App extends LocalWorkspaceController {
   readonly feedbackConfig = QUERYDOCK_FEEDBACK;
-  readonly feedbackAllowed = signal(productFeedbackAllowed(location));
-  readonly feedbackAuthActive = signal(false);
+  private readonly feedbackPageAllowed = signal(
+    productFeedbackAllowed(location),
+  );
+  readonly feedbackAllowed = this.feedbackPageAllowed.asReadonly();
+  private readonly feedbackAuthentication = signal(false);
+  readonly feedbackAuthActive = this.feedbackAuthentication.asReadonly();
+  private readonly feedbackView = viewChild(ImproveItFeedbackComponent);
+  readonly feedbackEligibility = () =>
+    this.feedbackAllowed() &&
+    !this.feedbackAuthActive() &&
+    productFeedbackAllowed(location);
   readonly theme = inject(ThemeService);
   readonly themeLabels = computed(() =>
     this.locale() === 'ru'
@@ -137,7 +147,7 @@ export class App extends LocalWorkspaceController {
   readonly examples = EXAMPLES;
   readonly examplesView = signal(/\/examples\/$/.test(location.pathname));
   readonly homepage = signal(
-    /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+    location.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
       location.pathname,
     ),
   );
@@ -218,11 +228,6 @@ export class App extends LocalWorkspaceController {
   );
   constructor() {
     super(inject(QUERYDOCK_WORKSPACE), inject(AlertController));
-    effect(() =>
-      this.feedbackAllowed.set(
-        productFeedbackAllowed(location, this.snapshot()),
-      ),
-    );
     void this.workspace.initialize().then(() => this.openRoute());
     void this.publication.initialize();
     effect(() => {
@@ -389,7 +394,7 @@ export class App extends LocalWorkspaceController {
   }
   @HostListener('window:hashchange')
   onQueryHashChange(): void {
-    this.feedbackAllowed.set(productFeedbackAllowed(location, this.snapshot()));
+    this.updateFeedbackAllowed();
     if (
       sourceAddress(location.href) === this.#querySource &&
       this.#queryRouteReady
@@ -533,9 +538,9 @@ export class App extends LocalWorkspaceController {
     super.selectFiddle(id);
     this.reconcileQuerySelection(before);
   }
-  override async deleteFiddle(): Promise<void> {
+  override async deleteFiddle(id = this.workspace.drafts.activeDraft().id): Promise<void> {
     const before = this.querySelectionKey();
-    await super.deleteFiddle();
+    await super.deleteFiddle(id);
     this.reconcileQuerySelection(before);
   }
   override async importFile(
@@ -567,7 +572,7 @@ export class App extends LocalWorkspaceController {
     const authQueryId = this.snapshot().activeQueryId;
     let removedQuery = false;
     this.#authActive = true;
-    this.feedbackAuthActive.set(true);
+    this.setFeedbackAuthentication(true);
     try {
       const q = fragmentValues(location.hash, 'q');
       if (
@@ -594,7 +599,7 @@ export class App extends LocalWorkspaceController {
       return await this.#login(this.locale());
     } finally {
       this.#authActive = false;
-      this.feedbackAuthActive.set(false);
+      this.setFeedbackAuthentication(false);
       if (
         (removedQuery || this.snapshot().activeQueryId !== authQueryId) &&
         sourceAddress(location.href) === authSource &&
@@ -603,45 +608,56 @@ export class App extends LocalWorkspaceController {
         this.writeQueryFragment();
     }
   }
+  private setFeedbackAuthentication(active: boolean): void {
+    this.feedbackAuthentication.set(active);
+    if (active) this.feedbackView()?.cancel();
+  }
+  private updateFeedbackAllowed(): void {
+    const allowed = productFeedbackAllowed(location);
+    this.feedbackPageAllowed.set(allowed);
+    if (!allowed) this.feedbackView()?.cancel();
+  }
   private applyLocalRoute(): void {
-    this.feedbackAllowed.set(productFeedbackAllowed(location, this.snapshot()));
+    this.updateFeedbackAllowed();
     this.websiteAnalytics.updateRoute();
     const match = /^\/(en|ru)\//.exec(location.pathname);
-    if (match) {
-      this.locale.set(match[1] as 'en' | 'ru');
-      document.documentElement.lang = match[1];
-    }
-    if (match) {
-      document
-        .querySelector('link[rel="canonical"]')
-        ?.setAttribute('href', `https://querydock.run${location.pathname}`);
-      for (const alternate of document.querySelectorAll(
-        'link[rel="alternate"][hreflang]',
-      )) {
-        const language = alternate.getAttribute('hreflang');
-        if (language === 'en' || language === 'ru')
-          alternate.setAttribute(
-            'href',
-            `https://querydock.run${location.pathname.replace(/^\/(en|ru)\//, `/${language}/`)}`,
-          );
+    const home = location.pathname === '/' || /^\/(en|ru)\/$/.test(location.pathname);
+    if (match || location.pathname === '/') {
+      this.locale.set(match?.[1] === 'ru' ? 'ru' : 'en');
+      document.documentElement.lang = this.locale();
+      const canonical = home && this.locale() === 'en' ? '/' : location.pathname;
+      const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+        ?? document.head.appendChild(document.createElement('link'));
+      canonicalLink.rel = 'canonical';
+      canonicalLink.href = `https://querydock.run${canonical}`;
+      for (const language of ['en', 'ru', 'x-default']) {
+        const alternate = document.querySelector<HTMLLinkElement>(`link[rel="alternate"][hreflang="${language}"]`)
+          ?? document.head.appendChild(document.createElement('link'));
+        const targetLocale = language === 'ru' ? 'ru' : 'en';
+        const path = home ? (targetLocale === 'en' ? '/' : '/ru/')
+          : location.pathname.replace(/^\/(en|ru)\//, `/${targetLocale}/`);
+        alternate.rel = 'alternate';
+        alternate.hreflang = language;
+        alternate.href = `https://querydock.run${path}`;
       }
-      document
-        .querySelector('meta[property="og:url"]')
-        ?.setAttribute('content', `https://querydock.run${location.pathname}`);
+      const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]')
+        ?? document.head.appendChild(document.createElement('meta'));
+      ogUrl.setAttribute('property', 'og:url');
+      ogUrl.content = `https://querydock.run${canonical}`;
     }
     this.examplesView.set(/\/examples\/$/.test(location.pathname));
-    this.homepage.set(
-      /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
-        location.pathname,
-      ),
-    );
+    this.homepage.set(home || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(location.pathname));
+    const engine = /^\/(en|ru)\/sql\/(postgres|sqlite|duckdb)\/run\/$/.exec(location.pathname)?.[2];
+    const engineName = engine === 'postgres' ? 'PostgreSQL' : engine === 'sqlite' ? 'SQLite' : 'DuckDB';
     document.title = this.examplesView()
-      ? this.locale() === 'ru'
-        ? 'Примеры SQL — QueryDock'
-        : 'SQL examples — QueryDock'
-      : this.locale() === 'ru'
-        ? 'QueryDock — ваша гавань для SQL'
-        : 'QueryDock — your harbour for SQL';
+      ? this.locale() === 'ru' ? 'Бесплатные примеры SQL — QueryDock' : 'Free SQL examples — QueryDock'
+      : engine
+        ? this.locale() === 'ru' ? `${engineName} — бесплатная SQL-песочница QueryDock` : `Free ${engineName} playground — QueryDock`
+        : this.locale() === 'ru' ? 'Бесплатная SQL-песочница — QueryDock' : 'Free SQL playground — QueryDock';
+    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]')
+      ?? document.head.appendChild(document.createElement('meta'));
+    ogTitle.setAttribute('property', 'og:title');
+    ogTitle.content = document.title;
   }
   navigateLocal(examples: boolean, locale = this.locale()): void {
     // Retain all raw buffers in this mounted controller; no document reload.
@@ -649,7 +665,8 @@ export class App extends LocalWorkspaceController {
     this.#publicReadController?.abort();
     this.#handoffGeneration++;
     this.#handoffController?.abort();
-    history.pushState(null, '', `/${locale}/${examples ? 'examples/' : ''}`);
+    const path = examples ? `/${locale}/examples/` : locale === 'en' ? '/' : '/ru/';
+    history.pushState(null, '', path);
     this.applyLocalRoute();
     this.acceptQueryRoute();
   }

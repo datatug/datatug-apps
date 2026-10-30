@@ -39,7 +39,8 @@ class PrivateCoreWorkflowTests(unittest.TestCase):
                 for step in re.split(r"(?m)(?=^      - )", job):
                     if "gh release download" in step:
                         self.assertNotIn(TOKEN_ENV, step)
-        self.assertEqual(count, 11)
+        # 12: e2e-browser-providers also builds/serves the app.
+        self.assertEqual(count, 12)
 
     def test_artifact_action_requests_only_core_read_permissions(self):
         action = (ROOT / ".github/actions/private-core-artifact/action.yml").read_text()

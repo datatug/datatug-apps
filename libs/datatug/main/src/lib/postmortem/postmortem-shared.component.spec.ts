@@ -60,6 +60,14 @@ describe('isolated public report rendering', () => {
     );
     expect(host.nativeElement.querySelector('img')).toBeNull();
     expect(host.nativeElement.textContent).not.toContain('private');
+    const link: HTMLAnchorElement = host.nativeElement.querySelector('a');
+    expect(link.textContent).toBe('Feedback on DataTug (opens separately)');
+    expect(link.getAttribute('href')).toBe('https://datatug.app/');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener noreferrer');
+    expect(link.referrerPolicy).toBe('no-referrer');
+    expect(link.outerHTML).not.toContain(token);
+    expect(host.nativeElement.querySelector('script, iframe')).toBeNull();
   });
   it('uses a generic unavailable state on revoked or expired capability', async () => {
     const host = TestBed.createComponent(PostmortemSharedComponent);

@@ -44,7 +44,7 @@ export function createHandler(scriptHashes = []) {
         });
       const url = new URL(request.url);
       const localized =
-        /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
+        url.pathname === '/' || /^\/(en|ru)\/(?:examples\/|sql\/(?:postgres|sqlite|duckdb)\/run\/)?$/.test(
           url.pathname,
         );
       const publicRoute =
@@ -61,7 +61,7 @@ export function createHandler(scriptHashes = []) {
         (!!publicRoute &&
           (!publicRoute[1] || Number.isSafeInteger(Number(publicRoute[1]))));
       const website =
-        /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname) && !url.search;
+        (url.pathname === '/' || /^\/(en|ru)\/(?:examples\/)?$/.test(url.pathname)) && !url.search;
       if (localized || sql) {
         url.pathname = localized
           ? `${url.pathname}index.html`

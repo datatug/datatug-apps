@@ -1,6 +1,6 @@
 import type { AppliedEvidenceRequest } from '../evidence/applied-evidence';
 import type { IQueryDef } from '../models/definition/query-def';
-import type { ExecutionBindingOrigin, TypedValue } from '@sneat/datatug-semantic';
+import type { ExecutionBindingOrigin, Limitation, TypedValue } from '@sneat/datatug-semantic';
 import { isLocalProjectRef, type IProjectRef } from '../core/project-context';
 import type { OvdbConnection } from '../ovdb/ovdb-connection';
 import { QueryType } from '../models/definition/query-def';
@@ -8,6 +8,8 @@ import type { FederatedQueryMode, FederatedQueryProgress, FederatedQueryResult }
 import type { FederatedRunExtras, LocalResultRef } from './federated-query.service';
 import type { RunQueryRequest } from '@sneat/datatug-semantic';
 import type { HostedQueryResponse } from '../detective/detective-client.service';
+import type { BrowserProviderRuntimeBinding } from './browser-provider-contract';
+import { cloneBrowserProviderRuntimeBinding } from './browser-provider-contract';
 
 /** Client-authored admission failure whose message is safe to show in a board card. */
 export class QueryDispatchError extends Error {}
@@ -20,7 +22,8 @@ export type QueryRuntimeTarget =
   | { readonly kind: 'ovdb-connection'; readonly connectionId: string; readonly databaseId: string }
   | { readonly kind: 'browser-sqlite' }
   /** TugQL read in the browser on the app's own signed-in Firebase session. */
-  | { readonly kind: 'browser-firestore' };
+  | { readonly kind: 'browser-firestore' }
+  | { readonly kind: 'browser-provider' };
 
 export interface QueryDispatchRequest {
   readonly evidence?: AppliedEvidenceRequest;
@@ -37,6 +40,11 @@ export interface QueryDispatchRequest {
   readonly hostedInputs?: Readonly<Record<string, TypedValue>>;
   /** Explicit runtime object selected by the open database session; its fetch stays request-owned. */
   readonly runtimeBinding?: OvdbConnection;
+  /**
+   * Provider-owned browser runtime selected by an open, device-local profile.
+   * Its executor (and memory-only credentials) stays request-owned.
+   */
+  readonly browserProviderRuntime?: BrowserProviderRuntimeBinding;
   /** Opaque identity of a currently registered provider-owned browser runtime. */
   readonly runtimeSelectionId?: string;
   /** Explicit runtime object selected by the open database session; its fetch stays request-owned. */
@@ -90,7 +98,24 @@ export interface QueryDispatchPlan {
   readonly target: QueryRuntimeTarget;
   readonly environment?: string;
   readonly runtimeBinding?: OvdbConnection;
+  readonly browserProviderRuntime?: BrowserProviderRuntimeBinding;
   readonly runtimeSelectionId?: string;
+}
+
+/**
+ * One atomic page read. Rows and the session's current continuation state travel
+ * together, so a caller can never infer completion from a short page alone: a
+ * safety budget discovered while fetching this page reports its own truncation.
+ */
+export interface QueryResultPage {
+  readonly rows: readonly (readonly TypedValue[])[];
+  /** `true` when another logical page exists or the provider can still continue. */
+  readonly hasMore: boolean;
+  /** `true` when a safety budget or a non-continuable provider withheld rows. */
+  readonly truncated: boolean;
+  /** The admitted total when this is the last readable page. */
+  readonly totalRows?: number;
+  readonly limitations: readonly Limitation[];
 }
 
 export interface QueryExecutionSession {
@@ -98,7 +123,15 @@ export interface QueryExecutionSession {
   readonly hostedResponse?: Promise<HostedQueryResponse>;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
+  /** Row-only compatibility path for providers and history callers without page metadata. */
   getPage?(index: number, resultSet?: string, localResult?: LocalResultRef): Promise<TypedValue[][]>;
+  /** Additive atomic page read; runtime sessions that can describe continuation truthfully implement it. */
+  getPageWithMetadata?(index: number, resultSet?: string, localResult?: LocalResultRef): Promise<QueryResultPage>;
+  /**
+   * Aborts only the later-page read in flight. The session and the provider
+   * cursor it retained stay usable, so the same page can be retried.
+   */
+  abortPage?(): void;
   continueSource?(sourceId: string, limit: number, offset: number): Promise<FederatedQueryResult>;
   associateLocalResult?(projectRef: IProjectRef, queryId: string, result: LocalResultRef): Promise<void>;
 }
@@ -108,7 +141,7 @@ export function captureQueryDispatchRequest(
 ): QueryDispatchRequest {
   if (!request.projectRef || !request.definition)
     throw new QueryDispatchError('A project reference and query definition are required to run this query.');
-  const { signal, runtimeBinding, federationRun, onDispatched, browserSqliteSession, ...snapshot } = request;
+  const { signal, runtimeBinding, browserProviderRuntime, federationRun, onDispatched, browserSqliteSession, ...snapshot } = request;
   const captured = structuredClone({
     ...snapshot,
     projectRef: request.projectRef,
@@ -122,6 +155,9 @@ export function captureQueryDispatchRequest(
       descriptor: Object.freeze(structuredClone(runtimeBinding.descriptor)),
     })
     : undefined;
+  const capturedProvider = browserProviderRuntime
+    ? cloneBrowserProviderRuntimeBinding(browserProviderRuntime)
+    : undefined;
   const capturedRun = federationRun ? Object.freeze({
     ...federationRun,
     ...(federationRun.extras ? { extras: Object.freeze({
@@ -134,6 +170,7 @@ export function captureQueryDispatchRequest(
   return Object.freeze({
     ...captured,
     ...(capturedBinding ? { runtimeBinding: capturedBinding } : {}),
+    ...(capturedProvider ? { browserProviderRuntime: capturedProvider } : {}),
     ...(capturedRun ? { federationRun: capturedRun } : {}),
     ...(onDispatched ? { onDispatched } : {}),
     // A live session object (worker, cached bytes): passed by reference, never cloned.
@@ -161,6 +198,7 @@ export function resolveQueryDispatchPlan(
     target: Object.freeze(structuredClone(target)),
     ...(request.environment ? { environment: request.environment } : {}),
     ...(request.runtimeBinding ? { runtimeBinding: request.runtimeBinding } : {}),
+    ...(request.browserProviderRuntime ? { browserProviderRuntime: request.browserProviderRuntime } : {}),
     ...(request.runtimeSelectionId ? { runtimeSelectionId: request.runtimeSelectionId } : {}),
   });
 }
@@ -168,7 +206,7 @@ export function resolveQueryDispatchPlan(
 /** Saved-query servers admit source IDs from their own project/environment bindings. */
 export function serverOwnsSourceAdmission(request: QueryDispatchRequest): boolean {
   if (request.target) return request.target.kind === 'hosted-cloud' || request.target.kind === 'local-agent';
-  if (request.runtimeBinding || request.runtimeSelectionId) return false;
+  if (request.runtimeBinding || request.browserProviderRuntime || request.runtimeSelectionId) return false;
   return request.projectRef.storeId === 'firestore' && !!request.projectRef.spaceID ||
     isLocalProjectRef(request.projectRef);
 }
@@ -179,7 +217,7 @@ export function serverOwnsSourceAdmission(request: QueryDispatchRequest): boolea
  * only fail with "Choose a supported execution target".
  */
 export function hasRuntimeTargetWithoutConnection(request: QueryDispatchRequest): boolean {
-  if (request.target || request.runtimeSelectionId) return true;
+  if (request.target || request.runtimeSelectionId || request.browserProviderRuntime) return true;
   try {
     inferRuntimeTarget(undefined, request);
     return true;
@@ -192,6 +230,7 @@ function inferRuntimeTarget(
   connection: QueryConnectionDescriptor | undefined,
   request: QueryDispatchRequest,
 ): QueryRuntimeTarget {
+  if (request.browserProviderRuntime) return { kind: 'browser-provider' };
   if (request.runtimeBinding) return {
     kind: 'ovdb-connection',
     connectionId: request.runtimeBinding.id,
@@ -214,10 +253,13 @@ function validateRuntimeTarget(
   request: QueryDispatchRequest,
 ): void {
   if (request.definition.targets?.length &&
-    (target.kind === 'browser-sqlite' || target.kind === 'browser-firestore' || target.kind === 'ovdb-connection' || target.kind === 'ovdb-federation'))
+    (target.kind === 'browser-sqlite' || target.kind === 'browser-firestore' || target.kind === 'browser-provider' ||
+      target.kind === 'ovdb-connection' || target.kind === 'ovdb-federation'))
     throw new QueryDispatchError('This saved query has legacy target settings that this browser runtime cannot apply. Choose its agent runtime.');
   if (request.definition.federation && target.kind !== 'ovdb-federation' && target.kind !== 'hosted-cloud' && target.kind !== 'local-agent')
     throw new QueryDispatchError('This saved query is a federation plan and cannot be sent to this browser runtime.');
+  if (target.kind !== 'browser-provider' && request.browserProviderRuntime)
+    throw new QueryDispatchError('A browser provider runtime can only run a browser provider execution plan.');
   if (connection) {
     if (!request.environment && (connection.environment !== undefined || connection.environments !== undefined))
       throw new QueryDispatchError('Select an environment for this saved connection before running the query.');
@@ -239,6 +281,26 @@ function validateRuntimeTarget(
     if (request.definition.request.queryType !== QueryType.TugQL)
       throw new QueryDispatchError('A Firestore connection runs TugQL queries only.');
     return;
+  }
+  if (target.kind === 'browser-provider') {
+    const binding = request.browserProviderRuntime;
+    if (!binding) throw new QueryDispatchError('The selected browser provider runtime is unavailable. Open its profile again.');
+    if (!request.environment)
+      throw new QueryDispatchError('Select an environment for this browser provider profile.');
+    if (!request.principal)
+      throw new QueryDispatchError('Browser provider execution requires a signed-in principal.');
+    if (binding.scope.principal !== request.principal ||
+      binding.scope.environment !== request.environment ||
+      binding.scope.projectRef.storeId !== request.projectRef.storeId ||
+      binding.scope.projectRef.projectId !== request.projectRef.projectId ||
+      (binding.scope.projectRef.spaceID ?? '') !== (request.projectRef.spaceID ?? '') ||
+      (binding.scope.projectRef.branch ?? '') !== (request.projectRef.branch ?? '') ||
+      (binding.scope.projectRef.projectApi ?? '') !== (request.projectRef.projectApi ?? ''))
+      throw new QueryDispatchError('The selected browser provider runtime belongs to another principal, project or environment.');
+    if (request.definition.request.queryType !== QueryType.TugQL)
+      throw new QueryDispatchError('This browser provider runtime supports structured TugQL queries only.');
+    if (Object.keys(request.parameters ?? {}).length || (request.definition.parameters?.length ?? 0) > 0)
+      throw new QueryDispatchError('This browser provider query requires parameter binding support that is not available in this runtime.');
   }
   if (target.kind === 'hosted-cloud' && (!request.projectRef.spaceID || !request.environment))
     throw new QueryDispatchError('Hosted execution requires a shared cloud project and selected environment.');

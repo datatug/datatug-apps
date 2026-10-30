@@ -6,7 +6,7 @@ overrides:
   'nx>undici': 8.12.3
   # Dependabot #97 (high), #95: @firebase/firestore (latest 4.19.0) pins @grpc/grpc-js ~1.9.0.
   '@firebase/firestore>@grpc/grpc-js': ^1.14.6
-  # Dependabot #6: @dalgo/core (dal-go/dalgo-js@99165e9) pins yaml 2.8.2 exactly (runtime,
+  # Dependabot #6: @dalgo/core (dal-go/dalgo-js@c2754fb) pins yaml 2.8.2 exactly (runtime,
   # via @dalgo/ovdb and @openvaultdb/inprocess); drop once dalgo-js bumps it.
   'yaml@>=2.0.0 <2.8.3': 2.9.1
   # Dependabot #136 (high), #133 #138 #140 #141: @angular/build 22.2.3 and 22.2.4 pin vite 8.3.0
@@ -24,6 +24,10 @@ packages:
 # pnpm 10+ reads settings from here (the package.json "pnpm" field is no longer read).
 # Allow these dependencies to run their install/build scripts.
 allowBuilds:
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb': true
+  '@dal-go/dalgo2libsql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql': true
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest': true
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime': true
   '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7': true
   '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb': true
   '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql': true
