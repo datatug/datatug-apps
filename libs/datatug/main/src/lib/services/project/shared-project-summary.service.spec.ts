@@ -162,6 +162,40 @@ describe('shared metadata auth and scope isolation', () => {
       expect(states).toEqual(['pending', 'ready']);
     });
 
+    it('restarts only the quiet re-check when another same-user token arrives during it', () => {
+      const alice = { uid: 'alice', providerId: 'google.com' };
+      const replies: Subject<unknown>[] = [];
+      let first = true;
+      backendSummary = vi.fn(() => {
+        if (first) {
+          first = false;
+          return of({ id: 'same', title: 'Before', access: 'private', dedicatedSpace: true });
+        }
+        const reply = new Subject<unknown>();
+        replies.push(reply);
+        return reply;
+      });
+      const states: string[] = [];
+      const titles: (string | undefined)[] = [];
+      service.watchStatus(a).subscribe((v) => {
+        states.push(v.status);
+        if (v.status === 'ready') titles.push(v.summary.title);
+      });
+      streams[0].error({ code: 'permission-denied' });
+      expect(states).toEqual(['pending', 'ready']);
+      // A refresh starts the quiet re-check; a forced refresh (after a 401) lands before it answers.
+      emitAuthTokenRefresh(auth, alice, 't2', 't1');
+      emitAuthTokenRefresh(auth, alice, 't3', 't2');
+      expect(replies).toHaveLength(2);
+      expect(replies[0].observed).toBe(false);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(states).toEqual(['pending', 'ready']);
+      replies[1].next({ id: 'same', title: 'After', access: 'private', dedicatedSpace: true });
+      // One final answer, and no pending in between.
+      expect(states).toEqual(['pending', 'ready', 'ready']);
+      expect(titles).toEqual(['Before', 'After']);
+    });
+
     it('surfaces failed when the backend refuses the re-read at refresh time (revoked access)', () => {
       const alice = { uid: 'alice', providerId: 'google.com' };
       let refused = false;
