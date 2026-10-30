@@ -9,13 +9,14 @@ import { reportProblems } from './assert-playwright-report.mjs';
 
 const stats = (over) => ({ stats: { expected: 3, skipped: 0, unexpected: 0, flaky: 0, ...over }, errors: [] });
 
-test('the exact expected pass count is the only clean report', () => {
+test('the minimum pass count or more is clean', () => {
   assert.deepEqual(reportProblems(stats({}), 3), []);
+  assert.deepEqual(reportProblems(stats({ expected: 7 }), 3), []);
 });
 
 test('a spec that skipped itself fails', () => {
   assert.deepEqual(reportProblems(stats({ expected: 0, skipped: 3 }), 3), [
-    '0 tests passed, 3 must',
+    '0 tests passed, at least 3 must',
     '3 tests skipped, 0 allowed',
   ]);
 });
