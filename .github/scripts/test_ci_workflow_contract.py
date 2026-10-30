@@ -7,6 +7,7 @@ prerequisites, never uploads fixture ownership/credentials, and is required
 by deploy-gate.
 """
 
+import importlib.util
 import re
 from pathlib import Path
 import unittest
@@ -33,11 +34,11 @@ class BrowserProviderLaneContractTest(unittest.TestCase):
         cls.job = job_block(cls.workflow, JOB)
         cls.gate = job_block(cls.workflow, "deploy-gate")
 
-    def test_lane_waits_for_preflight_and_build_under_the_e2e_policy(self) -> None:
+    def test_lane_waits_for_preflight_and_bundles_under_the_e2e_policy(self) -> None:
         needs = re.search(r"^    needs:\s*\[([^\]]+)\]", self.job, re.MULTILINE)
         self.assertIsNotNone(needs, "the lane must declare needs")
         declared = {entry.strip() for entry in needs.group(1).split(",")}
-        self.assertTrue({"preflight", "build"} <= declared, declared)
+        self.assertTrue({"preflight", "app-bundles"} <= declared, declared)
         self.assertIn("needs.preflight.outputs.e2e != 'false'", self.job)
         self.assertIn("if: ${{ !cancelled()", self.job)
         self.assertNotRegex(self.job, re.compile(r"^    if: .*always\(\)", re.MULTILINE))
@@ -104,6 +105,46 @@ class BrowserProviderLaneContractTest(unittest.TestCase):
         self.assertIn("--arg l \"$lane\"", gate_step)
         self.assertIn(".[$l].result", gate_step)
         self.assertIn("== success", gate_step)
+
+
+class OneWorkflowOnMergeTest(unittest.TestCase):
+    def test_only_ci_starts_from_a_merge_to_main(self) -> None:
+        for path in WORKFLOW.parent.glob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            on_block = text[text.index("\non:\n") : text.index("\njobs:\n")]
+            if path != WORKFLOW:
+                self.assertNotIn("\n  push:", on_block, path.name)
+                if "workflow_run:" in on_block:
+                    self.assertIn("branches-ignore: [main]", on_block, path.name)
+
+
+class PathLanesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location("ci_path_lanes", WORKFLOW.parents[1] / "scripts" / "ci-path-lanes.py")
+        cls.lanes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.lanes)
+
+    def test_paths_select_their_lane_on_push(self) -> None:
+        self.assertEqual(
+            self.lanes.decide("push", "", ["landings/incidentius/src/a.ts", "libs/datatug/main/src/lib/ovdb/x.ts"]),
+            {"adventureworks": True, "postgres_ovdb": True, "incidentius": True},
+        )
+        self.assertEqual(
+            self.lanes.decide("push", "", ["README.md"]),
+            {"adventureworks": False, "postgres_ovdb": False, "incidentius": False},
+        )
+
+    def test_a_pull_request_never_reaches_the_live_api_or_deploys(self) -> None:
+        decided = self.lanes.decide("pull_request", "", None)
+        self.assertEqual(decided, {"adventureworks": True, "postgres_ovdb": False, "incidentius": False})
+
+    def test_an_unknown_push_diff_fails_open_and_manual_runs_pick_one_lane(self) -> None:
+        self.assertTrue(self.lanes.decide("push", "", None)["incidentius"])
+        self.assertEqual(
+            self.lanes.decide("workflow_dispatch", "e2e-postgres-ovdb", []),
+            {"adventureworks": False, "postgres_ovdb": True, "incidentius": False},
+        )
 
 
 if __name__ == "__main__":
