@@ -218,6 +218,65 @@ async function harness(
   };
 }
 
+describe('pending GitHub setups belong to the GitHub store', () => {
+  const settle = async (h: { fixture: { detectChanges(): void; whenStable(): Promise<unknown> } }) => {
+    h.fixture.detectChanges();
+    await h.fixture.whenStable();
+  };
+  const text = (h: { fixture: { nativeElement: HTMLElement } }) => h.fixture.nativeElement.textContent ?? '';
+
+  it('makes no call and shows nothing on the default Cloud store', async () => {
+    const h = await harness();
+    await settle(h);
+    expect(h.component.store()).toBe('cloud');
+    expect(h.pendingGithubProjectSetups).not.toHaveBeenCalled();
+    expect(text(h)).not.toContain('Pending GitHub project setups');
+  });
+
+  it('loads them when the address opens the form on the GitHub store', async () => {
+    const h = await harness(false, { store: 'github' });
+    await settle(h);
+    expect(h.pendingGithubProjectSetups).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads them once, when the user switches to GitHub and back and forth', async () => {
+    const h = await harness();
+    await settle(h);
+    h.component.storeChanged('github');
+    await settle(h);
+    h.component.storeChanged('cloud');
+    await settle(h);
+    h.component.storeChanged('github');
+    await settle(h);
+    expect(h.pendingGithubProjectSetups).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask for a signed-out visitor who picks GitHub', async () => {
+    const h = await harness(false, { store: 'github' }, false);
+    await settle(h);
+    expect(h.pendingGithubProjectSetups).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing a failure on the GitHub store and drops it from the Cloud store', async () => {
+    const h = await harness(false, { store: 'github' });
+    h.pendingGithubProjectSetups.mockReturnValue(throwError(() => ({ status: 503 })));
+    await settle(h);
+    expect(text(h)).toContain('Pending GitHub project setups could not be loaded');
+    h.component.storeChanged('cloud');
+    await settle(h);
+    expect(text(h)).not.toContain('Pending GitHub project setups');
+  });
+
+  it('keeps setups it already found listed after a switch back to Cloud', async () => {
+    const h = await harness(false, { store: 'github' });
+    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    await settle(h);
+    h.component.storeChanged('cloud');
+    await settle(h);
+    expect(text(h)).toContain('Pending GitHub project setups');
+  });
+});
+
 describe('the primary submit sits right under the form', () => {
   const submit = (h: { fixture: { nativeElement: HTMLElement } }) =>
     h.fixture.nativeElement.querySelector('[data-testid=new-project-submit]') as HTMLElement | null;

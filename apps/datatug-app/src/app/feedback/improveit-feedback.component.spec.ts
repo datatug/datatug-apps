@@ -9,6 +9,12 @@ import {
   ImproveItFeedbackComponent,
 } from '@datatug/product-profiles';
 
+function datatugFeedback() {
+  const feedback = PRODUCT_PROFILES.datatug.feedback;
+  if (!feedback) throw new Error('the DataTug profile has no feedback config');
+  return feedback;
+}
+
 const source = readFileSync(
   resolve(
     process.cwd(),
@@ -242,8 +248,7 @@ it.each(['disabled', 'app', 'origin'] as const)(
     const fixture = create();
     await fixture.whenStable();
     fixture.nativeElement.querySelector('button').click();
-    const original = PRODUCT_PROFILES.datatug.feedback;
-    if (!original) throw new Error('Product feedback configuration is missing');
+    const original = datatugFeedback();
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else
       fixture.componentRef.setInput(
@@ -298,7 +303,7 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else if (change === 'config')
       fixture.componentRef.setInput('config', {
-        ...original,
+        ...datatugFeedback(),
         app: 'changed-app',
       });
     else allowed = false;

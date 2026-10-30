@@ -1,4 +1,5 @@
 import {
+  DestroyRef,
   ChangeDetectionStrategy,
   Component,
   computed,
@@ -7,7 +8,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { IonButton } from '@ionic/angular/ion-button';
 import { IonCard } from '@ionic/angular/ion-card';
@@ -19,7 +20,7 @@ import { IonLabel } from '@ionic/angular/ion-label';
 import { IonSkeletonText } from '@ionic/angular/ion-skeleton-text';
 import { IonTitle } from '@ionic/angular/ion-title';
 import { IonToolbar } from '@ionic/angular/ion-toolbar';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { InviteService } from '@sneat/extension-contactus';
 import type { IJoinSpaceInfoResponse } from '@sneat/extension-contactus-contract';
 import type { IProjectInvite, JoinEligibility } from '@sneat/datatug-main';
@@ -30,7 +31,15 @@ import {
   joinPageRefusal,
 } from './join-project-api';
 import { projectUrl } from '@datatug/project-address';
-import { Subscription } from 'rxjs';
+import {
+  Subscription,
+  catchError,
+  first,
+  map,
+  of,
+  switchMap,
+  timeout,
+} from 'rxjs';
 import {
   forgetJoinInvite,
   isJoinId,
@@ -47,6 +56,9 @@ type JoinPageState =
   | 'info-failed'
   | 'joining'
   | 'join-failed';
+
+/** How long the join page waits for the user record before it asks `project_access` instead. */
+const USER_RECORD_WAIT_MS = 5000;
 
 /** `join_info` sends the Space's ID as a top-level `spaceID`; its `space` brief carries no ID. */
 type JoinInfo = IJoinSpaceInfoResponse & { readonly spaceID?: string };
@@ -242,6 +254,8 @@ export class DatatugJoinPageComponent {
   private readonly inviteService = inject(InviteService);
   private readonly sharing = inject(JOIN_PROJECT_API);
   private readonly auth = inject(SneatAuthStateService);
+  private readonly users = inject(SneatUserService);
+  private readonly destroyRef = inject(DestroyRef);
 
   private readonly spaceType: string;
   private readonly inviteID?: string;
@@ -352,18 +366,80 @@ export class DatatugJoinPageComponent {
   /** A member who opens the link again goes straight to the project; anyone else gets the eligibility check. */
   private checkMembership(): void {
     const invite = this.projectInvite();
+    const uid = this.authState()?.user?.uid;
     if (!invite) return;
     this.eligibilityRead?.unsubscribe();
+    const read = new Subscription();
+    this.eligibilityRead = read;
+    read.add(
+      this.users.userState
+        .pipe(
+          first(
+            (user) =>
+              user.user?.uid === uid &&
+              (user.userRecordStatus === 'ready' ||
+                user.userRecordStatus === 'failed'),
+          ),
+          // A Space missing from a loaded user record is normally not this caller's, so project_access would only
+          // refuse; an unread record proves nothing and still asks. The record can be stale, though. Then: someone who
+          // joined through this invite gets Join, which resumes; the owner or a member from another invite gets
+          // invite_invalid, and checkEligibility asks project_access before showing it.
+          map(
+            (user) =>
+              user.userRecordStatus === 'failed' ||
+              !!user.record?.spaces?.[invite.spaceID],
+          ),
+          timeout({ first: USER_RECORD_WAIT_MS, with: () => of(true) }),
+          switchMap((maybeMember) =>
+            maybeMember
+              ? this.sharing
+                  .projectAccess({
+                    storeId: 'firestore',
+                    spaceID: invite.spaceID,
+                    projectId: invite.projectID,
+                  })
+                  .pipe(
+                    map(() => 'member' as const),
+                    catchError(() => of('denied' as const)),
+                  )
+              : of('not-asked' as const),
+          ),
+          takeUntilDestroyed(this.destroyRef),
+        )
+        .subscribe((membership) => {
+          if (membership === 'member')
+            this.openProject(invite.spaceID, invite.projectID);
+          else this.checkEligibility(membership === 'not-asked');
+        }),
+    );
+  }
+
+  /** A spent or unknown invite, and the user record said "not a member": it may be stale, so ask before refusing. */
+  private confirmNotMember(
+    invite: IProjectInvite,
+    refusal: JoinEligibility,
+  ): void {
     this.eligibilityRead = this.sharing
       .projectAccess({
         storeId: 'firestore',
         spaceID: invite.spaceID,
         projectId: invite.projectID,
       })
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => this.openProject(invite.spaceID, invite.projectID),
-        error: () => this.checkEligibility(),
+        error: () => this.showEligibility(invite, refusal),
       });
+  }
+
+  /** The stored pin goes only when `invite_invalid` is actually shown: a stale record's member is still being asked. */
+  private showEligibility(
+    invite: IProjectInvite,
+    eligibility: JoinEligibility,
+  ): void {
+    if (joinPageRefusal(eligibility)?.reason === 'invite_invalid')
+      forgetJoinInvite(invite.inviteID);
+    this.eligibility.set(eligibility);
   }
 
   private openProject(spaceID: string, projectID: string): void {
@@ -377,20 +453,26 @@ export class DatatugJoinPageComponent {
     );
   }
 
-  protected checkEligibility(): void {
+  protected checkEligibility(membershipNotAsked = false): void {
     const invite = this.projectInvite();
     if (!invite) return;
     this.eligibilityRead?.unsubscribe();
     this.eligibilityFailed.set(false);
     this.eligibility.set(undefined);
-    this.eligibilityRead = this.sharing.joinEligibility(invite).subscribe({
-      next: (eligibility) => {
-        if (joinPageRefusal(eligibility)?.reason === 'invite_invalid')
-          forgetJoinInvite(invite.inviteID);
-        this.eligibility.set(eligibility);
-      },
-      error: () => this.eligibilityFailed.set(true),
-    });
+    this.eligibilityRead = this.sharing
+      .joinEligibility(invite)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (eligibility) => {
+          if (
+            membershipNotAsked &&
+            joinPageRefusal(eligibility)?.reason === 'invite_invalid'
+          )
+            this.confirmNotMember(invite, eligibility);
+          else this.showEligibility(invite, eligibility);
+        },
+        error: () => this.eligibilityFailed.set(true),
+      });
   }
 
   protected signInToJoin(): void {

@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
-import { SneatAuthStateService } from '@sneat/auth-core';
+import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { InviteService } from '@sneat/extension-contactus';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 import { DatatugJoinPageComponent } from './datatug-join-page.component';
@@ -48,6 +48,13 @@ describe('DatatugJoinPageComponent', () => {
     user: { uid: 'u2', isAnonymous: false },
   };
   const signedOut = { status: 'notAuthenticated' };
+  /** A loaded user record for the signed-in caller, listing these Spaces. */
+  const userRecord = (spaces: Record<string, object> = {}) => ({
+    ...signedIn,
+    userRecordStatus: 'ready',
+    record: { spaces },
+  });
+  let userState: BehaviorSubject<unknown>;
 
   const root = () => fixture.nativeElement as HTMLElement;
   const q = (testId: string) =>
@@ -77,6 +84,7 @@ describe('DatatugJoinPageComponent', () => {
     sessionStorage.clear();
     authState = new BehaviorSubject<unknown>(signedOut);
     info = new Subject();
+    userState = new BehaviorSubject<unknown>(userRecord());
     getSpaceJoinInfo.mockImplementation(() => info);
     projectAccess.mockImplementation(() =>
       throwError(() => new HttpErrorResponse({ status: 403 })),
@@ -85,6 +93,7 @@ describe('DatatugJoinPageComponent', () => {
       imports: [DatatugJoinPageComponent],
       providers: [
         { provide: SneatAuthStateService, useValue: { authState } },
+        { provide: SneatUserService, useValue: { userState } },
         {
           provide: JOIN_PROJECT_API,
           useValue: { joinEligibility, joinProject, projectAccess },
@@ -446,8 +455,170 @@ describe('DatatugJoinPageComponent', () => {
     expect(getSpaceJoinInfo).not.toHaveBeenCalled();
   });
 
+  describe('asks project_access only when the caller may be a member', () => {
+    const opened = async (allowed: boolean) => {
+      joinEligibility.mockReturnValue(of({ allowed }));
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+    };
+
+    it('goes straight to the eligibility check when the loaded record does not list the Space', async () => {
+      userState.next(userRecord({ another_space: {} }));
+      await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for the record, without asking anything, while it is still loading', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+      userState.next(userRecord({ space_1: {} }));
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a record that belongs to another account', async () => {
+      userState.next({
+        ...userRecord({ space_1: {} }),
+        user: { uid: 'someone_else', isAnonymous: false },
+      });
+      await opened(true);
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+    });
+
+    it('opens the Overview for a stale record: the owner is refused the invite, and project_access confirms', async () => {
+      projectAccess.mockReturnValueOnce(of({ you: 'owner' }));
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(navigateByUrl).toHaveBeenCalledWith(
+        '/space/space_1/store/firestore/project/project_1/overview',
+      );
+    });
+
+    it('shows the invalid invite when project_access also denies it', async () => {
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.textContent).toContain('no longer valid');
+    });
+
+    const refusedThenAsking = async () => {
+      const access = new Subject<{ you: string }>();
+      projectAccess.mockReturnValueOnce(access);
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'invite_invalid' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      // invite_invalid has come back, and the page has not decided yet: the pin must still be there.
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(q('join-invite-invalid')).toBeNull();
+      expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+      return access;
+    };
+
+    it('keeps the pin for a stale record until project_access confirms, then openProject forgets it', async () => {
+      const access = await refusedThenAsking();
+      access.next({ you: 'viewer' });
+      await fixture.whenStable();
+      expect(navigateByUrl).toHaveBeenCalledWith(
+        '/space/space_1/store/firestore/project/project_1/overview',
+      );
+      expect(q('join-invite-invalid')).toBeNull();
+      expect(recallJoinInvite('invite_1')).toBeUndefined();
+    });
+
+    it('forgets the pin when project_access denies and the refusal shows', async () => {
+      const access = await refusedThenAsking();
+      access.error(new HttpErrorResponse({ status: 403 }));
+      await fixture.whenStable();
+      expect(navigateByUrl).not.toHaveBeenCalled();
+      expect(q('join-invite-invalid')).not.toBeNull();
+      expect(recallJoinInvite('invite_1')).toBeUndefined();
+    });
+
+    it('does not ask project_access for a plan refusal', async () => {
+      joinEligibility.mockReturnValue(
+        of({ allowed: false, reason: 'plan_required' }),
+      );
+      authState.next(signedIn);
+      await create(link, 'pin=1234');
+      info.next(joinInfo);
+      await fixture.whenStable();
+      expect(projectAccess).not.toHaveBeenCalled();
+    });
+
+    it('does nothing after the page is gone, whichever read was pending', async () => {
+      const access = new Subject<{ you: string }>();
+      projectAccess.mockReturnValueOnce(access);
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      userState.next(userRecord({ space_1: {} }));
+      await fixture.whenStable();
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      fixture.destroy();
+      access.next({ you: 'viewer' });
+      expect(navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing when the page is gone before the record loads', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'loading' });
+      await opened(true);
+      fixture.destroy();
+      userState.next(userRecord({ space_1: {} }));
+      expect(projectAccess).not.toHaveBeenCalled();
+      expect(joinEligibility).not.toHaveBeenCalled();
+    });
+
+    it('still asks when the record failed to load, and falls through on the denial', async () => {
+      userState.next({ ...signedIn, userRecordStatus: 'failed' });
+      await opened(true);
+      expect(projectAccess).toHaveBeenCalledTimes(1);
+      expect(joinEligibility).toHaveBeenCalledTimes(1);
+    });
+
+    it('still asks when the record never settles', async () => {
+      vi.useFakeTimers();
+      try {
+        userState.next({ ...signedIn, userRecordStatus: 'loading' });
+        joinEligibility.mockReturnValue(of({ allowed: true }));
+        authState.next(signedIn);
+        const created = create(link, 'pin=1234');
+        await vi.advanceTimersByTimeAsync(0);
+        await created;
+        info.next(joinInfo);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(projectAccess).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(projectAccess).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('opens the Overview straight away for a caller who is already a member', async () => {
     authState.next(signedIn);
+    userState.next(userRecord({ space_1: {} }));
     projectAccess.mockReturnValueOnce(of({ you: 'viewer' }));
     await create(link, 'pin=1234');
     info.next(joinInfo);
