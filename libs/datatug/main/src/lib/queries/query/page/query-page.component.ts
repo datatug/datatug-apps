@@ -2605,7 +2605,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return (
       !!this.project &&
       isSharedProjectRef(this.project.ref) &&
-      this.project.summary?.dedicatedSpace === true &&
+      projectKindOf(this.project) === 'cloud' &&
       this.sharedQuerySaveAllowed() &&
       !!this.queryId &&
       !isDevicePersonalQuery(this.queryId) &&
