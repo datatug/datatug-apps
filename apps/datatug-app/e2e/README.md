@@ -11,6 +11,7 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `build`, `test` | yes | yes | none |
 | `e2e-checkout` | yes, `nx affected` | yes | none |
 | `e2e-cloud-logs` | yes | yes | none |
+| `e2e-first-cloud-project` (real datatug-cloud at `DATATUG_CLOUD_REF`; also manual) | yes, when `datatug-app` is affected or `ci.yml` changed | no, until proven stable; a failure shows on the job only | none: third parties stubbed or from local fixtures |
 | `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
@@ -248,8 +249,10 @@ It owns Auth 9099, Firestore 8180 (`firebase.json`, Java 21), datatug-cloud on 8
 DataTug API base for a page on `localhost`) and the `first-cloud-project-e2e` build on `DATATUG_E2E_FCP_PORT` (4390).
 The page is served on `localhost`, because datatug-cloud admits any `http://localhost:<port>` origin. Without
 `DATATUG_CLOUD_BIN` it is skipped and starts nothing: no server, and no DemoDB fixture or GitHub pin fetch. `DATATUG_FCP_SHOTS=<dir>` saves a screenshot of each stage.
-It is not in CI yet: a job needs a datatug-cloud build at a pinned commit (a private repository: checkout with the CI
-token, Go), Java 21 for the Firestore emulator and the pinned DemoDB fixtures.
+CI runs it in the `e2e-first-cloud-project` job on `DATATUG_CLOUD_REF` (a datatug-cloud commit, set at the top of
+`ci.yml`; bump it deliberately with the app change that needs it). The job fails unless at least seven tests passed and
+none skipped or failed, so losing `DATATUG_CLOUD_BIN` cannot go green. It runs when `datatug-app` is affected or `ci.yml` changed,
+and always on a manual run.
 
 ## Query authoring in mobile WebKit
 

@@ -1,10 +1,12 @@
 import { takeAgentLinkCode } from './app/agent-access/agent-link-code';
+import { sweepExpiredJoinInvites } from './app/join/join-invite-storage';
 import { provideCheckoutPurchaseRecovery } from './app/checkout/checkout-purchase-recovery';
 import { provideSubscriptionSettings } from './app/checkout/subscription-settings-provider';
 import { bootstrapApplication } from '@angular/platform-browser';
 import {
   ErrorHandler,
   inject,
+  provideAppInitializer,
   provideZonelessChangeDetection,
 } from '@angular/core';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
@@ -282,6 +284,8 @@ bootstrapApplication(DatatugAppComponent, {
       provideSneatAnalytics(datatugAppEnvironmentConfig),
       posthogStarted,
     ),
+    // A friend who never returns to a join page must not keep an invite's pin past its age.
+    provideAppInitializer(sweepExpiredJoinInvites),
     TopMenuService,
     TelegramAuthService,
     {

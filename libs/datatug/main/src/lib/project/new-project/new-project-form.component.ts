@@ -7,10 +7,12 @@ import { readGithubProjectCopySource, type GithubProjectCopySource } from './git
 import {
   Component,
   computed,
+  effect,
   Injector,
   ViewChild,
   inject,
   signal,
+  untracked,
   OnInit,
   DestroyRef,
 } from '@angular/core';
@@ -358,6 +360,13 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
 
   constructor() {
+    // GitHub setups matter only once GitHub is the chosen store: creating a DataTug Cloud project never depends on
+    // GitHub being available, so a server without it cannot put a refused call or an error on that path.
+    effect(() => {
+      const actor = this.userID();
+      if (actor && this.store() === 'github')
+        untracked(() => this.loadPendingGithubSetups(actor));
+    });
     const requestedSpaceID = this.route.snapshot.queryParamMap.get('spaceID');
     if (requestedSpaceID && /^[A-Za-z0-9_-]{1,128}$/.test(requestedSpaceID))
       this.requestedSpaceID.set(requestedSpaceID);
@@ -444,7 +453,6 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           this.pendingGithubSetupsTruncated.set(false);
           if (this.store() === 'github') this.loadGithubRepos();
         }
-        if (uid) this.loadPendingGithubSetups(uid);
         this.resolvePendingDraft(uid, state.status);
         this.resumeCloudCreateAfterSignIn();
       });
