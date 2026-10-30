@@ -305,7 +305,9 @@ export class DatatugJoinPageComponent {
   /** Kept for the retry button: a retry must ask project_access before refusing, as the first attempt would have. */
   private membershipUnconfirmed = false;
   /** invite_invalid, while project_access could not confirm it. A retry asks only that: join_eligibility counts a PIN attempt. */
-  private unconfirmedRefusal?: JoinEligibility;
+  private readonly unconfirmedRefusal = signal<JoinEligibility | undefined>(
+    undefined,
+  );
 
   constructor() {
     const snapshot = this.route.snapshot;
@@ -447,7 +449,7 @@ export class DatatugJoinPageComponent {
           if (isProjectAccessRefused(error))
             this.showEligibility(invite, refusal);
           else {
-            this.unconfirmedRefusal = refusal;
+            this.unconfirmedRefusal.set(refusal);
             this.eligibilityFailed.set(true);
           }
         },
@@ -477,9 +479,9 @@ export class DatatugJoinPageComponent {
 
   protected retryEligibility(): void {
     const invite = this.projectInvite();
-    const refusal = this.unconfirmedRefusal;
+    const refusal = this.unconfirmedRefusal();
     if (invite && refusal) {
-      this.unconfirmedRefusal = undefined;
+      this.unconfirmedRefusal.set(undefined);
       this.eligibilityFailed.set(false);
       this.confirmNotMember(invite, refusal);
       return;
@@ -491,7 +493,7 @@ export class DatatugJoinPageComponent {
     const invite = this.projectInvite();
     if (!invite) return;
     this.membershipUnconfirmed = membershipUnconfirmed;
-    this.unconfirmedRefusal = undefined;
+    this.unconfirmedRefusal.set(undefined);
     this.eligibilityRead?.unsubscribe();
     this.eligibilityFailed.set(false);
     this.eligibility.set(undefined);
