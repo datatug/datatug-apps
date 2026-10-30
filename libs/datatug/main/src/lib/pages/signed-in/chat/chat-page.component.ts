@@ -14,9 +14,14 @@ import {
   IonRow, IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { addOutline, ellipsisVerticalOutline, sendOutline } from 'ionicons/icons';
+import {
+  addOutline,
+  ellipsisVerticalOutline,
+  optionsOutline,
+  sendOutline,
+} from 'ionicons/icons';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
-import { ProjectAIService, type ProjectAIContext } from '../../../chat/project-ai.service';
+import { ProjectAIService, defaultsToBrowserSqlite, type ProjectAIContext } from '../../../chat/project-ai.service';
 import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.service';
 import { isChinookChatProject } from '../../../chat/chinook-chat-project';
 import { ChatInterpretService } from '../../../chat/chat-interpret.service';
@@ -42,7 +47,7 @@ type SponsorEligibilityCheck =
   | { readonly kind: 'stale' }
   | { readonly kind: 'denied'; readonly message: string };
 
-addIcons({ addOutline, ellipsisVerticalOutline, sendOutline });
+addIcons({ addOutline, ellipsisVerticalOutline, optionsOutline, sendOutline });
 
 @Component({
   selector: 'sneat-datatug-chat-page',
@@ -93,6 +98,13 @@ export class ChatPageComponent {
   readonly runtimeId = signal(this.route.snapshot.queryParamMap?.get('aiRuntime') || '');
   readonly pinnedBrowserAvailable = computed(() => !!this.projectContext()?.connections.find((item) => item.id === this.connectionId())?.browserFixture);
   readonly serverProject = computed(() => !!this.projectRef() && (isLocalProjectRef(this.projectRef()) || isSharedProjectRef(this.projectRef() as IProjectRef)));
+  /** The default runtime's label: a DataTug Cloud project's pinned DemoDB.dev entry runs in the browser by default. */
+  readonly defaultRuntimeLabel = computed(() => {
+    const ref = this.projectRef();
+    const connection = this.projectContext()?.connections.find((item) => item.id === this.connectionId());
+    if (ref && defaultsToBrowserSqlite(ref as IProjectRef, connection)) return 'Project default (browser SQLite)';
+    return this.serverProject() ? 'Project server (saved queries)' : 'Project default (pinned source)';
+  });
   readonly workingCopies = computed(() => this.projectAssistant.workingCopies(this.projectContext(), this.connectionId()));
   readonly demoProject = computed(() => isChinookChatProject(this.storeId(), this.projectId()));
   private requestController?: AbortController;
@@ -158,6 +170,27 @@ export class ChatPageComponent {
   readonly submitting = signal(false);
   readonly workspaceActionBlocked = computed(() => this.submitting() || this.sessionBusy() || this.sessionState() !== 'ready');
   readonly providerModalOpen = signal(false);
+  /** Chat settings (AI mode, provider, environment, connection, runtime) open in a modal, not the composer footer. */
+  readonly settingsOpen = signal(false);
+  /** The footer's short label for the current AI choice; the button opens Chat settings. */
+  readonly settingsSummary = computed(() =>
+    this.managed() ? 'Managed AI' : this.selectedProvider()?.name || 'Set up AI',
+  );
+  /** Why Send is blocked by a chat setting, shown above the composer with a link to Chat settings. */
+  readonly sendBlockedReason = computed(() => {
+    if (!this.managed() && !this.selectedProvider())
+      return 'Add or choose your own AI provider to send a question.';
+    if (this.managed() && this.signedOut())
+      return 'Sign in to use Managed AI, or choose your own provider.';
+    const context = this.projectContext();
+    if (!context) return '';
+    const connection = this.connectionId();
+    if ((this.managed() || !this.demoProject() || connection) && !connection)
+      return 'Choose a connection to ask about.';
+    if (connection && !this.connectionAvailable(connection))
+      return 'Choose a connection available in the selected environment.';
+    return '';
+  });
   readonly providerChoice = signal(this.providers.selectedId() || '__managed__');
   readonly providerError = signal<string | undefined>(undefined);
   readonly editingId = signal<string | undefined>(undefined);
@@ -378,6 +411,7 @@ export class ChatPageComponent {
     if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.resetCurrentSession(true); return; }
     if (value === '__add_provider__') {
       this.choosePreset('DeepSeek');
+      this.settingsOpen.set(false);
       this.providerModalOpen.set(true);
       this.providerChoice.set('__add_provider__');
       queueMicrotask(() => this.providerChoice.set(this.providers.selectedId() || ''));

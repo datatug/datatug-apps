@@ -10,6 +10,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { of, Subject } from 'rxjs';
 import { QueryType, type IQueryDef, type ITextQueryRequest } from '../models/definition/query-def';
 import { ProjectQueryApiService } from '../services/project/project-query-api.service';
+import { CloudProjectApiService } from '../services/project/cloud-project-api.service';
+import type { IProjectRef } from '../core/project-context';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from './browser-sqlite-query.service';
 import { DetectiveClientService } from '../detective/detective-client.service';
@@ -61,6 +63,7 @@ describe('QueryDispatchService transport boundary', () => {
       { provide: GithubProjectReaderService, useValue: { getRawJson: github } },
       { provide: BrowserSqliteQueryService, useValue: { execute: browser } },
       { provide: DetectiveClientService, useValue: { runHostedQuery: hosted } },
+      { provide: CloudProjectApiService, useValue: { connectionsChanged: new Subject<IProjectRef>() } },
     ] });
     service = TestBed.inject(QueryDispatchService);
     http = TestBed.inject(HttpTestingController);
@@ -962,5 +965,106 @@ describe('bounded board result assembly', () => {
       'incomplete',
     );
     expect(dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('QueryDispatchService Cloud project catalog memo', () => {
+  let service: QueryDispatchService;
+  const catalog = vi.fn();
+  let connectionsChanged: Subject<IProjectRef>;
+  const spaceRef = { storeId: 'firestore', spaceID: 'space-1', projectId: 'p1' };
+  const chinook = { id: 'chinook-sqlite', storage: 'sqlite' };
+  const needing = (connectionId: string): QueryDispatchRequest => ({
+    projectRef: spaceRef,
+    definition: { ...sqlDefinition(), connectionId },
+  });
+
+  beforeEach(() => {
+    catalog.mockReset();
+    connectionsChanged = new Subject<IProjectRef>();
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
+      { provide: GithubProjectReaderService, useValue: { getRawJson: vi.fn() } },
+      { provide: BrowserSqliteQueryService, useValue: { execute: vi.fn() } },
+      { provide: DetectiveClientService, useValue: { runHostedQuery: vi.fn() } },
+      { provide: CloudProjectApiService, useValue: { connectionsChanged: connectionsChanged } },
+    ] });
+    service = TestBed.inject(QueryDispatchService);
+  });
+
+  it('reads the catalog to find a browser Firestore query on a Space project, whose server owns its other sources', async () => {
+    const request = {
+      projectRef: spaceRef,
+      definition: { id: 'mine', title: 'Mine', connectionId: 'datatug', request: { queryType: QueryType.TugQL, text: 'from: x' } },
+    } as Parameters<QueryDispatchService['readsBrowserFirestore']>[0];
+    catalog.mockReturnValue(of({ connections: [{ id: 'datatug', storage: 'firestore' }] }));
+    await expect(service.readsBrowserFirestore(request)).resolves.toBe(true);
+    await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, connectionId: 'other' } })).resolves.toBe(false);
+    catalog.mockClear();
+    await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, federation: {} } as typeof request.definition })).resolves.toBe(false);
+    expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it('drops a project\'s shared catalog read when the Cloud API announces a saved connection, before later listeners read', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    const reread: unknown[] = [];
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(1);
+    // A list that subscribes after the dispatcher re-reads through it and must see a fresh read.
+    connectionsChanged.subscribe(() => void service.connectionCatalog({ projectRef: spaceRef }).then((value) => reread.push(value)));
+    connectionsChanged.next({ ...spaceRef, projectId: 'other' });
+    await Promise.resolve();
+    expect(catalog).toHaveBeenCalledTimes(1);
+    connectionsChanged.next(spaceRef);
+    expect(catalog).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(reread).toHaveLength(2));
+  });
+
+  it('shares one read, and reads again once the project\'s catalog is invalidated', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(catalog).toHaveBeenCalledTimes(1);
+
+    // Another project's invalidation leaves this project's read shared.
+    service.invalidateConnectionCatalog({ ...spaceRef, projectId: 'other' });
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(1);
+
+    service.invalidateConnectionCatalog({ ...spaceRef });
+    await service.connectionCatalog({ projectRef: spaceRef });
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('bypasses a shared read that lacks the wanted connection and reads once more', async () => {
+    catalog
+      .mockReturnValueOnce(of({ connections: [] }))
+      .mockReturnValueOnce(of({ connections: [chinook] }));
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([]);
+    // The memo predates the save: the declaration lookup reads again and finds the new connection.
+    await expect(service.availableWorkingCopies(needing('chinook-sqlite'))).resolves.toEqual([]);
+    expect(catalog).toHaveBeenCalledTimes(2);
+    // The fresh read is shared again.
+    expect(await service.connectionCatalog({ projectRef: spaceRef })).toEqual([chinook]);
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads only once more for a connection that is still missing, and never re-reads a fresh read', async () => {
+    catalog.mockReturnValue(of({ connections: [chinook] }));
+    await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+      .rejects.toThrow('missing or ambiguous');
+    // The first lookup made the read itself: a miss on a fresh read is final.
+    expect(catalog).toHaveBeenCalledTimes(1);
+    await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+      .rejects.toThrow('missing or ambiguous');
+    // A memo hit without the connection: exactly one more read.
+    expect(catalog).toHaveBeenCalledTimes(2);
+    // That read is marked: every further widget asking for the missing connection reuses it.
+    for (let widget = 0; widget < 5; widget++) {
+      await expect(service.availableWorkingCopies(needing('northwind-sqlite')))
+        .rejects.toThrow('missing or ambiguous');
+    }
+    expect(catalog).toHaveBeenCalledTimes(2);
   });
 });

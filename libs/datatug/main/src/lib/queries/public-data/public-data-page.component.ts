@@ -68,6 +68,7 @@ import { saveRuntimePins, runtimePlanIdentity } from './saved-runtime-pins';
     .result-scroll table { border-collapse: collapse; width: max-content; min-width: 100%; }
     .result-scroll th, .result-scroll td { padding: .5rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--ion-border-color, #ddd); min-width: 6rem; max-width: 24rem; overflow-wrap: anywhere; }
     .result-scroll caption { text-align: start; padding: .5rem; }
+    .suggestion { padding: .75rem 0; border-top: 1px solid var(--ion-border-color, #ddd); }
     .result-scroll:focus-visible { outline: 2px solid var(--ion-color-primary); }
   `],
   imports: [

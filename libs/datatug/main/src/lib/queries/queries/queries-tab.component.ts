@@ -4,12 +4,14 @@ import { TitleCasePipe } from '@angular/common';
 import {
   ChangeDetectorRef,
   Component,
+  computed,
   effect,
   inject,
   Injector,
   input,
   model,
   signal,
+  viewChild,
 } from '@angular/core';
 import {
   IonBadge,
@@ -20,6 +22,7 @@ import {
   IonItem,
   IonItemDivider,
   IonLabel,
+  IonSpinner,
   IonText,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -96,6 +99,7 @@ addIcons({ lockClosedOutline });
     IonButtons,
     IonItemDivider,
     IonBadge,
+    IonSpinner,
     IonText,
     TitleCasePipe,
   ],
@@ -212,6 +216,10 @@ export class QueriesTabComponent {
   // makes the id-empty path a no-op instead of a race: `(id && ...) || '~'`
   // already resolves to the same `path: '~'` the field default already had.
   constructor() {
+    // Focus the folder name as soon as the inline form renders.
+    effect(() => {
+      void this.newFolderInput()?.setFocus();
+    });
     this.route.queryParamMap.subscribe({
       next: (queryParams) => {
         const id = queryParams.get('folder') || '';
@@ -693,15 +701,46 @@ export class QueriesTabComponent {
     );
   }
 
+  /** The inline "New folder" form (replaces a blocking browser prompt). */
+  protected readonly newFolderOpen = signal(false);
+  protected readonly newFolderName = signal('');
+  protected readonly newFolderBusy = signal(false);
+  protected readonly newFolderError = signal<string | undefined>(undefined);
+  protected readonly newFolderValid = computed(
+    () => this.newFolderName().trim() !== '',
+  );
+  private readonly newFolderInput = viewChild<IonInput>('newFolderInput');
+
   newFolder(): void {
     if (!this.supportsFolderMutations()) return;
-    const name = prompt('Name of a new folder?');
+    this.newFolderName.set('');
+    this.newFolderError.set(undefined);
+    this.newFolderOpen.set(true);
+  }
+
+  protected cancelNewFolder(): void {
+    if (this.newFolderBusy()) return;
+    this.closeNewFolder();
+  }
+
+  private closeNewFolder(): void {
+    this.newFolderOpen.set(false);
+    this.newFolderName.set('');
+    this.newFolderBusy.set(false);
+    this.newFolderError.set(undefined);
+  }
+
+  protected createFolder(): void {
+    if (!this.supportsFolderMutations() || this.newFolderBusy()) return;
+    const name = this.newFolderName().trim();
     if (!name) {
       return;
     }
     const parentFolder = this.currentFolder;
     const project = this.project();
     if (parentFolder && project) {
+      this.newFolderBusy.set(true);
+      this.newFolderError.set(undefined);
       this.queriesService
         .createQueryFolder(project.ref, parentFolder.path, name)
         .subscribe({
@@ -718,15 +757,22 @@ export class QueriesTabComponent {
                 parentFolder.folders = [folder];
               }
             }
+            this.closeNewFolder();
             this.cd(`${parentFolder.path}/${name}`);
             // Zoneless (this class's own `changeDetectorRef` doc comment):
             // this whole callback runs from an RxJS subscribe, not a
             // tracked DOM event.
             this.changeDetectorRef.markForCheck();
           },
-          error: this.errorLogger.logErrorHandler(
-            'Failed to create new folder',
-          ),
+          error: (error) => {
+            this.newFolderBusy.set(false);
+            this.newFolderError.set(
+              'The folder could not be created. Check the name and the connection, then try again.',
+            );
+            this.errorLogger.logErrorHandler('Failed to create new folder')(
+              error,
+            );
+          },
         });
     }
   }

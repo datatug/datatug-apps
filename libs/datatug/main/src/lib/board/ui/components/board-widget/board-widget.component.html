@@ -384,7 +384,7 @@
         } @else if (unsupportedReason(); as reason) {
           <p role="status">{{ reason }}</p>
         } @else if (definition()) {
-          @if (!result() && !running() && !runError() && !(showcase() && readBoardForRun())) {
+          @if (!result() && !running() && !runError() && !(showcase() && readBoardForRun()) && !(browserFixtureTarget() && readBoardForRun())) {
             <!-- Boards other than the showcase do not run cards by themselves: say how to see the rows. -->
             <p role="status" class="board-run-prompt">
               Not run yet. Press ▶ Run on board to see its rows here.

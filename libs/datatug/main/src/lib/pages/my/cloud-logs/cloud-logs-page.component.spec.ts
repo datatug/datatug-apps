@@ -133,8 +133,9 @@ describe('CloudLogsPageComponent', () => {
     fixture.detectChanges();
     const input = fixture.nativeElement.querySelector('#registered-identifier');
     expect(input).not.toBeNull();
-    expect(fixture.nativeElement.textContent).toContain('External identifier');
+    expect(input.label ?? input.getAttribute('label')).toBe('External identifier');
     expect(fixture.nativeElement.textContent).not.toContain('Order ID');
+    expect(fixture.nativeElement.querySelector('#cloud-logs-order-id')).toBeNull();
     input.value = ' asset-7 ';
     input.dispatchEvent(new CustomEvent('ionInput'));
     await component.runQuery();
@@ -768,6 +769,28 @@ describe('CloudLogsPageComponent', () => {
 
     expect(api.query).toHaveBeenCalledOnce();
     expect(component.queryState()).toBe('ready');
+  });
+
+  it('relative presets fill the range ending now, and the longest still fits the 24-hour limit', async () => {
+    api.query.mockReturnValue(of({ entries: [], capped: false, morePossible: false }));
+    fixture = TestBed.createComponent(CloudLogsPageComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    component.selectConnection(connections[0]);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-03-05T10:20:30Z'));
+      component.applyTimePreset(1);
+      expect([component.fromTime(), component.toTime()]).toEqual(['2026-03-05T09:20:00Z', '2026-03-05T10:20:00Z']);
+      component.applyTimePreset(24);
+      expect([component.fromTime(), component.toTime()]).toEqual(['2026-03-04T10:20:00Z', '2026-03-05T10:20:00Z']);
+      await component.runQuery();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(api.query).toHaveBeenCalledOnce();
+    expect(component.queryError()).toBe('');
   });
 
   it('exposes entry disclosure state to assistive technology', async () => {

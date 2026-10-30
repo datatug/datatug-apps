@@ -316,7 +316,7 @@
     <ion-buttons slot="end">
       <ion-button fill="clear" (click)="cancel()">Cancel</ion-button>
       @if (view() === 'form') {
-        <ion-button color="primary" [disabled]="!canConnect()" (click)="connect()"
+        <ion-button color="primary" fill="solid" [disabled]="!canConnect()" (click)="connect()"
           data-testid="browser-provider-connect">
           Connect
         </ion-button>

@@ -3,7 +3,7 @@ name: Renovate Copilot fix
 # When CI fails on a Renovate pull request, ask the Copilot coding agent to fix
 # the branch. The logic, guards and attempt limit live in the shared action
 # sneat-co/cicd/actions/renovate-copilot-fix; this file only says which
-# workflows to watch (every pull_request workflow of this repository).
+# workflow to watch (CI, the one pull_request workflow of this repository).
 #
 # Setup: the org Actions secret COPILOT_TRIGGER_TOKEN (a Copilot-seat user's token).
 # Copilot's pushes run CI only after "Approve and run workflows" unless
@@ -13,8 +13,10 @@ name: Renovate Copilot fix
 
 on:
   workflow_run:
-    workflows: ["CI", "Demo SQLite AdventureWorks"]
+    workflows: [CI]
     types: [completed]
+    # Pull request branches only, so a merge to main starts nothing but CI.
+    branches-ignore: [main]
   workflow_dispatch:
     inputs:
       pr:

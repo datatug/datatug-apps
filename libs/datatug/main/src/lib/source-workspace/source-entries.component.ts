@@ -86,6 +86,7 @@ export class SourceEntriesComponent {
       this.page?.identity(),
       this.page?.ref(),
       this.page?.currentEnvironment()?.id,
+      this.page?.detectiveRoutesOpen(),
       this.generation(),
     ]),
   );
@@ -120,6 +121,9 @@ export class SourceEntriesComponent {
       this.loading.set(false);
       this.unavailable.set(false);
       if (!page || !ref || !actor || !identity) return;
+      // Sources (Shipping) are not offered on a DataTug Cloud project: datatug-cloud refuses detective/state and
+      // shipping/component there, so nothing is discovered until the summary says it is a Detective/Shipping project.
+      if (!page.detectiveRoutesOpen()) return;
       const abort = new AbortController();
       cleanup(() => abort.abort());
       this.loading.set(true);

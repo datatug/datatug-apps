@@ -86,52 +86,24 @@ assert_clean() { # name injected-marker
   if [ $bad = 0 ]; then echo "PASS $name (no injection)"; else echo "FAIL $name: injected content reached output"; fails=1; fi
 }
 
-wr="EVENT_NAME=workflow_run WR_ID=7 WR_SHA=aaa WR_EVENT=push WR_BRANCH=main WR_HEAD_REPO=o/r"
+wr="EVENT_NAME=push REF=refs/heads/main DEPLOY_GATE_RESULT=success"
 g() { reset; page 7 1 "$@"; }
-
-g "deploy-gate:success"; check "ci success"             true  0 -- $wr
-g "deploy-gate:success"; check "metadata after actual deploy" false 0 -- $wr DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
-g "deploy-gate:success"; check "green code CI but code not deployed" true 0 -- $wr DEPLOY_BASE=bbb "CLASSIFICATION=full: application code changed"
-g "deploy-gate:success"; check "missing actual deploy receipt" true 0 -- $wr DEPLOY_BASE= CLASSIFICATION=metadata-only
-g "deploy-gate:failure";  check "ci failure"            false 0 -- $wr
-g "deploy-gate:cancelled"; check "ci cancelled"         false 0 -- $wr
-g "deploy-gate:skipped";  check "deploy-gate skipped"   false 0 -- $wr
-g "deploy-gate:null";     check "deploy-gate in progress" false 0 -- $wr
-g "other:success";        check "deploy-gate job missing" false 0 -- $wr
-reset; check "run has no jobs fixture" false 0 -- $wr
-g "deploy-gate:success" "deploy-gate:failure"
-check "gate success + a failure"   false 0 -- $wr
-g "deploy-gate:success" "deploy-gate:skipped"
-check "gate success + a skipped duplicate" false 0 -- $wr
-g "deploy-gate-extra:success" "x / deploy-gate:success" "Deploy-Gate:success" "deploy-gate :success"
-check "name collisions are not the gate" false 0 -- $wr
-g "deploy-gate:success" "x / deploy-gate:failure" "deploy-gate-extra:success"
-check "collisions do not affect a real green gate" true 0 -- $wr
-
-# pagination: >100 jobs, the gate job on page 2 / 3, and a failing duplicate on a later page
-reset; filler 7 1 100; page 7 2 "deploy-gate:success"
-check "gate on page 2 (needs --paginate)" true 0 -- $wr
-reset; filler 7 1 100; filler 7 2 100; page 7 3 "deploy-gate:success"
-check "gate on page 3"             true 0 -- $wr
-reset; page 7 1 "deploy-gate:success"; filler 7 2 100; page 7 3 "deploy-gate:failure"
-check "failure on a later page blocks" false 0 -- $wr
-reset; filler 7 1 100; page 7 2 "deploy-gate:skipped"
-check "skipped gate on page 2"     false 0 -- $wr
-reset; filler 7 1 100; filler 7 2 5
-check "gate missing across pages"  false 0 -- $wr
-
-g "deploy-gate:success"
-check "superseded (WR_SHA != SHA)" false 0 -- $wr SHA=bbb TIP=bbb
-check "main moved: SHA no longer tip" false 0 -- $wr TIP=ccc
-check "re-run of old run (attempt 2), tip moved" false 0 -- $wr TIP=ccc RUN_ATTEMPT=2
-check "re-run (attempt 2), still tip" true 0 -- $wr RUN_ATTEMPT=2
-if grep -q 'run_attempt=2' "$tmp/stdout"; then echo "PASS re-run is logged"; else echo "FAIL re-run is not logged"; fails=1; fi
-check "tip lookup fails -> fail closed" false 1 -- $wr TIP_FAIL=1
-check "tip lookup garbage -> fail closed" false 1 -- $wr "TIP=not a sha"
-check "not a push"                 false 0 -- $wr WR_EVENT=pull_request
-check "scheduled CI cannot deploy" false 0 -- $wr WR_EVENT=schedule
-check "other branch"               false 0 -- $wr WR_BRANCH=feature
-check "fork head repo"             false 0 -- $wr WR_HEAD_REPO=evil/r
+reset; check "ci success"             true  0 -- $wr
+reset; check "metadata after actual deploy" false 0 -- $wr DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "green code CI but code not deployed" true 0 -- $wr DEPLOY_BASE=bbb "CLASSIFICATION=full: application code changed"
+reset; check "missing actual deploy receipt" true 0 -- $wr DEPLOY_BASE= CLASSIFICATION=metadata-only
+reset; check "QueryDock skips the DataTug receipt" true 0 -- $wr SKIP_DEPLOY_RECEIPT=true DEPLOY_BASE=bbb CLASSIFICATION=metadata-only
+reset; check "deploy-gate failure"    false 0 -- $wr DEPLOY_GATE_RESULT=failure
+reset; check "deploy-gate cancelled"  false 0 -- $wr DEPLOY_GATE_RESULT=cancelled
+reset; check "deploy-gate skipped"    false 0 -- $wr DEPLOY_GATE_RESULT=skipped
+reset; check "deploy-gate result missing" false 0 -- $wr DEPLOY_GATE_RESULT=
+reset; check "main moved: SHA no longer tip" false 0 -- $wr TIP=ccc
+reset; check "re-run of old run (attempt 2), tip moved" false 0 -- $wr TIP=ccc RUN_ATTEMPT=2
+reset; check "re-run (attempt 2), still tip" true 0 -- $wr RUN_ATTEMPT=2
+reset; check "tip lookup fails -> fail closed" false 1 -- $wr TIP_FAIL=1
+reset; check "tip lookup garbage -> fail closed" false 1 -- $wr "TIP=not a sha"
+reset; check "other branch"           false 0 -- $wr REF=refs/heads/feature
+reset; check "workflow_run no longer deploys" false 1 -- EVENT_NAME=workflow_run
 check "gh unavailable is fail-closed" false 1 -- $wr PATH=/usr/bin:/bin
 
 dp="EVENT_NAME=workflow_dispatch OVERRIDE=false REASON= ACTOR=alex"
@@ -148,7 +120,7 @@ check "override, tip moved"        false 1 -- EVENT_NAME=workflow_dispatch OVERR
 check "override, tip lookup fails" false 1 -- EVENT_NAME=workflow_dispatch OVERRIDE=true ACTOR=alex "REASON=hotfix" TIP_FAIL=1
 check "override without reason"    false 1 -- EVENT_NAME=workflow_dispatch OVERRIDE=true "REASON=  "
 check "override from branch"       false 1 -- EVENT_NAME=workflow_dispatch OVERRIDE=true REASON=r REF=refs/heads/x
-check "unknown event"              false 1 -- EVENT_NAME=push
+check "unknown event"              false 1 -- EVENT_NAME=schedule
 
 # Injection through the dispatch inputs (reason/actor) and CI-controlled fields.
 od="EVENT_NAME=workflow_dispatch OVERRIDE=true"
@@ -174,6 +146,6 @@ check "very long reason is capped"     true 0 -- $od ACTOR=alex "REASON=$long"
 if [ "$(wc -c <"$tmp/sum")" -lt 600 ]; then echo "PASS long reason capped"; else echo "FAIL long reason not capped"; fails=1; fi
 check "newline-only reason is empty"   false 1 -- $od ACTOR=alex "REASON=${nl}${nl}"
 g "deploy-gate:failure"
-check "branch name injection"          false 0 -- $wr "WR_BRANCH=x${nl}::set-output name=deploy::true"
-assert_clean "WR_BRANCH injection" '::set-output'
+check "branch name injection"          false 0 -- $wr "DEPLOY_GATE_RESULT=x${nl}::set-output name=deploy::true"
+assert_clean "DEPLOY_GATE_RESULT injection" '::set-output'
 exit $fails

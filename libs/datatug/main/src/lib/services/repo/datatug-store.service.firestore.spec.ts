@@ -139,6 +139,14 @@ describe('Space-owned project metadata path', () => {
       { id: 'same', title: 'Shared', access: 'protected' },
     ]);
   });
+  it('keeps the dedicated-Space mark of a DataTug Cloud project', () => {
+    docDataMock.mockReturnValue(of({ title: 'Cloud', access: 'protected', dedicatedSpace: true }));
+    const values: unknown[] = [];
+    service
+      .getSharedProjectSummary({ storeId: 'firestore', spaceID: 'S1', projectId: 'same' })
+      .subscribe((v) => values.push(v));
+    expect(values).toEqual([{ id: 'same', title: 'Cloud', access: 'protected', dedicatedSpace: true }]);
+  });
   it('missing shared data does not try a private record', () => {
     docDataMock.mockReturnValue(of(undefined));
     const values: unknown[] = [];

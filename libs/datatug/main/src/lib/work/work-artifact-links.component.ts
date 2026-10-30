@@ -19,7 +19,13 @@ import {
   IonList,
 } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { IProjectRef, isSharedProjectRef } from '../core/project-context';
+import {
+  IProjectRef,
+  equalProjectRef,
+  isSharedProjectRef,
+} from '../core/project-context';
+import { detectiveRoutesOpen } from '../core/project-kind';
+import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { projectPageHref } from '../nav/project-page-href';
 import { WorkApiService } from './work-api.service';
 import { WorkItem, WorkLink, workTypeLabel } from './work.models';
@@ -58,6 +64,22 @@ export class WorkArtifactLinksComponent {
   private readonly injector = inject(Injector);
   private readonly authService = inject(SneatAuthStateService);
   private readonly auth = toSignal(this.authService.authState);
+  private readonly currentProject = toSignal(
+    inject(DatatugNavContextService).currentProject,
+    { initialValue: undefined },
+  );
+  /**
+   * Work may be read for this project: datatug-cloud refuses work/artifact-links for a DataTug Cloud project
+   * (`dedicatedSpace`), so nothing is read until the current project's summary says it is a Detective/Shipping project.
+   */
+  readonly workOpen = computed(() => {
+    const current = this.currentProject();
+    return (
+      !!current &&
+      equalProjectRef(current.ref, this.project()) &&
+      detectiveRoutesOpen(current)
+    );
+  });
   private readonly key = computed(() =>
     JSON.stringify([
       this.project(),
@@ -65,6 +87,7 @@ export class WorkArtifactLinksComponent {
       this.identifier(),
       this.environment(),
       this.auth()?.user?.uid,
+      this.workOpen(),
     ]),
   );
   readonly items = signal<WorkItem[]>([]);
@@ -90,7 +113,13 @@ export class WorkArtifactLinksComponent {
       this.controller = new AbortController();
       this.items.set([]);
       this.links.set([]);
-      if (!project || !isSharedProjectRef(project) || !identifier || !actor)
+      if (
+        !project ||
+        !isSharedProjectRef(project) ||
+        !identifier ||
+        !actor ||
+        !this.workOpen()
+      )
         return;
       if (this.kind() === 'watch' && !this.environment()) return;
       const signal = this.controller.signal;

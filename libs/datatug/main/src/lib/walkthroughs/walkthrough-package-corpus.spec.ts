@@ -160,7 +160,11 @@ describe('training package inventory corpus', () => {
     expect(admitted).toBe(21);
     expect(newer).toBe(1);
     expect(refused).toBe(176);
-  });
+    // 198 vectors, each read from disk and admitted through the production admission path, which checks each pinned
+    // reference's bytes with the pure-JS SHA-256 (walkthrough-digest.ts) by design: about 1 s on a workstation, 4.6 s for the
+    // whole file on a 2-vCPU CI runner, and over Vitest's default 5 s for this test alone under runner load. The work is
+    // the parity check itself (no repeated reads or hashing to drop), so the budget is explicit instead.
+  }, 30_000);
 
   it('exposes the accepted trusted port shapes from an admitted snapshot', () => {
     const corpus = readPackageCorpus();

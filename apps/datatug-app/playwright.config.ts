@@ -58,6 +58,8 @@ export default defineConfig({
     'demo-postgresql*.spec.ts',
     'northwind-logs.spec.ts',
     'hosted-cloud-logs.spec.ts',
+    // Real datatug-cloud + Auth/Firestore emulators: e2e-first-cloud-project.
+    'first-cloud-project-journey.spec.ts',
     'showcase-live-measurement.spec.ts',
     'showcase-routing-ab.spec.ts',
     'query-grid-enterprise.spec.ts',
@@ -130,7 +132,8 @@ export default defineConfig({
         // so Angular dev metadata stays available, external hidden maps) and serve it through the owned
         // foreground static preview. The preview binds loopback only, answers cold routes from index.html, and
         // refuses public OVDB routes instead of forwarding them.
-        command: `pnpm nx run datatug-app:build:e2e-optimized && node tools/serve-datatug-preview.mjs`,
+        // DATATUG_E2E_PREBUILT: CI's app-bundles job already built this exact bundle.
+        command: `${process.env['DATATUG_E2E_PREBUILT'] ? '' : 'pnpm nx run datatug-app:build:e2e-optimized && '}node tools/serve-datatug-preview.mjs`,
         cwd: '../..',
         // Readiness uses the literal loopback address so the probe cannot pick ::1; the browser-side
         // baseURLs stay the required localhost/datatug.localhost hostnames.
@@ -169,6 +172,7 @@ export default defineConfig({
         'demo-postgresql*.spec.ts',
         'northwind-logs.spec.ts',
         'hosted-cloud-logs.spec.ts',
+        'first-cloud-project-journey.spec.ts',
         'showcase-live-measurement.spec.ts',
         'showcase-routing-ab.spec.ts',
         'query-grid-enterprise.spec.ts',

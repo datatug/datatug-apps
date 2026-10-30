@@ -9,6 +9,9 @@
 
 <ion-content color="light">
   <ion-card>
+    <ion-item-divider color="light">
+      <ion-label>New incident</ion-label>
+    </ion-item-divider>
     <ion-card-content>
       @if (isTestDraft()) {
         <h1>Try a test incident</h1>
@@ -88,9 +91,12 @@
           Open created incident
         </ion-button>
       } @else {
+        <!-- Creating an incident is not destructive: primary, not danger
+             (UI bible buttons.md § Colour). -->
         <ion-button
           expand="block"
-          color="danger"
+          color="primary"
+          fill="solid"
           [disabled]="isSubmitting() || !title.trim() || !hasMutationScope()"
           (click)="submit()"
         >

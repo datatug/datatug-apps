@@ -26,6 +26,7 @@ import {
   IonNote,
   IonSelect,
   IonSelectOption,
+  IonSpinner,
   IonTextarea,
 } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
@@ -148,6 +149,7 @@ export class NativeAriaExpandedDirective {
     IonNote,
     IonSelect,
     IonSelectOption,
+    IonSpinner,
     IonTextarea,
     NativeAriaExpandedDirective,
   ],

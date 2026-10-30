@@ -7,7 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { Observable, firstValueFrom, of } from 'rxjs';
 import { type FederatedQueryResult } from '../../federated-query.service';
-import type { QueryDispatchRequest } from '../../query-dispatch';
+import type { QueryConnectionDescriptor, QueryDispatchRequest } from '../../query-dispatch';
 import type { DetectiveState } from '../../../detective/models';
 
 /**
@@ -71,7 +71,10 @@ export function fixturePromise<T>(source: Observable<T> | Promise<T> | T | undef
 export function queryDispatchTestStub(fx: DispatchFixtures) {
   const revision = signal(0);
   return { runtimeRevision: revision.asReadonly(), advanceRevision: () => revision.update((value) => value + 1),
-    availableWorkingCopies: vi.fn(async () => []), start: (request: QueryDispatchRequest) => {
+    availableWorkingCopies: vi.fn(async () => []),
+    connectionCatalog: vi.fn(async (): Promise<readonly QueryConnectionDescriptor[]> => []),
+    compileBrowserTugQL: vi.fn(async (): Promise<{ sql: string; bindings: readonly (string | number | null)[] }> => ({ sql: '', bindings: [] })),
+    start: (request: QueryDispatchRequest) => {
     fx.dispatchStart(request);
     const target = request.target?.kind;
     const shared = {

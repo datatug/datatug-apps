@@ -91,6 +91,15 @@ export interface QueryConnectionDescriptor {
   };
 }
 
+/**
+ * A connection the browser can run by itself: a SQLite entry pinned to a verified fixture (for example the DemoDB.dev
+ * Chinook and Northwind samples a DataTug Cloud project adds). Every surface runs such a connection in `browser-sqlite`.
+ */
+export function isBrowserFixtureConnection(connection: QueryConnectionDescriptor | undefined): boolean {
+  return connection?.storage === 'sqlite' && typeof connection.browserFixture?.url === 'string' &&
+    typeof connection.fixtureSha256 === 'string';
+}
+
 export interface QueryDispatchPlan {
   readonly projectRef: IProjectRef;
   readonly definition: IQueryDef;

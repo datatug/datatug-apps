@@ -1,0 +1,5 @@
+# Files that still violate the submit-in-toolbar-needs-solid-fill rule (see tools/check-submit-in-toolbar-needs-solid-fill.mjs and
+# tools/forms-ux-guard.mjs). Format: `<repo-relative path>: <N> # <reason>`.
+# This list may only SHRINK: fix the file, then lower or delete its entry.
+# The check fails on a new violation, on a stale entry, and (in CI) when the
+# list grows against the base branch. Never add a file or raise a count.

@@ -45,8 +45,21 @@ import {
 // competing store-id/agent-URL convention; this guards against either ever
 // being silently reintroduced.
 describe('DataTug app routes', () => {
-  // This integration assertion cold-loads the entire lazy Angular feature graph.
-  // Shared CI runners can exceed Vitest's five-second unit-test default.
+  // The first two tests below load the real lazy feature route, so whichever
+  // runs first used to pay the cold transform and import of the whole
+  // `@sneat/datatug-main` graph inside its own budget: on a 2-vCPU CI runner
+  // that import alone took about 36 s (run 41005974782: the first test timed
+  // out at 20 s and the second, finishing the same import, took 16.5 s). It
+  // is one-time setup, not what either test checks, so it is paid once here,
+  // with a budget sized for a loaded runner; the tests keep their own limits
+  // for the route work they actually assert.
+  beforeAll(async () => {
+    await import('@sneat/datatug-main');
+  }, 120_000);
+
+  // This integration assertion walks the real lazy Angular feature graph
+  // (imported once by the beforeAll above); its own budget stays above
+  // Vitest's five-second default for the route resolution on a shared runner.
   it('provides the verified compare WASM pin only in the lazy DataTug feature route', async () => {
     const featureRoute = routes.find((route) => route.path === '' && !route.outlet);
     if (!featureRoute?.loadChildren) {
@@ -178,6 +191,7 @@ describe('DataTug app routes', () => {
       'chat',
       'hello-world',
       'debug',
+      'join/:spaceType', // DataTug's own join page for a project invite (first-cloud-project-journey)
       '',
       '',
       'space/:spaceType/:spaceId', // a Sneat space has no page in DataTug: the post-login target goes to the profile home

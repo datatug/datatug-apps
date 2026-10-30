@@ -2,6 +2,7 @@ import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
 import { RandomIdService } from '@sneat/random';
+import { ToastController } from '@ionic/angular';
 import { of } from 'rxjs';
 
 import { SqlQueryEditorComponent } from './sql-query-editor.component';
@@ -16,6 +17,10 @@ import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helpe
 describe('SqlEditorPage', () => {
   let component: SqlQueryEditorComponent;
   let fixture: ComponentFixture<SqlQueryEditorComponent>;
+  const present = vi.fn();
+  const toastController = {
+    create: vi.fn(() => Promise.resolve({ present })),
+  };
 
   beforeEach(async () => {
     Object.defineProperty(window, 'history', {
@@ -73,6 +78,7 @@ describe('SqlEditorPage', () => {
           },
         },
         { provide: EnvironmentService, useValue: { getEnvSummary: vi.fn() } },
+        { provide: ToastController, useValue: toastController },
       ],
     })
       .overrideComponent(SqlQueryEditorComponent, {
@@ -109,5 +115,29 @@ describe('SqlEditorPage', () => {
   it('the back button goes to the root while there is no project', () => {
     component.queryFolderPath = 'sales';
     expect(component.queriesBackHref).toBe('/?folder=sales');
+  });
+
+  it('executing without a target catalog says so in a toast, not an alert', async () => {
+    const alertSpy = vi.fn();
+    vi.stubGlobal('alert', alertSpy);
+    component.executeQuery();
+    await Promise.resolve();
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(toastController.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Select a target catalog first.' }),
+    );
+    expect(present).toHaveBeenCalled();
+  });
+
+  it('saving an unchanged query says so in a toast, not an alert', async () => {
+    const alertSpy = vi.fn();
+    vi.stubGlobal('alert', alertSpy);
+    vi.spyOn(component, 'isChanged', 'get').mockReturnValue(false);
+    component.saveChanges();
+    await Promise.resolve();
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(toastController.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'There are no changes to save.' }),
+    );
   });
 });

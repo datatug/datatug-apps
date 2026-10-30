@@ -1393,14 +1393,46 @@
             or change Validator outcomes.
           </p>
         }
-        @if (reviewable()) {
-          <ion-button [disabled]="busy()" (click)="review()"
-            >Save edited derivative for review</ion-button
-          >
-        }
+        <!-- Two steps, one action at a time: save the reviewed copy, then
+             confirm that unchanged copy to apply it to the project. -->
         @if (confirmable()) {
-          <ion-button color="warning" [disabled]="busy()" (click)="confirm()"
-            >Confirm reviewed project action</ion-button
+          <p class="muted" role="status" data-testid="ai-confirm-step">
+            Step 2 of 2: this reviewed copy is unchanged. Confirm it to apply
+            the action to the project. Edit any value above to save a new
+            reviewed copy instead.
+          </p>
+          <ion-button
+            expand="block"
+            fill="solid"
+            color="warning"
+            [disabled]="busy()"
+            (click)="confirm()"
+          >
+            @if (busy()) {
+              <ion-spinner name="dots" slot="start" />
+            }
+            Confirm reviewed project action</ion-button
+          >
+        } @else if (reviewable()) {
+          <p class="muted" role="status" data-testid="ai-review-step">
+            @if (item.kind === 'extract-context') {
+              Saving applies the reviewed values to the selected Case.
+            } @else {
+              Step 1 of 2: save your reviewed copy. You then confirm it to apply
+              the action to the project.
+            }
+          </p>
+          <ion-button
+            expand="block"
+            fill="solid"
+            color="primary"
+            [disabled]="busy()"
+            (click)="review()"
+          >
+            @if (busy()) {
+              <ion-spinner name="dots" slot="start" />
+            }
+            Save edited derivative for review</ion-button
           >
         }
         @if (receipt(); as saved) {

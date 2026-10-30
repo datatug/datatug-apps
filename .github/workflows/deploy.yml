@@ -10,24 +10,24 @@ name: Deploy (Cloudflare)
 # Auth is org-level: CLOUDFLARE_API_TOKEN secret + CLOUDFLARE_ACCOUNT_ID
 # variable (an identifier, not a secret). No per-repo secrets are needed.
 #
-# DEPLOY GATE (fail-closed). cf-deploy runs no tests, so this workflow must
-# never start from a push: it starts when CI finishes (`workflow_run`) and the
-# `gate` job lets the deploy through only if ALL of these hold, else the deploy
-# job is skipped (no deploy):
-#   1. the CI run was a push to main of this repository;
-#   2. the commit CI validated is the commit cf-deploy will check out
-#      (GITHUB_SHA) AND is main's CURRENT tip, read live from the API when the
-#      gate runs. An older commit (a late CI finish, or "Re-run jobs" on an old
-#      deploy run, which keeps its old SHA) is never deployed over a newer one;
-#      the newer commit deploys after its own CI. Not covered: a push landing
-#      between this check and publish (the newer commit's own deploy then runs
-#      after this one, via the concurrency group). Details: deploy-gate.sh.
-#   3. that CI run's `deploy-gate` job concluded `success`. The lane list lives
-#      in ci.yml next to the lanes. It covers every offline lane; the live-API
-#      PostgreSQL test lives in its own workflow (e2e-postgres-ovdb.yml: an
-#      outage of cloud.openvaultdb.com must not block shipping, and it shows
-#      up as that workflow's own failed run). A
-#      missing, skipped, cancelled or failed deploy-gate means no deploy.
+# DEPLOY GATE (fail-closed). cf-deploy runs no tests, so this workflow never
+# starts from a push: on a merge it is the `deploy-app` job of ci.yml (one
+# workflow per merge), called after that run's `deploy-gate` job. The `gate`
+# job lets the deploy through only if ALL of these hold, else the deploy job
+# is skipped (no deploy):
+#   1. the caller is a push to main of this repository;
+#   2. the commit CI validated is main's CURRENT tip, read live from the API
+#      when the gate runs. An older commit (a late CI finish, or "Re-run jobs"
+#      on an old run, which keeps its old SHA) is never deployed over a newer
+#      one; the newer commit deploys after its own CI. Not covered: a push
+#      landing between this check and publish (the newer commit's own deploy
+#      then runs after this one, via the concurrency group). Details:
+#      deploy-gate.sh.
+#   3. that CI run's `deploy-gate` job concluded `success` (passed in as
+#      deploy_gate_result). The lane list lives in ci.yml next to the lanes; the
+#      live-API lanes stay out of it, so an outage of a third party must not
+#      block shipping. A missing, skipped, cancelled or failed deploy-gate
+#      means no deploy.
 # Logic and its tests: .github/scripts/deploy-gate.sh.
 # Runs are serialised (one deploy at a time, none cancelled mid-publish).
 #
@@ -38,10 +38,12 @@ name: Deploy (Cloudflare)
 # summary. The override skips only the CI check, never the main-tip check, and
 # never works from another branch.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      deploy_gate_result:
+        description: The calling CI run's deploy-gate result
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       override_ci_gate:
@@ -63,11 +65,7 @@ concurrency:
 jobs:
   gate:
     name: deploy gate
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-           github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
-           github.event.workflow_run.head_repository.full_name == github.repository) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -89,11 +87,7 @@ jobs:
           SHA: ${{ github.sha }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           ACTOR: ${{ github.actor }}
-          WR_ID: ${{ github.event.workflow_run.id }}
-          WR_SHA: ${{ github.event.workflow_run.head_sha }}
-          WR_EVENT: ${{ github.event.workflow_run.event }}
-          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          DEPLOY_GATE_RESULT: ${{ inputs.deploy_gate_result }}
           OVERRIDE: ${{ inputs.override_ci_gate }}
           REASON: ${{ inputs.override_reason }}
         run: .github/scripts/deploy-gate.sh
