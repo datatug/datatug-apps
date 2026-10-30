@@ -142,7 +142,12 @@ class StartupCpuGatesTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", step)
         self.assertNotIn("|| true", step)
         self.assertIsNone(re.search(r"^    continue-on-error:", job, re.MULTILINE))
-        self.assertIn("      - e2e-app-gates\n", job_block(text, "deploy-gate"))
+        gate = job_block(text, "deploy-gate")
+        self.assertIn("      - e2e-app-gates\n", gate)
+        lanes = re.search(r"for lane in ([^;\n]+); do", gate)
+        self.assertIsNotNone(lanes)
+        self.assertIn("e2e-app-gates", lanes.group(1).split())
+        self.assertIn('[[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]', gate)
 
 
 class PathLanesTest(unittest.TestCase):

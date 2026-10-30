@@ -91,10 +91,10 @@ export const PROFILE_REJECTION = {
 } as const;
 
 /**
- * The statuses that fail the diagnostic. Chromium intermittently returns a profile with a time delta reduceProfile refuses,
- * though the page loaded normally (four red runs on 2026-10-30, and the only reason recorded since), so that refusal is a
- * warning: its case closes the page, which leaves later cases skipped (4). Every other non-zero status, including a refusal
- * for any other reason, stays a truthful failure.
+ * The statuses that fail the diagnostic. Chromium intermittently returns a profile reduceProfile refuses, though the page
+ * loaded normally: four red runs on 2026-10-30 with no reason recorded, then a bad time delta, the only reason seen since.
+ * So that refusal is a warning: its case closes the page, which leaves later cases skipped (4). Every other non-zero
+ * status, including a refusal for any other reason, stays a truthful failure.
  */
 export function failingStatuses(records: readonly NumericRecord[]): number[] {
   const refused = records.findIndex(({ status, profileRejection }) => status === 2 && profileRejection === PROFILE_REJECTION.badTimeDelta);
