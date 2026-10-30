@@ -3223,6 +3223,32 @@ select (
     expect(component.hostedEnvironment()).toBe('');
   });
 
+  it('reads Detective state once a cold Space route summary arrives and says Detective/Shipping project', async () => {
+    const ref: IProjectRef = { storeId: 'firestore', spaceID: 'space_1', projectId: 'detective_1' };
+    const project = new BehaviorSubject<IProjectContext | undefined>({ ref });
+    const routeRef = { ...ref, spaceId: ref.spaceID };
+    component = await createComponent({}, queryDef, '<p></p>', {
+      project,
+      routeRef,
+      routeId: queryDef.id,
+      queries: { capabilities: vi.fn(() => of({ querySave: true })) },
+    });
+    const detective = TestBed.inject(DetectiveClientService);
+    // Summary pending: the kind is not known, so nothing is read.
+    expect(component.detectiveOpen()).toBe(false);
+    expect(detective.state).not.toHaveBeenCalled();
+    project.next({ ref, summary: { id: 'detective_1', title: 'Detective', access: 'private' } });
+    await runFixture.whenStable();
+    expect(component.detectiveOpen()).toBe(true);
+    expect(detective.state).toHaveBeenCalledTimes(1);
+    expect(detective.state).toHaveBeenCalledWith({
+      kind: 'cloud',
+      storage: 'firestore',
+      spaceID: 'space_1',
+      project: 'detective_1',
+    });
+  });
+
   it('reads no Detective state, records no query activity and shows no hosted Detective panel on a DataTug Cloud project', async () => {
     const ref: IProjectRef = { storeId: 'firestore', spaceID: 'space_1', projectId: 'cloud_1' };
     const project = new BehaviorSubject<IProjectContext | undefined>({ ref });
