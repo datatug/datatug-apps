@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } 
 import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader, IonItem, IonLabel, IonTextarea, IonTitle, IonToolbar, IonSelect, IonSelectOption, IonModal, IonInput } from '@ionic/angular';
+import { IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader, IonIcon, IonItem, IonLabel, IonTextarea, IonTitle, IonToolbar, IonSelect, IonSelectOption, IonModal, IonInput } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
 import { AgGridReadyDirective } from '@datatug/ag-grid';
 import { AgGridAngular } from 'ag-grid-angular';
@@ -28,7 +28,7 @@ import { ITextQueryRequest } from '../models/definition/query-def';
 @Component({
   selector: 'sneat-datatug-session-composer', changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [SessionChinookQueryService],
-  imports: [DatatugServicesStoreModule, FormsModule, AgGridAngular, AgGridReadyDirective, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent, IonFooter, IonItem, IonLabel, IonCheckbox, IonTextarea, IonSelect, IonSelectOption, IonModal, IonInput],
+  imports: [DatatugServicesStoreModule, FormsModule, AgGridAngular, AgGridReadyDirective, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent, IonFooter, IonIcon, IonItem, IonLabel, IonCheckbox, IonTextarea, IonSelect, IonSelectOption, IonModal, IonInput],
   template: `
     <ion-header><ion-toolbar><ion-title>Session composer</ion-title></ion-toolbar></ion-header>
     @if (workspace.snapshotFor(sessionId())) { <ion-content>
@@ -47,25 +47,27 @@ import { ITextQueryRequest } from '../models/definition/query-def';
       } @empty { <ion-item><ion-label color="medium">No saved questions in this session.</ion-label></ion-item> }
       @if (hasMoreMessages()) { <ion-item><ion-label>More history is available; this is a partial timeline.</ion-label><ion-button slot="end" (click)="loadMoreMessages()">Load more history</ion-button></ion-item> }
     </ion-content>
-    <ion-footer>
+    <!-- A chat composer, not a form footer: the question and Send stay docked (composer-footer marker for tools/check-no-submit-in-page-footer.mjs). -->
+    <ion-footer class="composer-footer">
       @for (ref of draft()?.attachments; track ref.entryId) {
         <ion-item><ion-label><h3>{{ entryLabel(ref.entryId) }}</h3><p>{{ valueLabel(ref.entryId, ref.revisionId) }} · {{ ref.revisionId }}{{ changed(ref.entryId, ref.revisionId) ? ' · Update available; follows latest at Send' : '' }}</p></ion-label>
           <ion-checkbox [checked]="draft()?.pinnedAttachments?.includes(ref.entryId) || false" (ionChange)="workspace.pinAttachment(ref.entryId, $event.detail.checked)">Pin revision</ion-checkbox>
           <ion-button slot="end" fill="clear" (click)="workspace.detach(ref.entryId)">Remove</ion-button></ion-item>
       }
       <ion-item><ion-textarea label="Question" labelPlacement="stacked" [ngModel]="draft()?.composer || ''" (ngModelChange)="workspace.setComposer($event)" [autoGrow]="true" /></ion-item>
-      <ion-toolbar><ion-label class="ion-padding-start">Attachments are independent of All session context.</ion-label><ion-buttons slot="end"><ion-button (click)="send()" [disabled]="busy() || !selectedProvider() || !workspace.canExecuteFor(sessionId()) || !draft()?.composer?.trim()">Send</ion-button></ion-buttons></ion-toolbar>
+      <ion-toolbar><ion-label class="ion-padding-start">Attachments are independent of All session context.</ion-label><ion-buttons slot="end"><ion-button color="primary" fill="solid" (click)="send()" [disabled]="busy() || !selectedProvider() || !workspace.canExecuteFor(sessionId()) || !draft()?.composer?.trim()">Send</ion-button></ion-buttons></ion-toolbar>
     </ion-footer>
     <ion-modal [isOpen]="providerOpen()" (didDismiss)="providerOpen.set(false)"><ng-template>
-      <ion-header><ion-toolbar><ion-title>AI provider</ion-title><ion-buttons slot="end"><ion-button (click)="providerOpen.set(false)">Cancel</ion-button></ion-buttons></ion-toolbar></ion-header>
+      <ion-header><ion-toolbar color="light"><ion-title>AI provider</ion-title><ion-buttons slot="end"><ion-button aria-label="Close" (click)="providerOpen.set(false)"><ion-icon slot="icon-only" name="close-outline" /></ion-button></ion-buttons></ion-toolbar></ion-header>
       <ion-content>
         <ion-item><ion-select label="Preset" (ionChange)="choosePreset($event.detail.value)">@for (name of presets; track name) { <ion-select-option [value]="name">{{ name }}</ion-select-option> }</ion-select></ion-item>
         <ion-item><ion-input label="Name" [ngModel]="providerDraft().name" (ngModelChange)="updateProvider('name',$event)" /></ion-item>
         <ion-item><ion-input label="Base URL" [ngModel]="providerDraft().baseUrl" (ngModelChange)="updateProvider('baseUrl',$event)" /></ion-item>
         <ion-item><ion-input label="Model" [ngModel]="providerDraft().model" (ngModelChange)="updateProvider('model',$event)" /></ion-item>
         <ion-item><ion-input label="API key" type="password" [ngModel]="providerDraft().apiKey" (ngModelChange)="updateProvider('apiKey',$event)" /></ion-item>
-        <ion-item><ion-button (click)="saveProvider()">Save provider on this device</ion-button></ion-item>
       </ion-content>
+      <!-- Modal submit: footer, solid primary, with a clear Cancel (UI bible modals.md). -->
+      <ion-footer><ion-toolbar><ion-buttons slot="end"><ion-button (click)="providerOpen.set(false)">Cancel</ion-button><ion-button color="primary" fill="solid" [disabled]="!providerDraft().name.trim() || !providerDraft().baseUrl.trim() || !providerDraft().model.trim()" (click)="saveProvider()">Save provider on this device</ion-button></ion-buttons></ion-toolbar></ion-footer>
     </ng-template></ion-modal> } @else { <ion-content><ion-item role="alert"><ion-label>Session access is unavailable. Saved questions and rows are hidden.</ion-label></ion-item></ion-content> }`,
 })
 export class SessionComposerComponent {

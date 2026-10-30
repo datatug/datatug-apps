@@ -102,7 +102,11 @@ const realm = 'demo-datatug-access';
               }
             </ul>
             <p>Signed in as {{ reviewerName() }}.</p>
-            <ion-button [disabled]="pending()" (click)="decide('approve')"
+            <ion-button
+              fill="solid"
+              expand="block"
+              [disabled]="pending()"
+              (click)="decide('approve')"
               >Approve sign-in</ion-button
             >
             <ion-button

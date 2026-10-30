@@ -259,10 +259,9 @@ describe('InvestigationContextPageComponent', () => {
         valueInput: root.querySelector(
           'ion-input[label="Value"]',
         ) as HTMLElement,
-        // The form's ion-list has exactly one ion-button (Add) — scope by the form's
-        // own class rather than a relocated aria-label.
+        // Add is the form's solid block button right under its last field.
         addButton: root.querySelector(
-          '.investigation-context-page__form ion-button',
+          'ion-button.investigation-context-page__add',
         ) as HTMLElement,
       };
     }

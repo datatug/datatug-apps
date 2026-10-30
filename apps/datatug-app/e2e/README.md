@@ -159,6 +159,15 @@ the websites repo and copying the outputs). The `journey` lane downloads nothing
 * `scripts/check-demo-sqlite-catalog.mjs --online` and `check-demo-postgresql-catalog.mjs --online` are manual only and are
   in no CI path.
 
+### Navigations wait for Angular to start
+
+Every `page.goto`, `reload`, `goBack` and `goForward` in a test that imports `test` from `helpers/demodb-guard` waits, for
+up to 20 s, until `<sneat-datatug-root>` has `ng-version` and the router outlet holds an `.ion-page`
+(`helpers/angular-ready.ts`). On a 2-vCPU runner with two workers the app's start-up alone took most of a 5 s `expect`, so
+first-render assertions failed on the runner's speed, not the app's. Keep a spec's own content expectations at their usual
+timeouts; do not add a bootstrap wait to a spec. `waitUntil: 'commit'` opts out. To reproduce a slow runner locally, set
+`DATATUG_E2E_CPU_THROTTLE=4` (Chromium, CDP CPU throttling) and pass `--workers=2`.
+
 ## Subscription checkout
 
 `checkout-journey.spec.ts` runs the real Sneat sign-in/sign-up components against
@@ -217,6 +226,30 @@ its destination, also set `DATATUG_CHECKOUT_TEST_RETURN_SESSION` to that existin
 when the identifier is absent; authentication requires dedicated credentials or designated buyer state plus expected UID. it never creates the
 paid fixture it needs. Provider-form and return checks are manual opt-in gates,
 not part of the simulated CI suite.
+
+## First DataTug Cloud project (real datatug-cloud, opt-in)
+
+`first-cloud-project-journey.spec.ts` walks the first-cloud-project journey (spec
+`spec/features/first-cloud-project-journey`, AC whole-journey-e2e) against the real datatug-cloud HTTP service and
+the Firebase Auth and Firestore emulators: create a Cloud project in its own group Space, add the DemoDB.dev Chinook
+sample, browse it and follow Related, save a TugQL query, add it to a dashboard, ask chat, check the CLI pointer,
+invite a friend, then Archive. Three variants: Free owner + Pro friend, Free owner + Free friend (upgrade prompt,
+nothing written), Pro owner + Free friend (owner quota). Plans are seeded the way checkout reconciliation leaves them
+(paymentus account owner, plan application, `plan/current`); the Managed AI gateway and Sneat's `space/join_info`
+(served by sneat-go in production, not by datatug-cloud) are test doubles. Every assertion is hard; a newly found
+product gap is an `expect.soft` assertion marked `KNOWN GAP` until it is fixed.
+
+```sh
+# A datatug-cloud binary built from datatug/datatug-cloud (against the datatug/backend head under test):
+DATATUG_CLOUD_BIN=/abs/path/datatug-cloud pnpm nx run datatug-app:e2e-first-cloud-project
+```
+
+It owns Auth 9099, Firestore 8180 (`firebase.json`, Java 21), datatug-cloud on 8090 (the emulator build's Sneat and
+DataTug API base for a page on `localhost`) and the `first-cloud-project-e2e` build on `DATATUG_E2E_FCP_PORT` (4390).
+The page is served on `localhost`, because datatug-cloud admits any `http://localhost:<port>` origin. Without
+`DATATUG_CLOUD_BIN` it is skipped and starts nothing: no server, and no DemoDB fixture or GitHub pin fetch. `DATATUG_FCP_SHOTS=<dir>` saves a screenshot of each stage.
+It is not in CI yet: a job needs a datatug-cloud build at a pinned commit (a private repository: checkout with the CI
+token, Go), Java 21 for the Firestore emulator and the pinned DemoDB fixtures.
 
 ## Query authoring in mobile WebKit
 

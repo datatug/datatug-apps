@@ -112,6 +112,7 @@
               />
               @if (createdSpaceID()) {
                 <button
+                  class="primary-action"
                   type="button"
                   [disabled]="spaceCreationStage() !== 'idle'"
                   (click)="checkCreatedSpace()"
@@ -120,6 +121,7 @@
                 </button>
               } @else {
                 <button
+                  class="primary-action"
                   type="submit"
                   [disabled]="
                     spaceCreationStage() !== 'idle' ||
@@ -275,6 +277,7 @@
         </label>
         <p>
           <button
+            class="primary-action"
             type="button"
             [disabled]="
               !accepted() ||

@@ -86,9 +86,12 @@ test('malformed demo log entries explain and clear retained identifier filters',
   await expect(
     page.getByRole('status').filter({ hasText: 'No entries matched' }),
   ).toBeVisible();
-  await page
-    .getByRole('checkbox', { name: /Include untimed or malformed entries/ })
-    .check();
+  // An ion-checkbox updates aria-checked after its re-render, which Playwright's check() verifies too early.
+  const untimed = page.getByRole('checkbox', {
+    name: /Include untimed or malformed entries/,
+  });
+  await untimed.click();
+  await expect(untimed).toBeChecked();
   await expect(
     page.getByText(/Order ID, correlation, severity filters still apply/),
   ).toBeVisible();
@@ -630,14 +633,14 @@ test.describe('hosted origin (REQ:logs-read-in-place)', () => {
   ]) {
     test(`${path} sends no request to the visitor's machine`, async ({ page, baseURL }) => {
       const local = await openHosted(page, baseURL as string);
-      const picker = page.getByLabel('Log source');
+      const picker = page.locator('ion-select[label="Log source"]');
       await page.goto(`${HOSTED}${path}`);
       await expect(page.locator('main.evidence-page')).toBeVisible({ timeout: 30_000 });
       await expect(page.getByRole('status').or(page.getByRole('alert')).first()).toBeVisible({ timeout: 30_000 });
       if (path.includes('northwind-local')) {
         await expect(page.getByRole('alert')).toContainText('hosted app does not read it');
       } else {
-        await expect(picker.locator('option')).toHaveText(['Shipping logs']);
+        await expect(picker.locator('ion-select-option')).toHaveText(['Shipping logs']);
       }
       await expect(page.getByText('local agent')).toHaveCount(0);
       await expect(page.locator('details.source-settings')).toHaveCount(0);

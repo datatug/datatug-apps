@@ -143,7 +143,7 @@ describe('SqlQueriesPage', () => {
 
   it('returns a cold Space query-list URL to its owning project', () => {
     TestBed.inject(ProjectContextService).setCurrent({ storeId: 'firestore', spaceID: 'S1', projectId: 'P1' });
-    expect(component.defaultBackHref).toBe('/space/S1/store/firestore/project/P1');
+    expect(component.defaultBackHref).toBe('/space/S1/store/firestore/project/P1/overview');
   });
 });
 

@@ -1,7 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
 
-import { EntityService } from './entity.service';
+import { EntityListCache, EntityService } from './entity.service';
+import {
+  GITHUB_AUTHORITY_CHANGED_EVENT,
+  GITHUB_SIGNED_OUT_EVENT,
+} from '../repo/github/github-user-token';
 import { StoreApiService } from '../repo/store-api.service';
 import { ProjectAssetsReadService } from '../project/project-assets-read.service';
 import { firstValueFrom, Observable, of } from 'rxjs';
@@ -132,5 +136,38 @@ describe('EntityService', () => {
       .subscribe();
     subscription.unsubscribe();
     expect(cancelled).toBe(true);
+  });
+
+  it('shares one entity-list cache between every EntityService instance', async () => {
+    const assets = TestBed.inject(ProjectAssetsReadService);
+    const other = TestBed.runInInjectionContext(() => new EntityService());
+    const ref = { storeId: 'localhost:8989', projectId: 'p1' };
+    await firstValueFrom(service.getAllEntities(ref));
+    await firstValueFrom(other.getAllEntities(ref));
+    expect(assets.entities).toHaveBeenCalledTimes(1);
+    await firstValueFrom(other.getAllEntities(ref, true));
+    expect(assets.entities).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([GITHUB_SIGNED_OUT_EVENT, GITHUB_AUTHORITY_CHANGED_EVENT])(
+    'reads the entities again after %s, so a signed-out reader\'s list is not served to the next one',
+    async (event) => {
+      const assets = TestBed.inject(ProjectAssetsReadService);
+      const ref = { storeId: 'localhost:8989', projectId: 'p1' };
+      await firstValueFrom(service.getAllEntities(ref));
+      await firstValueFrom(service.getAllEntities(ref));
+      expect(assets.entities).toHaveBeenCalledTimes(1);
+      globalThis.dispatchEvent(new Event(event));
+      await firstValueFrom(service.getAllEntities(ref));
+      expect(assets.entities).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('stops listening for the sign-out events once the injector is destroyed', async () => {
+    const cache = TestBed.inject(EntityListCache);
+    const clearAll = vi.spyOn(cache, 'clearAll');
+    TestBed.resetTestingModule();
+    globalThis.dispatchEvent(new Event(GITHUB_SIGNED_OUT_EVENT));
+    expect(clearAll).not.toHaveBeenCalled();
   });
 });

@@ -96,8 +96,13 @@ const COMPLETION_INTERACTION_DELAY_MS = 75;
 // iPhone/iPad/iPod UAs as Mac and binds Mod to Meta.
 const generateAuthorPreview = async (author: Locator): Promise<void> => {
   const previewTab = author.getByTestId('author-preview-tab');
-  await previewTab.click();
-  await expect(previewTab).toHaveClass(/segment-button-checked/u);
+  // The page can still be moving when this runs (it follows a fill in the Parameters tab), so a click can land on what
+  // has just moved under its point: on WebKit CI the tab rose 54px and the click hit the Customer ID row. Selecting a
+  // tab is idempotent, so click again until it is selected; a tab that never selects still fails here.
+  await expect(async () => {
+    await previewTab.click();
+    await expect(previewTab).toHaveClass(/segment-button-checked/u, { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
   const nativeButton = author.getByTestId('author-preview').locator('button');
   await expect(nativeButton).toBeVisible();
   await nativeButton.scrollIntoViewIfNeeded();
@@ -2360,6 +2365,30 @@ test('Format diagnostics navigate the unchanged draft without another run', asyn
   expect(await queryExecutionMessages()).toBe(1);
   if (isMobile && originalViewport)
     await page.setViewportSize(originalViewport);
+});
+
+test('Look up invoices opens on a mouse click held as long as a person holds it, on a row not yet inspected', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.goto(
+    '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-customer-invoice-join?id=chinook-customer-invoice-join&editor=text&env=local',
+  );
+  const author = page.getByTestId('tugql-author');
+  await expect(author).toBeVisible({ timeout: 20_000 });
+  await generateAuthorPreview(author);
+  await expectIonicButtonDisabled(author.getByTestId('author-run'), false);
+  await (await openCustomerId(author)).fill('1');
+  await author.getByTestId('author-run').click();
+  await expect(page.getByTestId('author-execution-receipt')).toContainText('7 rows');
+  const row = gridRows(page).nth(3);
+  await expect(row).not.toHaveClass(/author-inspected-row/u);
+  // Pressing the button makes its row the inspected one while the mouse is still down. The press has to outlast that
+  // update: a button rebuilt under the mouse gets no click, and Playwright's default click is too short to show it.
+  await row
+    .getByRole('button', { name: 'Look up invoices for Customer ID 1' })
+    .click({ delay: 120 });
+  await expect(page).toHaveURL(/id=chinook-invoice-author/u);
 });
 
 test('Invoice Customer join makes missing ON reviewable and opens an explicit typed lookup', async ({

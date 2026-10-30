@@ -133,6 +133,21 @@ describe('OVDB record operations', () => {
     expect(requests).toHaveLength(before);
   });
 
+  it('filters rows to one field value, a field of the declared schema only', async () => {
+    const { connection, requests } = await localConnection();
+    await listOvdbRows(connection, 'Artist', 100, { field: 'ArtistId', value: 2 });
+    // The in-memory test server ignores filters; the request must carry the one equality filter.
+    const body = JSON.stringify(requests.at(-1)?.body);
+    expect(body).toContain('"ArtistId"');
+    expect(body).toMatch(/"==".*2|2.*"=="/);
+    const before = requests.length;
+    await expect(listOvdbRows(connection, 'Artist', 100, { field: 'Nope', value: 2 })).rejects.toThrow('no field Nope');
+    expect(requests).toHaveLength(before);
+    await expect(
+      listOvdbRows({ ...connection, descriptor: { ...neonLikeDescriptor, capabilities: { ...neonLikeDescriptor.capabilities, query: false } } }, 'artist', 100, { field: 'artist_id', value: 1 }),
+    ).rejects.toThrow('cannot filter');
+  });
+
   it('lists rows through POST /query', async () => {
     const { connection, requests } = await localConnection();
     const rows = await listOvdbRows(connection, 'Artist', 2);

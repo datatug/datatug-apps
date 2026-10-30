@@ -529,8 +529,28 @@ sneat-datatug-chat-page {
     min-width: 0;
   }
 
-  .composer-provider {
-    flex: 0 0 116px;
+  // Opens Chat settings; its label names the current AI choice.
+  .composer-settings {
+    flex: 0 0 140px;
+    min-width: 0;
+  }
+
+  .composer-settings-button {
+    margin: 0;
+    min-height: 2.8rem;
+    width: 100%;
+  }
+
+  .composer-settings-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-hint {
+    color: var(--dt-text-muted);
+    font-size: 0.85rem;
+    margin: 0 0 0.4rem;
   }
 
   .composer-send {
@@ -582,13 +602,13 @@ sneat-datatug-chat-page {
       flex-wrap: wrap;
     }
 
-    // The question takes the whole first line; provider and Send share the next one.
+    // The question takes the whole first line; Chat settings and Send share the next one.
     .composer-question {
       flex: 1 1 100%;
       max-width: 100%;
     }
 
-    .composer-provider {
+    .composer-settings {
       flex: 1 1 0;
     }
 

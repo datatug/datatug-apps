@@ -21,11 +21,6 @@
         @if (queryAst()?.from?.alias; as alias) {
           <ion-badge color="medium">{{ alias }}</ion-badge>
         }
-        <ion-buttons slot="end">
-          <ion-button>
-            <ion-icon name="link-outline" />
-          </ion-button>
-        </ion-buttons>
       </ion-item>
     }
     @for (join of queryAst()?.joins || []; track $index) {
@@ -39,11 +34,6 @@
           ><b>{{ join.alias }}</b> -
           <ion-text color="medium">{{ join.name }}</ion-text>
         </ion-label>
-        <ion-buttons slot="end">
-          <ion-button>
-            <ion-icon name="link-outline" />
-          </ion-button>
-        </ion-buttons>
       </ion-item>
     }
   </ion-list>
@@ -60,29 +50,6 @@
           @if (!sj.to) {
             <ion-label>[{{ sj | json }}]</ion-label>
           }
-          <ion-buttons slot="end">
-            <ion-button
-              color="medium"
-              (click)="addJoin(sj, 'left')"
-              title="Add LEFT join"
-            >
-              <ion-icon name="arrow-back-outline" />
-            </ion-button>
-            <ion-button
-              color="medium"
-              (click)="addJoin(sj, 'inner')"
-              title="Add INNER join"
-            >
-              <ion-icon name="reorder-two-outline" />
-            </ion-button>
-            <ion-button
-              color="medium"
-              (click)="addJoin(sj, 'right')"
-              title="Add RIGHT join"
-            >
-              <ion-icon name="arrow-forward-outline" />
-            </ion-button>
-          </ion-buttons>
         </ion-item>
       }
     </ion-list>

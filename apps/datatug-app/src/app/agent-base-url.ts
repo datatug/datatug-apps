@@ -61,6 +61,19 @@ export function agentBaseUrlOfPath(pathname: string): string {
 }
 
 /**
+ * Whether the page at `pathname` can be served by the default local agent, so the agent context may probe its
+ * `agent-info` there (`DATATUG_AGENT_PROBE_ALLOWED`). A Space project's pages (`/space/<id>/…`: DataTug Cloud and
+ * Detective projects) are served by datatug-cloud and a GitHub project's by GitHub, never by a local agent. Asked
+ * with the address current at the time of the read, unlike {@link agentBaseUrlOfPath} (read once at start-up).
+ */
+export function agentProbeAllowedOnPath(pathname: string): boolean {
+  return (
+    firstSegmentOf(pathname) !== 'space' &&
+    agentBaseUrlOfPath(pathname) !== NO_AGENT_BASE_URL
+  );
+}
+
+/**
  * The store an incident address names in its `agent` query parameter (`/incidents[/…]?agent=<store id>&…`, the
  * incident pages' own agent selector, libs/.../incident-route-context.ts), or none.
  */

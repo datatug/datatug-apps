@@ -389,7 +389,7 @@ test.describe(`${dryRun ? 'stub-provider' : 'real-provider'} Context Bag journey
       ).toBeChecked();
       await bag.getByRole('button', { name: 'Apply Context' }).click();
       await bag.getByRole('button', { name: 'Attach checked entries' }).click();
-      await bag.getByRole('button', { name: 'Done' }).click();
+      await bag.getByRole('button', { name: 'Close' }).click();
 
       await page.getByRole('button', { name: 'Session actions', exact: true }).click();
       await page.getByRole('button', { name: 'Composer', exact: true }).click();
@@ -511,7 +511,7 @@ test.describe(`${dryRun ? 'stub-provider' : 'real-provider'} Context Bag journey
           'This bag is empty. Add a typed value, then Apply Context.',
         ),
       ).toBeVisible();
-      await changedBag.getByRole('button', { name: 'Done' }).click();
+      await changedBag.getByRole('button', { name: 'Close' }).click();
       await expect(changedBag).toBeHidden();
       await expect(resultReceipt).toContainText(pinnedInputId);
 

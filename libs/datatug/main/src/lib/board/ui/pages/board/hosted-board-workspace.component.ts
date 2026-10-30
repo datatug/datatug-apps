@@ -146,7 +146,7 @@ interface QueryFolder {
     @if (notice()) {
       <p role="status">{{ notice() }}</p>
     }
-    @if (scope.admitted()) {
+    @if (scope.admitted() && !scope.cloudProject()) {
       <sneat-datatug-evidence-share-panel [environment]="scope.environment()" [disabled]="saving()" (selected)="evidenceSelection.set($event)" />
     }
     @if (scope.admitted() && parameters().length) {
@@ -192,45 +192,50 @@ interface QueryFolder {
       }
       @if (scope.canWrite() && editing()) {
         <section class="board-editor" aria-label="Edit board definition">
-          <ion-item
-            ><ion-label position="stacked">Board title</ion-label
-            ><ion-input
-              aria-label="Board title"
+          <ion-item>
+            <ion-input
+              label="Board title"
+              labelPlacement="stacked"
               [value]="board.title"
               [disabled]="saving() || !!pending()"
               (ionInput)="
                 edit({ type: 'title', title: $event.detail.value || '' })
               "
-          /></ion-item>
+            />
+          </ion-item>
           <section aria-label="Board parameter declarations">
             <h2>Board inputs</h2>
             <p>
               Declare reusable inputs here; active values above are never saved.
             </p>
-            <label
-              >Parameter ID
-              <input
-                aria-label="Parameter ID"
+            <ion-item>
+              <ion-input
+                label="Parameter ID"
+                labelPlacement="stacked"
                 [value]="newParameterId()"
-                (input)="newParameterId.set($any($event.target).value)"
+                (ionInput)="newParameterId.set($event.detail.value ?? '')"
                 [disabled]="saving() || !!pending()"
-            /></label>
-            <label
-              >Parameter type
-              <select
-                aria-label="Parameter type"
+              />
+            </ion-item>
+            <ion-item>
+              <ion-select
+                label="Parameter type"
+                labelPlacement="stacked"
+                interface="popover"
                 [value]="newParameterType()"
-                (change)="newParameterType.set($any($event.target).value)"
+                (ionChange)="newParameterType.set($event.detail.value)"
                 [disabled]="saving() || !!pending()"
               >
-                <option value="integer">Integer</option>
-                <option value="string">Text</option>
-                <option value="number">Number</option>
-                <option value="boolean">Boolean</option>
-                <option value="date">Date</option>
-                <option value="datetime">Date and time</option>
-              </select></label
-            >
+                <ion-select-option value="integer">Integer</ion-select-option>
+                <ion-select-option value="string">Text</ion-select-option>
+                <ion-select-option value="number">Number</ion-select-option>
+                <ion-select-option value="boolean">Boolean</ion-select-option>
+                <ion-select-option value="date">Date</ion-select-option>
+                <ion-select-option value="datetime"
+                  >Date and time</ion-select-option
+                >
+              </ion-select>
+            </ion-item>
             <ion-button
               (click)="declareParameter()"
               [disabled]="!newParameterId() || saving() || !!pending()"

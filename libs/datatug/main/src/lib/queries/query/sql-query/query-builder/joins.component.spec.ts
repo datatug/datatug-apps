@@ -1,5 +1,6 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { JsonPipe } from '@angular/common';
 import { of, Subject } from 'rxjs';
 
 import { JoinsComponent } from './joins.component';
@@ -90,5 +91,36 @@ describe('JoinsComponent suggested joins (zoneless)', () => {
     suggested$.next([{ to: { recordset: { name: 'Customers' } } } as unknown as ICanJoin]);
     await fixture.whenStable();
     expect((fixture.nativeElement as HTMLElement).querySelectorAll('.sj')).toHaveLength(1);
+  });
+});
+
+describe('JoinsComponent template (no dead-end buttons)', () => {
+  it('renders suggested joins as plain rows with no clickable join action', async () => {
+    await TestBed.configureTestingModule({
+      imports: [JoinsComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        provideMockErrorLogger(),
+        {
+          provide: QueryContextSqlService,
+          useValue: {
+            suggestedJoins: of([
+              { to: { recordset: { schema: 'dbo', name: 'Customers' } } } as unknown as ICanJoin,
+            ]),
+          },
+        },
+      ],
+    })
+      .overrideComponent(JoinsComponent, {
+        set: { imports: [JsonPipe], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(JoinsComponent);
+    fixture.componentRef.setInput('queryAst', { from: { name: 'Orders' }, joins: [] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.innerHTML).toContain('dbo.Customers');
+    expect(el.querySelectorAll('ion-button')).toHaveLength(0);
   });
 });

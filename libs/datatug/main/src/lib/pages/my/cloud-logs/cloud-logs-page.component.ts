@@ -25,6 +25,7 @@ import {
   IonContent,
   IonHeader,
   IonInput,
+  IonItem,
   IonSelect,
   IonSelectOption,
   IonTitle,
@@ -63,6 +64,7 @@ type QueryState = 'idle' | 'loading' | 'ready' | 'error';
     IonContent,
     IonHeader,
     IonInput,
+    IonItem,
     IonSelect,
     IonSelectOption,
     IonTitle,
@@ -190,11 +192,12 @@ type QueryState = 'idle' | 'loading' | 'ready' | 'error';
                 >projects/example/locations/global/buckets/_Default/views/my-view</code
               >. DataTug probes your access before enabling this view.
             </p>
-            <label for="cloud-logs-grant"
-              >Google account
+            <ion-item>
               <ion-select
                 id="cloud-logs-grant"
-                aria-label="Google account"
+                label="Google account"
+                labelPlacement="stacked"
+                interface="popover"
                 [value]="selectedGrantId()"
                 (ionChange)="selectedGrantId.set($event.detail.value)"
               >
@@ -204,27 +207,33 @@ type QueryState = 'idle' | 'loading' | 'ready' | 'error';
                   }}</ion-select-option>
                 }
               </ion-select>
-            </label>
-            <label for="cloud-logs-project-id"
-              >Google Cloud project ID
+            </ion-item>
+            <ion-item>
               <ion-input
                 id="cloud-logs-project-id"
-                aria-label="Google Cloud project ID"
+                label="Google Cloud project ID"
+                labelPlacement="stacked"
                 [value]="projectId()"
                 (ionInput)="projectId.set(inputValue($event))"
                 autocomplete="off"
-            /></label>
-            <label for="cloud-logs-view-id"
-              >Full log view resource name
+              />
+            </ion-item>
+            <ion-item>
               <ion-input
                 id="cloud-logs-view-id"
-                aria-label="Full log view resource name"
+                label="Full log view resource name"
+                labelPlacement="stacked"
                 [value]="logViewId()"
                 (ionInput)="logViewId.set(inputValue($event))"
                 placeholder="projects/example/locations/global/buckets/_Default/views/my-view"
                 autocomplete="off"
-            /></label>
-            <ion-button [disabled]="!canConnect()" (click)="connectView()">{{
+              />
+            </ion-item>
+            <ion-button
+              expand="block"
+              [disabled]="!canConnect()"
+              (click)="connectView()"
+            >{{
               busy() ? 'Checking access…' : 'Probe and connect view'
             }}</ion-button>
           </section>
@@ -316,62 +325,66 @@ type QueryState = 'idle' | 'loading' | 'ready' | 'error';
                   (submit)="runQuery($event)"
                   aria-label="Cloud Logging filters"
                 >
-                  <label for="cloud-logs-from"
-                    >From (RFC3339 UTC)
+                  <div class="time-presets" role="group" aria-label="Time range presets">
+                    @for (preset of timePresets; track preset.hours) {
+                      <ion-button
+                        size="small"
+                        fill="outline"
+                        type="button"
+                        (click)="applyTimePreset(preset.hours)"
+                        >{{ preset.label }}</ion-button
+                      >
+                    }
+                  </div>
+                  <ion-item>
                     <ion-input
                       id="cloud-logs-from"
-                      aria-label="From (RFC3339 UTC)"
+                      label="From (RFC3339 UTC)"
+                      labelPlacement="stacked"
                       type="text"
                       placeholder="2026-10-18T00:00:00Z"
                       [value]="fromTime()"
                       (ionInput)="fromTime.set(inputValue($event))"
-                  /></label>
-                  <label for="cloud-logs-to"
-                    >To (RFC3339 UTC)
+                    />
+                  </ion-item>
+                  <ion-item>
                     <ion-input
                       id="cloud-logs-to"
-                      aria-label="To (RFC3339 UTC)"
+                      label="To (RFC3339 UTC)"
+                      labelPlacement="stacked"
                       type="text"
                       placeholder="2026-10-19T00:00:00Z"
                       [value]="toTime()"
                       (ionInput)="toTime.set(inputValue($event))"
-                  /></label>
-                  <label for="cloud-logs-severity"
-                    >Severity
+                    />
+                  </ion-item>
+                  <ion-item>
                     <ion-select
                       id="cloud-logs-severity"
-                      aria-label="Severity"
+                      label="Severity"
+                      labelPlacement="stacked"
+                      interface="popover"
                       [value]="severity()"
                       (ionChange)="severity.set($event.detail.value)"
                     >
-                      <ion-select-option value="">All</ion-select-option
-                        ><ion-select-option value="DEBUG"
-                          >DEBUG</ion-select-option
-                      ><ion-select-option value="INFO">INFO</ion-select-option
-                      ><ion-select-option value="NOTICE"
-                        >NOTICE</ion-select-option
-                      ><ion-select-option value="WARNING"
-                        >WARNING</ion-select-option
-                        ><ion-select-option value="ERROR"
-                          >ERROR</ion-select-option
-                      ><ion-select-option value="CRITICAL"
-                        >CRITICAL</ion-select-option
-                        ><ion-select-option value="ALERT"
-                          >ALERT</ion-select-option
-                      ><ion-select-option value="EMERGENCY"
-                        >EMERGENCY</ion-select-option
-                      >
-                    </ion-select></label
-                  >
+                      <ion-select-option value="">All</ion-select-option>
+                      @for (level of severityLevels; track level) {
+                        <ion-select-option [value]="level">{{
+                          level
+                        }}</ion-select-option>
+                      }
+                    </ion-select>
+                  </ion-item>
                   @for (field of equalityFields; track field.key) {
-                    <label [attr.for]="field.elementId">{{ field.label }}
+                    <ion-item>
                       <ion-input
                         [id]="field.elementId"
-                        [attr.aria-label]="field.label"
+                        [label]="field.label"
+                        labelPlacement="stacked"
                         [value]="equalityValues()[field.key] || ''"
                         (ionInput)="setEqualityField(field.key, inputValue($event))"
                       />
-                    </label>
+                    </ion-item>
                   }
                   <p class="filter-note">
                     Bounds are inclusive, with a maximum span of 24 hours.
@@ -382,6 +395,7 @@ type QueryState = 'idle' | 'loading' | 'ready' | 'error';
                   </p>
                   <ion-button
                     type="submit"
+                    expand="block"
                     [disabled]="queryState() === 'loading'"
                     >{{
                       queryState() === 'loading'
@@ -548,23 +562,20 @@ type QueryState = 'idle' | 'loading' | 'ready' | 'error';
     .inactive {
       opacity: 0.75;
     }
-    label {
-      display: grid;
-      gap: 4px;
-      margin: 12px 0;
-      font-weight: 600;
-    }
     form {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 10px;
     }
-    form label {
-      margin: 0;
-    }
     .filter-note,
-    form ion-button {
+    .time-presets,
+    form ion-button[type='submit'] {
       grid-column: 1 / -1;
+    }
+    .time-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
     }
     .actions {
       display: flex;
@@ -652,6 +663,26 @@ export class CloudLogsPageComponent {
   readonly fromTime = signal(defaultTime(24));
   readonly toTime = signal(defaultTime(0));
   readonly severity = signal('');
+  protected readonly severityLevels = [
+    'DEBUG',
+    'INFO',
+    'NOTICE',
+    'WARNING',
+    'ERROR',
+    'CRITICAL',
+    'ALERT',
+    'EMERGENCY',
+  ];
+  /** Relative ranges ending now; the longest equals the 24-hour query limit. */
+  protected readonly timePresets = [
+    { label: 'Last hour', hours: 1 },
+    { label: 'Last 6 hours', hours: 6 },
+    { label: 'Last 24 hours', hours: 24 },
+  ] as const;
+  applyTimePreset(hours: number): void {
+    this.fromTime.set(defaultTime(hours));
+    this.toTime.set(defaultTime(0));
+  }
   readonly equalityFields = inject(PERSONAL_LOG_FIELDS);
   readonly equalityValues = signal<Readonly<Record<string, string>>>({});
   setEqualityField(key: PersonalLogField['key'], value: string): void {

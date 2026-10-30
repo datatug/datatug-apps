@@ -95,9 +95,74 @@ export function isLoopbackAddress(url: string): boolean {
   return LOOPBACK.test(url);
 }
 
+/** A hostname (as `URL` prints it) that is the visitor's own computer. */
+const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])$/;
+
+/** What a relative or protocol-relative address is resolved against: the page itself, or DataTug when there is none. */
+function resolutionBase(): string {
+  return (
+    (globalThis as { location?: { href?: string } }).location?.href ??
+    'https://datatug.app'
+  );
+}
+
+/** A configured DataTug Cloud API base: its host (with port) and its path prefix (`/v0/`). */
+interface CloudApiBase {
+  readonly host: string;
+  readonly path: string;
+}
+
+let cloudApiBases: readonly CloudApiBase[] = [];
+
+/**
+ * Tells this library which origins are the DataTug Cloud API. The app calls it at bootstrap with the base URLs it
+ * actually configures (`SneatApiBaseUrl`, `DatatugApiBaseUrl`, `DatatugApiBaseUrls`, the ngrok base), so a `/v0/`
+ * address on any other service (GitHub, Firebase) is never named DataTug Cloud. A call replaces the earlier list;
+ * an empty list leaves only the loopback addresses. A base that is not a valid URL is ignored.
+ */
+export function registerCloudApiBases(urls: readonly string[]): void {
+  const bases: CloudApiBase[] = [];
+  for (const url of urls) {
+    try {
+      const parsed = new URL(url, resolutionBase());
+      bases.push({
+        host: parsed.host.toLowerCase(),
+        path: parsed.pathname.endsWith('/')
+          ? parsed.pathname
+          : `${parsed.pathname}/`,
+      });
+    } catch {
+      // Not an address: nothing to register.
+    }
+  }
+  cloudApiBases = bases;
+}
+
+/**
+ * Whether the address is the DataTug Cloud API: a path under one of the registered API bases
+ * (`registerCloudApiBases`), or any loopback address under `/v0/` (the `127.0.0.1:8090` emulator build). The local
+ * agent serves under `/datatug/` instead, so a loopback `/v0/` address is DataTug Cloud running locally, not the
+ * agent. The path alone is not enough (GitHub and Firebase serve `/v0/` too).
+ */
+export function isCloudApiAddress(url: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url, resolutionBase());
+    if (!parsed.pathname.startsWith('/v0/')) return false;
+    if (LOOPBACK_HOST.test(parsed.hostname.toLowerCase())) return true;
+    const host = parsed.host.toLowerCase();
+    return cloudApiBases.some(
+      (base) => base.host === host && parsed.pathname.startsWith(base.path),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** A name for the service behind an address, for "Can't reach <name>". Internal hosts get a generic name. */
 export function serviceNameOf(url: string): string {
   if (!url) return 'the server';
+  if (isCloudApiAddress(url)) return 'DataTug Cloud';
   if (isLoopbackAddress(url)) return 'the local DataTug agent';
   let host: string;
   try {
@@ -297,6 +362,36 @@ export function markReported(error: unknown): string {
   return reference;
 }
 
+/** A machine refusal code safe to show (`project_denied`, `shared_query_unavailable`). */
+const REFUSAL_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** The machine code of a DataTug Cloud refusal body (`{"error": {"code": "project_denied"}}`), if it has a safe one. */
+function refusalCodeOf(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const body = (error as { error?: unknown }).error;
+  const nested =
+    typeof body === 'object' && body !== null
+      ? (body as { error?: unknown; code?: unknown })
+      : undefined;
+  const inner =
+    typeof nested?.error === 'object' && nested.error !== null
+      ? (nested.error as { code?: unknown }).code
+      : undefined;
+  const code = typeof inner === 'string' ? inner : nested?.code;
+  return typeof code === 'string' && REFUSAL_CODE.test(code) ? code : undefined;
+}
+
+/**
+ * The refusal DataTug Cloud answered, for copy that names it: `HTTP 403 project_denied`, or `HTTP 503` when the body
+ * carries no code. Undefined when nothing answered (status 0) or there is no status.
+ */
+export function cloudRefusalOf(error: unknown): string | undefined {
+  const status = statusOf(error);
+  if (status === undefined || status < 400) return undefined;
+  const code = refusalCodeOf(error);
+  return code ? `HTTP ${status} ${code}` : `HTTP ${status}`;
+}
+
 type Parts = Pick<
   FriendlyError,
   'title' | 'hint' | 'retryable' | 'kind' | 'expected' | 'code' | 'report'
@@ -311,7 +406,7 @@ function classify(error: unknown, what: string): Parts {
     serviceNameOf(url) === 'the server' && /github/i.test(text)
       ? 'GitHub'
       : serviceNameOf(url);
-  const local = isLoopbackAddress(url);
+  const local = isLoopbackAddress(url) && !isCloudApiAddress(url);
 
   if (/NG04002|Cannot match any routes/i.test(text)) {
     return {
@@ -493,7 +588,15 @@ export function friendlyError(
   what = 'this page',
   reference: string = referenceFor(error),
 ): FriendlyError {
-  const parts = classify(error, what);
+  const classified = classify(error, what);
+  // A refusal from DataTug Cloud says which one it was, so it is never mistaken for the local agent or a crash.
+  const refusal =
+    serviceNameOf(urlOf(error)) === 'DataTug Cloud'
+      ? cloudRefusalOf(error)
+      : undefined;
+  const parts = refusal
+    ? { ...classified, hint: `${classified.hint} DataTug Cloud answered ${refusal}.` }
+    : classified;
   const reported = reportedReferences.has(reference);
   return {
     ...parts,

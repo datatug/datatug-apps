@@ -4,11 +4,12 @@ import { firstValueFrom, fromEvent, takeUntil, throwIfEmpty, timeout, skip } fro
 import { AgentContextService } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml } from '@dalgo/core';
 import { IProjectRef, isSharedProjectRef, isLocalProjectRef } from '../core/project-context';
-import { ProjectQueryApiService } from '../services/project/project-query-api.service';
 import { ProjectAssetsReadService, githubProjectAddressForRef } from '../services/project/project-assets-read.service';
+import { ProjectAssetsApiService } from '../services/project/project-assets-api.service';
 import { QueriesService } from '../queries/queries.service';
 import { QueryDispatchService } from '../queries/query-dispatch.service';
-import { QueryConnectionDescriptor } from '../queries/query-dispatch';
+import { QueryConnectionDescriptor, isBrowserFixtureConnection } from '../queries/query-dispatch';
+import { browserTugqlDocument } from '../queries/browser-sqlite-query.service';
 import { IQueryDef, IQueryFolder, ITextQueryRequest, QueryType } from '../models/definition/query-def';
 import { ChatProvider, ChatTurn } from './chat.types';
 import { CompletedChatQuery } from './chat-session.service';
@@ -32,10 +33,35 @@ For saved-query runtime return {"queryId":"exact supplied saved query ID"}. Neve
 Follow-up questions use the preceding questions and query definitions, never assume unseen results or invent values. If impossible return {"error":"Actionable explanation of the missing schema/query or supported shape."}.
 Never set a connection, environment, URL or credentials. Never claim a query has run.`;
 
+/**
+ * Whether chat's default runtime for this connection is `browser-sqlite`: a pinned SQLite fixture in a public project,
+ * or one in a DataTug Cloud (Space) project, which never sends its queries to the server (REQ browser-execution-target).
+ * A local agent project keeps its server-owned saved-query runtime.
+ */
+export function defaultsToBrowserSqlite(ref: IProjectRef, connection: QueryConnectionDescriptor | undefined): boolean {
+  if (connection?.storage !== 'sqlite' || !connection.browserFixture) return false;
+  return isSharedProjectRef(ref) ? isBrowserFixtureConnection(connection) : !isLocalProjectRef(ref);
+}
+
+/**
+ * The YAML document of a TugQL request: TugQL text goes through `browserTugqlDocument` (`tugqlToYaml`), so text that
+ * merely looks like YAML (`WHERE tag = 'a: b'`) is never read as a YAML mapping; YAML bodies are re-serialized as they are.
+ * This only decorates an answer whose query already ran, so a conversion failure falls back to the raw text instead of
+ * throwing the answer away.
+ */
+function tugqlYamlOf(request: ITextQueryRequest): string {
+  try {
+    const document = browserTugqlDocument(request);
+    return stringifyYaml(typeof document === 'string' ? parseYaml(document) : document);
+  } catch {
+    return request.text;
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class ProjectAIService {
-  private readonly projectApi = inject(ProjectQueryApiService);
   private readonly assets = inject(ProjectAssetsReadService);
+  private readonly hostedAssets = inject(ProjectAssetsApiService);
   private readonly queries = inject(QueriesService);
   private readonly dispatch = inject(QueryDispatchService);
   private readonly gateway = inject(ManagedAIGatewayService);
@@ -57,19 +83,30 @@ export class ProjectAIService {
     const [connections, environments, folder, briefs] = await Promise.all([
       this.dispatch.connectionCatalog({ projectRef: ref, signal }), read(this.assets.environments(ref)),
       read((ref.projectApi === 'cloud' || isSharedProjectRef(ref)) ? this.queries.getQueriesFolder(readRef, '').pipe(skip(1)) : this.queries.getQueriesFolder(readRef, '')),
-      read(isSharedProjectRef(ref) ? this.projectApi.entities<import('../services/project/project-assets-read.service').ProjectEntityBrief[]>(ref) : this.assets.entities(ref)),
+      isSharedProjectRef(ref) ? Promise.resolve([]) : read(this.assets.entities(ref)),
     ]);
+    signal.throwIfAborted();
+    // A Space project keeps its entities per environment: `all_entities` and `entity` answer 400 without one. Read
+    // them from `dev` (the environment a Cloud project is created with), else the first one the project has.
+    const entityEnvironment = environments.some(({ id }) => id === 'dev') ? 'dev' : environments[0]?.id;
+    const spaceEntities = isSharedProjectRef(ref) && entityEnvironment
+      ? await read(this.hostedAssets.entities(ref, entityEnvironment)) : [];
     signal.throwIfAborted();
     const flatten = (value: IQueryFolder | null | undefined, prefix = ''): IQueryDef[] => [
       ...(value?.items || []).map((query) => ({ ...query, id: prefix + query.id })),
       ...(value?.folders || []).flatMap((child) => flatten(child, prefix + child.id + '/')),
     ];
     const definitions = flatten(folder);
-    if (definitions.length > 100 || briefs.length > 100) throw new Error('This project is too large for Managed AI context. Use a smaller project or the Query editor.');
-    const entities = await Promise.all(briefs.map(async (brief) => {
-      const entity = brief.fields ? brief : await read(this.assets.entity(ref, brief.id));
-      return { id: brief.id, fields: (entity.fields || []).map(({ id, type }) => ({ id, type: String(type) })) };
-    }));
+    if (definitions.length > 100 || briefs.length > 100 || spaceEntities.length > 100) throw new Error('This project is too large for Managed AI context. Use a smaller project or the Query editor.');
+    const entities = isSharedProjectRef(ref) && entityEnvironment
+      ? await Promise.all(spaceEntities.map(async (brief) => {
+        const { entity } = await read(this.hostedAssets.entity(ref, entityEnvironment, brief.id));
+        return { id: brief.id, fields: entity.fields.map(({ id, type }) => ({ id, type: String(type) })) };
+      }))
+      : await Promise.all(briefs.map(async (brief) => {
+        const entity = brief.fields ? brief : await read(this.assets.entity(ref, brief.id));
+        return { id: brief.id, fields: (entity.fields || []).map(({ id, type }) => ({ id, type: String(type) })) };
+      }));
     signal.throwIfAborted();
     return { ref: structuredClone(ref), connections, environments: environments.map(({ id, title }) => ({ id, title })), queries: definitions, entities };
   }
@@ -84,9 +121,8 @@ export class ProjectAIService {
     const pinnedBrowser = runtimeSelectionId === 'browser-sqlite';
     const workingCopy = runtimeSelectionId && !pinnedBrowser ? workingCopies.find((item) => item.selectionId === runtimeSelectionId) : undefined;
     if (runtimeSelectionId && !pinnedBrowser && !workingCopy) throw new Error('The explicitly selected working copy was closed or no longer matches this connection. Select a current runtime.');
-    const serverOwned = isLocalProjectRef(context.ref) || isSharedProjectRef(context.ref);
     if (pinnedBrowser && (connection.storage !== 'sqlite' || !connection.browserFixture)) throw new Error('This connection has no pinned browser SQLite snapshot.');
-    const runtime = workingCopy ? 'ovdb-connection' : pinnedBrowser || !serverOwned && connection.storage === 'sqlite' && connection.browserFixture ? 'browser-sqlite' : 'saved-query';
+    const runtime = workingCopy ? 'ovdb-connection' : pinnedBrowser || defaultsToBrowserSqlite(context.ref, connection) ? 'browser-sqlite' : 'saved-query';
     const allowed = context.queries.filter((query) => query.connectionId === connectionId && this.readOnly(query) && (query.request.queryType !== QueryType.SQL || runtime === 'browser-sqlite'));
     if (runtime === 'saved-query' && !allowed.length) throw new Error('This runtime requires an existing saved read-only TugQL query. Add one in the Query editor first.');
     const schema: { name: string; schema?: string; fields: string[] }[] = [];
@@ -154,7 +190,7 @@ export class ProjectAIService {
     if (new Set(columns).size !== columns.length) throw new Error('The query returned duplicate column names. Give each selected column a unique SQL alias and ask again.');
     const rows = result.recordset.rows.map((row) => Object.fromEntries(columns.map((name, index) => [name, row[index]?.value ?? null])));
     return { source: `${JSON.stringify(context.ref)}/project-query`, tugql: (definition.request as ITextQueryRequest).text,
-      generatedTugql: JSON.stringify(proposal), tugqlYaml: definition.request.queryType === QueryType.SQL ? '' : stringifyYaml(parseYaml((definition.request as ITextQueryRequest).text)),
+      generatedTugql: JSON.stringify(proposal), tugqlYaml: definition.request.queryType === QueryType.SQL ? '' : tugqlYamlOf(definition.request as ITextQueryRequest),
       sql: definition.request.queryType === QueryType.SQL ? (definition.request as ITextQueryRequest).text : '', rows, columns,
       metrics: { requestBytes: new TextEncoder().encode(JSON.stringify(body)).length, responseBytes: new TextEncoder().encode(reply.text).length,
         interpretMs: interpreted - started, queryMs: performance.now() - interpreted, inputTokens: reply.inputTokens, outputTokens: reply.outputTokens } };
@@ -163,7 +199,12 @@ export class ProjectAIService {
   private readOnly(query: IQueryDef): boolean {
     if (query.parameters?.length || query.comparison || query.targets?.length) return false;
     if (query.request.queryType === QueryType.TugQL) {
-      try { const value = parseYaml((query.request as ITextQueryRequest).text) as { limit?: number }; return Number.isInteger(value?.limit) && !!value.limit && value.limit > 0 && value.limit <= 1000; } catch { return false; }
+      // TugQL text is converted to its YAML document first (tugqlToYaml), so both representations are offered.
+      try {
+        const document = browserTugqlDocument(query.request as ITextQueryRequest);
+        const value = (typeof document === 'string' ? parseYaml(document) : document) as { limit?: number } | null;
+        return Number.isInteger(value?.limit) && !!value?.limit && value.limit > 0 && value.limit <= 1000;
+      } catch { return false; }
     }
     // Browser SQLite executes SELECT through its existing read-only authorizer.
     return query.request.queryType === QueryType.SQL && !query.federation && /^\s*SELECT\b/iu.test((query.request as ITextQueryRequest).text);

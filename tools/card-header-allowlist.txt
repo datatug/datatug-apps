@@ -13,7 +13,6 @@ libs/datatug/main/src/lib/agent-links/table-metadata/table-metadata.component.ts
 libs/datatug/main/src/lib/agent-links/table-record/table-record.page.html: 3
 libs/datatug/main/src/lib/agent-links/table-records/table-records.page.html: 2
 libs/datatug/main/src/lib/board/ui/components/board-card/board-card.component.html: 1
-libs/datatug/main/src/lib/board/ui/modals/new-card-dialog/new-card-dialog.component.html: 1
 libs/datatug/main/src/lib/components/project/project-menu/project-menu.component.html: 1
 libs/datatug/main/src/lib/detective/detective-ai-panel.component.html: 2
 libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 3
@@ -24,7 +23,6 @@ libs/datatug/main/src/lib/pages/demo-sqlite/demo-sqlite-page.component.ts: 10
 libs/datatug/main/src/lib/pages/home/datatug-home-page.component.html: 1
 libs/datatug/main/src/lib/pages/home/my-projects/my-datatug-projects.component.html: 1
 libs/datatug/main/src/lib/pages/home/my-stores/my-stores.component.html: 1
-libs/datatug/main/src/lib/pages/incidents/create/incident-create-page.component.html: 1
 libs/datatug/main/src/lib/pages/incidents/detail/incident-detail-page.component.html: 5
 libs/datatug/main/src/lib/pages/incidents/detail/incident-read-panels.component.html: 7
 libs/datatug/main/src/lib/pages/incidents/record/incident-resolution-record-page.component.html: 5
@@ -32,7 +30,6 @@ libs/datatug/main/src/lib/pages/signed-in/chat/chat-page.component.html: 1
 libs/datatug/main/src/lib/pages/signed-in/db-schema/db-model-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/dbserver/dbserver-page.component.html: 3
 libs/datatug/main/src/lib/pages/signed-in/demo-db-sandbox/demo-db-sandbox-page.component.ts: 6
-libs/datatug/main/src/lib/pages/signed-in/entity-edit/entity-edit-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/entity/entity-page.component.html: 6
 libs/datatug/main/src/lib/pages/signed-in/env-db-table/env-db-table.page.html: 10
 libs/datatug/main/src/lib/pages/signed-in/env-db-table/foreign-key-card/foreign-key-card.component.html: 1
@@ -42,7 +39,7 @@ libs/datatug/main/src/lib/pages/signed-in/environment/environment-page.component
 libs/datatug/main/src/lib/pages/signed-in/store/datatug-store-page.component.html: 3
 libs/datatug/main/src/lib/pages/signed-out/datatug-signed-out-page.component.html: 1
 libs/datatug/main/src/lib/project/new-project/project-copy-offer.component.ts: 1
-libs/datatug/main/src/lib/queries/public-data/public-data-page.component.html: 7
+libs/datatug/main/src/lib/queries/public-data/public-data-page.component.html: 6
 libs/datatug/main/src/lib/queries/query/http-query/http-query-editor.component.html: 3
 libs/datatug/main/src/lib/queries/query/page/query-page.component.html: 8
 libs/datatug/main/src/lib/queries/query/sql-query/query-builder/columns.component.html: 1

@@ -1,0 +1,57 @@
+{
+  "version": "e2e-fcp-v1",
+  "projectGuestsKnown": true,
+  "config": {
+    "FreeFirstMonthLimits": {
+      "contributors": 1,
+      "projectGuests": 0,
+      "protectedProjects": 0,
+      "protectedProjectUsers": 0,
+      "aiQuestions": 20,
+      "aiModelClasses": ["standard"],
+      "aiPaysFor": "owner"
+    },
+    "FreeLaterMonthLimits": {
+      "contributors": 1,
+      "projectGuests": 0,
+      "protectedProjects": 0,
+      "protectedProjectUsers": 0,
+      "aiQuestions": 10,
+      "aiModelClasses": ["standard"],
+      "aiPaysFor": "owner"
+    },
+    "ProLimits": {
+      "contributors": 5,
+      "projectGuests": 5,
+      "projectContributors": 5,
+      "protectedProjects": 5,
+      "protectedProjectUsers": 5,
+      "aiQuestions": 500,
+      "aiModelClasses": ["standard"],
+      "aiPaysFor": "owner"
+    },
+    "FreeModels": [
+      {
+        "id": "e2e-model",
+        "class": "standard",
+        "weight": 1,
+        "default": true
+      }
+    ],
+    "ProModels": [
+      {
+        "id": "e2e-model",
+        "class": "standard",
+        "weight": 1,
+        "default": true
+      }
+    ],
+    "DailyLimit": 100,
+    "ActiveGrace": 0,
+    "PastDueGrace": 0,
+    "Enforced": true,
+    "UpgradeURL": "https://datatug.app/pricing",
+    "ManageURL": "https://datatug.app/account",
+    "SupportEmail": "support@example.test"
+  }
+}
