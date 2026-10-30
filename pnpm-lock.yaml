@@ -229,31 +229,34 @@ importers:
         version: 6.43.15
       '@dal-go/dalgo2couchdb':
         specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/couchdb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dal-go/dalgo2libsql':
         specifier: github:dal-go/dalgo-http-adapters#e11201c8e833442b3dd493cbb078974951908bf1&path:/packages/libsql
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dal-go/dalgo2postgrest':
         specifier: github:dal-go/dalgo-http-adapters#03e9134ea0045f9a3f21ab159ddf699c793beaad&path:/packages/postgrest
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/adapter-runtime':
         specifier: github:dal-go/dalgo-http-adapters#e11201c8e833442b3dd493cbb078974951908bf1&path:/packages/adapter-runtime
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/core':
-        specifier: github:dal-go/dalgo-js#99165e9e1a39c32abee2b39d6395677843bc3559
-        version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+        specifier: github:dal-go/dalgo-js#c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+        version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      '@dalgo/firestore':
+        specifier: github:dal-go/dalgo-http-adapters#f6a83966646f94d88b62653daeab1b91f95c1efa&path:/packages/firestore
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)
       '@dalgo/indexeddb':
         specifier: github:dal-go/dalgo-http-adapters#519665be7bab21bae3c388eb2395afb8b6df1be9&path:/packages/indexeddb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/ovdb':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/ovdb
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/sqlite-sql':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-sql
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@dalgo/sqlite-wasm':
         specifier: github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-wasm
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@sqlite.org/sqlite-wasm@3.54.1-build1)
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@sqlite.org/sqlite-wasm@3.54.1-build1)
       '@duckdb/duckdb-wasm':
         specifier: 1.33.1-dev57.0
         version: 1.33.1-dev57.0
@@ -298,7 +301,7 @@ importers:
         version: 1.2.5
       '@openvaultdb/inprocess':
         specifier: github:openvaultdb/openvaultdb-ts#2824d393cc4e7f5b5a11dc54c53f955c41d07387&path:/packages/inprocess
-        version: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+        version: https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
       '@pgsql/parser':
         specifier: 1.6.2
         version: 1.6.2
@@ -313,16 +316,16 @@ importers:
         version: 0.27.44(82a81fa7386393f4e10bb1309f51df15)
       '@sneat/app-auth':
         specifier: 0.27.44
-        version: 0.27.44(80b5fa6aee7f8fc593fc92045087b8b9)
+        version: 0.27.44(0480ff4d7025dba0271ee891cec457b0)
       '@sneat/auth-core':
         specifier: 0.27.44
-        version: 0.27.44(21392466aa5a39dac1bd6a109c8b57f7)
+        version: 0.27.44(c31b7c50bd32bd97191e8e77dd92e619)
       '@sneat/auth-models':
-        specifier: 0.27.44
-        version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
+        specifier: 0.27.46
+        version: 0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
       '@sneat/auth-ui':
         specifier: 0.27.46
-        version: 0.27.46(18d9b3a81a6bf76976f94b775c398a29)
+        version: 0.27.46(4d3e98f4ec765b1a00a242aad68a3fdf)
       '@sneat/components':
         specifier: 0.27.44
         version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))
@@ -343,7 +346,7 @@ importers:
         version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/extension-contactus-contract':
         specifier: 0.12.12
-        version: 0.12.12(4d9150e4b4146be3db5a64d57bbe0f3a)
+        version: 0.12.12(e9be8b22408e4c61f14cd232d92c6728)
       '@sneat/grid':
         specifier: 0.27.44
         version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
@@ -358,7 +361,7 @@ importers:
         version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/space-services':
         specifier: 0.27.44
-        version: 0.27.44(e6c45e9916c9c6f31adb8918200d0bf6)
+        version: 0.27.44(9a03523cddabe14ec8c2e23e0559d2b4)
       '@sneat/ui':
         specifier: 0.27.44
         version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/logging@0.27.44(471ce64f7d3fde50d701929b9ba0f5fa))
@@ -2350,10 +2353,18 @@ packages:
     peerDependencies:
       '@dalgo/core': '>=0.7.4 <0.9.0'
 
-  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
-    resolution: {gitHosted: true, integrity: sha512-4/mXXq+vUFYviUaGmxzlmUoxxCC02xnegJhnK+fI0EJ4aNv1b3y2XA+qCCNNOEW3yGwirs8ccf4/bamubjTOgg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559}
-    version: 0.7.4
+  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7':
+    resolution: {gitHosted: true, integrity: sha512-AuHjjKVxMJckOvSy/2haTpJb92OypxlIAst4nVQkNgMkGpx60uMwztyQvL+JEeT5748QR2Ni1275SgKkzr4Ltg==, tarball: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7}
+    version: 0.8.0
     engines: {node: '>=20'}
+
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore':
+    resolution: {gitHosted: true, integrity: sha512-mhr18VaARy5Me/VG0R5+xuuR+Dyp8NoQoiQxhHR0YsKVU4XoT0NB2Sr7igxE1/7zJpOs2IC5nsnMj2elVuLA6g==, path: /packages/firestore, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa}
+    version: 0.3.0
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@dalgo/core': '>=0.8.0 <0.9.0'
+      firebase: ^12.19.0
 
   '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb':
     resolution: {gitHosted: true, integrity: sha512-EtYCb/hij2MzP/C5seshCy/r0t5GSJbujSMrmx6LRi/suoqZFnTIYX0xv0MwuOP/NxcBiHPlsLNsmnMNLqi+Og==, path: /packages/indexeddb, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9}
@@ -5386,8 +5397,8 @@ packages:
       firebase: '*'
       rxjs: '>=7.8.0'
 
-  '@sneat/auth-models@0.27.44':
-    resolution: {integrity: sha512-uh3DN4bCIT3sflCGFZmiH9+wdXE8XZgdqcbCUCLNRK3dpe534c/pGWQtG1arRw48/PSmkQNsUQeRcYo/InD1jA==}
+  '@sneat/auth-models@0.27.46':
+    resolution: {integrity: sha512-ocqjjFfipaccFwSs6albUiV+u+bi3EMx/DqBUqhdcfxSkkJA5uxOxjYH5ycnJt/CvnKfL16opk4+gfDqyX0Bhg==}
     peerDependencies:
       '@angular/common': '>=22.0.0 <23.0.0'
       '@angular/core': '>=22.0.0 <23.0.0'
@@ -6277,7 +6288,6 @@ packages:
 
   ansi-html-community@0.0.8:
     resolution: {integrity: sha512-1APHAyr3+PCamwNw3bXCPp4HFLONZt/yIH0sZp0/469KWNTEy+qN5jQ3GVX6DMZ1UXAi34yVwtTeaG/HpBuuzw==}
-    engines: {'0': node >= 0.8.0}
     hasBin: true
 
   ansi-regex@5.0.1:
@@ -13679,46 +13689,51 @@ snapshots:
       enabled: 2.0.0
       kuler: 2.0.0
 
-  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dal-go/dalgo2couchdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/couchdb(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dal-go/dalgo2libsql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dal-go/dalgo2libsql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/libsql(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dal-go/dalgo2postgrest@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/03e9134ea0045f9a3f21ab159ddf699c793beaad#path:/packages/postgrest(@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/adapter-runtime': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/adapter-runtime@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/e11201c8e833442b3dd493cbb078974951908bf1#path:/packages/adapter-runtime(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559':
+  '@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7':
     dependencies:
       yaml: 2.9.1
 
-  '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      firebase: 13.1.0
 
-  '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/indexeddb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+
+  '@dalgo/ovdb@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/ovdb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
+    dependencies:
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       yaml: 2.9.1
 
-  '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
 
-  '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
+  '@dalgo/sqlite-wasm@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-wasm(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(@dalgo/sqlite-sql@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7))(@sqlite.org/sqlite-wasm@3.54.1-build1)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
-      '@dalgo/sqlite-sql': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
+      '@dalgo/sqlite-sql': https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/19684666326c9f03c2824f28040c4449277a2f7c#path:/packages/sqlite-sql(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
     optionalDependencies:
       '@sqlite.org/sqlite-wasm': 3.54.1-build1
 
@@ -15449,9 +15464,9 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.39.0': {}
 
-  '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559)':
+  '@openvaultdb/inprocess@https://codeload.github.com/openvaultdb/openvaultdb-ts/tar.gz/2824d393cc4e7f5b5a11dc54c53f955c41d07387#path:/packages/inprocess(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)':
     dependencies:
-      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/99165e9e1a39c32abee2b39d6395677843bc3559
+      '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       yaml: 2.9.1
 
   '@oslojs/encoding@1.1.0': {}
@@ -16321,7 +16336,7 @@ snapshots:
       rxjs: 7.8.2
       tslib: 2.8.1
 
-  '@sneat/app-auth@0.27.44(80b5fa6aee7f8fc593fc92045087b8b9)':
+  '@sneat/app-auth@0.27.44(0480ff4d7025dba0271ee891cec457b0)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
@@ -16329,7 +16344,7 @@ snapshots:
       '@capacitor/core': 8.5.3
       '@sneat/api-firebase-auth': 0.27.6(0daf42fcf06fa3a8f7d4705ea9db03fe)
       '@sneat/app-public': 0.27.6(067e727752bf70cd47f347d630428269)
-      '@sneat/auth-core': 0.27.44(21392466aa5a39dac1bd6a109c8b57f7)
+      '@sneat/auth-core': 0.27.44(c31b7c50bd32bd97191e8e77dd92e619)
       '@sneat/core': 0.27.44(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/router@22.2.3(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/platform-browser@22.2.3(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(firebase@13.1.0)(rxjs@7.8.2)
       '@sneat/logging': 0.27.44(471ce64f7d3fde50d701929b9ba0f5fa)
       firebase: 13.1.0
@@ -16352,7 +16367,7 @@ snapshots:
     dependencies:
       astro: 7.4.2(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.106.1)(sass@1.106.1)(terser@5.51.2)(yaml@2.9.1)
 
-  '@sneat/auth-core@0.27.44(21392466aa5a39dac1bd6a109c8b57f7)':
+  '@sneat/auth-core@0.27.44(c31b7c50bd32bd97191e8e77dd92e619)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
@@ -16360,7 +16375,7 @@ snapshots:
       '@capacitor-firebase/authentication': 8.5.2(@capacitor/core@8.5.3)(firebase@13.1.0)
       '@capacitor/core': 8.5.3
       '@sneat/api': 0.27.44(82a81fa7386393f4e10bb1309f51df15)
-      '@sneat/auth-models': 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
+      '@sneat/auth-models': 0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
       '@sneat/core': 0.27.44(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/router@22.2.3(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/platform-browser@22.2.3(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(firebase@13.1.0)(rxjs@7.8.2)
       '@sneat/dto': 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/random': 0.0.4(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
@@ -16368,14 +16383,14 @@ snapshots:
       rxjs: 7.8.2
       tslib: 2.8.1
 
-  '@sneat/auth-models@0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)':
+  '@sneat/auth-models@0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
       '@sneat/extension-media-contract': 0.1.1
       tslib: 2.8.1
 
-  '@sneat/auth-ui@0.27.46(18d9b3a81a6bf76976f94b775c398a29)':
+  '@sneat/auth-ui@0.27.46(4d3e98f4ec765b1a00a242aad68a3fdf)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
@@ -16383,11 +16398,11 @@ snapshots:
       '@angular/router': 22.2.3(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/platform-browser@22.2.3(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(rxjs@7.8.2)
       '@ionic/angular': 9.0.9(8151b849faddff6ad2d09cce1241f706)
       '@sneat/api': 0.27.44(82a81fa7386393f4e10bb1309f51df15)
-      '@sneat/auth-core': 0.27.44(21392466aa5a39dac1bd6a109c8b57f7)
-      '@sneat/auth-models': 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
+      '@sneat/auth-core': 0.27.44(c31b7c50bd32bd97191e8e77dd92e619)
+      '@sneat/auth-models': 0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
       '@sneat/core': 0.27.44(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/router@22.2.3(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/platform-browser@22.2.3(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(firebase@13.1.0)(rxjs@7.8.2)
       '@sneat/random': 0.0.4(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
-      '@sneat/space-services': 0.27.44(e6c45e9916c9c6f31adb8918200d0bf6)
+      '@sneat/space-services': 0.27.44(9a03523cddabe14ec8c2e23e0559d2b4)
       firebase: 13.1.0
       ionicons: 8.1.0
       tslib: 2.8.1
@@ -16439,10 +16454,10 @@ snapshots:
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
       tslib: 2.8.1
 
-  '@sneat/extension-contactus-contract@0.12.12(4d9150e4b4146be3db5a64d57bbe0f3a)':
+  '@sneat/extension-contactus-contract@0.12.12(e9be8b22408e4c61f14cd232d92c6728)':
     dependencies:
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
-      '@sneat/auth-models': 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
+      '@sneat/auth-models': 0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@sneat/extension-media-contract@0.1.1)
       '@sneat/core': 0.27.44(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/router@22.2.3(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/platform-browser@22.2.3(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(firebase@13.1.0)(rxjs@7.8.2)
       '@sneat/dto': 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/extension-media-contract': 0.1.1
@@ -16485,12 +16500,12 @@ snapshots:
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
       tslib: 2.8.1
 
-  '@sneat/space-services@0.27.44(e6c45e9916c9c6f31adb8918200d0bf6)':
+  '@sneat/space-services@0.27.44(9a03523cddabe14ec8c2e23e0559d2b4)':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
       '@sneat/core': 0.27.44(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/router@22.2.3(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(@angular/platform-browser@22.2.3(@angular/animations@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(rxjs@7.8.2))(@ionic/angular@9.0.9(8151b849faddff6ad2d09cce1241f706))(@sneat/core-public@0.27.44(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)))(firebase@13.1.0)(rxjs@7.8.2)
-      '@sneat/extension-contactus-contract': 0.12.12(4d9150e4b4146be3db5a64d57bbe0f3a)
+      '@sneat/extension-contactus-contract': 0.12.12(e9be8b22408e4c61f14cd232d92c6728)
       firebase: 13.1.0
       tslib: 2.8.1
     optionalDependencies:

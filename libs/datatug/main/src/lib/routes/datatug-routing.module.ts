@@ -7,7 +7,6 @@ import { Router, RouterModule, Routes } from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
 import {
   routingParamIncidentId,
-  routingParamSpaceId,
   routingParamStoreId,
 } from '../core/datatug-routing-params';
 import { githubProjectRoutes } from './github-project-routes';
@@ -167,21 +166,7 @@ export const datatugRoutes: Routes = [
       ),
   },
   {
-    // Read-only "explore my raw data" transparency viewer, rooted at
-    // `/spaces/{spaceId}` (see space-explorer-page.component.ts). The
-    // spaceId is a route param for this first slice — a "my spaces" list
-    // isn't wired up in datatug-apps yet (see
-    // backstage/docs/roadmaps/datatug-transparency-explorer.md §6).
-    path: 'explore/:' + routingParamSpaceId,
-    ...SNEAT_AUTH_GUARDS,
-    loadComponent: () =>
-      import('../pages/signed-in/space-explorer/space-explorer-page.component').then(
-        (m) => m.SpaceExplorerPageComponent,
-      ),
-  },
-  {
-    // Read-only "explore my GitHub vault" transparency viewer — the
-    // inGitDB/GitHub sibling of the `explore/:spaceId` route above (see
+    // Read-only "explore my GitHub vault" transparency viewer (see
     // vault-explorer-page.component.ts). The repo/branch/token are entered
     // on the page itself, so there are no route params.
     path: 'explore-vault',

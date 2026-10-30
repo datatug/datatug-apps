@@ -42,47 +42,46 @@
   filter: grayscale(1);
 }
 
+// Demo projects are a list: one row per demo (sketch · copy · action). Rows are kept compact so three demos
+// take about the height the old two-up grid did, and "My projects" stays level with "Project stores".
 .demo-options {
-  padding: 8px 20px 16px;
+  padding: 4px 16px 8px;
 }
 
 .demo-details {
   min-width: 0;
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 16px;
   align-items: center;
-  padding: 20px 0;
+  padding: 12px 0;
 
   & + & {
     border-top: 1px solid var(--ion-background-color-step-150, #e3e8ef);
   }
 }
 
-.demo-overview,
 .demo-copy {
   min-width: 0;
-}
 
-.demo-copy {
   h3 {
-    margin: 0 0 8px;
+    margin: 0 0 2px;
     color: var(--ion-text-color, #152d43);
-    font-size: 1.08rem;
+    font-size: 1rem;
     line-height: 1.25;
     font-weight: 700;
     letter-spacing: -0.015em;
   }
 
   p {
-    margin: 0 0 14px;
+    margin: 0;
     color: var(--dt-text-muted);
-    font-size: 0.875rem;
-    line-height: 1.55;
+    font-size: 0.82rem;
+    line-height: 1.45;
   }
 
   .demo-provider {
-    margin-bottom: 7px;
+    margin-bottom: 3px;
     color: var(--ion-color-primary);
     font-size: 0.67rem;
     font-weight: 650;
@@ -91,12 +90,16 @@
   }
 }
 
+.demo-action {
+  min-width: 0;
+}
+
 .demo-details ::ng-deep ion-button {
   margin: 0;
-  min-height: 38px;
+  min-height: 36px;
   height: auto;
-  --padding-top: 9px;
-  --padding-bottom: 9px;
+  --padding-top: 8px;
+  --padding-bottom: 8px;
   --border-radius: 7px;
   --box-shadow: none;
   font-size: 0.85rem;
@@ -109,7 +112,7 @@
 .demo-visual {
   display: block;
   width: 100%;
-  height: 110px;
+  height: 72px;
   object-fit: contain;
   mix-blend-mode: multiply;
   filter: grayscale(1);
@@ -120,52 +123,18 @@ ion-item-divider h3 {
   font-size: 0.85rem;
 }
 
-@container (min-width: 480px) {
-  .demo-options {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-    padding: 20px 24px 24px;
-  }
-
-  .demo-details {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    padding: 0;
-    gap: 16px;
-  }
-
-  .demo-details + .demo-details {
-    border-top: 0;
-  }
-  .demo-visual {
-    height: 130px;
-  }
-  .demo-overview,
-  .demo-copy {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-  }
-  .demo-summary {
-    flex: 1;
-  }
-  .demo-details ::ng-deep ion-button {
-    align-self: flex-start;
-  }
-}
-
+// Narrow cards: the action moves under the copy, next to the sketch.
 @container (max-width: 479.98px) {
   .demo-details {
-    grid-template-columns: 88px minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px 14px;
   }
-  .demo-options {
-    padding-inline: 16px;
+  .demo-visual {
+    grid-row: span 2;
+    height: 64px;
   }
-  .demo-copy h3 {
-    font-size: 1rem;
+  .demo-action {
+    grid-column: 2;
   }
 
   .empty-project-visual {
