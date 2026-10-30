@@ -79,7 +79,7 @@
     "@sneat/auth-models": "0.27.46",
     "@sneat/auth-ui": "0.27.46",
     "@sneat/components": "0.27.44",
-    "@sneat/core": "0.27.44",
+    "@sneat/core": "0.27.46",
     "@sneat/core-public": "0.27.44",
     "@sneat/data": "0.27.44",
     "@sneat/datagrid": "0.27.44",

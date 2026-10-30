@@ -70,7 +70,7 @@ services:
       PGRST_SERVER_CORS_ALLOWED_ORIGINS: "${BROWSER_PROVIDER_CORS_ORIGIN:?BROWSER_PROVIDER_CORS_ORIGIN is required}"
 
   kong:
-    image: kong/kong:3.9.3
+    image: kong/kong:3.9.4
     depends_on:
       supabase-rest:
         condition: service_started
