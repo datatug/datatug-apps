@@ -1,9 +1,12 @@
 name: Deploy QueryDock (Cloudflare)
+# On a merge this is the deploy-querydock job of ci.yml, called after that run's deploy-gate.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      deploy_gate_result:
+        description: The calling CI run's deploy-gate result
+        type: string
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,12 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gate:
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-           github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
-           github.event.workflow_run.head_repository.full_name == github.repository &&
-           github.event.workflow_run.head_sha == github.sha) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -28,17 +26,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
-      # Check out only the trusted default-branch github.sha. Never execute or
-      # cache workflow_run head content in this privileged workflow. The job
-      # condition binds the triggering successful main CI to this same SHA.
-      # Use the existing strict manual-equivalent gate for both triggers. It
-      # verifies current main + a completed exact-SHA whole-CI deploy-gate and
-      # avoids the automatic branch's DataTug-specific deployed-sha receipt.
-      # No override input exists; the DataTug workflow and gate stay unchanged.
+      # The strict gate for both triggers: current main plus a green deploy-gate for this exact commit.
+      # SKIP_DEPLOY_RECEIPT avoids the DataTug-specific deployed-sha receipt. No override input exists.
       - id: gate
         run: bash .github/scripts/deploy-gate.sh
         env:
-          EVENT_NAME: workflow_dispatch
+          EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
@@ -46,6 +39,8 @@ jobs:
           OVERRIDE: 'false'
           ACTOR: ${{ github.actor }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          DEPLOY_GATE_RESULT: ${{ inputs.deploy_gate_result }}
+          SKIP_DEPLOY_RECEIPT: 'true'
   deploy:
     needs: gate
     if: needs.gate.outputs.deploy == 'true'

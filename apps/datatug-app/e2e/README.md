@@ -11,16 +11,17 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `build`, `test` | yes | yes | none |
 | `e2e-checkout` | yes, `nx affected` | yes | none |
 | `e2e-cloud-logs` | yes | yes | none |
+| `e2e-first-cloud-project` (real datatug-cloud at `DATATUG_CLOUD_REF`; also manual) | yes, when `datatug-app` is affected or `ci.yml` changed | no, until proven stable; a failure shows on the job only | none: third parties stubbed or from local fixtures |
 | `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
 | `e2e-browser-providers` | yes, always (full mode) | yes | none: real local CouchDB 3.5 and PostgreSQL 17/PostgREST 16.5 Docker services on loopback-only ports, a Supabase-style Kong 3.9.3 gateway in front of a dedicated capped PostgREST instance, and a digest-pinned libSQL server 0.24.33 with ephemeral reader tokens |
 | `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
-| `demo-sqlite-adventureworks.yml` (own workflow, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
-| `e2e-postgres-ovdb.yml` (own workflow: manual or path-filtered push to main, never a PR) | no | no | `cloud.openvaultdb.com` |
+| `e2e-demo-sqlite-adventureworks` (job of `ci.yml`, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
+| `e2e-postgres-ovdb` (job of `ci.yml`: manual `live_lane` or path-filtered push to main, never a PR) | no | no | `cloud.openvaultdb.com` |
 | `demodb-live-smoke.yml` (manual `workflow_dispatch`) | no | no | `*.demodb.dev`, Chromium only |
-| `github-live-smoke.yml` (push to `main` or manual; never a PR, never scheduled) | no | no | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts") |
+| `github-live-smoke` (job of `ci.yml`: push to `main` or manual `live_lane`; never a PR, never scheduled) | no | no | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts") |
 
 `deploy-gate` requires exact `success` for its lanes (only `agent-links` may be `skipped`), so a lane that is
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
@@ -105,7 +106,7 @@ manifest lacks).
 5. **Live.** `GITHUB_E2E_MODE=live` sends GitHub requests to the real hosts: `api.github.com` under a budget
    (`GITHUB_E2E_MAX_LIVE_REQUESTS` per test, 30; `GITHUB_E2E_MAX_RUN_LIVE_REQUESTS` per run, 50, under the anonymous 60
    an hour), each URL once per run, and a 403 with `x-ratelimit-remaining: 0` stops the run. Only
-   `.github/workflows/github-live-smoke.yml` uses it (push to `main` or by hand, never a PR, never a schedule): it checks
+   the `github-live-smoke` job of `ci.yml` uses it (push to `main` or by hand, never a PR, never a schedule): it checks
    every pin against the real GitHub (commit, tree, one raw file byte for byte) and walks the G-A2 request-budget and
    side-menu tests of `github-store.spec.ts` at the demo project's live `main`. The production read configs
    (`playwright.showcase-measurement.config.ts`, `playwright.business-preview.config.ts`) default to live too.
@@ -444,7 +445,7 @@ what was tried (see `fixtures/agent-server.ts`, `resolveBinary()` /
 
 ### What CI provides: the `journey` job
 
-`.github/workflows/ci.yml`'s `journey` job (needs: `build`) is what actually
+`.github/workflows/ci.yml`'s `journey` job (needs: `app-bundles`) is what actually
 runs this suite in CI. It:
 
 1. Checks out this repo, plus `datatug/datatug-demo-project` at `main`
