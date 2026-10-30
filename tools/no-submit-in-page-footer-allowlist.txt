@@ -3,6 +3,5 @@
 # This list may only SHRINK: fix the file, then lower or delete its entry.
 # The check fails on a new violation, on a stale entry, and (in CI) when the
 # list grows against the base branch. Never add a file or raise a count.
-libs/querydock-ui/src/lib/local-workspace.component.html: 1 # QueryDock IDE status bar "Quick Run": a whole-workspace run of the open editor, not a form submit; outside the DataTug forms cleanup
 libs/datatug/main/src/lib/queries/query/page/query-page.component.html: 1 # document editor: persistent saved state
 libs/datatug/main/src/lib/queries/query/sql-query/sql-query-editor.component.html: 1 # orphaned legacy SQL query editor (no route or host template renders sneat-datatug-sql-query), so its header Save is unreachable; delete it with the component
