@@ -132,9 +132,16 @@ export class BrowserFirestoreQueryService {
       });
     } catch (error) {
       request.signal?.throwIfAborted();
-      if ((error as { code?: unknown })?.code === 'permission-denied')
+      const code = (error as { code?: unknown })?.code;
+      if (code === 'permission-denied')
         throw new QueryDispatchError(
           'Firestore refused this read: your account cannot read this data.',
+        );
+      // The adapter refuses, before any read, a query Firestore cannot run as one query; the app
+      // never opts in to in-memory evaluation, which would bill a read per scanned document.
+      if (code === 'in_memory_evaluation')
+        throw new QueryDispatchError(
+          `This query cannot run as a single Firestore query (${String((error as { reason?: unknown }).reason ?? 'unsupported shape')}).`,
         );
       throw error;
     }

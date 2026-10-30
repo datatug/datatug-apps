@@ -39,7 +39,7 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.15",
     "@dalgo/core": "github:dal-go/dalgo-js#c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7",
-    "@dalgo/firestore": "github:dal-go/dalgo-http-adapters#57188a11fa7f202b32b6775962412d5496db0a2f&path:/packages/firestore",
+    "@dalgo/firestore": "github:dal-go/dalgo-http-adapters#f6a83966646f94d88b62653daeab1b91f95c1efa&path:/packages/firestore",
     "@dalgo/indexeddb": "github:dal-go/dalgo-http-adapters#519665be7bab21bae3c388eb2395afb8b6df1be9&path:/packages/indexeddb",
     "@dalgo/ovdb": "github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/ovdb",
     "@dalgo/sqlite-sql": "github:dal-go/dalgo-http-adapters#19684666326c9f03c2824f28040c4449277a2f7c&path:/packages/sqlite-sql",

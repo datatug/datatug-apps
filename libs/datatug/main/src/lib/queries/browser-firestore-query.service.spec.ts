@@ -135,6 +135,30 @@ describe('BrowserFirestoreQueryService', () => {
     ]);
   });
 
+  // firestore-tugql-pushdown#ac:datatug-app-passes-no-opt-in
+  it('never opts in to in-memory evaluation', async () => {
+    const { service, run } = setup();
+    await service.execute(
+      ...query('from users\nwhere __key__ = @SneatUserID\n'),
+    );
+    const options = run.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(options).not.toHaveProperty('allowInMemoryEvaluation');
+  });
+
+  it('explains a query the adapter refuses to evaluate in memory', async () => {
+    const { service, run } = setup();
+    run.mockRejectedValueOnce(
+      Object.assign(new Error('refused'), {
+        code: 'in_memory_evaluation',
+        path: 'where',
+        reason: 'OR',
+      }),
+    );
+    await expect(
+      service.execute(...query('from users\nwhere a = 1 or b = 2\n')),
+    ).rejects.toThrow(/cannot run as a single Firestore query \(OR\)/u);
+  });
+
   it('substitutes the personal space into the collection path', async () => {
     const { service, run } = setup();
     await service.execute(

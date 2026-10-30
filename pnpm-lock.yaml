@@ -231,8 +231,8 @@ importers:
         specifier: github:dal-go/dalgo-js#c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
         version: https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       '@dalgo/firestore':
-        specifier: github:dal-go/dalgo-http-adapters#57188a11fa7f202b32b6775962412d5496db0a2f&path:/packages/firestore
-        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)
+        specifier: github:dal-go/dalgo-http-adapters#f6a83966646f94d88b62653daeab1b91f95c1efa&path:/packages/firestore
+        version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)
       '@dalgo/indexeddb':
         specifier: github:dal-go/dalgo-http-adapters#519665be7bab21bae3c388eb2395afb8b6df1be9&path:/packages/indexeddb
         version: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/519665be7bab21bae3c388eb2395afb8b6df1be9#path:/packages/indexeddb(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)
@@ -2315,8 +2315,8 @@ packages:
     version: 0.8.0
     engines: {node: '>=20'}
 
-  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f#path:/packages/firestore':
-    resolution: {gitHosted: true, integrity: sha512-jP57fHDG2H9QExshp1n6lAd0blUB+csKuDXH3BJ975lA1hf9tK4S3c31Ms9makXhaR+rgCESF9gEnq775pjFhw==, path: /packages/firestore, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f}
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore':
+    resolution: {gitHosted: true, integrity: sha512-mhr18VaARy5Me/VG0R5+xuuR+Dyp8NoQoiQxhHR0YsKVU4XoT0NB2Sr7igxE1/7zJpOs2IC5nsnMj2elVuLA6g==, path: /packages/firestore, tarball: https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa}
     version: 0.3.0
     engines: {node: '>=20'}
     peerDependencies:
@@ -13650,7 +13650,7 @@ snapshots:
     dependencies:
       yaml: 2.9.1
 
-  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/57188a11fa7f202b32b6775962412d5496db0a2f#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)':
+  '@dalgo/firestore@https://codeload.github.com/dal-go/dalgo-http-adapters/tar.gz/f6a83966646f94d88b62653daeab1b91f95c1efa#path:/packages/firestore(@dalgo/core@https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7)(firebase@13.1.0)':
     dependencies:
       '@dalgo/core': https://codeload.github.com/dal-go/dalgo-js/tar.gz/c2754fb0eff3a40c24a10320fbf3b5520ecbd7c7
       firebase: 13.1.0
