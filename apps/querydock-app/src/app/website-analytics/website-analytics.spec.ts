@@ -63,12 +63,14 @@ afterEach(() => {
     document.cookie = `${part.split('=')[0].trim()}=; max-age=0; path=/`;
 });
 describe('website analytics privacy contract (SDK commands, not hosted analytics acceptance)', () => {
-  it('admits only four clean, exact production website paths', () => {
-    for (const path of ['/en/', '/ru/', '/en/examples/', '/ru/examples/'])
+  it('admits only clean, exact production website paths including root and the transition alias', () => {
+    for (const path of ['/', '/en/', '/ru/', '/en/examples/', '/ru/examples/'])
       expect(
         safeWebsitePage(new URL('https://querydock.run' + path)),
       ).toBeDefined();
     for (const url of [
+      'https://querydock.run/?sql=secret',
+      'https://querydock.run/#q=private',
       'http://querydock.run/en/',
       'https://querydock.run:4430/en/',
       'https://www.querydock.run/en/',

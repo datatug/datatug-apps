@@ -5,6 +5,15 @@
   ion-toolbar {
     --background: var(--ion-background-color);
     --color: var(--ion-text-color);
+    // Reserve the same toolbar geometry in Ionic's iOS and Material modes.
+    --min-height: 56px;
+    --padding-top: 0;
+    --padding-bottom: 0;
+    --padding-start: 0;
+    --padding-end: 0;
+  }
+  .workspace-appearance ion-segment {
+    min-height: 56px;
   }
   ion-header {
     box-shadow: none;
@@ -78,6 +87,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .recent-draft-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; }
+  .recent-drafts button { min-width: 0; min-height: 44px; }
+  .recent-drafts .draft-delete { text-align: center; font-size: 1.35rem; padding: 0; }
   .recent-drafts button.active {
     background: var(--qd-selected);
     color: var(--ion-text-color);
@@ -95,7 +107,7 @@
     text-decoration: none;
     font-size: 14px;
   }
-  .workspace-shell {
+  ion-content .workspace-shell {
     max-width: 1440px;
     padding: 18px 26px;
   }
@@ -133,6 +145,7 @@
     margin: 12px 0 8px;
   }
   .hero-actions ion-button {
+    font-family: inherit;
     min-height: 44px;
     margin: 0;
   }
@@ -261,7 +274,7 @@
     .home-engines {
       display: none;
     }
-    .workspace-shell {
+    ion-content .workspace-shell {
       padding-top: 10px;
     }
   }
@@ -333,7 +346,7 @@
       width: 185px;
       padding: 20px 10px;
     }
-    .workspace-shell {
+    ion-content .workspace-shell {
       padding: 14px;
     }
     .home-hero img {
@@ -368,7 +381,7 @@
     .home-hero h1 {
       font-size: 30px;
     }
-    .workspace-shell {
+    ion-content .workspace-shell {
       padding: 12px;
     }
     .workspace-shell .editor-workspace {
@@ -391,6 +404,7 @@
     }
     .hero-actions {
       gap: 6px;
+      flex-wrap: wrap;
     }
     .hero-actions ion-button {
       font-size: 13px;
@@ -427,20 +441,20 @@
   > * {
     grid-column: 1 / -1;
   }
-  > .title-field {
-    grid-column: 1;
+  > .snippet-header {
+    grid-column: 1 / -1;
     grid-row: 2;
     margin: 0;
   }
   > .workspace-controls {
-    grid-column: 2;
-    grid-row: 2;
-    justify-content: flex-end;
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: flex-start;
     margin: 0;
   }
   > .publication-panel {
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 4;
     align-self: center;
     border: 0;
     margin: 3px 0;
@@ -448,12 +462,12 @@
   }
   > .import-export {
     grid-column: 2;
-    grid-row: 3;
+    grid-row: 4;
     justify-content: flex-end;
     margin: 3px 0;
   }
   .home-hero {
-    padding-bottom: 16px;
+    padding-bottom: 22px;
   }
 }
 .querydock-home ion-button {
@@ -471,6 +485,9 @@
   color: var(--local-workspace-muted-color);
 }
 @media (max-width: 720px) {
+  .querydock-home .workspace-shell .home-hero {
+    padding: 8px 0 18px;
+  }
   .querydock-home .workspace-shell {
     display: block;
   }
@@ -595,7 +612,9 @@
 .querydock-home .home-hero .eyebrow {
   display: none;
 }
+// Match the native first-paint shell instead of inheriting Ionic's body font metrics.
 .querydock-home .home-hero {
+  font: 14px/1.5 Arial, Helvetica, sans-serif;
   position: relative;
 }
 .querydock-home .home-hero > div {

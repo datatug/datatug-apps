@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { execFileSync } from 'node:child_process';
@@ -1165,6 +1166,7 @@ test.describe('GitHub-store project — addresses (G-A1c)', () => {
     page,
   }) => {
     await page.goto('/');
+    await waitForAngularRoot(page);
     const openDemo = page.getByTestId('open-demo-github');
     await expect(openDemo).toBeVisible();
     await openDemo.click();

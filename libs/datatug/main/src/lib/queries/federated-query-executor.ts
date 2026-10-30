@@ -234,12 +234,15 @@ export type FederatedQueryResult = Omit<RunQueryResponse, 'provenance'> & {
   /** Local browser execution has no server issued execution profile or retention receipt. */
   readonly provenance: RunQueryResponse['provenance'] | BrowserResultProvenance;
   readonly browserExecution?: {
-    readonly runtime: 'sqlite-fixture' | 'ovdb-connection';
+    readonly runtime: 'sqlite-fixture' | 'ovdb-connection' | 'browser-provider';
     readonly fixtureSha256?: string;
     readonly connectionId?: string;
     readonly databaseId?: string;
     readonly workingCopyModified?: boolean;
     readonly canonicalFixtureSha256?: string;
+    /** Provider-owned browser execution is a live direct adapter call, not OVDB. */
+    readonly providerId?: string;
+    readonly profileId?: string;
   };
 };
 

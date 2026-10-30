@@ -8,7 +8,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import {
   decodeSourceRightsEvidence,
   type SourceRightsEvidence,
-} from '../../contract/source-rights';
+} from '@sneat/datatug-semantic/worker-contract';
 
 /** Reads only captured response evidence; it never consults a selected plan,
  * follows a terms URL, or changes source/execution admission. */

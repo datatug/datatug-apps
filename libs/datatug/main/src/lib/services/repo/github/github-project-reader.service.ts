@@ -510,6 +510,41 @@ export class GithubProjectReaderService {
   private readonly treeCalls = new Map<string, Promise<GithubOutcome>>();
   /** The identity of the last read: when it changes (sign-out, another account), what the old one read is dropped. */
   private lastIdentity = ANONYMOUS_GITHUB_IDENTITY;
+  // Successful immutable bytes only; logical ref sessions and their failures stay separate.
+  private readonly immutableBytes = new Map<string, { text: string; bytes: number }>();
+  private immutableByteCount = 0;
+  private authorityGeneration = 0;
+
+  private clearImmutableBytes(): void {
+    this.authorityGeneration++;
+    this.immutableBytes.clear();
+    this.immutableByteCount = 0;
+  }
+
+  private rememberedBytes(key: string): string | undefined {
+    const entry = this.immutableBytes.get(key);
+    if (!entry) return undefined;
+    this.immutableBytes.delete(key);
+    this.immutableBytes.set(key, entry);
+    return entry.text;
+  }
+
+  private rememberBytes(key: string, text: string): void {
+    const bytes = new TextEncoder().encode(text).byteLength;
+    if (bytes > MAX_PROJECT_FILE_BYTES) return;
+    const previous = this.immutableBytes.get(key);
+    if (previous) this.immutableByteCount -= previous.bytes;
+    this.immutableBytes.delete(key);
+    this.immutableBytes.set(key, { text, bytes });
+    this.immutableByteCount += bytes;
+    while (this.immutableBytes.size > 128 || this.immutableByteCount > 2 * 1024 * 1024) {
+      const oldest = this.immutableBytes.keys().next().value;
+      if (oldest === undefined) break;
+      const entry = this.immutableBytes.get(oldest);
+      if (entry) this.immutableByteCount -= entry.bytes;
+      this.immutableBytes.delete(oldest);
+    }
+  }
 
   constructor() {
     // Sign-out, another account, or a replaced/forgotten/refused credential:
@@ -517,12 +552,14 @@ export class GithubProjectReaderService {
     // can stay the same across the last three, so the token identity is what
     // the handler re-reads.
     const signedOut = () => {
+      this.clearImmutableBytes();
       this.apiMemory.dropConditional();
       void this.auth();
     };
     globalThis.addEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
     globalThis.addEventListener?.(GITHUB_AUTHORITY_CHANGED_EVENT, signedOut);
     inject(DestroyRef).onDestroy(() => {
+      this.clearImmutableBytes();
       globalThis.removeEventListener?.(GITHUB_SIGNED_OUT_EVENT, signedOut);
       globalThis.removeEventListener?.(
         GITHUB_AUTHORITY_CHANGED_EVENT,
@@ -594,8 +631,10 @@ export class GithubProjectReaderService {
     return token ? { identity, token } : { identity };
   }
 
-  /** Drops what was read as `identity` (never the anonymous reads, which anyone may be served). */
+  /** Drops private sessions for `identity`; shared-byte authority is invalidated for every call. */
   public dropIdentity(identity: string): void {
+    // Also invalidates in-flight insertions, even if the same identity returns later.
+    this.clearImmutableBytes();
     if (identity === ANONYMOUS_GITHUB_IDENTITY) return;
     this.apiMemory.dropConditional(identity);
     for (const key of [...this.sessions.keys()]) {
@@ -1111,6 +1150,19 @@ export class GithubProjectReaderService {
       return undefined;
     }
     const { org, repo } = session;
+    const currentIdentity = this.auth().identity;
+    const generation = this.authorityGeneration;
+    const immutableKey = commit.sha && COMMIT_SHA.test(commit.sha) && currentIdentity === session.auth.identity
+      ? JSON.stringify([generation, currentIdentity, org.toLowerCase(), repo.toLowerCase(), commit.sha.toLowerCase(), path])
+      : undefined;
+    const current = () => this.auth().identity === session.auth.identity &&
+      this.authorityGeneration === generation && session.epoch === epoch;
+    const shared = () => immutableKey && current() ? this.rememberedBytes(immutableKey) : undefined;
+    const remember = (text: string) => {
+      if (immutableKey && current()) this.rememberBytes(immutableKey, text);
+    };
+    const remembered = shared();
+    if (remembered !== undefined) return remembered;
     // A visit read with a token neither reads nor writes the persistent cache: its commit may be of a private
     // repository (see `IGithubAuth`). The file host is not API-limited, so this costs no `api.github.com` call.
     const commitKey =
@@ -1120,9 +1172,13 @@ export class GithubProjectReaderService {
     if (commitKey) {
       const hit = await this.store.getFile(commitKey, path);
       if (hit) {
+        if (typeof hit.text === 'string') remember(hit.text);
         return hit.text ?? undefined;
       }
     }
+    // Another alias may have completed successfully while the disk lookup waited.
+    const completed = shared();
+    if (completed !== undefined) return completed;
     // Pinned: the commit. Not resolved: the ref as it is now (`HEAD` is the default branch, whatever it is called).
     const revision = commit.sha ?? session.ref ?? GITHUB_DEFAULT_BRANCH_REF;
     const raw = await githubGet(
@@ -1149,6 +1205,7 @@ export class GithubProjectReaderService {
     }
     switch (out.kind) {
       case 'ok':
+        remember(out.text);
         if (commitKey) {
           await this.store.putFile(commitKey, path, {
             text: out.text,

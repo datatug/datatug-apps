@@ -3,6 +3,7 @@ import {
   type ProjectQueryMetadataWire,
 } from './project-query-metadata';
 import { validateQueryComparison } from './query-comparison';
+import { assertNoReservedParameters } from './context-variables/datatug-context-variables';
 import {
   type IQueryDef,
   type ITextQueryRequest,
@@ -93,6 +94,8 @@ export function toProjectQueryWire(
   location = query.id,
 ): ProjectQueryWire {
   validateQueryComparison(query);
+  // SneatUserID and SneatUserPersonalSpaceID are supplied by DataTug, never declared.
+  assertNoReservedParameters(query);
   let metadata: ProjectQueryMetadataWire;
   try {
     metadata = projectQueryMetadataForSave(query);

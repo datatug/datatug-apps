@@ -1,4 +1,4 @@
-import { dataLicenseSummary, decodeDataLicenseDeclaration, decodeRightsInventory, type SourceRight, type DataLicenseDeclaration } from '@sneat/datatug-semantic';
+import { dataLicenseSummary, decodeDataLicenseDeclaration, decodeRightsInventory, type SourceRight, type DataLicenseDeclaration } from '@sneat/datatug-semantic/worker-contract';
 import {
   readNativeGraphMetadata,
   type CheckedNativeGraphMetadata,

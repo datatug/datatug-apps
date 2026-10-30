@@ -250,7 +250,7 @@ describe('MyProjectsComponent', () => {
     const nav = TestBed.inject(DatatugNavService) as unknown as {
       goProject: ReturnType<typeof vi.fn>;
     };
-    expect(component.demoProjects).toHaveLength(1);
+    expect(component.demoProjects).toHaveLength(2);
     const [demo] = component.demoProjects;
     expect(demo.title).toBe('DataTug public demo');
 
@@ -263,6 +263,34 @@ describe('MyProjectsComponent', () => {
         projectId: 'datatug-demo-project@datatug@demo-project-1',
       },
       brief: { title: 'DataTug public demo', access: 'public' },
+    });
+  });
+  it('lists My DataTug Data, which opens the datatug/my-data project', () => {
+    fixture.detectChanges();
+    const nav = TestBed.inject(DatatugNavService) as unknown as {
+      goProject: ReturnType<typeof vi.fn>;
+    };
+    const entry = fixture.nativeElement.querySelector(
+      '.demo-details[data-demo-slot="Account"]',
+    ) as HTMLElement;
+    expect(entry.querySelector('.demo-copy h3')?.textContent).toContain(
+      'My DataTug Data',
+    );
+    expect(entry.querySelector('.demo-summary')?.textContent).toContain(
+      'View your DataTug data with DataTug',
+    );
+    expect(entry.querySelector('.demo-visual')?.getAttribute('src')).toBe(
+      'assets/home/demo-my-data-pencil.webp',
+    );
+
+    (
+      entry.querySelector('[data-testid="open-demo-account"]') as HTMLElement
+    ).click();
+
+    expect(nav.goProject).toHaveBeenCalledTimes(1);
+    expect(nav.goProject.mock.calls[0][0]).toMatchObject({
+      ref: { storeId: 'github', projectId: 'my-data@datatug' },
+      brief: { title: 'My DataTug Data', access: 'public' },
     });
   });
 });

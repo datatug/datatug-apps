@@ -1,4 +1,4 @@
-import { decodeRecordset, decodeResult } from '../contract/decoders';
+import { decodeRecordset, decodeResult } from '@sneat/datatug-semantic/worker-contract';
 import type { Result, TypedValue } from '../contract/types';
 import {
   decodeRowEvidence,
