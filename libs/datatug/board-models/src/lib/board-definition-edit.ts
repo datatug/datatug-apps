@@ -104,7 +104,9 @@ function validateRowLink(value: unknown): void {
             !keys(item, ['id', 'column', 'value']) ||
             typeof item['id'] !== 'string' ||
             !item['id'] ||
+            ['env', 'mode', 'ref', 'projectApi'].includes(item['id']) ||
             typeof (item['column'] ?? item['value']) !== 'string' ||
+            !(item['column'] ?? item['value']) ||
             (item['column'] != null && item['value'] != null),
         )))
   )

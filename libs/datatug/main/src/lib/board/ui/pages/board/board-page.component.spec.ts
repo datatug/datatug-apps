@@ -194,6 +194,14 @@ describe('BoardPage - parameters from the URL', () => {
     expect(page.boardContext().parameters?.['order']).toBeUndefined();
   });
 
+  it('applies a URL value once, so a later URL change keeps what the user typed', async () => {
+    const page = await open({ projectId: 'p9' });
+    const parameter = page.parameters()?.find((item) => item.def.id === 'projectId');
+    page.setParameterValue(parameter as never, 'typed');
+    (page as unknown as { applyUrlParameters(): void }).applyUrlParameters();
+    expect(page.boardContext().parameters?.['projectId']?.value).toBe('typed');
+  });
+
   it('never reads a parameter named mode from the URL', async () => {
     const page = await open({ mode: 'x' });
     expect(page.boardContext().parameters?.['mode']).toBeUndefined();

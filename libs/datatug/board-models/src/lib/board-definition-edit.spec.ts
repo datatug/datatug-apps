@@ -247,6 +247,8 @@ describe('row links', () => {
     [{ boardId: 'b', parameters: {} }],
     [{ boardId: 'b', parameters: [{ column: 'c' }] }],
     [{ boardId: 'b', parameters: [{ id: 'p' }] }],
+    [{ boardId: 'b', parameters: [{ id: 'p', value: '' }] }],
+    [{ boardId: 'b', parameters: [{ id: 'env', value: 'x' }] }],
     [{ boardId: 'b', parameters: [{ id: 'p', column: 'c', value: 'v' }] }],
   ])('a project card refuses %j', (rowLink) => {
     expect(() => validateProjectCard({ id: 'c', title: 'C', widget: widget(rowLink) })).toThrow(

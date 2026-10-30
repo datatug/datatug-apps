@@ -140,12 +140,14 @@ describe('BoardCardComponent', () => {
     await fixture.whenStable();
     expect(fixture.componentInstance.refMissing().map((p) => p.id)).toEqual(['projectId']);
     expect(fixture.nativeElement.textContent).toContain('Set Project ID to see this card.');
+    expect(fixture.nativeElement.querySelector('sneat-datatug-board-card')).toBeNull();
     fixture.componentRef.setInput('boardContext', {
       mode: 'view', environment: 'dev', parameters: { projectId: { type: 'string', value: 'p1' } },
     });
     await fixture.whenStable();
     expect(fixture.componentInstance.refMissing()).toEqual([]);
     expect(fixture.nativeElement.textContent).not.toContain('Set Project ID');
+    expect(fixture.nativeElement.querySelector('sneat-datatug-board-card')).not.toBeNull();
   });
 
   it('loads a referenced card again only when the environment changes, not for every parameter change', async () => {

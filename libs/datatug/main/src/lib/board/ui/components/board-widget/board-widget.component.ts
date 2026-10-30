@@ -1896,10 +1896,11 @@ export class BoardWidgetComponent {
     if (href === '/') return undefined;
     const tree = this.router.parseUrl(href);
     const environment = this.boardContext()?.environment;
+    // The project's own address parts win over a row link parameter of the same name.
     tree.queryParams = {
+      ...target.parameters,
       ...tree.queryParams,
       ...(environment ? { env: environment } : {}),
-      ...target.parameters,
     };
     return tree;
   };
