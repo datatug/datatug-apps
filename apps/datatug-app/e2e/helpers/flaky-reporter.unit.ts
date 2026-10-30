@@ -41,11 +41,11 @@ function printed(outcome: string, title?: string): string[] {
 
 test('a flaky test becomes a warning and a summary line naming its project', () => {
   assert.deepEqual(printed('flaky'), [
-    '::warning title=Flaky test (failed, then not on retry)::[chromium] apps/datatug-app/e2e/a.spec.ts:7 a group › a test',
+    '::warning title=Flaky test (needed its retry)::[chromium] apps/datatug-app/e2e/a.spec.ts:7 a group › a test',
   ]);
   assert.equal(
     readFileSync(join(directory, 'summary.md'), 'utf8'),
-    '- Flaky: [chromium] apps/datatug-app/e2e/a.spec.ts:7 a group › a test\n',
+    '- Flaky: `[chromium] apps/datatug-app/e2e/a.spec.ts:7 a group › a test`\n',
   );
 });
 
@@ -60,6 +60,14 @@ test('a title cannot start a second workflow command or break the summary', () =
   );
   printed('flaky', 'a `quoted` title');
   assert.match(readFileSync(join(directory, 'summary.md'), 'utf8'), /a 'quoted' title/u);
+});
+
+test('a config without projects prints no project label', () => {
+  const unnamed = {
+    location: { file: '/w/apps/datatug-app/e2e/a.spec.ts', line: 2, column: 1 },
+    titlePath: () => ['', '', 'a.spec.ts', 'a group', 'a test'],
+  } as never;
+  assert.equal(flakyLine(unnamed), 'apps/datatug-app/e2e/a.spec.ts:2 a group › a test');
 });
 
 test('an unwritable summary does not fail a green run', () => {

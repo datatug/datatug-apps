@@ -5,8 +5,10 @@ import type { Reporter, TestCase } from '@playwright/test/reporter';
 export function flakyLine(test: Pick<TestCase, 'location' | 'titlePath'>): string {
   const { file, line } = test.location;
   const relative = file.replace(/^.*?\/(?=apps\/)/u, '');
-  const [project, ...titles] = test.titlePath().filter(Boolean);
-  return `[${project}] ${relative}:${String(line)} ${titles.slice(-2).join(' › ')}`.replace(/[\r\n]+/gu, ' ');
+  // titlePath() is ['', project, file, ...describes, title]; a config without projects has an empty project.
+  const [, project, , ...titles] = test.titlePath();
+  const prefix = project ? `[${project}] ` : '';
+  return `${prefix}${relative}:${String(line)} ${titles.slice(-2).join(' › ')}`.replace(/[\r\n]+/gu, ' ');
 }
 
 /**
@@ -18,11 +20,12 @@ export default class FlakyReporter implements Reporter {
     // outcome() settles only on the final attempt: a test still going to retry reports `unexpected`.
     if (test.outcome() !== 'flaky') return;
     const line = flakyLine(test);
-    console.log(`::warning title=Flaky test (failed, then not on retry)::${line}`);
+    // No comma or colon in the title: they delimit workflow command properties.
+    console.log(`::warning title=Flaky test (needed its retry)::${line}`);
     const summary = process.env['GITHUB_STEP_SUMMARY'];
     if (!summary) return;
     try {
-      appendFileSync(summary, `- Flaky: ${line.replaceAll('`', "'")}\n`);
+      appendFileSync(summary, `- Flaky: \`${line.replaceAll('`', "'")}\`\n`);
     } catch {
       // The warning above already carries it; a summary problem must not fail a green run.
     }
