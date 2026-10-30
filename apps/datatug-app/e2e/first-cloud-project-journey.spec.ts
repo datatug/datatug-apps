@@ -686,7 +686,11 @@ async function stage6Chat(
   const footer = page
     .locator('.ion-page:not(.ion-page-hidden) ion-footer')
     .last();
-  await expect(footer.getByText(/Managed AI/i)).toBeVisible(); // the default mode, with no key entered
+  // The default mode, with no key entered.
+  await expect(footer.locator('ion-select.provider-select')).toHaveJSProperty(
+    'value',
+    '__managed__',
+  );
   await footer
     .getByRole('textbox', { name: 'Ask about project data' })
     .fill('Show the first three customers');
