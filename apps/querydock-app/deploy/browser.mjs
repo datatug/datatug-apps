@@ -34,8 +34,7 @@ try {
       '--grep',
       'real bindings|DuckDB CDN|engine loading|publishing:|Worker CSP|Worker PostgreSQL empty setup|homepage:|analytics:|portable:|curated:|Safari:',
       ...process.argv.slice(2),
-      // A private repository's runner has 2 vCPUs, where Playwright's default is one worker.
-      `--workers=${process.env['CI'] ? 2 : 1}`,
+      '--workers=1',
     ],
     {
       stdio: 'inherit',

@@ -16,36 +16,58 @@ GREEN = ["build", "test", "deploy-gate", "app-bundle-production"]
 
 
 class VerdictTest(unittest.TestCase):
-    def fake(self, pulls=None, head_tree="T", runs=None, jobs=None):
+    def setUp(self):
+        patcher = patch.object(verdict, "LOOKUP_DELAY_SECONDS", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fake(self, pulls=None, runs=None, jobs=None, artifacts=None, parents=None, pull_lookups=None):
         pull = {"merge_commit_sha": "M", "merged_at": "2026-10-30T00:00:00Z", "base": {"ref": "main"},
                 "head": {"sha": "H", "repo": {"full_name": REPO}}}
         run = {"id": 7, "head_sha": "H", "head_repository": {"full_name": REPO}}
+        lookups = iter(pull_lookups or [])
         def api(path, accept=None):
             if path == "/commits/M/pulls":
-                return json.dumps([pull] if pulls is None else pulls).encode()
+                answer = next(lookups, [pull] if pulls is None else pulls)
+                return json.dumps(answer).encode()
             if path == "/git/commits/M":
-                return json.dumps({"tree": {"sha": "T"}}).encode()
-            if path == "/git/commits/H":
-                return json.dumps({"tree": {"sha": head_tree}}).encode()
+                return json.dumps({"tree": {"sha": "T"}, "parents": [{"sha": "P"}] if parents is None else parents}).encode()
             if path.startswith("/actions/workflows/ci.yml/runs?head_sha=H&event=pull_request&status=success"):
                 return json.dumps({"workflow_runs": [run] if runs is None else runs}).encode()
+            if path == "/actions/runs/7/artifacts?name=tested-tree-T":
+                names = [{"name": "tested-tree-T", "expired": False}] if artifacts is None else artifacts
+                return json.dumps({"artifacts": names}).encode()
             if path.startswith("/actions/runs/7/jobs"):
                 names = GREEN if jobs is None else jobs
                 return json.dumps({"total_count": len(names), "jobs": [{"name": n, "conclusion": "success"} for n in names]}).encode()
             raise AssertionError(path)
         return api
 
-    def run_with(self, **kwargs):
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": REPO}), patch.object(verdict.baseline, "api", self.fake(**kwargs)):
+    def run_with(self, verified_parent="P", **kwargs):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": REPO}), \
+                patch.object(verdict.baseline, "api", self.fake(**kwargs)), \
+                patch.object(verdict.baseline, "latest", lambda mode: verified_parent):
             return verdict.verified_run("M")
 
-    def test_identical_tree_with_a_full_green_run_is_reused(self):
+    def test_a_verified_parent_and_a_full_green_run_of_this_tree_is_reused(self):
         self.assertEqual(self.run_with(), 7)
 
-    def test_a_tree_that_moved_is_not_reused(self):
-        self.assertIsNone(self.run_with(head_tree="other"))
+    def test_a_failed_or_unfinished_parent_is_not_reused(self):
+        # A pull request's run covers only its own diff: the parent must already be verified on main.
+        self.assertIsNone(self.run_with(verified_parent="older"))
+        self.assertIsNone(self.run_with(verified_parent=None))
 
-    def test_a_status_only_run_without_a_bundle_build_is_not_reused(self):
+    def test_a_commit_without_parents_is_not_reused(self):
+        self.assertIsNone(self.run_with(parents=[]))
+
+    def test_a_run_that_tested_another_tree_is_not_reused(self):
+        self.assertIsNone(self.run_with(artifacts=[]))
+        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-other", "expired": False}]))
+
+    def test_an_expired_tree_record_is_not_reused(self):
+        self.assertIsNone(self.run_with(artifacts=[{"name": "tested-tree-T", "expired": True}]))
+
+    def test_a_docs_only_run_without_a_bundle_build_is_not_reused(self):
         self.assertIsNone(self.run_with(jobs=["build", "test", "deploy-gate"]))
 
     def test_a_run_without_deploy_gate_is_not_reused(self):
@@ -66,6 +88,9 @@ class VerdictTest(unittest.TestCase):
         self.assertIsNone(self.run_with(pulls=[other_base]))
         unrelated = {"merge_commit_sha": "Z", "merged_at": "x", "base": {"ref": "main"}, "head": {"sha": "H", "repo": {"full_name": REPO}}}
         self.assertIsNone(self.run_with(pulls=[unrelated]))
+
+    def test_a_pull_request_github_links_a_moment_late_is_still_found(self):
+        self.assertEqual(self.run_with(pull_lookups=[[], []]), 7)
 
 
 if __name__ == "__main__":

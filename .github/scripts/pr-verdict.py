@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Print the CI run of the pull request a push to main already verified, or nothing.
 
-A merge whose tree is byte-identical to a pull request head that went fully green has nothing left to test. Only that
-exact case qualifies; anything else, including any API failure, prints nothing and the push takes the full path.
+A merge has nothing left to test only when both of these hold:
+  - its parent is the last verified push to main. A pull request run covers its own diff (`nx affected`), so without
+    this a green pull request on top of a failed commit would deploy that commit untested;
+  - a fully green run tested this exact tree as a change to main. Pull request runs test GitHub's merge commit, not the
+    head, so preflight records that tree as the `tested-tree-<sha>` artifact.
+Anything else, including any failure here, prints nothing and the push takes the full path.
 """
 
 import importlib.util
@@ -10,39 +14,59 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 spec = importlib.util.spec_from_file_location("workflow_baseline", Path(__file__).with_name("workflow-baseline.py"))
 baseline = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(baseline)
 
-# deploy-gate proves every lane passed; a bundle job proves the run took the full path, not the status-only one.
+# deploy-gate proves every lane passed; a bundle job proves the run took the full path, not the docs-only one.
 REQUIRED_JOBS = {"build", "test", "deploy-gate", "app-bundle-production"}
+# GitHub can take a moment to link a fresh merge commit to its pull request.
+LOOKUP_ATTEMPTS = 3
+LOOKUP_DELAY_SECONDS = 5
 
 
-def tree(sha):
-    return json.loads(baseline.api(f"/git/commits/{sha}"))["tree"]["sha"]
+def merged_pull(sha):
+    repository = os.environ["GITHUB_REPOSITORY"]
+    for attempt in range(LOOKUP_ATTEMPTS):
+        pulls = [
+            pull
+            for pull in json.loads(baseline.api(f"/commits/{sha}/pulls"))
+            if pull.get("merge_commit_sha") == sha
+            and pull.get("merged_at")
+            and pull["base"]["ref"] == "main"
+            and (pull["head"].get("repo") or {}).get("full_name") == repository
+        ]
+        if len(pulls) == 1:
+            return pulls[0]
+        if attempt + 1 < LOOKUP_ATTEMPTS:
+            time.sleep(LOOKUP_DELAY_SECONDS)
+    return None
+
+
+def tested_tree(run_id, tree):
+    artifacts = json.loads(baseline.api(f"/actions/runs/{run_id}/artifacts?name=tested-tree-{tree}")).get("artifacts", [])
+    return any(artifact.get("name") == f"tested-tree-{tree}" and not artifact.get("expired") for artifact in artifacts)
 
 
 def verified_run(sha):
+    commit = json.loads(baseline.api(f"/git/commits/{sha}"))
+    parents = commit.get("parents") or []
+    if not parents or parents[0]["sha"] != baseline.latest("ci"):
+        return None
+    pull = merged_pull(sha)
+    if pull is None:
+        return None
+    head = pull["head"]["sha"]
     repository = os.environ["GITHUB_REPOSITORY"]
-    pulls = [
-        pull
-        for pull in json.loads(baseline.api(f"/commits/{sha}/pulls"))
-        if pull.get("merge_commit_sha") == sha
-        and pull.get("merged_at")
-        and pull["base"]["ref"] == "main"
-        and (pull["head"].get("repo") or {}).get("full_name") == repository
-    ]
-    if len(pulls) != 1:
-        return None
-    head = pulls[0]["head"]["sha"]
-    if tree(head) != tree(sha):
-        return None
     runs = json.loads(
         baseline.api(f"/actions/workflows/ci.yml/runs?head_sha={head}&event=pull_request&status=success&per_page=20")
     ).get("workflow_runs", [])
     for run in runs:
         if run.get("head_sha") != head or (run.get("head_repository") or {}).get("full_name") != repository:
+            continue
+        if not tested_tree(run["id"], commit["tree"]["sha"]):
             continue
         jobs = baseline.pages(f"/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
         if REQUIRED_JOBS.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
@@ -55,6 +79,6 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 2:
             result = verified_run(sys.argv[1])
-    except (OSError, KeyError, ValueError, TypeError, AttributeError):
-        pass
+    except Exception as error:  # noqa: BLE001 - any failure here only means the push runs in full.
+        print(f"::notice::No verdict reuse: {type(error).__name__}", file=sys.stderr)
     print(result or "")

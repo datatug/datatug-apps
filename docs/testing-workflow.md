@@ -28,7 +28,7 @@ A push to `main` starts `ci.yml` and nothing else (a contract test enforces this
 
 Rules that keep the run short:
 
-- **One build per bundle.** `app-bundles` builds `production` and `e2e-optimized`; lanes download them and serve them through the static preview (`DATATUG_E2E_PREBUILT`). A new lane reuses one of these unless it truly needs its own configuration.
+- **One build per bundle.** `app-bundle-production` and `app-bundle-e2e-optimized` build the two shared bundles; lanes download them and serve them through the static preview (`DATATUG_E2E_PREBUILT`). A new lane reuses one of these unless it truly needs its own configuration.
 - **One browser where behaviour cannot differ.** A suite runs in full in Chromium; other engines run a journey, unless the behaviour is engine-specific (OPFS and in-memory storage).
 - **One provider in full.** Generic browser-provider behaviour runs in full on PostgREST; CouchDB, Supabase and libSQL get a smoke (configure, connect, read a page). Adapter semantics, including refusals, are tested in `dal-go/dalgo-http-adapters`.
 - **Coverage only where it is read.** CI collects coverage only in `test-main-isolated`, for the compiler parity check; there are no thresholds. Run `pnpm nx test <project>` locally for a report.
@@ -39,7 +39,7 @@ Rules that keep the run short:
 CI starts with a dependency-free classifier and its fixture tests. Two cases skip the application checks; the `build`, `test` and `deploy-gate` jobs still run and report that the checks are not applicable, and `deploy-gate` still requires them:
 
 - **Documentation only.** Every changed path is a regular Markdown file under `docs/` or `spec/`, or at the repository root. Nothing builds, ships or tests from these files. `specscore spec lint` still runs. Any other path, a mode change or a symlink takes the full path. For a pull request the classifier covers the complete base-to-head change; for a push to `main` it starts at the last verified push.
-- **Verdict reused on merge.** A push to `main` whose tree is identical to a pull request head with a green `deploy-gate` from a full run (`.github/scripts/pr-verdict.py`). If `main` moved between that run and the merge the trees differ, and the push runs in full. So does any API failure.
+- **Verdict reused on merge.** A push to `main` whose parent is the last verified push, and whose tree a fully green pull request run tested (`.github/scripts/pr-verdict.py`). Pull request runs test GitHub's merge commit, so preflight records that tree as the `tested-tree-<sha>` artifact. If `main` moved after that run, the parent failed or is still running, or any lookup fails, the push runs in full.
 
 Deployment compares against the last **actual successful application deploy** receipt, uploaded only after the deploy job succeeds. It skips a deploy only if the whole deploy-to-tip difference is documentation; missing, expired or unverifiable receipts and ambiguous later runs deploy normally. The existing exact-head, current-main-tip and manual override rules still apply.
 
