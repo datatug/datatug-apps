@@ -56,6 +56,14 @@ const text = (h: { fixture: { nativeElement: HTMLElement } }) =>
   h.fixture.nativeElement.innerHTML;
 
 describe('Add database sheet of a DataTug Cloud project', () => {
+  it('keeps off the property name Ionic reserves for a modal component', async () => {
+    const h = await setup();
+    // AngularDelegate logs "[Ionic Error]: modal is a reserved property" for this, and then overwrites it with the element.
+    expect(
+      (h.component as unknown as Record<string, unknown>)['modal'],
+    ).toBeUndefined();
+  });
+
   it('offers exactly the two DemoDB.dev samples that run in the browser, and no SQL Server form', async () => {
     const h = await setup();
     const picks = [
