@@ -242,7 +242,8 @@ it.each(['disabled', 'app', 'origin'] as const)(
     const fixture = create();
     await fixture.whenStable();
     fixture.nativeElement.querySelector('button').click();
-    const original = PRODUCT_PROFILES.datatug.feedback!;
+    const original = PRODUCT_PROFILES.datatug.feedback;
+    expect(original).toBeDefined();
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else
       fixture.componentRef.setInput(
@@ -280,6 +281,7 @@ it('remembers a disabled input interruption that is restored before any effect s
 it.each(['disabled', 'config', 'parent-gate'] as const)(
   'rejects a stale ready launcher immediately after %s changes',
   async (change) => {
+    expect(PRODUCT_PROFILES.datatug.feedback).toBeDefined();
     let allowed = true;
     const fixture = create();
     fixture.componentRef.setInput('eligibility', () => allowed);
@@ -295,7 +297,7 @@ it.each(['disabled', 'config', 'parent-gate'] as const)(
     if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
     else if (change === 'config')
       fixture.componentRef.setInput('config', {
-        ...PRODUCT_PROFILES.datatug.feedback!,
+        ...PRODUCT_PROFILES.datatug.feedback,
         app: 'changed-app',
       });
     else allowed = false;
