@@ -3206,7 +3206,8 @@ select (
     };
     const routeRef = { ...ref, spaceId: ref.spaceID };
     component = await createComponent({}, queryDef, '<p></p>', {
-      project: of({ ref }),
+      // A Detective/Shipping project: its summary lacks dedicatedSpace.
+      project: of({ ref, summary: { id: ref.projectId, title: 'P', access: 'private' } }),
       routeRef,
       routeId: queryDef.id,
       queries: { capabilities: vi.fn(() => of({ querySave: true })) },
@@ -3220,6 +3221,30 @@ select (
     });
     expect(component.hostedDetectiveState()?.capabilities.canRead).toBe(true);
     expect(component.hostedEnvironment()).toBe('');
+  });
+
+  it('reads no Detective state, records no query activity and shows no hosted Detective panel on a DataTug Cloud project', async () => {
+    const ref: IProjectRef = { storeId: 'firestore', spaceID: 'space_1', projectId: 'cloud_1' };
+    const project = new BehaviorSubject<IProjectContext | undefined>({ ref });
+    const routeRef = { ...ref, spaceId: ref.spaceID };
+    component = await createComponent({}, queryDef, '<p></p>', {
+      project,
+      routeRef,
+      routeId: queryDef.id,
+      queries: { capabilities: vi.fn(() => of({ querySave: true })) },
+    });
+    const detective = TestBed.inject(DetectiveClientService);
+    const activity = TestBed.inject(GitHubProjectActivityService);
+    const resolve = vi.spyOn(activity, 'resolve');
+    // Summary pending: nothing is read yet.
+    expect(detective.state).not.toHaveBeenCalled();
+    project.next({ ref, summary: { id: 'cloud_1', title: 'Cloud', access: 'private', dedicatedSpace: true } });
+    await runFixture.whenStable();
+    expect(detective.state).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(component.detectiveOpen()).toBe(false);
+    runFixture.detectChanges();
+    expect(runFixture.nativeElement.querySelector('[aria-label="Hosted environment"]')).toBeNull();
   });
 
   it('runs a saved hosted federation with an arbitrary server-admitted source through the real dispatcher', async () => {
@@ -3383,7 +3408,7 @@ select (
     const nativeClient=detectiveClientStub();nativeClient.state.mockReturnValue(of({checks:[],validators:[],queryValidators:[],cases:[],runs:[],scenarios:[],runsHasMore:false,environments:['demo'],capabilities:{localOnly:false,canRead:true,canWrite:true,canRun:true,maxRows:1000,maxFanout:100}}));
     const nativeProject=new BehaviorSubject<IProjectContext|undefined>(undefined),routeRef={...ref,spaceId:ref.spaceID};
     component=await createComponent({},definition,'<p></p>',{project:nativeProject,routeId:definition.id,routeRef,urlParameters:{id:definition.id,env:'demo',runtime:'project',editor:'text'},detective:nativeClient,queries:{capabilities:vi.fn(()=>of({querySave:true}))}});
-    nativeProject.next({ref});
+    nativeProject.next({ref,summary:{id:ref.projectId,title:'Training',access:'private'}});
     component.project={ref};component.queryDef.set(definition);component.queryState={...component.queryState,id:definition.id,def:definition,title:definition.title,request:definition.request,isNew:false};
     expect(component.canChoosePublicSqliteSource()).toBe(false);expect(component.selectedWorkingCopy()).toBe('project');
     await runFixture.whenStable();expect({environment:component.hostedEnvironment(),admitted:component.hostedDetectiveState()?.environments,calls:nativeClient.state.mock.calls.length}).toEqual({environment:'demo',admitted:['demo'],calls:expect.any(Number)});
@@ -3514,7 +3539,7 @@ select (
       request: { queryType: QueryType.TugQL, text: 'from:\n  name: Invoice\n' } as ITextQueryRequest,
       parameters: [],
     };
-    component = await createComponent({}, savedDefinition, '<p></p>', {project:of({ref:{storeId:'firestore',spaceID:'space_1',projectId:'project_1'}}),queries:{capabilities:vi.fn(()=>of({querySave:true}))}});
+    component = await createComponent({}, savedDefinition, '<p></p>', {project:of({ref:{storeId:'firestore',spaceID:'space_1',projectId:'project_1'},summary:{id:'project_1',title:'P',access:'private'}}),queries:{capabilities:vi.fn(()=>of({querySave:true}))}});
     component.project = {
       ref: { storeId: 'firestore', spaceID: 'space_1', projectId: 'project_1' },
     };
