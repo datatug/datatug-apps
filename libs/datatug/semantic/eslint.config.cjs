@@ -1,8 +1,31 @@
 const nx = require('@nx/eslint-plugin');
 const baseConfig = require('../../../eslint.config.js');
+const boundary = baseConfig.find(
+	(config) => config.rules?.['@nx/enforce-module-boundaries'],
+)?.rules['@nx/enforce-module-boundaries'];
+if (!Array.isArray(boundary) || !boundary[1] || typeof boundary[1] !== 'object') {
+	throw new Error('Semantic secondary entry requires the existing module-boundary policy');
+}
 
 module.exports = [
 	...baseConfig,
+	{
+		files: ['src/**/*.ts', 'libs/datatug/semantic/src/**/*.ts'],
+		rules: {
+			// APF must reference its real secondary entry to share codec/type identities.
+			// Keep every base boundary constraint; permit only this exact public entry.
+			'@nx/enforce-module-boundaries': [
+				boundary[0],
+				{
+					...boundary[1],
+					allow: [
+						...(boundary[1].allow ?? []),
+						'@sneat/datatug-semantic/worker-contract',
+					],
+				},
+			],
+		},
+	},
 	{
 		files: ['**/*.json'],
 		rules: {
