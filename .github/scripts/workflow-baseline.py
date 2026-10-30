@@ -2,7 +2,7 @@
 """Find the latest verified successful CI or actual deploy SHA, or return none."""
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 import re
@@ -72,8 +72,7 @@ def latest(mode):
         # Missing it only widens the classifier range to the full CI path.
         runs = json.loads(api("/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100&page=1")).get("workflow_runs", [])
         candidates = [run for run in runs if run.get("id") != current and run.get("conclusion") == "success" and run.get("event") == "push"]
-        # Push CI verifies build and unit tests. Browser and real-agent suites
-        # are scheduled separately and must not be used as a push baseline.
+        # A push baseline needs the build, the unit tests and every gating lane.
         required = {"build", "test", "deploy-gate"}
         for run in sorted(candidates, key=lambda item: timestamp(item.get("updated_at")), reverse=True):
             jobs = pages(f"/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
@@ -139,9 +138,11 @@ def latest(mode):
     # A later deploy may have published but failed before uploading a receipt.
     # Include failed, cancelled and running workflows, and old runs rerun late.
     # Only an explicit skipped reusable deploy job proves such a run harmless.
-    later = [candidate for name in DEPLOY_WORKFLOWS
-             for candidate in pages(f"/actions/workflows/{name}/runs?branch=main", "workflow_runs")
-             if name != "ci.yml" or candidate.get("event") == "push"]
+    # CI has far more runs than one bounded read, so it is read from a week before the receipt: a re-run older than
+    # that cannot publish anyway, because deploy-gate.sh refuses any commit that is not main's tip.
+    since = (timestamp(marker["created_at"]) - timedelta(days=7)).strftime("%Y-%m-%d")
+    later = (pages("/actions/workflows/deploy.yml/runs?branch=main", "workflow_runs") +
+             pages(f"/actions/workflows/ci.yml/runs?branch=main&event=push&created=%3E%3D{since}", "workflow_runs"))
     inspected = 0
     seen_marker_run = False
     for candidate in later:

@@ -34,11 +34,11 @@ class BrowserProviderLaneContractTest(unittest.TestCase):
         cls.job = job_block(cls.workflow, JOB)
         cls.gate = job_block(cls.workflow, "deploy-gate")
 
-    def test_lane_waits_for_preflight_and_bundles_under_the_e2e_policy(self) -> None:
+    def test_lane_waits_for_preflight_under_the_e2e_policy(self) -> None:
         needs = re.search(r"^    needs:\s*\[([^\]]+)\]", self.job, re.MULTILINE)
         self.assertIsNotNone(needs, "the lane must declare needs")
         declared = {entry.strip() for entry in needs.group(1).split(",")}
-        self.assertTrue({"preflight", "app-bundles"} <= declared, declared)
+        self.assertIn("preflight", declared)
         self.assertIn("needs.preflight.outputs.e2e != 'false'", self.job)
         self.assertIn("if: ${{ !cancelled()", self.job)
         self.assertNotRegex(self.job, re.compile(r"^    if: .*always\(\)", re.MULTILINE))

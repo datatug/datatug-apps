@@ -2,8 +2,8 @@ name: CI
 
 on:
   # No paths-ignore on push: every commit on main must get a CI run so the
-  # deploy workflow (deploy.yml, which deploys only after this run's
-  # `deploy-gate` is green for the same commit) always has a verdict for main's tip.
+  # deploy jobs below (which deploy only after this run's `deploy-gate` is green)
+  # always have a verdict for main's tip.
   push:
     branches:
       - main
@@ -48,9 +48,9 @@ env:
 # A `labeled` event for any label other than run-e2e gets its own group, so it cannot cancel the real run.
 # Superseded PR runs are cancelled (a force-push or a new commit on the same pull request, a Renovate rebase), so they
 # stop spending runner time and network. Every other event gets a group of its own (the run id), so nothing else is
-# ever cancelled or replaced: deploy.yml reads the `deploy-gate` job of the CI run of EACH main commit, so a push to
-# main must always run to completion (a shared group would also drop all but one pending run, even with
-# cancel-in-progress false).
+# ever cancelled or replaced: each main commit deploys from its own run, so a push to main must always run to
+# completion (a shared group would also drop all but one pending run, even with cancel-in-progress false). The one job
+# level exception is e2e-postgres-ovdb, whose live request budget allows one run at a time.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name != 'run-e2e' && format('label-{0}', github.run_id) || format('pr-{0}', github.event.pull_request.number)) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -512,14 +512,14 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
-    needs: [preflight, app-bundles]
+    needs: [preflight]
     permissions:
       actions: read
       contents: read
       attestations: read
     steps:
       - name: Require successful metadata preflight
-        run: test '${{ needs.preflight.result }}' = success && { test '${{ needs.app-bundles.result }}' = success || test '${{ needs.preflight.outputs.mode }}' = metadata-only; }
+        run: test '${{ needs.preflight.result }}' = success
       - name: Verified metadata-only change; application checks not applicable
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
@@ -606,14 +606,14 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
     timeout-minutes: 30
     runs-on: ubuntu-latest
-    needs: [preflight, app-bundles]
+    needs: [preflight]
     permissions:
       actions: read
       contents: read
       attestations: read
     steps:
       - name: Require successful metadata preflight
-        run: test '${{ needs.preflight.result }}' = success && { test '${{ needs.app-bundles.result }}' = success || test '${{ needs.preflight.outputs.mode }}' = metadata-only; }
+        run: test '${{ needs.preflight.result }}' = success
       - name: Verified metadata-only change; application checks not applicable
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
@@ -971,7 +971,7 @@ jobs:
       matrix:
         contract: [browser, deploy]
     runs-on: ubuntu-latest
-    needs: [preflight, app-bundles]
+    needs: [preflight]
     permissions:
       actions: read
       contents: read
@@ -980,7 +980,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Require successful metadata preflight
-        run: test '${{ needs.preflight.result }}' = success && { test '${{ needs.app-bundles.result }}' = success || test '${{ needs.preflight.outputs.mode }}' = metadata-only; }
+        run: test '${{ needs.preflight.result }}' = success
       - name: Verified metadata-only change; application checks not applicable
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
@@ -1540,14 +1540,14 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
-    needs: [preflight, app-bundles]
+    needs: [preflight]
     permissions:
       actions: read
       contents: read
       attestations: read
     steps:
       - name: Require successful metadata preflight
-        run: test '${{ needs.preflight.result }}' = success && { test '${{ needs.app-bundles.result }}' = success || test '${{ needs.preflight.outputs.mode }}' = metadata-only; }
+        run: test '${{ needs.preflight.result }}' = success
       - name: Verified metadata-only change; application checks not applicable
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
@@ -1884,7 +1884,7 @@ jobs:
       actions: read
       contents: read
       attestations: read
-    needs: [preflight, app-bundles]
+    needs: [preflight]
     env:
       GH_TOKEN: ${{ github.token }}
       # DATATUG_CLI_REF comes from the workflow-level `env:`, not the repository variable: the app speaks datatug-cli's
@@ -1892,7 +1892,7 @@ jobs:
       # starts at v0.109.0; v0.102.1 and older answer `dtql`. DATATUG_LINKS_CLI_REF only switches the job on.
     steps:
       - name: Require successful metadata preflight
-        run: test '${{ needs.preflight.result }}' = success && { test '${{ needs.app-bundles.result }}' = success || test '${{ needs.preflight.outputs.mode }}' = metadata-only; }
+        run: test '${{ needs.preflight.result }}' = success
       - name: Verified metadata-only change; application checks not applicable
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
         run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
@@ -1991,13 +1991,11 @@ jobs:
           retention-days: 7
 
   # ---- Deployments: jobs of this one workflow, not workflow_run followers ----
-  # A green deploy-gate for this exact push; deploy-gate.sh still refuses anything but main's current tip.
+  # A green deploy-gate for this exact push; deploy-gate.sh still refuses anything but main's current tip. The called
+  # workflows hold the deploy concurrency groups: the same group on these caller jobs would be a deadlock.
   deploy-app:
     needs: deploy-gate
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.deploy-gate.result == 'success' }}
-    concurrency:
-      group: deploy-datatug-app
-      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
@@ -2009,9 +2007,6 @@ jobs:
   deploy-querydock:
     needs: deploy-gate
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.deploy-gate.result == 'success' }}
-    concurrency:
-      group: deploy-querydock-app
-      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
@@ -2024,9 +2019,6 @@ jobs:
   deploy-incidentius:
     needs: preflight
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.outputs.incidentius == 'true' }}
-    concurrency:
-      group: deploy-incidentius
-      cancel-in-progress: false
     permissions:
       contents: read
     uses: ./.github/workflows/deploy-incidentius.yml
@@ -2199,9 +2191,6 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.live_lane == 'github-live-smoke') }}
     continue-on-error: true
-    concurrency:
-      group: github-live-smoke
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

@@ -22,6 +22,7 @@ ADVENTUREWORKS = (
     "scripts/fetch-demodb-fixtures.mjs",
     "scripts/demodb-*.mjs",
     ".github/actions/block-demodb/**",
+    ".github/scripts/ci-path-lanes.py",
     "package.json",
     "pnpm-lock.yaml",
 )
@@ -34,6 +35,7 @@ POSTGRES_OVDB = (
     "apps/datatug-app/e2e/helpers/demodb-*.ts",
     "apps/datatug-app/playwright.demo-postgresql.config.ts",
     "scripts/check-demo-postgresql-catalog.mjs",
+    ".github/scripts/ci-path-lanes.py",
 )
 INCIDENTIUS = (
     "landings/incidentius/**",
@@ -56,11 +58,11 @@ def changed_paths(base, head):
     if not base or not head or set(base) == {"0"}:
         return None
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
+        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
         capture_output=True,
         text=True,
     )
-    return result.stdout.split("\n")[:-1] if result.returncode == 0 else None
+    return result.stdout.split("\0")[:-1] if result.returncode == 0 else None
 
 
 def decide(event, live_lane, changed):

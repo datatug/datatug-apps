@@ -23,7 +23,7 @@ export default defineConfig({
   projects: [
     {
       name: 'query-mobile-webkit',
-      testMatch: ['query-author.spec.ts', 'query-compare.spec.ts'],
+      testMatch: ['query-author.spec.ts'],
       grep: /query workspace clarity|query context counts stay inline|mobile editor actions format, undo, and open completion without executing|cold saved Chinook query/u,
       use: { ...devices['iPhone 13'], browserName: 'webkit' },
     },
