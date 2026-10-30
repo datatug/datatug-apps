@@ -15,9 +15,9 @@
  * (joins, no owner quota), Pro owner + Free friend (joins on the owner's quota), Free owner + Free friend (upgrade
  * prompt, nothing written).
  *
- * Product gaps this suite found are asserted with `knownGap(actual, message)`: `expect.soft` with a `KNOWN GAP:`
- * message, so one run reports every stage and the test still fails until they are fixed. A fixed gap becomes a hard
- * assertion by replacing `knownGap` with `expect`; `grep knownGap` lists the open ones.
+ * Every assertion is hard: the product gaps this suite found are fixed. A new gap is asserted with
+ * `expect.soft(actual, 'KNOWN GAP: ...')`, so one run still reports every stage and the test fails until it is fixed;
+ * `grep 'KNOWN GAP'` lists the open ones.
  */
 import { APIRequestContext, Browser, Page, Request } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -260,14 +260,6 @@ async function shot(page: Page, name: string) {
     .replace(/[^A-Za-z]+/g, '-')
     .toLowerCase();
   await page.screenshot({ path: `${shots}/${variant}-${name}.png` });
-}
-
-/**
- * A product gap this suite found: a soft assertion whose message starts `KNOWN GAP:`. Same arguments as `expect`, so
- * flipping a fixed gap to a hard assertion is replacing `knownGap` with `expect`.
- */
-function knownGap<T>(actual: T, message: string) {
-  return expect.soft(actual, `KNOWN GAP: ${message}`);
 }
 
 /** No DataTug Cloud failure is worded as the local agent's (journey: the Cloud project has no agent). */
@@ -649,9 +641,9 @@ async function assertOverviewLists(page: Page) {
     content(page).getByText('Customers', { exact: true }),
   ).toBeVisible();
   await openOverviewTab(page, 'Boards');
-  await knownGap(
+  await expect(
     content(page).getByText('Sales', { exact: true }),
-    'Overview reads all_boards once per project (project-page.component.ts loadCloudProjectBoards) and never again after save_board',
+    'Overview lists the saved board without a reload',
   ).toBeVisible();
 }
 
