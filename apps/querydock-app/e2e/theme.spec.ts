@@ -36,15 +36,13 @@ for (const route of ['/en/', '/sql/']) {
     ).toHaveAttribute('aria-selected', 'true');
     await page.goto('/sql/');
     const brand = await page.locator('.workspace-brand').boundingBox();
-    const actions = await page
-      .locator('.workspace-heading ion-buttons')
-      .boundingBox();
+    const actions = await page.locator('.workspace-appearance').boundingBox();
     expect(brand).not.toBeNull();
     expect(actions).not.toBeNull();
-    if (!brand || !actions) throw new Error('Workspace heading bounds are unavailable');
+    if (!brand || !actions)
+      throw new Error('Workspace heading bounds are unavailable');
     expect(
-      brand.y + brand.height <= actions.y ||
-        brand.x + brand.width <= actions.x,
+      brand.y + brand.height <= actions.y || brand.x + brand.width <= actions.x,
     ).toBe(true);
     await page.getByRole('button', { name: 'Quick Run', exact: true }).click();
     await expect(page.locator('.result-summary')).toContainText('2 rows', {
@@ -62,6 +60,14 @@ for (const route of ['/en/', '/sql/']) {
       testInfo.project.name === 'webkit-mobile'
         ? 'rgb(32, 18, 7)'
         : 'rgb(255, 154, 77)',
+    );
+    await expect(page.locator('.workspace-appearance')).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
+    await expect(page.getByTestId('theme-switcher')).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
     );
     await page.screenshot({
       path: testInfo.outputPath('theme-dark.png'),
@@ -81,6 +87,14 @@ for (const route of ['/en/', '/sql/']) {
       testInfo.project.name === 'webkit-mobile'
         ? 'rgb(255, 255, 255)'
         : 'rgb(23, 104, 102)',
+    );
+    await expect(page.locator('.workspace-appearance')).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
+    await expect(page.getByTestId('theme-switcher')).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
     );
     await page.screenshot({
       path: testInfo.outputPath('theme-light.png'),
