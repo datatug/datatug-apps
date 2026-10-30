@@ -316,6 +316,10 @@ jobs:
 
       - name: nx test affected
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        # datatug-main's isolated run (v8 coverage over every mocking spec) outgrows Node's
+        # ~2 GB default heap and aborts with "JavaScript heap out of memory"; the runner has 16 GB.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm nx affected --target=test --parallel=4 --base=${{ env.NX_BASE }} --outputStyle=stream
 
       # The default reporter in CI prints no per-file times for the largest files; this keeps the slowest ones visible
