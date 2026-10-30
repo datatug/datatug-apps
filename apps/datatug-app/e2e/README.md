@@ -352,8 +352,8 @@ DATATUG_DEMO_DIR=~/projects/datatug/datatug-demo-project/demo-project-1 \
   pnpm nx run datatug-app:e2e-agent-links
 ```
 
-Without `DATATUG_BIN` or `DATATUG_CLI_DIR` every test is skipped. CI runs it in the required `agent-links` job
-against the release pinned by `DATATUG_CLI_REF` (the workflow-level `env:` of `ci.yml`,
+Without `DATATUG_BIN` or `DATATUG_CLI_DIR` every test is skipped. CI runs it in the `agent-links` job when the
+repository variable `DATATUG_LINKS_CLI_REF` is set, against the release pinned by `DATATUG_CLI_REF` (the workflow-level `env:` of `ci.yml`,
 v0.131.1; the app speaks the TugQL wire contract since v0.109.0 and `environment-state/1` since v0.113.0); an older binary answers `dtql` and the result editor
 and Run again tests fail). It refuses to run when
 another DataTug API already listens on port 8989 (the daemon would adopt it). The https-to-loopback path of the

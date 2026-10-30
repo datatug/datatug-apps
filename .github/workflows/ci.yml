@@ -1377,7 +1377,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/datatug-bin" "$RUNNER_TEMP/datatug-dl"
           gh release download "${{ env.DATATUG_CLI_REF }}" \
-            --repo datatug/datatug \
+            --repo datatug/datatug-cli \
             --pattern "datatug_*_linux_amd64.tar.gz" \
             --pattern "datatug_*_checksums.txt" \
             --dir "$RUNNER_TEMP/datatug-dl"
@@ -1487,7 +1487,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/datatug-session-bin" "$RUNNER_TEMP/datatug-session-dl"
           gh release download "${{ env.DATATUG_SESSION_CLI_REF }}" \
-            --repo datatug/datatug \
+            --repo datatug/datatug-cli \
             --pattern "datatug_*_linux_amd64.tar.gz" \
             --pattern "datatug_*_checksums.txt" \
             --dir "$RUNNER_TEMP/datatug-session-dl"
@@ -1576,7 +1576,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/datatug-bin" "$RUNNER_TEMP/datatug-dl"
           gh release download "${{ env.DATATUG_CLI_REF }}" \
-            --repo datatug/datatug \
+            --repo datatug/datatug-cli \
             --pattern "datatug_*_linux_amd64.tar.gz" \
             --pattern "datatug_*_checksums.txt" \
             --dir "$RUNNER_TEMP/datatug-dl"
