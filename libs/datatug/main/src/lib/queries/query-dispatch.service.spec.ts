@@ -993,6 +993,16 @@ describe('QueryDispatchService Cloud project catalog memo', () => {
     service = TestBed.inject(QueryDispatchService);
   });
 
+  it('reads the catalog to find a browser Firestore query on a Space project, whose server owns its other sources', async () => {
+    const request = {
+      projectRef: spaceRef,
+      definition: { id: 'mine', title: 'Mine', connectionId: 'datatug', request: { queryType: QueryType.TugQL, text: 'from: x' } },
+    } as Parameters<QueryDispatchService['readsBrowserFirestore']>[0];
+    catalog.mockReturnValue(of({ connections: [{ id: 'datatug', storage: 'firestore' }] }));
+    await expect(service.readsBrowserFirestore(request)).resolves.toBe(true);
+    await expect(service.readsBrowserFirestore({ ...request, definition: { ...request.definition, connectionId: 'other' } })).resolves.toBe(false);
+  });
+
   it('drops a project\'s shared catalog read when the Cloud API announces a saved connection, before later listeners read', async () => {
     catalog.mockReturnValue(of({ connections: [chinook] }));
     const reread: unknown[] = [];

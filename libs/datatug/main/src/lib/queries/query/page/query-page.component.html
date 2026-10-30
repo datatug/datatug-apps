@@ -1043,7 +1043,11 @@
               <ion-label class="ion-text-wrap">
                 <p id="workspace-run-readiness" data-testid="workspace-run-readiness" role="status">{{ block.message }}</p>
               </ion-label>
-              @if (block.action && workspaceTab() !== 'parameters') {
+              @if (block.signIn) {
+                <ion-buttons slot="end">
+                  <ion-button fill="solid" size="small" data-testid="workspace-run-sign-in" (click)="signInToViewData()">{{ block.action }}</ion-button>
+                </ion-buttons>
+              } @else if (block.action && workspaceTab() !== 'parameters') {
                 <ion-buttons slot="end">
                   <ion-button fill="clear" data-testid="workspace-run-recovery" (click)="setWorkspaceTab('parameters')">{{ block.action }}</ion-button>
                 </ion-buttons>

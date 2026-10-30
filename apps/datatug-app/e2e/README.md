@@ -535,8 +535,8 @@ rediscovering. A journey failure here is
 never explained by "the test navigates into a `signed-in/**` route
 without signing in first". `datatugRoutes`' `store/:storeId/**` subtree
 carries no `SNEAT_AUTH_GUARDS` (verified 2026-09-10 —
-`datatug-routing.module.ts` spreads them onto `my`, `explore/:spaceId`
-and `explore-vault` only, and `datatug-routing-store.ts` adds none),
+`datatug-routing.module.ts` spreads them onto `my` and `explore-vault`
+only, and `datatug-routing-store.ts` adds none),
 `DatatugAppComponent`'s shell has no auth gate, and `ProjectService`
 issues a plain unauthenticated `HttpClient` call. `signed-in/` is only
 this app's directory-naming convention for pages under a store. Do not

@@ -3604,6 +3604,14 @@ select (
       expect(component.nativeRunDisabled()).toBe(false);
     });
 
+    it('runs a Firestore connection on a Cloud project without hosted run rights', async () => {
+      await open({ ...customers, connectionId: 'server-side-source' }, false, []);
+      await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(false));
+      expect(component.nativeRunBlock()?.message).toBe('Run is off: this project does not allow you to run queries.');
+      component.browserFirestoreQuery.set(true);
+      expect(component.nativeRunBlock()).toBeUndefined();
+    });
+
     describe('with a browser database connected', () => {
       const provider = { selectionId: 'provider-1' } as unknown as BrowserProviderConnection;
       const detectiveState = (canRun: boolean) =>
