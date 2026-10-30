@@ -768,7 +768,8 @@ async function friendOpensInvite(
   await page.route('**/v0/space/join_info', (route) =>
     route.fulfill({
       json: {
-        space: { id: project.spaceID, type: 'group', title: PROJECT },
+        spaceID: project.spaceID,
+        space: { type: 'group', title: PROJECT },
         invite: { status: 'active', from: { title: 'owner' } },
       },
     }),
