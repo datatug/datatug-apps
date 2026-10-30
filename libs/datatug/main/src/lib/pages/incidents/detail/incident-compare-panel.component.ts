@@ -5,6 +5,8 @@ import {
   IonCardContent,
   IonInput,
   IonItem,
+  IonItemDivider,
+  IonLabel,
   IonNote,
 } from '@ionic/angular';
 import { IncidentClientService } from '../../../incidents/incident-client.service';
@@ -28,7 +30,16 @@ import type {
 @Component({
   selector: 'sneat-datatug-incident-compare-panel',
   templateUrl: './incident-compare-panel.component.html',
-  imports: [IonButton, IonCard, IonCardContent, IonInput, IonItem, IonNote],
+  imports: [
+    IonButton,
+    IonCard,
+    IonCardContent,
+    IonInput,
+    IonItem,
+    IonItemDivider,
+    IonLabel,
+    IonNote,
+  ],
 })
 export class IncidentComparePanelComponent {
   private readonly incidentClient = inject(IncidentClientService);

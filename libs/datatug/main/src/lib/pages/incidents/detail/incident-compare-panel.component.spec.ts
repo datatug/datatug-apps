@@ -117,14 +117,14 @@ describe('IncidentComparePanelComponent', () => {
   it('posts affected vs control and paints summary tables after an async compare', async () => {
     const compare$ = new Subject<IncidentApiResult<CompareResult>>();
     compareSpy.mockReturnValue(compare$);
-    fixture.componentInstance.queryId.set('customer-invoices');
+    fixture.componentInstance['queryId'].set('customer-invoices');
     fixture.detectChanges();
     expect(
       fixture.nativeElement.querySelector(
         '[data-testid="incident-compare-run"]',
       )?.disabled,
     ).toBeFalsy();
-    fixture.componentInstance.run();
+    fixture.componentInstance['run']();
 
     expect(compareSpy).toHaveBeenCalledWith(
       CONTEXT,
@@ -160,9 +160,9 @@ describe('IncidentComparePanelComponent', () => {
     const rows$ = new Subject<IncidentApiResult<never>>();
     compareSpy.mockReturnValue(compare$);
     compareRowsSpy.mockReturnValue(rows$);
-    fixture.componentInstance.queryId.set('customer-invoices');
+    fixture.componentInstance['queryId'].set('customer-invoices');
     fixture.detectChanges();
-    fixture.componentInstance.run();
+    fixture.componentInstance['run']();
     compare$.next({ kind: 'ok', data: RESULT });
     rows$.next({
       kind: 'unavailable',
