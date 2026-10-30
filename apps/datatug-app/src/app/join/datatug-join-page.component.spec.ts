@@ -194,8 +194,8 @@ describe('DatatugJoinPageComponent', () => {
     await fixture.whenStable();
     expect(q('join-upgrade')?.textContent).toContain('needs a Pro plan');
     // join_eligibility has no side effects: the invite is untouched.
-    expect(q('join-upgrade')?.textContent).toContain(
-      'your invite stays valid after you upgrade',
+    expect(q('join-upgrade')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      "Joining needs a Pro plan: yours, or your friend's with room for one more collaborator. Nothing has changed, and your invite stays valid after you upgrade.",
     );
     expect((q('join-upgrade-link') as unknown as { href: string }).href).toBe(
       'https://datatug.app/pro',
@@ -247,11 +247,9 @@ describe('DatatugJoinPageComponent', () => {
     // A join_project refusal may come after the claim, which spends the invite (datatug/backend#130): no promise
     // that this link keeps working.
     const words = q('join-upgrade')?.textContent?.replace(/\s+/g, ' ');
-    expect(words).toContain('Joining needs a Pro plan');
-    expect(words).toContain(
-      'Upgrade, then ask for a new invite link if this one no longer works.',
+    expect(words?.trim()).toBe(
+      "Joining needs a Pro plan: yours, or your friend's with room for one more collaborator. You have not joined. Upgrade, then ask for a new invite link if this one no longer works.",
     );
-    expect(words).not.toContain('stays valid');
     expect(navigateByUrl).not.toHaveBeenCalled();
     expect(recallJoinInvite('invite_1')).toEqual({
       project: 'project_1',

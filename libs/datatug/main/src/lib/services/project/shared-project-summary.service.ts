@@ -136,7 +136,9 @@ export class SharedProjectSummaryService {
               held.source === 'backend'
                 ? held
                 : undefined;
-            held = undefined;
+            // The kept path keeps the held summary until the re-check answers, so another same-user token (a forced
+            // refresh after a 401, a credential link) during the re-check only restarts the quiet re-check.
+            if (!recheck) held = undefined;
             if (state.status !== 'authenticated' || !user) {
               reading = undefined;
               return of(PENDING);
