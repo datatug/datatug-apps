@@ -1,10 +1,15 @@
 @if (metadataOnly()) {
-  <ion-card><sneat-datatug-project-menu-top /></ion-card>
+  <!-- Space projects have no Chat or active queries, so the menu is all there is. -->
+  <ion-card>
+    <ion-item-divider color="light"><ion-label>Menu</ion-label></ion-item-divider>
+    <sneat-datatug-project-menu-top />
+  </ion-card>
 } @else {
   <ion-card>
     <ion-item-divider color="light">
       <ion-segment [(ngModel)]="tab">
-        <ion-segment-button value="project">Project</ion-segment-button>
+        <ion-segment-button value="project">Menu</ion-segment-button>
+        <ion-segment-button value="chats">Chats</ion-segment-button>
         <ion-segment-button
           value="queries"
           title="Active Queries"
@@ -16,6 +21,9 @@
     </ion-item-divider>
     @if (tab === 'project') {
       <sneat-datatug-project-menu-top />
+    }
+    @if (tab === 'chats') {
+      <sneat-datatug-chats-menu />
     }
     @if (tab === 'queries') {
       <sneat-datatug-queries-menu />

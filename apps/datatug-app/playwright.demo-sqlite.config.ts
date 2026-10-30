@@ -44,7 +44,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    // DATATUG_E2E_PREBUILT: CI's app-bundles job already built the production bundle, so serve it statically.
+    // DATATUG_E2E_PREBUILT: CI's app-bundle jobs already built the production bundle, so serve it statically.
     ...(process.env['DATATUG_E2E_PREBUILT']
       ? {
           command: 'node tools/serve-datatug-preview.mjs',

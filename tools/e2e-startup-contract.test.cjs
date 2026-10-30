@@ -78,8 +78,8 @@ test('startup target builds first and starts only the owned preview within exist
   const expression = diagnostic.if.match(/^\$\{\{([\s\S]*)\}\}$/)?.[1];
   assert.ok(expression);
   for (const outcome of ['success', 'failure', 'skipped', 'cancelled']) {
-    const admitted = vm.runInNewContext(expression.replaceAll('steps.startup-preview-build', "steps['startup-preview-build']").replaceAll('needs.app-bundles', "needs['app-bundles']"), {
-      needs: { preflight: { result: 'success', outputs: { mode: 'full' } }, 'app-bundles': { result: 'success' } },
+    const admitted = vm.runInNewContext(expression.replaceAll('steps.startup-preview-build', "steps['startup-preview-build']").replaceAll('needs.app-bundle-e2e-optimized', "needs['app-bundle-e2e-optimized']"), {
+      needs: { preflight: { result: 'success', outputs: { mode: 'full' } }, 'app-bundle-e2e-optimized': { result: 'success' } },
       steps: { 'startup-preview-build': { outcome } },
       cancelled: () => false,
     }, { timeout: 100 });
@@ -106,8 +106,8 @@ test('production payload runs independently after unrelated failure but never ca
     ['success', 'skipped', 'full', false, true, false],
     ['success', 'success', 'fast', false, true, false],
   ]) {
-    const admitted = (explicitStatus || previousSuccess) && vm.runInNewContext(expression.replaceAll('needs.app-bundles', "needs['app-bundles']"), {
-      needs: { preflight: { result: preflight, outputs: { mode } }, 'app-bundles': { result: build } },
+    const admitted = (explicitStatus || previousSuccess) && vm.runInNewContext(expression.replaceAll('needs.app-bundle-production', "needs['app-bundle-production']"), {
+      needs: { preflight: { result: preflight, outputs: { mode } }, 'app-bundle-production': { result: build } },
       cancelled: () => cancelled,
       success: () => previousSuccess,
       failure: () => !previousSuccess,

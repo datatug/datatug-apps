@@ -77,7 +77,7 @@ class BrowserProviderLaneContractTest(unittest.TestCase):
 
     def test_metadata_only_change_reports_not_applicable(self) -> None:
         self.assertIn(
-            "Verified SpecScore status-only change; application checks not applicable.",
+            "Docs-only change or verdict reused from the pull request; application checks not applicable.",
             self.job,
         )
         self.assertIn("needs.preflight.outputs.mode == 'metadata-only'", self.job)
