@@ -3473,6 +3473,7 @@ test('cold saved Chinook query previews and runs the same bound TugQL plan in th
   // navigation to exercise the iOS header layout explicitly.
   await page.goto(`${AUTHOR_URL}&ionic:mode=ios`);
   await waitForAngularRoot(page);
+  await expect(invoiceAuthorPage).toBeVisible();
   const queryToolbar = activePage(page).locator('ion-toolbar:has(.query-mobile-title)');
   const authorPageTitle = activePage(page).locator('sneat-datatug-page-title');
   await expect(queryToolbar).toHaveClass(/\bios\b/u);

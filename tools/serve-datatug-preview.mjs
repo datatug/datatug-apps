@@ -54,11 +54,8 @@ const COMPRESSIBLE_TYPES = new Set([
 ]);
 const COMPRESSION_MIN_BYTES = 1024;
 // Compressed variants are reused across requests of a run, bounded in both entries and bytes.
-const COMPRESSION_CACHE_MAX_ENTRIES = 128;
+const COMPRESSION_CACHE_MAX_ENTRIES = 512;
 const COMPRESSION_CACHE_MAX_BYTES = 64 * 1024 * 1024;
-const compressionCache = new Map();
-const compressionInFlight = new Map();
-let compressionCacheBytes = 0;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -135,48 +132,67 @@ function preferredEncoding(acceptEncoding) {
   return br > 0 && br >= gz ? 'br' : 'gzip';
 }
 
-async function compressedBody(file, info, body, encoding) {
-  const key = `${encoding}:${file}:${info.mtimeMs}:${info.size}`;
-  const cached = compressionCache.get(key);
-  if (cached) {
-    // Refresh insertion order so the bounded map evicts the least recently used variant.
-    compressionCache.delete(key);
-    compressionCache.set(key, cached);
-    return cached;
-  }
-  const pending = compressionInFlight.get(key);
-  if (pending) return pending;
-  const task = (async () => {
-    const compressed =
-      encoding === 'br'
-        ? await brotli(body, {
-            params: {
-              [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
-              [zlibConstants.BROTLI_PARAM_SIZE_HINT]: body.byteLength,
-            },
-          })
-        : await gzipCompress(body, { level: 9 });
-    if (compressed.byteLength > COMPRESSION_CACHE_MAX_BYTES) return compressed;
-    compressionCache.set(key, compressed);
-    compressionCacheBytes += compressed.byteLength;
-    while (
-      compressionCache.size > 1 &&
-      (compressionCache.size > COMPRESSION_CACHE_MAX_ENTRIES ||
-        compressionCacheBytes > COMPRESSION_CACHE_MAX_BYTES)
-    ) {
-      const [oldKey, oldBody] = compressionCache.entries().next().value;
-      compressionCache.delete(oldKey);
-      compressionCacheBytes -= oldBody.byteLength;
-    }
-    return compressed;
-  })();
-  compressionInFlight.set(key, task);
-  try {
-    return await task;
-  } finally {
-    compressionInFlight.delete(key);
-  }
+async function compressAsset(body, encoding) {
+  return encoding === 'br'
+    ? brotli(body, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: body.byteLength,
+        },
+      })
+    : gzipCompress(body, { level: 9 });
 }
+
+// A local test seam for deterministic call/eviction checks, not an HTTP/CLI option.
+export function createCompressionCache({
+  compress = compressAsset,
+  maxEntries = COMPRESSION_CACHE_MAX_ENTRIES,
+  maxBytes = COMPRESSION_CACHE_MAX_BYTES,
+} = {}) {
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 ||
+      !Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+    throw new RangeError('Compression cache limits must be positive safe integers');
+  }
+  const compressionCache = new Map();
+  const compressionInFlight = new Map();
+  let compressionCacheBytes = 0;
+  return async function compressedBody(file, info, body, encoding) {
+    const key = `${encoding}:${file}:${info.mtimeMs}:${info.size}`;
+    const cached = compressionCache.get(key);
+    if (cached) {
+      // Refresh insertion order so the bounded map evicts the least recently used variant.
+      compressionCache.delete(key);
+      compressionCache.set(key, cached);
+      return cached;
+    }
+    const pending = compressionInFlight.get(key);
+    if (pending) return pending;
+    const task = (async () => {
+      const compressed = await compress(body, encoding);
+      if (compressed.byteLength > maxBytes) return compressed;
+      compressionCache.set(key, compressed);
+      compressionCacheBytes += compressed.byteLength;
+      while (
+        compressionCache.size > 1 &&
+        (compressionCache.size > maxEntries ||
+          compressionCacheBytes > maxBytes)
+      ) {
+        const [oldKey, oldBody] = compressionCache.entries().next().value;
+        compressionCache.delete(oldKey);
+        compressionCacheBytes -= oldBody.byteLength;
+      }
+      return compressed;
+    })();
+    compressionInFlight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      compressionInFlight.delete(key);
+    }
+  };
+}
+
+const compressedBody = createCompressionCache();
 
 /**
  * Build the preview HTTP server without binding it. Tests import this and listen on an ephemeral loopback

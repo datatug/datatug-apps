@@ -1,4 +1,8 @@
-import { activeChatRoute, waitForChatRoute } from './helpers/chat-demo-agent';
+import {
+  activeChatRoute,
+  chatDemoAgentMetadata,
+  waitForChatRoute,
+} from './helpers/chat-demo-agent';
 import { type Locator } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 
@@ -328,6 +332,7 @@ for (const provider of [
 ] as const) {
   test(`${provider.name} sends Chat directly from the browser`, async ({ page }) => {
     test.setTimeout(60_000);
+    await chatDemoAgentMetadata(page);
     let providerRequests = 0;
     let localInterpretRequests = 0;
     page.on('request', (request) => {
