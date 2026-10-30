@@ -21,7 +21,7 @@ export class ProjectItemCreationService {
     const origin = this.router.url;
     ref = ref && {...ref};
     if (!ref || !(await this.injector.get(ProjectMutationService).allow(ref, `New ${kind}`))) return;
-    if (kind === 'board' && isLocalProjectRef(ref) && !ref.projectApi && !ref.branch) {
+    if (kind === 'board' && isLocalProjectRef(ref) && (!ref.projectApi || (ref.projectApi === 'local' && !!ref.branch))) {
       const context = this.injector.get(ProjectContextService);
       if (this.router.url !== origin || !equalProjectRef(ref, context.current)) return;
       const modalId = `local-board-create-${crypto.randomUUID()}`;

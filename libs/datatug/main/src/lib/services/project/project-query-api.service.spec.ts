@@ -70,6 +70,20 @@ describe('ProjectQueryApiService', () => {
       ],
     });
   });
+  it('reads fresh native board admission for the exact selected project and branch without a version probe', async () => {
+    const service = TestBed.inject(ProjectQueryApiService);
+    const ref = {storeId: 'localhost:8989', projectId: 'mine', branch: 'checked-out'};
+    await firstValueFrom(service.capabilities(ref));
+    await firstValueFrom(service.capabilities(ref));
+    expect(http.get).toHaveBeenCalledTimes(2);
+    for (const [url, options] of http.get.mock.calls) {
+      expect(url).toBe('http://localhost:8989/datatug/projects/capabilities');
+      expect((options as {params: HttpParams}).params.get('storage')).toBe('local');
+      expect((options as {params: HttpParams}).params.get('project')).toBe('mine');
+      expect((options as {params: HttpParams}).params.get('branch')).toBe('checked-out');
+    }
+    expect(storeApi.get).not.toHaveBeenCalled(); expect(api.get).not.toHaveBeenCalled();
+  });
   it('preserves an embedded GitHub branch in lifecycle review and writes', async () => {
     const service = TestBed.inject(ProjectQueryApiService);
     const ref = {storeId: 'github.com', projectId: 'Repo@Owner@Folder/Nested@feature/x'};

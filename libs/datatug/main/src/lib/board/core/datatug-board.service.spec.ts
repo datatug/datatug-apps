@@ -52,7 +52,23 @@ describe('DatatugBoardService local agent mutations', () => {
     );
     expect(request.request.method).toBe('POST');
     expect(request.request.params.get('project')).toBe('project_1');
+    expect(request.request.params.get('storage')).toBe('local');
+    expect(request.request.params.keys().sort()).toEqual(['project', 'storage']);
     request.flush({id: 'new-board'});
     http.verify();
   });
+  it.each([undefined, 'local'] as const)('preserves the capability-selected native branch in the create request (%s)', projectApi => {
+    TestBed.inject(DatatugBoardService).createNewBoard({
+      projectRef: {storeId: 'localhost:8989', projectId: 'mine', branch: 'work', ...(projectApi ? {projectApi} : {})}, name: 'Board',
+    }).subscribe();
+    const http = TestBed.inject(HttpTestingController);
+    const request = http.expectOne(req => req.url === buildAgentUrl('localhost:8989', '/boards/create_board'));
+    expect(request.request.method).toBe('POST');
+    expect(request.request.params.get('project')).toBe('mine');
+    expect(request.request.params.get('branch')).toBe('work');
+    expect(request.request.params.get('storage')).toBe('local');
+    expect(request.request.params.keys().sort()).toEqual(['branch', 'project', 'storage']);
+    request.flush({id: 'new-board'}); http.verify();
+  });
+
 });

@@ -22,7 +22,7 @@ import {
   catchError,
   defer,
 } from 'rxjs';
-import { IProjectRef, isSharedProjectRef, equalProjectRef } from '../../core/project-context';
+import { IProjectRef, isSharedProjectRef, isLocalProjectRef, equalProjectRef } from '../../core/project-context';
 import { buildAgentUrl } from '../repo/agent-url';
 import { StoreApiService } from '../repo/store-api.service';
 import { GithubAuthorizationStateService } from './github-authorization-state.service';
@@ -595,7 +595,7 @@ export class ProjectQueryApiService {
   }
 
   capabilities(ref: IProjectRef): Observable<ProjectQueryCapabilities> {
-    return this.get(ref, 'projects/capabilities');
+    return this.get(ref, 'projects/capabilities', isLocalProjectRef(ref) && ref.branch ? {branch: ref.branch} : undefined);
   }
 
   branches(ref: IProjectRef): Observable<ProjectBranches> {

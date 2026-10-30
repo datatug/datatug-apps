@@ -78,8 +78,8 @@ export class DatatugBoardService {
     if (isGithubStoreId(projectRef.storeId)) {
       return throwError(() => new Error(GITHUB_READ_ONLY_MESSAGE));
     }
-    if (!isLocalProjectRef(projectRef) || projectRef.projectApi || projectRef.branch) return throwError(() => new Error('Board creation requires an editable local project.'));
-    return this.store.post<IProjBoard>(projectRef.storeId, '/boards/create_board', { title: request.name, folder: '~' }, {params: { project: projectRef.projectId }});
+    if (!isLocalProjectRef(projectRef) || (projectRef.projectApi && (projectRef.projectApi !== 'local' || !projectRef.branch))) return throwError(() => new Error('Board creation requires an editable local project.'));
+    return this.store.post<IProjBoard>(projectRef.storeId, '/boards/create_board', { title: request.name, folder: '~' }, {params: { storage: 'local', project: projectRef.projectId, ...(projectRef.branch ? {branch: projectRef.branch} : {}) }});
     // return this.repoProviderService.post<IProjBoard>(projectRef.storeId, '/datatug/boards/create_board', {title}, {params: {project: projectRef.projectId}});
   }
   deleteBoard(ref: IProjectRef, id: string): Observable<void> {

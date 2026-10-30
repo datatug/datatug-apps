@@ -1,3 +1,6 @@
+import { DEMO_PROJECT_REF } from '@datatug/project-address';
+import { ProjectQueryApiService } from './project-query-api.service';
+import { ProjectForkDialogComponent } from '../../project/new-project/project-fork-dialog.component';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { ModalController } from '@ionic/angular';
@@ -22,11 +25,14 @@ describe('project item creation entry', () => {
     expect(navigateByUrl).toHaveBeenCalledWith('/space/s/store/firestore/project/p/meanings/new-entity');
     expect(present).toHaveBeenCalledTimes(2);
   });
-  it('owns a unique local board modal and blocks backdrop/Escape dismissals while its POST is pending', async () => {
+  it.each([
+    {storeId: 'localhost:8989', projectId: 'mine'},
+    {storeId: 'localhost:8989', projectId: 'mine', branch: 'work'},
+    {storeId: 'localhost:8989', projectId: 'mine', branch: 'work', projectApi: 'local' as const},
+  ])('owns a unique local board modal and blocks backdrop/Escape dismissals while its POST is pending (%j)', async ref => {
     const present = vi.fn(async () => undefined), create = vi.fn(async (options: unknown) => { expect(options).toBeDefined(); return {present}; });
     const router = {url: '/store/localhost:8989/project/mine', navigateByUrl: vi.fn()};
     TestBed.configureTestingModule({providers: [{provide: ModalController, useValue: {create}}, {provide: Router, useValue: router}]});
-    const ref = {storeId: 'localhost:8989', projectId: 'mine'};
     TestBed.inject(ProjectContextService).setCurrent(ref);
     await TestBed.inject(ProjectItemCreationService).open(ref, 'board');
     const options = create.mock.calls[0][0] as {id: string; component: unknown; componentProps: {modalId: string; pendingChanged: (value: boolean) => void}; canDismiss: (_: unknown, role?: string) => Promise<boolean>};
@@ -39,6 +45,19 @@ describe('project item creation entry', () => {
     expect(await options.canDismiss(undefined, 'created')).toBe(true);
     options.componentProps.pendingChanged(false);
     expect(await options.canDismiss(undefined, 'cancel')).toBe(true); expect(present).toHaveBeenCalledOnce();
+  });
+
+  it('offers the demo Fork handoff before any native board capability lookup', async () => {
+    const present = vi.fn(async () => undefined), onDidDismiss = vi.fn(async () => ({}));
+    const create = vi.fn(async () => ({present, onDidDismiss})), capabilities = vi.fn();
+    TestBed.configureTestingModule({providers: [
+      {provide: ModalController, useValue: {create}},
+      {provide: Router, useValue: {url: '/demo', navigateByUrl: vi.fn()}},
+      {provide: ProjectQueryApiService, useValue: {capabilities}},
+    ]});
+    await TestBed.inject(ProjectItemCreationService).open(DEMO_PROJECT_REF, 'board');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({component: ProjectForkDialogComponent}));
+    expect(create).toHaveBeenCalledOnce(); expect(capabilities).not.toHaveBeenCalled();
   });
 
 });
