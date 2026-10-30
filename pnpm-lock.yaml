@@ -351,8 +351,8 @@ importers:
         specifier: 0.12.12
         version: 0.12.12(3196c118990a9ce2a2449fa0d7b5bb70)
       '@sneat/grid':
-        specifier: 0.27.44
-        version: 0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
+        specifier: 0.27.46
+        version: 0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
       '@sneat/logging':
         specifier: 0.27.44
         version: 0.27.44(c9745595f5886a4f30c3cc300535d75d)
@@ -5590,8 +5590,8 @@ packages:
   '@sneat/extension-media-contract@0.1.1':
     resolution: {integrity: sha512-aQkvScRtT6bR5PiBfDz5qOreYOpQrDVuuwoeZA1oqJbjH1lTngoTKGY6BkZlH4t1evkcV/XbYEGlPTJ34eiIVQ==}
 
-  '@sneat/grid@0.27.44':
-    resolution: {integrity: sha512-44qi3jYKv/LHl/Wxj2jsZwAIEvgeKhzLKx5Oc0PX/irDCYqkUBc2A4sfoBnCZjdL9RrgLeiWLq3ZfScR3AncFg==}
+  '@sneat/grid@0.27.46':
+    resolution: {integrity: sha512-3N39RNavbj7Zd5zDhBmA3jQ9gWTyKIGVuroxX2z5eFT6hXU9kD3h6qxD2bVeMP2HwInGtYh6bjes3wZuHlOy1A==}
     peerDependencies:
       '@angular/common': '>=22.0.0 <23.0.0'
       '@angular/core': '>=22.0.0 <23.0.0'
@@ -16697,7 +16697,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  '@sneat/grid@0.27.44(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))':
+  '@sneat/grid@0.27.46(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))':
     dependencies:
       '@angular/common': 22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2)
       '@angular/core': 22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2)
