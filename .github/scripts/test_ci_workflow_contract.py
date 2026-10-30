@@ -119,9 +119,35 @@ class OneWorkflowOnMergeTest(unittest.TestCase):
 
 
 class VerifiedPushBaseTest(unittest.TestCase):
+    def test_every_affected_base_is_an_ancestor_of_the_commit(self) -> None:
+        # The default lookup takes the newest green run on main, so a re-run of an old commit could test an empty diff.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        uses = text.count("uses: nrwl/nx-set-shas@v5")
+        self.assertGreater(uses, 0)
+        self.assertEqual(uses, text.count("uses: nrwl/nx-set-shas@v5\n        with:\n          lookup-strategy: per-commit\n"))
+
     def test_a_push_classifies_from_the_last_verified_push_not_its_parent(self) -> None:
         # From the parent, a docs commit on top of a failed one would go green untested, and the next merge would reuse it.
         self.assertIn('base="$(python3 .github/scripts/workflow-baseline.py ci)"; head="$GITHUB_SHA" ;;', WORKFLOW.read_text(encoding="utf-8"))
+
+
+class StartupCpuGatesTest(unittest.TestCase):
+    def test_a_failed_startup_step_fails_the_gate(self) -> None:
+        # The only exception is decided in failingStatuses() and warns; the step itself must never be excused.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = job_block(text, "e2e-app-gates")
+        start = job.index("- name: Bounded development startup CPU evidence")
+        step = job[start : job.index("\n      - name:", start)]
+        self.assertIn("run: pnpm nx run datatug-app:e2e-startup-cpu ", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("|| true", step)
+        self.assertIsNone(re.search(r"^    continue-on-error:", job, re.MULTILINE))
+        gate = job_block(text, "deploy-gate")
+        self.assertIn("      - e2e-app-gates\n", gate)
+        lanes = re.search(r"for lane in ([^;\n]+); do", gate)
+        self.assertIsNotNone(lanes)
+        self.assertIn("e2e-app-gates", lanes.group(1).split())
+        self.assertIn('[[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]', gate)
 
 
 class PathLanesTest(unittest.TestCase):
