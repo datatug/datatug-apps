@@ -143,7 +143,11 @@ describe('BrowserFirestoreQueryService', () => {
       ...query('from users\nwhere __key__ = @SneatUserID\n'),
     );
     expect(run).toHaveBeenCalledOnce();
-    const options = run.mock.calls[0]?.[2] as Record<string, unknown>;
+    const [, , options] = run.mock.calls[0] as unknown as [
+      unknown,
+      TugQLResolved,
+      Record<string, unknown>,
+    ];
     expect(options).not.toHaveProperty('allowInMemoryEvaluation');
   });
 
