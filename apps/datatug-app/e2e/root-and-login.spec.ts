@@ -3,9 +3,7 @@ import { Page } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 
 const clientErrorPatterns = [
-  // Not NG0913: Angular's dev-only oversized-image advisory fires only if an image finishes loading before its scan,
-  // so it depends on timing, and it never reaches production.
-  /NG(?!0913)\d{4}/,
+  /NG\d{4}/,
   /NullInjectorError/,
   /No provider for/,
   /Could not load icon/,
