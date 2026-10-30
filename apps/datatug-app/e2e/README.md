@@ -462,8 +462,9 @@ suite.
 `DATATUG_CLI_REF` in the workflow-level `env:` of `.github/workflows/ci.yml` is the only
 place the general agent tag is pinned; the `journey` and `agent-links` jobs both read it.
 Session continuity retains its independent `DATATUG_SESSION_CLI_REF` pin in the `journey` job.
-Both pins are `v0.128.0` for the native mutation and retained-usage contracts; keep them at least
-that release for this batch. The general pin must also satisfy
+Both pins are `v0.131.1`, including native mutations, retained usage, authenticated
+guarded Board creation and the standalone SQLite read-contention repair. Keep
+them at least that release for this batch. The general pin must also satisfy
 `FIRST_CONTRACT_VERSION` in `libs/datatug/main/src/lib/services/project/project-environment-state.service.ts`
 (the first release with the `environment-state/1` contract, v0.113.0): an older agent shows local project
 environments read-only. To bump it:
