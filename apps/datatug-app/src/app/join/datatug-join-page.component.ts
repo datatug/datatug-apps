@@ -159,15 +159,14 @@ type JoinPageState =
                          refusal can come after the server claimed the invite, which spends it (datatug/backend#130),
                          and the page cannot tell which: its words hold for both. -->
                     <p role="status" data-testid="join-upgrade">
+                      Joining needs a Pro plan: yours, or your friend's with
+                      room for one more collaborator.
                       @if (refusedAtJoin()) {
-                        Joining needs a Pro plan: yours, or your friend's with
-                        room for one more collaborator. You have not joined.
-                        Upgrade, then ask for a new invite link if this one no
-                        longer works.
+                        You have not joined. Upgrade, then ask for a new invite
+                        link if this one no longer works.
                       } @else {
-                        Joining needs a Pro plan: yours, or your friend's with
-                        room for one more collaborator. Nothing has changed,
-                        and your invite stays valid after you upgrade.
+                        Nothing has changed, and your invite stays valid after
+                        you upgrade.
                       }
                     </p>
                     @if (refused.upgradeUrl) {
