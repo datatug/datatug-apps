@@ -1466,9 +1466,11 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
     await page.goto(`${TRUSTED_ROOT}/chat?msg=${enc}`);
     await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
     const entries = await page.evaluate(() =>
-      (window as unknown as { navigation: { entries: () => { url: string }[] } }).navigation
+      (window as unknown as { navigation: { entries: () => { url: string | null }[] } }).navigation
         .entries()
-        .map((entry) => new URL(entry.url).pathname),
+        // no-referrer hides the URL of an earlier document's entry (null). A /chat entry replaced by the router
+        // belongs to this document, so its URL stays visible and the assertion below still sees it.
+        .flatMap((entry) => (entry.url === null ? [] : [new URL(entry.url).pathname])),
     );
     expect(entries.at(-1)).toBe(CANONICAL_START_CHAT);
     expect(entries.filter((e) => e.endsWith('/chat'))).toEqual([]);

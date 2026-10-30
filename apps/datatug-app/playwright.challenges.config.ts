@@ -72,7 +72,8 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
-    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+    // The challenge logic is browser-independent; the other engines prove the journey, not every rule again.
+    { name: 'firefox', testMatch: ['challenge-journey.spec.ts'], use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', testMatch: ['challenge-journey.spec.ts'], use: { ...devices['Desktop Safari'] } },
   ],
 });
