@@ -1305,6 +1305,19 @@ describe('BoardWidgetComponent', () => {
     readsBrowserFirestore.mockReset();
   });
 
+  // dashboards#ac:row-link-passes-parameters, dashboards#ac:row-link-board-from-column
+  it('builds a link for a result row from the row link', () => {
+    configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
+      boardId: '{storage}-project', parameters: [{ id: 'projectId', column: '__key__' }] } } } });
+    const href = fixture.componentInstance.rowHref(
+      [{ value: 'p1' }, { value: 'firestore' }], [{ name: '__key__' }, { name: 'storage' }],
+    );
+    expect(String(href)).toMatch(/\/board\/firestore-project\?projectId=p1$/u);
+    // dashboards#ac:row-without-value-has-no-link
+    expect(fixture.componentInstance.rowHref([{ value: null }, { value: 'firestore' }],
+      [{ name: '__key__' }, { name: 'storage' }])).toBeUndefined();
+  });
+
   it('runs a saved server TugQL definition by default without choosing a working copy', async () => {
     configureShowcase();
     getQuery.mockReturnValue(of({ id: publicQueryId, title: 'Server countries',

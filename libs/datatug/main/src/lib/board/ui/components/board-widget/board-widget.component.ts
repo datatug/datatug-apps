@@ -57,6 +57,7 @@ import {
   SQLWidgetDef,
   TabsWidgetDef,
   TextWidgetDef,
+  resolveRowLink,
 } from '@datatug/board-models';
 import { IBoardContext } from '../../../../models/definition/board/board';
 import { IProjectRef } from '../../../../core/project-context';
@@ -1877,6 +1878,32 @@ export class BoardWidgetComponent {
         ? JSON.stringify(value)
         : String(value);
   }
+
+  /** Where a result row links to, from the widget's row link. */
+  readonly rowHref = (
+    row: readonly { readonly value?: unknown }[],
+    columns: readonly { readonly name: string }[],
+  ): UrlTree | undefined => {
+    const link = this.sqlWidgetDef()?.sql?.rowLink;
+    const ref = this.projectRef();
+    if (!link || !ref) return undefined;
+    const target = resolveRowLink(
+      link,
+      Object.fromEntries(columns.map((column, i) => [column.name, row[i]?.value])),
+    );
+    if (!target) return undefined;
+    const href = projectPageHref(ref, ['board', target.boardId]);
+    if (href === '/') return undefined;
+    const tree = this.router.parseUrl(href);
+    const environment = this.boardContext()?.environment;
+    // The project's own address parts win over a row link parameter of the same name.
+    tree.queryParams = {
+      ...target.parameters,
+      ...tree.queryParams,
+      ...(environment ? { env: environment } : {}),
+    };
+    return tree;
+  };
 
   displayCell(cell: { readonly value?: unknown }): string {
     return cell.value == null ? 'NULL' : String(cell.value);

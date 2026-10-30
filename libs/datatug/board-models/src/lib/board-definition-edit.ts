@@ -89,8 +89,36 @@ function parameterSources(widget: BoardWidget | undefined, depth = 0): string[] 
     ),
   ];
 }
+function validateRowLink(value: unknown): void {
+  const parameters = record(value) ? value['parameters'] : undefined;
+  if (
+    !record(value) ||
+    !keys(value, ['boardId', 'parameters']) ||
+    typeof value['boardId'] !== 'string' ||
+    !value['boardId'] ||
+    (parameters != null &&
+      (!Array.isArray(parameters) ||
+        parameters.some(
+          (item) =>
+            !record(item) ||
+            !keys(item, ['id', 'column', 'value']) ||
+            typeof item['id'] !== 'string' ||
+            !item['id'] ||
+            ['env', 'mode', 'ref', 'projectApi'].includes(item['id']) ||
+            typeof (item['column'] ?? item['value']) !== 'string' ||
+            !(item['column'] ?? item['value']) ||
+            (item['column'] != null && item['value'] != null),
+        )))
+  )
+    throw new Error('Unsupported row link definition.');
+}
+
 /** Bounded structural admission of one widget graph (boards and project cards). */
-export function validateHostedWidget(value: BoardWidget, depth: number): void {
+export function validateHostedWidget(
+  value: BoardWidget,
+  depth: number,
+  options: { readonly allowRowLink?: boolean } = {},
+): void {
   if (
     depth > 8 ||
     !record(value) ||
@@ -116,7 +144,7 @@ export function validateHostedWidget(value: BoardWidget, depth: number): void {
       if (
         !keys(value.data, ['title', 'parameters', 'sql']) ||
         !record(sql) ||
-        !keys(sql, ['queryId', 'parameters', 'presentationFilter']) ||
+        !keys(sql, ['queryId', 'parameters', 'presentationFilter', ...(options.allowRowLink ? ['rowLink'] : [])]) ||
         typeof sql['queryId'] !== 'string' ||
         !sql['queryId']
       )
@@ -124,6 +152,7 @@ export function validateHostedWidget(value: BoardWidget, depth: number): void {
           'Choose a saved query; inline SQL is unavailable for hosted boards.',
         );
       bindings(sql['parameters'], 'Unsupported saved-query parameter binding.');
+      if (sql['rowLink'] != null) validateRowLink(sql['rowLink']);
     }
   } else if (value.name === 'tabs') {
     if (
@@ -137,12 +166,12 @@ export function validateHostedWidget(value: BoardWidget, depth: number): void {
       // A tab holds `widgets[]` or the legacy single `widget`, never both (Go writes widgets-only tabs).
       if (tab['widget'] && tab['widgets'] != null)
         throw new Error('A tab holds either widget or widgets, not both.');
-      if (tab['widget']) validateHostedWidget(tab['widget'] as BoardWidget, depth + 1);
+      if (tab['widget']) validateHostedWidget(tab['widget'] as BoardWidget, depth + 1, options);
       if (tab['widgets'] != null) {
         if (!Array.isArray(tab['widgets']))
           throw new Error('Unsupported tab definition.');
         for (const inner of tab['widgets'])
-          validateHostedWidget(inner as BoardWidget, depth + 1);
+          validateHostedWidget(inner as BoardWidget, depth + 1, options);
       }
     }
   } else if (value.name === BOARD_WIDGET_NAME_TEXT) {
@@ -324,7 +353,7 @@ export function validateProjectCard(value: unknown): ProjectCard {
   validateBoardPresentation({
     rows: [{ cards: [{ widget: value['widget'] }] }],
   });
-  validateHostedWidget(value['widget'] as unknown as BoardWidget, 0);
+  validateHostedWidget(value['widget'] as unknown as BoardWidget, 0, { allowRowLink: true });
   const rowParameters = new Set(
     (params ?? [])
       .filter((p) => p.type === 'record' || p.type === 'recordset')
