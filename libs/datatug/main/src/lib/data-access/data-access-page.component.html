@@ -145,11 +145,13 @@
                   label="Why do you need access?"
                   labelPlacement="stacked"
                   formControlName="reason"
-                  [maxlength]="2000"
+                  [maxlength]="256"
                   [autoGrow]="true"
               /></ion-item>
               @if (submitted() && form.controls.reason.invalid) {
-                <p role="alert">Enter a reason, up to 2,000 characters.</p>
+                <p role="alert">
+                  Enter a reason on one line, up to 256 UTF-8 bytes.
+                </p>
               }
               <ion-item>
                 <ion-select
@@ -221,10 +223,10 @@
               @if (view.canApprove || view.canRevoke) {
                 <ion-item
                   ><ion-textarea
-                    label="Decision note"
+                    label="Decision note (one line)"
                     labelPlacement="stacked"
                     [formControl]="note"
-                    [maxlength]="2000"
+                    [maxlength]="256"
                     [autoGrow]="true"
                 /></ion-item>
                 <ion-card-content>

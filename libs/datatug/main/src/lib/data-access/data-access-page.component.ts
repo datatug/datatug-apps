@@ -9,11 +9,13 @@ import {
   PendingTasks,
   signal,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   FormControl,
   FormGroup,
   ReactiveFormsModule,
+  AbstractControl,
+  ValidationErrors,
   Validators,
 } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -37,7 +39,14 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { combineLatest, firstValueFrom, fromEvent, map, takeUntil } from 'rxjs';
+import {
+  combineLatest,
+  firstValueFrom,
+  fromEvent,
+  map,
+  merge,
+  takeUntil,
+} from 'rxjs';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import {
   IProjectRef,
@@ -95,7 +104,8 @@ export class DataAccessPageComponent {
   private readonly api = inject(DataAccessApiService);
   private readonly projects = inject(ProjectQueryApiService);
   private readonly pending = inject(PendingTasks);
-  private readonly auth = toSignal(inject(SneatAuthStateService).authState);
+  private readonly authEvents = inject(SneatAuthStateService).authState;
+  private readonly auth = toSignal(this.authEvents);
   private readonly parameters = toSignal(
     combineLatest(this.route.pathFromRoot.map((route) => route.paramMap)).pipe(
       map((maps) =>
@@ -115,7 +125,9 @@ export class DataAccessPageComponent {
     initialValue: this.route.snapshot.queryParamMap,
   });
   private readonly revision = signal(0);
-  private readonly lifetime = new AbortController();
+  private actions = new AbortController();
+  private reads = new AbortController();
+  private readonly draftOwner = signal<string | undefined>(undefined);
   private clockReceivedAt = 0;
   private clockServerTime = 0;
 
@@ -162,6 +174,7 @@ export class DataAccessPageComponent {
   private readonly identity = computed(() =>
     JSON.stringify([
       this.auth()?.user?.uid,
+      this.auth()?.status,
       this.ref(),
       this.connectionId(),
       this.grantId(),
@@ -187,8 +200,8 @@ export class DataAccessPageComponent {
       nonNullable: true,
       validators: [
         Validators.required,
-        Validators.maxLength(2000),
-        Validators.pattern(/\S/),
+        (control: AbstractControl) =>
+          accessTextValidation(control.value, false),
       ],
     }),
     duration: new FormControl(0, {
@@ -198,7 +211,9 @@ export class DataAccessPageComponent {
   });
   protected readonly note = new FormControl('', {
     nonNullable: true,
-    validators: [Validators.maxLength(2000)],
+    validators: [
+      (control: AbstractControl) => accessTextValidation(control.value, true),
+    ],
   });
   protected readonly configuration = new FormGroup({
     readPosture: new FormControl<'all' | 'none'>('all', { nonNullable: true }),
@@ -210,14 +225,53 @@ export class DataAccessPageComponent {
   });
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.lifetime.abort());
+    const destroy = inject(DestroyRef);
+    destroy.onDestroy(() => this.actions.abort());
+    // Cancel synchronously, before a pending auth bridge can resolve a token
+    // for the replacement principal. An Angular effect alone runs too late.
+    merge(
+      this.authEvents,
+      this.route.queryParamMap,
+      ...this.route.pathFromRoot.map((route) => route.paramMap),
+    )
+      .pipe(takeUntilDestroyed(destroy))
+      .subscribe(() => {
+        this.actions.abort();
+        this.reads.abort();
+        const owner = JSON.stringify([
+          this.auth()?.user?.uid,
+          this.ref(),
+          this.connectionId(),
+          this.grantId(),
+          this.creating(),
+          this.priorGrantId(),
+        ]);
+        if (this.draftOwner() !== owner) {
+          this.form.reset({ reason: '', duration: 0 });
+          this.note.reset('');
+          this.configuration.reset({
+            readPosture: 'all',
+            maxReadSeconds: 300,
+            roles: [],
+          });
+          this.submitted.set(false);
+          this.draftOwner.set(owner);
+        }
+        this.revision.update((value) => value + 1);
+      });
     effect((onCleanup) => {
       const key = this.identity();
       this.revision();
       const ref = this.ref();
       const connection = this.connectionId();
       const controller = new AbortController();
-      onCleanup(() => controller.abort());
+      this.reads = controller;
+      const actions = new AbortController();
+      this.actions = actions;
+      onCleanup(() => {
+        controller.abort();
+        actions.abort();
+      });
       this.catalog.set([]);
       this.protection.set(undefined);
       this.requests.set(undefined);
@@ -269,6 +323,7 @@ export class DataAccessPageComponent {
     )
       return;
     const key = this.identity();
+    const signal = this.actions.signal;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -292,13 +347,14 @@ export class DataAccessPageComponent {
             ),
           })),
         },
-        this.lifetime.signal,
+        signal,
       );
-      if (key === this.identity()) this.reload();
+      if (!signal.aborted && key === this.identity()) this.reload();
     } catch (error) {
-      if (key === this.identity()) this.error.set(accessError(error));
+      if (!signal.aborted && key === this.identity())
+        this.error.set(accessError(error));
     } finally {
-      if (key === this.identity()) this.busy.set(false);
+      if (!signal.aborted && key === this.identity()) this.busy.set(false);
     }
   }
 
@@ -327,6 +383,7 @@ export class DataAccessPageComponent {
       return;
     }
     const key = this.identity();
+    const signal = this.actions.signal;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -339,17 +396,18 @@ export class DataAccessPageComponent {
           expiresAt: new Date(this.serverNow() + duration * 1000).toISOString(),
           ...(priorGrant ? { priorGrant } : {}),
         },
-        this.lifetime.signal,
+        signal,
       );
-      if (key !== this.identity()) return;
+      if (signal.aborted || key !== this.identity()) return;
       await this.router.navigate([this.detailHref(created)], {
         queryParams: this.connectionQuery(),
         replaceUrl: true,
       });
     } catch (error) {
-      if (key === this.identity()) this.error.set(accessError(error));
+      if (!signal.aborted && key === this.identity())
+        this.error.set(accessError(error));
     } finally {
-      if (key === this.identity()) this.busy.set(false);
+      if (!signal.aborted && key === this.identity()) this.busy.set(false);
     }
   }
 
@@ -360,11 +418,15 @@ export class DataAccessPageComponent {
     if (
       this.busy() ||
       !view ||
-      this.note.invalid ||
       (action === 'revoke' ? !view.canRevoke : !view.canApprove)
     )
       return;
+    if (this.note.invalid) {
+      this.error.set('Use a note on one line, up to 256 UTF-8 bytes.');
+      return;
+    }
     const key = this.identity();
+    const signal = this.actions.signal;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -373,13 +435,14 @@ export class DataAccessPageComponent {
         view,
         action,
         this.note.getRawValue().trim(),
-        this.lifetime.signal,
+        signal,
       );
-      if (key === this.identity()) this.reload();
+      if (!signal.aborted && key === this.identity()) this.reload();
     } catch (error) {
-      if (key === this.identity()) this.error.set(accessError(error));
+      if (!signal.aborted && key === this.identity())
+        this.error.set(accessError(error));
     } finally {
-      if (key === this.identity()) this.busy.set(false);
+      if (!signal.aborted && key === this.identity()) this.busy.set(false);
     }
   }
 
@@ -461,6 +524,18 @@ export class DataAccessPageComponent {
       if (!signal.aborted && key === this.identity()) this.loading.set(false);
     }
   }
+}
+
+function accessTextValidation(
+  value: unknown,
+  optional: boolean,
+): ValidationErrors | null {
+  if (typeof value !== 'string' || /\p{Cc}/u.test(value))
+    return { canonicalText: true };
+  const text = value.trim();
+  if ((!optional && !text) || new TextEncoder().encode(text).length > 256)
+    return { canonicalText: true };
+  return null;
 }
 
 function accessError(error: unknown): string {

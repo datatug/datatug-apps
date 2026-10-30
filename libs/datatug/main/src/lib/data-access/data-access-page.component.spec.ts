@@ -294,4 +294,32 @@ describe('Data access page', () => {
     );
     expect(api.requests).not.toHaveBeenCalled();
   });
+
+  it('validates the owning UTF-8 byte and control-character limits', () => {
+    const page = TestBed.createComponent(
+      DataAccessPageComponent,
+    ).componentInstance;
+    for (const text of ['a'.repeat(256), 'é'.repeat(128), '😀'.repeat(64)]) {
+      page['form'].controls.reason.setValue(text);
+      page['note'].setValue(text);
+      expect(page['form'].controls.reason.valid).toBe(true);
+      expect(page['note'].valid).toBe(true);
+    }
+    for (const text of [
+      'a'.repeat(257),
+      'é'.repeat(129),
+      '😀'.repeat(65),
+      'line\nbreak',
+      'control\u0085text',
+    ]) {
+      page['form'].controls.reason.setValue(text);
+      page['note'].setValue(text);
+      expect(page['form'].controls.reason.valid).toBe(false);
+      expect(page['note'].valid).toBe(false);
+    }
+    page['form'].controls.reason.setValue('');
+    page['note'].setValue('');
+    expect(page['form'].controls.reason.valid).toBe(false);
+    expect(page['note'].valid).toBe(true);
+  });
 });
