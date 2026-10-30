@@ -1,0 +1,1 @@
+{"id":"exists","name":"EXISTS: test for a match","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName\nFROM Customer AS c\nWHERE EXISTS (\n SELECT 1 FROM Invoice AS i\n WHERE i.CustomerId = c.CustomerId\n)\nORDER BY c.CustomerId;"}

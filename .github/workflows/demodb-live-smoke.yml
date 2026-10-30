@@ -17,6 +17,7 @@ on:
 
 permissions:
   actions: read
+  contents: read
 
 concurrency:
   group: demodb-live-smoke
@@ -36,7 +37,7 @@ jobs:
       DEMODB_E2E_MAX_RUN_LIVE_REQUESTS: '120'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Authenticate private Core artifact verification
         id: core-artifact-token
@@ -47,14 +48,16 @@ jobs:
       - uses: ./.github/actions/pnpm
 
       - name: Checkout canonical demo project
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: datatug/datatug-demo-project
           ref: main
           path: datatug-demo-project
 
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
 
       - name: Run live smoke (Chromium, one worker, no retries, stop on first failure)
         env:

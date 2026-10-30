@@ -1,6 +1,5 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ErrorLogger } from '@sneat/core';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { Subject, of } from 'rxjs';
 import { Router } from '@angular/router';
@@ -9,7 +8,9 @@ import { MyDatatugProjectsComponent } from './my-datatug-projects.component';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
 import { NewProjectService } from '../../../project/new-project/new-project.service';
+import { rememberedProjectCount, rememberProjectCount } from '../home-memory';
 import { DetectiveClientService } from '../../../detective/detective-client.service';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 describe('MyProjectsComponent', () => {
   let component: MyDatatugProjectsComponent;
@@ -33,13 +34,7 @@ describe('MyProjectsComponent', () => {
       imports: [MyDatatugProjectsComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
         { provide: Router, useValue: router },
         {
@@ -101,26 +96,62 @@ describe('MyProjectsComponent', () => {
       'You have no personal or shared projects yet.',
     );
     expect(
-      fixture.nativeElement.querySelector('.empty-project-visual')?.getAttribute('src'),
+      fixture.nativeElement
+        .querySelector('.empty-project-visual')
+        ?.getAttribute('src'),
     ).toBe('assets/home/empty-harbour-pencil.webp');
+  });
+
+  it('offers "Create your first DataTug project" only to a signed-in user with no projects', async () => {
+    userState$.next({ status: 'notAuthenticated', record: null });
+    await fixture.whenStable();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="create-first-project"]',
+      ),
+    ).toBeNull();
+
+    userState$.next({ status: 'authenticated', record: null });
+    await fixture.whenStable();
+    const cta = fixture.nativeElement.querySelector(
+      '[data-testid="create-first-project"]',
+    ) as HTMLElement | null;
+    expect(cta?.textContent).toContain('Create your first DataTug project');
+    expect(cta?.querySelector('ion-icon')?.getAttribute('name')).toBe(
+      'add-circle-outline',
+    );
+
+    const addProject = vi
+      .spyOn(component, 'addProject')
+      .mockImplementation(() => undefined);
+    cta?.click();
+    expect(addProject).toHaveBeenCalledTimes(1);
   });
 
   it('shows the empty-project illustration only for signed-out or loaded-empty states', async () => {
     userState$.next({ status: 'authenticating', record: null });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeNull();
 
     userState$.next({ status: 'notAuthenticated', record: null });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeTruthy();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeTruthy();
 
     userState$.next({ status: 'authenticated', record: undefined } as never);
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeNull();
 
     userState$.next({ status: 'authenticated', record: null });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeTruthy();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeTruthy();
 
     userState$.next({
       status: 'authenticated',
@@ -137,7 +168,9 @@ describe('MyProjectsComponent', () => {
       },
     } as never);
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.empty-project-visual')).toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('.empty-project-visual'),
+    ).toBeNull();
   });
 
   it('uses the existing new-project navigation for authenticated users', () => {
@@ -231,5 +264,146 @@ describe('MyProjectsComponent', () => {
       },
       brief: { title: 'DataTug public demo', access: 'public' },
     });
+  });
+});
+
+describe('MyProjectsComponent — reserves the list height for a returning user', () => {
+  let userState$: Subject<{
+    status: string;
+    user?: { uid: string };
+    record?: unknown;
+  }>;
+
+  const render = async () => {
+    userState$ = new Subject();
+    await TestBed.configureTestingModule({
+      imports: [MyDatatugProjectsComponent],
+      schemas: [CUSTOM_ELEMENTS_SCHEMA],
+      providers: [
+        provideMockErrorLogger(),
+        { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
+        { provide: Router, useValue: { url: '/home' } },
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: of({ status: undefined }),
+            authStatus: of(undefined),
+          },
+        },
+        {
+          provide: DatatugUserService,
+          useValue: { datatugUserState: userState$.asObservable() },
+        },
+        { provide: NewProjectService, useValue: {} },
+        { provide: DetectiveClientService, useValue: {} },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MyDatatugProjectsComponent);
+    fixture.detectChanges();
+    return fixture;
+  };
+
+  const remember = rememberProjectCount;
+
+  const threeProjects = {
+    datatug: {
+      stores: {
+        'github.com': {
+          type: 'github',
+          title: 'GitHub.com',
+          projects: { a: { title: 'A' }, b: { title: 'B' }, c: { title: 'C' } },
+        },
+      },
+    },
+  };
+
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('shows as many skeleton rows as the user had projects while the record loads, then the same number of real rows', async () => {
+    remember('u1', 3);
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+
+    userState$.next({ status: 'authenticated', user: { uid: 'u1' } });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-list .project-skeleton')).toHaveLength(
+      3,
+    );
+    expect(el.querySelector('sneat-datatug-loading-items')).toBeNull();
+
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'u1' },
+      record: threeProjects,
+    });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
+    expect(el.querySelectorAll('.project-list ion-item[button]')).toHaveLength(
+      3,
+    );
+    expect(rememberedProjectCount('u1')).toBe(3);
+  });
+
+  it('keeps the usual loading row when nothing is remembered, and remembers the count once loaded', async () => {
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+
+    userState$.next({ status: 'authenticated', user: { uid: 'u1' } });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
+    expect(el.querySelector('sneat-datatug-loading-items')).not.toBeNull();
+
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'u1' },
+      record: threeProjects,
+    });
+    fixture.detectChanges();
+    expect(rememberedProjectCount('u1')).toBe(3);
+  });
+
+  it('forgets the count when the user is signed out', async () => {
+    remember('u1', 3);
+    const fixture = await render();
+    userState$.next({ status: 'notAuthenticated' });
+    fixture.detectChanges();
+    expect(rememberedProjectCount()).toBe(0);
+  });
+
+  it('shows the remembered count before auth settles, but not for a different signed-in user', async () => {
+    remember('u1', 3);
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+
+    userState$.next({ status: 'authenticating' });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(3);
+
+    userState$.next({ status: 'authenticated', user: { uid: 'someone-else' } });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.project-skeleton')).toHaveLength(0);
+    expect(el.querySelector('sneat-datatug-loading-items')).not.toBeNull();
+  });
+
+  it('does not overwrite a remembered count when the user document read yields no projects', async () => {
+    remember('u1', 3);
+    const fixture = await render();
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'u1' },
+      record: { datatug: { stores: {} } },
+    });
+    fixture.detectChanges();
+    expect(rememberedProjectCount('u1')).toBe(3);
+  });
+
+  it('labels the skeleton for assistive technology', async () => {
+    remember('u1', 2);
+    const fixture = await render();
+    userState$.next({ status: 'authenticated', user: { uid: 'u1' } });
+    fixture.detectChanges();
+    const busy = fixture.nativeElement.querySelector('[aria-busy="true"]');
+    expect(busy?.textContent).toContain('Loading your projects');
   });
 });

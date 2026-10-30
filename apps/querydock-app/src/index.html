@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <script id="querydock-theme-init">
+      (function () {
+        // Public embeds deliberately do not read or write browser storage.
+        if (/\/embed(?:\/|$)/.test(location.pathname)) return;
+        var root = document.documentElement;
+        var query =
+          window.matchMedia &&
+          window.matchMedia('(prefers-color-scheme: dark)');
+        var mode = 'auto';
+        try {
+          var stored = localStorage.getItem('datatug.theme.v1');
+          if (stored === 'light' || stored === 'dark') mode = stored;
+        } catch (e) {}
+        function apply() {
+          var choice = root.getAttribute('data-theme-mode') || mode;
+          var dark =
+            choice === 'dark' ||
+            (choice === 'auto' && !!query && query.matches);
+          root.classList.toggle('ion-palette-dark', dark);
+          root.style.colorScheme = dark ? 'dark' : 'light';
+        }
+        apply();
+        if (query && query.addEventListener)
+          query.addEventListener('change', apply);
+      })();
+    </script>
+    <title>Free SQL playground — QueryDock</title>
+    <meta
+      name="description"
+      content="Free SQL playground with PGlite (PostgreSQL), SQLite and DuckDB. Run queries in your browser without sign-up. Sign in to save online."
+    />
+    <base href="/sql/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/x-icon" href="/_querydock/favicon.ico" />
+  </head>
+  <body>
+    <querydock-root></querydock-root>
+  </body>
+</html>

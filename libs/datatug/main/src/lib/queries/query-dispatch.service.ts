@@ -1,3 +1,4 @@
+import { frozenComparison } from '../evidence/retained-comparison-contract';
 import { readRetainedQueryResponse } from '../evidence/retained-evidence-contract';
 import { PUBLIC_OVDB_DEV_TRANSPORT } from '@sneat/datatug-semantic';
 import { createPublicOvdbDevFetch } from './public-ovdb-dev-transport';
@@ -5,7 +6,7 @@ import { executeSavedPublicChartQuery, isSavedPublicChartQueryId } from './publi
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
-import { isJoinedDTQLQuery, parseDTQL, type DTQLSchema, type StructuredQuery } from '@dalgo/core';
+import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
 import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
 import { firstValueFrom, fromEvent, takeUntil, throwIfEmpty, timeout } from 'rxjs';
 import type { FederatedQueryResult } from './federated-query-executor';
@@ -70,6 +71,24 @@ function usesProjectApi(ref: QueryDispatchRequest['projectRef']): boolean {
     ref.spaceID !== undefined || !AGENT_STORES.has(ref.storeId);
 }
 
+/**
+ * The environment a saved query runs in. A pinned browser SQLite fixture declared for exactly one environment is the
+ * query's own runnable target: with no environment chosen, or with one (a tab's remembered choice, a default another
+ * query picked) that this connection does not serve, the query runs in the fixture's environment instead of failing.
+ * Any other connection keeps the requested environment, so a real choice is never silently replaced.
+ */
+export function runnableEnvironment(
+  requested: string | undefined,
+  connection: QueryConnectionDescriptor,
+  definition: QueryDispatchRequest['definition'],
+): string | undefined {
+  const fixtureEnvironment = connection.storage === 'sqlite' && connection.browserFixture &&
+    definition.request.queryType === QueryType.SQL && connection.environment === undefined &&
+    connection.environments?.length === 1 ? connection.environments[0] : undefined;
+  if (!fixtureEnvironment) return requested;
+  return requested && connection.environments?.includes(requested) ? requested : fixtureEnvironment;
+}
+
 function abortError(): Error {
   const error = new Error('The query was cancelled because its execution context changed.');
   error.name = 'AbortError';
@@ -92,9 +111,8 @@ export class QueryDispatchService {
     return declaration ? this.queryRuntimes.candidates(declaration).map(({ selectionId, title }) => ({ selectionId, title })) : [];
   }
 
-  private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<QueryConnectionDescriptor | undefined> {
-    const connectionId = request.definition.connectionId;
-    if (!connectionId) return undefined;
+  /** Every connection the project's catalog declares (the same read a saved query's connection uses). */
+  async connectionCatalog(request: Pick<QueryDispatchRequest, 'projectRef' | 'signal'>): Promise<readonly QueryConnectionDescriptor[]> {
     const source = usesProjectApi(request.projectRef)
       ? this.projectApi.connectionCatalog<{ readonly connections?: readonly QueryConnectionDescriptor[] }>(request.projectRef)
       : this.github.getRawJson<{ readonly connections?: readonly QueryConnectionDescriptor[] }>(
@@ -104,11 +122,16 @@ export class QueryDispatchService {
       ? source.pipe(takeUntil(fromEvent(request.signal, 'abort')), throwIfEmpty(abortError))
       : source).pipe(timeout({ first: 10_000 })));
     if (request.signal?.aborted) throw abortError();
-    const matches = catalog?.connections?.filter((item) => item.id === connectionId) ?? [];
+    return catalog?.connections ?? [];
+  }
+
+  private async connectionDeclaration(request: Pick<QueryDispatchRequest, 'projectRef' | 'definition' | 'environment' | 'signal'>): Promise<QueryConnectionDescriptor | undefined> {
+    const connectionId = request.definition.connectionId;
+    if (!connectionId) return undefined;
+    const matches = (await this.connectionCatalog(request)).filter((item) => item.id === connectionId);
     if (matches.length !== 1) throw new QueryDispatchError('The saved query connection is missing or ambiguous in this project.');
     const declaration = matches[0];
-    const environment = request.environment ?? (declaration.storage === 'sqlite' && declaration.browserFixture &&
-      request.definition.request.queryType === QueryType.SQL && declaration.environments?.length === 1 ? declaration.environments[0] : undefined);
+    const environment = runnableEnvironment(request.environment, declaration, request.definition);
     if (!environment && (declaration.environment !== undefined || declaration.environments !== undefined))
       throw new QueryDispatchError('Select an environment for this saved connection before running the query.');
     if (declaration.environment !== undefined && declaration.environment !== environment ||
@@ -127,8 +150,7 @@ export class QueryDispatchService {
       : captured.runtimeBinding;
     if (captured.runtimeSelectionId && !binding)
       throw new QueryDispatchError('The selected working copy is closed or no longer matches this project connection.');
-    const environment = captured.environment ?? (connection?.storage === 'sqlite' && connection.browserFixture &&
-      captured.definition.request.queryType === QueryType.SQL && connection.environments?.length === 1 ? connection.environments[0] : undefined);
+    const environment = connection ? runnableEnvironment(captured.environment, connection, captured.definition) : captured.environment;
     const boundRequest = { ...captured, ...(environment ? { environment } : {}), ...(binding ? { runtimeBinding: binding } : {}) };
     return { request: boundRequest, plan: resolveQueryDispatchPlan(boundRequest, connection ? { connections: [connection] } : undefined) };
   }
@@ -345,9 +367,11 @@ export class QueryDispatchService {
     };
     if (request.hostedInputs && request.parameters && JSON.stringify(request.hostedInputs) !== JSON.stringify(request.parameters))
       throw new QueryDispatchError('Hosted inputs differ from the displayed parameter bindings.');
+    const comparison = frozenComparison(request.definition, request.hostedInputs ?? request.parameters ?? {});
+    if (comparison && !request.evidence) throw new QueryDispatchError('Comparison requires an explicit applied evidence selection.');
     const source = this.detectiveClient.runHostedQuery(context, request.queryId, request.environment, {
       ...(request.hostedInputs ?? request.parameters ?? {}),
-    }, { evidence: request.evidence, operationId: request.operationId, signal: request.signal });
+    }, { evidence: request.evidence, operationId: request.operationId, signal: request.signal, ...(comparison ? { comparison } : {}) });
     try {
       const response = await firstValueFrom((request.signal
         ? source.pipe(takeUntil(fromEvent(request.signal, 'abort')), throwIfEmpty(abortError))
@@ -357,7 +381,7 @@ export class QueryDispatchService {
         response.result.execution.projectId !== request.projectRef.projectId ||
         response.result.provenance.queryId !== request.queryId)
         throw new QueryDispatchError('The hosted query returned no matching retained execution receipt.');
-      const admitted = await readRetainedQueryResponse(response, { projectRef: request.projectRef, environment: request.environment, actor: request.principal || '' }, request.queryId, request.evidence);
+      const admitted = await readRetainedQueryResponse(response, { projectRef: request.projectRef, environment: request.environment, actor: request.principal || '' }, request.queryId, request.evidence, comparison ? { declaration: comparison, inputs: request.hostedInputs ?? request.parameters ?? {} } : undefined);
       if (request.signal?.aborted) throw abortError();
       return admitted;
     } catch (error) {
@@ -376,23 +400,23 @@ export class QueryDispatchService {
       throw new QueryDispatchError('The selected OVDB runtime does not match the query connection in this project.');
     if (request.runtimeSelectionId && this.queryRuntimes.resolve(request.runtimeSelectionId, plan.connection) !== connection)
       throw new QueryDispatchError('The selected working copy was closed or changed. Choose a current runtime.');
-    if (request.definition.request.queryType !== QueryType.TugQL && request.definition.request.queryType !== QueryType.DTQL)
-      throw new QueryDispatchError('This OVDB runtime supports DTQL; raw SQL is unavailable.');
+    if (request.definition.request.queryType !== QueryType.TugQL)
+      throw new QueryDispatchError('This OVDB runtime supports TugQL; raw SQL is unavailable.');
     if (Object.keys(request.parameters ?? {}).length || (request.definition.parameters?.length ?? 0) > 0)
       throw new QueryDispatchError('This OVDB query requires parameter binding support that is not available in this runtime.');
-    const nativeDtql = connection.descriptor.capabilities.query !== true && connection.descriptor.capabilities.dtql === true;
-    if (connection.descriptor.capabilities.query !== true && !nativeDtql)
+    const nativeTugql = connection.descriptor.capabilities.query !== true && connection.descriptor.capabilities.tugql === true;
+    if (connection.descriptor.capabilities.query !== true && !nativeTugql)
       throw new QueryDispatchError('The selected OVDB runtime cannot execute this query.');
     const schemas = connection.descriptor.schemas?.collections ?? {};
-    const schema: DTQLSchema = {
+    const schema: TugQLSchema = {
       tables: Object.entries(schemas).map(([id, value]) => ({
         name: value.source?.name ?? id,
         ...(value.source?.schema ? { schema: value.source.schema } : {}),
         fields: Object.keys(value.fields ?? {}),
       })),
     };
-    const parsed = parseDTQL((request.definition.request as ITextQueryRequest).text, schema, { maxLimit: 1000 });
-    if (isJoinedDTQLQuery(parsed))
+    const parsed = parseTugQLYaml((request.definition.request as ITextQueryRequest).text, schema, { maxLimit: 1000 });
+    if (isJoinedTugQLQuery(parsed))
       throw new QueryDispatchError('This OVDB runtime adapter accepts one source table per query. Use the admitted federated runtime for joins.');
     const query = parsed as StructuredQuery<Record<string, unknown>>;
     const deadline = AbortSignal.timeout(30_000);
@@ -409,15 +433,15 @@ export class QueryDispatchService {
       }
     };
     let records: readonly { readonly data: Record<string, unknown> }[];
-    let hasContinuation = false;
-    if (nativeDtql) {
-      const response = await connectionFetch(`${ovdbDatabaseUrl(connection.baseUrl, connection.databaseId)}/dtql`, {
+    let hasContinuation: boolean;
+    if (nativeTugql) {
+      const response = await connectionFetch(`${ovdbDatabaseUrl(connection.baseUrl, connection.databaseId)}/tugql`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: (request.definition.request as ITextQueryRequest).text }),
         cache: 'no-store', credentials: 'omit',
       });
-      if (!response.ok) throw new QueryDispatchError('The selected OVDB runtime refused this DTQL query.');
+      if (!response.ok) throw new QueryDispatchError('The selected OVDB runtime refused this TugQL query.');
       const body = await response.json() as { records?: unknown; nextCursor?: unknown };
       if (!Array.isArray(body.records) || !body.records.every((record) =>
         record && typeof record === 'object' && !Array.isArray(record) &&

@@ -1,6 +1,12 @@
+import { DatePipe } from '@angular/common';
+import { IProjBoard } from '../../../../models/definition/project';
+import { ProjectFavoritesService } from '../../../../services/project/project-favorites.service';
+import { SelectableChipsComponent } from '../../../../components/selectable-chips/selectable-chips.component';
+import { IonCard, IonItemDivider, IonChip } from '@ionic/angular';
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   effect,
   inject,
   signal,
@@ -9,12 +15,23 @@ import {
 import { RouterLink } from '@angular/router';
 import {
   IonButton,
+  IonIcon,
   IonItem,
   IonLabel,
+  IonList,
   IonSelect,
   IonSelectOption,
 } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
+import { ListCardComponent } from '../../../../components/list-card/list-card.component';
+import { matchesListFilter } from '../../../../components/list-card/list-filter';
+import {
+  ListSortDirection,
+  SORT_BY_NAME,
+  SORT_BY_NEWEST,
+  applyListDirection,
+  compareNames,
+} from '../../../../components/list-card/list-sort';
 import { HostedBoardScope } from '../../../core/hosted-board-scope';
 import { ProjectAssetsApiService } from '../../../../services/project/project-assets-api.service';
 import { projectPageHref } from '../../../../nav/project-page-href';
@@ -24,69 +41,152 @@ import { detectiveErrorMessage } from '../../../../detective/detective-client.se
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [HostedBoardScope],
   imports: [
-    RouterLink,
+    RouterLink, DatePipe, SelectableChipsComponent, IonCard, IonItemDivider, IonChip,
+    ListCardComponent,
     IonButton,
+    IonIcon,
     IonItem,
     IonLabel,
+    IonList,
     IonSelect,
     IonSelectOption,
   ],
-  template: ` <section aria-label="Hosted boards">
-    <ion-item
-      ><ion-label>Environment</ion-label
-      ><ion-select
-        aria-label="Board environment"
-        [value]="scope.environment()"
-        (ionChange)="scope.choose($event.detail.value)"
-      >
-        @for (env of scope.environments(); track env) {
-          <ion-select-option [value]="env">{{ env }}</ion-select-option>
-        }
-      </ion-select></ion-item
+  template: `
+    @if (favoriteState()?.error) { <p role="alert">{{ favoriteState()?.error }} <ion-button size="small" fill="clear" (click)="retryFavorites()">Retry favorites</ion-button></p> }
+    @if (favoriteBoards().length) {
+      <ion-card role="region" aria-label="Favorite boards">
+        <ion-item-divider color="light"><ion-label>Favorite boards</ion-label></ion-item-divider>
+        <ion-list>@for (board of favoriteBoards(); track board.id) {
+          <ion-item [routerLink]="href(board.id)" [queryParams]="{ environment: scope.environment() }"><ion-label>{{ board.title || board.id }}
+                @if (board.tags?.length) { <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p> }
+                @if (sort() === 'newest') { <p>{{ board.updatedAt ? (board.updatedAt | date:'mediumDate') : 'Last modified unavailable' }}</p> }
+              </ion-label></ion-item>
+        }</ion-list>
+      </ion-card>
+    }
+
+    <sneat-datatug-list-card
+      cardTitle="Boards"
+      filterNoun="boards"
+      testId="hosted-boards-card"
+      [count]="scope.admitted() && !loading() && !error() ? boards().length : undefined"
+      [filterable]="scope.admitted()"
+      [hideSort]="!boards().length"
+      [matchCount]="filteredBoards().length"
+      [sortOptions]="sortOptions"
+      [sortAsSelect]="true"
+      [syncUrl]="true"
+      [(filter)]="filter"
+      [(sort)]="sort"
+      [(direction)]="direction"
     >
-    @if (scope.loading() || loading()) {
-      <p role="status">Loading boards…</p>
-    }
-    @if (scope.error()) {
-      <p role="alert">{{ scope.error() }}</p>
-      <ion-button (click)="reload()">Retry project access</ion-button>
-    }
-    @if (!scope.loading() && !scope.error() && !scope.admitted()) {
-      <p role="status">Choose an available environment to view boards.</p>
-    }
-    @if (error()) {
-      <p role="alert">{{ error() }}</p>
-      <ion-button (click)="reload()">Retry loading boards</ion-button>
-    }
-    @if (scope.admitted()) {
-      @if (scope.canWrite()) {
-        <ion-button
-          [routerLink]="newHref()"
-          [queryParams]="{ environment: scope.environment() }"
-          >Create board</ion-button
+      <ion-button listActions size="small" fill="outline" [disabled]="!scope.canWrite()" [routerLink]="scope.canWrite() ? newHref() : undefined" [queryParams]="{ environment: scope.environment() }">+ New board</ion-button>
+      @if (tagItems().length) { <sneat-datatug-selectable-chips listFilters groupLabel="Tags" [items]="tagItems()" [(selected)]="selectedTags" /> }
+      <ion-list>
+        <ion-item lines="full"
+          ><ion-label>Environment</ion-label
+          ><ion-select
+            aria-label="Board environment"
+            [value]="scope.environment()"
+            (ionChange)="scope.choose($event.detail.value)"
+          >
+            @for (env of scope.environments(); track env) {
+              <ion-select-option [value]="env">{{ env }}</ion-select-option>
+            }
+          </ion-select></ion-item
         >
-      }
-      @if (!loading() && !error() && !boards().length) {
-        <p>No boards yet.</p>
-      }
-      <ul aria-label="Project boards">
-        @for (board of boards(); track board.id) {
-          <li>
-            <a
+        @if (scope.loading() || loading()) {
+          <ion-item lines="none"
+            ><ion-label role="status">Loading boards…</ion-label></ion-item
+          >
+        }
+        @if (scope.error()) {
+          <ion-item lines="none"
+            ><ion-label role="alert" class="ion-text-wrap">{{
+              scope.error()
+            }}</ion-label>
+            <ion-button slot="end" (click)="reload()"
+              >Retry project access</ion-button
+            ></ion-item
+          >
+        }
+        @if (!scope.loading() && !scope.error() && !scope.admitted()) {
+          <ion-item lines="none"
+            ><ion-label role="status" class="ion-text-wrap"
+              >Choose an available environment to view boards.</ion-label
+            ></ion-item
+          >
+        }
+        @if (error()) {
+          <ion-item lines="none"
+            ><ion-label role="alert" class="ion-text-wrap">{{
+              error()
+            }}</ion-label>
+            <ion-button slot="end" (click)="reload()"
+              >Retry loading boards</ion-button
+            ></ion-item
+          >
+        }
+        @if (scope.admitted()) {
+          @if (!loading() && !error() && !boards().length) {
+            <ion-item lines="none"
+              ><ion-label color="medium">No boards yet.</ion-label></ion-item
+            >
+          }
+        }
+      </ion-list>
+      <ion-list listRows aria-label="Project boards">
+        @for (board of filteredBoards(); track board.id) {
+            <ion-item
+              detail
+              [lines]="$last ? 'none' : undefined"
               [routerLink]="href(board.id)"
               [queryParams]="{ environment: scope.environment() }"
-              >{{ board.title || board.id }}</a
+              ><ion-icon
+                name="easel-outline"
+                slot="start"
+                color="medium"
+                aria-hidden="true"
+              />
+              <ion-label>{{ board.title || board.id }}
+                @if (board.tags?.length) { <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p> }
+                @if (sort() === 'newest') { <p>{{ board.updatedAt ? (board.updatedAt | date:'mediumDate') : 'Last modified unavailable' }}</p> }
+              </ion-label></ion-item
             >
-          </li>
-        }
-      </ul>
-    }
-  </section>`,
+          }
+      </ion-list>
+    </sneat-datatug-list-card>
+  `,
 })
 export class HostedBoardListComponent {
   readonly scope = inject(HostedBoardScope);
   private readonly api = inject(ProjectAssetsApiService);
-  readonly boards = signal<{ id: string; title?: string }[]>([]);
+  readonly boards = signal<IProjBoard[]>([]);
+  readonly favorites = inject(ProjectFavoritesService);
+  readonly favoriteState = computed(() => this.favorites.state(this.scope.page.ref()));
+  readonly favoriteBoards = computed(() => { const ref = this.scope.page.ref(); return ref ? this.boards().filter(board => this.favorites.contains(ref, 'board', board.id)) : []; });
+  retryFavorites(): void { this.favorites.load(this.scope.page.ref(), true); }
+  readonly selectedTags = signal<ReadonlySet<string>>(new Set());
+  readonly tagItems = computed(() => [...new Set(this.boards().flatMap(board => board.tags ?? []))].sort(compareNames).map(tag => ({ id: tag, label: tag })));
+  protected readonly sortOptions = [SORT_BY_NAME, { ...SORT_BY_NEWEST, label: 'Last modified' }] as const;
+  readonly filter = signal('');
+  readonly sort = signal<string>(SORT_BY_NAME.id);
+  readonly direction = signal<ListSortDirection>('asc');
+  protected readonly filteredBoards = computed(() => {
+    const filter = this.filter();
+    const direction = this.direction();
+    return this.boards()
+      .filter((board) => (!this.selectedTags().size || (board.tags ?? []).some(tag => this.selectedTags().has(tag))) && matchesListFilter(filter, board.title, board.id, ...(board.tags ?? [])))
+      .sort((a, b) => {
+        if (this.sort() === SORT_BY_NEWEST.id) {
+          const left = a.updatedAt ? Date.parse(a.updatedAt) : NaN, right = b.updatedAt ? Date.parse(b.updatedAt) : NaN;
+          if (Number.isFinite(left) && !Number.isFinite(right)) return -1;
+          if (!Number.isFinite(left) && Number.isFinite(right)) return 1;
+          if (Number.isFinite(left) && Number.isFinite(right) && left !== right) return applyListDirection(left - right, direction);
+        }
+        return applyListDirection(compareNames(a.title || a.id, b.title || b.id), direction);
+      });
+  });
   readonly error = signal('');
   readonly loading = signal(false);
   private generation = 0;
@@ -98,9 +198,11 @@ export class HostedBoardListComponent {
     this.scope.refresh();
   }
   constructor() {
+    effect(() => { if (this.scope.admitted()) this.favorites.load(this.scope.page.ref()); });
     effect((onCleanup) => {
       const admitted = this.scope.admitted();
       const identity = this.scope.identity();
+      this.selectedTags.set(new Set());
       const generation = ++this.generation;
       let cancelled = false;
       const current = () =>

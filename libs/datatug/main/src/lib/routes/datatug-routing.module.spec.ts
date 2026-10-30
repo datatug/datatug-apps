@@ -1,5 +1,13 @@
+import { Component } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { PRODUCT_PROFILES } from '@datatug/product-profiles';
-import { DefaultUrlSerializer, Route, UrlSegment } from '@angular/router';
+import {
+  DefaultUrlSerializer,
+  provideRouter,
+  Route,
+  UrlSegment,
+} from '@angular/router';
 import { datatugRoutes } from './datatug-routing.module';
 import { hostedCloudLogsAccessGuard } from '../pages/my/cloud-logs/hosted-cloud-logs-access.service';
 import {
@@ -42,6 +50,9 @@ describe('datatugRoutes', () => {
         candidate.path === 'space/:spaceId/store/:storeId/project/:projectId',
     );
     expect(route?.children?.map((child) => child.path)).toEqual([
+      'watch/new',
+      'watch/:watchId',
+      'watch',
       'quick-search',
       'tags',
       'search-schema/:dbModelId',
@@ -52,12 +63,23 @@ describe('datatugRoutes', () => {
       'meanings/field',
       '',
       'overview',
+      'environments',
+      'sources/:sourceId',
       'shipping',
       'boards/new',
       'board/:board',
       'board',
+      'cards/new',
+      'card/:cardId',
+      'card',
+      'cards',
       'boards',
+      'walkthrough/:walkthroughId',
+      'walkthrough/:walkthroughId/:chapterId',
       'sessions',
+      'work/new',
+      'work/:workItemId',
+      'work',
       'incidents',
       'queries',
       'checks',
@@ -75,11 +97,33 @@ describe('datatugRoutes', () => {
       );
     const base = ['space', 'S1', 'store', 'firestore', 'project', 'P1'];
     expect(matches(base)).toBe(true);
+    expect(matches([...base, 'watch'])).toBe(true);
+    expect(matches([...base, 'watch', 'new'])).toBe(true);
+    expect(matches([...base, 'watch', 'order-11045-shared'])).toBe(true);
+    expect(matches([...base, 'watch', 'bad.id'])).toBe(false);
+    expect(matches([...base, 'watch', 'x'.repeat(129)])).toBe(false);
+    expect(matches([...base, 'watch', 'id', 'extra'])).toBe(false);
+    expect(matches([...base, 'work'])).toBe(true);
+    expect(matches([...base, 'work', 'new'])).toBe(true);
+    expect(matches([...base, 'work', 'item-1'])).toBe(true);
+    expect(matches([...base, 'work', 'bad.id'])).toBe(false);
+    expect(matches([...base, 'work', 'x'.repeat(129)])).toBe(false);
+    expect(matches([...base, 'work', 'item-1', 'extra'])).toBe(false);
     for (const path of ['', 'new-entity', 'entity', 'new-field', 'field']) {
-      expect(matches([...base, 'meanings', ...(path ? [path] : [])])).toBe(true);
+      expect(matches([...base, 'meanings', ...(path ? [path] : [])])).toBe(
+        true,
+      );
     }
     expect(matches([...base, 'meanings', 'unknown'])).toBe(false);
     expect(matches([...base, 'meanings', 'field', 'extra'])).toBe(false);
+    expect(matches([...base, 'walkthrough'])).toBe(false);
+    expect(matches([...base, 'walkthrough', 'tour'])).toBe(true);
+    expect(matches([...base, 'walkthrough', 'tour', 'find'])).toBe(true);
+    expect(matches([...base, 'walkthrough', 'Tour'])).toBe(false);
+    expect(matches([...base, 'walkthrough', 'tour', 'Find'])).toBe(false);
+    expect(matches([...base, 'walkthrough', 'tour', 'find', 'extra'])).toBe(
+      false,
+    );
     expect(matches([...base, 'queries'])).toBe(true);
     expect(matches([...base, 'quick-search'])).toBe(true);
     expect(matches([...base, 'tags'])).toBe(true);
@@ -92,6 +136,11 @@ describe('datatugRoutes', () => {
       matches([...base, 'incidents', 'detective-incidents-9c561d36', 'INC-1']),
     ).toBe(true);
     expect(matches([...base, 'checks'])).toBe(true);
+    expect(matches([...base, 'watch'])).toBe(true);
+    expect(matches([...base, 'watch', 'new'])).toBe(true);
+    expect(matches([...base, 'watch', 'watch-one'])).toBe(true);
+    expect(matches([...base, 'watch', 'bad.id'])).toBe(false);
+    expect(matches([...base, 'watch', 'watch-one', 'extra'])).toBe(false);
     expect(matches([...base, 'checks', 'invoice-check'])).toBe(true);
     expect(matches([...base, 'detective'])).toBe(true);
     expect(matches([...base, 'detective', 'invoice-case'])).toBe(true);
@@ -124,11 +173,13 @@ describe('datatugRoutes', () => {
     expect(matches([...base, 'env', 'local'])).toBe(false);
   });
   it('places metadata recovery routes before content-guarded project routes', () => {
-    expect(datatugRoutes.slice(0, 2).map((route) => route.path)).toEqual([
+    expect(datatugRoutes.slice(0, 3).map((route) => route.path)).toEqual([
+      // The public shared Postmortem page leaves the SPA so the server renders it.
+      'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
     ]);
-    for (const route of datatugRoutes.slice(0, 2)) {
+    for (const route of datatugRoutes.slice(1, 3)) {
       expect(route.canActivate).toBeUndefined();
       expect(route.canMatch).toBeUndefined();
     }
@@ -186,6 +237,14 @@ describe('datatugRoutes', () => {
   });
 
   describe('the start page', () => {
+    let expectedHome: unknown;
+    beforeAll(async () => {
+      // Prepare the real Angular module before asserting the route-wiring contract.
+      // Cold transformation is compiler setup, not the latency of these callbacks.
+      const module = await import('../pages/home/datatug-home-page.component');
+      expectedHome = module.DatatugHomePageComponent;
+    });
+
     const route = (path: string) =>
       datatugRoutes.find((candidate) => candidate.path === path);
 
@@ -208,6 +267,7 @@ describe('datatugRoutes', () => {
       ]);
       expect(home).toBeDefined();
       expect(home).toBe(root);
+      expect(home).toBe(expectedHome);
     });
 
     it('is where the datatug profile sends /, and every non-empty homePath is a route of this table', () => {
@@ -219,5 +279,76 @@ describe('datatugRoutes', () => {
         }
       }
     });
+  });
+});
+
+describe('shared project Environments deep links', () => {
+  @Component({ template: 'Environment route reached' })
+  class EnvironmentRouteProbe {}
+
+  const base =
+    '/space/3p39p/store/firestore/project/detective-demo-3226069691b6b181451c6a1c';
+  const projectRoute = () => {
+    const route = datatugRoutes.find(
+      (candidate) =>
+        candidate.path === 'space/:spaceId/store/:storeId/project/:projectId',
+    );
+    if (!route) throw new Error('Shared project route missing');
+    return route;
+  };
+
+  it('registers the existing Environments page as a leaf in the shared project', async () => {
+    const environment = projectRoute().children?.find(
+      (child) => child.path === 'environments',
+    );
+    expect(environment).toBeDefined();
+    expect(environment?.children).toBeUndefined();
+    expect(environment?.loadChildren).toBeUndefined();
+    const component = await environment?.loadComponent?.();
+    expect((component as { name?: string })?.name).toBe(
+      'EnvironmentsPageComponent',
+    );
+  });
+
+  beforeEach(() => {
+    const route = projectRoute();
+    // Keep the production parent matcher and actual child route shape. Only
+    // replace the DI-heavy leaf view; its real lazy loader is checked above.
+    const children = route.children
+      ?.filter((child) => child.path === 'environments')
+      .map((child) => ({
+        ...child,
+        loadComponent: undefined,
+        component: EnvironmentRouteProbe,
+      }));
+    TestBed.configureTestingModule({
+      providers: [provideRouter([{ ...route, children }])],
+    });
+  });
+
+  it('navigates the reported cold deep link through the production matcher', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(base + '/environments', EnvironmentRouteProbe);
+    expect(harness.routeNativeElement?.textContent).toBe(
+      'Environment route reached',
+    );
+  });
+
+  it.each([
+    base + '/environments/unknown',
+    base + '/environments/new',
+    base + '/environments;unexpected=value',
+    base.replace('3p39p', 'bad.space') + '/environments',
+    base.replace('firestore', 'github.com') + '/environments',
+    base.replace('detective-demo-3226069691b6b181451c6a1c', 'bad.project') +
+      '/environments',
+    base.replace('3p39p', '3p39p;unexpected=value') + '/environments',
+    base + '/unknown',
+  ])('rejects unsupported or malformed deep link %s', async (url) => {
+    const harness = await RouterTestingHarness.create();
+    await expect(harness.navigateByUrl(url)).rejects.toThrow(
+      /Cannot match any routes/,
+    );
+    expect(harness.routeNativeElement).toBeNull();
   });
 });

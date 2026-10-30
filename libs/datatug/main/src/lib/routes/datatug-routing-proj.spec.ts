@@ -1,8 +1,39 @@
-import { Component } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, type Route, type Routes } from '@angular/router';
+import { ActivatedRoute, provideRouter, type Route, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { datatugProjectRoutes } from './datatug-routing-proj';
+import { GITHUB_PROJECT_PAGE_NAMES } from '@datatug/project-address';
+import { vi } from 'vitest';
+import {
+  datatugProjectRoutes,
+  sessionWorkspacePages,
+} from './datatug-routing-proj';
+import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
+import { GithubProjectBinaryReaderService } from '../services/repo/github/github-project-binary-reader.service';
+import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
+
+@Component({
+  selector: 'sneat-challenge-route-probe',
+  template: '',
+  standalone: true,
+})
+class ChallengeRouteProbe {
+  public readonly coordinator = inject(ChallengePageCoordinator);
+  public constructor() {
+    this.coordinator.bindRoute(inject(ActivatedRoute));
+    this.coordinator.establish();
+  }
+}
+
+@Component({
+  selector: 'sneat-unbound-challenge-route-probe',
+  template: '',
+  standalone: true,
+})
+class UnboundChallengeRouteProbe {
+  private readonly coordinator = inject(ChallengePageCoordinator);
+  public readonly active = this.coordinator.establish();
+}
 
 describe('Detective Scenario routes', () => {
   it('loads public Scenario details before treating the URL as a Case ID', async () => {
@@ -39,6 +70,87 @@ describe('Detective Scenario routes', () => {
 });
 
 describe('datatugProjectRoutes', () => {
+  let queryPageComponent: typeof import('../queries/query/page/query-page.component').QueryPageComponent;
+
+  beforeAll(async () => {
+    // Compile the real query page as fixture setup. Its cold dependency graph
+    // must not consume the route-contract test's five-second assertion budget.
+    ({ QueryPageComponent: queryPageComponent } = await import(
+      '../queries/query/page/query-page.component'
+    ));
+  });
+
+  it.each([
+    ['data-models', 'DataModelsPageComponent'],
+    ['data-models/:modelId/versions/:commit', 'DataModelsPageComponent'],
+  ])('loads logical model route %s as %s', async (path, expectedName) => {
+    const route = datatugProjectRoutes.find((candidate) => candidate.path === path);
+    expect(route?.loadComponent).toBeTruthy();
+    const loaded = await route?.loadComponent?.();
+    expect((loaded as { name?: string })?.name).toBe(expectedName);
+  });
+
+  it('loads the guided challenge route as the existing query page with explicit training data and a scoped coordinator', async () => {
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === 'challenge/:challengeId/v/:revision',
+    );
+    expect(route).toBeTruthy();
+    expect(route?.data).toEqual({ challenge: true });
+    expect(route?.providers).toContain(ChallengePageCoordinator);
+    const loaded = await route?.loadComponent?.();
+    expect(loaded).toBe(queryPageComponent);
+    expect((loaded as { name?: string })?.name).toBe('QueryPageComponent');
+  });
+
+  it('activates training from the routed child ActivatedRoute, not the router root route', async () => {
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === 'challenge/:challengeId/v/:revision',
+    );
+    if (route === undefined) throw new Error('challenge route is missing');
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { ...route, loadComponent: () => Promise.resolve(ChallengeRouteProbe) },
+        ]),
+        { provide: GithubProjectBinaryReaderService, useValue: { read: vi.fn() } },
+        { provide: GithubProjectReaderService, useValue: { getQuery: vi.fn() } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    const probe = await harness.navigateByUrl(
+      `challenge/delete-duplicates/v/1?commit=${'a'.repeat(40)}`,
+      ChallengeRouteProbe,
+    );
+    expect(probe.coordinator.active()).toBe(true);
+    expect(probe.coordinator.pin()).toEqual({
+      challengeId: 'delete-duplicates',
+      revision: 1,
+      commit: 'a'.repeat(40),
+    });
+  });
+
+  it('would be inactive if the coordinator kept the router root route (the reviewed blocker)', async () => {
+    const route = datatugProjectRoutes.find(
+      (candidate) => candidate.path === 'challenge/:challengeId/v/:revision',
+    );
+    if (route === undefined) throw new Error('challenge route is missing');
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { ...route, loadComponent: () => Promise.resolve(UnboundChallengeRouteProbe) },
+        ]),
+        { provide: GithubProjectBinaryReaderService, useValue: { read: vi.fn() } },
+        { provide: GithubProjectReaderService, useValue: { getQuery: vi.fn() } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    const probe = await harness.navigateByUrl(
+      `challenge/delete-duplicates/v/1?commit=${'a'.repeat(40)}`,
+      UnboundChallengeRouteProbe,
+    );
+    expect(probe.active).toBe(false);
+  });
+
   it('resolves the "variables" route to InvestigationContextPageComponent, unconditionally (not gated behind ENABLE_EMPTY_SHELL_PAGES)', async () => {
     const route = datatugProjectRoutes.find((r) => r.path === 'variables');
     expect(route).toBeTruthy();
@@ -93,7 +205,9 @@ describe('datatugProjectRoutes', () => {
  */
 describe('datatugProjectRoutes — "query" route (S158, NG04002 regression)', () => {
   function findQueryRoute(): Route {
-    const route = datatugProjectRoutes.find((r) => r.path === 'query');
+    const route = datatugProjectRoutes.find(
+      (r) => r.path === 'query' && !r.canMatch,
+    );
     if (!route) {
       throw new Error('"query" route not found in datatugProjectRoutes');
     }
@@ -280,5 +394,98 @@ describe('public sample investigation routes', () => {
     expect(datatugProjectRoutes[incidentExample].data).toEqual({
       section: 'incidents',
     });
+  });
+
+  it('keeps the public Incident example ahead of real nested project Incident pages', () => {
+    const incidentExample = datatugProjectRoutes.findIndex(
+      (route) => route.path === 'incidents/examples/:exampleId',
+    );
+    const incidentShell = datatugProjectRoutes.findIndex(
+      (route) => route.path === 'incidents',
+    );
+    const children = datatugProjectRoutes[incidentShell].children ?? [];
+
+    expect(incidentExample).toBeLessThan(incidentShell);
+    expect(children.map((route) => route.path)).toEqual([
+      'new',
+      ':storeId/:incidentId/record',
+      ':storeId/:incidentId',
+      '',
+    ]);
+    expect(children.at(-1)?.pathMatch).toBe('full');
+  });
+});
+
+describe('datatugProjectRoutes: the project-wide 404 does not shadow nested pages', () => {
+  @Component({ template: '' })
+  class StubComponent {}
+
+  it('reaches env/:environmentId/db/... (not the 404 or the env redirect)', async () => {
+    const reached: string[] = [];
+    const stub = (path: string | undefined) => () => {
+      reached.push(path ?? '');
+      return StubComponent;
+    };
+    const config: Routes = datatugProjectRoutes.flatMap((route) => {
+      if (route.path === '**') return [{ path: '**', loadComponent: stub('**') }];
+      if (route.path === 'env/:environmentId')
+        return [{ path: route.path, children: [{ path: '**', loadComponent: stub('env/:environmentId') }] }];
+      if (route.redirectTo !== undefined) return [route];
+      return [];
+    });
+    TestBed.configureTestingModule({ providers: [provideRouter(config)] });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('env/local/db/chinook-local/table/Album?schema=');
+    expect(reached).toEqual(['env/:environmentId']);
+  });
+
+  it('keeps the bare env address redirecting to the environments page', () => {
+    const redirect = datatugProjectRoutes.find((route) => route.path === 'env');
+    expect(redirect).toMatchObject({ pathMatch: 'full', redirectTo: 'environments' });
+  });
+});
+
+describe('datatugProjectRoutes: redirects', () => {
+  it('match their exact address only, so the project-wide 404 cannot answer the redirected remainder', () => {
+    const redirects = datatugProjectRoutes.filter((route) => route.redirectTo !== undefined);
+    expect(redirects.map((route) => route.path)).toEqual(
+      expect.arrayContaining(['board', 'card', 'env', 'entity']),
+    );
+    for (const route of redirects) expect(route.pathMatch, String(route.path)).toBe('full');
+  });
+});
+
+describe('the project page names of the short GitHub address', () => {
+  // `…/<repo>/chat` is a page of the root project only because `chat` is in GITHUB_PROJECT_PAGE_NAMES; a page
+  // missing from the list would read as a folder there (founder 2026-10-23, short project URLs).
+  it('lists the first segment of every project route', () => {
+    const firstSegments = datatugProjectRoutes
+      .map((route) => route.path?.split('/')[0])
+      .filter((segment): segment is string => !!segment && segment !== '**');
+    expect(firstSegments.length).toBeGreaterThan(10);
+    expect(
+      firstSegments.filter((segment) => !GITHUB_PROJECT_PAGE_NAMES.has(segment)),
+    ).toEqual([]);
+    // The hand-off page, routed ahead of the project routes, is a page name too.
+    expect(GITHUB_PROJECT_PAGE_NAMES.has('start-chat')).toBe(true);
+  });
+});
+
+describe('session workspace Meanings routes', () => {
+  it('serves every Meanings page inside a session', () => {
+    const paths = sessionWorkspacePages.map((route) => route.path);
+    for (const path of [
+      'meanings',
+      'meanings/new-entity',
+      'meanings/entity',
+      'meanings/new-field',
+      'meanings/field',
+    ])
+      expect(paths).toContain(path);
+  });
+
+  it('redirects the old entities address to meanings inside a session', () => {
+    const route = sessionWorkspacePages.find((r) => r.path === 'entities');
+    expect(route).toMatchObject({ pathMatch: 'full', redirectTo: 'meanings' });
   });
 });

@@ -143,14 +143,16 @@ describe('session widget admission', () => {
 
   it('resets tampered v3 storage and keeps history getter mutations outside the admitted session', async () => {
     const { session } = await setup();
-    let stored = '';
+    // Key-faithful storage: the shared helper also writes a namespace metadata
+    // record, so a single-string fake would tamper with the wrong key.
+    const values = new Map<string, string>();
     const storage = {
-      getItem: () => stored,
-      setItem: (_key: string, value: string) => {
-        stored = value;
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
       },
-      removeItem: () => {
-        stored = '';
+      removeItem: (key: string) => {
+        values.delete(key);
       },
     };
     const original = await TutorialBoardSession.open(
@@ -159,15 +161,19 @@ describe('session widget admission', () => {
       storage,
     );
     for (const action of session.history.actions) original.dispatch(action);
+    const stored = storage.getItem(original.storageKey);
+    if (stored === null) throw new Error('Missing stored board session');
     const log = JSON.parse(stored);
     log.actions[1][3].queryId = 'attacker/query';
-    stored = JSON.stringify(log);
+    storage.setItem(original.storageKey, JSON.stringify(log));
     const restored = await TutorialBoardSession.open(
       canonical,
       'scope',
       storage,
     );
     expect(restored.board.rows?.[0].cards).toHaveLength(0);
+    // The tampered board record itself was rejected and reset on reopen.
+    expect(storage.getItem(original.storageKey)).toBeNull();
     const history = original.history;
     (history.actions as unknown[]).push({
       type: 'set-tab-query',
@@ -178,7 +184,12 @@ describe('session widget admission', () => {
     expect(original.history.actions).toHaveLength(2);
   });
 
-  it('does not admit forged chart source IDs or a second source through the single-source runtime', async () => {
+  it.each([
+    { unit: undefined, label: 'missing unit denies a source edit', supported: false },
+    { unit: '', label: 'empty unit denies a source edit', supported: false },
+    { unit: '  ', label: 'whitespace unit rejects canonical session open', supported: false },
+    { unit: 'orders', label: 'declared unit admits the authorized second source', supported: true },
+  ])('$label', async ({ unit, supported }) => {
     const chart: BoardWidget = {
       name: 'chart',
       data: {
@@ -187,6 +198,7 @@ describe('session widget admission', () => {
           type: 'bar',
           categoryColumn: 'country',
           valueColumn: 'orders',
+          unit,
         },
       },
     };
@@ -201,8 +213,15 @@ describe('session widget admission', () => {
         },
       ],
     };
+    // Whitespace-only units are rejected by canonical schema validation even before an edit.
+    if (unit && !unit.trim()) {
+      await expect(TutorialBoardSession.open(board, 'scope')).rejects.toThrow(
+        'Invalid chart configuration.',
+      );
+      return;
+    }
     const session = await TutorialBoardSession.open(board, 'scope');
-    session.dispatch({ type: 'add-card', cardId: 'chart' });
+    expect(session.dispatch({ type: 'add-card', cardId: 'chart' })).toBe(true);
     const runtime = new TutorialBoardRuntime();
     runtime.publish(ref, session, () => undefined);
     const forged: BoardWidget = {
@@ -213,6 +232,7 @@ describe('session widget admission', () => {
       },
     };
     expect(await runtime.admit(board, ref, 'chart', [], forged)).toBe(false);
+    const before = JSON.stringify(session.board);
     expect(
       session.dispatch({
         type: 'add-chart-source',
@@ -220,10 +240,16 @@ describe('session widget admission', () => {
         sourceId: 'second',
         queryId: 'demodb/orders',
       }),
-    ).toBe(true);
+    ).toBe(supported);
+    if (!supported) {
+      expect(JSON.stringify(session.board)).toBe(before);
+      expect(await runtime.admit(board, ref, 'chart', [], forged)).toBe(false);
+      return;
+    }
     runtime.publish(ref, session, () => undefined);
     const edited = session.board.rows?.[0].cards?.[0].widget;
     if (!edited) throw new Error('Missing edited chart');
-    expect(await runtime.admit(board, ref, 'chart', [], edited)).toBe(false);
+    expect(await runtime.admit(board, ref, 'chart', [], edited)).toBe(true);
+    expect(await runtime.admit(board, ref, 'chart', [], forged)).toBe(false);
   });
 });

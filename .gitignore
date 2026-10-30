@@ -27,7 +27,7 @@ node_modules
 # misc
 /.sass-cache
 /connect.lock
-/coverage
+coverage/
 /libpeerconnection.log
 npm-debug.log
 yarn-error.log
@@ -77,3 +77,9 @@ tools/recordsetcompare/__pycache__/
 # AG Grid Enterprise license key: stamped from AG_GRID_LICENSE_KEY / .env.local at build time (docs/ag-grid-enterprise-license.md).
 apps/datatug-app/src/ag-grid-license.generated.ts
 .env.local
+
+# wrangler dev local state
+.wrangler/
+
+# Local-only actual Watch/Firebase fixture build configuration (contains no credentials).
+apps/datatug-app/src/environments/environment.watch-native.generated.ts

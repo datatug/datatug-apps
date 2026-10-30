@@ -1,0 +1,1 @@
+{"id":"running","name":"Running revenue","parameters":{},"sql":"SELECT InvoiceId, InvoiceDate, Total,\n ROUND(SUM(Total) OVER (\n ORDER BY InvoiceDate, InvoiceId\n ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n ), 2) AS RunningTotal\nFROM Invoice WHERE CustomerId = 1\nORDER BY InvoiceDate, InvoiceId;"}

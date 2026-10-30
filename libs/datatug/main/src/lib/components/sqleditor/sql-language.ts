@@ -4,7 +4,7 @@ import {
   LanguageSupport,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { StandardSQL } from '@codemirror/lang-sql';
+import { SQLDialect, StandardSQL } from '@codemirror/lang-sql';
 import { EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
@@ -15,6 +15,21 @@ export const SQL_LANGUAGE_DESCRIPTIONS = [
     name: 'SQL',
     alias: ['sql'],
     support: new LanguageSupport(StandardSQL.language),
+  }),
+];
+
+/**
+ * The same grammar, plus `#` line comments, for saved TugQL sources whose body
+ * is YAML (`# note`). Comments keep the standard SQL comment tag, so they get
+ * the same `sql-token-comment` colour as `-- note` in both themes.
+ */
+export const SQL_HASH_COMMENT_LANGUAGE_DESCRIPTIONS = [
+  LanguageDescription.of({
+    name: 'SQL',
+    alias: ['sql'],
+    support: new LanguageSupport(
+      SQLDialect.define({ ...StandardSQL.spec, hashComments: true }).language,
+    ),
   }),
 ];
 
@@ -40,23 +55,38 @@ const sqlEditorTheme = EditorView.theme({
     minHeight: 'inherit',
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   },
+  // Horizontal padding lives on each line so the active-line highlight spans
+  // the editor from border to border.
   '.cm-content': {
     minHeight: 'inherit',
-    padding: '0.75rem',
+    padding: '0.75rem 0',
     caretColor: 'var(--ion-color-primary, #1d4ed8)',
   },
-  '.cm-line': { padding: '0' },
+  '.cm-line': { padding: '0 0.75rem' },
   '.cm-gutters': {
     color: 'var(--sql-gutter-foreground, #374151)',
     backgroundColor: 'var(--sql-gutter-surface, #f3f4f6)',
     borderRight: '1px solid currentColor',
   },
+  // The current line is marked only while the editor has focus.
   '.cm-activeLine, .cm-activeLineGutter': {
-    backgroundColor: 'var(--sql-active-line, #eef2ff)',
+    backgroundColor: 'transparent',
+  },
+  '&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter': {
+    backgroundColor: 'var(--sql-active-line, #f5f7fb)',
   },
   '.cm-selectionBackground': {
     backgroundColor: 'var(--sql-selection, #dbeafe)',
   },
+  // iOS retains its native main selection and handles; desktop drawn selections
+  // override the background transparently through CodeMirror's higher precedence.
+  '.cm-content[data-sql-native-selection="true"] ::selection, .cm-content[data-sql-native-selection="true"]::selection':
+    {
+      backgroundColor:
+        'var(--sql-native-selection, var(--sql-selection, #dbeafe))',
+      color:
+        'var(--sql-native-selection-foreground, var(--sql-foreground, #1f2937))',
+    },
   '.sql-token-keyword': {
     color: 'var(--sql-keyword, #174f91)',
     fontWeight: '700',
@@ -143,9 +173,19 @@ export const createSqlEditorExtensions = (
     ]),
   ),
   syntaxHighlighting(sqlHighlightStyle),
-  EditorView.contentAttributes.of({
-    'aria-label': label,
-    'aria-multiline': 'true',
+  EditorView.contentAttributes.of((view) => {
+    const browser = view.dom.ownerDocument.defaultView?.navigator;
+    // Match the pinned CodeMirror iOS native-main-selection boundary. Desktop
+    // and Android keep their drawn layer and its existing contrast treatment.
+    const nativeSelection =
+      !!browser &&
+      /Apple Computer/.test(browser.vendor) &&
+      (/Mobile\/\w+/.test(browser.userAgent) || browser.maxTouchPoints > 2);
+    return {
+      'aria-label': label,
+      'aria-multiline': 'true',
+      'data-sql-native-selection': nativeSelection ? 'true' : 'false',
+    };
   }),
   sqlEditorTheme,
   sqlSelectionTheme,

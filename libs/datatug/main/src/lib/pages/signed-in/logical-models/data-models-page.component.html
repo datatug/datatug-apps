@@ -1,0 +1,397 @@
+<ion-header>
+  <ion-toolbar>
+    <ion-buttons slot="start">
+      <ion-menu-button />
+      <ion-back-button />
+    </ion-buttons>
+    <ion-title>Data models</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content color="light">
+  <sneat-datatug-page-content>
+    @let view = state();
+    @if (!configured) {
+      <sneat-datatug-notice-card
+        cardTitle="Data model catalog not configured"
+        icon="information-circle-outline"
+        testId="data-models-not-configured"
+      >
+        This project does not have a local MeaningGraph DataModel catalog
+        configured.
+        <ion-button
+          noticeActions
+          fill="clear"
+          size="small"
+          href="https://meaninggraph.io/registry/models/"
+          target="_blank"
+          rel="noreferrer"
+          >Browse published DataModels in MeaningGraph</ion-button
+        >
+      </sneat-datatug-notice-card>
+    } @else {
+      @switch (view.kind) {
+        @case ('loading') {
+          <sneat-datatug-list-card
+            cardTitle="Data models"
+            filterNoun="data models"
+            [filterable]="false"
+            ><ion-list listRows
+              ><ion-item lines="none" role="status"
+                ><ion-label color="medium"
+                  >Loading DataModels…</ion-label
+                ></ion-item
+              ></ion-list
+            ></sneat-datatug-list-card
+          >
+        }
+        @case ('list-loading') {
+          <sneat-datatug-list-card
+            cardTitle="Data models"
+            filterNoun="data models"
+            [filterable]="false"
+            ><ion-list listRows
+              ><ion-item lines="none" role="status"
+                ><ion-label color="medium"
+                  >Loading DataModels…</ion-label
+                ></ion-item
+              ></ion-list
+            ></sneat-datatug-list-card
+          >
+        }
+        @case ('error') {
+          <sneat-datatug-error-state
+            what="the data models"
+            title="Could not load DataModels"
+            [hint]="view.message"
+            [retryable]="true"
+            (retry)="retry()"
+          />
+        }
+        @case ('list') {
+          <sneat-datatug-list-card
+            cardTitle="Data models"
+            filterNoun="data models"
+            testId="data-models-list-card"
+            [count]="view.models.length"
+            [matchCount]="filteredModels().length"
+            [filterable]="view.models.length > 0"
+            [hideSort]="view.models.length === 0"
+            [sortOptions]="sortOptions"
+            [syncUrl]="true"
+            [(filter)]="filter"
+            [(sort)]="sort"
+            [(direction)]="direction"
+          >
+            <ion-list listRows aria-label="Registered DataModels">
+              @for (model of filteredModels(); track model.id + model.commit) {
+                <ion-item
+                  detail
+                  [lines]="$last ? 'none' : undefined"
+                  [routerLink]="modelUrl(model)"
+                >
+                  <ion-icon
+                    name="cube-outline"
+                    slot="start"
+                    color="medium"
+                    aria-hidden="true"
+                  />
+                  <ion-label class="ion-text-wrap">
+                    <h3>
+                      <strong>{{ model.title }}</strong>
+                    </h3>
+                    <p>
+                      {{ model.moduleId }} · version {{ model.moduleVersion }}
+                    </p>
+                  </ion-label>
+                  <ion-badge
+                    slot="end"
+                    color="light"
+                    [title]="'Pinned commit ' + model.commit"
+                    >{{ model.commit.slice(0, 7) }}</ion-badge
+                  >
+                </ion-item>
+              } @empty {
+                <ion-item lines="none"
+                  ><ion-label color="medium"
+                    >No DataModels are registered in this catalog.</ion-label
+                  ></ion-item
+                >
+              }
+            </ion-list>
+          </sneat-datatug-list-card>
+        }
+        @case ('detail-loading') {
+          <sneat-datatug-list-card cardTitle="Data model" [filterable]="false"
+            ><ion-list listRows
+              ><ion-item lines="none" role="status"
+                ><ion-label color="medium"
+                  >Loading {{ view.modelId }} at commit
+                  {{ view.commit }}…</ion-label
+                ></ion-item
+              ></ion-list
+            ></sneat-datatug-list-card
+          >
+        }
+        @case ('detail') {
+          <ion-card class="data-model-header">
+            <ion-item-divider color="light">
+              <ion-label
+                ><h2>{{ view.model.title }}</h2></ion-label
+              >
+              <ion-badge slot="end" color="medium">Logical DataModel</ion-badge>
+            </ion-item-divider>
+            <ion-list>
+              <ion-item [routerLink]="listUrl" detail="false">
+                <ion-icon
+                  name="arrow-back-outline"
+                  slot="start"
+                  color="medium"
+                  aria-hidden="true"
+                />
+                <ion-label>All data models</ion-label>
+              </ion-item>
+              <ion-item>
+                <ion-label class="ion-text-wrap">
+                  <p>Address</p>
+                  <h3>
+                    <code>{{ view.model.address }}</code>
+                  </h3>
+                </ion-label>
+              </ion-item>
+              <ion-item>
+                <ion-label class="ion-text-wrap">
+                  <p>Module</p>
+                  <h3>
+                    {{ view.model.moduleId }} · version
+                    {{ view.model.moduleVersion }}
+                  </h3>
+                </ion-label>
+              </ion-item>
+              <ion-item lines="none">
+                <ion-label class="ion-text-wrap">
+                  <p>Pinned source commit</p>
+                  <h3>
+                    <code>{{ view.model.commit }}</code>
+                  </h3>
+                </ion-label>
+              </ion-item>
+            </ion-list>
+          </ion-card>
+          @if (view.model.sourceFiles.length > 0) {
+            <ion-card>
+              <ion-item-divider color="light">
+                <ion-label><h2>Source files</h2></ion-label>
+                <ion-badge slot="end" color="medium">{{
+                  view.model.sourceFiles.length
+                }}</ion-badge>
+              </ion-item-divider>
+              <ion-list>
+                @for (file of view.model.sourceFiles; track file.name) {
+                  <ion-item
+                    [href]="file.url"
+                    target="_blank"
+                    rel="noreferrer"
+                    [lines]="$last ? 'none' : undefined"
+                  >
+                    <ion-icon
+                      name="document-text-outline"
+                      slot="start"
+                      color="medium"
+                      aria-hidden="true"
+                    />
+                    <ion-label class="ion-text-wrap">{{ file.name }}</ion-label>
+                  </ion-item>
+                }
+              </ion-list>
+            </ion-card>
+          }
+          <ion-card>
+            <ion-item-divider color="light">
+              <ion-label><h2>Record types</h2></ion-label>
+              <ion-badge slot="end" color="medium">{{
+                view.model.records.length
+              }}</ion-badge>
+            </ion-item-divider>
+            @if (view.model.records.length === 0) {
+              <ion-list
+                ><ion-item lines="none"
+                  ><ion-label color="medium"
+                    >This model declares no record types.</ion-label
+                  ></ion-item
+                ></ion-list
+              >
+            }
+            @for (record of view.model.records; track record.name) {
+              <ion-list class="data-model-declaration">
+                <ion-list-header>
+                  <ion-label
+                    ><h3>{{ record.name }}</h3></ion-label
+                  >
+                </ion-list-header>
+                <ion-item lines="none">
+                  <ion-label class="ion-text-wrap">
+                    @if (record.key.length > 0) {
+                      <p>
+                        Key:
+                        @for (key of record.key; track key) {
+                          <code>{{ key }}</code
+                          >{{ $last ? '' : ', ' }}
+                        }
+                      </p>
+                    } @else {
+                      <p>No key declared.</p>
+                    }
+                    @if (record.uses.length > 0) {
+                      <p>
+                        Uses:
+                        @for (component of record.uses; track component) {
+                          <code>{{ component }}</code
+                          >{{ $last ? '' : ', ' }}
+                        }
+                      </p>
+                    }
+                  </ion-label>
+                </ion-item>
+                @for (field of record.fields; track $index) {
+                  <ion-item class="data-model-field">
+                    <ion-label class="ion-text-wrap">
+                      <h3>
+                        <strong>{{ field.name }}</strong>
+                      </h3>
+                      <p>
+                        <code>{{ field.type }}</code>
+                        @if (field.required !== undefined) {
+                          ·
+                          <span>{{
+                            field.required ? 'Required' : 'Optional'
+                          }}</span>
+                        }
+                      </p>
+                      @if (field.origin) {
+                        <p>
+                          <small>Declared in {{ field.origin }}</small>
+                        </p>
+                      }
+                      @if (field.constraints | keyvalue; as constraints) {
+                        @for (constraint of constraints; track constraint.key) {
+                          <p>
+                            <code>{{ constraint.key }}</code
+                            >: {{ constraint.value }}
+                          </p>
+                        }
+                      }
+                    </ion-label>
+                  </ion-item>
+                }
+              </ion-list>
+            }
+          </ion-card>
+          @if (view.model.components.length > 0) {
+            <ion-card>
+              <ion-item-divider color="light">
+                <ion-label><h2>Components</h2></ion-label>
+                <ion-badge slot="end" color="medium">{{
+                  view.model.components.length
+                }}</ion-badge>
+              </ion-item-divider>
+              @for (component of view.model.components; track component.name) {
+                <ion-list class="data-model-declaration">
+                  <ion-list-header>
+                    <ion-label
+                      ><h3>{{ component.name }}</h3></ion-label
+                    >
+                  </ion-list-header>
+                  @if (component.key.length > 0 || component.uses.length > 0) {
+                    <ion-item lines="none">
+                      <ion-label class="ion-text-wrap">
+                        @if (component.key.length > 0) {
+                          <p>
+                            Key:
+                            @for (key of component.key; track key) {
+                              <code>{{ key }}</code
+                              >{{ $last ? '' : ', ' }}
+                            }
+                          </p>
+                        }
+                        @if (component.uses.length > 0) {
+                          <p>
+                            Uses:
+                            @for (used of component.uses; track used) {
+                              <code>{{ used }}</code
+                              >{{ $last ? '' : ', ' }}
+                            }
+                          </p>
+                        }
+                      </ion-label>
+                    </ion-item>
+                  }
+                  @for (field of component.fields; track $index) {
+                    <ion-item class="data-model-field">
+                      <ion-label class="ion-text-wrap">
+                        <h3>
+                          <strong>{{ field.name }}</strong>
+                        </h3>
+                        <p>
+                          <code>{{ field.type }}</code>
+                          @if (field.required !== undefined) {
+                            ·
+                            <span>{{
+                              field.required ? 'Required' : 'Optional'
+                            }}</span>
+                          }
+                        </p>
+                        @if (field.origin) {
+                          <p>
+                            <small>Declared in {{ field.origin }}</small>
+                          </p>
+                        }
+                        @if (field.constraints | keyvalue; as constraints) {
+                          @for (
+                            constraint of constraints;
+                            track constraint.key
+                          ) {
+                            <p>
+                              <code>{{ constraint.key }}</code
+                              >: {{ constraint.value }}
+                            </p>
+                          }
+                        }
+                      </ion-label>
+                    </ion-item>
+                  }
+                </ion-list>
+              }
+            </ion-card>
+          }
+          @if (view.model.enums.length > 0) {
+            <ion-card>
+              <ion-item-divider color="light">
+                <ion-label><h2>Enums</h2></ion-label>
+                <ion-badge slot="end" color="medium">{{
+                  view.model.enums.length
+                }}</ion-badge>
+              </ion-item-divider>
+              @for (enumeration of view.model.enums; track enumeration.name) {
+                <ion-list class="data-model-declaration">
+                  <ion-list-header>
+                    <ion-label
+                      ><h3>{{ enumeration.name }}</h3></ion-label
+                    >
+                  </ion-list-header>
+                  @for (value of enumeration.values; track value) {
+                    <ion-item [lines]="$last ? 'none' : undefined">
+                      <ion-label class="ion-text-wrap"
+                        ><code>{{ value }}</code></ion-label
+                      >
+                    </ion-item>
+                  }
+                </ion-list>
+              }
+            </ion-card>
+          }
+        }
+      }
+    }
+  </sneat-datatug-page-content>
+</ion-content>

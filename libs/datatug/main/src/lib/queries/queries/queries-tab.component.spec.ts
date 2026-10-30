@@ -1,20 +1,20 @@
-import { CUSTOM_ELEMENTS_SCHEMA, Component, input } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { ErrorLogger } from '@sneat/core';
 import { of, throwError } from 'rxjs';
 
 import { QueriesTabComponent } from './queries-tab.component';
-import { SqlEditorComponent } from '../../components/sqleditor/sql-editor.component';
 import { IProjectContext } from '../../nav/nav-models';
 import { DatatugNavContextService } from '../../services/nav/datatug-nav-context.service';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import {
   AGENT_PERSONAL_QUERIES_UNSUPPORTED_MESSAGE,
   GITHUB_PERSONAL_QUERIES_MESSAGE,
+  GITHUB_READ_ONLY_QUERIES_MESSAGE,
   QueriesService,
 } from '../queries.service';
 import { QueryType } from '../../models/definition/query-def';
+import { mockErrorLogger, provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
 
 describe('QueriesTabComponent', () => {
   let component: QueriesTabComponent;
@@ -25,13 +25,7 @@ describe('QueriesTabComponent', () => {
       imports: [QueriesTabComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -80,17 +74,6 @@ describe('QueriesTabComponent', () => {
   });
 });
 
-/** Stand-in for `SqlEditorComponent` (`sneat-datatug-sql`) — same selector
- * and `sql` input, no `@acrodata/code-editor` dependency — same technique
- * `queries-page.component.spec.ts`'s own S154 describe uses, needed here so
- * the describes below can render `QueriesTabComponent`'s REAL template
- * (proving the empty-state notice/real items actually (dis)appear in the
- * DOM, not just in component state). */
-@Component({ selector: 'sneat-datatug-sql', template: '' })
-class SqlEditorStubComponent {
-  readonly sql = input<string>();
-}
-
 /**
  * S163 — founder-reported follow-up: "On a GitHub-store project the
  * Queries page's `personal` and `shared` tabs list the same files".
@@ -133,13 +116,7 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
     await TestBed.configureTestingModule({
       imports: [QueriesTabComponent],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -167,11 +144,7 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
       ],
     })
       .overrideComponent(QueriesTabComponent, {
-        remove: { imports: [SqlEditorComponent] },
-        add: {
-          imports: [SqlEditorStubComponent],
-          schemas: [CUSTOM_ELEMENTS_SCHEMA],
-        },
+        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
 
@@ -209,6 +182,16 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
     expect(text).not.toContain(GITHUB_PERSONAL_QUERIES_MESSAGE);
   });
 
+  it('lists queries as shared rows with no inline code editor', () => {
+    fixture.componentRef.setInput('rootFolder', 'shared');
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('sneat-datatug-query-list-item')).toHaveLength(
+      1,
+    );
+    expect(el.querySelector('sneat-datatug-sql')).toBeNull();
+  });
+
   it('keeps New query while hiding unsupported hosted GitHub folder actions', () => {
     fixture.componentRef.setInput('rootFolder', 'shared');
     fixture.detectChanges();
@@ -234,6 +217,30 @@ describe('QueriesTabComponent — GitHub-store "Personal" tab empty state (S163)
     expect(page.querySelector('ion-button[title="New query"]')).not.toBeNull();
     expect(page.querySelector('ion-button[title="New folder"]')).toBeNull();
     expect(page.querySelector('ion-button[title="Delete folder"]')).toBeNull();
+    expect(fixture.componentInstance.supportsFolderMutations()).toBe(false);
+  });
+
+  it('replaces New query, New folder and Delete with a read-only hint for a project read straight from GitHub', () => {
+    fixture.componentRef.setInput('rootFolder', 'shared');
+    fixture.detectChanges();
+    fixture.componentInstance.project.set(githubProject);
+    fixture.componentInstance.currentFolder = {
+      path: '~',
+      id: '',
+      folders: [{ id: 'existing' }],
+      items: [],
+    };
+    fixture.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('ion-button[title="New query"]')).toBeNull();
+    expect(page.querySelector('ion-button[title="New folder"]')).toBeNull();
+    expect(page.querySelector('ion-button[title="Delete folder"]')).toBeNull();
+    const hint = page.querySelector('[data-testid="queries-read-only"]');
+    expect(hint?.innerHTML).toContain('Read-only from GitHub');
+    expect(hint?.getAttribute('title')).toBe(GITHUB_READ_ONLY_QUERIES_MESSAGE);
+    expect(fixture.componentInstance.readOnlyProject()).toBe(true);
     expect(fixture.componentInstance.supportsFolderMutations()).toBe(false);
   });
 
@@ -288,13 +295,7 @@ describe('QueriesTabComponent — agent-backed "Personal" tab (S174)', () => {
     return TestBed.configureTestingModule({
       imports: [QueriesTabComponent],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -322,11 +323,7 @@ describe('QueriesTabComponent — agent-backed "Personal" tab (S174)', () => {
       ],
     })
       .overrideComponent(QueriesTabComponent, {
-        remove: { imports: [SqlEditorComponent] },
-        add: {
-          imports: [SqlEditorStubComponent],
-          schemas: [CUSTOM_ELEMENTS_SCHEMA],
-        },
+        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
   }
@@ -414,5 +411,149 @@ describe('QueriesTabComponent — agent-backed "Personal" tab (S174)', () => {
     expect(getQueriesFolder).toHaveBeenCalledTimes(3);
     expect(fixture.componentInstance.personalQueriesNotice()).toBeUndefined();
     expect(fixture.componentInstance.allQueries).toEqual([]);
+  });
+});
+
+describe('QueriesTabComponent — a GitHub project list that cannot be read', () => {
+  it('shows the failure as the list state with Retry (no toast), and Retry reads again', async () => {
+    const limited = new Error('GitHub API rate limit reached for this browser');
+    let fail = true;
+    const getQueriesFolder = vi.fn(() =>
+      fail ? throwError(() => limited) : of({ id: '~', items: [] }),
+    );
+    const logger = mockErrorLogger();
+    await TestBed.configureTestingModule({
+      imports: [QueriesTabComponent],
+      providers: [
+        provideMockErrorLogger(logger),
+        { provide: ActivatedRoute, useValue: { queryParamMap: of({ get: () => null }), paramMap: of({ get: () => null }), snapshot: { paramMap: { get: () => null }, params: {} } } },
+        { provide: Router, useValue: { navigate: vi.fn(() => Promise.resolve(true)), events: of() } },
+        { provide: QueriesService, useValue: { getQueriesFolder } },
+        {
+          provide: DatatugNavContextService,
+          useValue: {
+            currentProject: of({ ref: { storeId: 'github.com', projectId: 'demo@datatug@demo-project-1' } } as IProjectContext),
+            currentEnv: of(undefined),
+          },
+        },
+        { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+      ],
+    })
+      .overrideComponent(QueriesTabComponent, { add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] } })
+      .compileComponents();
+    const fixture = TestBed.createComponent(QueriesTabComponent);
+    fixture.componentRef.setInput('rootFolder', 'shared');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.loadError()).toBe(limited);
+    expect(logger.logError).not.toHaveBeenCalled();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="queries-load-error"]')).not.toBeNull();
+    expect(el.innerHTML).toContain('GitHub is limiting anonymous requests');
+
+    fail = false;
+    fixture.componentInstance.retryLoad();
+    await fixture.whenStable();
+    expect(getQueriesFolder).toHaveBeenCalledTimes(2);
+    expect(fixture.componentInstance.loadError()).toBeUndefined();
+    expect(el.querySelector('[data-testid="queries-load-error"]')).toBeNull();
+  });
+});
+
+/** The SQL/HTTP toggle is a pair of selectable chips: any can be on, none means every type. */
+describe('QueriesTabComponent — query type chips', () => {
+  const project = {
+    ref: { storeId: 'github.com', projectId: 'demo@datatug@p' },
+  } as IProjectContext;
+  const folder = {
+    id: '~',
+    items: [
+      { id: 'sql-one', title: 'Sql one', request: { queryType: QueryType.SQL, text: 'select 1' } },
+      { id: 'http-one', title: 'Http one', request: { queryType: QueryType.HTTP, text: 'GET /' } },
+    ],
+  };
+  let fixture: ComponentFixture<QueriesTabComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [QueriesTabComponent],
+      providers: [
+        provideMockErrorLogger(),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: of({ get: () => null }),
+            snapshot: { paramMap: { get: () => null }, params: {} },
+          },
+        },
+        { provide: Router, useValue: { navigate: vi.fn(() => Promise.resolve(true)), events: of() } },
+        { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(() => of(folder)) } },
+        {
+          provide: DatatugNavContextService,
+          useValue: { currentProject: of(project), currentEnv: of(undefined) },
+        },
+        { provide: DatatugNavService, useValue: { goQuery: vi.fn() } },
+      ],
+    })
+      .overrideComponent(QueriesTabComponent, { add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] } })
+      .compileComponents();
+    fixture = TestBed.createComponent(QueriesTabComponent);
+    fixture.componentRef.setInput('rootFolder', 'shared');
+    fixture.detectChanges();
+    await fixture.whenStable();
+  });
+
+  const rows = () =>
+    [...fixture.nativeElement.querySelectorAll('sneat-datatug-query-list-item')].length;
+  const chip = (label: string) =>
+    [...fixture.nativeElement.querySelectorAll('sneat-datatug-selectable-chips ion-chip')].find(
+      (c: Element) => c.textContent?.trim() === label,
+    ) as HTMLElement;
+
+  it('lists every query until a type chip is switched on, then only the chosen types', async () => {
+    expect(rows()).toBe(2);
+    chip('HTTP').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(rows()).toBe(1);
+    chip('SQL').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(rows()).toBe(2);
+    chip('SQL').click();
+    chip('HTTP').click();
+    fixture.detectChanges();
+    expect(rows()).toBe(2);
+  });
+
+  it('filters by chips alone across folders, and reports filtering', () => {
+    const tab = fixture.componentInstance;
+    tab.currentFolder = {
+      path: '~',
+      id: '~',
+      items: [],
+      folders: [
+        {
+          id: 'sub',
+          items: [
+            { id: 'h', title: 'Nested http', request: { queryType: QueryType.HTTP, text: 'GET /' } },
+            { id: 's', title: 'Nested sql', request: { queryType: QueryType.SQL, text: 'select 1' } },
+          ],
+        },
+      ],
+    } as never;
+    tab.setSelectedTypes(new Set(['HTTP']));
+    expect(tab.isFiltering()).toBe(true);
+    expect(tab.filteredItems?.map((i) => i.query.id)).toEqual(['h']);
+  });
+
+  it('applies the chips to the text filter results too', () => {
+    const tab = fixture.componentInstance;
+    tab.filter = 'one';
+    tab.setSelectedTypes(new Set(['HTTP']));
+    expect(tab.filteredItems?.map((item) => item.query.id)).toEqual(['http-one']);
+    tab.clearFilter();
+    expect(tab.selectedTypes.size).toBe(0);
+    expect(tab.filteredItems?.length).toBe(2);
   });
 });

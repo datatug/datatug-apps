@@ -1,5 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, of, throwError } from 'rxjs';
+import { ProjectEnvironmentStateService } from './project-environment-state.service';
+import { map } from 'rxjs';
 import { ProjectService } from './project.service';
 import { ProjectQueryApiService } from './project-query-api.service';
 import { ProjectAssetsReadService } from './project-assets-read.service';
@@ -43,11 +45,35 @@ describe('ProjectAssetsReadService', () => {
     TestBed.configureTestingModule({
       providers: [
         ProjectAssetsReadService,
+        {
+          provide: ProjectEnvironmentStateService,
+          useValue: {
+            watch: (
+              _ref: unknown,
+              legacy: () => import('rxjs').Observable<unknown[]>,
+            ) => legacy().pipe(map((items) => ({ items }))),
+          },
+        },
         { provide: ProjectQueryApiService, useValue: api },
         { provide: ProjectService, useValue: full },
         { provide: GithubProjectReaderService, useValue: github },
       ],
     });
+  });
+
+  it('answers a personal cloud project with empty lists instead of a read the API refuses without a Space', async () => {
+    const service = TestBed.inject(ProjectAssetsReadService);
+    const ref = { storeId: 'firestore', projectId: 'N4qxYiAK' };
+    await expect(firstValueFrom(service.boards(ref))).resolves.toEqual([]);
+    await expect(firstValueFrom(service.entities(ref))).resolves.toEqual([]);
+    const state = TestBed.inject(ProjectEnvironmentStateService);
+    const watch = vi.spyOn(state, 'watch');
+    await expect(firstValueFrom(service.environments(ref))).resolves.toEqual([]);
+    // The environment state read is a Space-only contract the API refuses with 400 for a personal project.
+    expect(watch).not.toHaveBeenCalled();
+    expect(api.boards).not.toHaveBeenCalled();
+    expect(api.entities).not.toHaveBeenCalled();
+    expect(api.environments).not.toHaveBeenCalled();
   });
 
   it('reads unqualified local overview assets from the working copy without a branch probe', async () => {
@@ -74,7 +100,6 @@ describe('ProjectAssetsReadService', () => {
         branch: 'topic',
         projectApi: 'local' as const,
       },
-      { storeId: 'firestore', projectId: 'demo' },
     ]) {
       await firstValueFrom(service.boards(ref));
       await firstValueFrom(service.environments(ref));

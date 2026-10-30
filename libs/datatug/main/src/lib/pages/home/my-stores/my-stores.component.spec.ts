@@ -1,11 +1,11 @@
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ErrorLogger } from '@sneat/core';
 import { Subject } from 'rxjs';
 
 import { MyStoresComponent } from './my-stores.component';
 import { DatatugNavService } from '../../../services/nav/datatug-nav.service';
 import { DatatugUserService } from '../../../services/base/datatug-user-service';
+import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helper';
 
 describe('MyStoresComponent', () => {
   let component: MyStoresComponent;
@@ -18,13 +18,7 @@ describe('MyStoresComponent', () => {
       imports: [MyStoresComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         { provide: DatatugNavService, useValue: { goStore: vi.fn() } },
         {
           provide: DatatugUserService,
@@ -55,7 +49,7 @@ describe('MyStoresComponent', () => {
     userStates$.next({ status: 'authenticated', record: null });
     await fixture.whenStable();
 
-    expect(fixture.nativeElement.textContent).toContain('Connected stores');
+    expect(fixture.nativeElement.textContent).not.toContain('Connected stores');
     expect(fixture.nativeElement.textContent).not.toContain(
       'Compare storage options',
     );
@@ -114,5 +108,24 @@ describe('MyStoresComponent', () => {
         ),
       ).map((icon: Element) => icon.getAttribute('name')),
     ).toEqual(['cloud-outline', 'logo-github', 'terminal-outline']);
+  });
+
+  it('offers the intro film as a click-to-load poster: no YouTube iframe or request before a click', () => {
+    const thumb = fixture.nativeElement.querySelector(
+      '.stores-video sneat-datatug-video-thumb',
+    );
+    expect(thumb).toBeTruthy();
+    expect(thumb.querySelector('a.video-thumb').getAttribute('href')).toContain(
+      'youtu.be/',
+    );
+    expect(fixture.nativeElement.querySelector('iframe')).toBeNull();
+    expect(fixture.nativeElement.innerHTML).not.toContain(
+      'youtube-nocookie',
+    );
+    // card images carry their intrinsic size, so the card height is final before they load
+    for (const img of fixture.nativeElement.querySelectorAll('img')) {
+      expect(img.getAttribute('width')).toMatch(/^\d+$/);
+      expect(img.getAttribute('height')).toMatch(/^\d+$/);
+    }
   });
 });

@@ -1,0 +1,1 @@
+{"id":"join","name":"INNER JOIN: every matching invoice","parameters":{},"sql":"SELECT c.CustomerId, c.FirstName, i.InvoiceId\nFROM Customer AS c\nINNER JOIN Invoice AS i ON i.CustomerId = c.CustomerId\nORDER BY c.CustomerId, i.InvoiceId;"}

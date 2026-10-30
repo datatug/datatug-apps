@@ -15,71 +15,73 @@
     },
     "typecheck-showcase-e2e": {
       "executor": "nx:run-commands",
-      "options": {
-        "command": "tsc --noEmit --project apps/datatug-app/tsconfig.showcase-e2e.json"
-      },
       "cache": false,
       "inputs": ["default"],
-      "outputs": []
+      "outputs": [],
+      "options": {
+        "command": "tsc --noEmit --project apps/datatug-app/tsconfig.showcase-e2e.json"
+      }
     },
     "stamp-build-info": {
       "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/apps/datatug-app/src/build-info.generated.ts",
+        "{workspaceRoot}/apps/datatug-app/src/build-info.json"
+      ],
+      "cache": false,
       "options": {
         "commands": [
           "cp apps/datatug-app/src/build-info.ts apps/datatug-app/src/build-info.generated.ts",
           "sneat-stamp-build-info --ts apps/datatug-app/src/build-info.generated.ts --json apps/datatug-app/src/build-info.json"
         ],
         "parallel": false
-      },
-      "outputs": [
-        "{workspaceRoot}/apps/datatug-app/src/build-info.generated.ts",
-        "{workspaceRoot}/apps/datatug-app/src/build-info.json"
-      ],
-      "cache": false
+      }
     },
     "stamp-ag-grid-license": {
       "executor": "nx:run-commands",
-      "options": {
-        "command": "node tools/stamp-ag-grid-license.mjs"
-      },
       "outputs": [
         "{workspaceRoot}/apps/datatug-app/src/ag-grid-license.generated.ts"
       ],
-      "cache": false
+      "cache": false,
+      "options": {
+        "command": "node tools/stamp-ag-grid-license.mjs"
+      }
     },
     "check-build-info": {
       "executor": "nx:run-commands",
+      "cache": false,
       "options": {
         "command": "sneat-stamp-build-info --check --ts apps/datatug-app/src/build-info.ts"
-      },
-      "cache": false
+      }
     },
     "prepare-recordsetcompare": {
       "executor": "nx:run-commands",
+      "cache": false,
       "options": {
         "command": "python3 tools/recordsetcompare/consume.py prepare",
         "cwd": "."
-      },
-      "cache": false
+      }
     },
     "verify-recordsetcompare-dist": {
       "executor": "nx:run-commands",
+      "cache": false,
       "options": {
         "command": "python3 tools/recordsetcompare/consume.py verify-dist",
         "cwd": "."
-      },
-      "cache": false
+      }
     },
     "build": {
-      "executor": "@angular-devkit/build-angular:application",
+      "executor": "@angular/build:application",
       "dependsOn": [
         "stamp-build-info",
         "stamp-ag-grid-license",
-        "prepare-recordsetcompare"
+        "prepare-recordsetcompare",
+        "querydock-app:prepare-engines"
       ],
       "inputs": ["production", "{workspaceRoot}/tools/recordsetcompare/**/*"],
       "cache": false,
       "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
       "options": {
         "outputPath": "dist/apps/datatug-app",
         "index": "apps/datatug-app/src/index.html",
@@ -90,6 +92,7 @@
         "inlineStyleLanguage": "scss",
         "assets": [
           "apps/datatug-app/src/favicon.ico",
+          "apps/datatug-app/src/_headers",
           "apps/datatug-app/src/assets",
           {
             "glob": "sql-wasm.wasm",
@@ -102,6 +105,11 @@
             "output": "."
           },
           {
+            "glob": "sqlite3.wasm",
+            "input": "node_modules/@sqlite.org/sqlite-wasm/dist",
+            "output": "./_querydock"
+          },
+          {
             "glob": "**/*.svg",
             "input": "node_modules/ionicons/dist/ionicons/svg",
             "output": "./svg"
@@ -110,6 +118,12 @@
             "glob": "build-info.json",
             "input": "apps/datatug-app/src",
             "output": "."
+          },
+          {
+            "glob": "**/*",
+            "input": "dist/querydock-engine-assets",
+            "output": "./_querydock",
+            "ignore": ["engines/duckdb/1.33.1-dev57.0/duckdb-eh.wasm"]
           }
         ],
         "styles": ["apps/datatug-app/src/styles.scss"],
@@ -126,7 +140,7 @@
             {
               "type": "anyComponentStyle",
               "maximumWarning": "4kb",
-              "maximumError": "6kb"
+              "maximumError": "6.5kb"
             }
           ],
           "fileReplacements": [
@@ -165,6 +179,26 @@
             }
           ]
         },
+        "postmortem-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.postmortem-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
         "sso-e2e": {
           "optimization": false,
           "extractLicenses": false,
@@ -174,6 +208,46 @@
             {
               "replace": "apps/datatug-app/src/environments/environment.ts",
               "with": "apps/datatug-app/src/environments/environment.sso-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
+        "watch-cloud-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.watch-cloud-e2e.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/build-info.ts",
+              "with": "apps/datatug-app/src/build-info.generated.ts"
+            },
+            {
+              "replace": "apps/datatug-app/src/ag-grid-license.ts",
+              "with": "apps/datatug-app/src/ag-grid-license.generated.ts"
+            }
+          ]
+        },
+        "watch-native-e2e": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "namedChunks": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/datatug-app/src/environments/environment.ts",
+              "with": "apps/datatug-app/src/environments/environment.watch-native.generated.ts"
             },
             {
               "replace": "apps/datatug-app/src/build-info.ts",
@@ -205,16 +279,17 @@
             }
           ]
         }
-      },
-      "defaultConfiguration": "production"
+      }
     },
     "serve": {
-      "executor": "@angular-devkit/build-angular:dev-server",
+      "executor": "@angular/build:dev-server",
       "dependsOn": [
         "stamp-build-info",
         "stamp-ag-grid-license",
         "prepare-recordsetcompare"
       ],
+      "defaultConfiguration": "development",
+      "continuous": true,
       "configurations": {
         "production": {
           "buildTarget": "datatug-app:build:production"
@@ -234,21 +309,15 @@
           "proxyConfig": "tools/public-ovdb-proxy.cjs"
         }
       },
-      "defaultConfiguration": "development",
-      "continuous": true
+      "readyWhen": {
+        "signal": true
+      }
     },
     "extract-i18n": {
-      "executor": "@angular-devkit/build-angular:extract-i18n",
+      "executor": "@angular/build:extract-i18n",
       "options": {
         "buildTarget": "datatug-app:build"
       }
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint"
-    },
-    "test": {
-      "executor": "@nx/vitest:test",
-      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"]
     },
     "e2e": {
       "executor": "nx:run-commands",
@@ -260,9 +329,7 @@
     "e2e-agent-links": {
       "executor": "nx:run-commands",
       "cache": false,
-      "outputs": [
-        "{workspaceRoot}/coverage/apps/datatug-app-agent-links-e2e"
-      ],
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-agent-links-e2e"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.agent-links.config.ts --forbid-only"
       }
@@ -292,6 +359,15 @@
         "command": "pnpm e2e:demo-handoff"
       }
     },
+    "e2e-challenges": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build"],
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-challenges-e2e"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.challenges.config.ts --forbid-only"
+      }
+    },
     "e2e-demo-sqlite": {
       "executor": "nx:run-commands",
       "cache": false,
@@ -303,7 +379,9 @@
     "e2e-demo-sqlite-adventureworks": {
       "executor": "nx:run-commands",
       "cache": false,
-      "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-demo-sqlite-adventureworks-e2e"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/datatug-app-demo-sqlite-adventureworks-e2e"
+      ],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.demo-sqlite-adventureworks.config.ts --forbid-only"
       }
@@ -311,7 +389,9 @@
     "e2e-demo-postgresql": {
       "executor": "nx:run-commands",
       "cache": false,
-      "outputs": ["{workspaceRoot}/coverage/apps/datatug-app-demo-postgresql-e2e"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/datatug-app-demo-postgresql-e2e"
+      ],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.demo-postgresql.config.ts --forbid-only"
       }
@@ -369,6 +449,86 @@
       "outputs": ["{workspaceRoot}/coverage/apps/datatug-hosted-incidents"],
       "options": {
         "command": "playwright test -c apps/datatug-app/playwright.hosted-incidents.config.ts --forbid-only"
+      }
+    },
+    "e2e-showcase-independent": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        "stamp-build-info",
+        "stamp-ag-grid-license",
+        "prepare-recordsetcompare"
+      ],
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-showcase-exploration"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.showcase-exploration.config.ts showcase-independent-sources.spec.ts --forbid-only"
+      }
+    },
+    "test": {
+      "options": {
+        "cwd": ".",
+        "config": "apps/datatug-app/vite.config.mts"
+      }
+    },
+    "e2e-postmortem": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-postmortem"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.postmortem.config.ts --forbid-only"
+      }
+    },
+    "e2e-work": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-work"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.work.config.ts --forbid-only"
+      }
+    },
+    "e2e-watch-cloud-native": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/watch-cloud-native-browser.mjs"
+      }
+    },
+    "e2e-watch-cloud": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-watch-cloud"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.watch-cloud.config.ts --forbid-only"
+      }
+    },
+    "e2e-watch": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/apps/datatug-watch"],
+      "options": {
+        "command": "playwright test -c apps/datatug-app/playwright.watch.config.ts --forbid-only"
+      }
+    },
+    "e2e-fiddle": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["build", "typecheck-fiddle-e2e"],
+      "options": {
+        "command": "node apps/datatug-app/fiddle-e2e/run.mjs"
+      }
+    },
+    "typecheck-fiddle-e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "tsc --project apps/datatug-app/tsconfig.fiddle-e2e.json --noEmit"
+      }
+    },
+    "typecheck-fiddle-worker": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node apps/querydock-app/deploy/typecheck.mjs wrangler.jsonc workers/datatug-fiddle.mjs"
       }
     }
   }

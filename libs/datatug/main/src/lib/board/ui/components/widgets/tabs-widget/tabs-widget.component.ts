@@ -2,16 +2,19 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
+  ElementRef,
   input,
   inject,
   signal,
   Type,
+  viewChild,
   WritableSignal,
 } from '@angular/core';
 import { SegmentPanelDirective } from './segment-panel.directive';
 import { NgComponentOutlet } from '@angular/common';
 import { IonLabel, IonSegment, IonSegmentButton } from '@ionic/angular';
-import { TabsWidgetDef } from '@datatug/board-models';
+import { BoardWidget, TabsWidgetDef } from '@datatug/board-models';
 import { IBoardContext } from '../../../../../models/definition/board/board';
 import { IProjectRef } from '../../../../../core/project-context';
 import { BoardReadForRun } from '../../../../core/board-read-for-run';
@@ -19,8 +22,11 @@ import { TutorialBoardRuntime } from '../../../../core/tutorial-board-runtime';
 import type { BoardResultSnapshot } from '../../board-widget/board-widget.component';
 import {
   MAX_NESTED_TAB_DEPTH,
+  stackedWidgetKey,
   tabKey,
 } from '../../board-widget/nested-tab-path';
+import type { BoardQueryResults } from '../../../../core/board-query-results.service';
+import { revealSegmentButton } from '../../../../../components/segment-reveal/reveal-segment-button';
 
 @Component({
   selector: 'sneat-datatug-tabs-widget',
@@ -47,6 +53,9 @@ export class TabsWidgetComponent {
   readonly resultSnapshot =
     input.required<WritableSignal<BoardResultSnapshot | undefined>>();
   readonly autoRunAttempts = input<WritableSignal<ReadonlySet<string>>>();
+  /** Standalone project-card rendering, passed down to every widget. */
+  readonly cardMode = input(false);
+  readonly resultCache = input<BoardQueryResults>();
   readonly maxDepth = MAX_NESTED_TAB_DEPTH;
   readonly selectedKey = signal<string | undefined>(undefined);
   readonly tabs = computed(() =>
@@ -70,18 +79,66 @@ export class TabsWidgetComponent {
     const active = this.active();
     return active ? [...this.widgetPath(), active.key] : this.widgetPath();
   });
-  readonly childInputs = computed(() => ({
-    level: this.level() + 1,
-    widgetDef: this.active()?.tab.widget,
-    boardContext: this.boardContext(),
-    projectRef: this.projectRef(),
-    boardId: this.boardId(),
-    cardId: this.cardId(),
-    readBoardForRun: this.readBoardForRun(),
-    widgetPath: this.activePath(),
-    resultSnapshot: this.resultSnapshot(),
-    autoRunAttempts: this.autoRunAttempts(),
-  }));
+  /**
+   * The active tab's widgets, stacked in order: the legacy single `widget`
+   * first (path = the tab path, unchanged), then `widgets[]` (path + `w:<i>`).
+   */
+  readonly children = computed(() => {
+    const active = this.active();
+    if (!active) return [];
+    const entries: { key: string; widget: BoardWidget; path: readonly string[] }[] = [];
+    if (active.tab.widget)
+      entries.push({ key: 'legacy', widget: active.tab.widget, path: this.activePath() });
+    (Array.isArray(active.tab.widgets) ? active.tab.widgets : []).forEach((widget, index) => {
+      if (widget)
+        entries.push({
+          key: stackedWidgetKey(index),
+          widget,
+          path: [...this.activePath(), stackedWidgetKey(index)],
+        });
+    });
+    return entries.map((entry) => ({
+      key: entry.key,
+      inputs: {
+        level: this.level() + 1,
+        widgetDef: entry.widget,
+        boardContext: this.boardContext(),
+        projectRef: this.projectRef(),
+        boardId: this.boardId(),
+        cardId: this.cardId(),
+        readBoardForRun: this.readBoardForRun(),
+        widgetPath: entry.path,
+        resultSnapshot: this.resultSnapshot(),
+        autoRunAttempts: this.autoRunAttempts(),
+        cardMode: this.cardMode(),
+        resultCache: this.resultCache(),
+      },
+    }));
+  });
+  /** One tab needs no strip. */
+  readonly showStrip = computed(() => this.tabs().length > 1);
+  private readonly strip = viewChild<string, ElementRef<HTMLElement>>('strip', {
+    read: ElementRef,
+  });
+
+  constructor() {
+    // Keep the selected tab fully in view on a narrow screen once Ionic and the new panel have rendered.
+    effect((onCleanup) => {
+      const segment = this.strip()?.nativeElement;
+      const key = this.active()?.key;
+      if (!segment || key === undefined) return;
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          const buttons: (HTMLElement & { value?: unknown })[] = Array.from(
+            segment.querySelectorAll('ion-segment-button'),
+          );
+          const button = buttons.find((candidate) => candidate.value === key);
+          if (button) revealSegmentButton(segment, button);
+        });
+      });
+      onCleanup(() => cancelAnimationFrame(frame));
+    });
+  }
 
   select(key: string): void {
     if (!this.tabs().some((tab) => tab.key === key)) return;

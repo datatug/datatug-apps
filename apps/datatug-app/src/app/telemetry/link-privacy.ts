@@ -19,6 +19,34 @@ const RESULT_ROUTE = /^\/store\/[^/]+\/result\/[^/?#]+\/?$/;
  */
 const RESULT_EDITOR_ROUTE = /^\/store\/[^/]+\/project\/[^/]+\/query\/?$/;
 
+/** Private Watch pages and runner/notification API calls, including queued events after navigation. */
+function watchPage(pathname: string): boolean {
+  const project = parseProjectUrl(pathname.split(/[?#]/)[0]);
+  return (
+    project.ok && /^\/watch(?:\/[A-Za-z0-9_-]{1,128})?\/?$/.test(project.rest)
+  );
+}
+const WATCH_API_ROUTE =
+  /\/(?:v0\/datatug\/watch\/[^/]+\/[^/]+\/[^/]+\/)?v1\/watch(?:\/[^?#]*)?\/?$/;
+export function onWatchRoute(): boolean {
+  return typeof location !== 'undefined' && watchPage(location.pathname);
+}
+export function hasWatchOrigin(value: unknown, depth = 0): boolean {
+  if (depth >= 10) return false;
+  if (typeof value === 'string')
+    return (value.match(SEARCH_ORIGIN_URLS) || []).some((address) => {
+      const path = address
+        .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*/i, '')
+        .split(/[?#]/)[0];
+      return watchPage(path) || WATCH_API_ROUTE.test(path);
+    });
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.values(value).some((item) => hasWatchOrigin(item, depth + 1))
+  );
+}
+
 /** Only real project search/discovery routes carry this privacy boundary. */
 function quickSearchPage(
   pathname: string,
@@ -34,11 +62,19 @@ function quickSearchPage(
     : undefined;
 }
 
+/** Work reports contain manual content and native proposals; suppress capture on every Work detail. */
+function sensitiveWorkPage(pathname: string): boolean {
+  if (pathname === '/my/work' || /^\/postmortems\/shared\/?$/.test(pathname))
+    return true;
+  const project = parseProjectUrl(pathname.split(/[?#]/)[0]);
+  return project.ok && /^\/work(?:\/[^/]+)?\/?$/.test(project.rest);
+}
+const WORK_API_ROUTE = /^\/(?:v0\/)?datatug\/(?:postmortems|work)\//;
 /** Lifecycle/search requests carry scope identifiers even after the page is left. */
 const QUICK_SEARCH_API_ROUTE =
-  /^\/(?:v0\/)?datatug\/project\/quick-search\/(?:status|enable|refresh|search|disable)\/?$/;
+  /^\/(?:v0\/)?datatug\/project\/quick-search\/(?:status|preview|enable|refresh|search|disable)\/?$/;
 const SEARCH_ORIGIN_URLS =
-  /https?:\/\/[^\s"'<>`]+|\/(?:store|space|project|v0|datatug)\/[^\s"'<>`]+/g;
+  /https?:\/\/[^\s"'<>`]+|\/(?:store|space|project|v0|v1|datatug)\/[^\s"'<>`]+/g;
 
 /** A queued SDK payload retains its originating URLs; never rely only on current location. */
 export function hasQuickSearchOrigin(value: unknown, depth = 0): boolean {
@@ -48,7 +84,13 @@ export function hasQuickSearchOrigin(value: unknown, depth = 0): boolean {
       const path = address
         .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*/i, '')
         .split(/[?#]/)[0];
-      return !!quickSearchPage(path) || QUICK_SEARCH_API_ROUTE.test(path);
+      return (
+        !!quickSearchPage(path) ||
+        canonicalQueryEditorPage(path) ||
+        sensitiveWorkPage(path) ||
+        WORK_API_ROUTE.test(path) ||
+        QUICK_SEARCH_API_ROUTE.test(path)
+      );
     });
   if (!value || typeof value !== 'object') return false;
   return Object.values(value).some((item) =>
@@ -56,11 +98,23 @@ export function hasQuickSearchOrigin(value: unknown, depth = 0): boolean {
   );
 }
 
+/** Canonical GitHub query editors own URL query text; telemetry must never carry it. */
+function canonicalQueryEditorPage(pathname: string): boolean {
+  if (!/^\/project\/github\.com\//i.test(pathname)) return false;
+  const project = parseProjectUrl(pathname.split(/[?#]/)[0]);
+  if (!project.ok) return false;
+  const rest = project.rest.replace(/^\/sessions\/[A-Za-z0-9_-]{1,128}/, '');
+  return /^\/query(?:\/[^?#]*)?\/?$/.test(rest);
+}
+
 /** Whether pathname (no query or fragment) is a table, view, records, record, query result or result editor page. */
 export function isLinkRoute(pathname: string): boolean {
   const path = pathname.split(/[?#]/)[0];
   return (
+    canonicalQueryEditorPage(path) ||
+    sensitiveWorkPage(path) ||
     !!quickSearchPage(path) ||
+    watchPage(path) ||
     LINK_ROUTE.test(path) ||
     RESULT_ROUTE.test(path) ||
     RESULT_EDITOR_ROUTE.test(path)
@@ -116,6 +170,12 @@ export function scrubUrl(url: string, dropQuery: boolean): string {
   const noFragment = url.split('#')[0];
   const path = noFragment.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*/i, '');
   const searchPage = quickSearchPage(path);
+  if (WATCH_API_ROUTE.test(path.split('?')[0])) return '/watch-api';
+  if (watchPage(path))
+    return (
+      '/project/:projectId/watch' +
+      (/\/watch\/[^/]+/.test(path.split('?')[0]) ? '/:watchId' : '')
+    );
   if (searchPage) {
     const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/?]*/i.exec(noFragment)?.[0] || '';
     return (
@@ -138,12 +198,14 @@ export function scrubUrl(url: string, dropQuery: boolean): string {
 
 const ABSOLUTE_URL = /\bhttps?:\/\/[^\s"'<>`]+/g;
 const RELATIVE_LINK_PATH =
-  /(^|[\s"'(=:])(\/(?:store|space|project|v0|datatug)\/[^\s"'<>`]+)/g;
-const LINK_FRAGMENT_PARTS = /#(?:[^\s"'<>`#]*&)?(?:code|pk)=[^\s"'<>`]*/g;
+  /(^|[\s"'(=:])(\/(?:store|space|project|v0|v1|datatug)\/[^\s"'<>`]+)/g;
+const LINK_FRAGMENT_PARTS =
+  /#(?:[^\s"'<>`#]*&)?(?:code|pk|evidence|token)=[^\s"'<>`]*/g;
 
 /**
  * Free text (an error message, a breadcrumb message, a span description) as telemetry may see it: every absolute
- * address and every `/store/…` path in it goes through {@link scrubUrl}, and any `#code=`/`#pk=` fragment is cut.
+ * address and every `/store/…` path in it goes through {@link scrubUrl}, and any `#code=`/`#pk=`/`#evidence=` fragment is cut
+ * (`#evidence=` is a copied evidence link, evidence-records REQ:copyable-evidence-link).
  */
 export function scrubText(text: string, dropQuery: boolean): string {
   // A bare path (`url.path` of a span, the router's own URL) is no address the patterns below see.

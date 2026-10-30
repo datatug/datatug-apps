@@ -4,6 +4,12 @@ const baseConfig = require('../../../eslint.config.js');
 module.exports = [
 	...baseConfig,
 	{
+		// The walkthrough conformance corpus is raw input data, including
+		// deliberately malformed JSON and invalid UTF-8. It is exercised by
+		// walkthrough-parity.spec.ts, not parsed as source configuration.
+		ignores: ['src/lib/walkthroughs/fixtures/**'],
+	},
+	{
 		files: ['**/*.json'],
 		rules: {
 			'@nx/dependency-checks': [

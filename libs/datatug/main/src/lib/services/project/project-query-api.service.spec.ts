@@ -1,3 +1,6 @@
+import { QueryType } from '../../models/definition/query-def';
+import assignment from '../../queries/testdata/shipping-assignment-outcome.query.json';
+import assignmentSQL from '../../queries/testdata/shipping-assignment-outcome.query.sql?raw';
 import { TestBed } from '@angular/core/testing';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import {
@@ -7,7 +10,8 @@ import {
 import { provideHttpClient } from '@angular/common/http';
 import { DatatugApiService } from '../base/datatug-api.service';
 import { readGithubProjectId } from '@datatug/project-address';
-import { of, firstValueFrom, throwError } from 'rxjs';
+import { of, firstValueFrom, throwError, BehaviorSubject, Subject } from 'rxjs';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import {
   DATATUG_DEMO_PROJECT_TEMPLATE,
   ProjectQueryApiService,
@@ -16,10 +20,15 @@ import {
   type CreateGithubProject,
 } from './project-query-api.service';
 import { StoreApiService } from '../repo/store-api.service';
-import { toProjectQueryWire } from '../../queries/project-query-contract';
+import {
+  toProjectQueryWire,
+  type ProjectQueryWire,
+} from '../../queries/project-query-contract';
 import { createHostedDemoDbQuery } from '../../queries/hosted-demo-db-query';
-import { datatugApiRealProviders, expectDatatugApiRequest } from '../base/datatug-api.test-helpers';
-
+import {
+  datatugApiRealProviders,
+  expectDatatugApiRequest,
+} from '../base/datatug-api.test-helpers';
 
 describe('ProjectQueryApiService', () => {
   const api = {
@@ -90,7 +99,9 @@ describe('ProjectQueryApiService', () => {
     };
     await firstValueFrom(service.createStatus(statusRequest));
     const params = api.get.mock.calls[0][1] as HttpParams;
-    expect(api.get.mock.calls[0][0]).toBe('datatug/projects/create_project/status');
+    expect(api.get.mock.calls[0][0]).toBe(
+      'datatug/projects/create_project/status',
+    );
     expect(params.get('operationID')).toBe(request.operationID);
     expect(params.get('repositoryID')).toBe('42');
     expect(params.get('owner')).toBe('owner');
@@ -326,11 +337,17 @@ describe('ProjectQueryApiService', () => {
       expect(params.get('project')).toBe('project_1');
       expect(params.has('branch')).toBe(false);
     }
+    const typedQuery: ProjectQueryWire = {
+      ...assignment,
+      type: QueryType.SQL,
+      folderPath: 'shipping',
+      text: assignmentSQL,
+    };
     await firstValueFrom(
       service.save(ref, {
         operationId: 'operation_1',
         ifNoneMatch: true,
-        query: toProjectQueryWire(createHostedDemoDbQuery('q')),
+        query: typedQuery,
       }),
     );
     expect(api.post.mock.calls[0][1]).toMatchObject({
@@ -339,6 +356,7 @@ describe('ProjectQueryApiService', () => {
       project: 'project_1',
       operationId: 'operation_1',
       ifNoneMatch: true,
+      query: typedQuery,
     });
     expect(api.post.mock.calls[0][1]).not.toHaveProperty('branch');
     expect(http.get).not.toHaveBeenCalled();
@@ -494,13 +512,17 @@ it('clears private GitHub query scope and requests reconnect only for typed reau
   const denied: unknown[] = [];
   const reconnect: unknown[] = [];
   service.authorityDenied.subscribe((value) => denied.push(value));
-  service.githubReauthorizationRequired.subscribe((value) => reconnect.push(value));
+  service.githubReauthorizationRequired.subscribe((value) =>
+    reconnect.push(value),
+  );
 
   await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({
     status: 409,
   });
   expect(denied).toEqual([ref]);
-  expect(reconnect).toEqual([{ ref, requiredScopes: ['repo'] }]);
+  expect(reconnect).toEqual([
+    expect.objectContaining({ ref, requiredScopes: ['repo'], reason: 'expired', operation: expect.any(String) }),
+  ]);
 
   get.mockImplementation(() =>
     throwError(() => ({
@@ -512,7 +534,31 @@ it('clears private GitHub query scope and requests reconnect only for typed reau
     status: 409,
   });
   expect(denied).toEqual([ref]);
-  expect(reconnect).toEqual([{ ref, requiredScopes: ['repo'] }]);
+  expect(reconnect).toEqual([
+    expect.objectContaining({ ref, requiredScopes: ['repo'], reason: 'expired', operation: expect.any(String) }),
+  ]);
+
+  // A missing credential has its own code and is not reported as expired.
+  get.mockImplementation(() =>
+    throwError(() => ({
+      status: 409,
+      error: { error: { code: 'github_not_connected' } },
+    })),
+  );
+  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(reconnect.at(-1)).toEqual(expect.objectContaining({ ref, requiredScopes: ['repo'], reason: 'not_connected', operation: expect.any(String) }));
+
+  // A bare 403 is an access failure, but does not establish a GitHub grant problem.
+  const previousReconnectCount = reconnect.length;
+  get.mockImplementation(() => throwError(() => ({ status: 403 })));
+  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({ status: 403 });
+  expect(reconnect).toHaveLength(previousReconnectCount);
+  expect(denied.at(-1)).toEqual(ref);
+  get.mockImplementation(() => throwError(() => ({ status: 409, error: { error: { code: 'workflow_scope_required' } } })));
+  await expect(firstValueFrom(service.summary(ref))).rejects.toMatchObject({ status: 409 });
+  expect(reconnect.at(-1)).toEqual(expect.objectContaining({ ref, requiredScopes: ['repo', 'workflow'], reason: 'scope_required', operation: expect.any(String) }));
 });
 
 it('discovers pending GitHub setup operations through the authenticated common API', async () => {
@@ -526,7 +572,9 @@ it('discovers pending GitHub setup operations through the authenticated common A
     ],
   });
   const service = TestBed.inject(ProjectQueryApiService);
-  await expect(firstValueFrom(service.pendingGithubProjectSetups())).resolves.toEqual({
+  await expect(
+    firstValueFrom(service.pendingGithubProjectSetups()),
+  ).resolves.toEqual({
     setups: [],
     truncated: false,
   });
@@ -663,4 +711,47 @@ describe('ProjectQueryApiService DataTug API base URL', () => {
     TestBed.inject(ProjectQueryApiService).connectionCatalog(ref).subscribe();
     expectDatatugApiRequest('GET', 'datatug/projects/connection_catalog');
   });
+});
+
+it('does not report a stale GitHub authorization failure after the actor changes', () => {
+  TestBed.resetTestingModule();
+  const auth = new BehaviorSubject<{ status: 'authenticated'; user: { uid: string } }>({ status: 'authenticated', user: { uid: 'first' } });
+  const response = new Subject<unknown>();
+  TestBed.configureTestingModule({ providers: [
+    ProjectQueryApiService,
+    { provide: SneatAuthStateService, useValue: { authState: auth } },
+    { provide: DatatugApiService, useValue: { get: vi.fn(() => response) } },
+    { provide: HttpClient, useValue: {} },
+  ] });
+  const api = TestBed.inject(ProjectQueryApiService);
+  const events: unknown[] = [];
+  api.githubReauthorizationRequired.subscribe(event => events.push(event));
+  api.summary({ storeId: 'github.com', projectId: 'repo@owner@folder', projectApi: 'cloud', branch: 'main' }).subscribe({ error: () => undefined });
+  auth.next({ status: 'authenticated', user: { uid: 'second' } });
+  response.error({ status: 409, error: { error: { code: 'reauthorization_required' } } });
+  expect(events).toEqual([]);
+});
+
+
+it('captures the actor for every subscription to a reused read', () => {
+  TestBed.resetTestingModule();
+  const auth = new BehaviorSubject({ status: 'authenticated', user: { uid: 'first' } });
+  const first = new Subject<unknown>();
+  const second = new Subject<unknown>();
+  TestBed.configureTestingModule({ providers: [ProjectQueryApiService,
+    { provide: SneatAuthStateService, useValue: { authState: auth } },
+    { provide: DatatugApiService, useValue: { get: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second) } },
+    { provide: HttpClient, useValue: {} },
+  ] });
+  const api = TestBed.inject(ProjectQueryApiService);
+  const events: unknown[] = [];
+  api.githubReauthorizationRequired.subscribe(event => events.push(event));
+  const read = api.summary({ storeId: 'github.com', projectId: 'repo@owner@folder', projectApi: 'cloud', branch: 'main' });
+  read.subscribe({ error: () => undefined });
+  auth.next({ status: 'authenticated', user: { uid: 'second' } });
+  first.error({ status: 409, error: { error: { code: 'reauthorization_required' } } });
+  read.subscribe({ error: () => undefined });
+  second.error({ status: 409, error: { error: { code: 'github_not_connected' } } });
+  expect(events).toHaveLength(1);
+  expect(events[0]).toEqual(expect.objectContaining({ reason: 'not_connected' }));
 });

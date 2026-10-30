@@ -1,3 +1,5 @@
+import { BoundedTabStore } from '@datatug/product-profiles/tab-runtime';
+import { editChartSources, seedChartSources } from './chart-source-edit';
 import {
   validChartSpec,
   validateChartDefinition,
@@ -12,6 +14,7 @@ import type { TabWidget, TabsWidgetDef } from './widget-tabs';
 export type BoardAction =
   | {
       readonly type: 'add-card';
+      readonly initialSourceIds?: readonly string[];
       readonly cardId: string;
       readonly toRow?: number;
       readonly toIndex?: number;
@@ -92,6 +95,7 @@ const MAX_ROWS = 100;
 const MAX_CARDS = 200;
 const MAX_ACTIONS = 256;
 const MAX_SAVED_BYTES = 16_384;
+const BOARD_STORAGE_NAMESPACE = 'datatug-board-tutorial/1';
 
 type EncodedAction = readonly [number, number, number, number];
 type EncodedEdit = readonly [
@@ -263,8 +267,11 @@ function validAction(value: unknown): value is BoardAction {
   if (value['type'] === 'add-card')
     return (
       keys.every((key) =>
-        ['type', 'cardId', 'toRow', 'toIndex'].includes(key),
+        ['type', 'cardId', 'toRow', 'toIndex', 'initialSourceIds'].includes(key),
       ) &&
+      (value['initialSourceIds'] === undefined ||
+        (Array.isArray(value['initialSourceIds']) && value['initialSourceIds'].length > 0 &&
+         value['initialSourceIds'].length <= 2 && value['initialSourceIds'].every(identifier))) &&
       (value['toRow'] === undefined || isPosition(value['toRow'])) &&
       (value['toIndex'] === undefined || isPosition(value['toIndex'])) &&
       (value['toRow'] !== undefined || value['toIndex'] === undefined)
@@ -317,7 +324,11 @@ function applyFrom(
     throw new Error('The working board already contains this card.');
   const currentCard =
     current && safeWorking.rows?.[current.row]?.cards?.[current.index];
-  const card = preserveEdits && currentCard ? currentCard : source.card;
+  let card = preserveEdits && currentCard ? currentCard : source.card;
+  if (action.type === 'add-card' && action.initialSourceIds) {
+    if (card.widget?.name !== 'chart') throw new Error('Select a canonical chart card.');
+    card = { ...card, widget: { name: 'chart', data: seedChartSources(card.widget.data as ChartWidgetDef, action.initialSourceIds) } };
+  }
   const targetRow = action.toRow ?? source.row;
   const withoutCard = current
     ? remove(safeWorking, action.cardId)
@@ -703,33 +714,8 @@ function applySessionAction(
       edited = { ...data, chart: action.spec };
     else if (action.type === 'set-view')
       edited = { ...data, defaultView: action.view };
-    else if (action.type === 'add-chart-source') {
-      if (
-        data.sources.some(
-          (source) =>
-            source.id === action.sourceId || source.queryId === action.queryId,
-        )
-      )
-        throw new Error(
-          'The chart already contains this source ID or saved query.',
-        );
-      edited = {
-        ...data,
-        sources: [
-          ...data.sources,
-          { id: action.sourceId, queryId: action.queryId },
-        ],
-      };
-    } else if (action.type === 'remove-chart-source') {
-      if (
-        data.sources.filter((source) => source.id === action.sourceId)
-          .length !== 1
-      )
-        throw new Error('The chart source no longer exists.');
-      edited = {
-        ...data,
-        sources: data.sources.filter((source) => source.id !== action.sourceId),
-      };
+    else if (action.type === 'add-chart-source' || action.type === 'remove-chart-source') {
+      edited = editChartSources(data, action, canonicalBoardQueryIds(canonical));
     } else throw new Error('Unsupported widget edit.');
     const result = { name: 'chart', data: edited };
     chartDefinition(result);
@@ -825,6 +811,8 @@ function encodeActions(
     if (action.type === 'remove-card') return [1, index, -1, -1];
     if (action.type === 'move-card')
       return [2, index, action.toRow, action.toIndex];
+    if (action.type === 'add-card' && action.initialSourceIds)
+      return [100, index, [], { initialSourceIds: [...action.initialSourceIds], ...(action.toRow !== undefined ? { toRow: action.toRow } : {}), ...(action.toIndex !== undefined ? { toIndex: action.toIndex } : {}) }];
     if (action.type === 'add-card')
       return [0, index, action.toRow ?? -1, action.toIndex ?? -1];
     const payload: Record<string, unknown> = { ...action };
@@ -897,6 +885,12 @@ function decodeSessionAction(
     !isRecord(value[3])
   )
     return undefined;
+  if (value[0] === 100) {
+    if (value[2].length) return undefined;
+    const action = { type: 'add-card', cardId: ids[value[1]], ...value[3] };
+    if (Object.keys(value[3]).some((key) => !['initialSourceIds', 'toRow', 'toIndex'].includes(key))) return undefined;
+    return validAction(action) ? action : undefined;
+  }
   const type = editKinds[value[0] - 3];
   const cardId = ids[value[1]];
   const settings = { ...value[3] };
@@ -963,6 +957,28 @@ function parseSaved(
   }
 }
 
+/**
+ * A private in-memory port owned by one factory call. The accepted legacy
+ * contract is that omitting storage yields a fresh, independent memory-only
+ * session: sharing the store's process-wide no-port realm made later calls
+ * restore an earlier live session's history. A per-call port lets the same
+ * bounded store (limits, codec and failure policy included) back that session
+ * without a second implementation, and both the port and its realm are
+ * collectible once the session is.
+ */
+function ephemeralTabStorage(): TutorialStorage {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    },
+  };
+}
+
 /** The only mutable state is an action cursor and a bounded browser-session log. */
 export class TutorialBoardSession {
   private actions: BoardSessionAction[];
@@ -976,7 +992,7 @@ export class TutorialBoardSession {
     readonly canonical: Board,
     readonly revision: string,
     readonly storageKey: string,
-    private readonly storage: TutorialStorage | undefined,
+    private readonly tabStore: BoundedTabStore,
     saved?: RestoredSession,
   ) {
     this.actions = [...(saved?.actions ?? [])];
@@ -1005,21 +1021,23 @@ export class TutorialBoardSession {
       scope,
       snapshot.id,
     ]);
-    let raw: string | null = null;
-    try {
-      raw = storage?.getItem(key) ?? null;
-    } catch {
-      /* Session storage can be disabled. */
-    }
+    const tabStore = new BoundedTabStore(storage ?? ephemeralTabStorage(), {
+      namespace: BOARD_STORAGE_NAMESPACE,
+      limits: { maxValueBytes: MAX_SAVED_BYTES },
+    });
+    const read = tabStore.read(key);
+    const raw = read.value ?? null;
     const saved = parseSaved(raw, revision, snapshot);
-    if (raw && !saved) {
-      try {
-        storage?.removeItem(key);
-      } catch {
-        /* Continue with an empty working board. */
-      }
+    if ((raw || read.oversized) && !saved) {
+      tabStore.remove(key);
     }
-    return new TutorialBoardSession(snapshot, revision, key, storage, saved);
+    return new TutorialBoardSession(
+      snapshot,
+      revision,
+      key,
+      tabStore,
+      saved,
+    );
   }
 
   /** Browser entry point: storage expires with the tab's session; unavailable storage falls back to memory. */
@@ -1096,7 +1114,7 @@ export class TutorialBoardSession {
 
   private save(): void {
     const state: SavedSession = {
-      version: this.actions.some((action) => !validAction(action)) ? 3 : 2,
+      version: this.actions.some((action) => !validAction(action) || ('initialSourceIds' in action && !!action.initialSourceIds)) ? 3 : 2,
       revision: this.revision,
       actions: encodeActions(this.canonical, this.actions),
       cursor: this.cursor,
@@ -1105,11 +1123,7 @@ export class TutorialBoardSession {
     const json = JSON.stringify(state);
     if (byteLength(json) > MAX_SAVED_BYTES)
       throw new Error('Tutorial session exceeds its storage bound.');
-    try {
-      this.storage?.setItem(this.storageKey, json);
-    } catch {
-      /* Keep working in memory. */
-    }
+    this.tabStore.write(this.storageKey, json);
   }
 
   private nextCanonicalAction(): BoardAction | undefined {

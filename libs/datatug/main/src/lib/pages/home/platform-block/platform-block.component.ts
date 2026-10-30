@@ -1,9 +1,10 @@
+import { ImagePlaceholderDirective } from '../image-placeholder.directive';
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import {
   IonCard,
   IonCardContent,
   IonIcon,
-  IonItem,
+  IonItemDivider,
   IonLabel,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -28,7 +29,14 @@ addIcons({
   selector: 'sneat-datatug-platform-block',
   templateUrl: './platform-block.component.html',
   styleUrl: './platform-block.component.scss',
-  imports: [IonCard, IonCardContent, IonIcon, IonItem, IonLabel],
+  imports: [
+    ImagePlaceholderDirective,
+    IonCard,
+    IonCardContent,
+    IonIcon,
+    IonItemDivider,
+    IonLabel,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlatformBlockComponent {

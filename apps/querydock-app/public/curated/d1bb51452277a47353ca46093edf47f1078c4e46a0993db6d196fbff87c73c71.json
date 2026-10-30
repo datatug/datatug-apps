@@ -1,0 +1,1 @@
+{"id":"over","name":"OVER() without a partition","parameters":{},"sql":"SELECT InvoiceId, Total,\n ROUND(100.0 * Total / SUM(Total) OVER (), 2) AS PercentOfRevenue\nFROM Invoice ORDER BY InvoiceId;"}

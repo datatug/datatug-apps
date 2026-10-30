@@ -1,4 +1,8 @@
-<ion-app [class.compact-header-mode]="compactHeader()">
+<ion-app
+  [class.compact-header-mode]="compactHeader()"
+  [class.walkthrough-docked]="walkthroughDockHeight() > 0"
+  [style.--datatug-walkthrough-dock-height]="walkthroughDockHeight() + 'px'"
+>
   <!--
     Compact application header for narrow layouts (UX brief §1): when the
     side panel is hidden there was no header/menu affordance at all. Sits
@@ -26,13 +30,9 @@
             <span class="compact-motto">{{ profile.motto }}</span>
           }
         </ion-title>
-        @if (authStatus() === 'notAuthenticated') {
-          <ion-buttons slot="end">
-            <ion-button color="primary" routerLink="/login">
-              Sign in
-            </ion-button>
-          </ion-buttons>
-        }
+        <ion-buttons slot="end"
+          ><ng-container *ngComponentOutlet="headerAuth() ?? null"
+        /></ion-buttons>
       </ion-toolbar>
     </ion-header>
   }
@@ -67,4 +67,18 @@
     </ion-menu>
     <ion-router-outlet id="main-content" />
   </ion-split-pane>
+  <datatug-improveit-feedback
+    [config]="profile.feedback"
+    [disabled]="checkout()"
+  />
+  <!--
+    One lazily instantiated root watcher of the admitted walkthrough chapter
+    lifetime. It is referenced only here and renders no UI: the coordinator it
+    injects is created with it, never during the eager app bootstrap.
+  -->
+  @defer (on idle) {
+    <sneat-datatug-walkthrough-session-host-slot
+      (dockHeightChange)="walkthroughDockHeight.set($event)"
+    />
+  }
 </ion-app>

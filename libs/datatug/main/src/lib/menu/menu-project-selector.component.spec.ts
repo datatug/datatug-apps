@@ -10,6 +10,7 @@ import { MenuProjectSelectorComponent } from './menu-project-selector.component'
 import { IProjectContext } from '../nav/nav-models';
 import { IProjectBase } from '../models/definition/project';
 import { DatatugStoreService } from '../services/repo/datatug-store.service';
+import { provideMockErrorLogger } from '../testing/error-logger.spec-helper';
 
 describe('MenuProjectSelectorComponent', () => {
   it('refreshes project options when the current store changes', async () => {
@@ -21,13 +22,7 @@ describe('MenuProjectSelectorComponent', () => {
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: NewProjectService,
           useValue: { navigateToNewProjectPage: vi.fn() },
@@ -87,13 +82,7 @@ describe('MenuProjectSelectorComponent', () => {
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: NewProjectService,
           useValue: { navigateToNewProjectPage: vi.fn() },
@@ -146,7 +135,7 @@ describe('MenuProjectSelectorComponent', () => {
     const currentStoreId = new BehaviorSubject<string | undefined>('github.com');
     const currentProject = new BehaviorSubject<IProjectContext | undefined>({
       ref,
-      summary: { id: ref.projectId, title: 'DataTug Demo: DemoDB datasets' },
+      summary: { id: ref.projectId, title: 'DataTug Demo Project' },
     } as IProjectContext);
     const setCurrentProject = vi.fn();
     const goProject = vi.fn();
@@ -154,7 +143,7 @@ describe('MenuProjectSelectorComponent', () => {
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        { provide: ErrorLogger, useValue: { logError: vi.fn(), logErrorHandler: vi.fn(() => vi.fn()) } },
+        provideMockErrorLogger(),
         { provide: NewProjectService, useValue: { navigateToNewProjectPage: vi.fn() } },
         { provide: DatatugNavContextService, useValue: { currentStoreId, currentProject, setCurrentProject } },
         { provide: DatatugNavService, useValue: { goProject } },
@@ -168,7 +157,7 @@ describe('MenuProjectSelectorComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.componentInstance.projects().map(({ id }) => id)).toEqual([ref.projectId]);
-    expect(fixture.componentInstance.projects()[0].title).toBe('DataTug Demo: DemoDB datasets');
+    expect(fixture.componentInstance.projects()[0].title).toBe('DataTug Demo Project');
     expect(fixture.componentInstance.projectChoiceDescription(fixture.componentInstance.projects()[0])).toBe('datatug/datatug-demo-project · demo-project-1');
     fixture.componentInstance.switchProject({ detail: { value: ref.projectId } } as CustomEvent);
     expect(goProject).toHaveBeenCalledWith(expect.objectContaining({ ref }));
@@ -187,7 +176,7 @@ describe('MenuProjectSelectorComponent', () => {
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        { provide: ErrorLogger, useValue: { logError: vi.fn(), logErrorHandler: vi.fn(() => vi.fn()) } },
+        provideMockErrorLogger(),
         { provide: NewProjectService, useValue: { navigateToNewProjectPage: vi.fn() } },
         { provide: DatatugNavContextService, useValue: { currentStoreId, currentProject, setCurrentProject: vi.fn() } },
         { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
@@ -226,7 +215,7 @@ describe('MenuProjectSelectorComponent', () => {
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        { provide: ErrorLogger, useValue: { logError: vi.fn(), logErrorHandler: vi.fn(() => vi.fn()) } },
+        provideMockErrorLogger(),
         { provide: NewProjectService, useValue: { navigateToNewProjectPage: vi.fn() } },
         { provide: DatatugNavContextService, useValue: { currentStoreId, currentProject, setCurrentProject: vi.fn() } },
         { provide: DatatugNavService, useValue: { goProject: vi.fn() } },
@@ -317,13 +306,7 @@ describe('MenuProjectSelectorComponent', () => {
       imports: [MenuProjectSelectorComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: NewProjectService,
           useValue: { navigateToNewProjectPage },

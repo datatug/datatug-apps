@@ -3,6 +3,7 @@ import { convertToParamMap } from '@angular/router';
 import { readProjectApiQuery } from '../nav/project-api-routing';
 import {
   CanMatchFn,
+  RedirectCommand,
   Router,
   Routes,
   UrlMatcher,
@@ -16,6 +17,7 @@ import { hasOutletGroup, pathHasOutletGroup } from '@datatug/project-address';
 import {
   GithubAddressCheck,
   GithubAddressProblemState,
+  githubRefOfSegments,
   readShortGithubAddress,
 } from './github-project-address-check';
 import {
@@ -24,7 +26,10 @@ import {
 } from '../core/datatug-routing-params';
 
 // The short project route (design `demo-as-github-project.md` 3.3, 3.4, 3.4a):
-//   /project/github.com/<owner>/<repo>[/tree/<ref>[/<dir>…]][/-/<page>…]
+//   /project/github.com/<owner>/<repo>[/<dir>…][/-/<page>…][?ref=<ref>]
+// (founder 2026-10-23: no ref for the default branch; the legacy `…/<repo>/tree/<ref>[/<dir>…][/-/<page>…]` redirects).
+// Inside the router the ref is the matrix parameter `ref` of the repository segment (the app's URL serializer moves
+// it there from the query, and back), so that the matcher below can read it.
 // opens the same project pages as `/store/github.com/project/<repo>@<owner>@<dir>/<page>` (which keeps working,
 // with no redirect, until the held task G-A1d). A matcher consumes the project locator and supplies the two
 // positional parameters every page and tracker already reads (`storeId`, `projectId`); the project pages are its
@@ -38,11 +43,14 @@ import {
 //      the address;
 //   2. the project.
 //
-// The visitor's question (`msg`, and the old `q`) must not survive in any address these routes match: whatever the
+// The visitor's chat question (`msg`, and the old `q`) is removed; only the exact Quick Search page owns `q`. Whatever the
 // inline script of the app concluded about the path (it cannot read every spelling of it the way the router does),
-// the first thing route 1 does is redirect to the same address without them, query and fragment otherwise kept.
+// route 1 removes chat question parameters, keeping Quick Search q and every other parameter/fragment.
 // That holds for in-app navigations as well. A hand-off address (the project chat that arrived with a question) is
-// never seen here: the app's hand-off route takes it first.
+// never seen here: the app's hand-off route takes it first. When the browser put the question in the address itself
+// (the first navigation of the page, Back and Forward), the guard also takes it out of that address and its history
+// entry at once (stripQuestionFromBrowserAddress): the router writes the address only when the redirected
+// navigation commits, which can be seconds later.
 //
 // An address with an outlet group (`…/a(b)/-/queries`, a folder called `a(b)` pasted from GitHub, or
 // `…/chat(menu:x)`) is another address for the router than the one that was typed: its parser drops what follows the
@@ -60,7 +68,7 @@ const paths = (segments: readonly UrlSegment[]): string[] =>
 
 /** Consumes the locator of a project at its short address, and supplies `storeId` and `projectId` (canonical). */
 export const githubProjectMatcher: UrlMatcher = (segments) => {
-  const address = readShortGithubAddress(paths(segments));
+  const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
   if (address.kind !== 'project') {
     return null;
   }
@@ -75,7 +83,7 @@ export const githubProjectMatcher: UrlMatcher = (segments) => {
 
 /** Consumes every `/project/github.com/…` address, whole: whether it is a project or not is the check's to say. */
 export const githubAddressMatcher: UrlMatcher = (segments) =>
-  readShortGithubAddress(paths(segments)).kind === 'not-short-github'
+  readShortGithubAddress(paths(segments), githubRefOfSegments(segments)).kind === 'not-short-github'
     ? null
     : { consumed: segments };
 
@@ -89,10 +97,23 @@ export function urlTreeOfPath(
   queryParams: Record<string, string | string[]>,
   fragment: string | null,
 ): UrlTree {
-  const segments = path
+  // A canonical GitHub address may end with `?ref=<ref>`: inside the router that is the repository segment's matrix
+  // parameter (github-ref-url-serializer.ts).
+  const queryAt = path.indexOf('?');
+  const ref =
+    queryAt < 0
+      ? undefined
+      : (new URLSearchParams(path.slice(queryAt + 1)).get('ref') ?? undefined);
+  const segments = (queryAt < 0 ? path : path.slice(0, queryAt))
     .split('/')
     .slice(1)
-    .map((segment) => new UrlSegment(decodeURIComponent(segment), {}));
+    .map(
+      (segment, i) =>
+        new UrlSegment(
+          decodeURIComponent(segment),
+          i === 3 && ref !== undefined ? { ref } : {},
+        ),
+    );
   const primary = new UrlSegmentGroup(segments, {});
   const root = new UrlSegmentGroup([], { primary });
   primary.parent = root;
@@ -102,15 +123,21 @@ export function urlTreeOfPath(
 /** The parameters that carry a visitor's question: the project chat's `msg`, and the old name of it, `q`. */
 const QUESTION_PARAMS = ['msg', 'q'];
 
+/** The parameters that carry a question at this address: Quick Search and the exact unsaved query editor own `q`; other pages retain the chat-privacy rule. */
+function questionParamsOf(segments: readonly UrlSegment[], allowSearchQuery: boolean): readonly string[] {
+  const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
+  return allowSearchQuery && address.kind === 'project' && ['/quick-search', '/query'].includes(address.parts.rest) ? ['msg'] : QUESTION_PARAMS;
+}
+
 /**
  * The URL of this navigation without the visitor's question, in every other way as it was (path as typed, other
  * parameters, fragment); undefined when it has none, or when there is no navigation (a guard run outside one).
  */
-function withoutQuestion(router: Router): UrlTree | undefined {
+function withoutQuestion(router: Router, questionParams: readonly string[]): UrlTree | undefined {
   const typed = router.getCurrentNavigation()?.extractedUrl;
   if (
     !typed ||
-    !QUESTION_PARAMS.some((name) =>
+    !questionParams.some((name) =>
       Object.prototype.hasOwnProperty.call(typed.queryParams, name),
     )
   ) {
@@ -118,10 +145,72 @@ function withoutQuestion(router: Router): UrlTree | undefined {
   }
   const kept = Object.fromEntries(
     Object.entries(typed.queryParams).filter(
-      ([name]) => !QUESTION_PARAMS.includes(name),
+      ([name]) => !questionParams.includes(name),
     ),
   );
   return new UrlTree(typed.root, kept, typed.fragment);
+}
+
+/** A query-string pair's key as the router reads it: `+` is a space, percent-decoded (as typed when it does not decode). */
+function keyOfPair(pair: string): string {
+  const raw = pair.split('=')[0].replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Takes the visitor's question out of the browser's address at once, when that address is the one this navigation
+ * opens: the first navigation of the page, and Back and Forward, where the browser put it there, question and all.
+ * The redirect this guard returns does not do it soon enough: the router writes the address only when the
+ * navigation it redirects to commits, after the project check, the lazy project pages and their guards. Until then
+ * the question would stay in the address bar and in the history entry (seconds on a slow machine; the e2e spec's
+ * Back/Forward test failed on CI for this). This does not depend on when, or whether, the router commits.
+ *
+ * Only the question's parameters go: the path, every other parameter and the fragment stay as the browser has
+ * them, so the guard of the redirected navigation still reads the address as typed (an outlet group:
+ * urlHasOutletGroup). An in-app navigation never put the question in the address bar, and the entry it starts from
+ * is another page's: it is left alone, and the redirect alone keeps the question out (the router writes no address
+ * before it commits).
+ */
+function stripQuestionFromBrowserAddress(
+  router: Router,
+  location: Location,
+  questionParams: readonly string[],
+): void {
+  const typed = router.getCurrentNavigation()?.extractedUrl;
+  const shown = location.path(true);
+  if (
+    !typed ||
+    router.serializeUrl(router.parseUrl(shown)) !== router.serializeUrl(typed)
+  ) {
+    return;
+  }
+  const hashAt = shown.indexOf('#');
+  const beforeHash = hashAt < 0 ? shown : shown.slice(0, hashAt);
+  const fragment = hashAt < 0 ? '' : shown.slice(hashAt);
+  const queryAt = beforeHash.indexOf('?');
+  if (queryAt < 0) {
+    return;
+  }
+  const pairs = beforeHash.slice(queryAt + 1).split('&');
+  const kept = pairs.filter((pair) => !questionParams.includes(keyOfPair(pair)));
+  if (kept.length === pairs.length) {
+    return;
+  }
+  // The router reads `//project/…` as `/project/…`; to the History API it would be an address on another host.
+  const path = beforeHash.slice(0, queryAt).replace(/^\/{2,}/, '/');
+  try {
+    location.replaceState(
+      path + (kept.length > 0 ? `?${kept.join('&')}` : '') + fragment,
+      '',
+      location.getState(),
+    );
+  } catch {
+    // A browser that refuses (an exotic embedding) keeps the question until the router replaces the address.
+  }
 }
 
 /**
@@ -151,6 +240,16 @@ export function urlHasOutletGroup(
   );
 }
 
+/**
+ * Whether a segment has a matrix parameter, another spelling of the address, but for the repository segment's `ref`,
+ * which is how the router holds the address's `?ref=` (github-ref-url-serializer.ts).
+ */
+function hasMatrixParameters(segments: readonly UrlSegment[]): boolean {
+  return segments.some((segment, i) =>
+    Object.keys(segment.parameters).some((name) => !(i === 3 && name === 'ref')),
+  );
+}
+
 /** The short route belongs to the DataTug product profile only. */
 export const datatugProfileForShortRoute = (): boolean =>
   inject(PRODUCT_PROFILE).id === 'datatug';
@@ -166,24 +265,33 @@ export const githubAddressCanMatch: CanMatchFn = async (_route, segments) => {
   const router = inject(Router);
   // The question first, before anything is asked of GitHub: the address may be kept in the address bar for as long
   // as that takes.
-  const stripped = withoutQuestion(router);
+  const location = inject(Location);
+  const outletGroup = urlHasOutletGroup(router, location);
+  const questionParams = questionParamsOf(segments, !outletGroup);
+  const stripped = withoutQuestion(router, questionParams);
   if (stripped) {
+    stripQuestionFromBrowserAddress(router, location, questionParams);
     return stripped;
   }
   const check = inject(GithubAddressCheck);
   const state = inject(GithubAddressProblemState);
-  if (urlHasOutletGroup(router, inject(Location))) {
+  if (outletGroup) {
     state.problem.set({ kind: 'unsupported', reason: 'invalid-path-segment' });
     return true;
   }
   const typed = router.getCurrentNavigation()?.extractedUrl;
+  if (typed && Object.prototype.hasOwnProperty.call(typed.queryParams, 'ref')) {
+    // A `ref` the serializer left in the query: given twice, or beside a matrix `ref`. No one project.
+    state.problem.set({ kind: 'unsupported', reason: 'invalid-path-segment' });
+    return true;
+  }
   if (
     typed &&
     Object.prototype.hasOwnProperty.call(typed.queryParams, 'projectApi')
   ) {
     // Private registered projects are resolved by the authenticated API. Never
     // ask the anonymous manifest/default-branch reader about this address.
-    const address = readShortGithubAddress(paths(segments));
+    const address = readShortGithubAddress(paths(segments), githubRefOfSegments(segments));
     try {
       const selection = readProjectApiQuery(
         convertToParamMap(typed.queryParams),
@@ -194,10 +302,7 @@ export const githubAddressCanMatch: CanMatchFn = async (_route, segments) => {
         address.parts.github?.ref !== undefined
       )
         throw new Error('Invalid common route');
-      if (
-        !address.parts.isCanonical ||
-        segments.some((segment) => Object.keys(segment.parameters).length)
-      ) {
+      if (!address.parts.isCanonical || hasMatrixParameters(segments)) {
         return urlTreeOfPath(
           address.parts.canonicalPath,
           typed.queryParams,
@@ -214,16 +319,20 @@ export const githubAddressCanMatch: CanMatchFn = async (_route, segments) => {
     }
   }
   const decision = await check.decide(paths(segments), {
-    matrixParameters: segments.some(
-      (segment) => Object.keys(segment.parameters).length > 0,
-    ),
+    matrixParameters: hasMatrixParameters(segments),
+    ref: githubRefOfSegments(segments),
   });
   switch (decision.kind) {
     case 'redirect': {
-      return urlTreeOfPath(
-        decision.path,
-        typed?.queryParams ?? {},
-        typed?.fragment ?? null,
+      // Another spelling of the address (a legacy `/tree/<ref>/…`, `?ref=HEAD`, case, `.git`…) is REPLACED in the
+      // history by the canonical one: Back never returns to the old spelling.
+      return new RedirectCommand(
+        urlTreeOfPath(
+          decision.path,
+          typed?.queryParams ?? {},
+          typed?.fragment ?? null,
+        ),
+        { replaceUrl: true },
       );
     }
     case 'problem':

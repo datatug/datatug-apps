@@ -14,6 +14,22 @@
   --border-width: 0;
 }
 
+// The main call to action for a signed-in user with no projects: bottom-right of the empty state.
+.first-project-cta {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 16px 16px;
+
+  // On a narrow phone the label wraps inside the button instead of overflowing the card.
+  ion-button {
+    max-width: 100%;
+    white-space: normal;
+    --padding-top: 8px;
+    --padding-bottom: 8px;
+    height: auto;
+  }
+}
+
 .empty-project-visual {
   display: block;
   width: calc(100% - 40px);
@@ -26,7 +42,9 @@
   filter: grayscale(1);
 }
 
-.demo-options { padding: 8px 20px 16px; }
+.demo-options {
+  padding: 8px 20px 16px;
+}
 
 .demo-details {
   min-width: 0;
@@ -36,10 +54,15 @@
   align-items: center;
   padding: 20px 0;
 
-  & + & { border-top: 1px solid var(--ion-color-step-150, #e3e8ef); }
+  & + & {
+    border-top: 1px solid var(--ion-background-color-step-150, #e3e8ef);
+  }
 }
 
-.demo-overview, .demo-copy { min-width: 0; }
+.demo-overview,
+.demo-copy {
+  min-width: 0;
+}
 
 .demo-copy {
   h3 {
@@ -53,7 +76,7 @@
 
   p {
     margin: 0 0 14px;
-    color: var(--ion-color-step-600, #586779);
+    color: var(--dt-text-muted);
     font-size: 0.875rem;
     line-height: 1.55;
   }
@@ -97,7 +120,6 @@ ion-item-divider h3 {
   font-size: 0.85rem;
 }
 
-
 @container (min-width: 480px) {
   .demo-options {
     display: grid;
@@ -114,17 +136,60 @@ ion-item-divider h3 {
     gap: 16px;
   }
 
-  .demo-details + .demo-details { border-top: 0; }
-  .demo-visual { height: 130px; }
-  .demo-overview, .demo-copy { display: flex; flex: 1; flex-direction: column; }
-  .demo-summary { flex: 1; }
-  .demo-details ::ng-deep ion-button { align-self: flex-start; }
+  .demo-details + .demo-details {
+    border-top: 0;
+  }
+  .demo-visual {
+    height: 130px;
+  }
+  .demo-overview,
+  .demo-copy {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+  .demo-summary {
+    flex: 1;
+  }
+  .demo-details ::ng-deep ion-button {
+    align-self: flex-start;
+  }
 }
 
 @container (max-width: 479.98px) {
-  .demo-details { grid-template-columns: 88px minmax(0, 1fr); gap: 16px; }
-  .demo-options { padding-inline: 16px; }
-  .demo-copy h3 { font-size: 1rem; }
+  .demo-details {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 16px;
+  }
+  .demo-options {
+    padding-inline: 16px;
+  }
+  .demo-copy h3 {
+    font-size: 1rem;
+  }
 
-  .empty-project-visual { height: 90px; }
+  .empty-project-visual {
+    height: 90px;
+  }
+}
+
+// The pencil sketches are dark line art on white paper, drawn with multiply; on a dark surface invert them
+// to light lines (screen drops the now-black paper).
+:host-context(.ion-palette-dark) .empty-project-visual,
+:host-context(.ion-palette-dark) .demo-visual {
+  mix-blend-mode: screen;
+  filter: grayscale(1) invert(1);
+  // Pre-inverted so the loading placeholder reads dark after the filter (see image-placeholder.directive.ts).
+  --dt-img-placeholder-base: #f0f0f0;
+  --dt-img-placeholder-highlight: rgb(0 0 0 / 0.1);
+}
+
+// Read by assistive technology only; the skeleton rows themselves are aria-hidden.
+.skeleton-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

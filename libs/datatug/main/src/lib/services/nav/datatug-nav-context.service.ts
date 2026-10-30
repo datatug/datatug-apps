@@ -5,7 +5,8 @@ import {
 import { readProjectApiQuery } from '../../nav/project-api-routing';
 import { Injectable, inject } from '@angular/core';
 import { BehaviorSubject, Subscription } from 'rxjs';
-import { NavigationEnd, Router } from '@angular/router';
+import { ActivatedRouteSnapshot, NavigationEnd, Router } from '@angular/router';
+import { incidentProjectRouteScope } from '../../incidents/incident-navigation';
 import {
   distinctUntilChanged,
   distinctUntilKeyChanged,
@@ -75,6 +76,11 @@ function isStoreResultPath(path: string): boolean {
     segments[3] === 'result' &&
     !!segments[4]
   );
+}
+
+/** The query of a URL as typed, with its `?` (`/a/b?x#y` gives `?x`), or `''`. */
+function queryOf(url: string): string {
+  return /^[^?#]*(\?[^#]*)?/.exec(url)?.[1] ?? '';
 }
 
 /** The path of a URL as typed (`https://host/a/b?x#y` and `/a/b?x#y` both give `/a/b`). */
@@ -305,9 +311,18 @@ export class DatatugNavContextService {
     this.$currentEnvDbTable.next(undefined);
   }
 
-  public setCurrentEnvironment(id?: string): void {
+  /**
+   * Select the current environment. `persist: false` is for a default the app picked (a query page's first
+   * environment, the environment a saved result ran in): it selects the environment for this page without
+   * remembering it for the tab, so viewing one query never changes the environment every later query starts in.
+   * Only an environment the visitor chose, or one the address names, is remembered.
+   */
+  public setCurrentEnvironment(
+    id?: string,
+    options?: { readonly persist?: boolean },
+  ): void {
     // console.log('DatatugNavContextService.setCurrentEnvironment()', id);
-    if (id) {
+    if (id && options?.persist !== false) {
       this.persistLastEnvId(id);
     }
     if (this.$currentEnv.value?.id === id) {
@@ -369,18 +384,23 @@ export class DatatugNavContextService {
    */
   private locationOf(rawUrl: string): IAddressedLocation {
     const path = pathOf(rawUrl);
-    const parsed = parseProjectUrl(path);
+    // With its query: a GitHub project's `?ref=` is part of which project the address names.
+    const parsed = parseProjectUrl(path + queryOf(rawUrl));
     if (startsWithProjectSegment(rawUrl)) {
       if (parsed.ok) {
-        let leaf = this.router.routerState?.snapshot?.root;
-        while (leaf?.firstChild) {
-          leaf = leaf.firstChild;
-        }
-        if (
-          leaf?.paramMap.get('projectId') === parsed.projectId &&
-          leaf.paramMap.get('storeId') === parsed.storeId
-        ) {
-          return parsed;
+        let route: ActivatedRouteSnapshot | undefined =
+          this.router.routerState?.snapshot?.root;
+        while (route) {
+          // Child pages can reuse storeId for their own records (Incidents
+          // do). The opened project ancestor, not a shadowable leaf, owns
+          // the identity. A holding route still has no matching ancestor.
+          if (
+            route.paramMap?.get('projectId') === parsed.projectId &&
+            route.paramMap.get('storeId') === parsed.storeId
+          ) {
+            return parsed;
+          }
+          route = route.firstChild ?? undefined;
         }
       }
       return { rest: '' };
@@ -424,7 +444,14 @@ export class DatatugNavContextService {
         this.$currentEnvDbTable.next(undefined);
         return;
       }
-      this.processEnvironment(where.rest);
+      if (/^\/incidents(?:\/|$)/.test(where.rest)) {
+        const scope = incidentProjectRouteScope(rawUrl);
+        // Incident scope is URL authority, never a saved environment from a
+        // prior visit. It must name this opened project and the same agent.
+        this.setCurrentEnvironment(scope?.environment);
+      } else {
+        this.processEnvironment(where.rest);
+      }
       this.processEnvDb(where.rest);
       this.processEnvDbTable(
         where.rest,

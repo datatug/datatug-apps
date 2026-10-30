@@ -9,8 +9,12 @@ import {
   UrlSegmentGroup,
   UrlTree,
 } from '@angular/router';
-import { PRODUCT_PROFILE } from '@datatug/product-profiles';
-import { hasOutletGroup } from '@datatug/project-address';
+import { PRODUCT_PROFILE, tabStorage } from '@datatug/product-profiles';
+import {
+  DEMO_PROJECT_REF,
+  hasOutletGroup,
+  projectUrl,
+} from '@datatug/project-address';
 import { cliChatCapability } from './cli-chat-capability';
 import {
   DEMO_HANDOFF_KEY,
@@ -36,7 +40,8 @@ import recordsetcompareLock from '../../recordsetcompare-lock.json';
 
 // The places a hand-off from the sites lands: datatug.io's "Ask DataTug" button opens `/demo`, and the project's
 // `start-chat` page (founder ruling 2026-10-03, design demo-as-github-project.md 3.1) is the confirmation page that
-// takes the question after `#`. Until the live demo can answer a question, both show one holding page instead of
+// takes the question after `#`. `/demo` without a question opens the demo project (founder 2026-10-23). Until the live
+// demo can answer a question, a question on either shows one holding page instead of
 // failing to match any route, which opens Sentry's crash-report dialog and loses the visitor's question. No flag and
 // no sign-in. demo-handoff-capture.ts explains how the question is taken out of the address bar before analytics
 // starts, and which addresses may show it back (isTrustedHandoff: `/demo` and the demo project's own start-chat;
@@ -44,10 +49,12 @@ import recordsetcompareLock from '../../recordsetcompare-lock.json';
 // other path is matched exactly as before.
 //
 // What each address gets (demo-handoff-asked.ts decides, from what index.html kept of the query):
-//   - `/demo`: the page, always.
-//   - `/project/github.com/<owner>/<repo>[/tree/<ref>[/<dir>…]/-]/start-chat`: the page, always (with a question
-//     or without: nothing to confirm is still a page that says so).
-//   - `/project/github.com/<owner>/<repo>[/tree/<ref>/-]/chat` that arrived with a question (`msg`, or `q`; the old
+//   - `/demo` and `/demo/start` (the demo's short opening address, founder 2026-10-24; one hand-off, identical
+//     behaviour): without a question a replacing redirect to the demo project, with one the page.
+//   - `/project/github.com/<owner>/<repo>[/<dir>…/-]/start-chat[?ref=<ref>]` (and the legacy
+//     `…/<repo>/tree/<ref>[/<dir>…]/-/start-chat`): the page, always (with a question or without: nothing to confirm
+//     is still a page that says so).
+//   - `/project/github.com/<owner>/<repo>[/<dir>…/-]/chat[?ref=<ref>]` (and the legacy `…/tree/<ref>[/<dir>…]/-/chat`) that arrived with a question (`msg`, or `q`; the old
 //     hand-off address): moved, replacing it, to the start-chat address of the same project, with no question in it.
 //     Without a question it is the chat page of that project, opened at its short address like every other page of
 //     it (the short project route, in the datatug-main routes). `/chat` never reads a question.
@@ -82,12 +89,19 @@ export const legacyChinookDemoMatcher = (
     names[3] !== 'chinook-demo'
   )
     return null;
+  // A `?ref=` (inside the router, the repository segment's matrix parameter `ref`) other than the default branch is
+  // another version of that repository, never the alias; `?ref=HEAD` is the default branch spelled out.
+  const ref = segments[3].parameters['ref'];
+  if (ref !== undefined && ref !== 'HEAD') return null;
   const rest = names.slice(4);
   if (rest[0] === 'tree' && segments[5]?.path !== 'HEAD') return null;
   if (
     !(
       rest.length === 0 ||
       (rest.length === 1 && (rest[0] === 'chat' || rest[0] === 'start-chat')) ||
+      (rest.length === 2 &&
+        rest[0] === '-' &&
+        (rest[1] === 'chat' || rest[1] === 'start-chat')) ||
       (rest.length === 2 && rest[0] === 'tree' && rest[1] === 'head') ||
       (rest.length === 4 &&
         rest[0] === 'tree' &&
@@ -100,7 +114,10 @@ export const legacyChinookDemoMatcher = (
   return { consumed: segments };
 };
 
-/** The site's historic short folder spelling names only this one shared project. */
+/**
+ * The site's historic folder/start-chat spelling (`…/demo-project-1/start-chat`, no `/-/`) names only this one shared
+ * project. (`…/demo-project-1` itself is the canonical address now, founder 2026-10-23, and opens as any project.)
+ */
 export const canonicalDemoShortMatcher = (
   segments: UrlSegment[],
   group: UrlSegmentGroup,
@@ -111,13 +128,13 @@ export const canonicalDemoShortMatcher = (
   )
     return null;
   const names = segments.map((segment) => segment.path.toLowerCase());
-  if (names.length !== 5 && names.length !== 6) return null;
+  if (names.length !== 6) return null;
   if (
     names.slice(0, 5).join('/') !==
     'project/github.com/datatug/datatug-demo-project/demo-project-1'
   )
     return null;
-  if (names.length === 6 && names[5] !== 'start-chat') return null;
+  if (names[5] !== 'start-chat') return null;
   return { consumed: segments };
 };
 
@@ -140,7 +157,7 @@ export const redirectLegacyChinookDemo: CanMatchFn = (_route, segments) => {
         ] !== 'string'
       ) {
         try {
-          const saved = sessionStorage.getItem(DEMO_HANDOFF_KEY) ?? '';
+          const saved = tabStorage()?.getItem(DEMO_HANDOFF_KEY) ?? '';
           const split = saved.indexOf('?');
           if (
             split >= 0 &&
@@ -171,24 +188,30 @@ export const redirectLegacyChinookDemo: CanMatchFn = (_route, segments) => {
     page === 'chat' || page === 'start-chat'
       ? ['-', asked ? 'start-chat' : page]
       : [];
-  const destination = urlTreeOfSegments([
-    'project',
-    'github.com',
-    'datatug',
-    'datatug-demo-project',
-    'tree',
-    'HEAD',
-    'demo-project-1',
-    ...suffix,
-  ]);
+  // The folder/start-chat alias is of this same repository: its `?ref=` (the repository segment's matrix parameter)
+  // names the version and is carried over (review of eb9f5b26, 2). The Chinook alias never has one other than HEAD.
+  const destination = urlTreeOfSegments(
+    [
+      'project',
+      'github.com',
+      'datatug',
+      'datatug-demo-project',
+      'demo-project-1',
+      ...suffix,
+    ],
+    segments[3]?.parameters['ref'],
+  );
   if (suffix.length) {
-    const canonicalPath = inject(Router).serializeUrl(destination);
+    // The key is the path alone: a `?ref=` stays in the address, not in the kept question.
+    const canonicalPath = inject(Router)
+      .serializeUrl(destination)
+      .split('?')[0];
     let search = (window as unknown as Record<string, unknown>)[
       DEMO_HANDOFF_STASH
     ];
     if (typeof search !== 'string' || !searchAsksQuestion(search)) {
       try {
-        const saved = sessionStorage.getItem(DEMO_HANDOFF_KEY) ?? '';
+        const saved = tabStorage()?.getItem(DEMO_HANDOFF_KEY) ?? '';
         const split = saved.indexOf('?');
         const stored = split < 0 ? [] : routeSegments(saved.slice(0, split));
         if (
@@ -208,7 +231,7 @@ export const redirectLegacyChinookDemo: CanMatchFn = (_route, segments) => {
       (window as unknown as Record<string, unknown>)[DEMO_HANDOFF_STASH] =
         search;
       try {
-        sessionStorage.setItem(DEMO_HANDOFF_KEY, canonicalPath + search);
+        tabStorage()?.setItem(DEMO_HANDOFF_KEY, canonicalPath + search);
       } catch {
         /* A blocked store still permits this page-load hand-off. */
       }
@@ -228,9 +251,20 @@ export const datatugProfileOnly = (): boolean =>
  * The URL tree of an address built from its decoded segments, not parsed from a string: the router's parser reads
  * `(` as the start of an outlet group and `//` as a boundary, and the serializer encodes each segment again.
  */
-function urlTreeOfSegments(segments: readonly string[]): UrlTree {
+function urlTreeOfSegments(
+  segments: readonly string[],
+  ref?: string,
+): UrlTree {
+  // `ref`: the GitHub project's `?ref=`, inside the router the repository segment's matrix parameter (index 3).
+  // `HEAD` is the default branch spelled out: the address has no ref (founder 2026-10-23).
   const primary = new UrlSegmentGroup(
-    segments.map((segment) => new UrlSegment(segment, {})),
+    segments.map(
+      (segment, i) =>
+        new UrlSegment(
+          segment,
+          i === 3 && ref !== undefined && ref !== 'HEAD' ? { ref } : {},
+        ),
+    ),
     {},
   );
   const root = new UrlSegmentGroup([], { primary });
@@ -239,7 +273,8 @@ function urlTreeOfSegments(segments: readonly string[]): UrlTree {
 }
 
 /**
- * `canMatch` of the hand-off route: under the DataTug profile the page for `/demo` and for a start-chat address, a
+ * `canMatch` of the hand-off route: under the DataTug profile a replacing redirect to the demo project for `/demo`
+ * without a question, the page for `/demo` with one and for a start-chat address, a
  * replacing redirect to start-chat for an old project chat address that arrived with a question, and no match (the
  * router goes on to the project routes) for a project chat address without one; under every other profile, the root.
  */
@@ -256,10 +291,17 @@ export const handoffOrRoot: CanMatchFn = (_route, segments) => {
       router.getCurrentNavigation()?.extractedUrl.queryParams ?? {},
     ),
   );
+  if (decision.kind === 'open-demo-project')
+    return new RedirectCommand(
+      router.parseUrl(projectUrl(DEMO_PROJECT_REF) + decision.search),
+      { replaceUrl: true },
+    );
   if (decision.kind === 'move-to-start-chat')
-    return new RedirectCommand(urlTreeOfSegments(decision.segments), {
-      replaceUrl: true,
-    });
+    return new RedirectCommand(
+      // The ref names the project: it stays (review of eb9f5b26, 1).
+      urlTreeOfSegments(decision.segments, segments[3]?.parameters['ref']),
+      { replaceUrl: true },
+    );
   return decision.kind === 'page';
 };
 
@@ -455,3 +497,13 @@ export const routes: Routes = [
     redirectTo: '/',
   },
 ];
+
+/**
+ * Last of all, after the auth routes (main.ts): any address no route answers (`/my/profile`, a mistyped path) is a
+ * friendly 404, never NG04002 and Sentry's crash dialog. A project address has its own project-scoped 404 (datatug-main).
+ */
+export const notFoundRoute: Routes[number] = {
+  path: '**',
+  loadComponent: () =>
+    import('@sneat/datatug-main').then((m) => m.loadNotFoundPage()),
+};

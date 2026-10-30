@@ -3,6 +3,7 @@ import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
 import { ENABLE_EMPTY_SHELL_PAGES } from '../../../core/feature-flags';
 import {
+  IonBadge,
   IonButton,
   IonButtons,
   IonIcon,
@@ -27,15 +28,33 @@ import {
   IProjectContext,
   parseProjectUrl,
 } from '../../../nav/nav-models';
-import { isSharedProjectRef } from '../../../core/project-context';
 import { incidentContextQueryParams } from '../../../incidents/incident-route-context';
+import {
+  incidentPageQueryParams,
+  incidentProjectRefFromUrl,
+  incidentProjectRouteScope,
+} from '../../../incidents/incident-navigation';
 import { PRODUCT_PROFILE } from '@datatug/product-profiles';
-import { projectPageHref } from '../../../nav/project-page-href';
+import {
+  projectPageHref,
+  projectRouterCommands,
+  type ProjectRouterCommand,
+} from '../../../nav/project-page-href';
 import { isCanonicalPublicDemo } from '../../../detective/public-scenario-catalog';
 import { addIcons } from 'ionicons';
-import { chatbubblesOutline, warningOutline } from 'ionicons/icons';
+import {
+  briefcaseOutline,
+  chatbubblesOutline,
+  idCardOutline,
+  warningOutline,
+} from 'ionicons/icons';
 
-addIcons({ chatbubblesOutline, warningOutline });
+addIcons({
+  briefcaseOutline,
+  chatbubblesOutline,
+  idCardOutline,
+  warningOutline,
+});
 
 interface IProjectTopLevelPage {
   path: ProjectTopLevelPage;
@@ -48,7 +67,13 @@ interface IProjectTopLevelPage {
 @Component({
   selector: 'sneat-datatug-project-menu-top',
   templateUrl: './project-menu-top.component.html',
+  // Each item sits in its own ion-menu-toggle, so the shared `.last-child-no-border`
+  // (ion-item:last-child) would match every item; drop the line under the last one only.
+  styles: [
+    'ion-menu-toggle:last-of-type > ion-item { --border-width: 0; --inner-border-width: 0; }',
+  ],
   imports: [
+    IonBadge,
     IonItem,
     IonMenuToggle,
     RouterLink,
@@ -94,23 +119,42 @@ export class ProjectMenuTopComponent implements OnDestroy {
   // Signal mirror of the plain `project` field so the computed above
   // recomputes on context change (zoneless: plain fields notify nothing).
   private readonly currentProjectId = signal<string | undefined>(undefined);
+  private readonly currentUrl = signal('');
   // Context carry-over from the retired sidebar card: link the incident list
   // to the active store/project/environment scope when all three are known.
   protected readonly incidentQueryParams = computed(() => {
+    const currentUrl = this.currentUrl();
+    if (incidentProjectRefFromUrl(currentUrl)) {
+      const explicit = incidentProjectRouteScope(currentUrl);
+      return incidentPageQueryParams(
+        currentUrl,
+        explicit
+          ? incidentContextQueryParams({
+              agentStoreId: explicit.agentStoreId,
+              scope: explicit,
+            })
+          : undefined,
+      );
+    }
     const agentStoreId = this.currentStoreId();
     const project = this.currentProjectId();
     const environment = this.currentEnvironment()?.id;
-    if (!agentStoreId || !project || !environment) {
-      return undefined;
-    }
-    return incidentContextQueryParams({
-      agentStoreId,
-      scope: {
-        storeId: project,
-        project,
-        environment,
-      },
-    });
+    const scope =
+      agentStoreId && project && environment
+        ? incidentContextQueryParams({
+            agentStoreId,
+            scope: {
+              storeId: project,
+              project,
+              environment,
+            },
+          })
+        : undefined;
+    const projectRef = this.project?.ref;
+    return incidentPageQueryParams(
+      projectRef ? projectPageHref(projectRef, 'incidents') : '/incidents',
+      scope,
+    );
   });
 
   // Widgets, Tags and DB models are empty-shell pages — see
@@ -146,6 +190,10 @@ export class ProjectMenuTopComponent implements OnDestroy {
     },
     ...ProjectMenuTopComponent.sortProjectPages([
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
+      { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
+      { path: 'watch', title: 'Watch', icon: 'eye-outline' },
+      { path: 'incidents', title: 'Incidents', icon: 'warning-outline' },
+      { path: 'work', title: 'Work items', icon: 'briefcase-outline' },
       {
         path: 'sessions',
         title: 'Sessions',
@@ -155,6 +203,11 @@ export class ProjectMenuTopComponent implements OnDestroy {
         path: 'chat',
         title: 'Chat',
         icon: 'chatbubbles-outline',
+      },
+      {
+        path: 'cards',
+        title: 'Cards',
+        icon: 'id-card-outline',
       },
       {
         path: 'checks',
@@ -173,18 +226,11 @@ export class ProjectMenuTopComponent implements OnDestroy {
         count: (proj) => proj?.boards?.length,
       },
       {
-        path: 'entities',
-        title: 'Entities',
-        icon: 'book-outline',
-        count: (proj) => proj?.entities?.length,
-      },
-      {
         path: 'meanings',
         title: 'Meanings',
         icon: 'book-outline',
       },
       {
-
         path: 'servers',
         title: 'Servers',
         icon: 'server-outline',
@@ -232,9 +278,8 @@ export class ProjectMenuTopComponent implements OnDestroy {
 
   constructor() {
     const syncSession = () => {
-      const parsed = this.router
-        ? parseProjectUrl(this.router.url.split('?')[0])
-        : undefined;
+      this.currentUrl.set(this.router?.url || location.href);
+      const parsed = this.router ? parseProjectUrl(this.router.url) : undefined;
       this.inSessionWorkspace.set(
         !!parsed?.ok && /^\/sessions\/[^/]+(?:\/|$)/.test(parsed.rest),
       );
@@ -294,17 +339,12 @@ export class ProjectMenuTopComponent implements OnDestroy {
     return isCanonicalPublicDemo(this.project?.ref);
   }
 
-  incidentsProjectRoute(): UrlTree | string {
+  incidentsProjectRoute(): ProjectRouterCommand[] {
     const projectRef = this.project?.ref;
-    if (
-      (isCanonicalPublicDemo(projectRef) ||
-        (projectRef && isSharedProjectRef(projectRef))) &&
-      this.router &&
-      projectRef
-    ) {
-      return this.router.parseUrl(projectPageHref(projectRef, 'incidents'));
+    if (projectRef) {
+      return projectRouterCommands(projectPageHref(projectRef, 'incidents'));
     }
-    return '/incidents';
+    return ['/incidents'];
   }
 
   projectPageRoute(page: ProjectTopLevelPage): UrlTree | string {
@@ -323,9 +363,12 @@ export class ProjectMenuTopComponent implements OnDestroy {
           'quick-search',
           'queries',
           'checks',
+          'watch',
           'detective',
+          'work',
           'sessions',
           'boards',
+          'cards',
         ].includes(page))
     )
       return false;

@@ -7,6 +7,7 @@ import {
   NavigationEnd,
   NavigationError,
   provideRouter,
+  RedirectCommand,
   Router,
   Routes,
   UrlSegment,
@@ -49,7 +50,18 @@ const segments = (path: string): UrlSegment[] =>
   path
     .split('/')
     .filter(Boolean)
-    .map((p) => new UrlSegment(decodeURIComponent(p), {}));
+    .map((p) => {
+      // `name;ref=value`: the matrix parameter the app's URL serializer makes of a GitHub project's `?ref=`.
+      const [name, ...params] = p.split(';');
+      return new UrlSegment(
+        decodeURIComponent(name),
+        Object.fromEntries(
+          params.map(
+            (kv) => kv.split('=').map(decodeURIComponent) as [string, string],
+          ),
+        ),
+      );
+    });
 
 describe('githubProjectMatcher', () => {
   const run = (path: string) =>
@@ -176,12 +188,15 @@ describe('the routes as registered', () => {
     expect(old?.redirectTo).toBeUndefined();
   });
 
-  it('guards the shared project route and exposes Meanings, Shipping, Boards, Incident, query, Check, Detective and session children', () => {
+  it('guards the shared project route and exposes Meanings, Shipping, Boards, Watch, Incident, query, Check, Detective and session children', () => {
     const shared = datatugRoutes.find(
       (r) => r.path === 'space/:spaceId/store/:storeId/project/:projectId',
     );
     expect(shared?.canMatch).toHaveLength(1);
     expect(shared?.children?.map((r) => r.path)).toEqual([
+      'watch/new',
+      'watch/:watchId',
+      'watch',
       'quick-search',
       'tags',
       'search-schema/:dbModelId',
@@ -192,25 +207,53 @@ describe('the routes as registered', () => {
       'meanings/field',
       '',
       'overview',
+      'environments',
+      'sources/:sourceId',
       'shipping',
       'boards/new',
       'board/:board',
       'board',
+      'cards/new',
+      'card/:cardId',
+      'card',
+      'cards',
       'boards',
+      'walkthrough/:walkthroughId',
+      'walkthrough/:walkthroughId/:chapterId',
       'sessions',
+      'work/new',
+      'work/:workItemId',
+      'work',
       'incidents',
       'queries',
       'checks',
       'detective',
       'query',
     ]);
+    const childPaths = shared?.children?.map((route) => route.path) ?? [];
+    const watchPaths = childPaths.filter(
+      (path) => path === 'watch' || path?.startsWith('watch/'),
+    );
+    expect(watchPaths).toEqual(['watch/new', 'watch/:watchId', 'watch']);
+    expect(new Set(watchPaths).size).toBe(watchPaths.length);
     expect(
-      ['', 'overview', 'shipping'].every((path) =>
-        typeof shared?.children?.find((route) => route.path === path)?.loadComponent === 'function'),
+      ['', 'overview', 'sources/:sourceId'].every(
+        (path) =>
+          typeof shared?.children?.find((route) => route.path === path)
+            ?.loadComponent === 'function',
+      ),
     ).toBe(true);
-    expect(shared?.children?.find((route) => route.path === 'query')?.children?.map((r) => r.path)).toEqual([
-      ':queryId',
-    ]);
+    expect(
+      shared?.children?.find((route) => route.path === 'shipping'),
+    ).toMatchObject({
+      pathMatch: 'full',
+      redirectTo: 'sources/shipping-working-copy',
+    });
+    expect(
+      shared?.children
+        ?.find((route) => route.path === 'query')
+        ?.children?.map((r) => r.path),
+    ).toEqual([':queryId']);
     expect(shared?.loadChildren).toBeUndefined();
     expect(shared?.redirectTo).toBeUndefined();
   });
@@ -221,8 +264,11 @@ describe('the routes as registered', () => {
         .filter((r) => !githubProjectRoutes.includes(r))
         .map((r) => r.path),
     ).toEqual([
+      'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
+      'stories/:storyId/v/:revision/cases/:chapter',
+      'my/work',
       'new-project',
       'github/callback',
       '',
@@ -256,6 +302,7 @@ describe('navigating to a short address', () => {
       profile?: keyof typeof PRODUCT_PROFILES;
       lookup?: unknown;
       summaryResult?: () => unknown;
+      children?: Routes;
     } = {},
   ) {
     branch = vi.fn(
@@ -271,11 +318,14 @@ describe('navigating to a short address', () => {
       {
         ...githubProjectRoutes[1],
         loadChildren: () =>
-          [
+          options.children ??
+          ([
             { path: 'chat', component: PageStub },
             { path: 'queries', component: PageStub },
+            { path: 'quick-search', component: PageStub },
+            { path: 'query', component: PageStub },
             { path: '', component: PageStub },
-          ] as Routes,
+          ] as Routes),
       },
       { path: 'store/:storeId/project/:projectId/chat', component: LegacyStub },
       { path: 'store/:storeId/project/:projectId', component: LegacyStub },
@@ -309,11 +359,59 @@ describe('navigating to a short address', () => {
       component: leaf.component,
       storeId: leaf.paramMap.get('storeId'),
       projectId: leaf.paramMap.get('projectId'),
+      routePath: leaf.routeConfig?.path,
       problem: TestBed.inject(GithubAddressProblemState).problem(),
     };
   }
 
   beforeEach(() => TestBed.resetTestingModule());
+
+  it.each([
+    ['/project/github.com/o/r;ref=feature%2Fx/d', 'r@o@d@feature/x'],
+    ['/project/github.com/o/r;ref=feature%2Fx/d/-/queries', 'r@o@d@feature/x'],
+    ['/project/github.com/o/r;ref=v1/d', 'r@o@d@v1'],
+  ])(
+    '%s opens at its own address, with no redirect (founder 2026-10-23)',
+    async (url, projectId) => {
+      const result = await visit(url);
+      expect(result.url).toBe(url);
+      expect(result.projectId).toBe(projectId);
+    },
+  );
+
+  it.each([
+    [
+      '/project/github.com/datatug/datatug-demo-project;ref=project-cards/demo-project-1/-/card/customer',
+      'card/:cardId',
+    ],
+    [
+      '/project/github.com/datatug/datatug-demo-project;ref=project-cards/demo-project-1/-/cards/new',
+      'cards/new',
+    ],
+    [
+      '/project/github.com/datatug/datatug-demo-project;ref=project-cards/demo-project-1/-/cards',
+      'cards',
+    ],
+    [
+      '/project/github.com/datatug/datatug-demo-project;ref=project-cards/demo-project-1/-/board/shipping',
+      'board/:board',
+    ],
+    ['/project/github.com/datatug/chinook-demo/card/customer', 'card/:cardId'],
+  ])(
+    '%s reaches the %s page of the real project routes',
+    async (url, routePath) => {
+      const { datatugProjectRoutes } = await import('./datatug-routing-proj');
+      const stub = (routes: Routes): Routes =>
+        routes.map((r) =>
+          r.redirectTo !== undefined
+            ? r
+            : { path: r.path, data: r.data, component: PageStub },
+        );
+      const result = await visit(url, { children: stub(datatugProjectRoutes) });
+      expect(result.ok).toBe(true);
+      expect(result.routePath).toBe(routePath);
+    },
+  );
 
   it.each([
     ['/project/github.com/datatug/chinook-demo', 'chinook-demo@datatug@'],
@@ -322,12 +420,9 @@ describe('navigating to a short address', () => {
       '/project/github.com/datatug/chinook-demo/queries',
       'chinook-demo@datatug@',
     ],
-    [
-      '/project/github.com/o/r/tree/HEAD/demo-project-1/-/chat',
-      'r@o@demo-project-1',
-    ],
-    ['/project/github.com/o/r/tree/HEAD/datatug', 'r@o'],
-    ['/project/github.com/o/r/tree/v1.0.0/-/queries', 'r@o@@v1.0.0'],
+    ['/project/github.com/o/r/demo-project-1/-/chat', 'r@o@demo-project-1'],
+    ['/project/github.com/o/r/datatug', 'r@o'],
+    ['/project/github.com/o/r;ref=v1.0.0/queries', 'r@o@@v1.0.0'],
   ])(
     '%s opens the project pages as children, with storeId and projectId %s',
     async (url, projectId) => {
@@ -341,20 +436,30 @@ describe('navigating to a short address', () => {
   );
 
   it('cold-opens a private Cloud address without anonymous manifest or branch reads', async () => {
-    const result = await visit('/project/github.com/o/r/tree/HEAD/folder/-/queries?projectApi=cloud&branch=work', {
-      summaryResult: () => throwError(() => new Error('private repository')),
-    });
+    const result = await visit(
+      '/project/github.com/o/r/folder/-/queries?projectApi=cloud&branch=work',
+      {
+        summaryResult: () => throwError(() => new Error('private repository')),
+      },
+    );
     expect(result.component).toBe(PageStub);
     expect(result.projectId).toBe('r@o@folder');
     expect(summary).not.toHaveBeenCalled();
     expect(branch).not.toHaveBeenCalled();
   });
-  it.each(['projectApi=other&branch=work', 'projectApi=cloud', 'projectApi=cloud&projectApi=local&branch=work'])('refuses malformed Cloud transport %s without anonymous fallback', async (query) => {
-    const result = await visit(`/project/github.com/o/r/queries?${query}`);
-    expect(result.component).toBe(ProblemStub);
-    expect(summary).not.toHaveBeenCalled();
-    expect(branch).not.toHaveBeenCalled();
-  });
+  it.each([
+    'projectApi=other&branch=work',
+    'projectApi=cloud',
+    'projectApi=cloud&projectApi=local&branch=work',
+  ])(
+    'refuses malformed Cloud transport %s without anonymous fallback',
+    async (query) => {
+      const result = await visit(`/project/github.com/o/r/queries?${query}`);
+      expect(result.component).toBe(ProblemStub);
+      expect(summary).not.toHaveBeenCalled();
+      expect(branch).not.toHaveBeenCalled();
+    },
+  );
 
   it('the old form opens as before, with no redirect and no question asked of GitHub', async () => {
     const result = await visit(
@@ -382,18 +487,15 @@ describe('navigating to a short address', () => {
         '/project/github.com/o/r.git/queries?order-tags-by=count',
         '/project/github.com/o/r/queries?order-tags-by=count',
       ],
-      [
-        '/project/github.com/o/r/tree/HEAD/-/chat?x=1',
-        '/project/github.com/o/r/chat?x=1',
-      ],
-      ['/project/github.com/o/r/tree/HEAD', '/project/github.com/o/r'],
+      ['/project/github.com/o/r/chat?x=1', '/project/github.com/o/r/chat?x=1'],
+      ['/project/github.com/o/r', '/project/github.com/o/r'],
       [
         '/project/github.com/o/r/blob/v1/dir/datatug-project.json',
-        '/project/github.com/o/r/tree/v1/dir',
+        '/project/github.com/o/r;ref=v1/dir',
       ],
       [
-        '/project/github.com/o/r/tree/main/dir/-/chat?a=1&a=2#f',
-        '/project/github.com/o/r/tree/HEAD/dir/-/chat?a=1&a=2#f',
+        '/project/github.com/o/r;ref=main/dir/-/chat?a=1&a=2#f',
+        '/project/github.com/o/r/dir/-/chat?a=1&a=2#f',
       ],
     ])('%s -> %s', async (typed, canonical) => {
       const result = await visit(typed);
@@ -428,13 +530,16 @@ describe('navigating to a short address', () => {
         '/project/github.com/datatug/chinook-demo/Queries',
         '/project/github.com/datatug/chinook-demo/queries',
       ],
-    ])('%s -> %s, through one redirect, never to a route that matches nothing', async (typed, canonical) => {
-      const result = await visit(typed);
-      expect(result.ok).toBe(true);
-      expect(result.url).toBe(canonical);
-      expect(result.component).toBe(PageStub);
-      expect(result.projectId).toBe('chinook-demo@datatug@');
-    });
+    ])(
+      '%s -> %s, through one redirect, never to a route that matches nothing',
+      async (typed, canonical) => {
+        const result = await visit(typed);
+        expect(result.ok).toBe(true);
+        expect(result.url).toBe(canonical);
+        expect(result.component).toBe(PageStub);
+        expect(result.projectId).toBe('chinook-demo@datatug@');
+      },
+    );
   });
 
   describe('a folder with parentheses stays that folder through a redirect (review minor 3)', () => {
@@ -443,7 +548,7 @@ describe('navigating to a short address', () => {
         '/project/github.com/Acme/demo/tree/HEAD/a%28b%29/-/queries',
       );
       expect(result.url).toBe(
-        '/project/github.com/acme/demo/tree/HEAD/a%28b%29/-/queries',
+        '/project/github.com/acme/demo/a%28b%29/-/queries',
       );
       expect(result.component).toBe(PageStub);
       expect(result.projectId).toBe('demo@acme@a(b)');
@@ -451,10 +556,10 @@ describe('navigating to a short address', () => {
 
     it('a default-branch redirect, query and fragment kept', async () => {
       const result = await visit(
-        '/project/github.com/o/r/tree/main/a%28b%29/-/queries?x=1#f',
+        '/project/github.com/o/r;ref=main/a%28b%29/-/queries?x=1#f',
       );
       expect(result.url).toBe(
-        '/project/github.com/o/r/tree/HEAD/a%28b%29/-/queries?x=1#f',
+        '/project/github.com/o/r/a%28b%29/-/queries?x=1#f',
       );
       expect(result.component).toBe(PageStub);
       expect(result.projectId).toBe('r@o@a(b)');
@@ -476,12 +581,15 @@ describe('navigating to a short address', () => {
   it.each([
     ['/project/github.com/o/r/', '/project/github.com/o/r'],
     ['/project/github.com/o/r/chat/', '/project/github.com/o/r/chat'],
-  ])('a trailing slash (%s) is dropped by the router: the canonical address %s opens, with no second navigation', async (typed, canonical) => {
-    const result = await visit(typed);
-    expect(result.url).toBe(canonical);
-    expect(result.component).toBe(PageStub);
-    expect(result.projectId).toBe('r@o@');
-  });
+  ])(
+    'a trailing slash (%s) is dropped by the router: the canonical address %s opens, with no second navigation',
+    async (typed, canonical) => {
+      const result = await visit(typed);
+      expect(result.url).toBe(canonical);
+      expect(result.component).toBe(PageStub);
+      expect(result.projectId).toBe('r@o@');
+    },
+  );
 
   describe('what is not supported shows a page that says so, at the address as typed', () => {
     it.each([
@@ -501,12 +609,12 @@ describe('navigating to a short address', () => {
     });
 
     it('no project file: "No DataTug project here"', async () => {
-      const result = await visit('/project/github.com/o/r/tree/feature/x', {
+      const result = await visit('/project/github.com/o/r;ref=feature/x', {
         summaryResult: () =>
           throwError(() => new GithubProjectNotFoundError('x', 'missing')),
       });
       expect(result.component).toBe(ProblemStub);
-      expect(result.url).toBe('/project/github.com/o/r/tree/feature/x');
+      expect(result.url).toBe('/project/github.com/o/r;ref=feature/x');
       expect(result.problem).toEqual({
         kind: 'not-found',
         owner: 'o',
@@ -519,13 +627,73 @@ describe('navigating to a short address', () => {
   });
 
   it('a refused default-branch lookup leaves the address as typed, tells the visit, and opens the project', async () => {
-    const result = await visit('/project/github.com/o/r/tree/main/dir/-/chat', {
+    const result = await visit('/project/github.com/o/r;ref=main/dir/-/chat', {
       lookup: { kind: 'refused' },
     });
-    expect(result.url).toBe('/project/github.com/o/r/tree/main/dir/-/chat');
+    expect(result.url).toBe('/project/github.com/o/r;ref=main/dir/-/chat');
     expect(result.component).toBe(PageStub);
     expect(result.projectId).toBe('r@o@dir@main');
     expect(notice).toHaveBeenCalledWith('o', 'r', 'main');
+  });
+
+  describe('Quick Search owns q while chat questions remain private', () => {
+    it.each([
+      [
+        '/project/github.com/acme/demo/quick-search?q=customer&msg=private',
+        '/project/github.com/acme/demo/quick-search?q=customer',
+      ],
+      [
+        '/project/github.com/acme/demo;ref=main/dir/-/quick-search?q=customer',
+        '/project/github.com/acme/demo/dir/-/quick-search?q=customer',
+      ],
+      [
+        '/PROJECT/GITHUB.COM/acme/demo/QUICK-SEARCH?q=customer',
+        '/project/github.com/acme/demo/quick-search?q=customer',
+      ],
+    ])(
+      'preserves actual query through the real guard: %s',
+      async (from, to) => {
+        const result = await visit(from);
+        expect(result.url).toBe(to);
+        expect(result.component).toBe(PageStub);
+        const router = TestBed.inject(Router);
+        await router.navigateByUrl(
+          '/project/github.com/acme/demo/quick-search?q=order',
+        );
+        expect(router.url).toBe(
+          '/project/github.com/acme/demo/quick-search?q=order',
+        );
+      },
+    );
+    it('preserves q on a registered cloud project without probing anonymous GitHub', async () => {
+      const url =
+        '/project/github.com/o/r/folder/-/quick-search?projectApi=cloud&branch=work&q=customer&msg=private';
+      const result = await visit(url);
+      expect(result.url).toBe(url.replace('&msg=private', ''));
+      expect(summary).not.toHaveBeenCalled();
+      expect(branch).not.toHaveBeenCalled();
+    });
+    it('retains q and required queryType at the exact unsaved editor through real route normalization', async () => {
+      const address = '/project/github.com/acme/demo/sql-lessons/-/query?' + new URLSearchParams({ q: "SELECT '+ & # %';", queryType: 'sql', connection: 'teaching', run: '1' });
+      const result = await visit(address);
+      const router = TestBed.inject(Router);
+      const parsed = router.parseUrl(result.url);
+      expect(parsed.queryParams['q']).toBe("SELECT '+ & # %';");
+      expect(parsed.queryParams['queryType']).toBe('sql');
+      expect(result.component).toBe(PageStub);
+    });
+    it.each([
+      'quick-searching',
+      'quick-search/extra',
+      'quick-seаrch',
+      'chat',
+      'queries',
+    ])('does not preserve q for lookalike or other page %s', async (page) => {
+      const result = await visit(
+        '/project/github.com/acme/demo/' + page + '?q=private&msg=private',
+      );
+      expect(result.url).not.toMatch(/[?&](q|msg)=/);
+    });
   });
 
   // review r2, B1: whatever the inline script of the app concluded about an address, the question must not survive
@@ -539,27 +707,72 @@ describe('navigating to a short address', () => {
         '/project/github.com/acme/demo/queries?msg=Q&' + FRAGMENT_AND_X,
         '/project/github.com/acme/demo/queries?x=1&y=2#frag',
       ],
-      ['/project/github.com/acme/demo/queries?q=Q', '/project/github.com/acme/demo/queries'],
-      ['/project/github.com/acme/demo/queries?msg=Q&q=R', '/project/github.com/acme/demo/queries'],
-      ['/project/github.com/acme/demo/queries?msg=', '/project/github.com/acme/demo/queries'],
-      ['/project/github.com/acme/demo/queries?msg=A&msg=B&x=1', '/project/github.com/acme/demo/queries?x=1'],
+      [
+        '/project/github.com/acme/demo/queries?q=Q',
+        '/project/github.com/acme/demo/queries',
+      ],
+      [
+        '/project/github.com/acme/demo/queries?msg=Q&q=R',
+        '/project/github.com/acme/demo/queries',
+      ],
+      [
+        '/project/github.com/acme/demo/queries?msg=',
+        '/project/github.com/acme/demo/queries',
+      ],
+      [
+        '/project/github.com/acme/demo/queries?msg=A&msg=B&x=1',
+        '/project/github.com/acme/demo/queries?x=1',
+      ],
       ['/project/github.com/acme/demo?msg=Q', '/project/github.com/acme/demo'],
-      ['/project/github.com/acme/demo/chat?msg=Q&lang=ru', '/project/github.com/acme/demo/chat?lang=ru'],
-      ['/project/github.com/acme/demo/tree/HEAD/dir/-/chat?msg=Q', '/project/github.com/acme/demo/tree/HEAD/dir/-/chat'],
+      [
+        '/project/github.com/acme/demo/chat?msg=Q&lang=ru',
+        '/project/github.com/acme/demo/chat?lang=ru',
+      ],
+      [
+        '/project/github.com/acme/demo/dir/-/chat?msg=Q',
+        '/project/github.com/acme/demo/dir/-/chat',
+      ],
       // other spellings of the same path, which the router's parser reads as the address
-      ['//project/github.com/acme/demo/queries?msg=Q', '/project/github.com/acme/demo/queries'],
-      ['///project/github.com/acme/demo/queries?msg=Q&x=1', '/project/github.com/acme/demo/queries?x=1'],
-      ['/(project/github.com/acme/demo/queries)?msg=Q', '/project/github.com/acme/demo/queries'],
-      ['//project/github.com/acme/demo/chat?msg=Q', '/project/github.com/acme/demo/chat'],
-      ['/(project/github.com/acme/demo/chat)?msg=Q', '/project/github.com/acme/demo/chat'],
+      [
+        '//project/github.com/acme/demo/queries?msg=Q',
+        '/project/github.com/acme/demo/queries',
+      ],
+      [
+        '///project/github.com/acme/demo/queries?msg=Q&x=1',
+        '/project/github.com/acme/demo/queries?x=1',
+      ],
+      [
+        '/(project/github.com/acme/demo/queries)?msg=Q',
+        '/project/github.com/acme/demo/queries',
+      ],
+      [
+        '//project/github.com/acme/demo/chat?msg=Q',
+        '/project/github.com/acme/demo/chat',
+      ],
+      [
+        '/(project/github.com/acme/demo/chat)?msg=Q',
+        '/project/github.com/acme/demo/chat',
+      ],
       // not the canonical spelling, a redirect of its own: the question goes in the first step
-      ['/Project/GitHub.com/Acme/Demo/Queries?msg=Q#f', '/project/github.com/acme/demo/queries#f'],
-      ['/project/github.com/acme/demo/tree/main/dir/-/queries?msg=Q', '/project/github.com/acme/demo/tree/HEAD/dir/-/queries'],
+      [
+        '/Project/GitHub.com/Acme/Demo/Queries?msg=Q#f',
+        '/project/github.com/acme/demo/queries#f',
+      ],
+      [
+        '/project/github.com/acme/demo;ref=main/dir/-/queries?msg=Q',
+        '/project/github.com/acme/demo/dir/-/queries',
+      ],
       // an address that says there is a problem
-      ['/project/github.com/acme/demo/blob/main/x.txt?msg=Q', '/project/github.com/acme/demo/blob/main/x.txt'],
+      [
+        '/project/github.com/acme/demo/blob/main/x.txt?msg=Q',
+        '/project/github.com/acme/demo/blob/main/x.txt',
+      ],
       ['/project/github.com/acme?msg=Q&x=1', '/project/github.com/acme?x=1'],
       // a name that only looks like the parameter is not it
-      ['/project/github.com/acme/demo/queries?MSG=Q&msgx=1&xq=2', '/project/github.com/acme/demo/queries?MSG=Q&msgx=1&xq=2'],
+      [
+        '/project/github.com/acme/demo/queries?MSG=Q&msgx=1&xq=2',
+        '/project/github.com/acme/demo/queries?MSG=Q&msgx=1&xq=2',
+      ],
     ])('%s -> %s', async (typed, becomes) => {
       const result = await visit(typed);
       expect(result.ok).toBe(true);
@@ -569,11 +782,9 @@ describe('navigating to a short address', () => {
 
     it('asks GitHub nothing before the question is out of the address', async () => {
       const result = await visit(
-        '//project/github.com/acme/demo/tree/main/dir/-/queries?msg=Q',
+        '//project/github.com/acme/demo;ref=main/dir/-/queries?msg=Q',
       );
-      expect(result.url).toBe(
-        '/project/github.com/acme/demo/tree/HEAD/dir/-/queries',
-      );
+      expect(result.url).toBe('/project/github.com/acme/demo/dir/-/queries');
       // once, for the address that is left: the default branch, and the project file
       expect(branch).toHaveBeenCalledTimes(1);
       expect(summary).toHaveBeenCalledTimes(1);
@@ -585,22 +796,166 @@ describe('navigating to a short address', () => {
       const router = TestBed.inject(Router);
       const urls: string[] = [];
       router.events.subscribe(() => urls.push(router.url));
-      await router.navigateByUrl('/project/github.com/acme/demo/queries?msg=Q#f');
+      await router.navigateByUrl(
+        '/project/github.com/acme/demo/queries?msg=Q#f',
+      );
       expect(router.url).toBe('/project/github.com/acme/demo/queries#f');
       // and nothing the router did in between had the question: the URL it had was always the one from before
       expect(urls.filter((u) => /msg|Q/.test(u))).toEqual([]);
-      await router.navigate(['/project', 'github.com', 'acme', 'demo', 'queries'], {
-        queryParams: { q: 'Q', x: '1' },
-      });
+      await router.navigate(
+        ['/project', 'github.com', 'acme', 'demo', 'queries'],
+        {
+          queryParams: { q: 'Q', x: '1' },
+        },
+      );
       expect(router.url).toBe('/project/github.com/acme/demo/queries?x=1');
     });
 
     it('the Incidentius profile, which has no short route, is as before: this route does not touch its query', async () => {
-      const result = await visit('/project/github.com/acme/demo/queries?msg=Q', {
-        profile: 'incidentius',
-      });
+      const result = await visit(
+        '/project/github.com/acme/demo/queries?msg=Q',
+        {
+          profile: 'incidentius',
+        },
+      );
       expect(result.component).toBe(OtherStub);
       expect(result.url).toBe('/project/github.com/acme/demo/queries?msg=Q');
+    });
+  });
+
+  // Back, Forward and the first navigation of the page: the browser, not the router, put the address there, question
+  // and all. The router writes the address only when the navigation it redirects to commits (after the project
+  // check, the lazy pages and their guards), so the question must be taken out of the address bar and the history
+  // entry when the guard sees it, not then. On a slow machine the commit came after the e2e spec's 1.5 s window.
+  describe('a question the browser put in the address leaves it at once, not when the redirect commits', () => {
+    /** The page's guard waits for `open`; `asked` resolves when the router has reached it. */
+    let gate: { asked: Promise<void>; open: (ok: boolean) => void };
+
+    function newGate() {
+      let open!: (ok: boolean) => void;
+      let asked!: () => void;
+      const opened = new Promise<boolean>((resolve) => (open = resolve));
+      gate = { asked: new Promise<void>((resolve) => (asked = resolve)), open };
+      return () => {
+        asked();
+        return opened;
+      };
+    }
+
+    async function openAt(typed: string) {
+      summary = vi.fn(() => of({ id: 'x' }));
+      branch = vi.fn(async () => ({ kind: 'found', branch: 'main' }));
+      const slowPage = newGate();
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: PRODUCT_PROFILE, useValue: PRODUCT_PROFILES.datatug },
+          { provide: GithubDefaultBranchLookup, useValue: { lookup: branch } },
+          {
+            provide: GithubAddressNotices,
+            useValue: { defaultBranchUnknown: vi.fn() },
+          },
+          {
+            provide: DatatugStoreGithubService,
+            useValue: { getProjectSummary: summary },
+          },
+          provideLocationMocks(),
+          provideRouter([
+            ...githubProjectRoutes.map((r, i) =>
+              i === 0
+                ? { ...r, loadComponent: () => ProblemStub }
+                : {
+                    ...r,
+                    loadChildren: () =>
+                      [
+                        { path: 'chat', component: PageStub },
+                        // the time the real page takes to load and to be allowed: until the test opens the gate
+                        {
+                          path: 'queries',
+                          component: PageStub,
+                          canActivate: [slowPage],
+                        },
+                      ] as Routes,
+                  },
+            ),
+            { path: '**', component: OtherStub },
+          ]),
+        ],
+      });
+      const location = TestBed.inject(Location) as unknown as SpyLocation;
+      location.setInitialPath(typed);
+      const router = TestBed.inject(Router);
+      router.initialNavigation();
+      await firstValueFrom(
+        router.events.pipe(filter((e) => e instanceof NavigationEnd)),
+      );
+      return { location, router };
+    }
+
+    const ended = (router: Router) =>
+      firstValueFrom(
+        router.events.pipe(
+          filter(
+            (e) => e instanceof NavigationEnd || e instanceof NavigationError,
+          ),
+        ),
+      );
+
+    beforeEach(() => TestBed.resetTestingModule());
+
+    it('Back or Forward to a short address with a question', async () => {
+      const { location, router } = await openAt(
+        '/project/github.com/acme/demo/chat',
+      );
+      // what the e2e spec does: the browser goes to an entry with a question, and tells the router so
+      location.go('/project/github.com/acme/demo/queries?msg=Q&x=1');
+      const done = ended(router);
+      location.simulateUrlPop(location.path());
+      await gate.asked;
+      // the navigation the guard redirected to is still under way, and the question is already out
+      expect(location.path()).toBe('/project/github.com/acme/demo/queries?x=1');
+      gate.open(true);
+      await done;
+      expect(router.url).toBe('/project/github.com/acme/demo/queries?x=1');
+      expect(location.path()).toBe('/project/github.com/acme/demo/queries?x=1');
+      // the entry was replaced, not followed by another one: Back leads to the page before
+      location.back();
+      expect(location.path()).toBe('/project/github.com/acme/demo/chat');
+    });
+
+    it('the first navigation of the page, fragment and other parameters kept', async () => {
+      const typed = '/project/github.com/acme/demo/queries?x=1&msg=Q&q=R#f';
+      const opened = openAt(typed);
+      await gate.asked;
+      const location = TestBed.inject(Location) as unknown as SpyLocation;
+      expect(location.path()).toBe(
+        '/project/github.com/acme/demo/queries?x=1#f',
+      );
+      gate.open(true);
+      const { router } = await opened;
+      expect(router.url).toBe('/project/github.com/acme/demo/queries?x=1#f');
+      expect(location.path()).toBe(
+        '/project/github.com/acme/demo/queries?x=1#f',
+      );
+    });
+
+    it('an in-app navigation leaves the entry of the page it starts from alone', async () => {
+      const { location, router } = await openAt(
+        '/project/github.com/acme/demo/chat',
+      );
+      const changes = location.urlChanges.length;
+      const done = ended(router);
+      void router.navigateByUrl(
+        '/project/github.com/acme/demo/queries?msg=Q&x=1',
+      );
+      await gate.asked;
+      expect(location.path()).toBe('/project/github.com/acme/demo/chat');
+      gate.open(true);
+      await done;
+      expect(location.urlChanges.slice(changes)).toEqual([
+        '/project/github.com/acme/demo/queries?x=1',
+      ]);
+      location.back();
+      expect(location.path()).toBe('/project/github.com/acme/demo/chat');
     });
   });
 
@@ -608,32 +963,52 @@ describe('navigating to a short address', () => {
   // address would open folder `a`, silently. It is not an address of a project; say so.
   describe('an address with an outlet group shows the unsupported-address page (review r2, minor 3)', () => {
     /** The page's first navigation, as the browser's address bar has it (the router reads it from Location). */
-    async function openAt(typed: string, profile: 'datatug' | 'incidentius' = 'datatug') {
+    async function openAt(
+      typed: string,
+      profile: 'datatug' | 'incidentius' = 'datatug',
+    ) {
       summary = vi.fn(() => of({ id: 'x' }));
       branch = vi.fn(async () => ({ kind: 'found', branch: 'main' }));
       TestBed.configureTestingModule({
         providers: [
           { provide: PRODUCT_PROFILE, useValue: PRODUCT_PROFILES[profile] },
           { provide: GithubDefaultBranchLookup, useValue: { lookup: branch } },
-          { provide: GithubAddressNotices, useValue: { defaultBranchUnknown: vi.fn() } },
-          { provide: DatatugStoreGithubService, useValue: { getProjectSummary: summary } },
+          {
+            provide: GithubAddressNotices,
+            useValue: { defaultBranchUnknown: vi.fn() },
+          },
+          {
+            provide: DatatugStoreGithubService,
+            useValue: { getProjectSummary: summary },
+          },
           provideLocationMocks(),
           provideRouter([
             ...githubProjectRoutes.map((r, i) =>
               i === 0
                 ? { ...r, loadComponent: () => ProblemStub }
-                : { ...r, loadChildren: () => [{ path: 'queries', component: PageStub }, { path: '', component: PageStub }] as Routes },
+                : {
+                    ...r,
+                    loadChildren: () =>
+                      [
+                        { path: 'queries', component: PageStub },
+                        { path: '', component: PageStub },
+                      ] as Routes,
+                  },
             ),
             { path: '**', component: OtherStub },
           ]),
         ],
       });
-      (TestBed.inject(Location) as unknown as SpyLocation).setInitialPath(typed);
+      (TestBed.inject(Location) as unknown as SpyLocation).setInitialPath(
+        typed,
+      );
       const router = TestBed.inject(Router);
       router.initialNavigation();
       await firstValueFrom(
         router.events.pipe(
-          filter((e) => e instanceof NavigationEnd || e instanceof NavigationError),
+          filter(
+            (e) => e instanceof NavigationEnd || e instanceof NavigationError,
+          ),
         ),
       );
       let leaf: ActivatedRouteSnapshot = router.routerState.snapshot.root;
@@ -648,9 +1023,9 @@ describe('navigating to a short address', () => {
     }
 
     it.each([
-      '/project/github.com/Acme/demo/tree/HEAD/a(b)/-/queries',
-      '/project/github.com/acme/demo/tree/HEAD/a(b)',
-      '/project/github.com/acme/demo/tree/HEAD/a(b)/-/chat',
+      '/project/github.com/acme/demo/a(b)/-/queries',
+      '/project/github.com/acme/demo/a(b)',
+      '/project/github.com/acme/demo/a(b)/-/chat',
       '/project/github.com/acme/demo/queries(b)',
       '/project/github.com/acme/demo(b)',
     ])('%s, opened as the browser has it', async (typed) => {
@@ -663,7 +1038,7 @@ describe('navigating to a short address', () => {
 
     it('with a question in the query, the address the router ends with has none (the parser drops the query with the rest)', async () => {
       const result = await openAt(
-        '/project/github.com/Acme/demo/tree/HEAD/a(b)/-/queries?msg=Q&x=1',
+        '/project/github.com/acme/demo/a(b)/-/queries?msg=Q&x=1',
       );
       expect(result.url).not.toMatch(/msg|Q/);
       expect(result.location).not.toMatch(/msg|Q/);
@@ -674,15 +1049,18 @@ describe('navigating to a short address', () => {
       '/(project/github.com/acme/demo/queries)',
       '//project/github.com/acme/demo/queries',
       '/project/github.com/acme/demo/queries',
-      '/project/github.com/acme/demo/tree/HEAD/a%28b%29/-/queries',
-    ])('%s has none: a path written as one group at the root is the path, and an encoded parenthesis is a character', async (typed) => {
-      const result = await openAt(typed);
-      expect(result.component).toBe(PageStub);
-    });
+      '/project/github.com/acme/demo/a%28b%29/-/queries',
+    ])(
+      '%s has none: a path written as one group at the root is the path, and an encoded parenthesis is a character',
+      async (typed) => {
+        const result = await openAt(typed);
+        expect(result.component).toBe(PageStub);
+      },
+    );
 
     it('a folder with encoded parentheses is still that folder', async () => {
       const result = await visit(
-        '/project/github.com/acme/demo/tree/HEAD/a%28b%29/-/queries',
+        '/project/github.com/acme/demo/a%28b%29/-/queries',
       );
       expect(result.component).toBe(PageStub);
       expect(result.projectId).toBe('demo@acme@a(b)');
@@ -702,10 +1080,20 @@ describe('navigating to a short address', () => {
       beforeEach(() => TestBed.resetTestingModule());
 
       it('the browser shows a group the router dropped', () => {
-        expect(stand('/project/github.com/o/r/tree/HEAD/a(b)/-/queries', '/project/github.com/o/r/tree/HEAD/a(b)/-/queries')).toBe(true);
+        expect(
+          stand(
+            '/project/github.com/o/r/a(b)/-/queries',
+            '/project/github.com/o/r/a(b)/-/queries',
+          ),
+        ).toBe(true);
       });
       it('the browser shows another address (an in-app navigation is on its way): its URL has no group', () => {
-        expect(stand('/project/github.com/o/r/tree/HEAD/a(b)/-/queries', '/project/github.com/o/r/queries')).toBe(false);
+        expect(
+          stand(
+            '/project/github.com/o/r/a(b)/-/queries',
+            '/project/github.com/o/r/queries',
+          ),
+        ).toBe(false);
       });
       it('a named group is in the URL tree, whatever the browser shows (the router cannot match it, and fails, as before)', () => {
         for (const typed of [
@@ -716,17 +1104,24 @@ describe('navigating to a short address', () => {
         }
       });
       it('the address in the browser has none', () => {
-        expect(stand('/project/github.com/o/r/queries', '/project/github.com/o/r/queries')).toBe(false);
+        expect(
+          stand(
+            '/project/github.com/o/r/queries',
+            '/project/github.com/o/r/queries',
+          ),
+        ).toBe(false);
       });
       it('a navigation that is not under way has none', () => {
         TestBed.configureTestingModule({ providers: [provideRouter([])] });
-        expect(urlHasOutletGroup(router(), { path: () => '/a(b)' })).toBe(false);
+        expect(urlHasOutletGroup(router(), { path: () => '/a(b)' })).toBe(
+          false,
+        );
       });
     });
 
     it('the Incidentius profile does not have it either', async () => {
       const result = await openAt(
-        '/project/github.com/acme/demo/tree/HEAD/a(b)/-/queries',
+        '/project/github.com/acme/demo/a(b)/-/queries',
         'incidentius',
       );
       expect(result.component).toBe(OtherStub);
@@ -754,14 +1149,16 @@ describe('navigating to a short address', () => {
       ],
       [
         '/project/github.com/acme/demo/tree;a=1/HEAD/dir/-/queries;b=2',
-        '/project/github.com/acme/demo/tree/HEAD/dir/-/queries',
+        '/project/github.com/acme/demo/dir/-/queries',
       ],
       ['/project/github.com/acme/demo;x=1', '/project/github.com/acme/demo'],
     ])('%s -> %s', async (typed, canonical) => {
       const result = await visit(typed);
       expect(result.url).toBe(canonical);
       expect(result.component).toBe(PageStub);
-      expect(result.projectId).toBe('demo@acme@' + (typed.includes('/dir/') ? 'dir' : ''));
+      expect(result.projectId).toBe(
+        'demo@acme@' + (typed.includes('/dir/') ? 'dir' : ''),
+      );
     });
 
     it('an address that is not a project keeps showing why, matrix parameters or not', async () => {
@@ -804,11 +1201,18 @@ describe('navigating to a short address', () => {
         ],
       });
       const result = await TestBed.runInInjectionContext(() =>
-        githubAddressCanMatch({} as never, segments('/project/github.com/O/r'), {} as never),
+        githubAddressCanMatch(
+          {} as never,
+          segments('/project/github.com/O/r'),
+          {} as never,
+        ),
       );
-      expect(TestBed.inject(Router).serializeUrl(result as never)).toBe(
-        '/project/github.com/o/r',
-      );
+      expect(result).toBeInstanceOf(RedirectCommand);
+      const command = result as RedirectCommand;
+      expect(command.navigationBehaviorOptions?.replaceUrl).toBe(true);
+      expect(
+        TestBed.inject(Router).serializeUrl(command.redirectTo as never),
+      ).toBe('/project/github.com/o/r');
     });
 
     it('the guard itself says no', async () => {
@@ -818,7 +1222,11 @@ describe('navigating to a short address', () => {
         ],
       });
       const result = await TestBed.runInInjectionContext(() =>
-        githubAddressCanMatch({} as never, segments('/project/github.com/o/r'), {} as never),
+        githubAddressCanMatch(
+          {} as never,
+          segments('/project/github.com/o/r'),
+          {} as never,
+        ),
       );
       expect(result).toBe(false);
     });

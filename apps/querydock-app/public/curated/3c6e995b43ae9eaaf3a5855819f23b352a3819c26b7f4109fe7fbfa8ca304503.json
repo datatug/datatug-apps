@@ -1,0 +1,1 @@
+{"id":"join-ex3","name":"Advanced solution","parameters":{},"sql":"WITH spending AS (\n SELECT CustomerId, SUM(Total) AS Amount\n FROM Invoice GROUP BY CustomerId\n)\nSELECT CustomerId, ROUND(Amount, 2) AS Spending\nFROM spending\nWHERE Amount > (SELECT AVG(Amount) FROM spending)\nORDER BY CustomerId;"}

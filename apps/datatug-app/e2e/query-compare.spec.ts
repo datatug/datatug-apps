@@ -1,10 +1,9 @@
 import { expect, test } from './helpers/demodb-guard';
-import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookComparison, installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 
 const DEMO_REPO = process.env['DATATUG_E2E_GITHUB_FAKE'];
 const QUERY_URL =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/query/chinook-invoice-compare?id=chinook-invoice-compare&editor=text&env=local';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/query/chinook-invoice-compare?id=chinook-invoice-compare&editor=text&env=local';
 
 test.skip(
   !DEMO_REPO,
@@ -15,9 +14,6 @@ test.beforeEach(async ({ context }) => {
   if (DEMO_REPO) {
     await installPinnedChinookSqlite(context, DEMO_REPO);
     await installPinnedChinookComparison(context);
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: DEMO_REPO },
-    ]);
   }
 });
 
@@ -141,6 +137,8 @@ test('compares the maintained Chinook invoice query against two public fixtures 
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.locator('sneat-datatug-project-menu-top ion-item', { hasText: 'Queries' }).click();
   await expect(page).toHaveURL(/\/-\/queries/u);
+  // The flat "All" list is the default view; the folder tree is under "By folder".
+  await page.locator('ion-segment-button[value="folders"]').click();
   const demoFolder = page.locator('sneat-datatug-queries-tab ion-item', { hasText: 'demodb' });
   await expect(demoFolder).toBeVisible();
   await demoFolder.click();

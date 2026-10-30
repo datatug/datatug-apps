@@ -1,18 +1,14 @@
 import { expect, test } from './helpers/demodb-guard';
-import { installFakeGithub } from './helpers/fake-github';
 import { installPinnedChinookSqlite } from './helpers/pinned-chinook-sqlite';
 import { activePage } from './journey/helpers/active-page';
 
 const project =
-  '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1';
+  '/project/github.com/datatug/datatug-demo-project/demo-project-1';
 const fake = process.env['DATATUG_E2E_GITHUB_FAKE'];
 
 test.beforeEach(async ({ context }) => {
   if (fake) {
     await installPinnedChinookSqlite(context, fake);
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: fake },
-    ]);
   }
 });
 
@@ -26,7 +22,9 @@ test('unsigned public Checks browse inspect run pass and intentional fail', asyn
     .locator('sneat-datatug-project-menu-top ion-item', { hasText: 'Checks' })
     .click();
   let view = activePage(page).locator('sneat-public-demo-checks');
-  await expect(view.getByText('Sample Checks · 2')).toBeVisible();
+  await expect(
+    view.getByTestId('public-checks-list').getByTestId('list-card-count'),
+  ).toHaveText('4');
   await view.getByText('Chinook customer coverage', { exact: true }).click();
   view = page.locator('sneat-public-demo-checks').filter({
     has: page.locator('[data-public-check=chinook-customer-coverage]'),
@@ -55,7 +53,7 @@ test('unsigned public Checks browse inspect run pass and intentional fail', asyn
   await view.getByRole('link', { name: 'All Checks', exact: true }).click();
   view = activePage(page)
     .locator('sneat-public-demo-checks')
-    .filter({ has: page.getByText('Sample Checks · 2') });
+    .filter({ has: page.getByTestId('public-checks-list') });
   await view
     .getByText('Chinook customer coverage — intentional failure', {
       exact: true,

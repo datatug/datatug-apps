@@ -1,7 +1,13 @@
+import { admitPublicSqlHandoff, parsePublicQueryHandoff, publicSqlHandoffRouteAllowed, type PublicSqlHandoff } from '../../public-sql-handoff';
+import {WorkArtifactLinksComponent} from '../../../work/work-artifact-links.component';
+import { EvidenceCopyLinkComponent } from '../../../evidence/evidence-copy-link.component';
+import { ErrorStateComponent } from '../../../components/error-state/error-state.component';
+import { friendlyError, redactErrorText } from '@datatug/friendly-error';
 import {
   prepareLocalMeaningSave,
   type LocalMeaningSaveSnapshot,
 } from '../../semantic-project-reference';
+import { localOvdbRequirement } from '../../local-ovdb-requirement';
 import { ProjectMeaningsService } from '../../../meanings/project-meanings.service';
 import { HeldRowEvidenceComponent } from '../../../evidence/held-row-evidence.component';
 import { heldEvidenceIdentity } from '../../../evidence/retained-evidence-contract';
@@ -15,6 +21,12 @@ import { RetainedRunIntent } from '../../../evidence/run-intent';
 import { useNativeRunLifetime } from '../../../evidence/native-run-lifetime';
 import { DemoTableDraftService } from '../../demo-table-draft.service';
 import { isSavedPublicChartQueryId } from '../../public-data/public-chart-query';
+import {
+  ChallengePageCoordinator,
+  type ChallengeQueryHost,
+} from '../../../challenges/challenge-page-coordinator';
+import { ChallengeGuidedPanelComponent } from '../../../challenges/challenge-guided-panel.component';
+import { WalkthroughRouteCoordinator } from '../../../walkthroughs/walkthrough-route-coordinator';
 import { queryContextScope } from '../../../session-context/session-query-scope';
 import {
   savedMeaningChoices,
@@ -57,7 +69,8 @@ import {
   type TugQLDiagnostic,
   type TugQLFormatOptions,
 } from '@dalgo/core';
-import { parseDocument as parseYamlDocument } from 'yaml';
+import { isTugqlYamlRequest } from '../../tugql-representation';
+import { queryTypeDisplayName } from '../../query-type-display';
 import { NgTemplateOutlet } from '@angular/common';
 import { HeldResultPresentationComponent } from '../../../board/ui/components/held-result-presentation/held-result-presentation.component';
 import {
@@ -67,7 +80,9 @@ import {
 import { HttpErrorResponse } from '@angular/common/http';
 import { PublicDataService } from '../../public-data/public-data.service';
 import { IEnvironmentFull } from '../../../models/definition/environments';
+import { ResultCellCardsComponent } from '../../../cards/result-cell-cards.component';
 import { ProjectService } from '../../../services/project/project.service';
+import { GithubAuthorizationStateService } from '../../../services/project/github-authorization-state.service';
 import { agentBaseUrl } from '../../../services/repo/agent-url';
 import { ConfiguredPublicDataSourcesService } from '../../public-data/configured-public-data-sources.service';
 import { SavedPlanReview } from '../../public-data/saved-plan-review';
@@ -91,6 +106,7 @@ import {
   inject,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -126,10 +142,18 @@ import {
 import { gridStateKey } from '../../../components/results-grid/results-grid-state';
 import { addIcons } from 'ionicons';
 import {
+  checkmarkOutline,
   copyOutline,
+  createOutline,
+  ellipsisHorizontal,
+  globeOutline,
   informationCircleOutline,
+  openOutline,
+  saveOutline,
+  searchOutline,
   shieldCheckmarkOutline,
 } from 'ionicons/icons';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import {
   type ColDef,
   type CellFocusedEvent,
@@ -158,7 +182,7 @@ type WorkspaceTab =
   | 'tugql'
   | 'preview'
   | 'sql'
-  | 'dtql'
+  | 'tugql-yaml'
   | 'parameters'
   | 'sources'
   | 'related';
@@ -261,6 +285,37 @@ interface QueryRunTiming {
   readonly noRecords: boolean;
 }
 
+/** Exact saved-query identity captured before a native run is dispatched. */
+interface QueryCompletionActivitySnapshot {
+  readonly project: WalkthroughActivityProject;
+  readonly queryId: string;
+  /**
+   * Full project identity (every optional field) at dispatch time. A branch,
+   * Space or API change mid-flight suppresses the fact instead of relabeling it.
+   */
+  readonly projectRefKey: string;
+  /** Signed-in identity at dispatch time: a different actor cannot inherit this fact. */
+  readonly identity: string;
+  /** OVDB credential generation at dispatch time: a rotated/cleared token suppresses it. */
+  readonly credentialGeneration: number;
+  /** Activity-only visit identity: leaving or destroying the page suppresses it. */
+  readonly visit: number;
+}
+
+/**
+ * The exact identity of one native saved-query load attempt. It is captured
+ * while the addressed query is loading, so a later settle under a different
+ * full project, principal, credential generation or visible visit is stale and
+ * cannot publish a route fact.
+ */
+interface QueryRouteLoadAttempt {
+  readonly projectRefKey: string;
+  readonly identity: string;
+  readonly credentialGeneration: number;
+  readonly visit: number;
+  readonly queryId: string;
+}
+
 interface PendingAuthorLookupNavigation {
   readonly targetId: string;
   readonly requestRevision: number;
@@ -281,50 +336,6 @@ interface CommittedQueryDefinition {
   };
   readonly nativeGraph?: NonNullable<IQueryDef['federation']>['nativeGraph'];
 }
-
-/** A saved DTQL body is legacy only when its source positively names a YAML or
- * JSON query document. TugQL diagnostics are never evidence of a format switch. */
-const isLegacyDtqlSource = (source: string): boolean => {
-  const normalized = source.replace(/^\uFEFF/u, '');
-  const firstLine =
-    normalized
-      .split(/\r?\n/u)
-      .find(
-        (line) =>
-          line.trim() &&
-          !line.trimStart().startsWith('#') &&
-          !/^(?:---|\.\.\.)(?:\s|$)/u.test(line.trimStart()) &&
-          !/^%(?:YAML|TAG)\b/u.test(line.trimStart()),
-      )
-      ?.trimStart() ?? '';
-  // All root keys accepted by @dalgo/core's DTQL document model. A known
-  // mapping key keeps an incomplete YAML draft in its original editor.
-  if (
-    /^(?:from|where|orderBy|limit|offset|columns|groupBy|having|money):(?:\s|$)/u.test(
-      firstLine,
-    )
-  )
-    return true;
-  try {
-    // The actual YAML reader also accepts JSON and flow mappings. This only
-    // identifies the saved source format; query validity remains the engine's job.
-    const parsed = parseYamlDocument(normalized, {
-      prettyErrors: false,
-      strict: true,
-      uniqueKeys: true,
-    });
-    if (parsed.errors.length) return false;
-    const document: unknown = parsed.toJS();
-    return (
-      !!document &&
-      typeof document === 'object' &&
-      !Array.isArray(document) &&
-      Object.hasOwn(document, 'from')
-    );
-  } catch {
-    return false;
-  }
-};
 
 type CommittedQueryResult = Omit<FederatedQueryResult, 'bindingsApplied'> & {
   readonly bindingsApplied: readonly {
@@ -421,11 +432,13 @@ const isNoTargetFormatDiagnostic = (diagnostic: TugQLDiagnostic): boolean =>
 import { RandomIdService } from '@sneat/random';
 import { distinctUntilChanged, takeUntil, filter, take } from 'rxjs/operators';
 import {
+  combineLatest,
   defer,
   firstValueFrom,
   fromEvent,
   map,
   merge,
+  of,
   Subject,
   Subscription,
   timeout,
@@ -447,6 +460,7 @@ import {
   IonIcon,
   IonInput,
   IonItem,
+  IonItemDivider,
   IonLabel,
   IonList,
   IonListHeader,
@@ -460,10 +474,10 @@ import {
   IonSegmentButton,
   IonSpinner,
   IonText,
-  IonTextarea,
   IonTitle,
   IonToolbar,
   ViewDidEnter,
+  AlertController,
 } from '@ionic/angular';
 import {
   AgentContextService,
@@ -514,7 +528,19 @@ import {
   IParameter,
   IParameterDef,
 } from '../../../models/definition/parameter';
+import { ProductActivityService } from '../../../services/product-activity.service';
 import {
+  activityNumberScalar,
+  activityProjectFromRef,
+  activityScalarFromTypedValue,
+} from '../../../services/product-activity-projection';
+import type {
+  WalkthroughActivityProject,
+  WalkthroughActivityScalar,
+} from '@datatug/product-profiles/tab-runtime';
+import { httpRequestSaveProblem } from '../../http-request-rules';
+import {
+  IHttpQueryRequest,
   IQueryDef,
   ISqlQueryRequest,
   ITextQueryRequest,
@@ -533,6 +559,11 @@ import { DatatugServicesNavModule } from '../../../services/nav/datatug-services
 import { EnvironmentService } from '../../../services/unsorted/environment.service';
 import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { DatatugExecutorModule } from '../../../executor/datatug-executor.module';
+import {
+  ParameterLookupButtonComponent,
+  type ParameterLookupPick,
+} from '../../../components/parameters/parameter-lookup-button.component';
+import type { ParameterLookupHost } from '../../../components/parameters/parameter-lookup.service';
 import { DatatugQueriesServicesModule } from '../../datatug-queries-services.module';
 import { QueriesService } from '../../queries.service';
 import {
@@ -547,6 +578,7 @@ import {
   type FederatedQueryResult,
 } from '../../federated-query.service';
 import { federatedVisibleMode } from '../../federated-query-executor';
+import { federationReadsOvdb } from '../../ingitdb-github-source';
 import type {
   LocalResultDescriptor,
   LocalResultRef,
@@ -617,7 +649,16 @@ import {
   QueryEditorStateService,
 } from '../../query-editor-state-service';
 import { HttpQueryEditorComponent } from '../http-query/http-query-editor.component';
+import { HttpRowActionComponent } from '../../http-row-action/http-row-action.component';
+import { HttpRowBindingStore } from '../../http-row-action/http-row-binding.store';
+import {
+  bagEntriesFromSnapshot,
+  type HttpBagEntry,
+  type HttpRowBinding,
+} from '../../http-parameter-binding';
 import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+import { UsageAnalyticsService } from '../../../analytics/usage-analytics';
+import { revealSegmentButton } from '../../../components/segment-reveal/reveal-segment-button';
 
 /** The exact pair of disagreeing values a confirmed conflict was confirmed for — see
  * `confirmConflict()`'s own comment on why a confirmation is invalidated (not silently
@@ -752,7 +793,7 @@ const FROM_JOIN_TABLE_RE =
  * "linked entities/collections" the founder's ruling (S155, 2026-09-10)
  * says the query page must show. Primary source: `parameters[].meta.entity`
  * and `recordsets[].columns[].meta.entity` (`IEntityFieldRef`) — every
- * typed/DTQL query in demo-project-1 (e.g. `customer-invoices`) carries
+ * typed/TugQL query in demo-project-1 (e.g. `customer-invoices`) carries
  * this directly on its `.query.json` definition file, no parsing needed.
  * Falls back to a naive FROM/JOIN table-name scan of the query's own SQL
  * text ({@link FROM_JOIN_TABLE_RE}) only when NO metadata entity was found
@@ -761,8 +802,8 @@ const FROM_JOIN_TABLE_RE =
  * real demo file: `{"title": "Artists with albums"}`, nothing else), so
  * without this fallback that query would show no linked entities at all
  * despite its SQL text plainly naming `Artist`/`Album`. Never applied to a
- * non-SQL request (DTQL's own body is YAML, not SQL — parsing it as SQL
- * would be meaningless; every DTQL query in this demo already has metadata
+ * non-SQL request (TugQL's own body is YAML, not SQL — parsing it as SQL
+ * would be meaningless; every TugQL query in this demo already has metadata
  * anyway) or when metadata already yielded at least one name (metadata is
  * the more precise source, never silently supplemented by a text guess). */
 export function extractLinkedEntityNames(
@@ -799,15 +840,101 @@ export function extractLinkedEntityNames(
 
 let queryParameterEditorId = 0;
 
+/** Decodes a native parameter's text value into a typed value; throws when invalid. */
+function nativeTypedValue(parameter: IParameterDef, raw: string): TypedValue {
+    const kind =
+      parameter.type === 'integer'
+        ? 'integer'
+        : parameter.type === 'decimal' || parameter.type === 'money'
+          ? 'decimal'
+          : parameter.type === 'number' || parameter.type === 'float'
+            ? 'number'
+            : parameter.type === 'boolean' || parameter.type === 'bit'
+              ? 'boolean'
+              : parameter.type === 'date'
+                ? 'date'
+                : parameter.type === 'datetime'
+                  ? 'datetime'
+                  : ['string', 'text', 'UUID', 'GUID'].includes(parameter.type)
+                    ? 'string'
+                    : undefined;
+    if (!kind || parameter.isMultiValue)
+        throw new Error('This parameter type needs a supported editor.');
+      const candidate = {
+        type: kind,
+        value:
+          kind === 'number'
+            ? Number(raw)
+            : kind === 'boolean'
+              ? raw === 'true'
+                ? true
+                : raw === 'false'
+                  ? false
+                  : raw
+              : raw,
+      };
+      const value = decodeTypedValue(candidate);
+      if (
+        value.type === 'integer' &&
+        !Number.isSafeInteger(Number(value.value))
+      )
+        throw new Error(
+          'This integer cannot be represented losslessly by SQL.',
+        );
+  return value;
+}
+
+/** One validated native editor value as the accepted activity scalar; numbers keep the editor lexeme. */
+function nativeParameterScalar(
+  value: TypedValue,
+  raw: string,
+): WalkthroughActivityScalar | undefined {
+  if (value.type === 'boolean')
+    return typeof value.value === 'boolean'
+      ? { kind: 'boolean', value: value.value }
+      : undefined;
+  if (value.type === 'integer' || value.type === 'decimal')
+    // Already a canonical native decimal string: keep it losslessly, however long.
+    return activityNumberScalar(value.value);
+  if (value.type === 'number')
+    // The native owner already validated a JS number; keep its shortest exact form.
+    return activityNumberScalar(raw) ?? activityScalarFromTypedValue(value.value);
+  return activityScalarFromTypedValue(value.value);
+}
+
+/** A parameter's declared default (the saved demo value), typed; undefined when absent or invalid. */
+function declaredParameterDefault(
+  parameter: IParameterDef,
+): TypedValue | undefined {
+  const declared = parameter.defaultValue;
+  if (
+    declared === undefined ||
+    declared === null ||
+    Array.isArray(declared) ||
+    typeof declared === 'object'
+  )
+    return undefined;
+  try {
+    return nativeTypedValue(parameter, String(declared));
+  } catch {
+    return undefined;
+  }
+}
+
 @Component({
   selector: 'sneat-datatug-sql-editor',
   templateUrl: './query-page.component.html',
   styleUrl: './query-page.component.scss',
   imports: [
+    WorkArtifactLinksComponent,
+    ErrorStateComponent,
+    EvidenceCopyLinkComponent,
+    ResultCellCardsComponent,
     SemanticMappingDialogComponent,
     GitHubReauthorizationBannerComponent,
     EvidenceSharePanelComponent,
     HeldRowEvidenceComponent,
+    ChallengeGuidedPanelComponent,
     AuthorComposeControlsComponent,
     AuthorSqlPreviewComponent,
     AuthorCodeEditorComponent,
@@ -845,11 +972,13 @@ let queryParameterEditorId = 0;
     DatatugQueriesServicesModule,
     DatatugExecutorModule,
     FormsModule,
+    ParameterLookupButtonComponent,
     ResultsGridComponent,
     SavedResultBannerComponent,
     HeldResultPresentationComponent,
     ValidationRunResultsComponent,
     HttpQueryEditorComponent,
+    HttpRowActionComponent,
     SneatDatatugPageTitleComponent,
     IonHeader,
     IonToolbar,
@@ -868,6 +997,7 @@ let queryParameterEditorId = 0;
     IonChip,
     IonCardContent,
     IonItem,
+    IonItemDivider,
     IonInput,
     IonPopover,
     IonSelect,
@@ -882,7 +1012,6 @@ let queryParameterEditorId = 0;
     IonNote,
     IonSpinner,
     IonText,
-    IonTextarea,
     SourceRightsNoticeComponent,
     LimitationHeaderComponent,
   ],
@@ -893,6 +1022,53 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     optional: true,
   });
   private readonly route = inject(ActivatedRoute);
+  private readonly challengeCoordinator = inject(ChallengePageCoordinator, {
+    optional: true,
+  });
+  public readonly challengeActive = computed(
+    () => this.challengeCoordinator?.active() === true,
+  );
+  public readonly challengeEditorLocked = computed(
+    () => this.challengeCoordinator?.editorLocked() === true,
+  );
+  /**
+   * This page instance's own native-owner identity. Ionic caches routed pages,
+   * so the route-scoped coordinator can be shared by more than one query page;
+   * only the page that actually owns the coordinator may install the editor or
+   * drive leave/re-enter/teardown.
+   */
+  private readonly challengeHost: ChallengeQueryHost = {
+    setEditorSql: (sql) => this.setChallengeEditorSql(sql),
+    readEditorSql: () => this.readChallengeEditorSql(),
+    showResult: (result) => this.showAttemptResult(result),
+    clearResult: () => {
+      this.setDisplayedResult(undefined);
+      this.committedRun.set(undefined);
+    },
+    setRunError: (message) => this.runError.set(message),
+    setRunning: (running) => this.running.set(running),
+    confirmReset: () =>
+      confirm(
+        'Reset this challenge attempt? Your edits, helpful hints and exploration changes will be lost. Previous completed attempts stay in this tab’s history.',
+      ),
+    relinquishEditor: () => this.relinquishChallengeEditor(),
+    onAttemptContext: (context) =>
+      this.walkthroughCoordinator()?.acceptChallengeAttemptContext(context),
+    onValidatedAttempt: (validation) =>
+      this.walkthroughCoordinator()?.acceptChallengeValidation(validation),
+    declaredChallengeAssets: (ref, pin, signal) =>
+      this.walkthroughCoordinator()?.declaredChallengeAssetsForRoute(
+        this.route,
+        ref,
+        pin,
+        signal,
+      ),
+  };
+  /** True while this page is the coordinator's current native owner. */
+  private challengeOwnsHost(): boolean {
+    return this.challengeCoordinator?.ownsHost(this.challengeHost) === true;
+  }
+  private challengeDraftSql = '';
   private readonly contextSessionId = toSignal(
     this.route.paramMap.pipe(map((params) => params.get('sessionId') ?? '')),
     {
@@ -908,6 +1084,19 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly sqlQueryType = QueryType.SQL;
 
   private readonly injector = inject(Injector);
+  /**
+   * The one walkthrough session owner, resolved only on a real challenge page.
+   * Ordinary query pages never construct it. It is the same root coordinator the
+   * persistent guide binds; no second service or event bus is introduced.
+   */
+  private walkthroughCoordinator(): WalkthroughRouteCoordinator | undefined {
+    if (!this.challengeActive()) return undefined;
+    try {
+      return this.injector.get(WalkthroughRouteCoordinator);
+    } catch {
+      return undefined;
+    }
+  }
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly randomIdService = inject(RandomIdService);
   private readonly datatugNavContextService = inject(DatatugNavContextService);
@@ -1090,7 +1279,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         id,
         isNew: true,
         isLoading: false,
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         def: { ...definition, id },
         request: definition.request,
         connectionId: definition.connectionId,
@@ -1171,6 +1360,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public async loadWorkingCopies(): Promise<void> {
+    if (this.challengeActive()) return;
     const definition = this.queryDef();
     const ref = this.project?.ref;
     if (!ref || !definition?.connectionId || this.isTugqlAuthorJourney())
@@ -1231,6 +1421,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public selectWorkingCopy(selectionId: string): void {
+    if (this.challengeActive()) return;
     this.entryRuntimeHint.set(undefined);
     this.unavailableWorkingCopy.set(false);
     this.workingCopyError.set(undefined);
@@ -1282,6 +1473,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public chooseQueryEvidence(
     selection: EvidenceShareSelection | undefined,
   ): void {
+    if (this.challengeActive()) return;
     if (!this.retainedQueryPending())
       this.queryEvidenceSelection.set(selection);
   }
@@ -1290,16 +1482,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const ref = this.project?.ref;
     if (!ref?.spaceID || !this.retainedQueryPending() || this.running()) return;
     try {
-      const native = this.retainedScope.capture(
-        ref,
-        undefined,
-        this.queryDef()?.connectionId === 'shipping-working-copy'
-          ? {
-              sourceId: 'shipping-working-copy',
-              environment: this.hostedEnvironment(),
-            }
-          : undefined,
-      );
+      const native = this.retainedScope.capture(ref, undefined, {
+        environment: this.hostedEnvironment(),
+      });
       const state = await firstValueFrom(
         this.detectiveClient
           .state({
@@ -1338,6 +1523,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.hostedEnvironment.set(selected);
   }
   public changeHostedEnvironment(value: string): void {
+    if (this.challengeActive()) return;
     if (this.retainedQueryPending()) return;
     this.retainedScope.invalidate();
     this.hostedEnvironment.set(value);
@@ -1371,7 +1557,22 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly agentContext = inject(AgentContextService);
   private readonly investigationContext = inject(InvestigationContextService);
   private readonly coordinator = inject(Coordinator);
+  private readonly productActivity = inject(ProductActivityService);
+  /** Activity-only visit identity; it never gates execution or its result. */
+  private activityVisit = 0;
+  /** True only while this routed query page is the visible visit. */
+  private routeLoadedVisible = false;
+  private routeLoadAttempt?: QueryRouteLoadAttempt;
+  private lastRouteLoadedKey?: string;
   private readonly queryEditorStateService = inject(QueryEditorStateService);
+  private readonly githubAuthorization = inject(GithubAuthorizationStateService);
+  readonly githubRequestFloor = signal(this.githubAuthorization.captureFloor());
+  private githubVisitRef?: IProjectRef;
+  private captureGithubVisit(ref: IProjectRef): void {
+    if (this.githubVisitRef && equalProjectRef(this.githubVisitRef, ref)) return;
+    this.githubVisitRef = ref;
+    this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
+  }
   private readonly envService = inject(EnvironmentService);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private authorRunAbort?: AbortController;
@@ -1437,20 +1638,20 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly authorMode = signal<'compose' | 'code' | 'preview'>(
     'compose',
   );
+  public readonly resultsRight = signal(false);
   public readonly workspaceTab = signal<WorkspaceTab>('tugql');
   private readonly loadedTextRepresentation = signal<
-    { readonly scope: string; readonly kind: 'tugql' | 'dtql' } | undefined
+    { readonly scope: string; readonly kind: 'tugql' | 'tugql-yaml' } | undefined
   >(undefined);
-  public readonly isNativeDtqlWorkspace = computed(
+  public readonly isTugqlYamlWorkspace = computed(
     () =>
-      this.queryDef()?.request.queryType === QueryType.DTQL &&
-      this.loadedTextRepresentation()?.kind === 'dtql',
+      this.queryDef()?.request.queryType === QueryType.TugQL &&
+      this.loadedTextRepresentation()?.kind === 'tugql-yaml',
   );
   public readonly isTextQueryWorkspace = computed(() => {
     const type = this.queryDef()?.request.queryType;
     return (
       type === QueryType.SQL ||
-      type === QueryType.DTQL ||
       type === QueryType.TugQL
     );
   });
@@ -1470,6 +1671,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public toggleCurrentRowPane(): void {
     this.currentRowPaneChoice.set(!this.currentRowPaneOpen());
   }
+  /** True for TugQL queries (text and YAML forms); SQL and HTTP queries never get the TugQL link. */
+  public readonly isTugqlQuery = computed(() => {
+    const type = this.queryDef()?.request.queryType;
+    return type === QueryType.TugQL;
+  });
   public readonly isNativeSqlWorkspace = computed(
     () => this.queryDef()?.request.queryType === QueryType.SQL,
   );
@@ -1555,7 +1761,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.comparisonProjectAccess() === 'public' &&
       this.queryState.id === 'demodb/chinook-customer-invoice-join' &&
       this.queryState.def?.connectionId === 'chinook-sqlite' &&
-      this.queryState.def?.request.queryType === QueryType.DTQL;
+      this.queryState.def?.request.queryType === QueryType.TugQL;
     this.customerInvoiceExample.set(!!admitted);
     if (!admitted || !ref) return;
     const key = JSON.stringify(ref) + ':' + this.queryState.id;
@@ -1769,7 +1975,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     () => this.authorCustomerId().trim().length === 0,
   );
   public readonly authorHasCustomerIdParameter = computed(() => {
-    if (this.isNativeDtqlWorkspace()) return false;
+    if (this.isTugqlYamlWorkspace()) return false;
     const source = this.queryBodyText();
     if (!source) return false;
     const parsed = parseTugQL(source);
@@ -1781,7 +1987,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return false;
   });
   public readonly authorParameterDeclarationCount = computed(() => {
-    if (this.isNativeSqlWorkspace() || this.isNativeDtqlWorkspace())
+    if (this.isNativeSqlWorkspace() || this.isTugqlYamlWorkspace())
       return this.queryDef()?.parameters?.length ?? 0;
     const source = this.queryBodyText();
     if (!source) return undefined;
@@ -1828,7 +2034,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return inventory.customerJoined ? 0 : 1;
   }
   public authorSourceOccurrenceCount(): number | undefined {
-    if (this.isNativeDtqlWorkspace()) return undefined;
+    if (this.isTugqlYamlWorkspace()) return undefined;
     if (this.isNativeSqlWorkspace()) {
       const transfer = this.sqlTugqlTransfer();
       return transfer.supported ? transfer.sourceCount : undefined;
@@ -1979,8 +2185,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public readonly isTugqlAuthorJourney = computed(
     () =>
       this.queryDef()?.connectionId === 'chinook-sqlite' &&
-      this.queryDef()?.request.queryType === QueryType.DTQL &&
-      !this.isNativeDtqlWorkspace(),
+      this.queryDef()?.request.queryType === QueryType.TugQL &&
+      !this.isTugqlYamlWorkspace(),
   );
 
   public parameters?: IParameter[];
@@ -1988,6 +2194,326 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public editorState?: IQueryEditorState = undefined;
   /** Current selected query's header label; normalized only for presentation. */
   public readonly queryPageTitle = signal('Query');
+
+  /**
+   * Why the saved query could not be read (GitHub limiting anonymous reads, an outage): the page then shows that one
+   * state with Retry, never an empty editor with Run.
+   */
+  public readonly queryLoadError = signal<unknown>(undefined);
+
+  /** The header's second line: what kind of query this is and the source it reads. */
+  public readonly querySourceSubtitle = computed(() => {
+    const def = this.queryDef();
+    if (!def) return '';
+    const type = def.request.queryType;
+    // One display map for the header chip and the queries list badge (a legacy `DTQL` reads TugQL in both).
+    const kind = queryTypeDisplayName(type);
+    const source = def.connectionId;
+    return source ? `${kind} · ${source}` : kind;
+  });
+
+  private readonly alertController = inject(AlertController);
+  private readonly authStatus = toSignal(
+    inject(SneatAuthStateService, { optional: true })?.authState.pipe(
+      map((state) => state.status),
+    ) ?? of(undefined),
+    { initialValue: undefined },
+  );
+  private readonly authUserId = toSignal(
+    inject(SneatAuthStateService, { optional: true })?.authState.pipe(
+      map((state) => state.user?.uid ?? ''),
+    ) ?? of(''),
+    { initialValue: '' },
+  );
+
+  /** `true` when this visitor cannot save the query, so authoring actions
+   * (Save, Validators) are hidden instead of shown inert. */
+  public isQueryReadOnly(): boolean {
+    if (this.challengeActive()) return true;
+    if (isDevicePersonalQuery(this.queryState.id ?? '')) return false;
+    if (this.queryState.saveSupported === false || !this.canSaveQuery())
+      return true;
+    const ref = this.project?.ref;
+    return (
+      !!ref &&
+      isGithubStoreId(ref.storeId) &&
+      !ref.projectApi &&
+      this.authStatus() !== 'authenticated'
+    );
+  }
+
+  /** The one line that tells a read-only visitor why the authoring actions are hidden. */
+  public queryReadOnlyReason(): string {
+    if (this.challengeActive())
+      return 'Guided challenge: the SQL editor is a disposable training copy and this page cannot save it to the project.';
+    const reason = (this.queryState as { unsupportedSaveReason?: string })
+      .unsupportedSaveReason;
+    if (this.queryState.saveSupported === false && reason)
+      return `Read-only: ${reason}`;
+    const ref = this.project?.ref;
+    if (
+      ref &&
+      isGithubStoreId(ref.storeId) &&
+      !ref.projectApi &&
+      this.authStatus() !== 'authenticated'
+    )
+      return 'Read-only: sign in to save changes. You can still run this query here.';
+    return 'Read-only: this project does not accept saves from here. You can still run this query.';
+  }
+
+  /** The Save button carries the save state: "Saved" (done), "Save" (changes), "Saving". */
+  public saveButtonLabel(): string {
+    const state = this.querySaveState();
+    return state.startsWith('Unsaved') ? 'Save' : state;
+  }
+
+  /** The views that are not tabs of their own for a saved SQL/TugQL query. */
+  public readonly workspaceOverflowTabs = computed<
+    readonly { readonly value: WorkspaceTab; readonly label: string }[]
+  >(() => {
+    if (this.isTugqlAuthorJourney()) return [];
+    const native = this.isNativeSqlWorkspace() || this.isTugqlYamlWorkspace();
+    const tabs: { value: WorkspaceTab; label: string }[] = [
+      { value: 'compose', label: 'Compose' },
+    ];
+    if (native) tabs.push({ value: 'tugql', label: 'TugQL' });
+    tabs.push(
+      { value: 'preview', label: 'Preview SQL' },
+      { value: 'sources', label: 'Sources' },
+      { value: 'related', label: 'Related' },
+    );
+    return tabs;
+  });
+
+  /** Whether a workspace view gets a segment button: always in the author
+   * journey, otherwise only primary views and the overflow view that is open. */
+  public showWorkspaceTab(tab: WorkspaceTab): boolean {
+    if (this.isTugqlAuthorJourney()) return true;
+    if (
+      tab === 'tugql' &&
+      !this.isNativeSqlWorkspace() &&
+      !this.isTugqlYamlWorkspace()
+    )
+      return true;
+    return this.workspaceTab() === tab;
+  }
+
+  /** Required parameters of a saved SQL/TugQL query that still have no value. */
+  public readonly nativeMissingRequiredParameters = computed(() => {
+    if (this.isTugqlAuthorJourney()) return [];
+    const bindings = this.bindings();
+    return (this.queryDef()?.parameters ?? []).filter((p) => {
+      if (!p.isRequired) return false;
+      const binding = bindings.find((b) => b.parameterId === p.id);
+      return !binding || binding.value === undefined;
+    });
+  });
+
+  /** Why parameters keep Run off for a saved SQL/TugQL query, if they do. */
+  private readonly nativeParameterBlock = computed<
+    { readonly message: string; readonly action: string } | undefined
+  >(() => {
+    if (this.isTugqlAuthorJourney()) return undefined;
+    const parameters = this.queryDef()?.parameters ?? [];
+    if (!parameters.length) return undefined;
+    const errors = this.nativeParameterErrors();
+    const invalid = parameters.filter((p) => errors.has(p.id));
+    if (invalid.length)
+      return {
+        message: `Run is off: enter a valid value for ${invalid
+          .map((p) => p.title || p.id)
+          .join(', ')}.`,
+        action: 'Set parameters',
+      };
+    const missing = this.nativeMissingRequiredParameters();
+    if (missing.length)
+      return {
+        message: `Run is off until you set ${missing
+          .map((p) => p.title || p.id)
+          .join(', ')}.`,
+        action: 'Set parameters',
+      };
+    if (this.bindings().some((b) => b.blocked))
+      return {
+        message: 'Run is off: confirm the highlighted parameter value first.',
+        action: 'Review parameters',
+      };
+    return undefined;
+  });
+
+  /** Why Run is off for a saved SQL/TugQL query, in the visitor's words, for
+   * every cause `nativeRunDisabled()` checks; `action` names the Parameters
+   * recovery when parameters are the cause. */
+  public nativeRunBlock():
+    | { readonly message: string; readonly action?: string }
+    | undefined {
+    if (this.challengeActive()) {
+      const challenge = this.challengeCoordinator;
+      if (challenge === null || challenge === undefined) return undefined;
+      if (challenge.phase() === 'error')
+        return { message: 'Run is off: this challenge could not be opened.' };
+      if (challenge.phase() !== 'ready')
+        return { message: 'Run is off while the pinned challenge loads.' };
+      if (challenge.editorLocked())
+        return { message: challenge.lockReason() ?? 'Run is off until this attempt can solve.' };
+      if (challenge.completed())
+        return { message: 'This attempt is complete. Reset to solve it again.' };
+      if (challenge.running()) return undefined;
+      return undefined;
+    }
+    if (this.isTugqlAuthorJourney() || this.running()) return undefined;
+    if (this.demoDraftLoading())
+      return { message: 'Loading the browser copy of this query…' };
+    if (this.demoDraftRecovery())
+      return {
+        message: 'Run is off: the browser copy of this query is unavailable.',
+      };
+    if (!this.queryId || !this.project)
+      return { message: 'Run is off while the query loads.' };
+    if (this.unavailableWorkingCopy())
+      return {
+        message:
+          'Run is off: the selected working copy is not open. Choose another runtime.',
+      };
+    const parameters = this.nativeParameterBlock();
+    if (parameters) return parameters;
+    if (this.hasBlockedBindings())
+      return {
+        message: 'Run is off: confirm the highlighted parameter value first.',
+        action: 'Review parameters',
+      };
+    if (this.isHostedProject) {
+      if (!this.hostedDetectiveState()?.capabilities?.canRun)
+        return { message: 'Run is off: this project does not allow you to run queries.' };
+      if (!this.hostedEnvironment())
+        return { message: 'Run is off: choose an environment first.' };
+      if (this.queryState.isNew)
+        return { message: 'Run is off: save this query first.' };
+      if (this.queryState.isSaving) return { message: 'Saving…' };
+      if (this.isChanged)
+        return {
+          message:
+            'Run is off: save your changes first. Hosted runs use the saved query.',
+        };
+    }
+    if (
+      !this.queryDef()?.connectionId &&
+      this.availableTargets().length > 0 &&
+      !this.selectedSource()
+    )
+      return { message: 'Run is off: choose a source to run against.' };
+    return undefined;
+  }
+
+  /** The polite announcement for the Save button's progress. */
+  public saveAnnouncement(): string {
+    const state = this.querySaveState();
+    return state === 'Saving' || state.startsWith('Saved') ? state : '';
+  }
+
+  /** Whether the More views popover is open (for aria-expanded). */
+  public readonly workspaceMoreOpen = signal(false);
+
+  /** A saved SQL/TugQL query outside the author journey: views from More open
+   * as one extra tab after Parameters. */
+  public nativeOverflowLayout(): boolean {
+    return (
+      !this.isTugqlAuthorJourney() &&
+      (this.isNativeSqlWorkspace() || this.isTugqlYamlWorkspace())
+    );
+  }
+
+  /** The header offers Rename wherever the page shows no title field (that
+   * field is only for naming a new or untitled saved SQL/TugQL query). */
+  public canRenameQuery(): boolean {
+    if (!this.queryDef() && !this.queryState.def) return false;
+    return (
+      this.isTugqlAuthorJourney() ||
+      (!this.queryState.isNew && !!this.queryState.title)
+    );
+  }
+
+  /** Renames a saved query from the header (writers only). */
+  public async renameQuery(): Promise<void> {
+    const alert = await this.alertController.create({
+      header: 'Rename query',
+      inputs: [
+        {
+          name: 'title',
+          type: 'text',
+          value: this.queryState.title ?? this.queryPageTitle(),
+          attributes: { 'aria-label': 'Query title', maxlength: 200 },
+        },
+      ],
+      buttons: [
+        { text: 'Cancel', role: 'cancel' },
+        { text: 'Rename', role: 'confirm' },
+      ],
+    });
+    await alert.present();
+    const { data, role } = await alert.onDidDismiss<{
+      values?: { title?: string };
+    }>();
+    const title = data?.values?.title?.trim();
+    if (role !== 'confirm' || !title || title === this.queryState.title)
+      return;
+    this.queryTitleChanged(new CustomEvent('ionChange', { detail: { value: title } }));
+  }
+
+  /** Whether Run is unavailable for a saved SQL/TugQL query right now. */
+  public nativeRunDisabled(): boolean {
+    if (this.challengeActive()) {
+      const challenge = this.challengeCoordinator;
+      return (
+        challenge === null ||
+        challenge === undefined ||
+        challenge.phase() !== 'ready' ||
+        challenge.editorLocked() ||
+        challenge.completed() ||
+        challenge.running() ||
+        challenge.submitting()
+      );
+    }
+    return (
+      this.running() ||
+      this.queryLoadError() !== undefined ||
+      this.demoDraftLoading() ||
+      !!this.demoDraftRecovery() ||
+      this.unavailableWorkingCopy() ||
+      !this.queryId ||
+      !this.project ||
+      this.hasBlockedBindings() ||
+      (this.isHostedProject &&
+        (!this.hostedDetectiveState()?.capabilities?.canRun ||
+          !this.hostedEnvironment() ||
+          !!this.queryState.isNew ||
+          !!this.queryState.isSaving ||
+          this.isChanged)) ||
+      (!this.queryDef()?.connectionId &&
+        this.availableTargets().length > 0 &&
+        !this.selectedSource())
+    );
+  }
+
+  /** Saved HTTP record lookups, labelled so the HTTP step is visible. */
+  public readonly httpLookupSteps = computed(() => {
+    const federation = this.queryDef()?.federation;
+    if (!federation?.lookups?.length) return [];
+    let host = '';
+    try {
+      host = new URL(federation.ovdbBaseUrl).host;
+    } catch {
+      host = '';
+    }
+    return federation.lookups.map((lookup) => {
+      const fields = lookup.fields
+        .map((field) => `${field.source} → ${field.target}`)
+        .join(', ');
+      return `Looks up ${lookup.database}.${lookup.collection} for each ${lookup.fromColumn}${
+        fields ? ` · ${fields}` : ''
+      }${host ? ` · ${host}` : ''}`;
+    });
+  });
   public queryState: IQueryState = {
     id: '',
     queryType: QueryType.SQL,
@@ -2155,6 +2681,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public get queriesBackHref(): string {
     // Read so the template binding is re-evaluated when the project or the folder is known later than the first render.
     this.backTarget();
+    if (this.challengeActive()) return projectPageHref(this.project?.ref);
     const href = projectPageHref(this.project?.ref, 'queries');
     return `${href}${href.includes('?') ? '&' : '?'}folder=${encodeURIComponent(this.queryFolderPath)}`;
   }
@@ -2174,6 +2701,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly nativeParameterDrafts = signal<ReadonlyMap<string, string>>(
     new Map(),
   );
+  /** Native parameters whose current value was picked in the lookup ("from lookup"). */
+  private readonly lookupPickedParameters = signal<ReadonlySet<string>>(new Set());
+  private lookupContextCache?: { key: string; context: ParameterLookupHost };
   private readonly nativeParameterErrors = signal<ReadonlyMap<string, string>>(
     new Map(),
   );
@@ -2221,6 +2751,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.nativeParameterErrors().size > 0,
   );
   public readonly running = signal(false);
+  private readonly usage = inject(UsageAnalyticsService);
   public readonly federatedProgress = signal<
     FederatedQueryProgress | undefined
   >(undefined);
@@ -2233,6 +2764,29 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       ? federatedVisibleMode(definition)
       : { supported: false, defaultMode: 'full' as const };
   });
+  /** A failed run of a query that reads an OVDB server on this computer: say what to start instead of "Failed to fetch". */
+  public readonly localOvdbNeeded = computed(() =>
+    localOvdbRequirement(
+      this.queryDef(),
+      this.runError(),
+      globalThis.location?.origin ?? '',
+      // Only while the shown text is still the one this classification was made for.
+      this.runConnectionFailure()?.text === this.runError(),
+    ),
+  );
+  /** The rendered run-failure text paired with whether the raw error was a lost connection (the text no longer says so). */
+  private readonly runConnectionFailure = signal<{ text: string } | undefined>(undefined);
+  public readonly localOvdbCopyStatus = signal('');
+  public async copyLocalOvdbCommand(command: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(command);
+      this.localOvdbCopyStatus.set('Copied.');
+    } catch {
+      this.localOvdbCopyStatus.set('Clipboard access is unavailable; select the command to copy it.');
+    }
+  }
+  /** Only a query that sends something to its OVDB server asks for an OVDB token. */
+  public readonly readsOvdb = computed(() => federationReadsOvdb(this.queryDef()?.federation));
   public readonly ovdbDestination = computed(() => {
     try {
       return new URL(this.queryDef()?.federation?.ovdbBaseUrl ?? '').origin;
@@ -2306,7 +2860,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return this.runResult()?.provenance.mode === 'snapshot' &&
       this.savedResultBanner()?.kind === 'shown'
       ? 'Full-result chart preview is available after running the query.'
-      : `Full-result chart preview unavailable: ${reason} Loaded rows remain available in the grid.`;
+      : `No chart for this result. ${reason}`;
   });
   public readonly resultChartHeld = computed(() => {
     const result = this.runResult();
@@ -2748,6 +3302,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       });
   }
   async saveColumnMeaning(bundle: SemanticModel): Promise<void> {
+    if (this.challengeCoordinator?.active()) return;
     const project = this.project,
       definition = this.queryDef();
     if (!project || !definition || this.semanticSaving()) return;
@@ -2891,6 +3446,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
   }
   openSemanticPersonalCopy(id: string): void {
+    if (this.challengeActive()) return;
     const query = this.semanticPersonalCopies().find((item) => item.id === id);
     if (query && this.project)
       this.semanticNav.goQuery(this.project, query, 'edit');
@@ -3465,7 +4021,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return Symbol('query-definition');
   });
 
-  /** SQL/DTQL body text for the current query, for the `editor=text` panel
+  /** SQL/TugQL body text for the current query, for the `editor=text` panel
    * below — `undefined` for an HTTP query (no text-shaped `request`) or
    * before the query has loaded. */
   public readonly queryBodyText = computed(() => {
@@ -3483,6 +4039,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   );
 
   public canChoosePublicSqliteSource(): boolean {
+    if (this.challengeActive()) return false;
     return (
       (!this.isHostedProject || this.selectedWorkingCopy() !== 'project') &&
       isBrowserSqlProject(this.project?.ref) &&
@@ -3515,6 +4072,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public publicSqliteSourceChanged(event: Event): void {
+    if (this.challengeActive()) return;
     if (!this.canChoosePublicSqliteSource()) return;
     const connectionId = (event as CustomEvent<{ value: string }>).detail.value;
     if (connectionId !== '' && connectionId !== 'chinook-sqlite') return;
@@ -3570,6 +4128,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public ionViewWillLeave(): void {
+    ++this.activityVisit;
+    this.routeLoadedVisible = false;
+    this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.leave();
+    // A handoff source read begun before leaving must never finish into the
+    // cached page's next context (ordinary or challenge).
+    this.fencePublicSqlHandoff();
     this.invalidateSemanticMapping();
     this.authorViewActive = false;
     // Ionic retains this component after navigation. The dispatcher session owns
@@ -4047,7 +4612,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const selected = withHostedDemoDbSource(definition, sourceId);
     this.queryState = {
       ...this.queryState,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       request: selected.request,
       federation: selected.federation,
     };
@@ -4062,7 +4627,208 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.invalidateHistoryScope();
   }
 
+  /** The request being edited when this is an HTTP query. */
+  public get httpRequest(): IHttpQueryRequest | undefined {
+    const request = this.queryState.request;
+    return request?.queryType === QueryType.HTTP
+      ? (request as IHttpQueryRequest)
+      : undefined;
+  }
+
+  /** Why the HTTP request being edited cannot be saved (e.g. an invalid header name). */
+  public get httpSaveProblem(): string | undefined {
+    const request = this.httpRequest;
+    return request
+      ? httpRequestSaveProblem(request, this.httpParameters)
+      : undefined;
+  }
+
+  /** The declared parameters of the HTTP query being edited (http-query-parameters). */
+  public get httpParameters(): readonly IParameterDef[] {
+    return this.queryState.parameters ?? this.queryState.def?.parameters ?? [];
+  }
+
+  public httpParametersChanged(parameters: IParameterDef[]): void {
+    if (!this.queryState.request) return;
+    this.reportGitHubQueryEdit(this.project?.ref);
+    this.queryState = { ...this.queryState, parameters };
+    this.queryEditorStateService.updateQueryState(this.queryState);
+  }
+
+  /**
+   * A value typed in the HTTP editor becomes the parameter's own binding (the resolver's highest precedence), so a
+   * required parameter with no default that the page asks for can be supplied there and Run enables (demo walk
+   * item 4: currency-rate, country-facts and carrier-status had no other input). Clearing the text drops it again.
+   */
+  public httpTypedValueChanged(change: {
+    readonly id: string;
+    readonly text: string;
+  }): void {
+    const parameter = this.httpParameters.find((p) => p.id === change.id);
+    if (!parameter || parameter.isCredential) return;
+    const errors = new Map(this.nativeParameterErrors());
+    errors.delete(change.id);
+    if (change.text === '') {
+      this.nativeParameterErrors.set(errors);
+      this.userBindingValues.set(
+        new Map(
+          [...this.userBindingValues()].filter(([id]) => id !== change.id),
+        ),
+      );
+      this.updateBindings(change.id);
+      return;
+    }
+    let value: TypedValue;
+    try {
+      value = nativeTypedValue(parameter, change.text);
+    } catch {
+      this.nativeParameterErrors.set(
+        errors.set(
+          change.id,
+          `Enter a valid ${parameter.type} value before running.`,
+        ),
+      );
+      return;
+    }
+    this.nativeParameterErrors.set(errors);
+    this.editBinding(change.id, value);
+  }
+
+  /** The applied context-bag entries of this page's session, offered to HTTP parameters. */
+  public readonly httpBagEntries = computed<HttpBagEntry[]>(() => {
+    const id = this.contextSessionId();
+    const fromSession = bagEntriesFromSnapshot(
+      id ? this.sessionWorkspace?.snapshotFor(id) : undefined,
+    );
+    // The Investigation Context selection and context bindings resolve through the same precedence engine as a
+    // SQL/TugQL parameter (`bindings`); an unblocked value wins over the session snapshot's entry for its field.
+    const resolved: HttpBagEntry[] = this.effectiveBindings().flatMap(
+      (binding) =>
+        binding.meta &&
+        binding.value &&
+        (binding.origin === 'selection' || binding.origin === 'context')
+          ? [
+              {
+                entity: binding.meta.entity,
+                field: binding.meta.field,
+                kind: 'scalar' as const,
+                value: displayTypedValue(binding.value),
+              },
+            ]
+          : [],
+    );
+    const taken = new Set(resolved.map((e) => `${e.entity}.${e.field}`));
+    return [
+      ...resolved,
+      ...fromSession.filter((e) => !taken.has(`${e.entity}.${e.field}`)),
+    ];
+  });
+
+  /**
+   * An HTTP query opened with an Investigation Context selection or context binding for its parameters runs through
+   * the semantic path (result provenance, the explicit recorded-snapshot fallback): one primary Run action, the
+   * Parameters card's. The HTTP editor stays for authoring, without its own Run.
+   */
+  public readonly httpSemanticRun = computed(
+    () =>
+      this.queryDef()?.request.queryType === QueryType.HTTP &&
+      this.visibleBindings().some(
+        (binding) =>
+          binding.origin === 'selection' ||
+          binding.origin === 'context' ||
+          !!binding.blocked,
+      ),
+  );
+
+  /** The result row an HTTP run was launched from (Run HTTP query action). */
+  public readonly httpRowBinding = signal<HttpRowBinding | undefined>(undefined);
+  private httpRowBindingQueryId?: string;
+  private readonly httpRowBindings = inject(HttpRowBindingStore);
+  /** The focused result row, offered to "Run HTTP query". */
+  public readonly httpActionRow = signal<HttpRowBinding | undefined>(undefined);
+  /** Rows checked in the result grid: more than one disables "Run HTTP query". */
+  public readonly httpCheckedRows = signal(0);
+
+  /** Takes the row offered for this query when it opens; another query drops it. */
+  private syncHttpRowBinding(queryId: string): void {
+    if (queryId === this.httpRowBindingQueryId) return;
+    this.httpRowBindingQueryId = queryId;
+    this.httpRowBinding.set(this.httpRowBindings.take(queryId));
+  }
+
+  private httpFocusedRow?: { values: unknown[]; position: number };
+  private httpCheckedRow?: { values: unknown[]; position: number };
+
+  /** Exactly one checked row is the selected row; with none checked the focused row is offered. */
+  private syncHttpCheckedRow(api: GridApi<QueryResultGridRow>): void {
+    const nodes = api.getSelectedNodes?.() ?? [];
+    this.httpCheckedRows.set(nodes.length);
+    const columns = this.displayedRecordset()?.columns;
+    const data = nodes.length === 1 ? nodes[0].data : undefined;
+    this.httpCheckedRow =
+      data && columns
+        ? {
+            values: columns.map((_, i) => data[`result_${i}` as keyof typeof data]),
+            position: (nodes[0].rowIndex ?? 0) + 1,
+          }
+        : undefined;
+    this.offerHttpActionRow();
+  }
+
+  private offerHttpActionRow(): void {
+    const columns = this.displayedRecordset()?.columns;
+    const row = this.httpCheckedRow ?? this.httpFocusedRow;
+    if (columns && row) this.setHttpActionRow(columns, row.values, row.position);
+    else this.httpActionRow.set(undefined);
+  }
+
+  /** A new result shows other rows, so none of the remembered ones applies to it. */
+  private readonly forgetHttpRowsOnNewResult = effect(() => {
+    this.displayedRecordset();
+    untracked(() => {
+      this.httpFocusedRow = undefined;
+      this.httpCheckedRow = undefined;
+      this.httpCheckedRows.set(0);
+      this.httpActionRow.set(undefined);
+    });
+  });
+
+  private setHttpActionRow(
+    columns: readonly { readonly name: string; readonly meta?: unknown }[],
+    values: readonly unknown[],
+    position?: number,
+  ): void {
+    const savedColumns = this.queryState.def?.recordsets?.[0]?.columns ?? [];
+    const plain = (v: unknown) =>
+      v !== null && typeof v === 'object' && 'value' in v && 'type' in v
+        ? (v as { value: unknown }).value
+        : v;
+    this.httpActionRow.set({
+      columns: columns.map((c) => {
+        const meta =
+          (c.meta as HttpRowBinding['columns'][number]['meta']) ??
+          (savedColumns.find((s) => s.name === c.name) as { meta?: HttpRowBinding['columns'][number]['meta'] } | undefined)?.meta;
+        return meta ? { name: c.name, meta } : { name: c.name };
+      }),
+      values: values.map(plain),
+      label: `${this.queryPageTitle()} row${position !== undefined ? ' ' + position : ''}`,
+    });
+  }
+
+  public httpRequestChanged(request: IHttpQueryRequest): void {
+    if (!this.queryState.request) return;
+    this.reportGitHubQueryEdit(this.project?.ref);
+    this.queryState = { ...this.queryState, request };
+    this.queryEditorStateService.updateQueryState(this.queryState);
+  }
+
   public queryTextChanged(event: Event, reportActivity = true): void {
+    if (
+      this.challengeActive() &&
+      (this.challengeCoordinator?.editorLocked() ||
+        this.challengeCoordinator?.completed())
+    )
+      return;
     const isAuthorDraft = this.isTugqlAuthorJourney();
     // Local Author editing is independent of whether this rich query can be
     // serialized back to its current remote source. Save remains gated, but a
@@ -4132,6 +4898,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
     }
     this.queryEditorStateService.updateQueryState(this.queryState);
+    if (this.challengeActive()) {
+      this.challengeDraftSql = text;
+      this.challengeCoordinator?.updateEditorSql(text);
+    }
   }
 
   public sqlTextChanged(text: string): void {
@@ -4148,25 +4918,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   private revealWorkspaceTab(tab: WorkspaceTab): void {
     const segment = this.workspaceTabBar?.nativeElement;
-    if (!segment?.isConnected || segment.getBoundingClientRect().width === 0)
-      return;
-    const button = segment.querySelector<HTMLElement>(
+    const button = segment?.querySelector<HTMLElement>(
       `ion-segment-button[value="${tab}"]`,
     );
-    if (!button || segment.scrollWidth <= segment.clientWidth) return;
-    const viewport = segment.getBoundingClientRect();
-    const selected = button.getBoundingClientRect();
-    const delta =
-      selected.left < viewport.left
-        ? selected.left - viewport.left
-        : selected.right > viewport.right
-          ? selected.right - viewport.right
-          : 0;
-    if (Math.abs(delta) > 1)
-      segment.scrollTo({
-        left: segment.scrollLeft + delta,
-        behavior: 'instant',
-      });
+    if (segment && button) revealSegmentButton(segment, button);
   }
 
   private scheduleWorkspaceTabReveal(): void {
@@ -4228,8 +4983,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.selectWorkspaceTab('sql');
       return;
     }
-    if (value === 'dtql' && this.isNativeDtqlWorkspace()) {
-      this.selectWorkspaceTab('dtql');
+    if (value === 'tugql-yaml' && this.isTugqlYamlWorkspace()) {
+      this.selectWorkspaceTab('tugql-yaml');
       return;
     }
     this.authorContextTabChanged(value);
@@ -4245,14 +5000,73 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     event: SelectionChangedEvent<QueryResultGridRow>,
   ): void {
     // The grid's checkboxes select rows for export and copy. The Current row is the focused or clicked row, never
-    // the checked ones, so a selection change only keeps the api.
+    // the checked ones, so a selection change keeps the api. It also tells the HTTP row action which row to offer.
+    this.syncHttpCheckedRow(event.api);
     if (!this.isTextQueryWorkspace()) return;
     this.authorResultGridApi = event.api;
+  }
+
+  private readonly pageHost = inject<ElementRef<HTMLElement>>(ElementRef, {
+    optional: true,
+  });
+  /** Project cards for the selected result cell (spec REQ: cell-to-card). */
+  private readonly resultCellCards = viewChild(ResultCellCardsComponent);
+  /** A project card is open beside the results. */
+  public readonly resultCardPaneOpen = signal(false);
+
+  private openCardsForFocusedCell(
+    event: CellFocusedEvent<QueryResultGridRow>,
+  ): void {
+    const cards = this.resultCellCards();
+    if (!cards) return;
+    const colId =
+      typeof event.column === 'string'
+        ? event.column
+        : event.column?.getColId();
+    const index = colId?.startsWith('result_') ? Number(colId.slice(7)) : NaN;
+    const columns = this.displayedRecordset()?.columns;
+    const node =
+      event.rowIndex === null
+        ? undefined
+        : event.api.getDisplayedRowAtIndex(event.rowIndex);
+    if (
+      !colId ||
+      !columns ||
+      !columns[index] ||
+      !node?.data ||
+      node.group ||
+      node.footer
+    ) {
+      cards.clear();
+      return;
+    }
+    const data = node.data;
+    const row = Object.fromEntries(
+      columns.map((c, i) => [c.name, data[`result_${i}`]]),
+    );
+    this.httpFocusedRow = {
+      values: columns.map((_, i) => data[`result_${i}`]),
+      position: (event.rowIndex ?? 0) + 1,
+    };
+    this.offerHttpActionRow();
+    // The focus class lands after this event; the pane anchors the tooltip on the next frame, in this grid only.
+    cards.focusCell(
+      {
+        identity: { column: columns[index].name },
+        value: data[colId],
+        row,
+      },
+      () =>
+        this.pageHost?.nativeElement.querySelector(
+          '.result-grid-viewport .ag-cell-focus',
+        ) ?? null,
+    );
   }
 
   public authorResultCellFocused(
     event: CellFocusedEvent<QueryResultGridRow>,
   ): void {
+    this.openCardsForFocusedCell(event);
     if (!this.isTextQueryWorkspace() || event.rowIndex === null) return;
     this.authorResultGridApi = event.api;
     const node = event.api.getDisplayedRowAtIndex(event.rowIndex);
@@ -4816,7 +5630,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         return;
       }
       const definition = this.queryDef();
-      if (!definition || definition.request.queryType !== QueryType.DTQL)
+      if (!definition || definition.request.queryType !== QueryType.TugQL)
         return;
       const updatedDefinition: IQueryDef = {
         ...definition,
@@ -4872,7 +5686,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (
       !definition ||
       definition.connectionId !== 'chinook-sqlite' ||
-      definition.request.queryType !== QueryType.DTQL ||
+      definition.request.queryType !== QueryType.TugQL ||
       this.queryBodyText() === undefined
     )
       return undefined;
@@ -5113,7 +5927,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     const relationshipUndo = this.authorRelationshipUndo();
     if (relationshipUndo && this.canUndoAuthorRelationship(relationshipUndo)) {
       const definition = this.queryDef();
-      if (!definition || definition.request.queryType !== QueryType.DTQL)
+      if (!definition || definition.request.queryType !== QueryType.TugQL)
         return;
       const updatedDefinition: IQueryDef = {
         ...definition,
@@ -5229,8 +6043,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.selectWorkspaceTab(
         definition?.request.queryType === QueryType.SQL
           ? 'sql'
-          : this.isNativeDtqlWorkspace()
-            ? 'dtql'
+          : this.isTugqlYamlWorkspace()
+            ? 'tugql-yaml'
             : 'tugql',
       );
     }
@@ -5244,8 +6058,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.selectWorkspaceTab(
         definition.request.queryType === QueryType.SQL
           ? 'sql'
-          : this.isNativeDtqlWorkspace()
-            ? 'dtql'
+          : this.isTugqlYamlWorkspace()
+            ? 'tugql-yaml'
             : 'tugql',
       );
       this.authorModeDefaultResolved = true;
@@ -5421,7 +6235,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       routeSuperseded: false,
     };
     this.pendingAuthorLookupNavigation = pendingNavigation;
-    let navigated = false;
+    let navigated: boolean;
     try {
       navigated = await this.router.navigate([], {
         relativeTo: this.route,
@@ -5712,7 +6526,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     try {
       const source = (definition.request as ISqlQueryRequest).text;
       if (
-        definition.request.queryType === QueryType.DTQL &&
+        definition.request.queryType === QueryType.TugQL &&
         definition.connectionId === 'chinook-sqlite' &&
         !definition.federation
       ) {
@@ -5769,7 +6583,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
               detail: { value: plan.expandedSource },
             }),
           );
-          if (this.queryDef()?.request.queryType !== QueryType.DTQL) return;
+          if (this.queryDef()?.request.queryType !== QueryType.TugQL) return;
           if (
             (this.queryDef()?.request as ITextQueryRequest | undefined)
               ?.text !== plan.expandedSource
@@ -5885,6 +6699,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
 
   /** Reads the stored result again (Check again on the banner). */
   public reloadSavedResult(): void {
+    if (this.challengeActive()) return;
     const id = this.savedResultId();
     this.openedResultKey = '';
     if (id) this.openFromResult(id);
@@ -5896,6 +6711,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
    * and environment, and shows its saved rows without running anything. The id is never logged.
    */
   private openFromResult(resultId: string): void {
+    if (this.challengeActive()) return;
     const storeId =
       routeParam(this.route.snapshot, routingParamStoreId) ??
       this.project?.ref.storeId ??
@@ -5976,7 +6792,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       // Before the rows: a change of environment clears a displayed result.
       this.resultEnvId = env && !envUnknown ? env : undefined;
       if (this.resultEnvId)
-        this.datatugNavContextService.setCurrentEnvironment(this.resultEnvId);
+        this.datatugNavContextService.setCurrentEnvironment(this.resultEnvId, {
+          persist: false,
+        });
       this.selectedSource.set(plan.ids?.source);
       // The database that ran the query is shown in the editor's Target field, as for any query with a chosen source.
       if (this.resultTargetAdded) {
@@ -6122,6 +6940,42 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   };
 
   constructor() {
+    // Guided challenge mode must be established before any ordinary
+    // query/project/environment subscription can open a saved query or
+    // dispatch a production run.
+    const challenge = this.challengeCoordinator;
+    challenge?.bindRoute(this.route);
+    if (challenge?.establish()) {
+      this.installChallengeEditor();
+      challenge.attachHost(this.challengeHost);
+      challenge.setIdentity(
+        this.authUserId() ? `user:${this.authUserId()}` : 'anonymous',
+      );
+      challenge.setProject(this.project?.ref);
+    }
+    // public-demo REQ:demo-usage-analytics: when a run ends, only the kind of its outcome is recorded.
+    let wasRunning = false;
+    effect(() => {
+      const running = this.running();
+      untracked(() => {
+        if (wasRunning && !running) {
+          const result = this.runResult();
+          const rows =
+            result?.totalRows ?? result?.recordset?.rows?.length ?? 0;
+          this.usage.queryRunFinished(
+            this.runError()
+              ? 'error'
+              : !result
+                ? 'cancelled'
+                : rows > 0
+                  ? 'rows'
+                  : 'empty',
+            this.project?.ref,
+          );
+        }
+        wasRunning = running;
+      });
+    });
     this.retainedScope.changes$
       .pipe(takeUntil(this.destroyed))
       .subscribe(() => {
@@ -6135,6 +6989,16 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.setDisplayedResult(undefined);
         this.committedRun.set(undefined);
       });
+    effect(() => {
+      const title = this.challengeCoordinator?.manifest()?.title;
+      if (this.challengeActive() && title) this.queryPageTitle.set(title);
+    });
+    effect(() => {
+      const uid = this.authUserId();
+      this.challengeCoordinator?.setIdentity(
+        uid ? `user:${uid}` : 'anonymous',
+      );
+    });
     effect(() => {
       this.agentContext.securityContextId();
       untracked(() => this.scheduleEntryRuntimeLoad());
@@ -6236,7 +7100,18 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           });
       });
     });
-    addIcons({ copyOutline, informationCircleOutline, shieldCheckmarkOutline });
+    addIcons({
+      checkmarkOutline,
+      copyOutline,
+      createOutline,
+      ellipsisHorizontal,
+      globeOutline,
+      informationCircleOutline,
+      openOutline,
+      saveOutline,
+      searchOutline,
+      shieldCheckmarkOutline,
+    });
     this.observedSecurityContextId = this.agentContext.securityContextId();
     this.hasObservedSecurityContext = true;
     const navigationQuery = history.state.query as IQueryDef | undefined;
@@ -6244,6 +7119,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       | IProjectContext
       | undefined;
     if (
+      !this.challengeActive() &&
       history.state.action === 'create' &&
       navigationQuery?.id &&
       navigationQuery.request &&
@@ -6264,16 +7140,25 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     // Reading it before assignment threw inside that handler's try/catch, so
     // `bindings` silently never got set at all — caught by this component's own
     // unit tests, not by inspection.
-    this.selectionBindings =
-      (history.state.bindings as readonly Binding[] | undefined) || [];
+    this.selectionBindings = this.challengeActive()
+      ? []
+      : (history.state.bindings as readonly Binding[] | undefined) || [];
     this.availableTargets.set(
-      (history.state.targets as readonly CandidateTarget[] | undefined) || [],
+      this.challengeActive()
+        ? []
+        : (history.state.targets as readonly CandidateTarget[] | undefined) ||
+            [],
     );
-    this.selectedSource.set(history.state.selectedSource as string | undefined);
+    this.selectedSource.set(
+      this.challengeActive()
+        ? undefined
+        : (history.state.selectedSource as string | undefined),
+    );
 
     this.trackQueryState();
     const query = history.state.query as IQueryDef;
     if (
+      !this.challengeActive() &&
       query &&
       !this.navigationDraft &&
       !this.route.snapshot.queryParamMap.get('projectApi')
@@ -6285,6 +7170,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.trackCurrentProject();
     this.trackQueryParams();
     this.trackProject();
+    effect(() => {
+      this.entryContextRevision();
+      untracked(() => void this.restorePublicSqlHandoff());
+    });
 
     // Task 15 item 2/4 — reactive to the agent's securityContextId (a real signal)
     // and the Investigation Context's enabled items (also a signal): switches this
@@ -6375,6 +7264,100 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     });
   }
 
+  private installChallengeEditor(): void {
+    const coordinator = this.challengeCoordinator;
+    const id = coordinator?.editorId();
+    if (!coordinator?.active() || !id) return;
+    const current = this.queryEditorStateService.getQueryState(id);
+    const request: ISqlQueryRequest = {
+      queryType: QueryType.SQL,
+      text:
+        current?.request?.queryType === QueryType.SQL
+          ? (current.request as ISqlQueryRequest).text
+          : current?.def?.request.queryType === QueryType.SQL
+            ? (current.def.request as ISqlQueryRequest).text
+            : this.challengeDraftSql,
+    };
+    const title = coordinator.manifest()?.title ?? current?.title ?? 'Challenge';
+    // The normal change handler derives `def` from `state.def` and the body
+    // text from `definition.request`; a request-only state renders an empty
+    // editor. Seed the whole transient IQueryDef contract here.
+    const def: IQueryDef = { id, title, request };
+    if (current === undefined) {
+      this.queryEditorStateService.newQuery({
+        id,
+        isNew: true,
+        isLoading: false,
+        queryType: QueryType.SQL,
+        request,
+        def,
+        saveSupported: true,
+        title,
+      });
+    } else {
+      this.queryEditorStateService.updateQueryState({
+        ...current,
+        id,
+        isNew: true,
+        isLoading: false,
+        queryType: QueryType.SQL,
+        request,
+        def,
+        saveSupported: true,
+        title,
+      });
+    }
+    this.queryEditorStateService.setCurrentQuery(id);
+  }
+
+  private setChallengeEditorSql(sql: string): void {
+    this.challengeDraftSql = sql;
+    if (!this.challengeActive()) return;
+    this.installChallengeEditor();
+    const id = this.challengeCoordinator?.editorId();
+    if (!id) return;
+    const existing =
+      this.queryEditorStateService.getQueryState(id) ?? this.queryState;
+    const request: ISqlQueryRequest = { queryType: QueryType.SQL, text: sql };
+    const def: IQueryDef = {
+      id,
+      title:
+        this.challengeCoordinator?.manifest()?.title ??
+        existing.title ??
+        'Challenge',
+      request,
+    };
+    this.queryEditorStateService.updateQueryState({
+      ...existing,
+      id,
+      isNew: true,
+      isLoading: false,
+      queryType: QueryType.SQL,
+      request,
+      def,
+      saveSupported: true,
+    });
+  }
+
+  private readChallengeEditorSql(): string {
+    return this.queryBodyText() ?? this.challengeDraftSql;
+  }
+
+  private relinquishChallengeEditor(): void {
+    const id = this.challengeCoordinator?.editorId();
+    if (!id) return;
+    const request: ISqlQueryRequest = { queryType: QueryType.SQL, text: '' };
+    const current =
+      this.queryEditorStateService.getQueryState(id) ??
+      ({
+        id,
+        queryType: QueryType.SQL,
+        request,
+        def: { id, request } satisfies IQueryDef,
+      } satisfies IQueryState);
+    this.queryEditorStateService.closeQuery(current);
+  }
+
   /** Switches (or opens) the Investigation Context basket for the CURRENT
    * project/environment/securityContextId, then recomputes every parameter's
    * resolved binding — the single place both concerns happen together, called from
@@ -6428,6 +7411,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   ionViewDidEnter(): void {
+    if (this.challengeActive()) return;
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
     try {
       this.updateUrl(); // If called in constructor breaks back button
@@ -6450,7 +7434,28 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   ionViewWillEnter(): void {
+    if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER) this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
+    const challenge = this.challengeCoordinator;
+    if (challenge) {
+      // This page is the one actually becoming visible (Ionic may have kept a
+      // previously routed page cached), so it re-claims the shared coordinator
+      // and re-reads the now-current matched route before reopening.
+      challenge.attachHost(this.challengeHost);
+      challenge.bindRoute(this.route);
+      // A hidden cached page's project subscription is fenced so it can never
+      // overwrite the active page's context. Re-assert this page's own project
+      // as it becomes visible again; otherwise the coordinator can keep
+      // another page's project while this route's challenge pin is current.
+      challenge.setProject(this.project?.ref);
+      challenge.syncFromRoute();
+      challenge.reenter();
+    }
     this.authorViewActive = true;
+    this.routeLoadedVisible = true;
+    // A genuine re-entry is a new visible visit: metadata that settled while
+    // this cached page was hidden may now be published under the new visit.
+    this.routeLoadAttempt = undefined;
+    this.publishRouteLoadedIfCurrent();
   }
 
   private readonly onQueryEditorStateChanged = (
@@ -6485,6 +7490,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         // A closed or unresolved selection must never inherit the previous
         // query's name while the editor state catches up.
         this.queryPageTitle.set('Query');
+        this.queryLoadError.set(undefined);
         return;
       }
       // The editor service emits a loading placeholder before a same-ID saved
@@ -6500,11 +7506,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             queryState.def !== structuralDraft.saved))
       )
         this.authorSavedDefinition.set(undefined);
+      this.syncHttpRowBinding(queryState.id ?? '');
       const currentTitle = queryState.title ?? queryState.def?.title;
+      this.queryLoadError.set(queryState.loadError);
       this.queryPageTitle.set(
         typeof currentTitle === 'string'
           ? currentTitle.trim() || 'Query'
-          : 'Query',
+          : // Not read: the query's own name, from its id (`customers/customer-invoices` → `customer-invoices`).
+            (queryState.loadError !== undefined && queryState.id?.split('/').pop()) ||
+              'Query',
       );
       if (
         this.navigationDraft?.query.id === queryState.id &&
@@ -6562,28 +7572,52 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.loadedTextRepresentation()?.scope !== representationScope
       ) {
         this.nativeParameterDrafts.set(new Map());
+        this.lookupPickedParameters.set(new Set());
         this.nativeParameterErrors.set(new Map());
         this.userBindingValues.set(new Map());
         this.clearedParamIds.set(new Set());
         this.selectedContextFactKeys.set(new Map());
         this.confirmedConflicts.set(new Map());
         this.bindingSnapshotKey = '';
-        const original =
-          (queryState.def?.request as ITextQueryRequest | undefined)?.text ??
-          '';
-        const legacyDtql =
-          effectiveDefinition.request.queryType === QueryType.DTQL &&
-          isLegacyDtqlSource(original);
+        const legacyTugql = isTugqlYamlRequest(
+          queryState.def?.request ?? effectiveDefinition.request,
+        );
         this.loadedTextRepresentation.set({
           scope: representationScope,
-          kind: legacyDtql ? 'dtql' : 'tugql',
+          kind: legacyTugql ? 'tugql-yaml' : 'tugql',
         });
         this.selectWorkspaceTab(
           effectiveDefinition.request.queryType === QueryType.SQL
             ? 'sql'
-            : legacyDtql
-              ? 'dtql'
+            : legacyTugql
+              ? 'tugql-yaml'
               : 'tugql',
+        );
+        // A saved query opens on its source. No dead end: one with a required
+        // parameter that has no declared default (Run is off until a value is
+        // typed) opens on Parameters instead, where that value is asked for and
+        // the reason Run is off is visible. A required parameter with a default
+        // is already supplied, so it does not hide the source (demo walk item 10).
+        afterNextRender(
+          () => {
+            if (
+              this.loadedTextRepresentation()?.scope !== representationScope ||
+              this.isTugqlAuthorJourney() ||
+              !!this.savedResultId() ||
+              !(this.queryDef()?.parameters ?? []).some(
+                (p) =>
+                  p.isRequired &&
+                  (p.defaultValue === undefined ||
+                    p.defaultValue === null ||
+                    p.defaultValue === ''),
+              )
+            )
+              return;
+            const tab = this.workspaceTab();
+            if (tab === 'sql' || tab === 'tugql-yaml' || tab === 'tugql')
+              this.selectWorkspaceTab('parameters');
+          },
+          { injector: this.injector },
         );
       }
       const nextPlanIdentity = graphStableIdentity(
@@ -6634,6 +7668,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       }
       if (effectiveDefinition !== previousDefinition || queryState.isSaving)
         this.authorFormatNavigationSnapshot.set(undefined);
+      if (this.queryState.id !== queryState.id ||
+        (!this.queryState.isLoading && this.publicSqlEditorFingerprint(this.queryState) !== this.publicSqlEditorFingerprint(queryState)))
+        this.publicSqlEditorRevision++;
       this.queryState = queryState;
       this.authorCustomerId.set(
         queryState.authorBindings?.['CustomerId'] ?? '',
@@ -6665,8 +7702,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const hasBoundSqlConnection =
         effectiveDefinition?.request.queryType === QueryType.SQL &&
         !!effectiveDefinition.connectionId;
+      // An empty environment list is no environment to activate: indexing
+      // `[0]` threw inside the guided challenge editor's state handler, and the
+      // error logger's toast then stole focus from CodeMirror mid-typing. A
+      // fixed public source still keeps caller/navigation context below, so the
+      // guard belongs only on the default-environment branch.
       if (
-        this.queryState.environments &&
         !this.queryState.activeEnv &&
         !this.queryState.isLoading &&
         !hasBoundSqlConnection
@@ -6677,13 +7718,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           const environment =
             this.route.snapshot.queryParamMap.get('env') ?? this.envId;
           if (environment) this.setActiveEnv(environment);
-        } else {
+        } else if (this.queryState.environments?.length) {
           this.setActiveEnv(this.queryState.environments[0].id);
         }
       }
       if (queryState.activeEnv?.id && queryState.activeEnv.id !== this.envId) {
         this.envId = queryState?.activeEnv.id;
-        this.datatugNavContextService.setCurrentEnvironment(this.envId);
+        // The page's default environment selects, but is not remembered for the tab: a visitor who never chose
+        // one must not have every later query open in it.
+        this.datatugNavContextService.setCurrentEnvironment(this.envId, {
+          persist: false,
+        });
         this.scheduleEntryRuntimeLoad();
       }
       this.syncScopeAndBindings();
@@ -6725,9 +7770,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         'Failed to process query editor state change',
       );
     }
+    // The ordinary saved-query metadata has settled through its native owner.
+    // This never reads the URL or a navigation promise: the guards below see
+    // the live editor state, current project/query and this visible visit.
+    this.publishRouteLoadedIfCurrent();
   };
 
   ngOnDestroy(): void {
+    ++this.activityVisit;
+    this.routeLoadedVisible = false;
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.destroy();
+    this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
     this.demoDraftCancelled.next();
     this.demoDraftCancelled.complete();
@@ -6837,7 +7890,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (!env || this.savedResultBanner()?.kind !== 'shown') return;
     queueMicrotask(() => {
       if (this.resultEnvId === env)
-        this.datatugNavContextService.setCurrentEnvironment(env);
+        this.datatugNavContextService.setCurrentEnvironment(env, {
+          persist: false,
+        });
     });
   }
 
@@ -6850,6 +7905,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       .pipe(takeUntil(this.destroyed))
       .subscribe((currentProject) => {
         if (!currentProject) {
+          if (this.challengeOwnsHost())
+            this.challengeCoordinator?.setProject(undefined);
           if (this.project) {
             this.comparisonAccessProjectRef = undefined;
             this.comparisonProjectAccess.set(undefined);
@@ -6864,6 +7921,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           !equalProjectRef(this.comparisonRouteProjectRef, currentProject.ref)
         )
           return;
+        this.captureGithubVisit(currentProject.ref);
         if (
           equalProjectRef(this.project?.ref, currentProject.ref) &&
           this.project?.summary?.environments?.length ===
@@ -6882,6 +7940,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           this.invalidateHistoryScope();
         const previousRef = this.project?.ref;
         this.project = currentProject;
+        if (this.challengeOwnsHost())
+          this.challengeCoordinator?.setProject(currentProject.ref);
         this.backTarget.update((n) => n + 1);
         this.updateResultTitle();
         this.refreshHostedProject(currentProject.ref, previousRef);
@@ -7018,6 +8078,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public selectAgentRunEnvironment(id: string): void {
+    if (this.challengeActive()) return;
     if (
       !this.agentRunEnvironments().some((environment) => environment.id === id)
     )
@@ -7097,9 +8158,212 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return `${dbServer.driver}:${dbServer.host}`;
   }
 
+  /**
+   * The route's own challenge identity, not the coordinator's current phase.
+   * A challenge that is still loading, unavailable, suspended after an Ionic
+   * leave or cached must still be recognisable here so a `q`/fragment link can
+   * never be admitted into it (an ordinary response begun earlier must not
+   * create, replace or auto-run a challenge's training editor).
+   */
+  private challengeRouteIdentity(): boolean {
+    const snapshot = this.route.snapshot;
+    const paramMap = snapshot.paramMap;
+    return (
+      snapshot.data?.['challenge'] === true ||
+      (paramMap?.get('challengeId') != null &&
+        paramMap?.get('revision') != null)
+    );
+  }
+
+  /** Route identity observed on the previous combined query-param/fragment emission. */
+  private challengeRouteIdentitySeen = false;
+
+  private challengeContext(): boolean {
+    return this.challengeRouteIdentity() || this.challengeActive();
+  }
+
+  /**
+   * Cancels only the handoff state this page owns. Challenge entry/leave and
+   * page destruction must never clear the challenge coordinator's own state.
+   */
+  private fencePublicSqlHandoff(): void {
+    this.publicSqlEntry?.controller.abort();
+    this.publicSqlEntry = undefined;
+    this.publicSqlHandoffLoading.set(false);
+    this.publicSqlHandoffError.set(undefined);
+  }
+
+  private publicSqlEditorRevision = 0;
+  public readonly publicSqlHandoffLoading = signal(false);
+  public readonly publicSqlHandoffError = signal<string | undefined>(undefined);
+  private publicSqlEntry?: {
+    readonly identity: string;
+    readonly payload: PublicSqlHandoff;
+    readonly ref: IProjectRef;
+    readonly id: string;
+    readonly environment?: string;
+    readonly controller: AbortController;
+    readonly editorRevision: number;
+    readonly editorFingerprint: string;
+    started: boolean;
+  };
+
+  private acceptPublicSqlHandoff(fragment: string | null, params: import('@angular/router').ParamMap): boolean {
+    // Checked before parsing/admitting anything: challenge route identity is
+    // authoritative even while its coordinator is loading, failed or suspended.
+    if (this.challengeContext()) {
+      this.fencePublicSqlHandoff();
+      return true;
+    }
+    const route = this.route.snapshot.paramMap;
+    const ref: IProjectRef = {
+      storeId: route.get('storeId') ?? '', projectId: route.get('projectId') ?? '',
+      ...(params.get('projectApi') ? { projectApi: params.get('projectApi') as 'cloud' | 'local' } : {}),
+      ...(params.get('branch') ? { branch: params.get('branch') ?? undefined } : {}),
+    };
+    const hasHandoff = params.has('q') || params.has('queryType') || !!fragment && /(?:^|&)(?:sql|connection|run)=/.test(fragment);
+    if (hasHandoff && (!publicSqlHandoffRouteAllowed(ref, params, route.get('queryId'), this.publicSqlEntry?.id) ||
+      !!route.get('sessionId') || !!this.navigationDraft)) {
+      this.publicSqlEntry?.controller.abort();
+      this.publicSqlEntry = undefined;
+      this.publicSqlHandoffLoading.set(false);
+      this.publicSqlHandoffError.set('A SQL link can only open a new public read-only query. Existing queries, results and private runtimes are unchanged.');
+      // Continue normal saved/result navigation without applying or executing SQL.
+      return false;
+    }
+    let payload: PublicSqlHandoff | undefined;
+    try { payload = parsePublicQueryHandoff(params, fragment); }
+    catch (error) {
+      this.publicSqlEntry?.controller.abort();
+      this.publicSqlEntry = undefined;
+      this.publicSqlHandoffLoading.set(false);
+      this.publicSqlHandoffError.set(error instanceof Error ? error.message : 'This SQL link is invalid.');
+      return true;
+    }
+    if (!payload) {
+      this.publicSqlEntry?.controller.abort();
+      this.publicSqlEntry = undefined;
+      this.publicSqlHandoffLoading.set(false);
+      this.publicSqlHandoffError.set(undefined);
+      return false;
+    }
+    const identity = JSON.stringify(payload);
+    const current = this.publicSqlEntry;
+    if (current?.identity === identity && equalProjectRef(current.ref, ref)) {
+      if (this.publicSqlHandoffLoading() && (params.get('env') ?? undefined) !== current.environment) {
+        current.controller.abort();
+        this.publicSqlHandoffLoading.set(false);
+        this.publicSqlHandoffError.set('The SQL link environment changed before source admission completed. Open the link again to start a new draft.');
+      }
+      return true;
+    }
+    current?.controller.abort();
+    this.publicSqlEntry = {
+      identity, payload, ref, id: this.randomIdService.newRandomId(),
+      environment: params.get('env') ?? undefined,
+      controller: new AbortController(), started: false,
+      editorRevision: this.publicSqlEditorRevision,
+      editorFingerprint: this.publicSqlEditorFingerprint(this.queryState),
+    };
+    this.publicSqlHandoffError.set(undefined);
+    this.publicSqlHandoffLoading.set(true);
+    this.scheduleEntryRuntimeLoad();
+    return true;
+  }
+
+  private publicSqlEditorFingerprint(state: IQueryState): string {
+    return JSON.stringify({ id: state.id, title: state.title, request: state.request,
+      connectionId: state.connectionId ?? state.def?.connectionId });
+  }
+
+  private async restorePublicSqlHandoff(): Promise<void> {
+    if (this.challengeContext()) {
+      this.fencePublicSqlHandoff();
+      return;
+    }
+    const entry = this.publicSqlEntry;
+    if (!entry || entry.started || !equalProjectRef(entry.ref, this.project?.ref)) return;
+    entry.started = true;
+    const originalEditor = entry.editorFingerprint;
+    const originalRevision = entry.editorRevision;
+    const current = (): boolean => this.publicSqlEntry === entry &&
+      !entry.controller.signal.aborted && equalProjectRef(entry.ref, this.project?.ref) &&
+      this.authorViewActive && !this.challengeContext();
+    try {
+      const connections = await this.queryDispatch.connectionCatalog({ projectRef: entry.ref, signal: entry.controller.signal });
+      // A challenge may have taken over while the source catalog was in flight.
+      // Stop before the editor fingerprint error and before any editor write.
+      if (!current()) {
+        if (this.challengeContext()) this.fencePublicSqlHandoff();
+        return;
+      }
+      if (this.publicSqlEditorRevision !== originalRevision || this.publicSqlEditorFingerprint(this.queryState) !== originalEditor) {
+        this.publicSqlHandoffError.set('The active editor changed while this SQL link was opening. Your work is unchanged; open the link again to create its draft.');
+        return;
+      }
+      const admitted = admitPublicSqlHandoff(entry.payload, entry.ref, connections, entry.id, entry.environment);
+      // Never replace an editor which appeared while source admission was pending.
+      if (this.queryEditorStateService.getQueryState(entry.id)) return;
+      // Admission is async; check the route again immediately before the only
+      // write that would replace/create an editor and before the auto-run.
+      if (!current()) return;
+      this.changeWorkingCopySelection('project');
+      this.envId = admitted.environment;
+      this.queryEditorStateService.newQuery({
+        id: entry.id, isNew: true, isLoading: false,
+        queryType: QueryType.SQL, request: admitted.definition.request,
+        def: admitted.definition,
+        ...(admitted.environment ? { activeEnv: { id: admitted.environment } } : {}),
+      });
+      this.publicSqlHandoffLoading.set(false);
+      // Marked started before any async work; editor/URL normalization cannot replay.
+      if (entry.payload.autoRun && current() && this.queryId === entry.id &&
+        (this.queryDef()?.request as ITextQueryRequest | undefined)?.text === entry.payload.sql)
+        this.runQuery();
+    } catch (error) {
+      if (current()) this.publicSqlHandoffError.set(error instanceof Error ? error.message : 'The public query source could not be loaded.');
+    } finally {
+      if (this.publicSqlEntry === entry) this.publicSqlHandoffLoading.set(false);
+    }
+  }
+
   private trackQueryParams(): void {
-    this.route.queryParamMap.pipe(takeUntil(this.destroyed)).subscribe({
-      next: (queryParams) => {
+    // A challenge's identity is in the PATH (`/challenge/:challengeId/v/:revision`),
+    // not only in the query string. A chapter transition changes those params
+    // while the route (and a cached page) is reused, so the pin must be re-read
+    // here; otherwise the guide advances while the mounted page keeps the
+    // previous chapter's manifest, draft and pin.
+    this.route.paramMap
+      .pipe(takeUntil(this.destroyed))
+      .subscribe(() => {
+        if (!this.challengeContext() || !this.challengeOwnsHost()) return;
+        this.challengeCoordinator?.bindRoute(this.route);
+        this.challengeCoordinator?.syncFromRoute();
+        this.installChallengeEditor();
+      });
+    combineLatest([this.route.queryParamMap, this.route.fragment ?? of(this.route.snapshot.fragment ?? null)])
+      .pipe(takeUntil(this.destroyed)).subscribe({
+      next: ([queryParams, fragment]) => {
+        const challengeRoute = this.challengeRouteIdentity();
+        if (challengeRoute !== this.challengeRouteIdentitySeen) {
+          // Crossing this boundary cancels the handoff this page owns. The
+          // fence runs on entry, leave/cache reuse and an ordinary re-entry.
+          this.challengeRouteIdentitySeen = challengeRoute;
+          this.fencePublicSqlHandoff();
+        }
+        if (challengeRoute || this.challengeActive()) {
+          if (!this.challengeOwnsHost()) return;
+          // A challenge identity comes only from its explicit route data,
+          // challenge/revision params and exact commit. `q`/`queryType`/
+          // `connection` and a legacy `sql`/`run` fragment are ignored while it
+          // loads, is unavailable or is suspended, just as on a ready attempt.
+          // Normal query/environment URL normalization never adds a
+          // manufactured saved query id or replaces the training editor.
+          this.challengeCoordinator?.syncFromRoute();
+          this.installChallengeEditor();
+          return;
+        }
+        if (this.acceptPublicSqlHandoff(fragment, queryParams)) return;
         // Names only: a value may be a stored result's id.
         console.log(
           'QueryPageComponent.trackQueryParams(): queryParams:',
@@ -7221,7 +8485,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             );
           }
         }
-        const isNew = !addressQueryId;
+        const isNew = !addressQueryId || queryParams.get('draft') === '1';
         if (!queryId) {
           queryId = this.randomIdService.newRandomId();
         }
@@ -7320,6 +8584,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private onProjRefChanged = (ref: IProjectRef) => {
+    this.captureGithubVisit(ref);
+    if (this.challengeOwnsHost()) this.challengeCoordinator?.setProject(ref);
     this.comparisonRouteProjectRef = ref;
     const prevProject = this.project;
     if (prevProject && !equalProjectRef(prevProject.ref, ref)) {
@@ -7369,6 +8635,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private setQueryId(id?: string | null, isNew = false): void {
+    if (this.challengeActive()) return;
     const pendingNavigation = this.pendingAuthorLookupNavigation;
     const currentNavigation = this.router.currentNavigation?.();
     const isOwnedNavigation =
@@ -7528,6 +8795,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public queryTitleChanged(event: Event): void {
+    if (this.challengeActive()) return;
     if (this.queryState.saveSupported === false && !this.project?.ref.spaceID)
       return;
     const ce = event as CustomEvent;
@@ -7539,7 +8807,11 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   updateUrl(): void {
+    if (this.challengeActive()) return;
     if (!this.authorViewActive || !this.isCurrentRoute()) return;
+    // Ionic can enter before asynchronous catalog admission has created the draft.
+    // Do not normalize an empty editor over its incoming query handoff.
+    if (!this.queryId && (this.route.snapshot.fragment || this.route.snapshot.queryParamMap.has('q') || this.route.snapshot.queryParamMap.has('queryType'))) return;
     // TODO: make sure not clashes with SqlQueryEditComponent
     // A draft opened from a stored result has no saved id to put in the address: `result` reopens it after a refresh.
     // Once the draft is saved it has an id of its own and `result` is dropped.
@@ -7560,15 +8832,24 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.route.snapshot.queryParamMap.get('demoDraft') &&
       !this.route.snapshot.queryParamMap.get('id') &&
       !this.route.snapshot.paramMap.get('queryId');
+    // Keep an imported unsaved draft in query parameters; never disguise its random
+    // editor ID as a saved-query address. A reload reopens the original link.
+    const unsavedPublicSqlDraft = this.queryState.isNew === true && this.publicSqlEntry?.id === this.queryId;
     const queryParams: Params = {
-      id: unsavedResultDraft || unsavedTableDraft ? undefined : this.queryId,
+      id: unsavedResultDraft || unsavedTableDraft || unsavedPublicSqlDraft ? undefined : this.queryId,
       editor: this.editorTab,
+      draft: this.queryState.isNew ? '1' : undefined,
       env: this.queryState.activeEnv?.id,
       ...(savedResultDraft ? { [RESULT_QUERY_PARAM]: undefined } : {}),
+      ...(unsavedPublicSqlDraft && this.publicSqlEntry ? {
+        q: this.publicSqlEntry.payload.sql, queryType: 'sql',
+        connection: this.publicSqlEntry.payload.connectionId,
+        run: this.publicSqlEntry.payload.autoRun ? '1' : '0',
+      } : {}),
     };
     this.router
       .navigate([], {
-        // preserveFragment: true,
+        ...(unsavedPublicSqlDraft ? { fragment: undefined } : {}),
         replaceUrl: true,
         relativeTo: this.route,
         queryParams,
@@ -7626,6 +8907,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   >([]);
   public readonly branchError = signal<string | undefined>(undefined);
   public loadQueryBranches(): void {
+    if (this.challengeActive()) return;
     const ref = this.project?.ref;
     if (!ref?.projectApi) return;
     this.queryBranches.set([]);
@@ -7650,6 +8932,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     });
   }
   public queryBranchChanged(event: Event): void {
+    if (this.challengeActive()) return;
     const branch = (event as CustomEvent<{ value: string }>).detail.value;
     const ref = this.project?.ref;
     if (
@@ -7670,7 +8953,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     });
   }
 
+  /** Retry of a query that could not be read: nothing was loaded, so there is no draft to lose. */
+  public retryQueryLoad(): void {
+    if (this.challengeActive()) return;
+    if (this.queryState.id) this.queryEditorStateService.reloadQuery(this.queryState.id);
+  }
+
   public reloadSavedQuery(): void {
+    if (this.challengeActive()) return;
     if (
       !this.queryState.id ||
       (this.isChanged &&
@@ -7681,6 +8971,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public saveChanges(): void {
+    if (this.challengeActive()) {
+      this.runError.set(
+        'Saving is disabled in a guided challenge. This disposable training copy never writes to the project.',
+      );
+      return;
+    }
     if (this.semanticSaving()) return;
     if (!this.canSaveQuery()) return;
     if (!this.isChanged) {
@@ -7714,11 +9010,15 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
    */
   private updateBindings(explicitlyResolvedParameterId?: string): void {
     const parameterDefs = this.queryState.def?.parameters || [];
-    const parameters: BindingParameterRef[] = parameterDefs.map((p) => ({
-      id: p.id,
-      meta: p.meta,
-      required: p.isRequired,
-    }));
+    const parameters: BindingParameterRef[] = parameterDefs.map((p) => {
+      const defaultValue = declaredParameterDefault(p);
+      return {
+        id: p.id,
+        meta: p.meta,
+        required: p.isRequired,
+        ...(defaultValue ? { defaultValue } : {}),
+      };
+    });
     if (!parameters.length) {
       if (this.isHostedProject && this.bindings().length)
         this.retainedScope.invalidate();
@@ -8015,11 +9315,51 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         : 'text';
   }
 
+  /** Where native parameter pickers look values up (parameter-lookup REQ:runtime-execution); stable per host. */
+  public parameterLookupContext(): ParameterLookupHost {
+    const ref = this.project?.ref;
+    const environment = this.queryState.activeEnv?.id ?? this.envId;
+    const hostConnectionId = this.queryDef()?.connectionId;
+    const key = JSON.stringify([ref?.storeId, ref?.projectId, ref?.spaceID, ref?.projectApi, ref?.branch, environment, hostConnectionId]);
+    if (this.lookupContextCache?.key !== key)
+      this.lookupContextCache = {
+        key,
+        context: {
+          ...(ref ? { projectRef: ref } : {}),
+          ...(environment ? { environment } : {}),
+          ...(hostConnectionId ? { hostConnectionId } : {}),
+        },
+      };
+    return this.lookupContextCache.context;
+  }
+
+  public onNativeParameterPicked(parameter: IParameterDef, pick: ParameterLookupPick): void {
+    // Ordinary pick application only. Publishing a lookup pick as activity is
+    // withheld to B2: the lookup child captures only its parameter, awaits the
+    // modal/API, and its host reuse key omits store/branch/Space/transport, so
+    // an old pick cannot be proven to belong to the current query/project/auth
+    // visit here. Manual native commits still publish (see setNativeParameterInput).
+    this.setNativeParameterInput(parameter, String(pick.value), false);
+    if (!this.nativeParameterErrors().has(parameter.id) && this.nativeParameterValue(parameter.id) === String(pick.value))
+      this.lookupPickedParameters.set(new Set(this.lookupPickedParameters()).add(parameter.id));
+  }
+
+  private forgetLookupPick(parameterId: string): void {
+    if (!this.lookupPickedParameters().has(parameterId)) return;
+    const next = new Set(this.lookupPickedParameters());
+    next.delete(parameterId);
+    this.lookupPickedParameters.set(next);
+  }
+
   public nativeParameterHint(parameter: IParameterDef): string {
     const parts = [
       parameter.type,
       parameter.isRequired ? 'Required' : 'Optional',
     ];
+    if (this.lookupPickedParameters().has(parameter.id)) {
+      parts.push('from lookup');
+      return parts.join(' · ');
+    }
     const binding = this.nativeParameterBinding(parameter.id);
     if (
       binding?.value !== undefined &&
@@ -8044,6 +9384,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
       return;
     }
+    this.forgetLookupPick(parameterId);
     this.nativeParameterDrafts.set(
       new Map(this.nativeParameterDrafts()).set(parameterId, ''),
     );
@@ -8058,6 +9399,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   public setNativeParameterInput(
     parameter: IParameterDef,
     input: string | null | undefined,
+    commit = true,
   ): void {
     if (this.isHostedProject && this.retainedQueryPending()) {
       this.runError.set(
@@ -8066,6 +9408,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       return;
     }
     const raw = input ?? '';
+    this.forgetLookupPick(parameter.id);
     this.nativeParameterDrafts.set(
       new Map(this.nativeParameterDrafts()).set(parameter.id, raw),
     );
@@ -8073,46 +9416,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.clearNativeParameter(parameter.id);
       return;
     }
-    const kind =
-      parameter.type === 'integer'
-        ? 'integer'
-        : parameter.type === 'decimal' || parameter.type === 'money'
-          ? 'decimal'
-          : parameter.type === 'number' || parameter.type === 'float'
-            ? 'number'
-            : parameter.type === 'boolean' || parameter.type === 'bit'
-              ? 'boolean'
-              : parameter.type === 'date'
-                ? 'date'
-                : parameter.type === 'datetime'
-                  ? 'datetime'
-                  : ['string', 'text', 'UUID', 'GUID'].includes(parameter.type)
-                    ? 'string'
-                    : undefined;
     try {
-      if (!kind || parameter.isMultiValue)
-        throw new Error('This parameter type needs a supported editor.');
-      const candidate = {
-        type: kind,
-        value:
-          kind === 'number'
-            ? Number(raw)
-            : kind === 'boolean'
-              ? raw === 'true'
-                ? true
-                : raw === 'false'
-                  ? false
-                  : raw
-              : raw,
-      };
-      const value = decodeTypedValue(candidate);
-      if (
-        value.type === 'integer' &&
-        !Number.isSafeInteger(Number(value.value))
-      )
-        throw new Error(
-          'This integer cannot be represented losslessly by SQL.',
-        );
+      const value = nativeTypedValue(parameter, raw);
       this.nativeParameterErrors.set(
         new Map(
           [...this.nativeParameterErrors()].filter(
@@ -8121,6 +9426,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ),
       );
       this.editBinding(parameter.id, value);
+      if (commit) this.publishNativeParameter(parameter, value, raw);
     } catch {
       this.clearBinding(parameter.id);
       this.nativeParameterErrors.set(
@@ -8130,6 +9436,32 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         ),
       );
     }
+  }
+
+  /**
+   * Publishes one valid native user commit (typed input or lookup pick) for the
+   * ordinary saved query actually open. Defaults, rebinds, restores and invalid
+   * drafts never reach here, and an in-progress keystroke (`commit = false`)
+   * waits for the input's own change commit.
+   */
+  private publishNativeParameter(
+    parameter: IParameterDef,
+    value: TypedValue,
+    raw: string,
+  ): void {
+    const project = activityProjectFromRef(this.project?.ref);
+    const queryId = this.queryId;
+    if (!project || !queryId) return;
+    const scalar = nativeParameterScalar(value, raw);
+    if (!scalar) return;
+    this.productActivity.publish({
+      signal: 'parameter.set',
+      project,
+      owner: 'query',
+      ownerId: queryId,
+      name: parameter.id,
+      value: scalar,
+    });
   }
 
   public chooseContextCohort(parameterId: string, factKey: string): void {
@@ -8407,6 +9739,165 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     );
   }
 
+  /**
+   * A lossless, order-independent identity for the full project ref the page is
+   * executing under. Missing optional fields are distinct from every present
+   * value, so a branch/Space/API change is never treated as the same project.
+   */
+  private projectRefKey(ref: IProjectRef | undefined): string | undefined {
+    if (!ref) return undefined;
+    return JSON.stringify([
+      ref.storeId,
+      ref.projectId,
+      ref.spaceID ?? null,
+      ref.projectApi ?? null,
+      ref.branch ?? null,
+    ]);
+  }
+
+  /**
+   * Captures the exact saved-query run identity before any asynchronous
+   * dispatch. A later accepted result is published with this frozen snapshot,
+   * never with the ambient project/query at completion time.
+   */
+  private captureQueryCompletionActivity(
+    projectRef: IProjectRef | undefined,
+    queryId: string | undefined,
+  ): QueryCompletionActivitySnapshot | undefined {
+    if (!queryId || this.queryState.isNew || isDevicePersonalQuery(queryId))
+      return undefined;
+    const project = activityProjectFromRef(projectRef);
+    const projectRefKey = this.projectRefKey(projectRef);
+    if (!project || !projectRefKey) return undefined;
+    return Object.freeze({
+      project: Object.freeze(project),
+      queryId,
+      projectRefKey,
+      identity: this.authUserId(),
+      credentialGeneration: this.ovdbCredentialGeneration(),
+      visit: this.activityVisit,
+    });
+  }
+
+  /**
+   * Publishes one ordinary saved-query completion fact after the path's own
+   * admission fence accepted a complete result. A listener receives a fixed
+   * snapshot: it may navigate, but the payload never picks up that change.
+   * The native path must already have finished its ordinary bookkeeping (set
+   * the hosted execution and start validation, associate federated local
+   * history, settle the local running state); a synchronous listener therefore
+   * cannot mutate the scope of that postwork.
+   */
+  private publishQueryCompleted(
+    activity: QueryCompletionActivitySnapshot | undefined,
+    result: FederatedQueryResult,
+  ): void {
+    if (
+      !activity ||
+      activity.visit !== this.activityVisit ||
+      activity.identity !== this.authUserId() ||
+      activity.credentialGeneration !== this.ovdbCredentialGeneration() ||
+      activity.projectRefKey !== this.projectRefKey(this.project?.ref) ||
+      !this.hasCompleteResult(result)
+    )
+      return;
+    const rowCount = result.totalRows ?? result.recordset.rows.length;
+    if (
+      !Number.isSafeInteger(rowCount) ||
+      rowCount < 0 ||
+      rowCount < result.recordset.rows.length
+    )
+      return;
+    this.productActivity.publish({
+      signal: 'query.completed',
+      project: activity.project,
+      queryId: activity.queryId,
+      ok: true,
+      rowCount,
+    });
+  }
+
+  /**
+   * Publishes the one ordinary `route.loaded` fact for the saved query this
+   * visible page actually opened.
+   *
+   * The fact is derived only from the native editor owner's settled metadata
+   * (`queryState.def`, not loading, not a new/draft query, no load error) for
+   * the addressed query under this page's current full project identity. It
+   * never comes from a URL, a navigation promise, a query run, a snapshot, a
+   * history entry, a training session or a cached query for another address.
+   * A load attempt records the project, principal, credential generation and
+   * visible visit while it is still loading, so a late settle after any of
+   * them changed is refused instead of relabeled.
+   *
+   * One fact is published per visible visit; a genuine leave and re-enter is a
+   * new visit. Nothing here runs, saves or navigates the query.
+   */
+  private publishRouteLoadedIfCurrent(): void {
+    if (!this.routeLoadedVisible || this.challengeActive()) return;
+    const queryId = this.queryId;
+    if (!queryId || isDevicePersonalQuery(queryId)) return;
+    const queryState = this.getQueryState(queryId);
+    if (!queryState || queryState.id !== queryId) return;
+    const ref = this.project?.ref;
+    const project = activityProjectFromRef(ref);
+    const projectRefKey = this.projectRefKey(ref);
+    if (!project || !projectRefKey) return;
+    const identity = this.authUserId();
+    const credentialGeneration = this.ovdbCredentialGeneration();
+    const attempt = this.routeLoadAttempt;
+    const sameAttempt =
+      attempt !== undefined &&
+      attempt.queryId === queryId &&
+      attempt.projectRefKey === projectRefKey &&
+      attempt.identity === identity &&
+      attempt.credentialGeneration === credentialGeneration &&
+      attempt.visit === this.activityVisit;
+    const resolved =
+      queryState.def !== undefined &&
+      queryState.loadError === undefined &&
+      queryState.isLoading !== true &&
+      queryState.isNew !== true;
+    if (!resolved) {
+      if (!sameAttempt) {
+        this.routeLoadAttempt = {
+          projectRefKey,
+          identity,
+          credentialGeneration,
+          visit: this.activityVisit,
+          queryId,
+        };
+      }
+      return;
+    }
+    // A settle that belongs to a different captured attempt is stale. Nothing
+    // captured (a cached state already settled at mount/re-entry) is accepted
+    // only because every current-identity guard above already holds.
+    if (attempt !== undefined && !sameAttempt) return;
+    this.routeLoadAttempt = {
+      projectRefKey,
+      identity,
+      credentialGeneration,
+      visit: this.activityVisit,
+      queryId,
+    };
+    const key = JSON.stringify([
+      projectRefKey,
+      identity,
+      credentialGeneration,
+      this.activityVisit,
+      queryId,
+    ]);
+    if (this.lastRouteLoadedKey === key) return;
+    this.lastRouteLoadedKey = key;
+    this.productActivity.publish({
+      signal: 'route.loaded',
+      project,
+      routeKind: 'query',
+      assetIds: [queryId],
+    });
+  }
+
   private commitSuccessfulResult(
     result: FederatedQueryResult,
     definition: IQueryDef,
@@ -8478,6 +9969,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     definition: IQueryDef | undefined,
     runRequestedAt: number,
   ): Promise<void> {
+    if (this.challengeActive()) return;
     if (this.running()) return;
     if (
       !ref.spaceID ||
@@ -8532,13 +10024,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     let native: { actor: string; signal: AbortSignal };
     let intent: { operationId: string; payload: unknown } | undefined;
     try {
-      native = this.retainedScope.capture(
-        ref,
-        undefined,
-        selection || definition.connectionId === 'shipping-working-copy'
-          ? { sourceId: 'shipping-working-copy', environment }
-          : undefined,
-      );
+      native = this.retainedScope.capture(ref, undefined, { environment });
       if (selection) {
         if (
           selection.environment !== environment ||
@@ -8583,6 +10069,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     };
     const projectKey = JSON.stringify(ref);
     const definitionKey = JSON.stringify(definition);
+    const activity = this.captureQueryCompletionActivity(ref, queryId);
     const lifetime = ++this.federatedRunLifetime;
     const current = (): boolean =>
       !native.signal.aborted &&
@@ -8660,6 +10147,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.hostedExecution.set(executed);
         if (selection) {
           this.running.set(false);
+          this.publishQueryCompleted(activity, result);
           return;
         }
         const validateReceipt = (attempt: number): void => {
@@ -8753,6 +10241,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             });
         };
         validateReceipt(0);
+        // Publish only after the hosted execution and the validator kickoff
+        // (which reads the scenario target) have observed the dispatched scope.
+        this.publishQueryCompleted(activity, result);
       })
       .catch((error: unknown) => {
         this.retainedQueryIntent.rejectConflict(error);
@@ -8880,6 +10371,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   public runQuery(): void {
+    // A guided challenge's Run is training-only and must not be blocked by an
+    // ordinary handoff's loading state (nor dispatch the ordinary path).
+    if (this.challengeActive() || this.challengeRouteIdentity()) {
+      this.challengeCoordinator?.runExploration(this.readChallengeEditorSql());
+      return;
+    }
+    if (this.publicSqlHandoffLoading()) return;
     if (this.sessionWorkspace && this.contextSessionId()) {
       if (
         !this.sessionPinning() &&
@@ -8893,6 +10391,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private async runSessionQuery(): Promise<void> {
+    if (this.challengeActive()) return;
     const workspace = this.sessionWorkspace;
     const definition = this.queryDef();
     const sessionId = this.contextSessionId();
@@ -8919,7 +10418,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     const request = definition.request as ITextQueryRequest;
     if (
-      ![QueryType.SQL, QueryType.DTQL, QueryType.TugQL].includes(
+      ![QueryType.SQL, QueryType.TugQL].includes(
         request.queryType,
       ) ||
       typeof request.text !== 'string'
@@ -8977,7 +10476,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       queries: [
         {
           id: definition.id ?? this.queryId ?? 'query',
-          queryType: request.queryType as 'SQL' | 'DTQL' | 'TugQL',
+          queryType: request.queryType as 'SQL' | 'TugQL',
           text: request.text,
           ...(definition.connectionId
             ? { connectionId: definition.connectionId }
@@ -9192,6 +10691,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   }
 
   private runQueryWithPinnedInput(): void {
+    if (this.challengeActive()) return;
     if (this.demoDraftRecovery() || this.demoDraftLoading()) return;
     const sessionId = this.contextSessionId();
     if (
@@ -9300,6 +10800,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const customerId = this.authorCustomerId();
       const queryIdSnapshot = this.queryId;
       const projectSnapshot = JSON.stringify(projectRef);
+      const activity = this.captureQueryCompletionActivity(
+        projectRef,
+        queryIdSnapshot,
+      );
       const lifetime = ++this.federatedRunLifetime;
       const controller = new AbortController();
       this.authorRunAbort = controller;
@@ -9335,6 +10839,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           };
           this.queryRunTiming.set(timing);
           this.commitSuccessfulResult(result, executedDefinition, timing);
+          this.publishQueryCompleted(activity, result);
         })
         .catch((error: unknown) => {
           if (
@@ -9381,7 +10886,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       }
       if (
         !publicSavedQuery &&
-        ![QueryType.DTQL, QueryType.TugQL].includes(
+        ![QueryType.TugQL].includes(
           definition.request.queryType,
         )
       ) {
@@ -9405,6 +10910,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const scope = this.historyScope();
       const dispatchScope = this.currentBrowserDispatchScope();
       const revision = this.queryDispatch.runtimeRevision();
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const lifetime = ++this.federatedRunLifetime;
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
@@ -9434,8 +10940,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             noRecords: result.recordset.rows.length === 0,
           };
           this.queryRunTiming.set(timing);
-          if (!result.truncated && !result.hasMore)
+          if (!result.truncated && !result.hasMore) {
             this.commitSuccessfulResult(result, executedDefinition, timing);
+            this.publishQueryCompleted(activity, result);
+          }
         })
         .catch((error: unknown) => {
           if (current())
@@ -9517,6 +11025,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const dispatchScope = this.currentBrowserDispatchScope();
       const executedDefinition = structuredClone(definition);
       const executedBindings = JSON.stringify(effective);
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const lifetime = ++this.federatedRunLifetime;
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
@@ -9571,6 +11080,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             executedDefinition,
             timing,
           );
+          this.publishQueryCompleted(activity, displayedResult);
         })
         .catch((error: unknown) => {
           if (current()) {
@@ -9606,6 +11116,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         lifetime = ++this.federatedRunLifetime;
       const executedDefinition = structuredClone(definition);
       const executedIdentity = graphStableIdentity(executedDefinition);
+      const activity = this.captureQueryCompletionActivity(projectRef, queryId);
       const credentialGeneration = this.ovdbCredentialGeneration();
       const runtimeToken = this.ovdbToken().trim();
       let reportedTotalRows: number | undefined;
@@ -9685,22 +11196,29 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             this.showAttemptResult(completedResult);
             resultPublished = true;
             publishedGeneration = this.displayedResultGeneration();
-            if (runMode === 'full' && allResultsComplete)
+            if (runMode === 'full' && allResultsComplete) {
               this.commitSuccessfulResult(
                 completedResult,
                 executedDefinition,
                 timing,
               );
-            if (completedResult.localResult && this.project?.ref) {
+            }
+            if (completedResult.localResult && projectRef) {
               void Promise.resolve(
                 session.associateLocalResult?.(
-                  this.project.ref,
+                  // The dispatched ref, never the ambient one a synchronous
+                  // listener could change during the completion publication.
+                  projectRef,
                   queryId,
                   completedResult.localResult,
                 ),
               )
                 .then(() =>
-                  current() ? this.refreshLocalHistory() : undefined,
+                  current() &&
+                  this.projectRefKey(this.project?.ref) ===
+                    this.projectRefKey(projectRef)
+                    ? this.refreshLocalHistory()
+                    : undefined,
                 )
                 .catch((error: unknown) => {
                   if (current())
@@ -9710,6 +11228,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
                         : 'Cannot associate the local result.',
                     );
                 });
+            }
+            // Publish last: the local-history association above already used
+            // the dispatched ref/query id, so a synchronous listener cannot
+            // relabel or re-scope that ordinary postwork.
+            if (runMode === 'full' && allResultsComplete) {
+              this.publishQueryCompleted(activity, completedResult);
             }
           }
         })
@@ -10116,6 +11640,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
    * a request with no known snapshot id is refused rather than sent with an empty one
    * (the server's own `req.Validate()` would reject that anyway). */
   public runSnapshot(): void {
+    if (this.challengeActive()) return;
     if (this.contextSessionId()) {
       this.runError.set(
         'Recorded-source replay needs its own session input pin. Use Run for the supported live query path.',
@@ -10224,6 +11749,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       this.currentResultTargetIdentity() === targetIdentity;
     const projectRef = this.project?.ref;
     if (!projectRef) return;
+    // A recorded-snapshot replay is a different execution than the live run
+    // that failed; it never publishes a live completion fact.
+    const activity =
+      request.mode === 'live'
+        ? this.captureQueryCompletionActivity(projectRef, request.queryId)
+        : undefined;
     const session = this.queryDispatch.start({
       projectRef,
       definition: executedDefinition,
@@ -10267,6 +11798,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.queryRunTiming.set(timing);
         this.commitSuccessfulResult(response, executedDefinition, timing);
         this.running.set(false);
+        // Publish after the local running state settles so a listener observes
+        // the same ordinary settled page state a no-listener run would.
+        this.publishQueryCompleted(activity, response);
       })
       .catch((err: unknown) => {
         if (current()) this.handleRunError(err, request, requestScope);
@@ -10336,8 +11870,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
       return;
     }
-    this.runError.set(envelope?.error.message ?? this.extractErrorMessage(err));
-    this.errorLogger.logError(err, 'Failed to run query');
+    const failureText = this.runFailureText(err, envelope?.error.message);
+    this.runConnectionFailure.set(
+      !envelope && this.isConnectionFailure(err) ? { text: failureText } : undefined,
+    );
+    this.runError.set(failureText);
+    // The card above is this failure's one place on the page: no toast on top of it.
+    this.errorLogger.logError(err, 'Failed to run query', { show: false });
   }
 
   /** Renders an RFC3339 instant (`ResultProvenance.observedAt`, `AvailableSnapshot.
@@ -10373,6 +11912,36 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     return rounded < 1000
       ? `${rounded === 0 && milliseconds > 0 ? '<1' : rounded} ms`
       : `${(rounded / 1000).toFixed(1)} s`;
+  }
+
+  /**
+   * What the run-error card says. The database's own message about the SQL (a syntax error, a missing column) is the
+   * point of the card, so it stays, with addresses, paths, secrets and the like removed. Every other failure (an
+   * outage, a lost connection, a missing sign-in) is worded by the shared mapping and never echoes the raw message,
+   * which for an HTTP failure carries the request address.
+   */
+  private runFailureText(err: unknown, databaseMessage?: string): string {
+    const friendly = friendlyError(err, 'the query');
+    const isOutage = err instanceof HttpErrorResponse && (err.status === 0 || err.status >= 500);
+    if (databaseMessage && !isOutage) {
+      return (
+        redactErrorText(databaseMessage, { database: true }) ||
+        'The query could not be run.'
+      );
+    }
+    if (friendly.kind === 'unknown') {
+      return redactErrorText(this.extractErrorMessage(err)) || 'The query could not be run.';
+    }
+    return `${friendly.title}. ${friendly.hint}`;
+  }
+
+  private isConnectionFailure(err: unknown): boolean {
+    return (
+      friendlyError(err, 'the query').kind === 'offline' ||
+      /failed to fetch|networkerror|load failed|network request failed|err_connection/i.test(
+        this.extractErrorMessage(err),
+      )
+    );
   }
 
   private extractErrorMessage(err: unknown): string {

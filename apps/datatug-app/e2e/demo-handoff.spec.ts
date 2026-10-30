@@ -1,4 +1,4 @@
-import { BrowserContext, Page } from '@playwright/test';
+import { BrowserContext, Page, Route } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,13 +16,56 @@ import { join } from 'node:path';
  */
 const SENTRY_DIALOG = '.sentry-error-embed';
 const MARKER = 'ZEBRA-SECRET-QUESTION-7731';
-const CANONICAL_PROJECT = '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1';
+const CANONICAL_PROJECT = '/project/github.com/datatug/datatug-demo-project/demo-project-1';
 const CANONICAL_CHAT = `${CANONICAL_PROJECT}/-/chat`;
 const CANONICAL_START_CHAT = `${CANONICAL_PROJECT}/-/start-chat`;
 
 const EN_QUESTION = `Which countries listen to the most jazz per person? ${MARKER} <b>bold</b> <img src=x onerror="window.__pwned=1">`;
 const RU_QUESTION = `Какие страны слушают больше всего джаза на душу населения? ${MARKER} 🎷`;
 const SCENARIO = 'countries-music-per-capita';
+
+interface OwnedRoute {
+  url: string;
+  handler: (route: Route) => Promise<void>;
+  pending: Set<Promise<void>>;
+}
+const ownedRoutes = new WeakMap<BrowserContext, OwnedRoute[]>();
+
+async function routeForTest(
+  context: BrowserContext,
+  url: string,
+  handler: (route: Route) => Promise<void>,
+): Promise<void> {
+  const pending = new Set<Promise<void>>();
+  const tracked = async (route: Route): Promise<void> => {
+    const completion = handler(route);
+    pending.add(completion);
+    try {
+      await completion;
+    } finally {
+      pending.delete(completion);
+    }
+  };
+  const routes = ownedRoutes.get(context) ?? [];
+  routes.push({ url, handler: tracked, pending });
+  ownedRoutes.set(context, routes);
+  await context.route(url, tracked);
+}
+
+test.afterEach(async ({ context }) => {
+  // Stop new lazy loads while all privacy guards are still installed, then
+  // drain only this spec's callbacks before their request context is disposed.
+  // Keep the shared DemoDB/GitHub guard and its assertions intact; handler
+  // failures remain test failures rather than being ignored during teardown.
+  for (const page of context.pages()) {
+    if (!page.isClosed()) await page.goto('about:blank');
+  }
+  for (const route of ownedRoutes.get(context) ?? []) {
+    await context.unroute(route.url, route.handler);
+    await Promise.all(route.pending);
+  }
+  ownedRoutes.delete(context);
+});
 
 const SENTENCE = {
   en: {
@@ -49,7 +92,7 @@ async function stubExternal(
   own: (origin: string) => boolean,
 ): Promise<External[]> {
   const seen: External[] = [];
-  await context.route('**/*', async (route) => {
+  await routeForTest(context, '**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (own(url.origin)) return route.continue();
@@ -83,6 +126,29 @@ async function stubExternal(
  */
 const dialogRequested = (external: External[]): boolean =>
   external.some((request) => request.url.includes('/api/embed/error-page'));
+
+/** True for `domain` itself and its subdomains, never for a host that only contains it (`sentry.io.example`). */
+const isHostOrSubdomain = (host: string, domain: string): boolean =>
+  host === domain || host.endsWith(`.${domain}`);
+
+/**
+ * Resolves once Sentry has sent the report of an error thrown after this call (its next request to the ingest
+ * host), or after `ms` if none comes. Start it before throwing the probe: the report usually leaves within
+ * milliseconds, so a fixed multi-second sleep only slowed every privacy test down.
+ */
+async function sentryReport(page: Page, ms = 3000): Promise<void> {
+  await page
+    .waitForRequest((request) => isHostOrSubdomain(new URL(request.url()).hostname, 'sentry.io'), { timeout: ms })
+    .catch(() => undefined);
+}
+
+/**
+ * Lets an asynchronous reaction (Sentry's crash dialog, a late request) happen before an absence is asserted:
+ * waits until the page has had no network traffic for 500 ms instead of sleeping a fixed time.
+ */
+async function settle(page: Page): Promise<void> {
+  await page.waitForLoadState('networkidle');
+}
 
 function consoleErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -138,14 +204,15 @@ async function onProductionLikeHost(
     context,
     (o) => o === HANDOFF_HOST || o === baseURL,
   );
-  await context.route(`${HANDOFF_HOST}/**`, async (route) => {
+  await routeForTest(context, `${HANDOFF_HOST}/**`, async (route) => {
     const url = new URL(route.request().url());
     const response = await route.fetch({
       url: baseURL + url.pathname + url.search,
     });
     await route.fulfill({ response });
   });
-  await context.route(
+  await routeForTest(
+    context,
     'https://www.googletagmanager.com/**',
     async (route) => {
       external.push({ url: route.request().url(), method: 'GET', body: '' });
@@ -215,12 +282,13 @@ async function openAndWatch(
   await page.goto(`${HANDOFF_HOST}${path}`);
   await ready();
   // Make Sentry report something, so that its breadcrumbs and request URL are on the wire too.
+  const reported = sentryReport(page);
   await page.evaluate(() =>
     setTimeout(() => {
       throw new Error('R2 probe: an uncaught error');
     }),
   );
-  await page.waitForTimeout(2500);
+  await reported;
   return { external, requests };
 }
 
@@ -282,14 +350,14 @@ async function expectDiagnosticsWithoutOptionalTracking(
   expect(
     hosts.filter(
       (host) =>
-        host.includes('google-analytics.com') ||
-        host.includes('googletagmanager.com') ||
-        host.includes('posthog.com'),
+        isHostOrSubdomain(host, 'google-analytics.com') ||
+        isHostOrSubdomain(host, 'googletagmanager.com') ||
+        isHostOrSubdomain(host, 'posthog.com'),
     ),
     'optional analytics must not start',
   ).toEqual([]);
   expect(
-    hosts.some((host) => host.includes('sentry.io')),
+    hosts.some((host) => isHostOrSubdomain(host, 'sentry.io')),
     'Sentry error probe exercises the observer',
   ).toBe(true);
 }
@@ -300,8 +368,50 @@ const VIEWPORTS = [
 ];
 
 test.describe('the hand-off holding page', () => {
+  // Founder 2026-10-23: "make datatug.app/demo open the demo project". `/demo` without a question is a replacing
+  // redirect to the demo project (the next test); only a question still gets the holding page, which shows it back.
+  test('/demo without a question opens the demo project, keeps the query (utm_…), and replaces itself in the history', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const origin = new URL(baseURL ?? '').origin;
+    const external = await stubExternal(context, (o) => o === origin);
+    const errors = consoleErrors(page);
+    await page.goto('/debug');
+    await page.goto('/demo?utm_source=landing&utm_medium=cta&lang=en');
+    await expect
+      .poll(() => new URL(page.url()).pathname + new URL(page.url()).search, { timeout: 20_000 })
+      .toBe(`${CANONICAL_PROJECT}?utm_source=landing&utm_medium=cta&lang=en`);
+    await expect(page.locator('#demo-holding-message')).toHaveCount(0);
+    const entries = await page.evaluate(() =>
+      (window as unknown as { navigation: { entries: () => { url: string | null }[] } }).navigation
+        .entries()
+        .flatMap((entry) => (entry.url ? [new URL(entry.url, location.href).pathname] : [])),
+    );
+    expect(entries).not.toContain('/demo');
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 20_000 }).toBe('/debug');
+    await settle(page); // Sentry injects its dialog asynchronously
+    await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
+    expect(dialogRequested(external)).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  // founder 2026-10-24: `/demo/start` is the demo's short opening address, with exactly the behaviour of `/demo`
+  for (const path of ['/demo', '/Demo', '/demo;x=1', '/demo/start', '/Demo/Start/']) {
+    test(`${path} without any query opens the demo project`, async ({ page, context, baseURL }) => {
+      const origin = new URL(baseURL ?? '').origin;
+      await stubExternal(context, (o) => o === origin);
+      await page.goto(path);
+      await expect
+        .poll(() => new URL(page.url()).pathname + new URL(page.url()).search, { timeout: 20_000 })
+        .toBe(CANONICAL_PROJECT);
+    });
+  }
+
   for (const lang of ['en', 'ru'] as const) {
-    for (const withQuestion of [true, false]) {
+    for (const withQuestion of [true]) {
       for (const viewport of VIEWPORTS) {
         const question = lang === 'en' ? EN_QUESTION : RU_QUESTION;
         const label = `${lang}, ${withQuestion ? 'with' : 'without'} a question, ${viewport.name} px`;
@@ -361,7 +471,7 @@ test.describe('the hand-off holding page', () => {
               name:
                 lang === 'en' ? 'Open the demo project' : 'Открыть демо-проект',
             }),
-          ).toHaveAttribute('href', '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1');
+          ).toHaveAttribute('href', '/project/github.com/datatug/datatug-demo-project/demo-project-1');
           await expect(
             page.getByRole('link', {
               name: lang === 'en' ? 'Back to the site' : 'Назад на сайт',
@@ -371,7 +481,7 @@ test.describe('the hand-off holding page', () => {
           // One main landmark, nothing scrolls sideways, no crash.
           await expect(page.getByRole('main')).toHaveCount(1);
           await noHorizontalScroll(page);
-          await page.waitForTimeout(1500); // Sentry injects its dialog asynchronously: look again after a beat
+          await settle(page); // Sentry injects its dialog asynchronously
           await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
           expect(dialogRequested(external)).toBe(false);
           expect(errors).toEqual([]);
@@ -408,7 +518,7 @@ test.describe('the hand-off holding page', () => {
     }
   }
 
-  test('/demo?q=… with sessionStorage and localStorage blocked: the question is shown, the URL is clean, a reload shows the no-question copy', async ({
+  test('/demo?q=… with sessionStorage and localStorage blocked: the question is shown, the URL is clean, a reload (no question left) opens the demo project', async ({
     page,
     context,
     baseURL,
@@ -440,12 +550,9 @@ test.describe('the hand-off holding page', () => {
     await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
 
     await page.reload();
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(page.locator('#demo-holding-message')).toContainText(
-      SENTENCE.en.without,
-    );
+    await expect
+      .poll(() => new URL(page.url()).pathname + new URL(page.url()).search, { timeout: 20_000 })
+      .toBe(CANONICAL_PROJECT);
     await expect(page.locator('blockquote')).toHaveCount(0);
     await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
     expect(dialogRequested(external)).toBe(false);
@@ -480,7 +587,7 @@ test.describe('the hand-off holding page', () => {
     );
   });
 
-  for (const path of ['/demo;x=1', '/Demo', '/DEMO/', '/demo;x=1/']) {
+  for (const path of ['/demo;x=1', '/Demo', '/DEMO/', '/demo;x=1/', '/demo/start', '/Demo/Start/']) {
     test(`${path}?q=… (matrix parameter, letter case, trailing slash) shows the same page and strips the query`, async ({
       page,
       context,
@@ -501,7 +608,7 @@ test.describe('the hand-off holding page', () => {
       );
       expect(new URL(page.url()).search).toBe('');
       expect(page.url()).not.toContain(MARKER);
-      await page.waitForTimeout(1500);
+      await settle(page); // Sentry injects its dialog asynchronously
       await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
       expect(dialogRequested(external)).toBe(false);
       expect(errors).toEqual([]);
@@ -580,7 +687,7 @@ test.describe('the hand-off holding page', () => {
 
     await page.getByRole('link', { name: 'Открыть демо-проект' }).click();
     // The shared nested project, as the home page opens it.
-    await expect(page).toHaveURL(/\/project\/github\.com\/datatug\/datatug-demo-project\/tree\/HEAD\/demo-project-1$/);
+    await expect(page).toHaveURL(/\/project\/github\.com\/datatug\/datatug-demo-project\/demo-project-1$/);
     // The app's own defaults (index.html): the page kept in the Ionic stack must not leave its own behind.
     await expect(page).toHaveTitle('DataTug.app');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
@@ -604,7 +711,7 @@ test.describe('the hand-off holding page', () => {
       context,
       (o) => o === HOST || o === baseURL,
     );
-    await context.route(`${HOST}/**`, async (route) => {
+    await routeForTest(context, `${HOST}/**`, async (route) => {
       const url = new URL(route.request().url());
       const response = await route.fetch({
         url: (baseURL ?? '') + url.pathname + url.search,
@@ -617,7 +724,7 @@ test.describe('the hand-off holding page', () => {
     );
     await expect(page).not.toHaveURL(/\/demo/, { timeout: 20_000 });
     expect(new URL(page.url()).search).toBe('');
-    await page.waitForTimeout(1500);
+    await settle(page); // Sentry injects its dialog asynchronously
     await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
     expect(dialogRequested(external)).toBe(false);
     expect(errors.filter((e) => e.includes('NG04002'))).toEqual([]);
@@ -680,7 +787,7 @@ test.describe('the hand-off holding page', () => {
       expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
         CANONICAL_START_CHAT,
       );
-      await page.waitForTimeout(1500);
+      await settle(page); // Sentry injects its dialog asynchronously
       await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
       expect(dialogRequested(external)).toBe(false);
       // No "Something went wrong" toast and no logged error either (the nav context used to throw on this address).
@@ -739,7 +846,7 @@ test.describe('the hand-off holding page', () => {
         JSON.stringify(Object.entries(sessionStorage)),
       );
       expect(kept).not.toContain(MARKER);
-      await page.waitForTimeout(1000);
+      await settle(page);
       await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
       expect(dialogRequested(external)).toBe(false);
       await expect(page.locator('ion-toast')).toHaveCount(0);
@@ -767,7 +874,7 @@ test.describe('the hand-off holding page', () => {
     await expect(page.locator('blockquote')).toHaveCount(0);
     await expect(page).not.toHaveTitle('DataTug live demo');
     expect(new URL(page.url()).pathname).toBe(TRUSTED);
-    await page.waitForTimeout(1500);
+    await settle(page); // Sentry injects its dialog asynchronously
     await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
     expect(dialogRequested(external)).toBe(false);
   });
@@ -857,7 +964,7 @@ test.describe('the hand-off holding page', () => {
         TRUSTED,
       );
       await expect(page.locator('#demo-holding-message')).toHaveCount(0);
-      await page.waitForTimeout(1500);
+      await settle(page); // Sentry injects its dialog asynchronously
       await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
       expect(dialogRequested(external)).toBe(false);
       expect(errors.filter((e) => e.includes('NG04002'))).toEqual([]);
@@ -876,7 +983,7 @@ test.describe('the hand-off holding page', () => {
         timeout: 20_000,
       });
       expect(new URL(page.url()).search).toBe('');
-      await page.waitForTimeout(1500);
+      await settle(page); // Sentry injects its dialog asynchronously
       await expect(page.locator(SENTRY_DIALOG)).toHaveCount(0);
       expect(dialogRequested(external)).toBe(false);
       expect(errors).toEqual([]);
@@ -1012,6 +1119,38 @@ test.describe('the hand-off holding page', () => {
     );
   });
 
+  for (const [legacy, canonical] of [
+    [
+      '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/queries?x=1',
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/queries?x=1',
+    ],
+    [
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1?ref=HEAD&x=1',
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1?x=1',
+    ],
+    [
+      '/project/github.com/acme/demo/tree/0123abcd4567ef89/dir/-/queries?x=1',
+      '/project/github.com/acme/demo/dir/-/queries?x=1&ref=0123abcd4567ef89',
+    ],
+  ]) {
+    test(`a legacy tree/<ref> or ?ref=HEAD address (${legacy}) is replaced by the short canonical one, page and query kept`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      const origin = new URL(baseURL ?? '').origin;
+      await stubExternal(context, (o) => o === origin);
+      await page.goto(CANONICAL_START_CHAT);
+      await page.goto(legacy);
+      await expect
+        .poll(() => new URL(page.url()).pathname + new URL(page.url()).search, { timeout: 20_000 })
+        .toBe(canonical);
+      // Replaced, not pushed: Back leaves the project instead of returning to the legacy spelling.
+      await page.goBack();
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: 20_000 }).toBe(CANONICAL_START_CHAT);
+    });
+  }
+
   test('the old form of a project address opens as before: no redirect', async ({
     page,
     context,
@@ -1123,6 +1262,67 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
     }
   }
 
+  // review of eb9f5b26, 1: `?ref=` names the project, so the old chat address keeps it on its way to start-chat;
+  // a ref other than the default branch is not the trusted demo, so the wording is neutral.
+  for (const [typed, landed] of [
+    [`${OTHER_ROOT}/dir/-/chat?ref=feature/x&msg=${enc}&lang=ru`, `${OTHER_ROOT}/dir/-/start-chat?ref=feature/x`],
+    [
+      `/project/github.com/datatug/datatug-demo-project/demo-project-1/-/chat?msg=${enc}&ref=0123abcd&lang=ru`,
+      '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat?ref=0123abcd',
+    ],
+  ]) {
+    test(`the old chat address with a ref (${landed}) keeps the ref, and the question is not echoed`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      const watched = await openAndWatch(page, context, baseURL ?? '', typed, async () => {
+        await expect(page.locator('#demo-holding-message')).toBeVisible({ timeout: 20_000 });
+      });
+      const url = new URL(page.url());
+      expect(url.pathname + url.search + url.hash).toBe(landed);
+      await expect(page.locator('blockquote')).toHaveCount(0);
+      expect(await page.content()).not.toContain(MARKER);
+      await expectNoQuestion(page, watched, false);
+    });
+  }
+
+  test('/demo/start?utm_…, the short opening address, opens the demo project with the query and replaces itself in the history', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const origin = new URL(baseURL ?? '').origin;
+    await stubExternal(context, (o) => o === origin);
+    await page.goto('/debug');
+    await page.goto('/demo/start?utm_source=landing&utm_medium=cta');
+    await expect
+      .poll(() => new URL(page.url()).pathname + new URL(page.url()).search, { timeout: 20_000 })
+      .toBe(`${CANONICAL_PROJECT}?utm_source=landing&utm_medium=cta`);
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 20_000 }).toBe('/debug');
+  });
+
+  test('/demo/start?q=…&scenario=…&lang=…, the same hand-off at the short address, shows the holding page and strips the question', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const watched = await openAndWatch(
+      page,
+      context,
+      baseURL ?? '',
+      `/demo/start?q=${enc}&scenario=x&lang=ru`,
+      async () => {
+        await expect(page.locator('#demo-holding-message')).toBeVisible({ timeout: 20_000 });
+      },
+    );
+    await expect(page.locator('blockquote')).toHaveText(MARKER);
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/demo/start');
+    await expectNoQuestion(page, watched, true);
+    expect(leaks(watched.external)).toEqual([]);
+  });
+
   test('/demo?q=…&scenario=…&lang=…, the live Ask button of datatug.io, still shows the holding page and strips the question', async ({
     page,
     context,
@@ -1152,7 +1352,7 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
     page.on('request', (request) => referrers.push(request.headers()['referer'] ?? ''));
     await page.goto(`${TRUSTED_ROOT}/start-chat#msg=${enc}&lang=en`);
     await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
-    await page.waitForTimeout(1000);
+    await settle(page);
     expect(urls.filter(hasMarker)).toEqual([]);
     expect(referrers.filter(hasMarker)).toEqual([]);
     expect(leaks(external)).toEqual([]);
@@ -1168,25 +1368,37 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
     });
     await page.goto(`${TRUSTED_ROOT}/start-chat?msg=${enc}&lang=en`);
     await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
-    await page.waitForTimeout(1000);
+    await settle(page);
     expect(later.filter(hasMarker)).toEqual([]);
     expect(leaks(external)).toEqual([]);
   });
 
-  test('the folder and ref forms are the page too; only the demo project at its default branch and root echoes the question', async ({
-    page,
-    context,
-    baseURL,
-  }) => {
-    const origin = new URL(baseURL ?? '').origin;
-    await stubExternal(context, (o) => o === origin);
-    for (const [path, echoes] of [
-      [`${TRUSTED_ROOT}/tree/HEAD/-/start-chat`, true],
-      [`${TRUSTED_ROOT}/tree/0123abcd4567ef89/-/start-chat`, false],
-      [`${TRUSTED_ROOT}/tree/HEAD/some/dir/-/start-chat`, false],
-      [`${OTHER_ROOT}/tree/HEAD/dir/-/start-chat`, false],
-      ['/project/github.com/datatug/chinook-demo-evil/start-chat', false],
-    ] as const) {
+  // Keep a separate unchanged test budget per route, and prime each rejection in its own context
+  // with a trusted question so a previously stored hand-off cannot escape the no-echo assertions.
+  for (const [name, path, echoes] of [
+    ['default branch at root', `${TRUSTED_ROOT}/tree/HEAD/-/start-chat`, true],
+    ['pinned commit', `${TRUSTED_ROOT}/tree/0123abcd4567ef89/-/start-chat`, false],
+    ['default branch in a folder', `${TRUSTED_ROOT}/tree/HEAD/some/dir/-/start-chat`, false],
+    ['another project with branch and folder', `${OTHER_ROOT}/tree/HEAD/dir/-/start-chat`, false],
+    ['commit query parameter', `${TRUSTED_ROOT}/start-chat?ref=0123abcd4567ef89`, false],
+    ['another project in a folder', `${OTHER_ROOT}/dir/-/start-chat`, false],
+    ['another demo project with main ref', '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat?ref=main', false],
+    ['lookalike project name', '/project/github.com/datatug/chinook-demo-evil/start-chat', false],
+  ] as const) {
+    test(`the folder and ref forms are the page too; only the demo project at its default branch and root echoes the question: ${name}`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      const origin = new URL(baseURL ?? '').origin;
+      await stubExternal(context, (o) => o === origin);
+      if (!echoes) {
+        await page.goto(`${TRUSTED_ROOT}/start-chat#msg=${enc}`);
+        await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
+        expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash).toBe(
+          CANONICAL_START_CHAT,
+        );
+      }
       await page.goto(`${path}#msg=${enc}`);
       await expect(page.locator('#demo-holding-message'), path).toBeVisible({ timeout: 20_000 });
       if (echoes) await expect(page.locator('blockquote'), path).toHaveText(MARKER);
@@ -1197,8 +1409,8 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
       expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash, path).toBe(
         echoes ? CANONICAL_START_CHAT : path,
       );
-    }
-  });
+    });
+  }
 
   // Chosen where the design is silent (6.5 has no row for it): a bare start-chat is the same page, with nothing to
   // confirm. It does not open the project chat, which for a GitHub project shows a data error until G-A7.
@@ -1241,7 +1453,7 @@ test.describe('the start-chat confirmation page (founder ruling 2026-10-03)', ()
   test('the old chat address with a question is replaced by start-chat: Back does not return to it', async ({ page, context, baseURL }) => {
     const origin = new URL(baseURL ?? '').origin;
     await stubExternal(context, (o) => o === origin);
-    await page.goto('/demo');
+    await page.goto(CANONICAL_START_CHAT);
     await expect(page.locator('#demo-holding-message')).toBeVisible({ timeout: 20_000 });
     await page.goto(`${TRUSTED_ROOT}/chat?msg=${enc}`);
     await expect(page.locator('blockquote')).toHaveText(MARKER, { timeout: 20_000 });
@@ -1343,12 +1555,13 @@ test.describe('the question reaches no analytics or error report', () => {
     expect(page.url()).toBe(`${HOST}/demo`);
 
     // Make Sentry send something, with its breadcrumbs and request URL.
+    const reported = sentryReport(page);
     await page.evaluate(() =>
       setTimeout(() => {
         throw new Error('G-0 probe: an uncaught error on the holding page');
       }),
     );
-    await page.waitForTimeout(3000);
+    await reported;
 
     await expectDiagnosticsWithoutOptionalTracking(page, external);
     expect(leaks(external)).toEqual([]);
@@ -1373,14 +1586,15 @@ test.describe('a question on a project address that is not a hand-off address is
         context,
         (o) => o === HOST || o === baseURL,
       );
-      await context.route(`${HOST}/**`, async (route) => {
+      await routeForTest(context, `${HOST}/**`, async (route) => {
         const url = new URL(route.request().url());
         const response = await route.fetch({
           url: (baseURL ?? '') + url.pathname + url.search,
         });
         await route.fulfill({ response });
       });
-      await context.route(
+      await routeForTest(
+        context,
         'https://www.googletagmanager.com/**',
         async (route) => {
           external.push({
@@ -1403,22 +1617,26 @@ test.describe('a question on a project address that is not a hand-off address is
       await expect(page.locator('ion-header').first()).toBeVisible({
         timeout: 20_000,
       });
+      const reported = sentryReport(page);
       await page.evaluate(() =>
         setTimeout(() => {
           throw new Error('S2 probe: an uncaught error on a project page');
         }),
       );
-      await page.waitForTimeout(3000);
+      await reported;
 
-      const url = new URL(page.url());
-      expect(url.searchParams.has('msg')).toBe(false);
-      expect(url.searchParams.has('q')).toBe(false);
+      // The app rewrites the address after it has rendered: wait for the end state, not a fixed time.
+      const url = () => new URL(page.url());
+      await expect.poll(() => url().searchParams.has('msg')).toBe(false);
+      await expect.poll(() => url().searchParams.has('q')).toBe(false);
       // Only an ordinary project page keeps unrelated query keys. Nested chat is now a hand-off,
       // and the exact old repository root redirects to the shared project; both clear the query.
-      expect(url.searchParams.get('x')).toBe(path.endsWith('/queries') ? '1' : null);
-      // The queries page and hand-off capture clear the fragment; the old root alias also
-      // redirects to the shared project without carrying the fragment forward.
-      expect(url.hash).toBe('');
+      await expect
+        .poll(() => url().searchParams.get('x'))
+        .toBe(path.endsWith('/queries') ? '1' : null);
+      // Queries preserves ordinary fragments now that folder view uses the hash.
+      // Hand-off capture and the old root redirect still clear their fragments.
+      await expect.poll(() => url().hash).toBe(path.endsWith('/queries') ? '#frag' : '');
       expect(page.url()).not.toContain(MARKER);
       await expectDiagnosticsWithoutOptionalTracking(page, external);
       const leaked = external.filter((request) =>
@@ -1542,8 +1760,17 @@ test.describe('an address that the router reads another way than the inline scri
       await expect
         .poll(() => new URL(page.url()).pathname, { timeout: 20_000 })
         .toBe('/project/github.com/acme/demo/queries');
-      await page.waitForTimeout(1500);
+      // The router rewrites the address once its navigation ends, which a loaded CI runner can delay: wait for the
+      // end state instead of a fixed time.
+      await expect
+        .poll(() => hasMarker(page.url()), { timeout: 15_000 })
+        .toBe(false);
       expect(new URL(page.url()).searchParams.get('x')).toBe('1');
+      // The end state, whole address (#517): the canonical path, x=1 kept, no msg. Polled, never a fixed wait (#523).
+      await expect(page).toHaveURL(
+        /^[^?#]*\/project\/github\.com\/acme\/demo\/queries\?x=1(?:$|[&#])/,
+        { timeout: 20_000 },
+      );
       const state = await page.evaluate(() => ({
         title: document.title,
         storage:
@@ -1640,9 +1867,17 @@ test.describe('an address that the router reads another way than the inline scri
     await expect
       .poll(() => new URL(page.url()).pathname, { timeout: 20_000 })
       .toBe('/project/github.com/acme/demo/queries');
-    await page.waitForTimeout(1500);
-    expect(new URL(page.url()).searchParams.has('msg')).toBe(false);
+    // The router replaces the address once its redirected navigation ends (its lazy chunks loaded), which a loaded
+    // CI runner can delay well past a fixed wait: poll for the end state.
+    await expect
+      .poll(() => new URL(page.url()).searchParams.has('msg'), { timeout: 15_000 })
+      .toBe(false);
     expect(new URL(page.url()).searchParams.get('x')).toBe('1');
+    // The end state, whole address (#517): the canonical path, x=1 kept, no msg. Polled, never a fixed wait (#523).
+    await expect(page).toHaveURL(
+      /^[^?#]*\/project\/github\.com\/acme\/demo\/queries\?x=1$/,
+      { timeout: 20_000 },
+    );
     const entries = await page.evaluate(() =>
       (
         window as unknown as { navigation: { entries: () => { url: string }[] } }
@@ -1666,14 +1901,15 @@ test.describe('the matrix-parameter address reaches no analytics either', () => 
       context,
       (o) => o === HOST || o === baseURL,
     );
-    await context.route(`${HOST}/**`, async (route) => {
+    await routeForTest(context, `${HOST}/**`, async (route) => {
       const url = new URL(route.request().url());
       const response = await route.fetch({
         url: (baseURL ?? '') + url.pathname + url.search,
       });
       await route.fulfill({ response });
     });
-    await context.route(
+    await routeForTest(
+      context,
       'https://www.googletagmanager.com/**',
       async (route) => {
         external.push({ url: route.request().url(), method: 'GET', body: '' });
@@ -1692,12 +1928,13 @@ test.describe('the matrix-parameter address reaches no analytics either', () => 
     await expect(page.locator('blockquote')).toHaveText(EN_QUESTION, {
       timeout: 20_000,
     });
+    const reported = sentryReport(page);
     await page.evaluate(() =>
       setTimeout(() => {
         throw new Error('G-0 probe: an uncaught error on the holding page');
       }),
     );
-    await page.waitForTimeout(3000);
+    await reported;
     await expectDiagnosticsWithoutOptionalTracking(page, external);
     const leaked = external.filter((request) =>
       [request.url, request.body].some(
@@ -1711,7 +1948,7 @@ test.describe('the matrix-parameter address reaches no analytics either', () => 
   });
 });
 
-test.describe('every other route behaves as it does on main', () => {
+test.describe('an address no route answers shows a friendly 404', () => {
   for (const path of [
     '/no-such-route-xyz?q=1',
     // (`/project/github.com/datatug/chinook-demo` used to be here: since G-A1b it is the project, at its short address.)
@@ -1719,7 +1956,7 @@ test.describe('every other route behaves as it does on main', () => {
     '/demo/other?q=1',
     '/demo(menu:x)?q=1', // an outlet group: not a hand-off address, for the script and the router alike
   ]) {
-    test(`${path} still fails to match, asks for the crash-report dialog and rewrites the URL to /`, async ({
+    test(`${path} shows the not-found page, asks for no crash-report dialog and keeps no question in the address`, async ({
       page,
       context,
       baseURL,
@@ -1728,12 +1965,19 @@ test.describe('every other route behaves as it does on main', () => {
       const external = await stubExternal(context, (o) => o === origin);
       const errors = consoleErrors(page);
       await page.goto(path);
-      // This is main's behaviour, unchanged by G-0 (the global not-found handling is a separate task).
+      await expect(
+        page.getByRole('heading', { name: 'This page does not exist' }),
+      ).toBeVisible({ timeout: 20_000 });
+      // A routing miss is not a crash: no report dialog is requested and no NG04002 reaches the console as an error.
+      expect(dialogRequested(external)).toBe(false);
+      expect(errors.some((e) => e.includes('NG04002'))).toBe(false);
+      // The visitor's question (`?q=` / `?msg=`) is never left in the address bar of a page that does not answer it.
       await expect
-        .poll(() => dialogRequested(external), { timeout: 20_000 })
-        .toBe(true);
-      expect(errors.some((e) => e.includes('NG04002'))).toBe(true);
-      expect(new URL(page.url()).pathname).toBe('/');
+        .poll(() => {
+          const { searchParams } = new URL(page.url());
+          return ['q', 'msg'].filter((name) => searchParams.has(name));
+        })
+        .toEqual([]);
     });
   }
 });

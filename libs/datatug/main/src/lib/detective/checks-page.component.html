@@ -1,34 +1,39 @@
 <ion-header>
-  <ion-toolbar color="light">
+  <ion-toolbar>
     <ion-buttons slot="start"
       ><ion-menu-button /><ion-back-button [defaultHref]="checksUrl()"
     /></ion-buttons>
-    <ion-title>Checks & Validators</ion-title>
+    <ion-title>Checks & Validators<sneat-datatug-business-clock /></ion-title>
   </ion-toolbar>
 </ion-header>
 
 <ion-content color="light">
-  <div class="detective-page">
+  <sneat-datatug-page-content class="detective-page">
     @if (publicChecks() ? scope.ref() : undefined; as publicRef) {
       <sneat-public-demo-checks [project]="publicRef" [checkId]="checkId()" />
     } @else if (scope.unsupported()) {
-      <ion-card
-        ><ion-card-content role="status">
-          Checks are unavailable for this project reference.
-          @if (publicDemo()) {
-            <p>
-              Start a private demo in your Personal Space to author and run
-              Checks.
-            </p>
-            <sneat-datatug-detective-demo-starter destination="checks" />
-          }</ion-card-content
-      ></ion-card>
-    } @else if (!scope.context()) {
-      <ion-card
-        ><ion-card-content role="status"
-          >Connecting to the project store…</ion-card-content
-        ></ion-card
+      <sneat-datatug-notice-card
+        cardTitle="Checks are unavailable"
+        [tone]="publicDemo() ? 'light' : 'warning'"
       >
+        <p role="status">Checks are unavailable for this project reference.</p>
+        @if (publicDemo()) {
+          <p>
+            Start a private demo in your Personal Space to author and run
+            Checks.
+          </p>
+        }
+        @if (publicDemo()) {
+          <sneat-datatug-detective-demo-starter
+            noticeActions
+            destination="checks"
+          />
+        }
+      </sneat-datatug-notice-card>
+    } @else if (!scope.context()) {
+      <sneat-datatug-notice-card cardTitle="Connecting">
+        <p role="status">Connecting to the project store…</p>
+      </sneat-datatug-notice-card>
     } @else {
       @if (state()?.capabilities?.localOnly) {
         <ion-note class="scope-note"
@@ -76,24 +81,24 @@
       }
 
       @if (queryId(); as query) {
-        <ion-card
-          ><ion-card-content>
-            <div class="section-heading">
-              <div>
-                <h1>Query Validators</h1>
-                <p>
-                  Local to saved query
-                  <a [routerLink]="queryUrl(query)">{{ query }}</a> until
-                  explicitly published.
-                </p>
-              </div>
-              <ion-button
-                fill="outline"
-                [disabled]="!state()?.capabilities?.canWrite"
-                (click)="editQueryValidators()"
-                >Edit Validators</ion-button
-              >
-            </div>
+        <ion-card>
+          <ion-item-divider color="light">
+            <ion-label><h2>Query Validators</h2></ion-label>
+            <ion-button
+              slot="end"
+              fill="outline"
+              size="small"
+              [disabled]="!state()?.capabilities?.canWrite"
+              (click)="editQueryValidators()"
+              >Edit Validators</ion-button
+            >
+          </ion-item-divider>
+          <ion-card-content>
+            <p>
+              Local to saved query
+              <a [routerLink]="queryUrl(query)">{{ query }}</a> until
+              explicitly published.
+            </p>
             @if (currentQueryValidators(); as local) {
               <p>
                 Version {{ local.version }} ·
@@ -547,13 +552,15 @@
 
       @if (draft(); as check) {
         <ion-card>
+          <ion-item-divider color="light">
+            <ion-label
+              ><h2>{{ check.version ? 'Edit Check' : 'New Check' }}</h2></ion-label
+            >
+            <ion-button slot="end" fill="clear" size="small" (click)="cancelEdit()"
+              >Cancel</ion-button
+            >
+          </ion-item-divider>
           <ion-card-content>
-            <div class="section-heading">
-              <h1>{{ check.version ? 'Edit Check' : 'New Check' }}</h1>
-              <ion-button fill="clear" (click)="cancelEdit()"
-                >Cancel</ion-button
-              >
-            </div>
             <p>
               Checks are reusable project definitions. Child Checks refer to
               entries in the same catalog.
@@ -1151,10 +1158,14 @@
         </ion-card>
       } @else if (checkId()) {
         @if (current(); as check) {
+          <sneat-work-artifact-links
+            [project]="scope.ref()"
+            kind="check"
+            [identifier]="check.id"
+          />
           <ion-card class="check-detail-card check-detail-overview">
-            <ion-item
+            <ion-item-divider
               color="light"
-              lines="full"
               class="detective-card-header check-detail-card-header"
             >
               <ion-icon
@@ -1175,6 +1186,12 @@
               </ion-label>
               <ion-buttons slot="end">
                 <ion-button
+                  color="medium"
+                  (click)="createWatch()"
+                  [disabled]="!state()?.capabilities?.canRead"
+                  >Create Watch</ion-button
+                >
+                <ion-button
                   class="check-detail-edit-action check-detail-compact-action"
                   color="medium"
                   aria-label="Edit Check"
@@ -1191,7 +1208,7 @@
                   ></ion-button
                 >
               </ion-buttons>
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content class="check-detail-card-content">
               <p class="check-detail-lede">{{ check.description }}</p>
               <h2 id="check-definition-title">Steps and validation rules</h2>
@@ -1391,29 +1408,19 @@
 
           <ion-card class="check-detail-card check-detail-run-card">
             @if (nativeSessionId() && scope.ref()) {
-              <ion-item
+              <ion-item-divider
                 color="light"
-                lines="full"
                 class="detective-card-header check-detail-card-header"
               >
-                <ion-icon
-                  slot="start"
-                  name="play-outline"
-                  aria-hidden="true"
-                />
+                <ion-icon slot="start" name="play-outline" aria-hidden="true" />
                 <ion-label><h2>Run with session</h2></ion-label>
-              </ion-item>
+              </ion-item-divider>
             } @else {
-              <ion-item
+              <ion-item-divider
                 color="light"
-                lines="full"
                 class="detective-card-header check-detail-card-header check-detail-run-header"
               >
-                <ion-icon
-                  slot="start"
-                  name="play-outline"
-                  aria-hidden="true"
-                />
+                <ion-icon slot="start" name="play-outline" aria-hidden="true" />
                 <ion-label><h2>Run manually</h2></ion-label>
                 <ion-buttons slot="end">
                   <ion-button
@@ -1423,6 +1430,9 @@
                     "
                     color="primary"
                     data-testid="run-check-action"
+                    [attr.aria-describedby]="
+                      runCapabilityHint() ? 'check-run-capability-hint' : ''
+                    "
                     [attr.aria-label]="
                       busy()
                         ? 'Running Check'
@@ -1447,11 +1457,9 @@
                       !caseCheckCompatible()
                     "
                     (click)="run()"
-                    >@if (busy()) {
-                      <ion-spinner
-                        name="crescent"
-                        aria-hidden="true"
-                      />
+                  >
+                    @if (busy()) {
+                      <ion-spinner name="crescent" aria-hidden="true" />
                       Running…
                     } @else if (retainedPending()) {
                       Retry original retained run
@@ -1471,10 +1479,10 @@
                       <span class="check-detail-compact-action-label"
                         >Run Check</span
                       >
-                    }</ion-button
-                  >
+                    }
+                  </ion-button>
                 </ion-buttons>
-              </ion-item>
+              </ion-item-divider>
             }
             <ion-card-content class="check-detail-card-content">
               @if (nativeSessionId() && scope.ref()) {
@@ -1486,6 +1494,9 @@
                   [caseId]="caseId()"
                 />
               } @else {
+                @if (runCapabilityHint(); as hint) {
+                  <p id="check-run-capability-hint" role="status">{{ hint }}</p>
+                }
                 <p class="check-detail-intro">
                   Choose the logical environment explicitly. A shared physical
                   source does not determine QA or UAT.
@@ -1606,16 +1617,11 @@
           ></ion-card>
 
           <ion-card class="check-detail-card check-detail-history-card">
-            <ion-item
+            <ion-item-divider
               color="light"
-              lines="full"
               class="detective-card-header check-detail-card-header"
             >
-              <ion-icon
-                slot="start"
-                name="list-outline"
-                aria-hidden="true"
-              />
+              <ion-icon slot="start" name="list-outline" aria-hidden="true" />
               <ion-label><h2>Run history</h2></ion-label>
               @if (selectedRun(); as selected) {
                 <ion-note
@@ -1631,7 +1637,7 @@
                   >Selected run · {{ selected.outcome }}</ion-note
                 >
               }
-            </ion-item>
+            </ion-item-divider>
             <ion-card-content class="check-detail-card-content">
               @if (history().length) {
                 <ion-list>
@@ -1664,6 +1670,15 @@
                   @if (runLinkNotice()?.runId === run.id) {
                     <p role="status">{{ runLinkNotice()?.text }}</p>
                   }
+                  @if (retainedRunLink(); as shared) {
+                    @if (shared.runId === run.id) {
+                      <sneat-datatug-evidence-copy-link
+                        [projectRef]="scope.ref()"
+                        [environment]="shared.environment"
+                        [target]="shared.target"
+                      />
+                    }
+                  }
                   <sneat-validation-run-results [run]="run" />
                 </div>
               }
@@ -1678,72 +1693,109 @@
             </ion-card-content></ion-card
           >
         } @else if (!loading()) {
-          <ion-card
-            ><ion-card-content role="alert"
-              >Check {{ checkId() }} was not found.
-              <a [routerLink]="pageRoute(checksUrl())"
-                >Back to catalog</a
-              ></ion-card-content
-            ></ion-card
-          >
+          <sneat-datatug-notice-card cardTitle="Check not found" tone="warning">
+            <p role="alert">Check {{ checkId() }} was not found.</p>
+            <a noticeActions [routerLink]="pageRoute(checksUrl())"
+              >Back to catalog</a
+            >
+          </sneat-datatug-notice-card>
         }
       } @else {
-        <ion-card
-          ><ion-card-content>
-            <div class="section-heading">
-              <div>
-                <h1>Project Checks</h1>
-                <p>Reusable validations across queries and systems.</p>
-              </div>
-              <ion-button
-                [disabled]="!state()?.capabilities?.canWrite"
-                (click)="startNew()"
-                >New Check</ion-button
-              >
-            </div>
-            <ion-item
-              ><ion-label position="stacked">Search Checks</ion-label
-              ><ion-input
-                aria-label="Search Checks"
-                [value]="search()"
-                (ionInput)="search.set($event.detail.value || '')"
-                placeholder="Title, ID or description"
-            /></ion-item>
-            <ion-list>
-              @for (check of checks(); track check.id) {
-                <ion-item button [routerLink]="pageRoute(checkUrl(check.id))"
-                  ><ion-label
-                    ><h2>{{ check.title }}</h2>
-                    <p>
-                      {{ check.id }} · {{ check.steps.length }} steps · v{{
-                        check.version
-                      }}
-                    </p></ion-label
-                  ></ion-item
-                >
-              } @empty {
-                <ion-item><ion-label>No matching Checks.</ion-label></ion-item>
-              }
-            </ion-list>
-          </ion-card-content></ion-card
+        <sneat-datatug-list-card
+          cardTitle="Checks"
+          filterNoun="checks"
+          testId="project-checks-list"
+          [count]="state()?.checks?.length"
+          [matchCount]="checks().length"
+          [hideSort]="(state()?.checks?.length ?? 0) < 2"
+          [sortOptions]="sortOptions"
+          [syncUrl]="true"
+          [(filter)]="search"
+          [(sort)]="sort"
+          [(direction)]="direction"
         >
+          <ion-item lines="full">
+            <ion-label class="ion-text-wrap"
+              ><p>Reusable validations across queries and systems.</p></ion-label
+            >
+            <ion-button
+              slot="end"
+              size="small"
+              [disabled]="!state()?.capabilities?.canWrite"
+              (click)="startNew()"
+              >New Check</ion-button
+            >
+          </ion-item>
+          <ion-list listRows>
+            @for (row of checks(); track row.check.id) {
+              <ion-item
+                button
+                detail
+                [lines]="$last ? 'none' : undefined"
+                [routerLink]="pageRoute(checkUrl(row.check.id))"
+              >
+                <ion-icon
+                  slot="start"
+                  [icon]="checkIcon"
+                  color="medium"
+                  aria-hidden="true"
+                />
+                <ion-label class="ion-text-wrap">
+                  <h2>
+                    <strong>{{ row.check.title }}</strong>
+                  </h2>
+                  @if (row.check.description) {
+                    <p>{{ row.check.description }}</p>
+                  }
+                  @if (row.summary.targets) {
+                    <p data-testid="check-targets">
+                      Checks: {{ row.summary.targets }}
+                    </p>
+                  }
+                  @if (row.summary.expectations) {
+                    <p data-testid="check-expectations">
+                      Expects: {{ row.summary.expectations }}
+                    </p>
+                  }
+                  <p>
+                    {{ row.check.id }} · {{ row.check.steps.length }} steps · v{{
+                      row.check.version
+                    }}
+                  </p>
+                </ion-label>
+              </ion-item>
+            } @empty {
+              <ion-item lines="none"
+                ><ion-label color="medium"
+                  >{{ state()?.checks?.length ? 'No matching Checks.' : 'No Checks yet.' }}</ion-label
+                ></ion-item
+              >
+            }
+          </ion-list>
+        </sneat-datatug-list-card>
       }
 
       @if (validatorDraft(); as published) {
-        <ion-card
-          ><ion-card-content>
-            <div class="section-heading">
-              <h2>
+        <ion-card>
+          <ion-item-divider color="light">
+            <ion-label
+              ><h2>
                 {{
                   published.version
                     ? 'Edit published Validator'
                     : 'Publish Validator'
                 }}
-              </h2>
-              <ion-button fill="clear" (click)="validatorDraft.set(undefined)"
-                >Cancel</ion-button
-              >
-            </div>
+              </h2></ion-label
+            >
+            <ion-button
+              slot="end"
+              fill="clear"
+              size="small"
+              (click)="validatorDraft.set(undefined)"
+              >Cancel</ion-button
+            >
+          </ion-item-divider>
+          <ion-card-content>
             <p>
               This creates a reusable catalog entry. Local Validators stay with
               their query step until explicitly published.
@@ -1960,9 +2012,11 @@
         >
       }
       @if (state()?.validators?.length) {
-        <ion-card
-          ><ion-card-content
-            ><h2>Published Validators</h2>
+        <ion-card>
+          <ion-item-divider color="light">
+            <ion-label><h2>Published Validators</h2></ion-label>
+          </ion-item-divider>
+          <ion-card-content>
             <ion-list>
               @for (
                 published of state()?.validators || [];
@@ -1995,5 +2049,5 @@
         (confirmed)="refresh()"
       />
     }
-  </div>
+  </sneat-datatug-page-content>
 </ion-content>

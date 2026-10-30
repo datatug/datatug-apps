@@ -1,4 +1,11 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { isDevicePersonalQuery } from './device-personal-queries';
+import {
+  isCredentialHttpHeader,
+  savableHttpHeaders,
+  savableHttpRequest,
+} from './http-credential-headers';
+import { httpMethodAllowsBody, httpRequestSaveProblem } from './http-request-rules';
 import { equalProjectRef, isSharedProjectRef } from '../core/project-context';
 import {
   fromProjectQueryWire,
@@ -28,7 +35,7 @@ import { IProjectRef } from '../core/project-context';
 import { IProjectContext } from '../nav/nav-models';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { ProjectService } from '../services/project/project.service';
-import { QueriesService } from './queries.service';
+import { QueriesService, isGithubStoreId } from './queries.service';
 import { IParameterDef } from '../models/definition/parameter';
 import { filter } from 'rxjs/operators';
 import {
@@ -63,34 +70,40 @@ export const isQueryChanged = (queryState: IQueryState): boolean => {
   ) {
     return true;
   }
+  if (
+    queryState.parameters !== undefined &&
+    JSON.stringify(queryState.parameters) !== JSON.stringify(def.parameters ?? [])
+  ) {
+    return true;
+  }
   if (def.request.queryType !== queryState.request?.queryType) {
     throw new Error(
       `def.request.type !== queryState.request.type: ${def.request.queryType} !== ${queryState.request?.queryType}`,
     );
   }
   switch (queryState?.request?.queryType) {
-    // S121c (Task 17, exposed by real navigation to a DTQL saved query,
-    // e.g. `customer-invoices`): `QueryType.DTQL` was added by S121b
+    // S121c (Task 17, exposed by real navigation to a TugQL saved query,
+    // e.g. `customer-invoices`): `QueryType.TugQL` was added by S121b
     // (query-def.ts) for `all_queries`/`get_query`'s real, server-reported
     // type, but this switch — pre-existing, untouched by S121/S121b — was
-    // never updated to match, so opening ANY DTQL query fell to `default`
-    // and threw "Unknown query request type: DTQL" the moment
+    // never updated to match, so opening ANY TugQL query fell to `default`
+    // and threw "Unknown query request type: TugQL" the moment
     // `query-page.component.ts`'s `isChanged` getter read it (every
     // template render). `queries.service.ts`'s own `toQueryRequest()`
-    // (S121) adapts a DTQL wire item to the exact same `{queryType, text}`
-    // shape as SQL (its own comment: "SQL and DTQL alike"), so the same
+    // (S121) adapts a TugQL wire item to the exact same `{queryType, text}`
+    // shape as SQL (its own comment: "SQL and TugQL alike"), so the same
     // `.text` comparison applies verbatim — grouped into the same case
     // rather than duplicated.
     case QueryType.SQL:
-    case QueryType.DTQL:
+    case QueryType.TugQL:
       return (
         (queryState.request as ISqlQueryRequest).text !=
         (def.request as ISqlQueryRequest).text
       );
     case QueryType.HTTP:
-      return (
-        (queryState.request as IHttpQueryRequest).url !=
-        (def.request as IHttpQueryRequest).url
+      return isHttpRequestChanged(
+        queryState.request as IHttpQueryRequest,
+        def.request as IHttpQueryRequest,
       );
     default:
       throw new Error(
@@ -98,6 +111,85 @@ export const isQueryChanged = (queryState: IQueryState): boolean => {
       );
   }
 };
+
+/** Compares what an HTTP query saves: URL, method, savable headers and body. */
+function isHttpRequestChanged(
+  current: IHttpQueryRequest,
+  saved: IHttpQueryRequest,
+): boolean {
+  const savedShape = (r: IHttpQueryRequest) =>
+    JSON.stringify([
+      r.url ?? '',
+      r.method ?? 'GET',
+      savableHttpHeaders(r.headers).map((h) => [h.name, h.value]),
+      httpMethodAllowsBody(r.method) ? (r.body ?? '') : '',
+    ]);
+  return savedShape(current) !== savedShape(saved);
+}
+
+/**
+ * A saved HTTP request has its credential headers stripped; the editor keeps
+ * them for the session, so a save must not drop them from the live request.
+ */
+function withSessionHttpHeaders<T extends { queryType: unknown }>(
+  saved: T,
+  live: { queryType: unknown } | undefined,
+): T {
+  if (saved.queryType !== QueryType.HTTP || live?.queryType !== QueryType.HTTP)
+    return saved;
+  const liveHttp = live as IHttpQueryRequest;
+  const kept = (liveHttp.headers ?? []).filter(
+    (h) => h.name.trim() !== '' && isCredentialHttpHeader(h.name),
+  );
+  const savedHttp = saved as unknown as IHttpQueryRequest;
+  // A body typed for a bodyless method is not saved but stays in the session.
+  const keptBody =
+    !savedHttp.body && liveHttp.body && !httpMethodAllowsBody(savedHttp.method)
+      ? liveHttp.body
+      : undefined;
+  if (!kept.length && keptBody === undefined) return saved;
+  // Keep the editor's own row order when only credential rows differ from the saved headers.
+  const sameSavable =
+    JSON.stringify(savableHttpHeaders(liveHttp.headers)) ===
+    JSON.stringify(savedHttp.headers ?? []);
+  return {
+    ...savedHttp,
+    ...(kept.length
+      ? {
+          headers: sameSavable
+            ? liveHttp.headers
+            : [...(savedHttp.headers ?? []), ...kept],
+        }
+      : {}),
+    ...(keptBody !== undefined ? { body: keptBody } : {}),
+  } as unknown as T;
+}
+
+/**
+ * The server's own reason for refusing a save (core validation message or the
+ * backend error envelope), when the response carries one.
+ */
+export function serverSaveReason(error: unknown): string | undefined {
+  // Only a definite 4xx refusal: a 5xx may have committed, so it stays "not confirmed".
+  if (!(error instanceof HttpErrorResponse)) return undefined;
+  if (error.status < 400 || error.status >= 500) return undefined;
+  const body = error.error as unknown;
+  const pick = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim() ? v.trim() : undefined;
+  let reason = pick(body);
+  if (!reason && body && typeof body === 'object') {
+    const b = body as { error?: unknown; message?: unknown };
+    reason =
+      pick(b.error) ??
+      pick((b.error as { message?: unknown } | undefined)?.message) ??
+      pick(b.message);
+  }
+  if (!reason || reason.startsWith('<')) return undefined;
+  return /[.!?]$/.test(reason) ? reason : reason + '.';
+}
+
+/** An HTTP request that cannot be saved as typed (e.g. an invalid header name). */
+export class HttpSaveBlockedError extends Error {}
 
 const $state = new BehaviorSubject<IQueryEditorState | undefined>(undefined);
 
@@ -392,7 +484,7 @@ export class QueryEditorStateService {
       // real SQL body, correctly fetched over the wire) never replaced the
       // placeholder's `text: ''`, because the S121c fix below only swaps in
       // `def.request` when `queryType` DIFFERS from the placeholder's,
-      // leaving every SQL-type query's body permanently blank; DTQL/HTTP
+      // leaving every SQL-type query's body permanently blank; TugQL/HTTP
       // queries were fine only because their real type differs from the
       // SQL placeholder's).
       const wasLoading = activeQuery.isLoading;
@@ -416,7 +508,7 @@ export class QueryEditorStateService {
       // queryState.request.type: <real type> !== SQL` the first time
       // anything reads it (query-page.component.ts's own `hasChanges`
       // getter, evaluated by its template), which aborts that component's
-      // render — reproduced live opening `customer-invoices` (DTQL) and
+      // render — reproduced live opening `customer-invoices` (TugQL) and
       // `country-facts` (HTTP): Title/Folder/Parameters never populate,
       // console shows exactly that thrown error. A SQL query never
       // surfaced this because its placeholder type already matched. Fix:
@@ -431,7 +523,14 @@ export class QueryEditorStateService {
       // so this never fires again and never clobbers in-progress user
       // edits.
       if (wasLoading || state.request?.queryType !== def?.request?.queryType) {
-        state = { ...state, request: def?.request };
+        // The loading placeholder is typed SQL; the page branches on
+        // `queryType` (an HTTP query shows the HTTP editor), so it follows
+        // the loaded request's type too.
+        state = {
+          ...state,
+          request: def?.request,
+          ...(def?.request?.queryType ? { queryType: def.request.queryType } : {}),
+        };
       }
       if (state.title === undefined) {
         state = { ...state, title: def?.title };
@@ -558,6 +657,14 @@ export class QueryEditorStateService {
         // journey J2/J3) — confirmed live: this exact 500 blocked every query
         // this demo project has.
         error: (error) => {
+          if (generation !== this.generation) return;
+          if (!isDevicePersonalQuery(id) && isGithubStoreId(currentProject.ref.storeId)) {
+            // A project read from GitHub has no agent to ask instead (`project_full` would only fail again, with a
+            // misleading "Can't reach" toast): the page shows what happened, with Retry.
+            const state = this.getQueryState(id);
+            if (state) this.updateQueryState({ ...state, isLoading: false, loadError: error });
+            return;
+          }
           if (isDevicePersonalQuery(id)) {
             const state = this.getQueryState(id);
             if (state) this.updateQueryState({ ...state, isLoading: false, saveError: error instanceof Error ? error.message : 'Personal query unavailable on this device.' });
@@ -597,6 +704,9 @@ export class QueryEditorStateService {
               text?: string;
               parameters?: readonly IParameterDef[];
               relationshipBindings?: IQueryDef['relationshipBindings'];
+              comparison?: IQueryDef['comparison'];
+              recordsets?: IQueryDef['recordsets'];
+              connectionId?: string;
             }[];
           }[];
         };
@@ -607,6 +717,11 @@ export class QueryEditorStateService {
         (i) => i.id === id || (folder.id && `${folder.id}/${i.id}` === id),
       );
       if (item) {
+        if (Object.hasOwn(item, 'comparison')) {
+          if (!Object.values(QueryType).includes(item.type as QueryType))
+            throw new UnsupportedQueryContractError();
+          return fromProjectQueryWire({ ...item, folderPath: folder.id || '~', type: item.type as QueryType, text: item.text ?? '' });
+        }
         return {
           id: item.id,
           title: item.title ?? item.id,
@@ -769,12 +884,33 @@ export class QueryEditorStateService {
       if (!queryState.def?.id) {
         return throwError(() => `queryState.def.id is not defined`);
       }
+      const problem =
+        queryState.request.queryType === QueryType.HTTP
+          ? httpRequestSaveProblem(
+              queryState.request as IHttpQueryRequest,
+              queryState.parameters ?? queryState.def.parameters,
+            )
+          : undefined;
+      if (problem) {
+        setIsSavingToFalse();
+        this.updateQueryState({
+          ...(this.getQueryState(id) ?? queryState),
+          isSaving: false,
+          saveError: problem,
+        });
+        return throwError(() => new Error(problem));
+      }
+      // Credential headers are used for runs only: strip them on every save path.
       const query: IQueryDef = {
         ...queryState.def,
         ...(queryState.title !== undefined ? { title: queryState.title } : {}),
-        request: queryState.request,
+        request: savableHttpRequest(queryState.request),
         federation: queryState.federation ?? queryState.def.federation,
+        ...(queryState.parameters !== undefined
+          ? { parameters: queryState.parameters }
+          : {}),
       };
+      const sentRequest = queryState.request;
       const saveQuery = queryState.isNew
         ? this.queriesService.createQuery(projectRef, query)
         : this.queriesService.updateQuery(projectRef, query);
@@ -786,7 +922,7 @@ export class QueryEditorStateService {
           }
           const requestChangedDuringSave =
             JSON.stringify(currentState.request) !==
-            JSON.stringify(query.request);
+            JSON.stringify(sentRequest);
           const titleChangedDuringSave = currentState.title !== query.title;
           const federationChangedDuringSave =
             JSON.stringify(
@@ -798,10 +934,15 @@ export class QueryEditorStateService {
             title: titleChangedDuringSave ? currentState.title : value.title,
             request: requestChangedDuringSave
               ? currentState.request
-              : value.request,
+              : withSessionHttpHeaders(value.request, sentRequest),
             federation: federationChangedDuringSave
               ? currentState.federation
               : value.federation,
+            parameters:
+              JSON.stringify(currentState.parameters) ===
+              JSON.stringify(queryState.parameters)
+                ? undefined
+                : currentState.parameters,
             isNew: false,
           });
           setIsSavingToFalse();
@@ -809,6 +950,13 @@ export class QueryEditorStateService {
         }),
         catchError((err) => {
           setIsSavingToFalse();
+          const reason = serverSaveReason(err);
+          const failed = this.getQueryState(id);
+          if (reason && failed)
+            this.updateQueryState({
+              ...failed,
+              saveError: `The query was not saved: ${reason} Your draft is preserved.`,
+            });
           this.errorLogger.logError(err, 'Failed to save query');
           throw err;
         }),
@@ -846,6 +994,14 @@ export class QueryEditorStateService {
         );
       if (!id || !queryState.def || !queryState.request || (!isSharedProjectRef(ref) && !ref.branch))
         throw new Error('Load a query and select its branch before saving.');
+      const problem =
+        queryState.request.queryType === QueryType.HTTP
+          ? httpRequestSaveProblem(
+              queryState.request as IHttpQueryRequest,
+              queryState.parameters ?? queryState.def.parameters,
+            )
+          : undefined;
+      if (problem) throw new HttpSaveBlockedError(problem);
       const generation = this.generation;
       const query = toProjectQueryWire(
         {
@@ -853,6 +1009,9 @@ export class QueryEditorStateService {
           title: queryState.title,
           request: queryState.request,
           federation: queryState.federation ?? queryState.def.federation,
+          ...(queryState.parameters !== undefined
+            ? { parameters: queryState.parameters }
+            : {}),
           connectionId:
             queryState.connectionId !== undefined
               ? queryState.connectionId || undefined
@@ -944,7 +1103,7 @@ export class QueryEditorStateService {
             request:
               JSON.stringify(current.request) ===
               JSON.stringify(queryState.request)
-                ? def.request
+                ? withSessionHttpHeaders(def.request, queryState.request)
                 : current.request,
             federation:
               JSON.stringify(current.federation ?? current.def?.federation) ===
@@ -953,6 +1112,11 @@ export class QueryEditorStateService {
               )
                 ? def.federation
                 : current.federation,
+            parameters:
+              JSON.stringify(current.parameters) ===
+              JSON.stringify(queryState.parameters)
+                ? undefined
+                : current.parameters,
           });
         }),
         map(() => void 0),
@@ -967,7 +1131,9 @@ export class QueryEditorStateService {
                 saveError:
                   error?.status === 409 || error?.status === 412
                     ? 'The saved query or branch changed. Your draft is preserved. Reload only when you are ready to discard it.'
-                    : 'The query was not confirmed saved. Your draft is preserved. Retry the same draft, or reload to inspect the saved revision.',
+                    : serverSaveReason(error)
+                      ? `The query was not saved: ${serverSaveReason(error)} Your draft is preserved.`
+                      : 'The query was not confirmed saved. Your draft is preserved. Retry the same draft, or reload to inspect the saved revision.',
               });
           }
           return throwError(() => error);
@@ -982,7 +1148,8 @@ export class QueryEditorStateService {
             ...current,
             isSaving: false,
             saveError:
-              error instanceof UnsupportedQueryContractError
+              error instanceof UnsupportedQueryContractError ||
+              error instanceof HttpSaveBlockedError
                 ? error.message
                 : (current.saveError ??
                   'The query could not be saved. Your draft is preserved. Reload its revision or check project access before retrying.'),

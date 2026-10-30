@@ -1,3 +1,8 @@
+import { ProjectFavoritesService } from '../../../../services/project/project-favorites.service';
+import { IonIcon } from '@ionic/angular';
+import { star, starOutline } from 'ionicons/icons';
+import type { ChartSourceEdit } from '@datatug/board-models';
+import { ChartSourceEditorComponent } from '../../components/chart-source-editor/chart-source-editor.component';
 import { EvidenceSharePanelComponent, EvidenceShareSelection } from '../../../../evidence/evidence-share-panel.component';
 import { BoardChartEditorComponent } from './board-chart-editor.component';
 import { parseBoardParameterValue } from '../../../core/board-parameter-value';
@@ -13,6 +18,7 @@ import {
   computed,
   effect,
   inject,
+  Injector,
   signal,
   untracked,
 } from '@angular/core';
@@ -34,14 +40,16 @@ import {
   BoardCard,
   canonicalBoardQueryIds,
 } from '@datatug/board-models';
-import { filter, firstValueFrom, map, merge, takeUntil, tap } from 'rxjs';
+import { filter, firstValueFrom, map, merge, switchMap, takeUntil, tap } from 'rxjs';
+import { cardFromBoardCard } from '../../../../cards/card-model';
+import { ProjectCardsService } from '../../../../cards/project-cards.service';
 import {
   ProjectAssetsApiService,
   BoardAssetSnapshot,
 } from '../../../../services/project/project-assets-api.service';
 import { ProjectQueryApiService } from '../../../../services/project/project-query-api.service';
 import { QueryType } from '../../../../models/definition/query-def';
-import { projectPageHref } from '../../../../nav/project-page-href';
+import { projectPageHref, withQuery } from '../../../../nav/project-page-href';
 import { detectiveErrorMessage } from '../../../../detective/detective-client.service';
 import { IBoardContext } from '../../../../models/definition/board/board';
 import { BoardComponent } from '../../components/board/board.component';
@@ -73,11 +81,11 @@ interface QueryFolder {
   selector: 'sneat-datatug-hosted-board-workspace',
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [HostedBoardScope],
-  imports: [
+  imports: [ChartSourceEditorComponent,
     EvidenceSharePanelComponent,
     BoardChartEditorComponent,
     RouterLink,
-    IonButton,
+    IonButton, IonIcon,
     IonButtons,
     IonItem,
     IonLabel,
@@ -94,6 +102,9 @@ interface QueryFolder {
     >
     <header class="board-heading">
       <h1>{{ isNew() ? 'New board' : draft()?.title || 'Board' }}</h1>
+      @if (favoriteReady()) {
+        <ion-button fill="clear" [attr.aria-label]="isFavorite() ? 'Remove from favorites' : 'Add to favorites'" [disabled]="favoriteState()?.status !== 'ready' || favoriteState()?.saving" (click)="toggleFavorite()"><ion-icon slot="icon-only" [icon]="isFavorite() ? favoriteIcon : favoriteOutline" /></ion-button>
+      }
       @if (scope.admitted() && scope.canWrite() && draft() && !editing()) {
         <ion-buttons
           ><ion-button (click)="beginEdit()"
@@ -102,6 +113,7 @@ interface QueryFolder {
         >
       }
     </header>
+    @if (favoriteState()?.error) { <p role="alert">{{ favoriteState()?.error }} <ion-button fill="clear" size="small" (click)="favorites.load(scope.page.ref(), true)">Retry favorites</ion-button></p> }
     <ion-item
       ><ion-label>Environment</ion-label
       ><ion-select
@@ -138,37 +150,39 @@ interface QueryFolder {
       <sneat-datatug-evidence-share-panel [environment]="scope.environment()" [disabled]="saving()" (selected)="evidenceSelection.set($event)" />
     }
     @if (scope.admitted() && parameters().length) {
-      <section aria-label="Board runtime parameters">
-        <p>
-          Parameter changes clear previous results. Run or refresh a card to use
-          the new values. These values are not saved with the board.
+      <section class="runtime-parameters" aria-label="Board runtime parameters">
+        <p class="parameter-help">
+          Change a value, then run or refresh a card. Previous results are cleared.
+          Values are not saved.
         </p>
         @for (parameter of parameters(); track parameter.def.id) {
-          <ion-item>
-            <ion-label>{{ parameter.def.title || parameter.def.id }}</ion-label>
-            <ion-input
-              [attr.aria-label]="'Board parameter ' + parameter.def.id"
-              [placeholder]="parameter.def.type"
-              [value]="parameterText(parameter)"
-              [attr.aria-invalid]="
-                parameterErrors()[parameter.def.id] ? 'true' : null
-              "
-              [attr.aria-describedby]="
-                parameterErrors()[parameter.def.id]
-                  ? 'hosted-board-parameter-error-' + parameter.def.id
-                  : null
-              "
-              (ionInput)="setParameterValue(parameter, $event.detail.value)"
-            />
-          </ion-item>
-          @if (parameterErrors()[parameter.def.id]; as error) {
-            <p
-              role="alert"
-              [id]="'hosted-board-parameter-error-' + parameter.def.id"
-            >
-              {{ error }}
-            </p>
-          }
+          <div class="runtime-parameter">
+            <ion-item>
+              <ion-input
+                [label]="parameter.def.title || parameter.def.id"
+                [labelPlacement]="'fixed'"
+                [placeholder]="parameter.def.type"
+                [value]="parameterText(parameter)"
+                [attr.aria-invalid]="
+                  parameterErrors()[parameter.def.id] ? 'true' : null
+                "
+                [attr.aria-describedby]="
+                  parameterErrors()[parameter.def.id]
+                    ? 'hosted-board-parameter-error-' + parameter.def.id
+                    : null
+                "
+                (ionInput)="setParameterValue(parameter, $event.detail.value)"
+              />
+            </ion-item>
+            @if (parameterErrors()[parameter.def.id]; as error) {
+              <p
+                role="alert"
+                [id]="'hosted-board-parameter-error-' + parameter.def.id"
+              >
+                {{ error }}
+              </p>
+            }
+          </div>
         }
       </section>
     }
@@ -249,6 +263,10 @@ interface QueryFolder {
                     "
                   />
                 }
+                @if (card.widget?.name === 'chart') {
+                  <sneat-datatug-chart-source-editor [definition]="$any(card.widget.data)" [queries]="queries()" [disabled]="saving() || !!pending()" (edit)="editSource(card.id, $event)" />
+                  <p>Save the board to run the updated source configuration.</p>
+                }
                 @if (card.widget?.name === 'SQL') {
                   <label
                     >Saved query
@@ -302,6 +320,14 @@ interface QueryFolder {
                     Existing {{ card.widget?.name || 'empty' }} widget is
                     preserved.
                   </p>
+                }
+                @if (card.widget) {
+                  <ion-button
+                    fill="outline"
+                    (click)="saveAsProjectCard(card)"
+                    [disabled]="saving() || !!pending() || savingCardId() === card.id"
+                    >Save {{ card.title || card.id }} as project card</ion-button
+                  >
                 }
                 <ion-button
                   (click)="edit({ type: 'remove-card', cardId: card.id })"
@@ -423,6 +449,28 @@ interface QueryFolder {
         display: block;
         padding: 16px;
       }
+      .runtime-parameters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: .5rem 1rem;
+        align-items: start;
+        margin-block: .75rem;
+      }
+      .parameter-help {
+        flex-basis: 100%;
+        margin: 0;
+        font-size: .85rem;
+        color: var(--dt-text-muted);
+      }
+      .runtime-parameter { flex: 0 1 22rem; min-width: 0; max-width: 100%; }
+      .runtime-parameter ion-item { --padding-start: 0; --inner-padding-end: 0; }
+      .runtime-parameter ion-input { --padding-top: .5rem; --padding-bottom: .5rem; }
+      .runtime-parameter ion-input::part(label) {
+        white-space: nowrap;
+        flex: 0 0 auto;
+        width: auto;
+        margin-inline-end: .75rem;
+      }
       .board-heading {
         display: flex;
         align-items: center;
@@ -464,6 +512,13 @@ interface QueryFolder {
 })
 export class HostedBoardWorkspaceComponent {
   private readonly destroyRef = inject(DestroyRef);
+  readonly favorites = inject(ProjectFavoritesService);
+  readonly favoriteIcon = star;
+  readonly favoriteOutline = starOutline;
+  readonly favoriteState = computed(() => this.favorites.state(this.scope.page.ref()));
+  readonly favoriteReady = computed(() => !this.isNew() && this.scope.admitted() && this.loadedKey() === this.key() && !!this.draft());
+  readonly isFavorite = computed(() => { const ref = this.scope.page.ref(); const board = this.draft(); return this.favoriteReady() && !!ref && !!board && this.favorites.contains(ref, 'board', board.id); });
+  toggleFavorite(): void { const ref = this.scope.page.ref(), board = this.draft(); if (ref && board && this.favoriteReady()) void this.favorites.set(ref, 'board', board.id, !this.isFavorite()); }
   readonly scope = inject(HostedBoardScope);
   private readonly api = inject(ProjectAssetsApiService);
   private readonly queryApi = inject(ProjectQueryApiService);
@@ -518,6 +573,57 @@ export class HostedBoardWorkspaceComponent {
     });
   }
   readonly selectedQuery = signal('');
+  /** The inline card being copied into a project card right now. */
+  readonly savingCardId = signal<string | undefined>(undefined);
+  private readonly injector = inject(Injector);
+  /**
+   * "Save as project card" (spec REQ: dashboard-reference): creates a
+   * project card from this inline card and its bound board parameters, then
+   * turns the cell into a reference to it. The board itself is saved with
+   * its own Save, like every other edit.
+   */
+  saveAsProjectCard(card: BoardCard) {
+    const ref = this.scope.page.ref();
+    const board = this.draft();
+    if (!ref || !board || !this.editing() || !card.widget || this.savingCardId())
+      return;
+    const cards = this.injector.get(ProjectCardsService);
+    const environment = this.scope.environment();
+    this.error.set('');
+    this.notice.set('');
+    this.savingCardId.set(card.id);
+    cards
+      .listCards(ref, environment, true)
+      .pipe(
+        switchMap((briefs) => {
+          const made = cardFromBoardCard(
+            card,
+            board,
+            briefs.map((b) => b.id),
+          );
+          return cards
+            .createCard(ref, made.card, environment)
+            .pipe(map(() => made));
+        }),
+      )
+      .subscribe({
+        next: ({ card: created, ref: cardRef }) => {
+          this.savingCardId.set(undefined);
+          this.edit({ type: 'set-card-ref', cardId: card.id, ref: cardRef });
+          this.notice.set(
+            `Saved project card "${created.title}" (${created.id}). Save the board to use it in this dashboard.`,
+          );
+        },
+        error: (error: unknown) => {
+          this.savingCardId.set(undefined);
+          this.error.set(
+            error instanceof Error && error.message
+              ? error.message
+              : 'The project card could not be saved.',
+          );
+        },
+      });
+  }
   readonly loading = signal(false);
   readonly saving = signal(false);
   readonly error = signal('');
@@ -571,6 +677,7 @@ export class HostedBoardWorkspaceComponent {
     );
   };
   constructor() {
+    effect(() => { if (this.scope.admitted()) this.favorites.load(this.scope.page.ref()); });
     effect(() => {
       this.parameterIdentity();
       untracked(() => {
@@ -694,7 +801,7 @@ export class HostedBoardWorkspaceComponent {
           throw new Error('Query catalog exceeds editor limits.');
         for (const item of value.items ?? []) {
           if (
-            ![QueryType.SQL, QueryType.DTQL, QueryType.TugQL].includes(
+            ![QueryType.SQL, QueryType.TugQL].includes(
               item.type as QueryType,
             )
           )
@@ -761,6 +868,7 @@ export class HostedBoardWorkspaceComponent {
   reload() {
     this.refresh.update((n) => n + 1);
   }
+  editSource(cardId: string, edit: ChartSourceEdit): void { this.edit({ ...edit, cardId }); }
   cardQuery(card: BoardCard) {
     return (
       (card.widget?.data as { sql?: { queryId?: string } })?.sql?.queryId || ''
@@ -944,9 +1052,10 @@ export class HostedBoardWorkspaceComponent {
       this.notice.set('Board saved.');
       if (this.isNew())
         await this.router.navigateByUrl(
-          projectPageHref(ref, ['board', current.board.id]) +
-            '?environment=' +
-            encodeURIComponent(this.scope.environment()),
+          withQuery(
+            projectPageHref(ref, ['board', current.board.id]),
+            'environment=' + encodeURIComponent(this.scope.environment()),
+          ),
           { replaceUrl: true },
         );
     } catch (error) {

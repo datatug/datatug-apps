@@ -1,8 +1,10 @@
+import { GithubRefUrlSerializer } from './github-ref-url-serializer';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Location } from '@angular/common';
 import {
   provideRouter,
+  UrlSerializer,
   Router,
   UrlSegment,
   UrlSegmentGroup,
@@ -202,6 +204,8 @@ describe('DataTug app routes', () => {
             provide: PRODUCT_PROFILE,
             useValue: resolveProductProfile({ hostname }),
           },
+          // As main.ts: a GitHub project's `?ref=` is the repository segment's matrix parameter inside the router.
+          { provide: UrlSerializer, useClass: GithubRefUrlSerializer },
           provideRouter([
             ...routes
               .filter((r) => r.matcher)
@@ -230,7 +234,7 @@ describe('DataTug app routes', () => {
         '/project/github.com/datatug/chinook-demo',
       );
       expect(root.url).toBe(
-        '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1',
+        '/project/github.com/datatug/datatug-demo-project/demo-project-1',
       );
       expect(root.component).toBe(ProjectStub);
       for (const url of [
@@ -238,26 +242,44 @@ describe('DataTug app routes', () => {
         '/project/github.com/datatug-other/chinook-demo',
         '/project/github.com/datatug/chinook-demo/tree/abc/-/chat',
         '/project/github.com/datatug/chinook-demo/tree/head/-/chat',
+        '/project/github.com/datatug/chinook-demo/chat?ref=head',
+        '/project/github.com/datatug/chinook-demo/chat?ref=abc',
         '/project/github.com/datatug/chinooK-demo/chat',
       ]) {
         TestBed.resetTestingModule();
         const result = await visit('datatug.app', url);
-        expect(result.url).toBe(url.replace('K', '%E2%84%AA'));
+        expect(result.url).toBe(url.replaceAll('K', '%E2%84%AA'));
       }
     });
 
-    it('redirects the exact shared-project short folder and start-chat addresses', async () => {
-      const short =
-        '/project/github.com/datatug/datatug-demo-project/demo-project-1';
+    it('opens the canonical short folder address, and redirects the historical folder/start-chat alias', async () => {
       const canonical =
-        '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1';
-      const root = await visit('datatug.app', short);
+        '/project/github.com/datatug/datatug-demo-project/demo-project-1';
+      const root = await visit('datatug.app', canonical);
       expect(root.url).toBe(canonical);
       expect(root.component).toBe(ProjectStub);
       TestBed.resetTestingModule();
-      const handoff = await visit('datatug.app', short + '/start-chat');
+      const handoff = await visit('datatug.app', canonical + '/start-chat');
       expect(handoff.url).toBe(canonical + '/-/start-chat');
       expect(handoff.component).toBe(HandoffStub);
+      // The alias keeps the version it names (review of eb9f5b26, 2): never silently the default branch.
+      TestBed.resetTestingModule();
+      const other = await visit(
+        'datatug.app',
+        canonical + '/start-chat?ref=0123abcd',
+      );
+      expect(other.url).toBe(canonical + '/-/start-chat?ref=0123abcd');
+      expect(other.component).toBe(HandoffStub);
+      for (const alias of [
+        '/project/github.com/datatug/chinook-demo?ref=HEAD',
+        '/project/github.com/datatug/chinook-demo/-/chat?ref=HEAD',
+      ]) {
+        TestBed.resetTestingModule();
+        const result = await visit('datatug.app', alias);
+        expect(result.url).toBe(
+          canonical + (alias.includes('/chat') ? '/-/chat' : ''),
+        );
+      }
     });
 
     it('does not promote lookalike folders, owners, refs, or encoded separators to the shared demo', () => {
@@ -294,7 +316,15 @@ describe('DataTug app routes', () => {
         'datatug',
         'datatug-demo-project',
         'demo-project-1',
+        'start-chat',
       ];
+      // The canonical folder address itself is a project address, not the alias.
+      const folder = exact
+        .slice(0, 5)
+        .map((part) => new UrlSegment(part, {}));
+      expect(
+        canonicalDemoShortMatcher(folder, new UrlSegmentGroup(folder, {})),
+      ).toBeNull();
       const segments = exact.map((part) => new UrlSegment(part, {}));
       expect(
         canonicalDemoShortMatcher(
@@ -334,12 +364,48 @@ describe('DataTug app routes', () => {
       ).toBeNull();
     });
 
+    // Founder 2026-10-23: "make datatug.app/demo open the demo project".
     it.each([
-      ['datatug.app', '/demo', true],
-      ['datatug.app', '/Demo;x=1', true],
-      ['an-unknown-host.example', '/demo', true], // an unrecognized host is the DataTug profile
-    ])('at %s, %s lands on the hand-off page', async (hostname, url) => {
-      expect((await visit(hostname, url)).component).toBe(HandoffStub);
+      ['datatug.app', '/demo'],
+      ['datatug.app', '/Demo;x=1'],
+      ['datatug.app', '/DEMO'],
+      // founder 2026-10-24: the short opening address behaves exactly like /demo
+      ['datatug.app', '/demo/start'],
+      ['datatug.app', '/Demo/Start'],
+      ['an-unknown-host.example', '/demo'], // an unrecognized host is the DataTug profile
+    ])('at %s, %s without a question opens the demo project', async (hostname, url) => {
+      resetHandoffAskedForTests();
+      const result = await visit(hostname, url);
+      expect(result.ok).toBe(true);
+      expect(result.component).toBe(ProjectStub);
+      expect(result.url).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1');
+    });
+
+    it('/demo replaces itself in the history: Back does not bounce the visitor into the demo again', async () => {
+      resetHandoffAskedForTests();
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: PRODUCT_PROFILE, useValue: resolveProductProfile({ hostname: 'datatug.app' }) },
+          provideRouter([
+            ...routes.filter((r) => r.matcher).map((r) => ({ ...r, loadComponent: () => HandoffStub })),
+            { path: 'project/**', component: ProjectStub },
+            { path: '**', component: OtherStub },
+          ]),
+        ],
+      });
+      const router = TestBed.inject(Router);
+      const location = TestBed.inject(Location);
+      await router.navigateByUrl('/elsewhere');
+      const go = vi.spyOn(location, 'go');
+      const replaceState = vi.spyOn(location, 'replaceState');
+      await router.navigateByUrl('/demo');
+      expect(router.url).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1');
+      expect(go).not.toHaveBeenCalled();
+      expect(replaceState).toHaveBeenCalledWith(
+        '/project/github.com/datatug/datatug-demo-project/demo-project-1',
+        '',
+        expect.anything(),
+      );
     });
 
     it.each([
@@ -347,6 +413,7 @@ describe('DataTug app routes', () => {
       '/Demo',
       '/DEMO',
       '/demo;x=1',
+      '/demo/start',
       '/project/github.com/datatug/chinook-demo/chat',
       '/Project/GitHub.com/o/r/tree/abc/-/Chat',
     ])(
@@ -422,6 +489,30 @@ describe('DataTug app routes', () => {
         },
       );
 
+      it.each([
+        [
+          '/project/github.com/acme/demo/dir/-/chat?ref=feature/x',
+          '/project/github.com/acme/demo/dir/-/start-chat?ref=feature/x',
+        ],
+        [
+          '/project/github.com/acme/demo/chat?ref=v1',
+          '/project/github.com/acme/demo/start-chat?ref=v1',
+        ],
+        // `?ref=HEAD` is the default branch spelled out: dropped (review of 26eb7d1b, 1).
+        [
+          '/project/github.com/acme/demo/dir/-/chat?ref=HEAD',
+          '/project/github.com/acme/demo/dir/-/start-chat',
+        ],
+      ])(
+        '%s with a question moves to %s: the ref names the project and stays (review of eb9f5b26, 1)',
+        async (url, expected) => {
+          stash('?msg=Hello');
+          const result = await visit('datatug.app', url);
+          expect(result.component).toBe(HandoffStub);
+          expect(result.url).toBe(expected);
+        },
+      );
+
       // review r2, B1: the script reads the path its own way, so a spelling of the address that only the router
       // understands arrives with the question still in the navigation's query, and no stash.
       describe('a question in the navigation query that the script did not take out (review r2, B1)', () => {
@@ -446,7 +537,7 @@ describe('DataTug app routes', () => {
             // their original project address with only chat changed to start-chat.
             expect(result.url).toBe(
               url.toLowerCase().includes('/datatug/chinook-demo/')
-                ? '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat'
+                ? '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat'
                 : url.includes('chat')
                   ? url
                       .replace(/^\/*\(?\/*/, '/')
@@ -536,7 +627,7 @@ describe('DataTug app routes', () => {
         const result = await visit('datatug.app', url);
         expect(result.component).toBe(HandoffStub);
         expect(result.url).toBe(
-          '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat',
+          '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat',
         );
       });
 
@@ -545,7 +636,7 @@ describe('DataTug app routes', () => {
         async (page) => {
           const oldPath = `/project/github.com/datatug/chinook-demo/${page}`;
           const canonical =
-            '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat';
+            '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat';
           window.sessionStorage.setItem(
             DEMO_HANDOFF_KEY,
             oldPath + '?msg=Hello&lang=ru',
@@ -572,6 +663,39 @@ describe('DataTug app routes', () => {
         },
       );
 
+      it('with storage blocked, still moves an in-page question to start-chat without touching sessionStorage', async () => {
+        const original = Object.getOwnPropertyDescriptor(
+          globalThis,
+          'sessionStorage',
+        );
+        Object.defineProperty(globalThis, 'sessionStorage', {
+          configurable: true,
+          get: () => {
+            throw new DOMException(
+              'The operation is insecure.',
+              'SecurityError',
+            );
+          },
+        });
+        try {
+          stash('?msg=Hello');
+          const result = await visit(
+            'datatug.app',
+            '/project/github.com/datatug/chinook-demo/chat',
+          );
+          expect(result.component).toBe(HandoffStub);
+          expect(result.url).toBe(
+            '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat',
+          );
+          expect(
+            (window as unknown as Record<string, unknown>)[DEMO_HANDOFF_STASH],
+          ).toBe('?msg=Hello');
+        } finally {
+          if (original)
+            Object.defineProperty(globalThis, 'sessionStorage', original);
+        }
+      });
+
       it('does not transfer a question saved under a lowercase head branch into literal HEAD', async () => {
         const lower =
           '/project/github.com/datatug/chinook-demo/tree/head/-/start-chat';
@@ -583,7 +707,7 @@ describe('DataTug app routes', () => {
         );
         const result = await visit('datatug.app', upper);
         expect(result.url).toBe(
-          '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat',
+          '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat',
         );
         expect(window.sessionStorage.getItem(DEMO_HANDOFF_KEY)).toBe(
           lower + '?msg=NotForHEAD',
@@ -600,10 +724,10 @@ describe('DataTug app routes', () => {
           '/project/github.com/datatug/chinook-demo/chat;x=1',
         );
         expect(result.url).toBe(
-          '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat',
+          '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat',
         );
         expect(TestBed.inject(Location).path()).toBe(
-          '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat',
+          '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat',
         );
         // one entry, not two: the chat address is not left behind for Back to return to
         TestBed.inject(Location).back();
@@ -654,7 +778,7 @@ describe('DataTug app routes', () => {
         it('moves the historical project address to the one shared project', async () => {
           const url = '/project/github.com/datatug/chinook-demo/start-chat';
           expect((await visit('datatug.app', url)).url).toBe(
-            '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat',
+            '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat',
           );
         });
 
@@ -693,14 +817,70 @@ describe('DataTug app routes', () => {
         }
       });
 
-      it('/demo is the holding page with or without a question', async () => {
-        for (const search of ['?q=Hello', '?lang=ru', '']) {
+      it('/demo with a question is the holding page, which shows it back and links to the demo project', async () => {
+        for (const search of ['?q=Hello', '?msg=Hello&lang=ru', '?scenario=x&q=Hi&lang=en']) {
           TestBed.resetTestingModule();
+          resetHandoffAskedForTests();
           stash(search);
-          expect((await visit('datatug.app', '/demo')).component, search).toBe(
-            HandoffStub,
-          );
+          const result = await visit('datatug.app', '/demo');
+          expect(result.component, search).toBe(HandoffStub);
+          expect(result.url, search).toBe('/demo');
         }
+      });
+
+      it('/demo/start (the short opening address) is the same hand-off: the holding page with a question, the demo project without', async () => {
+        for (const search of ['?q=Hello', '?scenario=x&q=Hi&lang=ru']) {
+          TestBed.resetTestingModule();
+          resetHandoffAskedForTests();
+          stash(search);
+          const result = await visit('datatug.app', '/demo/start');
+          expect(result.component, search).toBe(HandoffStub);
+          expect(result.url, search).toBe('/demo/start');
+        }
+        for (const [search, query] of [
+          ['', ''],
+          ['?utm_source=x&utm_medium=y', '?utm_source=x&utm_medium=y'],
+          ['?ref=evil&utm_source=x', '?utm_source=x'],
+        ]) {
+          TestBed.resetTestingModule();
+          resetHandoffAskedForTests();
+          stash(search);
+          const result = await visit('datatug.app', '/demo/start');
+          expect(result.component, search).toBe(ProjectStub);
+          expect(result.url, search).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1' + query);
+        }
+      });
+
+      it('/demo without a question opens the demo project, keeping the rest of the query (utm_…)', async () => {
+        for (const [search, query] of [
+          ['', ''],
+          ['?lang=ru', '?lang=ru'],
+          ['?utm_source=x&utm_medium=y', '?utm_source=x&utm_medium=y'],
+          ['?q=&utm_source=x', '?utm_source=x'],
+          // `/demo` opens the demo project on its default branch, never a ref a link chose.
+          ['?ref=evil&utm_source=x', '?utm_source=x'],
+          ['?utm_campaign=a%20b', '?utm_campaign=a%20b'],
+        ]) {
+          TestBed.resetTestingModule();
+          resetHandoffAskedForTests();
+          stash(search);
+          const result = await visit('datatug.app', '/demo');
+          expect(result.component, search).toBe(ProjectStub);
+          expect(result.url, search).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1' + query);
+          expect(DEMO_HANDOFF_STASH in window, search).toBe(false);
+        }
+      });
+
+      it('/demo whose query the script did not take out (only the router has it) keeps it too', async () => {
+        TestBed.resetTestingModule();
+        resetHandoffAskedForTests();
+        const result = await visit('datatug.app', '/demo?utm_source=x');
+        expect(result.component).toBe(ProjectStub);
+        expect(result.url).toBe('/project/github.com/datatug/datatug-demo-project/demo-project-1?utm_source=x');
+        TestBed.resetTestingModule();
+        resetHandoffAskedForTests();
+        const asked = await visit('datatug.app', '/demo?q=Hello');
+        expect(asked.component).toBe(HandoffStub);
       });
 
       it('at app.incidentius.com every project chat address still goes to the root, with or without a question', async () => {

@@ -11,14 +11,15 @@ or pushes (the live PostgreSQL test has its own workflow, `e2e-postgres-ovdb.yml
 | `build`, `test` | yes | yes | none |
 | `e2e-checkout` | yes, `nx affected` | yes | none |
 | `e2e-cloud-logs` | yes | yes | none |
-| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; fake GitHub |
+| `e2e-app`, `e2e-query-mobile` | yes, `nx affected` | yes | none: the app's own chinook.sqlite download is served from local fixtures; GitHub from the pinned checkouts |
 | `e2e-demo-sqlite` (3 browsers) | yes, `nx affected` | yes | none: pinned files from local fixtures |
 | `e2e-demo-handoff` | yes, `nx affected` | yes | none (local build, third parties stubbed) |
-| `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev (GitHub release + raw.githubusercontent only) |
+| `journey e2e (real datatug-cli agent)` | yes, always | yes | none to demodb.dev; the browser sends GitHub nothing (CI steps download the CLI release and the Chinook file) |
 | `agent-links` | only when `DATATUG_LINKS_CLI_REF` is set | yes (may be `skipped`) | none |
 | `demo-sqlite-adventureworks.yml` (own workflow, Chromium: only when demo SQLite code, catalog, guard or fixtures changed, on `pull_request` and push to `main`; or manual; never scheduled) | path-filtered | no | none: gzip parts from the `demo-db/adventureworks` GitHub repo |
 | `e2e-postgres-ovdb.yml` (own workflow: manual or path-filtered push to main, never a PR) | no | no | `cloud.openvaultdb.com` |
 | `demodb-live-smoke.yml` (manual `workflow_dispatch`) | no | no | `*.demodb.dev`, Chromium only |
+| `github-live-smoke.yml` (push to `main` or manual; never a PR, never scheduled) | no | no | `api.github.com` (budget 50/run), `raw.githubusercontent.com`; every other lane answers GitHub from the pins ("GitHub checkouts") |
 
 `deploy-gate` requires exact `success` for its lanes (only `agent-links` may be `skipped`), so a lane that is
 `skipped` because `nx affected` found nothing still reports `success` (the job runs, its step is a no-op). A job that is
@@ -53,6 +54,49 @@ All lanes that run on a pull request, merge group or push (above, plus the manua
    ESCAPED), appends it to `$GITHUB_STEP_SUMMARY` (Nx truncates long job logs; the summary does not), writes `coverage/demodb-request-report-<job>-<pid>.md` (one file per Playwright run) and prints all of them in a late CI step, and fails the run when
    anything escaped or a live budget was exceeded. The `journey`, `session-continuity`, `agent-links`, `checkout`, `hand-off`
    and `cloud-logs` configs report too.
+
+### GitHub checkouts: real repositories, pinned, served locally
+
+No lane but one talks to GitHub. `e2e/github-pins.json` is the one list of `owner/repo@sha` the suites read (the demo
+project at three commits, `datatug/datatug-meta-iso`, the `demo-db/northwind` publications the app admits), each with the
+branch names it answers (`HEAD`, `main`). It is the source of the pins for CI too: no workflow names a SHA of its own
+(`helpers/github-pins.unit.ts` fails the build if one does, or if the product reads a pinned repository at a commit the
+manifest lacks).
+
+1. **Fetch.** Every lane's globalSetup (`helpers/github-pins-setup.ts`) runs `scripts/fetch-github-pins.mjs`: for each
+   pin missing from `tmp/github-checkouts/<owner>/<repo>/<sha>`, `git init` + `git fetch --depth 1 origin <sha>` +
+   `git checkout`, in parallel; a present, clean checkout at the right commit is reused with no network. CI caches the
+   directory with `actions/cache`, keyed on the manifest, so a warm run fetches nothing. Lazy blobs
+   (`--filter=blob:none`) are not used: the fake serves whole trees, so the checkout fetched every blob anyway in a
+   second round trip.
+2. **Serve.** The guard installs `helpers/fake-github.ts` on every browser context as the fallback route for
+   `api.github.com`, `raw.githubusercontent.com` and `cdn.jsdelivr.net`. It answers from the git objects of the exact
+   commit (`git ls-tree`, `git cat-file`), in GitHub's shapes: `repos/{o}/{r}`, `commits/{ref}` (the bare SHA for
+   `application/vnd.github.sha`, JSON otherwise), `git/trees/{commit|tree}` (recursive or not, with modes, SHAs and
+   sizes), `contents/{path}`, raw files (binaries stay binary) and the jsDelivr `/gh/` mirror, with
+   `cache-control: max-age=300`, an `etag` (304 on `If-None-Match`) and CORS. (Playwright turns the browser HTTP cache
+   off on a routed context, so the headers reach the app's own logic but not Chromium's disk cache.)
+3. **Strict.** A repository that is not pinned, a branch name no pin maps, a commit no pin has, a write, or an endpoint
+   the fake does not implement is answered 404 with `x-datatug-github-fake: unpinned` and FAILS the test, naming the
+   URL. A file missing at a pinned commit is an ordinary 404. Several pins of one repository: all answer their SHA; only
+   the lane's selected one (`DATATUG_E2E_GITHUB_PINS=<id>`, default the first) answers its branch names.
+4. **Guard.** The GitHub hosts are counted in the request report beside DemoDB; any GitHub request that reaches the
+   network (a real server address, or a failed name lookup: Chromium resolves the three names to nothing,
+   `helpers/demodb-config.ts`) is ESCAPED and fails the test and the run. The real-agent lanes stay passive (no route at
+   all: a route makes Chromium intercept every request, which pushes those long flows past their timeouts); a GitHub
+   request there still escapes and fails.
+5. **Live.** `GITHUB_E2E_MODE=live` sends GitHub requests to the real hosts: `api.github.com` under a budget
+   (`GITHUB_E2E_MAX_LIVE_REQUESTS` per test, 30; `GITHUB_E2E_MAX_RUN_LIVE_REQUESTS` per run, 50, under the anonymous 60
+   an hour), each URL once per run, and a 403 with `x-ratelimit-remaining: 0` stops the run. Only
+   `.github/workflows/github-live-smoke.yml` uses it (push to `main` or by hand, never a PR, never a schedule): it checks
+   every pin against the real GitHub (commit, tree, one raw file byte for byte) and walks the G-A2 request-budget and
+   side-menu tests of `github-store.spec.ts` at the demo project's live `main`. The production read configs
+   (`playwright.showcase-measurement.config.ts`, `playwright.business-preview.config.ts`) default to live too.
+
+To serve your own variant of a repository (a scratch clone with an extra commit), call `installFakeGithub(context,
+[{ fullName, dir }])` in the spec: it answers that repository at the clone's `HEAD` ahead of the pins and passes
+everything else to the guard. Bump a pin by editing the manifest (CI's cache key changes with it) together with the
+specs that read it.
 
 ### DemoDB fixtures
 
@@ -168,9 +212,8 @@ two-fixture comparison. It uses the iPhone 13 browser profile and also checks
 Safari testing is a separate check. The default CI projects remain unchanged.
 
 ```sh
-# Use a clean checkout of demo revision f40286a57ea3a04b93875335234665ece2595ed0
-# (the CI browser catalog pin) and an unused local port.
-DATATUG_E2E_GITHUB_FAKE=/path/to/datatug-demo-project DATATUG_E2E_PORT=4200 \
+# The demo project comes from the GitHub pins (see "GitHub checkouts"); pick an unused local port.
+DATATUG_E2E_PORT=4200 \
   pnpm nx run datatug-app:e2e-query-mobile
 ```
 
@@ -186,6 +229,58 @@ written under `coverage/apps/datatug-query-mobile/`.
 The Chromium app and Query mobile WebKit suites run in separate CI jobs after
 build. Both remain in the required `e2e` aggregate. The real-agent journey
 remains in its separate job with its current gate.
+
+## Challenges (dedicated, fixture-only)
+
+`challenges/` drives the published and authored challenge revisions through the
+real challenge page and grading path. `playwright.config.ts` ignores
+`challenges/**` in both applicable ignore lists (the top-level one and the
+`chromium` project), because this suite needs its own server and fixture set
+rather than ordinary e2e discovery:
+
+```sh
+pnpm nx run datatug-app:e2e-challenges
+```
+
+The target is noncached, passes `--forbid-only`, and depends on
+`datatug-app:build`, whose default configuration is `production`: the dedicated
+config serves `dist/apps/datatug-app/browser` through
+`tools/serve-challenges-preview.mjs` on its own loopback port
+(`DATATUG_CHALLENGE_E2E_PORT`, default 19377) with `reuseExistingServer: false`.
+It runs Chromium, Firefox and WebKit, one worker each, retries 0.
+
+Three things the suite proves, kept apart:
+
+* **Genuine SQLite execution.** The preview serves the bundled
+  `@sqlite.org/sqlite-wasm` worker and the real challenge runtime, so submitted
+  SQL executes in the browser and the page's own grading compares the resulting
+  database state. Nothing inside the engine is stubbed.
+* **Synthetic fixtures.** Challenges come from the pinned
+  `datatug/datatug-demo-project` commits in `github-pins.json`
+  (`demo-challenges`, QA `508415c…`; `demo-challenges-public`, public
+  `2367ff8…` with its published manifest size and SHA-256). The authored
+  timing/answer revisions and the suite's seven wrong-answer mutations are test
+  data, never user data. `globalSetup` re-verifies those bytes, the Core
+  feedback vectors and the mutation SQL, and writes
+  `coverage/apps/datatug-app-challenges-e2e/preflight.json`.
+* **Controlled observation.** Specs record rather than assume: a transport
+  audit (`installTransportAudit`) lists every request, aborts mutations,
+  backend calls and unpinned provider calls, counts blocked telemetry, and
+  records the Firebase Auth SDK's static gapi bootstrap
+  (`https://apis.google.com/js/api.js?onload=…`) as attempted-but-blocked:
+  every matching request is aborted locally, never allowed or completed, and
+  it is not evidence of a hosted-auth exchange. A worker probe
+  (`installWorkerProbe`) counts the real workers, their replies and memory
+  observations.
+
+DemoDB and GitHub stay in fixture/checkout mode (the config refuses `live`), so
+this is not a live-provider or private-provider acceptance claim. CI owns the
+suite from the existing `e2e-demo-sqlite` job: it reuses that job's pinned
+checkouts, private Core artifact token, `block-demodb` backstop and
+Chromium/Firefox/WebKit install, runs
+`nx affected --target=e2e-challenges` after the demo-SQLite step, and uploads
+the Challenges report, results and preflight receipt on failure. The job stays
+in `deploy-gate`, so a Challenges failure fails the gate.
 
 Two kinds of e2e live here.
 
@@ -231,8 +326,10 @@ DATATUG_DEMO_DIR=~/projects/datatug/datatug-demo-project/demo-project-1 \
   pnpm nx run datatug-app:e2e-agent-links
 ```
 
-Without `DATATUG_BIN` or `DATATUG_CLI_DIR` every test is skipped. CI runs it in the `agent-links` job once the
-repository variable `DATATUG_LINKS_CLI_REF` names a datatug release that has those routes. It refuses to run when
+Without `DATATUG_BIN` or `DATATUG_CLI_DIR` every test is skipped. CI runs it in the `agent-links` job when the
+repository variable `DATATUG_LINKS_CLI_REF` is set, against the release pinned by `DATATUG_CLI_REF` (the workflow-level `env:` of `ci.yml`,
+v0.113.0; the app speaks the TugQL wire contract since v0.109.0 and `environment-state/1` since v0.113.0); an older binary answers `dtql` and the result editor
+and Run again tests fail). It refuses to run when
 another DataTug API already listens on port 8989 (the daemon would adopt it). The https-to-loopback path of the
 hosted UI is not exercised here; that is the reach script of the plan.
 
@@ -248,7 +345,7 @@ editor: the column chooser (hide, order, pin, show all, reset), the layout and d
 keyboard and a 360 px wide screen. Its first test (the grid's columns in the table's order, with no `$key`) needs
 **datatug 0.102.1 or later** (datatug-cli #435) and is skipped against an older binary (the fixture reads `datatug
 version`). The numeric right-alignment test needs the column type metadata and is likewise skipped
-below **0.102.1** (`COLUMN_TYPES_CLI`). For CI to run them, set the repository variable `DATATUG_LINKS_CLI_REF` to `v0.102.1` or later.
+below **0.102.1** (`COLUMN_TYPES_CLI`). CI's pinned v0.113.0 runs them.
 
 Running the suite on a computer that already has a real daemon on port 8989: the fixture's daemon would adopt it
 (see above). Run the binary through a wrapper that may not connect to that port, so the throwaway daemon picks
@@ -275,8 +372,8 @@ fails CI hard just because the binary wasn't provisioned for that job.
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATATUG_BIN`             | Path to a built `datatug` binary.                                                                                                                                                                                                                                                                                                                                   | —                                                                                                                                                                                   |
 | `DATATUG_CLI_DIR`         | Path to a `datatug-cli` checkout; used to `go build` a binary on demand when `DATATUG_BIN` is not set.                                                                                                                                                                                                                                                              | —                                                                                                                                                                                   |
-| `DATATUG_DEMO_DIR`        | Path to `datatug-demo-project/demo-project-1`.                                                                                                                                                                                                                                                                                                                      | `../datatug-demo-project/demo-project-1` relative to this repo (tried at 1–3 directory levels up, to cover both a plain sibling checkout and a nested `.worktrees/<task>` checkout) |
-| `DATATUG_E2E_GITHUB_FAKE` | A checkout of `datatug/datatug-demo-project`, served in place of `api.github.com`, `raw.githubusercontent.com` and `cdn.jsdelivr.net` (`helpers/fake-github.ts`): no network, none of the 60 anonymous API requests an hour. Used by `github-store.spec.ts`, `query-author.spec.ts`, and `query-compare.spec.ts`. Unset, tests using the fake read the real GitHub. | Unset                                                                                                                                                                               |
+| `DATATUG_DEMO_DIR`        | Path to `datatug-demo-project/demo-project-1`, in a checkout on a named branch (a detached HEAD gets 409 from the agent's environment state).                                                                                                                                                                                                                                                                                                                      | `../datatug-demo-project/demo-project-1` relative to this repo (tried at 1–3 directory levels up, to cover both a plain sibling checkout and a nested `.worktrees/<task>` checkout) |
+| `DATATUG_E2E_GITHUB_FAKE` | Set by globalSetup to the lane's demo project pin checkout (see "GitHub checkouts"), for specs that read its files directly. Set it by hand only to serve a local working checkout of `datatug/datatug-demo-project` as its `HEAD`/`main` instead of the pin. | The lane's demo pin |
 | `DATATUG_LARGE_E2E`       | Set to `1` to run the cross-source join journey with 120,000 rows instead of the CI default of 205 rows and 25-row source pages.                                                                                                                                                                                                                                    | Unset                                                                                                                                                                               |
 
 If neither `DATATUG_BIN` nor `DATATUG_CLI_DIR` is set, or the demo project
@@ -293,8 +390,8 @@ runs this suite in CI. It:
    nested under the workspace (`actions/checkout`'s `path:` cannot escape the
    primary checkout).
 2. Downloads the prebuilt `datatug` CLI binary from `datatug/datatug` at a
-   **pinned release tag** (`env.DATATUG_CLI_REF` at the top of the job —
-   currently `v0.78.0`), verifies its SHA256 checksum against the published
+   **pinned release tag** (`DATATUG_CLI_REF` in the workflow-level `env:` at the
+   top of `ci.yml` — currently `v0.113.0`), verifies its SHA256 checksum against the published
    checksums file, and sets `DATATUG_BIN` to that path.
 3. Fetches the Chinook SQLite fixture directly, keylessly, to
    `~/datatug/dbs/chinook-local.sqlite` — the exact path
@@ -327,16 +424,19 @@ suite.
 
 #### Bumping the pinned CLI tag
 
-`DATATUG_CLI_REF` in the `journey` job is the only place the tag is pinned.
-To bump it:
+`DATATUG_CLI_REF` in the workflow-level `env:` of `.github/workflows/ci.yml` is the only
+place the tag is pinned; the `journey` and `agent-links` jobs both read it. It must be at least
+`FIRST_CONTRACT_VERSION` in `libs/datatug/main/src/lib/services/project/project-environment-state.service.ts`
+(the first release with the `environment-state/1` contract, v0.113.0): an older agent shows local project
+environments read-only. To bump it:
 
 ```sh
 git ls-remote --tags https://github.com/datatug/datatug-cli.git \
   | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1
 ```
 
-Update `DATATUG_CLI_REF` to that tag and re-run the `journey` job. There is
-no other DataTug-CLI-version reference to keep in sync in this repo.
+Update `DATATUG_CLI_REF` to that tag and re-run the `journey` job. The tag
+named in these READMEs and in the `playwright.config.ts` note is documentation only.
 
 ## Known gap this harness works around (not this stream's to fix)
 
@@ -446,3 +546,22 @@ DATATUG_BUSINESS_PREVIEW_BUYER_EMAIL=... DATATUG_BUSINESS_PREVIEW_BUYER_PASSWORD
 The target serves `datatug-app:serve:business-preview` itself and refuses an
 occupied port 18782 (free it first). The port and the host name `localhost` matter:
 datatug-cloud-preview admits only the origin `http://localhost:18782`.
+
+## Watch cloud acceptance against the actual backend
+
+`datatug-app:e2e-watch-cloud` checks the browser contract with mocked Watch HTTP responses and real Firebase emulators. The separate opt-in `datatug-app:e2e-watch-cloud-native` target uses a running backend fixture, Firestore, Firebase authentication and actual native CLI runners. It does not mock Watch requests.
+
+The backend owner starts `api4datatug/watch_native_integration_test.go::TestWatchCloudNativeJourney` with `DATATUG_WATCH_NATIVE_HOLD=1`, `DATATUG_WATCH_NATIVE_EXTENDED=1`, its source-built `DATATUG_WATCH_NATIVE_BINARY`, exact `DATATUG_WATCH_NATIVE_SOURCE_SHA`, and an owned `DATATUG_WATCH_NATIVE_OUTPUT` directory. Its governed Go command is `go test -tags=integration ./api4datatug -run '^TestWatchCloudNativeJourney$' -count=1 -timeout=20m -v`. The owner also provides the isolated emulators required by that fixture. Wait for its `WATCH_NATIVE_BROWSER_READY` message and use the emitted `ready.json`; keep the backend owner responsible for its processes and stop file.
+
+Run the browser from a clean, published WB checkout. Supply `DATATUG_WATCH_BROWSER_EMAIL` and `DATATUG_WATCH_BROWSER_PASSWORD` privately in the environment using the fixture's emulator-only account. Do not put credentials in arguments, source, screenshots or receipts. Set `DATATUG_WATCH_NATIVE_READY` to the emitted ready file, then run:
+
+```sh
+wb run -- pnpm nx run datatug-app:e2e-watch-cloud-native --output-style=static -- --case healthy --output-dir /private/tmp/watch-native-healthy
+wb run -- pnpm nx run datatug-app:e2e-watch-cloud-native --output-style=static -- --case partial-setup --output-dir /private/tmp/watch-native-partial
+```
+
+The healthy case signs in, creates a personal Watch with email and in-app consent, verifies the returned detail's accepted Core run and completed state, cold-reloads it, opens its exact inbox notification, and enrolls/configures/revokes a runner before signing out. The setup credential stays separate from the nonsecret configuration and is dismissed before screenshots. Native SQL requires an explicit operator grant.
+
+The partial-setup case requires the fixture's private `subscriptionTimeoutFile`. It requests one deliberate DALGO transaction timeout, checks the actual HTTP 503, verifies the paused detail and visible notice, and confirms that cold reload consumes the notice without enabling or evaluating the Watch. This injected fault case is separate from the healthy proof; it adds no production hook or automatic retry.
+
+The tool accepts only explicit loopback services in a `demo-` Firebase project. It builds an ignored temporary environment configuration, starts its own foreground preview on port 18848 and browser, then removes/stops only those resources. An occupied preview port or existing generated configuration is an error. Screenshots and credential-free request timings/receipts stay in the private temporary output directory. Receipts identify the clean UI source and fixture CLI source; backend and emulator teardown remains with the fixture owner.

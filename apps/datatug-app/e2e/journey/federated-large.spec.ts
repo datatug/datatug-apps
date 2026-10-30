@@ -22,7 +22,8 @@ function startOvdb(): Promise<{
 }> {
   const counts = { invoices: 0, countries: 0, closed: 0 };
   let countryName = 'Alpha';
-  const origin = `http://localhost:${process.env['DATATUG_E2E_PORT'] || '4200'}`;
+  // The journey project's page origin (playwright.config.ts): the one dev host a v0.110.0 agent answers.
+  const origin = `http://datatug.localhost:${process.env['DATATUG_E2E_PORT'] || '4200'}`;
   const headers = {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -47,7 +48,7 @@ function startOvdb(): Promise<{
       response.end();
       return;
     }
-    if (request.url === '/v1/databases/countries/dtql') {
+    if (request.url === '/v1/databases/countries/tugql') {
       counts.countries++;
       response.writeHead(200, headers);
       response.end(
@@ -61,7 +62,7 @@ function startOvdb(): Promise<{
       );
       return;
     }
-    if (request.url === '/v1/databases/orders/dtql') {
+    if (request.url === '/v1/databases/orders/tugql') {
       const token = request.headers['ovdb-page-token'];
       const offset = token ? Number(String(token).slice(2)) : 0;
       const pageSize = Number(request.headers['ovdb-page-size'] ?? 500);
@@ -129,7 +130,9 @@ test('pages a cross-database join on demand and stores the full result', async (
       JSON.stringify({
         id: queryId,
         title: 'Large invoices joined to countries',
-        type: 'DTQL',
+        // datatug-cli v0.110.0 rejects a query definition without its creation instant.
+        createdAt: '2026-10-23T00:00:00Z',
+        type: 'TugQL',
         federation: {
           ovdbBaseUrl: `http://127.0.0.1:${ovdb.port}`,
           tables: [
@@ -158,7 +161,7 @@ test('pages a cross-database join on demand and stores the full result', async (
       }),
     );
     writeFileSync(
-      join(queryDir, `${queryId}.query.dtql`),
+      join(queryDir, `${queryId}.query.tugql.yaml`),
       `from:
   database: orders
   name: Invoice
@@ -224,7 +227,7 @@ columns:
     await page.locator('ion-select[label="Result mode"]').click();
     await page.getByRole('radio', { name: 'Full result' }).click();
     await page.getByRole('button', { name: 'OK' }).click();
-    await expect(page.getByTestId('query-save-state')).toHaveAttribute(
+    await expect(page.getByTestId('query-save-announcement')).toHaveAttribute(
       'role',
       'status',
     );

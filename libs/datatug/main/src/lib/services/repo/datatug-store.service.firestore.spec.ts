@@ -7,9 +7,12 @@ import {
   FIRESTORE_PROJECTS_COLLECTION,
 } from './datatug-store.service.firestore';
 
-const { docMock, docDataMock } = vi.hoisted(() => ({
-  docMock: vi.fn<(...args: unknown[]) => { path: string }>(() => ({ path: 'stub' })),
+const { docMock, docDataMock, docSnapshotsMock } = vi.hoisted(() => ({
+  docMock: vi.fn<(...args: unknown[]) => { path: string }>(() => ({
+    path: 'stub',
+  })),
   docDataMock: vi.fn(),
+  docSnapshotsMock: vi.fn(),
 }));
 
 vi.mock('firebase/firestore', async (importOriginal) => ({
@@ -20,6 +23,7 @@ vi.mock('firebase/firestore', async (importOriginal) => ({
 vi.mock('./firestore-observables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./firestore-observables')>()),
   docData: (...args: unknown[]) => docDataMock(...args),
+  docSnapshots: (...args: unknown[]) => docSnapshotsMock(...args),
 }));
 
 describe('DatatugStoreFirestoreService.getProjectSummary', () => {
@@ -61,6 +65,19 @@ describe('DatatugStoreFirestoreService.getProjectSummary', () => {
     expect(received).toEqual([{ title: 'Project 1', id: 'X91FirPb' }]);
   });
 
+  it('reads nested items only from the global extension project', () => {
+    docSnapshotsMock.mockReturnValue(of({ exists: () => false }));
+    const values: unknown[] = [];
+    service
+      .watchProjectItem('same', '/queries/~')
+      .subscribe((v) => values.push(v));
+    expect(docMock.mock.calls).toEqual([
+      [expect.anything(), 'ext/datatug/projects/same/queries/~'],
+    ]);
+    expect(values).toEqual([null]);
+    expect(docDataMock).not.toHaveBeenCalled();
+  });
+
   it('emits undefined for a project record that does not exist', () => {
     docDataMock.mockReturnValue(of(undefined));
 
@@ -94,7 +111,7 @@ describe('Space-owned project metadata path', () => {
     });
     service = TestBed.inject(DatatugStoreFirestoreService);
   });
-  it('reads two Spaces and the private root separately using the released DTO fields', () => {
+  it('reads two Spaces and the private extension separately using the released DTO fields', () => {
     docDataMock.mockReturnValue(
       of({
         title: 'Shared',
@@ -115,7 +132,7 @@ describe('Space-owned project metadata path', () => {
     expect(docMock.mock.calls).toEqual([
       [expect.anything(), 'spaces/S1/ext/datatug/projects/same'],
       [expect.anything(), 'spaces/S2/ext/datatug/projects/same'],
-      [expect.anything(), 'datatug_projects', 'same'],
+      [expect.anything(), 'ext/datatug/projects', 'same'],
     ]);
     expect(values).toEqual([
       { id: 'same', title: 'Shared', access: 'protected' },
@@ -134,6 +151,57 @@ describe('Space-owned project metadata path', () => {
       .subscribe((v) => values.push(v));
     expect(values).toEqual([undefined]);
     expect(docMock).toHaveBeenCalledTimes(1);
+  });
+  it('preserves only the public coordinator descriptor from shared metadata', () => {
+    docDataMock.mockReturnValue(
+      of({
+        title: 'Shared',
+        access: 'protected',
+        userIDs: ['private-owner'],
+        coordination: {
+          endpoint: 'https://coordinator.example.test',
+          namespace: 'team',
+          token: 'must-not-propagate',
+        },
+      }),
+    );
+    const values: unknown[] = [];
+    service
+      .getSharedProjectSummary({
+        storeId: 'firestore',
+        spaceID: 'S1',
+        projectId: 'P1',
+      })
+      .subscribe((value) => values.push(value));
+    expect(values).toEqual([
+      {
+        id: 'P1',
+        title: 'Shared',
+        access: 'protected',
+        coordination: {
+          endpoint: 'https://coordinator.example.test',
+          namespace: 'team',
+        },
+      },
+    ]);
+  });
+  it('rejects malformed coordinator metadata instead of guessing a namespace', () => {
+    docDataMock.mockReturnValue(
+      of({
+        title: 'Shared',
+        access: 'protected',
+        coordination: { endpoint: 'https://coordinator.example.test' },
+      }),
+    );
+    let error: unknown;
+    service
+      .getSharedProjectSummary({
+        storeId: 'firestore',
+        spaceID: 'S1',
+        projectId: 'P1',
+      })
+      .subscribe({ error: (value) => (error = value) });
+    expect(error).toEqual(new Error('Invalid project coordinator metadata'));
   });
   it.each(['', '../S1', 'x/y'])(
     'invalid Space %s cannot touch storage',

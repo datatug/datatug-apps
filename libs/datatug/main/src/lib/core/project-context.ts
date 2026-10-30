@@ -8,6 +8,12 @@ export interface IProjectRef {
   readonly branch?: string;
 }
 
+/** Local transport identity only; source admission and revision support remain server/runtime guards. */
+export function isLocalProjectRef(ref: IProjectRef | undefined): ref is IProjectRef {
+  return !!ref && ref.projectApi !== 'cloud' && ref.spaceID === undefined &&
+    !['github', 'github.com', 'firestore'].includes(ref.storeId);
+}
+
 export interface IProjectItemRef extends IProjectRef {
   readonly id: string;
 }
@@ -69,6 +75,16 @@ export function projectRefToString(v?: IProjectRef): string | undefined {
 /** Matches the released backend ValidateSharedProjectIdentifier contract. */
 export const isSharedProjectIdentifier = (v: unknown): v is string =>
   typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+
+/**
+ * A personal DataTug cloud project (Firestore, no Space). The API keeps Firestore boards, entities and
+ * environments only for Space projects: `all_boards`, `all_entities` and `environments/state` answer 400 without
+ * `spaceID` (and `all_environments` 501), and nothing saves them for a personal project, so its lists are empty.
+ */
+export const isPersonalCloudProjectRef = (v: IProjectRef): boolean =>
+  v?.storeId === 'firestore' &&
+  v.spaceID === undefined &&
+  v.projectApi === undefined;
 
 export function isSharedProjectRef(v: IProjectRef): v is IProjectRef & {
   readonly storeId: 'firestore';

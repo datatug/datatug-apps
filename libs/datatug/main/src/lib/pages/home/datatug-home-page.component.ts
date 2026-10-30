@@ -1,3 +1,5 @@
+import { ImagePlaceholderDirective } from './image-placeholder.directive';
+import { DatatugHeaderAuthComponent } from '../../menu/datatug-header-auth.component';
 import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -10,7 +12,7 @@ import {
   IonContent,
   IonGrid,
   IonHeader,
-  IonItem,
+  IonItemDivider,
   IonLabel,
   IonMenuButton,
   IonRow,
@@ -26,6 +28,7 @@ import { DatatugServicesStoreModule } from '../../services/repo/datatug-services
 import { MyDatatugProjectsComponent } from './my-projects/my-datatug-projects.component';
 import { MyStoresComponent } from './my-stores/my-stores.component';
 import { PlatformBlockComponent } from './platform-block/platform-block.component';
+import { ThemeSwitcherComponent } from '../../services/theme/theme-switcher.component';
 import { DetectiveDemoStarterComponent } from '../../detective/detective-demo-starter.component';
 
 @Component({
@@ -33,6 +36,7 @@ import { DetectiveDemoStarterComponent } from '../../detective/detective-demo-st
   templateUrl: 'datatug-home-page.component.html',
   styleUrl: './datatug-home-page.component.scss',
   imports: [
+    ImagePlaceholderDirective,
     // CoreModule,
     DatatugServicesNavModule,
     DatatugServicesStoreModule,
@@ -43,8 +47,10 @@ import { DetectiveDemoStarterComponent } from '../../detective/detective-demo-st
     MyStoresComponent,
     PlatformBlockComponent,
     DetectiveDemoStarterComponent,
+    ThemeSwitcherComponent,
+    DatatugHeaderAuthComponent,
     IonHeader,
-    IonItem,
+    IonItemDivider,
     IonLabel,
     IonToolbar,
     IonTitle,

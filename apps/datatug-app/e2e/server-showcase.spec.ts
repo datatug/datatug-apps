@@ -1,5 +1,4 @@
 import { expect, test } from './helpers/demodb-guard';
-import { installFakeGithub } from './helpers/fake-github';
 
 // Explicit live acceptance: the project reader uses the paired committed demo
 // checkout, while OVDB and its pinned publisher rights remain real network reads.
@@ -9,17 +8,15 @@ test('server showcase and tutorial hold complete results without SQLite download
   if (!source) throw new Error('Set DATATUG_E2E_GITHUB_FAKE to the paired committed demo checkout.');
   test.setTimeout(180_000);
   page.setDefaultTimeout(15_000);
-  await installFakeGithub(context, [{ fullName: 'datatug/datatug-demo-project', dir: source }]);
-  // The fake project reader also owns raw.githubusercontent.com; let this
-  // different repository serve its real SHA-pinned rights publications.
-  await context.route('https://raw.githubusercontent.com/demo-db/northwind/**', route => route.continue());
+  // The demo project and the SHA-pinned demo-db/northwind rights publications come from the GitHub pins
+  // (e2e/github-pins.json), answered by the guard.
   const requests: string[] = [];
   context.on('request', request => {
-    if (!request.url().endsWith('/dtql') || request.method() === 'POST') requests.push(request.url());
+    if (!request.url().endsWith('/tugql') || request.method() === 'POST') requests.push(request.url());
   });
-  const queries = () => requests.filter(url => url.includes('ovdb.demodb.dev/v1/databases/') && url.endsWith('/dtql'));
+  const queries = () => requests.filter(url => url.includes('ovdb.demodb.dev/v1/databases/') && url.endsWith('/tugql'));
   const downloads = () => requests.filter(url => /\.(?:sqlite|wasm)(?:$|\?)/.test(url));
-  const url = '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/board/showcase';
+  const url = '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/board/showcase';
   await page.goto(url);
   const race = page.locator('ion-card').filter({ hasText: 'Where Northwind orders shipped' }).first();
   await expect(race).toContainText('830 source orders', { timeout: 60_000 });
@@ -37,14 +34,14 @@ test('server showcase and tutorial hold complete results without SQLite download
     const before = queries().length;
     await Promise.all([
       page.waitForResponse(response => response.request().method() === 'POST' &&
-        response.url() === `https://ovdb.demodb.dev/v1/databases/${database}/dtql`, { timeout: 30_000 }),
-      inspector.getByRole('button', { name: 'Run on board', exact: true }).click(),
+        response.url() === `https://ovdb.demodb.dev/v1/databases/${database}/tugql`, { timeout: 30_000 }),
+      inspector.getByRole('button', { name: /^Refresh on board · / }).click(),
     ]);
-    await expect(inspector.getByRole('button', { name: 'Run on board', exact: true })).toBeEnabled();
+    await expect(inspector.getByRole('button', { name: /^Refresh on board · / })).toBeEnabled();
     await expect(inspector).toContainText(summary, { timeout: 30_000 });
     await expect(inspector.locator('table tbody tr')).toHaveCount(rowCount);
     expect(queries().length).toBeGreaterThan(before);
-    expect(queries().at(-1)).toContain(`/databases/${database}/dtql`);
+    expect(queries().at(-1)).toContain(`/databases/${database}/tugql`);
   }
   const count = queries().length;
   await race.getByRole('button', { name: 'Source rows', exact: true }).click();
@@ -74,19 +71,13 @@ test('cross-database comparison runs one native server query and displays source
     process.env['DATATUG_E2E_SERVER_SHOWCASE'] !== '1',
     'explicit live server acceptance only',
   );
-  const source = process.env['DATATUG_E2E_GITHUB_FAKE'];
+  // GITHUB_E2E_MODE=live reads the real GitHub; otherwise the guard answers from the pinned checkouts.
+  const realGithub = process.env['GITHUB_E2E_MODE'] === 'live';
   const localProxy = process.env['DATATUG_E2E_PUBLIC_OVDB_PROXY'] === '1';
   test.setTimeout(120_000);
-  if (source) {
-    await installFakeGithub(context, [
-      { fullName: 'datatug/datatug-demo-project', dir: source },
-    ]);
-    await context.route('https://raw.githubusercontent.com/demo-db/northwind/**', route => route.continue());
-  }
-  // With no fixture path the public GitHub project reader is entirely real.
   const endpoint = localProxy
-    ? '/__datatug_public_ovdb/cloud/v1/dtql'
-    : 'https://cloud.openvaultdb.com/v1/dtql';
+    ? '/__datatug_public_ovdb/cloud/v1/tugql'
+    : 'https://cloud.openvaultdb.com/v1/tugql';
   const posts: string[] = [];
   const preflights: string[] = [];
   const downloads: string[] = [];
@@ -106,7 +97,7 @@ test('cross-database comparison runs one native server query and displays source
   });
   const revision = process.env['DATATUG_E2E_SERVER_SHOWCASE_REF'] || 'HEAD';
   await page.goto(
-    `/project/github.com/datatug/datatug-demo-project/tree/${revision}/demo-project-1/-/board/showcase`,
+    `/project/github.com/datatug/datatug-demo-project/demo-project-1/-/board/showcase?ref=${revision}`,
   );
   if (localProxy) {
     const race = page.locator('ion-card').filter({ hasText: 'Where Northwind orders shipped' }).first();
@@ -128,7 +119,7 @@ test('cross-database comparison runs one native server query and displays source
       (localProxy ? new URL(response.url()).pathname === endpoint : response.url() === endpoint),
   );
   await inspector
-    .getByRole('button', { name: 'Run on board', exact: true })
+    .getByRole('button', { name: /^Refresh on board · / })
     .click();
   const answered = await response;
   expect(answered.status()).toBe(200);
@@ -158,15 +149,15 @@ test('cross-database comparison runs one native server query and displays source
   expect(downloads).toEqual([]);
   const sourceDetails = inspector.locator('details.source-details');
   await sourceDetails.locator('summary').click();
-  await expect(sourceDetails).toContainText('https://cloud.openvaultdb.com/v1/dtql (direct OVDB)');
+  await expect(sourceDetails).toContainText('https://cloud.openvaultdb.com/v1/tugql (direct OVDB)');
   await page.screenshot({ path: testInfo.outputPath('local-federation.png'), fullPage: true });
   await testInfo.attach('native-federation-public-receipt', {
     body: JSON.stringify(
       {
         observedAt: new Date().toISOString(),
-        endpoint: 'https://cloud.openvaultdb.com/v1/dtql',
+        endpoint: 'https://cloud.openvaultdb.com/v1/tugql',
         transport: localProxy ? 'development-loopback-proxy' : 'direct',
-        projectReader: source ? 'committed-checkout fixture' : 'public GitHub',
+        projectReader: realGithub ? 'public GitHub' : 'pinned GitHub checkout (e2e/github-pins.json)',
         projectRevision: revision,
         browserEndpoint: answered.url(),
         status: answered.status(),

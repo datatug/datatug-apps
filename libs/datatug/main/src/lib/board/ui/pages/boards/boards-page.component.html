@@ -13,39 +13,117 @@
 </ion-header>
 
 <ion-content color="light">
-  @if (hostedProject()) {
-    <sneat-datatug-hosted-board-list />
-  } @else if (unsupportedProject()) {
-    <p class="ion-padding" role="status">
-      Boards are unavailable for this project connection or branch.
-    </p>
-  } @else if (loadError()) {
-    <div class="ion-padding">
-      <p role="alert">{{ loadError() }}</p>
-      <ion-button (click)="retryLoad()">Retry loading boards</ion-button>
-    </div>
-  } @else {
-    @if (favoriteBoards().length) {
-      <section class="ion-padding" aria-label="Favorite boards">
-        <h2>Favorites</h2>
-        <p>Saved in this browser.</p>
-        @for (board of favoriteBoards(); track board.id) {
-          <p>
-            <a [routerLink]="boardLink(board.id)">{{
-              board.title || board.id
-            }}</a>
-          </p>
+  <sneat-datatug-page-content>
+    @if (hostedProject()) {
+      <sneat-datatug-hosted-board-list />
+    } @else if (unsupportedProject()) {
+      <p class="ion-padding" role="status">
+        Boards are unavailable for this project connection or branch.
+      </p>
+    } @else if (loadError()) {
+      <sneat-datatug-error-state
+        what="the boards"
+        [error]="loadFailure()"
+        [hint]="loadGuidance()"
+        (retry)="retryLoad()"
+      />
+    } @else {
+      @if (favoriteState()?.error) {
+        <p class="ion-padding" role="alert">{{ favoriteState()?.error }}
+          <ion-button fill="clear" size="small" (click)="retryFavorites()">Retry favorites</ion-button>
+        </p>
+      }
+      @if (favoriteBoards().length) {
+        <ion-card
+          role="region"
+          aria-labelledby="favorite-boards-title"
+          data-testid="favorite-boards"
+        >
+          <ion-item-divider color="light">
+            <ion-label
+              ><h2 id="favorite-boards-title">Favorite boards</h2></ion-label
+            >
+            <ion-note slot="end">{{ accountFavorites() ? 'Saved to your account' : 'Saved in this browser' }}</ion-note>
+          </ion-item-divider>
+          <ion-list>
+            @for (board of favoriteBoards(); track board.id) {
+              <ion-item
+                detail
+                [lines]="$last ? 'none' : undefined"
+                [routerLink]="boardLink(board.id)"
+                ><ion-icon
+                  name="star-outline"
+                  slot="start"
+                  color="medium"
+                  aria-hidden="true"
+                />
+                <ion-label><h2>{{ board.title || board.id }}</h2>
+                  @if (board.tags?.length) {
+                    <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
+                  }
+                </ion-label></ion-item
+              >
+            }
+          </ion-list>
+        </ion-card>
+      }
+      <sneat-datatug-list-card
+        cardTitle="Boards"
+        filterNoun="boards"
+        testId="boards-list-card"
+        [count]="boards()?.length"
+        [matchCount]="filteredBoards().length"
+        [filterable]="true"
+        [hideSort]="!boards()?.length"
+        [sortOptions]="sortOptions"
+        [sortAsSelect]="true"
+        [syncUrl]="true"
+        [(filter)]="filter"
+        [(sort)]="sort"
+        [(direction)]="direction"
+      >
+        <ion-button listActions size="small" fill="outline" (click)="newBoard()">+ New board</ion-button>
+        @if (tagItems().length) {
+          <sneat-datatug-selectable-chips groupLabel="Filter boards by tag" [items]="tagItems()" [(selected)]="selectedTags" />
         }
-      </section>
+        @if (sort() === 'newest') {
+          @if (modificationLoading()) { <p class="ion-padding-horizontal" role="status">Loading modification dates…</p> }
+          @else if (modificationError()) {
+            <p class="ion-padding-horizontal" role="alert">{{ modificationError() }} <ion-button fill="clear" size="small" (click)="retryDates()">Retry dates</ion-button></p>
+          } @else { <p class="ion-padding-horizontal">Boards without a modification date appear last.</p> }
+        }
+        <ion-list listRows>
+          @if (boards(); as items) {
+            @for (board of filteredBoards(); track board.id) {
+              <ion-item
+                detail
+                [lines]="$last ? 'none' : undefined"
+                [routerLink]="boardLink(board.id)"
+                ><ion-icon
+                  name="easel-outline"
+                  slot="start"
+                  color="medium"
+                  aria-hidden="true"
+                />
+                <ion-label><h2>{{ board.title || board.id }}</h2>
+                  @if (sort() === 'newest' && modificationDates()[board.id]; as date) { <p>Modified {{ date | date:'mediumDate' }}</p> }
+                  @if (board.tags?.length) {
+                    <p>@for (tag of board.tags; track tag) { <ion-chip color="medium">{{ tag }}</ion-chip> }</p>
+                  }
+                </ion-label></ion-item
+              >
+            } @empty {
+              <ion-item lines="none"
+                ><ion-label color="medium">No boards yet.</ion-label></ion-item
+              >
+            }
+          } @else {
+            <ion-item lines="none"
+              ><ion-label color="medium">Loading boards…</ion-label></ion-item
+            >
+          }
+        </ion-list>
+      </sneat-datatug-list-card>
     }
-    <sneat-card-list
-      [isLoading]="!boards()"
-      noItemsText="No boards yet"
-      [items]="boards()"
-      itemIcon="easel-outline"
-      [isFilterable]="boards() && boards()!.length > 7"
-      [getRouterLink]="getLinkToBoard"
-      (itemClick)="goBoard($event)"
-    />
-  }
+  </sneat-datatug-page-content>
 </ion-content>

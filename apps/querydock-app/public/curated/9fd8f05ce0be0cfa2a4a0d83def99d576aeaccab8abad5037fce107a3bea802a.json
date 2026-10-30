@@ -1,0 +1,1 @@
+{"id":"window-ex3","name":"Advanced solution","parameters":{},"sql":"WITH ranked AS (\n SELECT InvoiceId, CustomerId, Total,\n DENSE_RANK() OVER (\n PARTITION BY CustomerId ORDER BY Total DESC\n ) AS AmountRank FROM Invoice\n)\nSELECT InvoiceId, CustomerId, Total, AmountRank\nFROM ranked WHERE AmountRank <= 2\nORDER BY CustomerId, AmountRank, InvoiceId;"}

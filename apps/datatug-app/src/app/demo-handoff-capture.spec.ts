@@ -248,10 +248,12 @@ describe('demo hand-off capture', () => {
   });
 
   describe('which paths are hand-off paths', () => {
-    it('accepts /demo and the project chat of any GitHub project, with or without a trailing slash', () => {
+    it('accepts /demo, /demo/start and the project chat of any GitHub project, with or without a trailing slash', () => {
       for (const path of [
         '/demo',
         '/demo/',
+        '/demo/start',
+        '/demo/start/',
         '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat',
         '/project/github.com/o/r/chat/',
         '/project/github.com/o/r/tree/abc123/-/chat',
@@ -265,6 +267,8 @@ describe('demo hand-off capture', () => {
         '/demo;x=1',
         '/demo;x=1/',
         '/demo;a=1;b=2',
+        '/demo/start;x=1',
+        '/demo;x=1/start',
         '/project/github.com/o/r/chat;x=1',
         '/project/github.com;x=1/o;y=2/r/chat',
         '/project/github.com/o/r/tree;a=1/abc123/-;b=2/chat',
@@ -292,6 +296,10 @@ describe('demo hand-off capture', () => {
         '/demo/other',
         '/demo//',
         '/demo;x=1/other',
+        '/demo/starts',
+        '/demo/start/other',
+        '/demo/start//',
+        '/demo/start(menu:x)',
         '/;x=1',
         '/chat',
         '/hello-world',
@@ -343,6 +351,22 @@ describe('demo hand-off capture', () => {
         demoHandoff(undefined, '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat')
           ?.question,
       ).toBe('Hello');
+    });
+
+    it('keeps ?ref= on the project chat shape: the ref names the project (review of eb9f5b26, 1)', () => {
+      const f = pageLoad(
+        '/project/github.com/acme/demo/dir/-/chat',
+        '?msg=Hello&ref=feature/x&x=1',
+      );
+      captureDemoHandoff(f.env);
+      expect(f.replaced).toEqual([
+        '/project/github.com/acme/demo/dir/-/chat?ref=feature/x',
+      ]);
+      // A ref other than the default branch is not the trusted demo: the question is not echoed.
+      expect(
+        demoHandoff(undefined, '/project/github.com/acme/demo/dir/-/chat')
+          ?.question,
+      ).toBe('');
     });
 
     // review r2, B1: spellings of the address that the router reads as a hand-off address
@@ -434,6 +458,8 @@ describe('demo hand-off capture', () => {
       '/demo;x=1',
       '/Demo',
       '/DEMO/',
+      '/demo/start',
+      '/Demo/Start/',
       '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat;x=1',
       '/PROJECT/github.com/o/r/Chat',
     ])('strips the query for %s as well (the router matches it)', (path) => {
@@ -441,7 +467,7 @@ describe('demo hand-off capture', () => {
       captureDemoHandoff(f.env);
       expect(f.replaced).toEqual([path]);
       expect(demoHandoff(undefined, path)?.question).toBe(
-        isTrustedHandoff(path) ? 'Which countries' : '',
+        isTrustedHandoff(path, '') ? 'Which countries' : '',
       );
     });
 
@@ -450,6 +476,7 @@ describe('demo hand-off capture', () => {
         ['/', '?q=x'],
         ['/demo/other', '?q=x'],
         ['/demo;x=1/other', '?q=x'],
+        ['/demo/start/other', '?q=x'],
         ['/demo(menu:x)', '?q=x'],
         ['/store/x/project/y/chat', '?scenario=a'],
         ['/no-such-route', '?q=x'],
@@ -656,12 +683,12 @@ describe('demo hand-off capture', () => {
         '/project/github.com/datatug/chinook-demo/tree/HEAD/sub/-/start-chat',
       ]) {
         resetDemoHandoffForTests();
-        expect(isTrustedHandoff(path), path).toBe(false);
+        expect(isTrustedHandoff(path, ''), path).toBe(false);
         const f = pageLoad(path, '', { hash: '#msg=Hello' });
         captureDemoHandoff(f.env);
         expect(demoHandoff(undefined, path)?.question, path).toBe('');
       }
-      expect(isTrustedHandoff('/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat')).toBe(true);
+      expect(isTrustedHandoff('/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/start-chat', '')).toBe(true);
     });
 
     it('a reload shows the same question from the tab store; a fresh visit to the bare address shows none', () => {
@@ -720,7 +747,7 @@ describe('demo hand-off capture', () => {
       '/PROJECT/GITHUB.COM/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/CHAT',
       '/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat;x=1',
     ])('%s is trusted', (path) => {
-      expect(isTrustedHandoff(path)).toBe(true);
+      expect(isTrustedHandoff(path, '')).toBe(true);
     });
 
     it.each([
@@ -743,7 +770,7 @@ describe('demo hand-off capture', () => {
       '/demo/other',
       '/',
     ])('%s is not trusted', (path) => {
-      expect(isTrustedHandoff(path)).toBe(false);
+      expect(isTrustedHandoff(path, '')).toBe(false);
     });
 
     // Issue #180: `toLowerCase()` turns the Kelvin sign U+212A into the ASCII `k`, so a trust decision on the
@@ -766,7 +793,7 @@ describe('demo hand-off capture', () => {
         `/project/github.com/datatug/chinook-demo${KELVIN}/chat`,
       ])('%s is not trusted', (path) => {
         expect(isHandoffPath(path)).toBe(true);
-        expect(isTrustedHandoff(path)).toBe(false);
+        expect(isTrustedHandoff(path, '')).toBe(false);
       });
 
       it('drops the question of such an address, keeps the language, and still strips the address bar', () => {
@@ -783,8 +810,8 @@ describe('demo hand-off capture', () => {
       });
 
       it('plain ASCII spellings of the same repository are still trusted', () => {
-        expect(isTrustedHandoff('/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat')).toBe(true);
-        expect(isTrustedHandoff('/project/github.com/DataTug/Datatug-Demo-Project/tree/HEAD/demo-project-1/-/chat')).toBe(true);
+        expect(isTrustedHandoff('/project/github.com/datatug/datatug-demo-project/tree/HEAD/demo-project-1/-/chat', '')).toBe(true);
+        expect(isTrustedHandoff('/project/github.com/DataTug/Datatug-Demo-Project/tree/HEAD/demo-project-1/-/chat', '')).toBe(true);
       });
     });
 
@@ -902,6 +929,38 @@ describe('demo hand-off capture', () => {
       return { replaced, stash: win[DEMO_HANDOFF_STASH], kept };
     }
 
+    it.each([
+      '/project/github.com/acme/demo/quick-search',
+      '/project/github.com/acme/demo/tree/HEAD/dir/-/quick-search',
+      '/PROJECT/GITHUB.COM/acme/demo/QUICK-SEARCH',
+      '/project/github.com/acme/demo/dir/-/quick-search',
+      '/project/github.com/acme/demo/a/b/-/quick-search',
+      '/project/github.com/acme/demo/-/quick-search',
+    ])('cold reload retains Quick Search q and removes msg only on exact page %s',path=>{
+      const out=run(path,'?q=customer&msg=private&x=1');
+      expect(out.replaced).toEqual([path+'?q=customer&x=1']);
+      expect(out.stash).toBeUndefined();expect(out.kept.size).toBe(0);
+    });
+    it('cold reload preserves explicit query text and type only on the exact unsaved query editor', () => {
+      const path = '/project/github.com/acme/demo/sql-lessons/-/query';
+      const search = '?' + new URLSearchParams({ q: "SELECT '+ & # %';", queryType: 'sql', connection: 'teaching', run: '1', msg: 'private' });
+      expect(run(path, search).replaced).toEqual([path + search.replace(/&msg=private$/, '')]);
+      expect(run(path + '/saved', search).replaced[0]).not.toMatch(/[?&]q=/);
+    });
+    it.each([
+      '/project/github.com/invalid_owner/repo/quick-search',
+      '/project/github.com/acme/repo.git.git/quick-search',
+      '/project/github.com/acme/repo/quick-search//extra',
+      '/project/github.com/acme/repo/tree/ref%2Fother/folder/-/quick-search',
+      '/project/github.com/acme/repo@v1/quick-search',
+      '/project/github.com/acme/repo/a@b/-/quick-search',
+    ])('cold reload never preserves q on a malformed locator %s',path=>{
+      expect(run(path,'?q=private&msg=private').replaced).toEqual([path]);
+    });
+    it.each(['quick-searching','quick-search/extra','quick-seаrch','queries'])('cold reload strips question parameters from lookalike %s',page=>{
+      const path='/project/github.com/acme/demo/'+page;
+      expect(run(path,'?q=private&msg=private&x=1').replaced).toEqual([path+'?x=1']);
+    });
     it('exists in index.html, ahead of the Google Analytics snippet', () => {
       expect(script).toBeTruthy();
       expect(html.indexOf('datatug-handoff-stash')).toBeLessThan(
@@ -925,7 +984,7 @@ describe('demo hand-off capture', () => {
       const early = run(path, '', '#msg=Private+question&lang=ru');
       expect(early.replaced).toEqual([path]);
       expect(early.stash).toBe('?msg=Private+question&lang=ru');
-      expect(isTrustedHandoff(path)).toBe(true);
+      expect(isTrustedHandoff(path, '')).toBe(true);
       expect(handoffTargetOfPath(path)?.kind).toBe('start-chat');
       const load = pageLoad(path, '', { store: early.kept, stashed: early.stash as string });
       captureDemoHandoff(load.env);
@@ -938,6 +997,30 @@ describe('demo hand-off capture', () => {
         expect(handoffTargetOfPath(other)).toBeUndefined();
         expect(run(other, '', '#msg=Private').stash).toBeUndefined();
       }
+    });
+
+    it('captures the canonical shared-project start-chat fragment (…/demo-project-1/-/start-chat) and trusts it on the default branch only', () => {
+      const path = '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/start-chat';
+      const early = run(path, '', '#msg=Private+question&lang=ru');
+      expect(early.replaced).toEqual([path]);
+      expect(early.stash).toBe('?msg=Private+question&lang=ru');
+      expect(isTrustedHandoff(path, '')).toBe(true);
+      expect(isTrustedHandoff(path, '?ref=HEAD')).toBe(true);
+      expect(isTrustedHandoff(path, '?utm_source=x')).toBe(true);
+      const load = pageLoad(path, '', { store: early.kept, stashed: early.stash as string });
+      captureDemoHandoff(load.env);
+      expect(demoHandoff(() => load.env.storage(), path)?.question).toBe('Private question');
+      for (const [other, search] of [
+        [path, '?ref=main'],
+        [path, '?ref=0123abcd'],
+        [path, '?ref=HEAD&ref=main'],
+        ['/project/github.com/datatug/datatug-demo-project/demo-project-2/-/start-chat', ''],
+        ['/project/github.com/datatug/datatug-demo-project/demo-project-1/x/-/start-chat', ''],
+      ]) {
+        expect(isTrustedHandoff(other, search), other + search).toBe(false);
+      }
+      // The question of an untrusted version is never shown back, whatever was captured.
+      expect(demoHandoff(() => load.env.storage(), path, '?ref=main')?.question).toBe('');
     });
 
     it('captures a no-JavaScript short-folder start-chat GET form before analytics', () => {
@@ -1012,6 +1095,27 @@ describe('demo hand-off capture', () => {
         '/project//github.com/o/r/chat',
         '/project/github.com/o/r//chat',
         '/project/github.com/o/r/tree/HEAD/a(b)/-/chat',
+        // founder 2026-10-23: `@<ref>` and the short folder form
+        '/project/github.com/datatug/datatug-demo-project/demo-project-1/-/chat',
+        '/project/github.com/o/r/-/chat',
+        '/project/github.com/o/r/dir/-/chat',
+        '/project/github.com/o/r/a/-/b/-/chat',
+        '/project/github.com/o/r/blob/x/-/chat',
+        '/project/github.com/o/r/dir/chat',
+        '/project/github.com/o/r/dir/-/start-chat',
+        // founder 2026-10-24: the short opening address `/demo/start` is the same hand-off as `/demo`
+        '/demo/start',
+        '/demo/start/',
+        '/Demo/START',
+        '/demo/%73tart',
+        '/demo;x=1/start;y=2',
+        '//demo/start',
+        '/(demo/start)',
+        '/demo/starts',
+        '/demo/start/other',
+        '/demo/start//',
+        '/demo//start',
+        '/demo/start(menu:x)',
       ];
       // Every other address under /project/github.com loses `msg` and `q` only (review S2): nothing is stashed
       // or kept for it, and the rest of its query stays. ("Under" as the router's parser reads the path.)

@@ -1,6 +1,10 @@
+import { ProjectItemNotFoundError } from '../../core/project-item-not-found.error';
+import { ProjectEnvironmentStateService } from './project-environment-state.service';
+import { resolveEnvironmentOrder } from '../../models/definition/environment-order';
 import { Injectable, inject } from '@angular/core';
 import {
   Observable,
+  catchError,
   defer,
   from,
   mergeMap,
@@ -10,7 +14,11 @@ import {
   throwError,
   toArray,
 } from 'rxjs';
-import { IProjectRef, isSharedProjectRef } from '../../core/project-context';
+import {
+  IProjectRef,
+  isPersonalCloudProjectRef,
+  isSharedProjectRef,
+} from '../../core/project-context';
 import { IProjBoard, IProjEntity } from '../../models/definition/project';
 import {
   IEnvironmentFull,
@@ -75,6 +83,7 @@ function safeEnvironmentPresentation(
 @Injectable({ providedIn: 'root' })
 export class ProjectAssetsReadService {
   private readonly api = inject(ProjectQueryApiService);
+  private readonly environmentState = inject(ProjectEnvironmentStateService);
   private readonly hosted = inject(ProjectAssetsApiService);
   private readonly project = inject(ProjectService);
   private readonly github = inject(GithubProjectReaderService);
@@ -134,6 +143,7 @@ export class ProjectAssetsReadService {
       return this.hosted.boards(ref, environment || '');
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -170,7 +180,22 @@ export class ProjectAssetsReadService {
     return this.api.boards<IProjBoard[]>(ref);
   }
 
-  board(ref: IProjectRef, id: string, environment?: string): Observable<Board> {
+  boardModificationDates(ref: IProjectRef, boards: readonly IProjBoard[]): Observable<Record<string, string>> {
+    if (!ref.projectApi && (ref.storeId === 'github' || ref.storeId === 'github.com')) {
+      return this.githubProject(ref).pipe(switchMap(project => from(boards).pipe(
+        mergeMap(board => this.github.getFileModifiedAt(project, `boards/${board.id}/board.json`).pipe(map(date => [board.id, date] as const)), 4),
+        toArray(), map(entries => Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => !!entry[1]))),
+      )));
+    }
+    return of(Object.fromEntries(boards.filter(board => !!board.updatedAt && Number.isFinite(Date.parse(board.updatedAt))).map(board => [board.id, board.updatedAt as string])));
+  }
+
+  board(
+    ref: IProjectRef,
+    id: string,
+    environment?: string,
+    options?: { readonly requireExisting?: boolean },
+  ): Observable<Board> {
     if (isSharedProjectRef(ref))
       return this.hosted
         .board(ref, environment || '', id)
@@ -190,7 +215,19 @@ export class ProjectAssetsReadService {
     if (ref.storeId === 'github' || ref.storeId === 'github.com')
       return this.githubProject(ref).pipe(
         switchMap(
-          (project) => this.github.getBoard(project, id) as Observable<Board>,
+          (project) =>
+            this.github.getBoard(
+              project,
+              id,
+              options?.requireExisting ? { requireExisting: true } : undefined,
+            ) as Observable<Board>,
+        ),
+        catchError((error: unknown) =>
+          options?.requireExisting &&
+          error instanceof Error &&
+          error.message === 'Board metadata unavailable'
+            ? throwError(() => new ProjectItemNotFoundError('board', id))
+            : throwError(() => error),
         ),
       );
     return this.api.board<Board>(ref, id);
@@ -199,6 +236,7 @@ export class ProjectAssetsReadService {
   entities(ref: IProjectRef): Observable<ProjectEntityBrief[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -255,8 +293,17 @@ export class ProjectAssetsReadService {
   }
 
   environments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
+    // Before the environment state read, which would ask the API for a Space-only contract.
+    if (isPersonalCloudProjectRef(ref)) return of([]);
+    return this.environmentState
+      .watch(ref, () => this.legacyEnvironments(ref))
+      .pipe(map((view) => view.items));
+  }
+
+  legacyEnvironments(ref: IProjectRef): Observable<IEnvironmentFull[]> {
     const invalid = this.invalidTransport(ref);
     if (invalid) return invalid;
+    if (isPersonalCloudProjectRef(ref)) return of([]);
     if (this.isUnsupported(ref))
       return throwError(
         () =>
@@ -290,6 +337,7 @@ export class ProjectAssetsReadService {
                 };
               }),
             ),
+            map((items) => resolveEnvironmentOrder(items).items),
           ),
         ),
       );
@@ -297,7 +345,15 @@ export class ProjectAssetsReadService {
     if (this.isUnqualifiedLocal(ref))
       return this.project
         .getFull(ref)
-        .pipe(map((project) => project.environments ?? []));
+        .pipe(
+          map(
+            (project) =>
+              resolveEnvironmentOrder(
+                project.environments ?? [],
+                project.environmentOrder,
+              ).items,
+          ),
+        );
     return this.api.environments<IEnvironmentFull[]>(ref);
   }
 }

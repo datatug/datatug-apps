@@ -1,6 +1,9 @@
+import { SOURCE_ADAPTER_PROVIDERS } from './source-adapter-providers';
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
-import { NgModule } from '@angular/core';
-import { RouterModule, Routes } from '@angular/router';
+import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
+import { walkthroughStoryEntryRoutes } from '../walkthroughs/walkthrough-story-entry.routes';
+import { inject, NgModule } from '@angular/core';
+import { Router, RouterModule, Routes } from '@angular/router';
 import { SNEAT_AUTH_GUARDS } from '@sneat/auth-core';
 import {
   routingParamIncidentId,
@@ -9,6 +12,7 @@ import {
 } from '../core/datatug-routing-params';
 import { githubProjectRoutes } from './github-project-routes';
 import { isSharedProjectRef } from '../core/project-context';
+import { projectPageHref } from '../nav/project-page-href';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
 import { admitSessionWorkspace } from '../session-context/session-route.guard';
 import { hostedCloudLogsAccessGuard } from '../pages/my/cloud-logs/hosted-cloud-logs-access.service';
@@ -24,9 +28,45 @@ const loadDatatugHomePage = () =>
   );
 
 export const datatugRoutes: Routes = [
-  { path: 'native-check-status/:recoveryId', loadComponent: () => import('../session-context/session-detective-recovery.component').then(m => m.SessionDetectiveRecoveryComponent) },
-  { path: 'store/:storeId/native-check-status/:recoveryId', loadComponent: () => import('../session-context/session-detective-recovery.component').then(m => m.SessionDetectiveRecoveryComponent) },
+  {
+    path: 'postmortems/shared',
+    canMatch: [
+      () => {
+        location.assign(location.href);
+        return false;
+      },
+    ],
+    loadComponent: () =>
+      import('../postmortem/postmortem-shared.component').then(
+        (m) => m.PostmortemSharedComponent,
+      ),
+  },
+  {
+    path: 'native-check-status/:recoveryId',
+    loadComponent: () =>
+      import('../session-context/session-detective-recovery.component').then(
+        (m) => m.SessionDetectiveRecoveryComponent,
+      ),
+  },
+  {
+    path: 'store/:storeId/native-check-status/:recoveryId',
+    loadComponent: () =>
+      import('../session-context/session-detective-recovery.component').then(
+        (m) => m.SessionDetectiveRecoveryComponent,
+      ),
+  },
 
+  // The public story direct-entry address. An exact immutable alias replaces
+  // itself with its native canonical chapter address; it never floats a pin.
+  ...walkthroughStoryEntryRoutes,
+
+  {
+    path: 'my/work',
+    data: { myWork: true },
+    ...SNEAT_AUTH_GUARDS,
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
   {
     path: 'new-project',
     loadComponent: () =>
@@ -169,14 +209,58 @@ export const datatugRoutes: Routes = [
         }) &&
         (segments.length === 6 ||
           (segments.length === 7 &&
-            ['overview', 'quick-search', 'tags', 'queries', 'checks', 'detective', 'incidents', 'shipping', 'boards', 'board', 'meanings'].includes(
-              segments[6].path,
-            )) ||
-          (segments.length === 8 && segments[6].path === 'meanings' && ['new-entity', 'entity', 'new-field', 'field'].includes(segments[7].path)) ||
-          (segments.length === 8 && segments[6].path === 'boards' && segments[7].path === 'new') ||
-          (segments.length === 8 && segments[6].path === 'board' && /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+            [
+              'overview',
+              'environments',
+              'quick-search',
+              'tags',
+              'queries',
+              'checks',
+              'watch',
+              'detective',
+              'incidents',
+              'work',
+              'shipping',
+              'boards',
+              'board',
+              'cards',
+              'card',
+              'meanings',
+            ].includes(segments[6].path)) ||
           (segments.length === 8 &&
-            ['checks', 'detective', 'incidents', 'search-schema'].includes(segments[6].path) &&
+            ['work', 'watch'].includes(segments[6].path) &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'cards' &&
+            segments[7].path === 'new') ||
+          (segments.length === 8 &&
+            segments[6].path === 'card' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'walkthrough' &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path)) ||
+          (segments.length === 9 &&
+            segments[6].path === 'walkthrough' &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[7].path) &&
+            /^[a-z0-9][a-z0-9-]{0,47}$/.test(segments[8].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'meanings' &&
+            ['new-entity', 'entity', 'new-field', 'field'].includes(
+              segments[7].path,
+            )) ||
+          (segments.length === 8 &&
+            segments[6].path === 'boards' &&
+            segments[7].path === 'new') ||
+          (segments.length === 8 &&
+            segments[6].path === 'board' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 8 &&
+            segments[6].path === 'sources' &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(segments[7].path)) ||
+          (segments.length === 8 &&
+            ['checks', 'detective', 'incidents', 'search-schema'].includes(
+              segments[6].path,
+            ) &&
             /^[A-Za-z0-9_-]+$/.test(segments[7].path)) ||
           (segments.length === 9 &&
             segments[6].path === 'incidents' &&
@@ -189,15 +273,77 @@ export const datatugRoutes: Routes = [
           (segments.length === 8 &&
             segments[6].path === 'query' &&
             /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(segments[7].path)) ||
-          (segments[6]?.path === 'sessions' && (segments.length === 7 ||
-            (/^[A-Za-z0-9_-]{1,128}$/.test(segments[7]?.path ?? '') &&
-              (segments.length === 8 || (segments.length === 9 && ['overview', 'queries', 'invoice-overview', 'invoice-explorer', 'composer', 'checks', 'detective'].includes(segments[8].path)) ||
-                (segments.length === 10 && ['query', 'checks', 'detective'].includes(segments[8].path) && /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(segments[9].path))))))),
+          (segments[6]?.path === 'sessions' &&
+            (segments.length === 7 ||
+              (/^[A-Za-z0-9_-]{1,128}$/.test(segments[7]?.path ?? '') &&
+                (segments.length === 8 ||
+                  (segments.length === 9 &&
+                    [
+                      'overview',
+                      'queries',
+                      'invoice-overview',
+                      'invoice-explorer',
+                      'composer',
+                      'checks',
+                      'detective',
+                    ].includes(segments[8].path)) ||
+                  (segments.length === 10 &&
+                    ['query', 'checks', 'detective'].includes(
+                      segments[8].path,
+                    ) &&
+                    /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(
+                      segments[9].path,
+                    ))))))),
     ],
     children: [
-      {path: 'quick-search', loadComponent: () => import('../quick-search/quick-search-page.component').then(m => m.QuickSearchPageComponent)},
-      {path: 'tags', data: {discovery: true}, loadComponent: () => import('../quick-search/quick-search-page.component').then(m => m.QuickSearchPageComponent)},
-      {path: 'search-schema/:dbModelId', data: {schemaDetail: true}, loadComponent: () => import('../quick-search/quick-search-page.component').then(m => m.QuickSearchPageComponent)},
+      // These Watch routes stay deliberately outside SNEAT_AUTH_GUARDS: the
+      // page must remain reachable for GitHub/local self-host projects, and it
+      // presents the hosted sign-in gate itself. Work/Incident routes keep
+      // their guards; this asymmetry is intentional, not a missing guard.
+      {
+        path: 'watch/new',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'watch/:watchId',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'watch',
+        loadComponent: () =>
+          import('../watch/watch-page.component').then(
+            (m) => m.WatchPageComponent,
+          ),
+      },
+      {
+        path: 'quick-search',
+        loadComponent: () =>
+          import('../quick-search/quick-search-page.component').then(
+            (m) => m.QuickSearchPageComponent,
+          ),
+      },
+      {
+        path: 'tags',
+        data: { discovery: true },
+        loadComponent: () =>
+          import('../quick-search/quick-search-page.component').then(
+            (m) => m.QuickSearchPageComponent,
+          ),
+      },
+      {
+        path: 'search-schema/:dbModelId',
+        data: { schemaDetail: true },
+        loadComponent: () =>
+          import('../quick-search/quick-search-page.component').then(
+            (m) => m.QuickSearchPageComponent,
+          ),
+      },
       ...projectMeaningsRoutes,
       ...['', 'overview'].map((path) => ({
         path,
@@ -207,46 +353,244 @@ export const datatugRoutes: Routes = [
           ),
       })),
       {
-        path: 'shipping',
-        loadComponent: () => import('../shipping/shipping-workspace.component').then((m) => m.ShippingWorkspaceComponent),
+        path: 'environments',
+        loadComponent: () =>
+          import('../pages/signed-in/environments/environments-page.component').then(
+            (m) => m.EnvironmentsPageComponent,
+          ),
       },
       {
-        path: 'boards/new', data: { createBoard: true },
-        loadComponent: () => import('../board/ui/pages/board/board-page.component').then((m) => m.BoardPageComponent),
+        path: 'sources/:sourceId',
+        loadComponent: () =>
+          import('../source-workspace/source-workspace-page.component').then(
+            (m) => m.SourceWorkspacePageComponent,
+          ),
+      },
+      {
+        path: 'shipping',
+        pathMatch: 'full',
+        redirectTo: 'sources/shipping-working-copy',
+      },
+      {
+        path: 'boards/new',
+        data: { createBoard: true },
+        loadComponent: () =>
+          import('../board/ui/pages/board/board-page.component').then(
+            (m) => m.BoardPageComponent,
+          ),
       },
       {
         path: 'board/:board',
-        loadComponent: () => import('../board/ui/pages/board/board-page.component').then((m) => m.BoardPageComponent),
+        loadComponent: () =>
+          import('../board/ui/pages/board/board-page.component').then(
+            (m) => m.BoardPageComponent,
+          ),
       },
       { path: 'board', pathMatch: 'full', redirectTo: 'boards' },
       {
-        path: 'boards',
-        loadComponent: () => import('../board/ui/pages/boards/boards-page.component').then((m) => m.BoardsPageComponent),
+        path: 'cards/new',
+        data: { newCard: true },
+        loadComponent: () =>
+          import('../cards/card-page.component').then(
+            (m) => m.CardPageComponent,
+          ),
       },
       {
-        path: 'sessions', providers: [SessionWorkspaceService],
-        loadComponent: () => import('../session-context/session-workspace-shell.component').then((m) => m.SessionWorkspaceShellComponent),
-        children: [{ path: ':sessionId', canActivateChild: [admitSessionWorkspace], children: [
-          { path: '', pathMatch: 'full', redirectTo: 'overview' },
-          { path: 'overview', loadComponent: () => import('../pages/signed-in/project/project-page.component').then((m) => m.ProjectPageComponent) },
-          { path: 'queries', loadComponent: () => import('../queries/queries/queries-page.component').then((m) => m.QueriesPageComponent) },
-          { path: 'invoice-overview', loadComponent: () => import('../session-context/invoice-dashboard.component').then((m) => m.InvoiceDashboardComponent) },
-          { path: 'invoice-explorer', loadComponent: () => import('../session-context/invoice-explorer.component').then((m) => m.InvoiceExplorerComponent) },
-          { path: 'checks', loadComponent: () => import('../detective/checks-page.component').then(m => m.ChecksPageComponent) },
-          { path: 'checks/:checkId', loadComponent: () => import('../detective/checks-page.component').then(m => m.ChecksPageComponent) },
-          { path: 'detective', loadComponent: () => import('../detective/cases-page.component').then(m => m.CasesPageComponent) },
-          { path: 'detective/:caseId', loadComponent: () => import('../detective/cases-page.component').then(m => m.CasesPageComponent) },
-          { path: 'composer', loadComponent: () => import('../session-context/session-composer.component').then((m) => m.SessionComposerComponent) },
-          { path: 'query', children: [{ path: ':queryId', loadComponent: () => import('../queries/query/page/query-page.component').then((m) => m.QueryPageComponent) }] },
-        ] }],
+        path: 'card/:cardId',
+        loadComponent: () =>
+          import('../cards/card-page.component').then(
+            (m) => m.CardPageComponent,
+          ),
+      },
+      { path: 'card', pathMatch: 'full', redirectTo: 'cards' },
+      {
+        path: 'cards',
+        loadComponent: () =>
+          import('../cards/cards-page.component').then(
+            (m) => m.CardsPageComponent,
+          ),
+      },
+      {
+        path: 'boards',
+        loadComponent: () =>
+          import('../board/ui/pages/boards/boards-page.component').then(
+            (m) => m.BoardsPageComponent,
+          ),
+      },
+      // The ordinary /1 walkthrough keeps the same explicit unavailable state
+      // for a Space-owned project as the project route table does.
+      ...walkthroughRoutes,
+      {
+        path: 'sessions',
+        providers: [SessionWorkspaceService],
+        loadComponent: () =>
+          import('../session-context/session-workspace-shell.component').then(
+            (m) => m.SessionWorkspaceShellComponent,
+          ),
+        children: [
+          {
+            path: ':sessionId',
+            canActivateChild: [admitSessionWorkspace],
+            children: [
+              { path: '', pathMatch: 'full', redirectTo: 'overview' },
+              {
+                path: 'overview',
+                loadComponent: () =>
+                  import('../pages/signed-in/project/project-page.component').then(
+                    (m) => m.ProjectPageComponent,
+                  ),
+              },
+              {
+                path: 'queries',
+                loadComponent: () =>
+                  import('../queries/queries/queries-page.component').then(
+                    (m) => m.QueriesPageComponent,
+                  ),
+              },
+              {
+                path: 'invoice-overview',
+                loadComponent: () =>
+                  import('../session-context/invoice-dashboard.component').then(
+                    (m) => m.InvoiceDashboardComponent,
+                  ),
+              },
+              {
+                path: 'invoice-explorer',
+                loadComponent: () =>
+                  import('../session-context/invoice-explorer.component').then(
+                    (m) => m.InvoiceExplorerComponent,
+                  ),
+              },
+              {
+                path: 'checks',
+                loadComponent: () =>
+                  import('../detective/checks-page.component').then(
+                    (m) => m.ChecksPageComponent,
+                  ),
+              },
+              {
+                path: 'checks/:checkId',
+                loadComponent: () =>
+                  import('../detective/checks-page.component').then(
+                    (m) => m.ChecksPageComponent,
+                  ),
+              },
+              {
+                path: 'detective',
+                loadComponent: () =>
+                  import('../detective/cases-page.component').then(
+                    (m) => m.CasesPageComponent,
+                  ),
+              },
+              {
+                path: 'detective/:caseId',
+                loadComponent: () =>
+                  import('../detective/cases-page.component').then(
+                    (m) => m.CasesPageComponent,
+                  ),
+              },
+              {
+                path: 'composer',
+                loadComponent: () =>
+                  import('../session-context/session-composer.component').then(
+                    (m) => m.SessionComposerComponent,
+                  ),
+              },
+              {
+                path: 'query',
+                children: [
+                  {
+                    path: ':queryId',
+                    loadComponent: () =>
+                      import('../queries/query/page/query-page.component').then(
+                        (m) => m.QueryPageComponent,
+                      ),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        path: 'work/new',
+        data: { newWork: true },
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../work/work-page.component').then(
+            (m) => m.WorkPageComponent,
+          ),
+      },
+      {
+        path: 'work/:workItemId',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../work/work-page.component').then(
+            (m) => m.WorkPageComponent,
+          ),
+      },
+      {
+        path: 'work',
+        ...SNEAT_AUTH_GUARDS,
+        loadComponent: () =>
+          import('../work/work-page.component').then(
+            (m) => m.WorkPageComponent,
+          ),
       },
       {
         path: 'incidents',
         ...SNEAT_AUTH_GUARDS,
         children: [
-          { path: '', pathMatch: 'full', data: { incidentMode: 'list' }, loadComponent: () => import('../detective/hosted-incidents-page.component').then(m => m.HostedIncidentsPageComponent) },
-          { path: 'new', data: { incidentMode: 'new' }, loadComponent: () => import('../detective/hosted-incidents-page.component').then(m => m.HostedIncidentsPageComponent) },
-          { path: ':incidentStoreId/:incidentId', data: { incidentMode: 'detail' }, loadComponent: () => import('../detective/hosted-incidents-page.component').then(m => m.HostedIncidentsPageComponent) },
+          {
+            path: '',
+            pathMatch: 'full',
+            data: { incidentMode: 'list' },
+            loadComponent: () =>
+              import('../detective/hosted-incidents-page.component').then(
+                (m) => m.HostedIncidentsPageComponent,
+              ),
+          },
+          {
+            path: 'new',
+            data: { incidentMode: 'new' },
+            canActivate: [
+              (route) => {
+                const p = Object.assign(
+                  {},
+                  ...route.pathFromRoot.map((r) => r.params),
+                );
+                const tree = inject(Router).parseUrl(
+                  projectPageHref(
+                    {
+                      spaceID: p['spaceId'],
+                      storeId: p['storeId'],
+                      projectId: p['projectId'],
+                    },
+                    ['work', 'new'],
+                  ),
+                );
+                tree.queryParams = {
+                  type: 'incident',
+                  ...(route.queryParams['environment']
+                    ? { environment: route.queryParams['environment'] }
+                    : {}),
+                };
+                return tree;
+              },
+            ],
+            loadComponent: () =>
+              import('../detective/hosted-incidents-page.component').then(
+                (m) => m.HostedIncidentsPageComponent,
+              ),
+          },
+          {
+            path: ':incidentStoreId/:incidentId',
+            data: { incidentMode: 'detail' },
+            loadComponent: () =>
+              import('../detective/hosted-incidents-page.component').then(
+                (m) => m.HostedIncidentsPageComponent,
+              ),
+          },
         ],
       },
       {
@@ -341,5 +685,6 @@ export const datatugRoutes: Routes = [
 
 @NgModule({
   imports: [RouterModule.forChild(datatugRoutes)],
+  providers: SOURCE_ADAPTER_PROVIDERS,
 })
 export class DatatugRoutingModule {}

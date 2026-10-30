@@ -99,6 +99,15 @@ describe('BoardWidgetComponent', () => {
     );
   });
 
+  // Ionic toolbar slot text is absent from the ancestor's textContent in the
+  // test DOM. Inspect the rendered action labels themselves, including nested tabs.
+  function renderedHeaderActions(): string[] {
+    return Array.from(
+      fixture.nativeElement.querySelectorAll('ion-buttons[slot="end"] .header-action-text') as NodeListOf<HTMLElement>,
+      (label) => label.textContent?.trim() || '',
+    );
+  }
+
   function renderedQueryLink(): string {
     fixture.detectChanges();
     const button = fixture.debugElement.query(By.directive(RouterLink));
@@ -120,7 +129,7 @@ describe('BoardWidgetComponent', () => {
     });
 
     expect(renderedQueryLink()).toBe(
-      '/project/github.com/o/r/tree/v1.0.0/-/query/demodb%2Fchinook-top-customer-spend?id=demodb%2Fchinook-top-customer-spend&runtime=project',
+      '/project/github.com/o/r/query/demodb%2Fchinook-top-customer-spend?ref=v1.0.0&id=demodb%2Fchinook-top-customer-spend&runtime=project',
     );
   });
 
@@ -138,7 +147,7 @@ describe('BoardWidgetComponent', () => {
     fixture.componentRef.setInput('boardContext', { environment: 'dev' });
 
     expect(renderedQueryLink()).toBe(
-      '/project/github.com/o/r/tree/feature/-/query/demodb%2Fq?projectApi=cloud&branch=feature&id=demodb%2Fq&env=dev&runtime=project',
+      '/project/github.com/o/r/query/demodb%2Fq?ref=feature&projectApi=cloud&branch=feature&id=demodb%2Fq&env=dev&runtime=project',
     );
   });
 
@@ -157,6 +166,38 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.nativeElement.textContent).toContain(
       'This saved query is unavailable.',
     );
+  });
+
+  function renderBoardCard(queryId: string): void {
+    fixture.componentRef.setInput('projectRef', { storeId: 'github.com', projectId: 'r@o' });
+    fixture.componentRef.setInput('boardId', 'board1');
+    fixture.componentRef.setInput('cardId', 'top');
+    fixture.componentRef.setInput('readBoardForRun', vi.fn());
+    fixture.componentRef.setInput('widgetDef', { name: 'SQL', data: { sql: { queryId } } });
+    fixture.detectChanges();
+  }
+
+  it('asks a runnable board card to be run (demo walk item 5)', () => {
+    renderBoardCard('demodb/chinook-top-customer-spend');
+    expect(renderedHeaderActions()).toContain('Run on board');
+    expect(fixture.nativeElement.textContent).toContain('Not run yet. Press ▶ Run on board to see its rows here.');
+  });
+
+  it('marks a saved SQL query with nowhere to run as browse-only instead of offering a failing Run (demo walk item 5)', () => {
+    // The Northwind board's queries name no connection: a public project without an agent cannot run them.
+    getQuery.mockReturnValue(
+      of({
+        id: 'northwind-reorder-watchlist',
+        title: 'Reorder Watchlist',
+        request: { queryType: QueryType.SQL, text: 'select 1' },
+      }),
+    );
+    renderBoardCard('demodb/northwind-reorder-watchlist');
+    expect(renderedHeaderActions()).not.toContain('Run on board');
+    expect(renderedHeaderActions()).toContain('Open saved query');
+    expect(fixture.nativeElement.textContent).toContain('Browse only: this saved query has no database it can run on here.');
+    expect(fixture.nativeElement.textContent).not.toContain('Not run yet');
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('dispatches an arbitrary catalog connection after re-reading the board and query', async () => {
@@ -196,12 +237,14 @@ describe('BoardWidgetComponent', () => {
       data: { sql: { queryId } },
     });
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Run on board');
+    expect(renderedHeaderActions()).toContain('Run on board');
+    expect(fixture.nativeElement.querySelector('ion-toolbar ion-buttons[slot="end"] ion-button')?.getAttribute('aria-label')).toContain('Run on board');
     await fixture.componentInstance.run();
     fixture.detectChanges();
     expect(readBoard).toHaveBeenCalledWith(ref, 'board1');
     expect(getQuery).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.primaryActionLabel()).toBe('Refresh on board');
     expect(run.mock.calls[0][0]).toMatchObject({
       definition: { connectionId: 'chinook-sqlite' },
       projectRef: ref,
@@ -281,7 +324,7 @@ describe('BoardWidgetComponent', () => {
         title: 'Customers',
         connectionId: 'logical-ledger-v7',
         request: {
-          queryType: QueryType.DTQL,
+          queryType: QueryType.TugQL,
           text: 'from:\n  name: "customers"\nlimit: 10\n',
         },
       }),
@@ -357,7 +400,7 @@ describe('BoardWidgetComponent', () => {
         title: 'Customers',
         connectionId: 'logical-ledger-v7',
         request: {
-          queryType: QueryType.DTQL,
+          queryType: QueryType.TugQL,
           text: 'from:\n  name: "customers"\nlimit: 10\n',
         },
       }),
@@ -527,7 +570,7 @@ describe('BoardWidgetComponent', () => {
     });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(
-      'To be implemented: HTTP',
+      'Unsupported widget: HTTP',
     );
     expect(fixture.nativeElement.textContent).not.toContain('Run on board');
     const tabs = fixture.debugElement.query(By.directive(TabsWidgetComponent))
@@ -535,9 +578,9 @@ describe('BoardWidgetComponent', () => {
     tabs.select('id:grid');
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain(
-      'To be implemented: HTTP',
+      'Unsupported widget: HTTP',
     );
-    expect(fixture.nativeElement.textContent).toContain('Run on board');
+    expect(renderedHeaderActions()).toContain('Run on board');
     expect(tabs.activePath()).toEqual(['id:grid']);
   });
 
@@ -882,8 +925,8 @@ describe('BoardWidgetComponent', () => {
       data: { sql: { queryId: 'demodb/q' } },
     });
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Open saved query');
-    expect(fixture.nativeElement.textContent).not.toContain('Run on board');
+    expect(renderedHeaderActions()).toContain('Open saved query');
+    expect(renderedHeaderActions()).not.toContain('Run on board');
     expect(getQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -1094,7 +1137,7 @@ describe('BoardWidgetComponent', () => {
         queryId: publicQueryId,
         mode: 'snapshot' as const,
         observedAt: '2026-10-16T14:00:00Z',
-        endpoint: 'https://demodb.dev/ovdb/v1/databases/northwind/dtql',
+        endpoint: 'https://demodb.dev/ovdb/v1/databases/northwind/tugql',
         databaseId: 'northwind',
       },
       sqliteReceipt: {
@@ -1117,7 +1160,7 @@ describe('BoardWidgetComponent', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('dispatches a native-demo DTQL saved query from the canonical SQL widget to the explicit hosted target', async () => {
+  it('dispatches a native-demo TugQL saved query from the canonical SQL widget to the explicit hosted target', async () => {
     const queryId = 'detective/invoice-detail';
     const { board, readBoard } = configureShowcase({
       name: 'SQL',
@@ -1132,7 +1175,7 @@ describe('BoardWidgetComponent', () => {
       id: 'invoice-detail',
       title: 'Invoice totals and customer',
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from: {database: invoices-db, name: InvoiceDetail}',
       },
       parameters: [{ id: 'invoice_id', type: 'integer', isRequired: true }],
@@ -1197,10 +1240,10 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.componentInstance.result()).toBeUndefined();expect(fixture.componentInstance.heldSnapshot()).toBeUndefined();
   });
 
-  it('runs a saved server DTQL definition by default without choosing a working copy', async () => {
+  it('runs a saved server TugQL definition by default without choosing a working copy', async () => {
     configureShowcase();
     getQuery.mockReturnValue(of({ id: publicQueryId, title: 'Server countries',
-      request: { queryType: QueryType.DTQL, text: 'from: {database: northwind, name: Orders, alias: orders}' },
+      request: { queryType: QueryType.TugQL, text: 'from: {database: northwind, name: Orders, alias: orders}' },
       federation: { ovdbBaseUrl: 'https://ovdb.demodb.dev', tables: [{ database: 'northwind', name: 'Orders', fields: ['ShipCountry'] }] } }));
     run.mockResolvedValue(countryResult());
     fixture.detectChanges();
@@ -1324,6 +1367,33 @@ describe('BoardWidgetComponent', () => {
     expect(run).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
+  it('remembers a saved-query chart run and displays its choice after reopening', async () => {
+    configureShowcase();
+    fixture.componentRef.setInput('boardId', 'chart-board');
+    fixture.componentRef.setInput('readBoardForRun', () => of({
+      id: 'chart-board', title: 'Chart board',
+      rows: [{ cards: [{ id: 'countries', widget: countryWidget }] }],
+    }));
+    run.mockResolvedValue(countryResult());
+    fixture.detectChanges();
+    await fixture.componentInstance.run();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.choices.read(
+      fixture.componentInstance.projectRef(), 'chart-board',
+    ).selectedQueryId).toBe(publicQueryId);
+    expect(fixture.nativeElement.textContent).toContain(
+      'Last selected from this board in this browser',
+    );
+    fixture.componentRef.setInput('widgetDef', { name: 'text', data: { text: 'Other' } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Last selected from this board');
+    fixture.componentRef.setInput('widgetDef', countryWidget);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Last selected from this board in this browser');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('dispatches saved SQL with the selected browser target', async () => {
     configureShowcase();
     fixture.componentRef.setInput('boardContext', {
@@ -1792,4 +1862,76 @@ describe('BoardWidgetComponent', () => {
     expect(fixture.componentInstance.sessionOnly()).toBe(false);
     expect(run).toHaveBeenCalledTimes(2);
   });
+  it('runs independent bindings through existing widgets, retains the first snapshot when adding a sibling and exposes title and raw source inspection', async () => {
+    await router.navigateByUrl('/?mode=tutorial');
+    const n = { id: 'northwind', queryId: 'reports/n' }, c = { id: 'chinook', queryId: 'reports/c' };
+    const data: ChartWidgetDef = { title: 'Null countries excluded; source observations remain separate.', sources: [n, c], chart: { type: 'bar', categoryColumn: 'country', valueColumn: 'customers', unit: 'customer records' } };
+    const widget: BoardWidget = { name: 'chart', data };
+    const board = { id: 'showcase', title: 'Showcase', rows: [{ cards: [{ id: 'countries', title: 'Countries', widget }] }] };
+    const fixtureTerms = (database: string) => ({ sourceRights: [{ sourceId: `ovdb:fixture-server/${database}/Customer`, source: { serverId: 'fixture-server', databaseId: database, recordset: 'Customer' }, declaration: { text: 'Fixture reuse terms' }, declarationScope: 'server', declaredAt: { serverId: 'fixture-server' }, evidenceOrigin: 'server-declared', pins: [], transformations: [] }], usedSourceIds: [`ovdb:fixture-server/${database}/Customer`] });
+    run.mockImplementation(async ({ queryId }: { queryId: string }) => ({ ...fixtureTerms(queryId.endsWith('/n') ? 'northwind' : 'chinook'), nativeDirect: true, ordinaryComplete: true, totalRows: 1, hasMore: false, truncated: false, limitations: [], bindingsApplied: [], ordinarySources: [{ database: queryId.endsWith('/n') ? 'northwind' : 'chinook', collection: 'Customer' }], provenance: { source: `https://cloud.openvaultdb.com/v1/databases/${queryId.endsWith('/n') ? 'northwind' : 'chinook'} (direct OVDB)`, queryId, collection: 'Customer', mode: 'live', observedAt: '2026-10-21T00:00:00Z' }, recordset: { columns: [{ name: 'country', type: 'string' }, { name: 'customers', type: 'integer' }], rows: [[{ type: 'string', value: 'Canada' }, { type: 'integer', value: queryId.endsWith('/n') ? '3' : '8' }]] } }));
+    // Seed via real session action and admission; no synthetic single-source saved board.
+    const session = await TutorialBoardSession.open(board, 'independent-test');
+    session.dispatch({ type: 'add-card', cardId: 'countries', initialSourceIds: ['northwind'] });
+    const seeded = session.board.rows?.[0].cards?.[0].widget;
+    if (!seeded) throw new Error('Missing seeded widget');
+    const { readBoard } = configureShowcase(seeded);
+    readBoard.mockReturnValue(of(board));
+    getQuery.mockImplementation((_ref, id: string) => of({ id, title: id, request: { queryType: QueryType.TugQL, text: 'from: { name: Customer }' }, federation: { ovdbBaseUrl: 'https://cloud.openvaultdb.com', tables: [{ database: id.endsWith('/n') ? 'northwind' : 'chinook', name: 'Customer', fields: ['Country'] }] } }));
+    const runtime = TestBed.inject(TutorialBoardRuntime);
+    const ref = fixture.componentInstance.projectRef();
+    if (!ref) throw new Error('Missing project reference');
+    runtime.publish(ref, session, (action) => { session.dispatch(action); });
+    fixture.componentRef.setInput('widgetDef', seeded);
+    fixture.detectChanges();
+    await vi.waitFor(() => {
+      const children = fixture.debugElement.queryAll(By.directive(BoardWidgetComponent)).map((item) => item.componentInstance as BoardWidgetComponent);
+      expect(run.mock.calls.length, JSON.stringify({ independent: fixture.componentInstance.independent(), controllers: fixture.componentInstance.sourceControllers().length, children: children.map((child) => ({ binding: child.sourceBindingId(), query: child.queryId(), executionOnly: child.executionOnly(), session: child.sessionOnly(), error: child.runError(), unsupported: child.unsupportedReason(), definition: child.definition()?.id })) })).toBe(1);
+    });
+    await fixture.whenStable();
+    const before = fixture.componentInstance.sourceControllers()[0].state().snapshot;
+    expect(before?.queryId).toBe('reports/n');
+    expect(session.dispatch({ type: 'add-chart-source', cardId: 'countries', sourceId: 'chinook', queryId: 'reports/c' })).toBe(true);
+    if (!ref) throw new Error('Missing project reference');
+    runtime.publish(ref, session, (action) => { session.dispatch(action); });
+    fixture.componentRef.setInput('widgetDef', session.board.rows?.[0].cards?.[0].widget);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await fixture.whenStable();
+    expect(fixture.componentInstance.sourceControllers()[0].state().snapshot).toBe(before);
+    expect(run.mock.calls.map(([request]) => request.queryId)).toEqual(['reports/n', 'reports/c']);
+    expect(fixture.nativeElement.textContent).toContain(data.title);
+    expect(fixture.nativeElement.textContent).toContain('Declared unit: customer records');
+    expect(fixture.nativeElement.textContent).toContain('Inspect chinook source rows and terms');
+    expect(fixture.componentInstance.independentBars().data?.groups[0].observations.map((value) => value?.value)).toEqual([3, 8]);
+    expect(readBoard).toHaveBeenCalledTimes(2);
+    const children = fixture.debugElement.queryAll(By.directive(BoardWidgetComponent)).map((item) => item.componentInstance as BoardWidgetComponent);
+    const second = children.find((child) => child.sourceBindingId() === 'chinook');
+    if (!second) throw new Error('Missing second source controller');
+    let complete: ((value: unknown) => void) | undefined;
+    run.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+    const secondSnapshot = second.heldSnapshot();
+    const pending = second.run();
+    await vi.waitFor(() => expect(complete).toBeDefined());
+    second.cancelSource();
+    expect(second.running()).toBe(false);
+    if (!complete) throw new Error('Missing pending completion');
+    complete({ ...second.result() });
+    await pending;
+    expect(second.runError()).toContain('cancelled');
+    expect(second.heldSnapshot()).toBe(secondSnapshot);
+    if (!secondSnapshot) throw new Error('Missing source snapshot');
+    run.mockResolvedValueOnce(secondSnapshot.result);
+    await second.run();
+    expect(second.runError()).toBeUndefined();
+    // Inside a card the chart's own disclosure stays; only an exact repeat of the card title is dropped.
+    fixture.componentRef.setInput('embedded', true);
+    fixture.componentRef.setInput('cardTitle', 'Countries');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.chart-disclosure')?.textContent).toBe(data.title);
+    fixture.componentRef.setInput('cardTitle', data.title);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.chart-disclosure')).toBeNull();
+  });
+
 });

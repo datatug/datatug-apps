@@ -1,0 +1,1 @@
+{"id":"group","name":"GROUP BY output","parameters":{},"sql":"SELECT CustomerId, ROUND(SUM(Total), 2) AS CustomerTotal\nFROM Invoice GROUP BY CustomerId ORDER BY CustomerId;"}

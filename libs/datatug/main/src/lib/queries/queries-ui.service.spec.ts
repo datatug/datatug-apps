@@ -54,7 +54,7 @@ describe('QueriesUiService', () => {
     expect(TestBed.inject(QueriesUiService)).toBeTruthy();
   });
 
-  it('offers a one-table hosted DemoDB query with a persisted DTQL source definition', async () => {
+  it('offers a one-table hosted DemoDB query with a persisted TugQL source definition', async () => {
     const projectRef = { storeId: 'github.com', projectId: 'owner/repo' };
     await TestBed.inject(QueriesUiService).openNewQuery(projectRef);
 
@@ -72,8 +72,8 @@ describe('QueriesUiService', () => {
     };
     expect(state).toMatchObject({
       isNew: true,
-      queryType: 'DTQL',
-      request: { queryType: 'DTQL' },
+      queryType: 'TugQL',
+      request: { queryType: 'TugQL' },
       federation: {
         ovdbBaseUrl: 'https://ovdb.demodb.dev',
         tables: [{ database: 'chinook', name: 'Customer' }],
@@ -92,6 +92,15 @@ describe('QueriesUiService', () => {
 
     expect(newQuery.mock.calls.map(([state]) => (state as { request: { queryType: string } }).request.queryType))
       .toEqual(['SQL', 'HTTP']);
+  });
+
+  it('offers HTTP, but not TugQL, for a shared (Firestore) project', async () => {
+    await TestBed.inject(QueriesUiService).openNewQuery({
+      storeId: 'firestore', projectId: 'p1', spaceID: 's1',
+    });
+    const texts = sheetOptions.buttons.map((button) => button.text);
+    expect(texts).toContain('HTTP');
+    expect(texts).not.toContain('Hosted DemoDB table (TugQL)');
   });
 
   it('marks a new SQL navigation and carries its generated title for route restoration', async () => {

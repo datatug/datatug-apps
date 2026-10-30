@@ -1,3 +1,5 @@
+import { renderedText } from '../../../../testing/rendered-text.spec-helper';
+import { DatePipe } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ErrorLogger } from '@sneat/core';
@@ -13,8 +15,10 @@ import { ProjectAssetsReadService } from '../../../../services/project/project-a
 import { IProjectContext } from '../../../../nav/nav-models';
 import { IFolder } from '../../../../models/definition/folder';
 import { folderItemsAsList } from '../../../../models/definition/folder';
+import { ErrorStateComponent } from '../../../../components/error-state/error-state.component';
 import { IProjectRef } from '../../../../core/project-context';
 import { QualifiedLocalReadVersionError } from '../../../../services/project/project-query-api.service';
+import { provideMockErrorLogger } from '../../../../testing/error-logger.spec-helper';
 
 const projectAssetsFromFolderReader = (
   watchFolder: (
@@ -48,13 +52,7 @@ describe('DataboardsPage', () => {
       imports: [BoardsPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: DatatugNavContextService,
           useValue: {
@@ -137,13 +135,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
       imports: [BoardsPageComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: DatatugNavContextService,
           useValue: {
@@ -164,13 +156,13 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
         { provide: AlertController, useValue: { create: vi.fn() } },
         {
           provide: ProjectAssetsReadService,
-          useValue: projectAssetsFromFolderReader(
+          useValue: { ...projectAssetsFromFolderReader(
             vi.fn(() => watchFolder$.asObservable()),
-          ),
+          ), boardModificationDates: vi.fn(() => of({ older: '2026-10-01T00:00:00Z', newer: '2026-10-20T00:00:00Z' })) },
         },
       ],
     })
-      // Keep the real template; render sneat-card-list as an unknown
+      // Keep the real template; render sneat-datatug-list-card as an unknown
       // (opaque) custom element via CUSTOM_ELEMENTS_SCHEMA so its
       // [isLoading]/[items] bindings land as plain DOM properties we can
       // read directly, instead of instantiating the real
@@ -178,7 +170,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
       // as host-element properties) — same idiom PR #95 uses for
       // DatatugFolderComponent's own child components.
       .overrideComponent(BoardsPageComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+        set: { imports: [DatePipe], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
       })
       .compileComponents();
 
@@ -186,17 +178,25 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
   });
 
   function boardsCard(): HTMLElement & {
-    isLoading?: boolean;
-    items?: unknown[];
+    count?: number;
+    matchCount?: number;
   } {
     return fixture.nativeElement.querySelector(
-      'sneat-card-list',
-    ) as HTMLElement & { isLoading?: boolean; items?: unknown[] };
+      'sneat-datatug-list-card',
+    ) as HTMLElement & { count?: number; matchCount?: number };
+  }
+
+  /** The text of each row of the boards list card. */
+  function rows(): string[] {
+    return Array.from(
+      boardsCard().querySelectorAll<HTMLElement>('ion-item'),
+    ).map((item) => renderedText(item).trim());
   }
 
   it('flips the card list out of its loading state once the project/folder arrive, with no explicit detectChanges()', async () => {
     fixture.detectChanges(); // initial render — nothing has arrived yet
-    expect(boardsCard().isLoading).toBe(true);
+    expect(boardsCard().count).toBeUndefined();
+    expect(rows()).toEqual(['Loading boards…']);
 
     const project: IProjectContext = {
       ref: { projectId: 'p1', storeId: 'firestore' },
@@ -208,15 +208,41 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     watchFolder$.next({ id: '~', boards: { b1: { name: 'Board One' } } });
     await fixture.whenStable();
 
-    expect(boardsCard().isLoading).toBe(false);
-    // `{id, title}`, not `{id, name}`: `onFolderReceived()` remaps
-    // `folderItemsAsList()`'s own `{id, name}` shape to `{id, title}`
-    // because `sneat-card-list` reads `.title`, not `.name` — see that
-    // method's own doc comment (S136) for the display bug this fixes.
-    expect(boardsCard().items).toEqual([{ id: 'b1', title: 'Board One' }]);
+    expect(boardsCard().count).toBe(1);
+    expect(rows()).toEqual(['Board One']);
     // A store may accept create_board yet has no board reader. Do not offer
     // a creation action that strands the user on the next step.
-    expect(fixture.nativeElement.textContent).not.toContain('New board');
+    expect(fixture.nativeElement.querySelector('[listActions]')?.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('always offers the filter and sorts A-Z by default, in either direction', async () => {
+    fixture.detectChanges();
+    currentProject$.next({ ref: { projectId: 'p1', storeId: 'firestore' } });
+    watchFolder$.next({
+      id: '~',
+      boards: { b2: { name: 'Zulu' }, b1: { name: 'alpha' } },
+    });
+    await fixture.whenStable();
+    expect(rows()).toEqual(['alpha', 'Zulu']);
+    const card = boardsCard() as HTMLElement & {
+      filterable?: boolean;
+      syncUrl?: boolean;
+    };
+    // Two boards only: the filter is still there (it used to appear above 7).
+    expect(card.filterable).toBe(true);
+    expect(card.syncUrl).toBe(true);
+
+    const page = fixture.componentInstance;
+    page.filter.set('zu');
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Zulu']);
+    expect(boardsCard().count).toBe(2);
+    expect(boardsCard().matchCount).toBe(1);
+
+    page.filter.set('');
+    page.direction.set('desc');
+    await fixture.whenStable();
+    expect(rows()).toEqual(['Zulu', 'alpha']);
   });
 
   it('reloads visible boards when the project changes to a qualified ref', async () => {
@@ -226,7 +252,7 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
     });
     watchFolder$.next({ id: '~', boards: { b1: { name: 'Demo board' } } });
     await fixture.whenStable();
-    expect(boardsCard().items).toEqual([{ id: 'b1', title: 'Demo board' }]);
+    expect(rows()).toEqual(['Demo board']);
 
     currentProject$.next({
       ref: {
@@ -237,10 +263,30 @@ describe('BoardsPage renders boards once the project/folder arrive asynchronousl
       },
     });
     await fixture.whenStable();
-    expect(boardsCard().isLoading).toBe(true);
+    expect(boardsCard().count).toBeUndefined();
+    expect(rows()).toEqual(['Loading boards…']);
     expect(fixture.nativeElement.textContent).not.toContain(
       'Boards are unavailable',
     );
+  });
+  it('combines tag and text filters with modification ordering, keeping undated boards last', async () => {
+    fixture.detectChanges();
+    currentProject$.next({ ref: { storeId: 'github.com', projectId: 'demo' } });
+    const page = fixture.componentInstance;
+    page.boards.set([
+      { id: 'older', title: 'Old sales', tags: ['sales'] },
+      { id: 'newer', title: 'Recent sales', tags: ['sales', 'operations'] },
+      { id: 'undated', title: 'Undated sales', tags: ['sales'] },
+      { id: 'other', title: 'Other', tags: ['operations'] },
+    ]);
+    page.selectedTags.set(new Set(['sales']));
+    page.filter.set('sales'); page.sort.set('newest'); page.direction.set('desc');
+    await fixture.whenStable();
+    expect(page['filteredBoards']().map(board => board.id)).toEqual(['newer', 'older', 'undated']);
+    page.direction.set('asc');
+    await fixture.whenStable();
+    expect(page['filteredBoards']().map(board => board.id)).toEqual(['older', 'newer', 'undated']);
+    expect(page.tagItems().map(tag => tag.id)).toEqual(['operations', 'sales']);
   });
 });
 
@@ -364,7 +410,11 @@ describe('BoardsPage read errors', () => {
       ],
     })
       .overrideComponent(BoardsPageComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+        set: {
+          imports: [ErrorStateComponent],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
       })
       .compileComponents();
 
@@ -375,24 +425,28 @@ describe('BoardsPage read errors', () => {
     await fixture.whenStable();
 
     expect(logError).toHaveBeenCalledOnce();
+    expect(logError.mock.calls[0][2]).toEqual({ show: false });
     expect(
       fixture.nativeElement.querySelector('[role="alert"]').textContent,
-    ).toContain('Boards could not be loaded');
-    expect(fixture.nativeElement.querySelector('sneat-card-list')).toBeNull();
+    ).toContain('Something went wrong');
+    expect(
+      fixture.nativeElement.querySelector('sneat-datatug-list-card'),
+    ).toBeNull();
 
     (fixture.nativeElement.querySelector('ion-button') as HTMLElement).click();
     await fixture.whenStable();
     expect(watchFolder).toHaveBeenCalledTimes(2);
-    const list = fixture.nativeElement.querySelector('sneat-card-list') as
-      | (HTMLElement & { isLoading: boolean; items: unknown[] })
-      | null;
-    expect(list?.isLoading).toBe(true);
+    const list = fixture.nativeElement.querySelector(
+      'sneat-datatug-list-card',
+    ) as (HTMLElement & { count?: number }) | null;
+    expect(list?.count).toBeUndefined();
+    expect(renderedText(list as HTMLElement)).toContain('Loading boards…');
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
 
     retryFolder.next({ id: '~', boards: {} });
     await fixture.whenStable();
-    expect(list?.isLoading).toBe(false);
-    expect(list?.items).toEqual([]);
+    expect(list?.count).toBe(0);
+    expect(renderedText(list as HTMLElement)).toContain('No boards yet.');
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -422,7 +476,11 @@ describe('BoardsPage read errors', () => {
       ],
     })
       .overrideComponent(BoardsPageComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA], providers: [] },
+        set: {
+          imports: [ErrorStateComponent],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+          providers: [],
+        },
       })
       .compileComponents();
 

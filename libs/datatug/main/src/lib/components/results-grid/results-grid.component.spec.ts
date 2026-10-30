@@ -9,6 +9,7 @@ import { AgGridAngular } from 'ag-grid-angular';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ResultsGridComponent } from './results-grid.component';
 import { resultColumnDef } from './results-grid-columns';
+import { columnSignature } from './results-grid-state';
 import {
   createGrid,
   ModuleRegistry,
@@ -16,6 +17,7 @@ import {
   type GridApi,
 } from 'ag-grid-community';
 import { RowGroupingModule } from 'ag-grid-enterprise';
+
 
 /** A column as the grid's api hands it out. */
 const col = (
@@ -532,6 +534,46 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
     expect(saved.cols.map((c: { colId: string }) => c.colId)).toEqual(['c0']);
   });
 
+  it('runs the More menu by keyboard and returns focus to its trigger', async () => {
+    const { el, fixture } = await ready(KEY);
+    document.body.appendChild(el);
+    try {
+      vi.useFakeTimers();
+      const more = el.querySelector<HTMLElement>(
+        '[data-testid="results-grid-more"]',
+      );
+      more?.click();
+      fixture.detectChanges();
+      vi.advanceTimersByTime(1);
+      const item = (id: string) =>
+        el.querySelector<HTMLElement>(`[data-testid="results-grid-${id}"]`);
+      expect(more?.getAttribute('aria-expanded')).toBe('true');
+      expect(document.activeElement).toBe(item('columns-button'));
+      const menu = el.querySelector<HTMLElement>(
+        '[data-testid="results-grid-more-menu"]',
+      );
+      const key = (k: string) =>
+        menu?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: k, bubbles: true }),
+        );
+      key('ArrowDown');
+      expect(document.activeElement).toBe(item('autosize'));
+      key('End');
+      key('ArrowDown');
+      expect(document.activeElement).toBe(item('columns-button'));
+      key('ArrowUp');
+      expect(document.activeElement).not.toBe(item('columns-button'));
+      item('density')?.click();
+      fixture.detectChanges();
+      expect(more?.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(more);
+      expect(item('density')?.getAttribute('aria-checked')).toBe('true');
+      expect(item('density')?.hasAttribute('aria-pressed')).toBe(false);
+    } finally {
+      el.remove();
+    }
+  });
+
   it('toggles the density, shows it, and remembers it', async () => {
     const { el, grid, fixture } = await ready(KEY);
     vi.useFakeTimers();
@@ -706,29 +748,142 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
       expect(stored().cols[0].width).toBe(220);
     });
 
-    it('ignores deferred unchanged API restoration but accepts an immediate changed API action', async () => {
-      await seed();
-      const { cmp, grid } = await ready(KEY);
-      vi.useFakeTimers();
+    it('does not store a passive API replay but stores a chooser hide and its immediate reversal', async () => {
+      const { cmp } = await ready(KEY);
       const write = vi.spyOn(localStorage, 'setItem');
+      const setVisible = api.setColumnsVisible.getMockImplementation();
+      api.setColumnsVisible.mockImplementation(
+        (_ids: string[], visible: boolean) => {
+          hidden = !visible;
+        },
+      );
       try {
-        setTimeout(() => resize(cmp, 'api'), 0);
-        vi.advanceTimersByTime(1);
-        expect(write).not.toHaveBeenCalled();
-        hidden = true;
-        (grid as unknown as GridStubComponent).columnVisible.emit({
-          source: 'api',
-        });
+        hidden = false;
+        cmp.setColumnVisible('c0', false);
+        // The chooser's own method owns the durable state in the same turn.
         expect(stored().cols[0].hide).toBe(true);
         expect(write).toHaveBeenCalledTimes(1);
-        hidden = false;
-        (grid as unknown as GridStubComponent).columnVisible.emit({
-          source: 'api',
-        });
+        cmp.setColumnVisible('c0', true);
         expect(stored().cols[0].hide).toBe(false);
         expect(write).toHaveBeenCalledTimes(2);
+        // An immediate reversal to the old value is a person's choice, not replay.
+        cmp.setColumnVisible('c0', false);
+        expect(stored().cols[0].hide).toBe(true);
+        expect(write).toHaveBeenCalledTimes(3);
+        // A passive restore/API event must never manufacture a stored choice.
+        hidden = false;
+        cmp.onLayoutChanged({ source: 'api' });
+        expect(stored().cols[0].hide).toBe(true);
+        expect(write).toHaveBeenCalledTimes(3);
       } finally {
         write.mockRestore();
+        if (setVisible) api.setColumnsVisible.mockImplementation(setVisible);
+        else api.setColumnsVisible.mockReset();
+      }
+    });
+
+    /**
+     * A real AG grid: applying restored definitions in a new array resets the order to the definition order (keeping
+     * the visibility) and dispatches an `api`-source move, as `apps/datatug-app/e2e/.../results-grid.spec.ts` does on
+     * reload. The component must not persist that replay over the person's stored order.
+     */
+    const realGrid = (cmp: ResultsGridComponent) => {
+      const host = document.createElement('div');
+      document.body.append(host);
+      const grid = createGrid(host, {
+        theme: 'legacy',
+        columnDefs: cmp.defs(),
+        rowData: cmp.rowData(),
+        defaultColDef: cmp.defaultColDef(),
+        onColumnMoved: (event) => cmp.onLayoutChanged(event),
+        onColumnVisible: (event) => cmp.onLayoutChanged(event),
+        onColumnPinned: (event) => cmp.onLayoutChanged(event),
+        onSortChanged: (event) => cmp.onLayoutChanged(event),
+        onColumnResized: (event) => cmp.onColumnResized(event),
+      });
+      return { grid, host };
+    };
+    const savedThree = [
+      { colId: 'c0', hide: false, width: 120, pinned: null, sort: null, sortIndex: null },
+      { colId: 'c2', hide: false, width: 120, pinned: null, sort: null, sortIndex: null },
+      { colId: 'c1', hide: true, width: 120, pinned: null, sort: null, sortIndex: null },
+    ] as const;
+    const seedThree = () => {
+      const defs = Array.from({ length: 3 }, (_, i) =>
+        resultColumnDef({ name: `N${i}`, type: 'integer' }, `c${i}`),
+      );
+      const signature = columnSignature(
+        defs.map((d) => ({
+          colId: d.colId ?? '',
+          name: d.headerName,
+          type: typeof d.type === 'string' ? d.type : undefined,
+        })),
+      );
+      localStorage.setItem(
+        KEY,
+        JSON.stringify({
+          v: 1,
+          density: 'comfortable',
+          sig: signature,
+          cols: savedThree,
+        }),
+      );
+    };
+    const threeOrder = () =>
+      (stored()?.cols ?? []).map((c: { colId: string }) => c.colId);
+
+    it('keeps a multi-column order when new column definitions reset the real grid order', async () => {
+      ModuleRegistry.registerModules([AllCommunityModule]);
+      seedThree();
+      const { cmp } = await ready(KEY, 3);
+      const { grid, host } = realGrid(cmp);
+      try {
+        cmp.onGridReady({ api: grid } as never);
+        expect(threeOrder()).toEqual(['c0', 'c2', 'c1']);
+        // Let the real grid finish its ready tasks, so its column events are delivered.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        // The result columns are loaded again in a new array: AG resets the order
+        // to the definition order while keeping the visibility and reports an api move.
+        // A fresh array of definitions, as the input produces when the result columns reload.
+        grid.setGridOption(
+          'columnDefs',
+          cmp.defs().map((def) => ({ ...def })),
+        );
+        // AG delivers the replacement's api events in follow-up tasks.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(threeOrder()).toEqual(['c0', 'c2', 'c1']);
+        cmp.onNewColumnsLoaded();
+        expect(threeOrder()).toEqual(['c0', 'c2', 'c1']);
+        expect(
+          grid
+            .getColumnState()
+            .filter((c) => ['c0', 'c1', 'c2'].includes(c.colId))
+            .map((c) => c.colId),
+        ).toEqual(['c0', 'c2', 'c1']);
+      } finally {
+        grid.destroy();
+        host.remove();
+      }
+    });
+
+    it('stores an immediate chooser move that reverses a restored order', async () => {
+      ModuleRegistry.registerModules([AllCommunityModule]);
+      seedThree();
+      const { cmp } = await ready(KEY, 3);
+      const { grid, host } = realGrid(cmp);
+      try {
+        cmp.onGridReady({ api: grid } as never);
+        expect(threeOrder()).toEqual(['c0', 'c2', 'c1']);
+        // The person immediately moves c2 back below c1: the exact reverse of the
+        // remembered move, which is indistinguishable from the pre-restore order.
+        cmp.moveColumn('c2', 1);
+        expect(threeOrder()).toEqual(['c0', 'c1', 'c2']);
+        // AG's follow-up api events for the same move must not undo that choice.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(threeOrder()).toEqual(['c0', 'c1', 'c2']);
+      } finally {
+        grid.destroy();
+        host.remove();
       }
     });
 
@@ -768,25 +923,27 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
       expect(stored(`${KEY}:other`)).toBeNull();
     });
 
-    it('accepts a changed API resize after scope change when Autosize emitted no completion', async () => {
+    it('stores a real resize after a scope change when Autosize emitted no completion', async () => {
       const { cmp, fixture } = await ready(KEY);
       vi.useFakeTimers();
       cmp.autosizeAll(); // AG emits no completion when no columns can be measured.
       fixture.componentRef.setInput('stateKey', `${KEY}:other`);
       fixture.detectChanges();
       width = 230;
-      resize(cmp, 'api');
+      resize(cmp, 'uiColumnResized');
       expect(stored(`${KEY}:other`).cols[0].width).toBe(230);
       expect(stored()).toBeNull();
     });
 
-    it('expires Reset intent even when its content fit emitted no completion', async () => {
+    it('does not revive a Reset with a passive API resize, but stores the next real resize', async () => {
       const { cmp } = await ready(KEY);
       vi.useFakeTimers();
       cmp.resetColumns();
       vi.advanceTimersByTime(601);
       width = 230;
       resize(cmp, 'api');
+      expect(stored()).toEqual({ v: 1, density: 'comfortable' });
+      resize(cmp, 'uiColumnResized');
       expect(stored().cols[0].width).toBe(230);
     });
   });
@@ -814,7 +971,11 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
     try {
       cmp.onGridReady({ api: native } as never);
       native.setColumnWidths([{ key: 'c0', newWidth: 220 }]);
-      native.setColumnsVisible(['c0'], false);
+      cmp.onColumnResized({
+        finished: true,
+        source: 'uiColumnResized',
+      } as never);
+      cmp.setColumnVisible('c0', false);
       await vi.waitFor(() =>
         expect(
           JSON.parse(localStorage.getItem(KEY) ?? '{}').cols?.[0],
@@ -1004,6 +1165,11 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
       const first = native();
       first.setRowGroupColumns(['c0']);
       first.setColumnWidths([{ key: 'c1', newWidth: 150 }]);
+      // A person's completed drag is a ui-source completion; the raw API call is not a choice.
+      cmp.onColumnResized({
+        finished: true,
+        source: 'uiColumnResized',
+      } as never);
       await vi.waitFor(() =>
         expect(
           JSON.parse(localStorage.getItem(KEY) ?? '{}').cols?.find(
@@ -1014,7 +1180,7 @@ describe('ResultsGridComponent layout, selection and chooser', () => {
       expect(
         first.getColumnState().find((c) => c.colId === 'c0'),
       ).toMatchObject({ rowGroup: true, hide: false });
-      first.setColumnsVisible(['c1'], false);
+      cmp.setColumnVisible('c1', false);
       await vi.waitFor(() =>
         expect(
           JSON.parse(localStorage.getItem(KEY) ?? '{}').cols?.find(

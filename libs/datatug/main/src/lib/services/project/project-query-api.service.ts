@@ -3,7 +3,9 @@ import type { ProjectMeaningAck, ProjectMeaningsCatalog, ProjectMeaningWrite } f
 import type { GithubProjectCopySource } from '../../project/new-project/github-project-copy-source';
 import { projectApiQuery } from '../../nav/project-api-routing';
 import { type IProjectSummary } from '../../models/definition/project';
-import { inject, Injectable } from '@angular/core';
+import { DestroyRef, inject, Injectable } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { DatatugApiService } from '../base/datatug-api.service';
 import {
@@ -19,9 +21,10 @@ import {
   catchError,
   defer,
 } from 'rxjs';
-import { IProjectRef, isSharedProjectRef } from '../../core/project-context';
+import { IProjectRef, isSharedProjectRef, equalProjectRef } from '../../core/project-context';
 import { buildAgentUrl } from '../repo/agent-url';
 import { StoreApiService } from '../repo/store-api.service';
+import { GithubAuthorizationStateService } from './github-authorization-state.service';
 import {
   type ProjectQueryCapabilities,
   type ProjectQueryRevision,
@@ -139,7 +142,12 @@ export interface GithubProjectCreateStatus {
 
 export interface PendingGithubProjectSetup {
   readonly operationID: string;
-  readonly status: 'initializing' | 'pending_merge' | 'needs_review' | 'closed_unmerged' | 'failed';
+  readonly status:
+    | 'initializing'
+    | 'pending_merge'
+    | 'needs_review'
+    | 'closed_unmerged'
+    | 'failed';
   readonly spaceID: string;
   readonly projectID: string;
   readonly title: string;
@@ -169,18 +177,73 @@ export interface GithubProjectCreateStatusRequest {
   readonly name: string;
 }
 
+/**
+ * Why GitHub access is needed: `expired` (API code `reauthorization_required`: a stored grant stopped working),
+ * `not_connected` (API code `github_not_connected`: no grant was ever stored), `scope_required` (codes
+ * `scope_required`/`workflow_scope_required`: the grant lacks a permission), or `access_denied` (an operation-specific GitHub access refusal). Only `expired` claims expiry.
+ * A generic 401/403 from a project read is not evidence of a GitHub grant failure.
+ */
+export type GithubReauthorizationReason =
+  | 'expired'
+  | 'not_connected'
+  | 'scope_required'
+  | 'access_denied';
+
+/** The honest reason for a GitHub API error code; anything without evidence of expiry is never `expired`. */
+export function githubReauthorizationReason(
+  code: string | undefined,
+): GithubReauthorizationReason {
+  switch (code) {
+    case 'reauthorization_required':
+      return 'expired';
+    case 'github_not_connected':
+      return 'not_connected';
+    case 'scope_required':
+    case 'workflow_scope_required':
+      return 'scope_required';
+    default:
+      return 'access_denied';
+  }
+}
+
 export interface GithubReauthorizationRequest {
   readonly ref: IProjectRef;
   readonly requiredScopes: readonly ('repo' | 'workflow')[];
+  readonly reason: GithubReauthorizationReason;
+  readonly operation?: string;
+  readonly requestID?: number;
+}
+export interface GithubAuthorizationAttempt {
+  readonly ref: IProjectRef;
+  readonly operation: string;
+  readonly requestID: number;
+  readonly authGeneration: number;
 }
 
 /** Store-specific transport only. Cloud always uses the shared Firebase auth bridge; no provider token or private fallback. */
 @Injectable({ providedIn: 'root' })
 export class ProjectQueryApiService {
+  private readonly githubState = inject(GithubAuthorizationStateService);
+  readonly githubAuthorizationState = this.githubState.outcomes;
+  get githubRequestSequence(): number { return this.githubState.captureFloor(); }
+  private authGeneration = 0;
+  private authUID: string | undefined;
+  constructor() {
+    const auth = inject(SneatAuthStateService, { optional: true });
+    const destroy = inject(DestroyRef);
+    auth?.authState.pipe(takeUntilDestroyed(destroy)).subscribe((state) => {
+      const uid = state.status === 'authenticated' ? state.user?.uid : undefined;
+      if (uid !== this.authUID) { this.authUID = uid; this.authGeneration++; this.githubState.clear(); }
+    });
+  }
   private readonly deniedReads = new Subject<IProjectRef>();
   readonly authorityDenied = this.deniedReads.asObservable();
-  private readonly githubReauthorization = new Subject<GithubReauthorizationRequest>();
-  readonly githubReauthorizationRequired = this.githubReauthorization.asObservable();
+  private readonly githubReauthorization =
+    new Subject<GithubReauthorizationRequest>();
+  readonly githubReauthorizationRequired =
+    this.githubReauthorization.asObservable();
+  private readonly githubRecovery = new Subject<{ ref: IProjectRef; operation: string; requestID: number }>();
+  readonly githubReauthorizationResolved = this.githubRecovery.asObservable();
   private readonly api = inject(DatatugApiService);
   private readonly http = inject(HttpClient);
   private readonly storeApi = inject(StoreApiService);
@@ -281,10 +344,14 @@ export class ProjectQueryApiService {
     path: string,
     extra?: Record<string, string>,
   ): Observable<T> {
+    return defer(() => {
     try {
+      const requestAuthGeneration = this.authGeneration;
+      const requestID = this.githubState.beginRequest();
       const params = new HttpParams({
         fromObject: { ...this.reference(ref), ...extra },
       });
+      const operation = `${path}?${params.toString()}`;
       const request = ['github.com', 'github', 'firestore'].includes(
         ref.storeId,
       )
@@ -292,25 +359,49 @@ export class ProjectQueryApiService {
         : this.http.get<T>(buildAgentUrl(ref.storeId, `/${path}`), { params });
       return request.pipe(
         tap({
+          next: () => {
+            if ((ref.storeId === 'github' || ref.storeId === 'github.com') && requestAuthGeneration === this.authGeneration)
+              this.reportGithubResolved({ ref, operation, requestID });
+          },
           error: (error) => {
             const status = error?.status;
             const errorCode = apiErrorCode(error);
-            const isGitHub = ref.storeId === 'github' || ref.storeId === 'github.com';
-            const requiresReauthorization = errorCode === 'reauthorization_required';
-            const denied = [401, 403].includes(status) || (isGitHub && requiresReauthorization);
+            const isGitHub =
+              ref.storeId === 'github' || ref.storeId === 'github.com';
+            const reason: GithubReauthorizationReason | undefined =
+              errorCode === 'reauthorization_required'
+                ? 'expired'
+                : errorCode === 'github_not_connected'
+                  ? 'not_connected'
+                  : errorCode === 'scope_required' || errorCode === 'workflow_scope_required'
+                    ? 'scope_required'
+                    : undefined;
+            const requiresReauthorization =
+              reason === 'expired' || reason === 'not_connected';
+            const denied =
+              [401, 403].includes(status) ||
+              (isGitHub && requiresReauthorization);
             if (
               denied &&
+              requestAuthGeneration === this.authGeneration &&
               (ref.projectApi === 'cloud' || isSharedProjectRef(ref))
             )
               this.deniedReads.next(ref);
-            if (isGitHub && ([401, 403].includes(status) || requiresReauthorization))
-              this.githubReauthorization.next({ ref, requiredScopes: ['repo'] });
+            if (isGitHub && reason && requestAuthGeneration === this.authGeneration)
+              this.reportGithubRequired({
+                ref,
+                requiredScopes: errorCode === 'workflow_scope_required' ? ['repo', 'workflow'] : ['repo'],
+                reason,
+                operation,
+                requestID,
+              });
           },
         }),
       );
     } catch (error) {
       return throwError(() => error);
     }
+    });
   }
 
   summary(ref: IProjectRef): Observable<IProjectSummary> {
@@ -361,6 +452,21 @@ export class ProjectQueryApiService {
     });
   }
 
+  cards<T>(ref: IProjectRef): Observable<T> {
+    return this.qualifiedRead(
+      ref,
+      'cards/all_cards',
+      ref.branch ? { branch: ref.branch } : undefined,
+    );
+  }
+
+  card<T>(ref: IProjectRef, id: string): Observable<T> {
+    return this.qualifiedRead(ref, 'cards/card', {
+      id,
+      ...(ref.branch ? { branch: ref.branch } : {}),
+    });
+  }
+
   entities<T>(ref: IProjectRef): Observable<T> {
     return this.qualifiedRead(
       ref,
@@ -382,6 +488,41 @@ export class ProjectQueryApiService {
       'environments/all_environments',
       ref.branch ? { branch: ref.branch } : undefined,
     );
+  }
+
+  /** The local agent's own identity endpoint: answers whenever the agent is reachable. */
+  agentInfo(ref: IProjectRef): Observable<unknown> {
+    return defer(() => this.storeApi.get<unknown>(ref.storeId, '/agent-info'));
+  }
+
+  environmentReference(ref: IProjectRef): IProjectRef {
+    const wire = this.reference(ref);
+    return {
+      storeId: wire.storage,
+      projectId: wire.project,
+      ...(ref.spaceID !== undefined ? { spaceID: ref.spaceID } : {}),
+      ...(ref.projectApi !== undefined ? { projectApi: ref.projectApi } : {}),
+      ...(ref.branch !== undefined ? { branch: ref.branch } : {}),
+    };
+  }
+
+  environmentState<T>(ref: IProjectRef): Observable<T> {
+    return this.get<T>(ref, 'environments/state', {
+      ...(ref.branch !== undefined ? { branch: ref.branch } : {}),
+      ...(ref.projectApi !== undefined ? { projectApi: ref.projectApi } : {}),
+    });
+  }
+
+  environmentOperation<T>(
+    ref: IProjectRef,
+    path: string,
+    body: unknown,
+  ): Observable<T> {
+    return ['github.com', 'github', 'firestore'].includes(ref.storeId)
+      ? this.api.post<T>(`datatug/${path}`, body, {
+          retryUnauthorizedOnce: false,
+        })
+      : this.http.post<T>(buildAgentUrl(ref.storeId, `/${path}`), body);
   }
 
   folder<T>(ref: IProjectRef): Observable<T> {
@@ -459,7 +600,9 @@ export class ProjectQueryApiService {
     );
   }
 
-  createStatus(request: GithubProjectCreateStatusRequest): Observable<GithubProjectCreateStatus> {
+  createStatus(
+    request: GithubProjectCreateStatusRequest,
+  ): Observable<GithubProjectCreateStatus> {
     return this.api.get<GithubProjectCreateStatus>(
       'datatug/projects/create_project/status',
       new HttpParams({ fromObject: { ...request, store: 'github.com' } }),
@@ -474,10 +617,27 @@ export class ProjectQueryApiService {
 
   reportGithubReauthorizationRequired(
     ref: IProjectRef,
-    requiredScopes: readonly ('repo' | 'workflow')[] = ['repo'],
+    requiredScopes: readonly ('repo' | 'workflow')[],
+    reason: GithubReauthorizationReason,
+    attempt: GithubAuthorizationAttempt,
   ): void {
+    if (attempt.authGeneration !== this.authGeneration || !equalProjectRef(attempt.ref, ref)) return;
     this.deniedReads.next(ref);
-    this.githubReauthorization.next({ ref, requiredScopes });
+    this.reportGithubRequired({ ref, requiredScopes, reason, operation: attempt.operation, requestID: attempt.requestID });
+  }
+  beginGithubSetupCheck(ref: IProjectRef, operationID: string, kind: 'status' | 'create'): GithubAuthorizationAttempt {
+    return { ref, operation: `setup:${kind}:${operationID}`, requestID: this.githubState.beginRequest(), authGeneration: this.authGeneration };
+  }
+  resolveGithubSetupCheck(attempt: GithubAuthorizationAttempt): void {
+    if (attempt.authGeneration === this.authGeneration) this.reportGithubResolved(attempt);
+  }
+  private reportGithubRequired(request: GithubReauthorizationRequest & { operation: string; requestID: number }): void {
+    this.githubState.record({ ...request, resolved: false });
+    this.githubReauthorization.next(request);
+  }
+  private reportGithubResolved(request: { ref: IProjectRef; operation: string; requestID: number }): void {
+    this.githubState.record({ ...request, requiredScopes: [], reason: 'access_denied', resolved: true });
+    this.githubRecovery.next(request);
   }
 }
 

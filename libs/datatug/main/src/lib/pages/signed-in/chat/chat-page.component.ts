@@ -1,8 +1,8 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { firstValueFrom, Subject } from 'rxjs';
 import { AgGridReadyDirective } from '@datatug/ag-grid';
@@ -10,27 +10,31 @@ import { AgGridAngular } from 'ag-grid-angular';
 import { type CellClickedEvent, type ColDef, type SelectionChangedEvent } from 'ag-grid-community';
 import {
   IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonCol, IonContent, IonFooter, IonGrid, IonHeader,
-  IonIcon, IonInput, IonItem, IonLabel, IonMenuButton, IonModal,
+  IonPopover, IonIcon, IonInput, IonItem, IonLabel, IonMenuButton, IonModal,
   IonRow, IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToolbar,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { sendOutline } from 'ionicons/icons';
+import { addOutline, ellipsisVerticalOutline, sendOutline } from 'ionicons/icons';
+import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
+import { ProjectAIService, type ProjectAIContext } from '../../../chat/project-ai.service';
+import { ManagedAIGatewayService } from '../../../chat/managed-ai-gateway.service';
+import { isChinookChatProject } from '../../../chat/chinook-chat-project';
 import { ChatInterpretService } from '../../../chat/chat-interpret.service';
 import { ChinookChatDataService } from '../../../chat/chinook-chat-data.service';
 import { ChatProviderService, providerPresets } from '../../../chat/chat-provider.service';
 import { ChatJoinChoice, ChatProvider, ChatTurn, CHINOOK_SCHEMA } from '../../../chat/chat.types';
-import { isJoinedDTQLQuery } from '@dalgo/core';
+import { isJoinedTugQLQuery } from '@dalgo/core';
 import { ChatSession, ChatSessionService } from '../../../chat/chat-session.service';
 import {
   chatBookmarkRows, ChatBookmark, ChatContextReference, ChatDock, ChatWorkspaceAction, emptyChatWorkspace,
 } from '../../../chat/chat-workspace';
-import { chatDtqlYaml, chatSQLite } from '../../../chat/chat-query-format';
+import { chatTugqlYaml, chatSQLite } from '../../../chat/chat-query-format';
 import { chatErrorView, type ChatErrorView } from '../../../chat/chat-error-message';
 import { ChatJoinService } from '../../../chat/chat-join.service';
 import { ChatJoinAmbiguityError, ChatJoinCandidate, ambiguousChatJoinRequest, chatJoinCandidateLabel, validateChatJoinChoice } from '../../../chat/chat-joins';
-import { SneatDatatugPageTitleComponent } from '../../../components/page-title/sneat-datatug-page-title.component';
-import { IProjectRef, equalProjectRef, isSharedProjectRef } from '../../../core/project-context';
+import { IProjectRef, equalProjectRef, isSharedProjectRef, isLocalProjectRef } from '../../../core/project-context';
 import { ProjectTracker } from '../../../services/nav/contexts/project.tracker';
+import { DatatugNavContextService } from '../../../services/nav/datatug-nav-context.service';
 import { ProjectAIEligibilityService, type ProjectAIEligibility } from '../../../services/project/project-ai-eligibility.service';
 
 type SponsorEligibilityCheck =
@@ -38,7 +42,7 @@ type SponsorEligibilityCheck =
   | { readonly kind: 'stale' }
   | { readonly kind: 'denied'; readonly message: string };
 
-addIcons({ sendOutline });
+addIcons({ addOutline, ellipsisVerticalOutline, sendOutline });
 
 @Component({
   selector: 'sneat-datatug-chat-page',
@@ -48,8 +52,8 @@ addIcons({ sendOutline });
   imports: [
     FormsModule, DecimalPipe, NgTemplateOutlet, AgGridAngular, AgGridReadyDirective, IonHeader, IonToolbar, IonButtons, IonMenuButton,
     IonTitle, IonContent, IonCard, IonCardContent, IonFooter, IonModal, IonGrid, IonRow, IonCol,
-    IonSelect, IonSelectOption, IonIcon, IonInput, IonButton, IonItem, IonLabel, IonText,
-    IonSpinner, IonSegment, IonSegmentButton, IonTextarea, IonAlert, SneatDatatugPageTitleComponent,
+    IonSelect, IonSelectOption, IonPopover, IonIcon, IonInput, IonButton, IonItem, IonLabel, IonText,
+    IonSpinner, IonSegment, IonSegmentButton, IonTextarea, IonAlert, SneatDatatugPageTitleComponent, RouterLink,
   ],
 })
 export class ChatPageComponent {
@@ -64,6 +68,7 @@ export class ChatPageComponent {
     state: ReturnType<typeof emptyChatWorkspace>; turns: readonly ChatTurn[]; rows: Record<string, unknown>[];
   }>();
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router, { optional: true });
   private readonly destroyRef = inject(DestroyRef);
   private readonly trackerDestroyed = new Subject<void>();
   private readonly projectTracker = new ProjectTracker(this.trackerDestroyed, this.route);
@@ -79,8 +84,32 @@ export class ChatPageComponent {
   private readonly sessionStore = inject(ChatSessionService);
   readonly providers = inject(ChatProviderService);
 
+  private readonly projectAssistant = inject(ProjectAIService);
+  readonly managedGateway = inject(ManagedAIGatewayService);
+  readonly managed = signal(!this.providers.selectedId() || this.providers.selectedId() === '__managed__');
+  readonly projectContext = signal<ProjectAIContext | undefined>(undefined);
+  readonly environment = signal(this.route.snapshot.queryParamMap?.get('env') || '');
+  readonly connectionId = signal(this.route.snapshot.queryParamMap?.get('aiConnection') || '');
+  readonly runtimeId = signal(this.route.snapshot.queryParamMap?.get('aiRuntime') || '');
+  readonly pinnedBrowserAvailable = computed(() => !!this.projectContext()?.connections.find((item) => item.id === this.connectionId())?.browserFixture);
+  readonly serverProject = computed(() => !!this.projectRef() && (isLocalProjectRef(this.projectRef()) || isSharedProjectRef(this.projectRef() as IProjectRef)));
+  readonly workingCopies = computed(() => this.projectAssistant.workingCopies(this.projectContext(), this.connectionId()));
+  readonly demoProject = computed(() => isChinookChatProject(this.storeId(), this.projectId()));
+  private requestController?: AbortController;
+  private contextController?: AbortController;
+
   readonly storeId = signal(this.route.snapshot.paramMap.get('storeId') || this.route.parent?.snapshot.paramMap.get('storeId') || '');
   readonly projectId = signal(this.route.snapshot.paramMap.get('projectId') || this.route.parent?.snapshot.paramMap.get('projectId') || '');
+  private readonly currentProject = toSignal(inject(DatatugNavContextService).currentProject, { initialValue: undefined });
+  /** The project's human title (as in the page header), falling back to its id while the summary loads. */
+  readonly projectTitle = computed(() => {
+    const project = this.currentProject();
+    const id = this.projectId();
+    const current = project?.ref?.projectId === id ? project : undefined;
+    return current?.brief?.title || current?.summary?.title || id;
+  });
+  /** Managed AI needs a signed-in DataTug account; a signed-out visitor gets a sign-in prompt, not an allowance error. */
+  readonly signedOut = computed(() => this.authInitialized() && !this.authIdentity());
   readonly seedState = signal<'loading' | 'ready' | 'error'>('loading');
   readonly seedError = signal<string | undefined>(undefined);
   readonly turns = signal<readonly ChatTurn[]>([]);
@@ -106,6 +135,11 @@ export class ChatPageComponent {
   readonly activeSessionId = signal('');
   readonly activeSessionTitle = computed(() => this.sessions().find((session) => session.id === this.activeSessionId())?.title || 'Chat session');
   readonly sessionBusy = signal(false);
+  /** The workspace save in flight (resolved when none is), so a later grid selection can wait for it. */
+  private workspaceActionInFlight: Promise<void> = Promise.resolve();
+  /** The newest grid selection not yet saved; only the latest state matters. */
+  private pendingGridSelection?: { recordSetId: string; rows: number[] };
+  private gridSelectionFlushing = false;
   readonly sessionState = signal<'loading' | 'ready' | 'error'>('loading');
   readonly sessionError = signal<string | undefined>(undefined);
   readonly renameModalOpen = signal(false);
@@ -119,12 +153,12 @@ export class ChatPageComponent {
     { text: 'Cancel', role: 'cancel' },
     { text: 'Confirm', role: 'confirm', handler: () => { void this.confirmSessionAction(); } },
   ];
-  readonly turnTabs = signal<Readonly<Record<string, 'rows' | 'dtql' | 'sql' | 'metrics'>>>({});
+  readonly turnTabs = signal<Readonly<Record<string, 'rows' | 'tugql' | 'sql' | 'metrics'>>>({});
   readonly question = signal('');
   readonly submitting = signal(false);
   readonly workspaceActionBlocked = computed(() => this.submitting() || this.sessionBusy() || this.sessionState() !== 'ready');
   readonly providerModalOpen = signal(false);
-  readonly providerChoice = signal(this.providers.selectedId() || '');
+  readonly providerChoice = signal(this.providers.selectedId() || '__managed__');
   readonly providerError = signal<string | undefined>(undefined);
   readonly editingId = signal<string | undefined>(undefined);
   readonly presetName = signal('DeepSeek');
@@ -133,7 +167,7 @@ export class ChatPageComponent {
   readonly focusedJoin = signal<{ turnId: string; candidateId: string } | undefined>(undefined);
   /** Plain-language text for a failed chat session or local data load; the raw message is kept as the technical detail. */
   readonly sessionErrorView = computed(() => this.failureOf(this.sessionError(), 'Something went wrong with this chat session.'));
-  readonly seedErrorView = computed(() => this.failureOf(this.seedError(), 'The local Chinook data could not be loaded.'));
+  readonly seedErrorView = computed(() => this.failureOf(this.seedError(), 'Project context could not be loaded.'));
   /** Plain-language text for a failed turn; the stored `turn.error` keeps the engine's own message. */
   readonly errorView = chatErrorView;
 
@@ -143,6 +177,7 @@ export class ChatPageComponent {
       const changed = this.authIdentity() !== identity;
       if (changed) this.authRevision.update((revision) => revision + 1);
       this.authIdentity.set(identity);
+      if (!this.authInitialized()) this.managedGateway.reset();
       if (this.authInitialized() && changed) this.resetCurrentSession(true);
       this.authInitialized.set(true);
     });
@@ -150,7 +185,16 @@ export class ChatPageComponent {
       next: (ref) => this.updateProjectRef(ref),
       error: () => this.invalidateProjectRef(),
     });
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const environment = params.get('env') || '';
+      const connection = params.get('aiConnection') || '';
+      const runtime = params.get('aiRuntime') || '';
+      if (environment !== this.environment() || connection !== this.connectionId() || runtime !== this.runtimeId()) { this.environment.set(environment); this.connectionId.set(connection); this.runtimeId.set(runtime); this.resetCurrentSession(true); }
+    });
     this.destroyRef.onDestroy(() => {
+      this.requestController?.abort();
+      this.contextController?.abort();
+      this.managedGateway.reset();
       this.trackerDestroyed.next();
       this.trackerDestroyed.complete();
     });
@@ -216,6 +260,20 @@ export class ChatPageComponent {
     } finally {
       if (this.isCurrentContext(scope, ref, authRevision, authIdentity)) this.sessionBusy.set(false);
     }
+  }
+
+  async selectSessionAction(popover: Pick<IonPopover, 'dismiss'>, kind: 'rename' | 'clear' | 'delete'): Promise<void> {
+    const id = this.activeSessionId();
+    if (!id || this.submitting() || this.sessionBusy()) return;
+    const scope = this.scope();
+    const ref = this.projectRef();
+    const authRevision = this.authRevision();
+    const authIdentity = this.authIdentity();
+    // Finish the menu's overlay lifecycle before presenting another overlay.
+    if (!await popover.dismiss()) return;
+    if (this.destroyRef.destroyed || !this.isCurrentContext(scope, ref, authRevision, authIdentity) || id !== this.activeSessionId() || this.submitting() || this.sessionBusy()) return;
+    if (kind === 'rename') this.openRename();
+    else this.askSessionAction(kind);
   }
 
   openRename(): void {
@@ -308,13 +366,16 @@ export class ChatPageComponent {
       return;
     }
     const provider = this.providers.save(draft, this.editingId());
+    this.managed.set(false);
     this.providers.select(provider.id);
     this.providerChoice.set(provider.id);
+    this.resetCurrentSession(true);
     this.choosePreset('DeepSeek');
     this.providerModalOpen.set(false);
   }
 
   selectProvider(value: string): void {
+    if (value === '__managed__') { this.providers.select(value); this.managed.set(true); this.providerChoice.set(value); this.resetCurrentSession(true); return; }
     if (value === '__add_provider__') {
       this.choosePreset('DeepSeek');
       this.providerModalOpen.set(true);
@@ -322,24 +383,100 @@ export class ChatPageComponent {
       queueMicrotask(() => this.providerChoice.set(this.providers.selectedId() || ''));
       return;
     }
+    if (this.managed()) { this.managed.set(false); this.resetCurrentSession(true); }
     this.providers.select(value);
-    this.providerChoice.set(this.providers.selectedId() || '');
+    this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
   }
 
   closeProviderModal(): void {
     this.providerModalOpen.set(false);
     this.providerError.set(undefined);
     this.choosePreset('DeepSeek');
-    this.providerChoice.set(this.providers.selectedId() || '');
+    this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
   }
 
   removeProvider(provider: ChatProvider): void {
     this.providers.remove(provider.id);
-    this.providerChoice.set(this.providers.selectedId() || '');
+    this.providerChoice.set(this.managed() ? '__managed__' : this.providers.selectedId() || '');
     if (this.editingId() === provider.id) this.choosePreset('DeepSeek');
   }
 
+  connectionAvailable(id: string | undefined): boolean {
+    const connection = this.projectContext()?.connections.find((item) => item.id === id);
+    return !!connection && (connection.environment === undefined || connection.environment === this.environment()) &&
+      (connection.environments === undefined || connection.environments.includes(this.environment()));
+  }
+
+  changeAIContext(kind: 'environment' | 'connection' | 'runtime', value: string): void {
+    if (kind === 'environment') this.environment.set(value);
+    else if (kind === 'connection') { this.connectionId.set(value); this.runtimeId.set(''); }
+    else this.runtimeId.set(value);
+    this.resetCurrentSession(true);
+    void this.router?.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', queryParams: { env: this.environment() || null, aiConnection: this.connectionId() || null, aiRuntime: this.runtimeId() || null }, replaceUrl: true });
+  }
+
+  chooseAIMode(managed: boolean): void {
+    if (managed) { this.selectProvider('__managed__'); return; }
+    const provider = this.providers.providers().find((item) => item.id === this.providers.selectedId()) || this.providers.providers()[0];
+    this.managed.set(false);
+    this.providers.select(provider?.id || '__byok__');
+    this.providerChoice.set(provider?.id || '__byok__');
+    this.resetCurrentSession(true);
+  }
+
+  cancelRequest(): void { this.requestController?.abort(); }
+
+  async refreshAllowance(): Promise<void> {
+    try { await this.managedGateway.usage(); } catch { /* The gateway exposes the unavailable state inline. */ }
+  }
+
+  private async submitManaged(): Promise<void> {
+    const question = this.question().trim();
+    const projectRef = this.projectRef();
+    const context = this.projectContext();
+    const sessionId = this.activeSessionId();
+    if (!question || !projectRef || !context || !sessionId || this.submitting() || this.sessionBusy() || this.sessionState() !== 'ready') return;
+    const scope = this.scope(), authRevision = this.authRevision(), authIdentity = this.authIdentity();
+    if (this.managed() && !authIdentity) { this.sessionError.set('Sign in to use Managed AI. No provider API key is needed.'); return; }
+    if (!this.managed() && !this.selectedProvider()) { this.sessionError.set('Choose your own provider or Managed AI.'); return; }
+    const provider = this.managed() ? undefined : this.selectedProvider();
+    const allowance = this.managedGateway.allowance();
+    if (!provider && allowance && allowance.used >= allowance.limit) { this.sessionError.set('Your Managed AI allowance is exhausted. Wait for the reset or explicitly choose your own provider.'); return; }
+    const controller = new AbortController();
+    this.requestController = controller;
+    this.submitting.set(true);
+    let id: string | undefined;
+    const current = () => this.isCurrentRequest(scope, sessionId, projectRef, authRevision, authIdentity);
+    try {
+      const eligibility = await this.checkSponsorEligibility(scope, sessionId, projectRef, authRevision, authIdentity);
+      if (eligibility.kind !== 'allowed') { if (eligibility.kind === 'denied' && current()) this.sessionError.set(eligibility.message); return; }
+      controller.signal.throwIfAborted();
+      const pending = await this.sessionStore.appendQuestion(scope, sessionId, question);
+      id = pending.id;
+      if (!current()) { await this.cancelStaleQuestion(scope, sessionId, id); return; }
+      this.question.set('');
+      this.turns.update((turns) => [...turns, pending]);
+      const latestEligibility = await this.checkSponsorEligibility(scope, sessionId, projectRef, authRevision, authIdentity);
+      if (latestEligibility.kind !== 'allowed') throw new Error(latestEligibility.kind === 'denied' ? latestEligibility.message : 'The request context changed.');
+      if (!current()) { await this.cancelStaleQuestion(scope, sessionId, id); return; }
+      const result = await this.projectAssistant.answer(context, this.environment(), this.connectionId(), question, this.turns(), controller.signal, provider, this.runtimeId() || undefined);
+      if (!current()) { await this.cancelStaleQuestion(scope, sessionId, id); return; }
+      controller.signal.throwIfAborted();
+      const completed = await this.sessionStore.completeQuery(scope, sessionId, id, { ...result, source: `${scope}/project-query` });
+      if (current()) { this.replaceTurn(id, completed); await this.refreshSessions(); }
+    } catch (error) {
+      if (!current()) { if (id) await this.cancelStaleQuestion(scope, sessionId, id); return; }
+      const message = controller.signal.aborted ? 'This request was cancelled. Ask again when ready.' : error instanceof Error ? error.message : 'Managed AI could not answer this question.';
+      if (id) this.replaceTurn(id, await this.sessionStore.failQuestion(scope, sessionId, id, message));
+      else this.sessionError.set(message);
+    } finally {
+      if (current()) this.submitting.set(false);
+      if (this.requestController === controller) this.requestController = undefined;
+    }
+  }
+
   async submit(): Promise<void> {
+    if (this.managed() || !this.demoProject() || this.connectionId()) { await this.submitManaged(); return; }
     const question = this.question().trim();
     const provider = this.selectedProvider();
     if (!question || !provider || this.seedState() !== 'ready' || this.sessionState() !== 'ready' || !this.activeSessionId() || this.submitting() || this.sessionBusy()) return;
@@ -376,7 +513,7 @@ export class ChatPageComponent {
         return;
       }
       const latest = this.turns()
-        .filter((turn) => turn.dtql && turn.recordSetId)
+        .filter((turn) => turn.tugql && turn.recordSetId)
         .at(-1);
       if (latest?.recordSetId) {
         const ambiguity = ambiguousChatJoinRequest(question, latest.recordSetId, this.candidatesFor(latest));
@@ -419,22 +556,22 @@ export class ChatPageComponent {
         }
         return;
       }
-      if (!interpretation.dtql) throw new Error('The AI provider did not return a query or workspace action.');
-      const bound = await this.sessionStore.bindRecordSet(scope, sessionId, interpretation.dtql);
+      if (!interpretation.tugql) throw new Error('The AI provider did not return a query or workspace action.');
+      const bound = await this.sessionStore.bindRecordSet(scope, sessionId, interpretation.tugql);
       if (!this.isCurrentRequest(scope, sessionId, projectRef, authRevision, authIdentity)) throw new Error('The project or sign-in changed before this result could be queried.');
       const queryStarted = performance.now();
-      const { rows, query } = await this.data.query(dataScope, bound.dtql);
+      const { rows, query } = await this.data.query(dataScope, bound.tugql);
       if (!this.isCurrentRequest(scope, sessionId, projectRef, authRevision, authIdentity)) throw new Error('The project or sign-in changed before this result could be saved.');
       const result = await this.sessionStore.completeQuery(scope, sessionId, id, {
-        dtql: bound.dtql,
-        generatedDtql: interpretation.dtql,
+        tugql: bound.tugql,
+        generatedTugql: interpretation.tugql,
         parentRecordSetId: bound.parentRecordSetId,
-        dtqlYaml: chatDtqlYaml(query),
+        tugqlYaml: chatTugqlYaml(query),
         sql: chatSQLite(query),
         rows,
         columns: rows.length
           ? Object.keys(rows[0])
-          : isJoinedDTQLQuery(query)
+          : isJoinedTugQLQuery(query)
             ? query.columns?.map((column) => column.as || (column.expression?.kind === 'field' ? column.expression.field.field : '')).filter(Boolean) || []
             : [...(CHINOOK_SCHEMA.tables.find((table) => `${table.schema}.${table.name}` === query.source.name)?.fields || [])],
         metrics: {
@@ -476,7 +613,7 @@ export class ChatPageComponent {
   }
 
   private joinContext(): string {
-    const recent = this.turns().filter((turn) => turn.recordSetId && turn.dtql).slice(-3);
+    const recent = this.turns().filter((turn) => turn.recordSetId && turn.tugql).slice(-3);
     if (!recent.length) return '';
     const lines = recent.map((turn, index) => {
       const candidates = this.candidatesFor(turn);
@@ -490,7 +627,7 @@ export class ChatPageComponent {
   }
 
   private assertJoinChoice(question: string, recordSetId: string, candidateId: string): void {
-    const successful = this.turns().filter((turn) => turn.recordSetId && turn.dtql);
+    const successful = this.turns().filter((turn) => turn.recordSetId && turn.tugql);
     const latest = successful[successful.length - 1];
     const parent = successful.find((turn) => turn.recordSetId === recordSetId);
     if (!parent || !latest?.recordSetId) throw new Error('The selected result is unavailable in this chat session.');
@@ -498,10 +635,11 @@ export class ChatPageComponent {
   }
 
   candidatesFor(turn: ChatTurn): readonly ChatJoinCandidate[] {
-    if (!turn.dtql || !turn.recordSetId) return [];
+    if (this.managed() || !this.demoProject() || this.connectionId()) return [];
+    if (!turn.tugql || !turn.recordSetId) return [];
     let candidates = this.candidateCache.get(turn);
     if (!candidates) {
-      try { candidates = this.joiner.candidates(turn.dtql); }
+      try { candidates = this.joiner.candidates(turn.tugql); }
       catch (error) {
         candidates = [];
         this.candidateErrors.set(turn, chatErrorView(error instanceof Error ? error.message : 'The saved query cannot be read with the current schema.'));
@@ -639,8 +777,14 @@ export class ChatPageComponent {
     return gridRows;
   }
 
-  async workspaceAction(action: ChatWorkspaceAction): Promise<void> {
-    if (this.workspaceActionBlocked()) return;
+  workspaceAction(action: ChatWorkspaceAction): Promise<void> {
+    if (this.workspaceActionBlocked()) return Promise.resolve();
+    const run = this.runWorkspaceAction(action);
+    this.workspaceActionInFlight = run;
+    return run;
+  }
+
+  private async runWorkspaceAction(action: ChatWorkspaceAction): Promise<void> {
     const scope = this.scope();
     const sessionId = this.activeSessionId();
     const ref = this.projectRef();
@@ -667,7 +811,7 @@ export class ChatPageComponent {
   }
 
   bookmarkReference(bookmark: ChatBookmark): ChatContextReference {
-    return { kind: 'bookmark', projectId: this.projectId(), sourceId: 'chinook', objectId: bookmark.id, title: bookmark.title };
+    return { kind: 'bookmark', projectId: this.projectId(), sourceId: this.connectionId() || 'chinook', objectId: bookmark.id, title: bookmark.title };
   }
 
   async refreshBookmarks(): Promise<void> {
@@ -713,15 +857,20 @@ export class ChatPageComponent {
   }
 
   projectReference(): ChatContextReference {
-    return { kind: 'project', projectId: this.projectId(), objectId: this.projectId(), title: this.projectId() };
+    return { kind: 'project', projectId: this.projectId(), objectId: this.projectId(), title: this.projectTitle() };
+  }
+
+  /** Where sign-in returns the visitor: this chat page, query and all. */
+  returnPath(): string {
+    return this.router?.url ?? '';
   }
 
   sourceReference(): ChatContextReference {
-    return { kind: 'source', projectId: this.projectId(), sourceId: 'chinook', objectId: 'chinook', title: 'Chinook' };
+    return { kind: 'source', projectId: this.projectId(), sourceId: this.connectionId() || 'chinook', objectId: 'chinook', title: 'Chinook' };
   }
 
   tableReference(schema: string, name: string): ChatContextReference {
-    return { kind: 'table', projectId: this.projectId(), sourceId: 'chinook', objectId: `${schema}.${name}`, title: name };
+    return { kind: 'table', projectId: this.projectId(), sourceId: this.connectionId() || 'chinook', objectId: `${schema}.${name}`, title: name };
   }
 
   attached(reference: ChatContextReference): boolean {
@@ -737,8 +886,28 @@ export class ChatPageComponent {
     if (!['checkboxSelected', 'rowClicked', 'spaceKey', 'keyboardSelectAll', 'uiSelectAll'].includes(event.source)) return;
     const rows = event.api.getSelectedNodes().map((node) => (node.data as { __sourceRowIndex?: number } | undefined)?.__sourceRowIndex)
       .filter((index): index is number => Number.isInteger(index));
-    if (rows.length) void this.workspaceAction({ kind: 'select', recordSetId: turn.recordSetId, rows, title: `${rows.length} selected rows` });
-    else if (this.currentSelection()) void this.workspaceAction({ kind: 'clearSelection' });
+    // A checkbox toggled while the previous workspace save is still running must not be lost: the grid already shows
+    // it, so the workspace has to follow. Keep only the latest grid state and save it once that save ends. A toggle
+    // made while another operation blocks workspace actions (submit, session load or rename) is still dropped.
+    this.pendingGridSelection = { recordSetId: turn.recordSetId, rows };
+    void this.flushGridSelection();
+  }
+
+  private async flushGridSelection(): Promise<void> {
+    if (this.gridSelectionFlushing) return;
+    this.gridSelectionFlushing = true;
+    try {
+      while (this.pendingGridSelection) {
+        await this.workspaceActionInFlight;
+        const pending = this.pendingGridSelection;
+        this.pendingGridSelection = undefined;
+        const { recordSetId, rows } = pending;
+        if (rows.length) await this.workspaceAction({ kind: 'select', recordSetId, rows, title: `${rows.length} selected rows` });
+        else if (this.currentSelection()) await this.workspaceAction({ kind: 'clearSelection' });
+      }
+    } finally {
+      this.gridSelectionFlushing = false;
+    }
   }
 
   onGridCell(turn: ChatTurn, event: CellClickedEvent): void {
@@ -784,18 +953,18 @@ export class ChatPageComponent {
 
   selectionReference(): ChatContextReference | undefined {
     const selection = this.currentSelection();
-    return selection ? { kind: 'selection', projectId: this.projectId(), sourceId: 'chinook', objectId: selection.id, title: selection.title } : undefined;
+    return selection ? { kind: 'selection', projectId: this.projectId(), sourceId: this.connectionId() || 'chinook', objectId: selection.id, title: selection.title } : undefined;
   }
 
   viewReference(): ChatContextReference | undefined {
     const selection = this.currentSelection();
     const view = selection && this.workspace().views[selection.viewId];
-    return view ? { kind: 'view', projectId: this.projectId(), sourceId: 'chinook', objectId: view.id, title: view.title } : undefined;
+    return view ? { kind: 'view', projectId: this.projectId(), sourceId: this.connectionId() || 'chinook', objectId: view.id, title: view.title } : undefined;
   }
 
   resultReference(turn: ChatTurn): ChatContextReference | undefined {
     return turn.recordSetId ? {
-      kind: 'recordset', projectId: this.projectId(), sourceId: 'chinook', objectId: turn.recordSetId,
+      kind: 'recordset', projectId: this.projectId(), sourceId: this.connectionId() || 'chinook', objectId: turn.recordSetId,
       title: turn.question.slice(0, 60),
     } : undefined;
   }
@@ -833,12 +1002,12 @@ export class ChatPageComponent {
     return selection?.columns || view?.columns;
   }
 
-  turnTab(turn: ChatTurn): 'rows' | 'dtql' | 'sql' | 'metrics' {
+  turnTab(turn: ChatTurn): 'rows' | 'tugql' | 'sql' | 'metrics' {
     return this.turnTabs()[turn.id] || 'rows';
   }
 
   selectTurnTab(turnId: string, tab: string | number | undefined): void {
-    if (tab !== 'rows' && tab !== 'dtql' && tab !== 'sql' && tab !== 'metrics') return;
+    if (tab !== 'rows' && tab !== 'tugql' && tab !== 'sql' && tab !== 'metrics') return;
     this.turnTabs.update((tabs) => ({ ...tabs, [turnId]: tab }));
   }
 
@@ -851,12 +1020,39 @@ export class ChatPageComponent {
     this.seedState.set('loading');
     this.seedError.set(undefined);
     try {
-      await this.data.ensureSeed(this.storeId(), this.projectId());
+      if (this.demoProject()) await this.data.ensureSeed(this.storeId(), this.projectId());
+      this.contextController?.abort();
+      const controller = new AbortController();
+      this.contextController = controller;
+      if (!this.demoProject() || this.managed() || this.connectionId()) {
+        try {
+          const context = await this.projectAssistant.context(ref, controller.signal);
+          if (!this.isCurrentContext(scope, ref, authRevision, authIdentity)) return;
+          this.projectContext.set(context);
+          if (!this.connectionId() && !this.environment() && context.connections.length) {
+            const first = context.connections[0];
+            const environment = first.environment || first.environments?.[0] || context.environments[0]?.id || '';
+            if (first.id) {
+              this.environment.set(environment); this.connectionId.set(first.id);
+              this.resetCurrentSession(true);
+              void this.router?.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', queryParams: { env: environment || null, aiConnection: first.id }, replaceUrl: true });
+              return;
+            }
+          }
+
+
+        } catch (error) {
+          if (!this.demoProject()) throw error;
+          // BYOK's bundled demo remains available when its project metadata cannot be read.
+          this.seedError.set(error instanceof Error ? error.message : 'Project metadata could not be read.');
+        }
+      }
       if (!this.isCurrentContext(scope, ref, authRevision, authIdentity)) return;
       this.seedState.set('ready');
+      if (this.managed() && this.authIdentity()) void this.refreshAllowance();
     } catch (error) {
       if (!this.isCurrentContext(scope, ref, authRevision, authIdentity)) return;
-      this.seedError.set(error instanceof Error ? error.message : 'The local Chinook database is unavailable.');
+      this.seedError.set(error instanceof Error ? error.message : 'Project context is unavailable.');
       this.seedState.set('error');
     }
   }
@@ -887,6 +1083,10 @@ export class ChatPageComponent {
   }
 
   private resetCurrentSession(reseed = false): void {
+    this.requestController?.abort();
+    this.contextController?.abort();
+    this.projectContext.set(undefined);
+    this.managedGateway.reset();
     this.turns.set([]);
     this.sessions.set([]);
     this.bookmarks.set([]);
@@ -905,7 +1105,7 @@ export class ChatPageComponent {
   }
 
   private scope(): string {
-    return JSON.stringify([this.storeId(), this.projectId()]);
+    return (this.managed() || !this.demoProject() || this.connectionId()) ? JSON.stringify(['managed-project-ai/1', this.projectRef(), this.environment(), this.connectionId(), this.runtimeId(), this.authIdentity()]) : JSON.stringify([this.storeId(), this.projectId()]);
   }
 
   private async cancelStaleQuestion(scope: string, sessionId: string, id: string): Promise<void> {

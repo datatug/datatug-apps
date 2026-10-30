@@ -1,5 +1,8 @@
 import { projectMeaningsRoutes } from '../meanings/meanings-routes';
+import { ChallengePageCoordinator } from '../challenges/challenge-page-coordinator';
+import { walkthroughRoutes } from '../walkthroughs/walkthrough-routes';
 import { RouterModule, Routes } from '@angular/router';
+import { savedQueryIsMissing } from './project-query-exists.guard';
 import { NgModule } from '@angular/core';
 import { ENABLE_EMPTY_SHELL_PAGES } from '../core/feature-flags';
 import { SessionWorkspaceService } from '../session-context/session-workspace.service';
@@ -12,7 +15,9 @@ import {
   routingParamDriver,
   routingParamEntityId,
   routingParamEnvironmentId,
+  routingParamIncidentId,
   routingParamServerType,
+  routingParamStoreId,
 } from '../core/datatug-routing-params';
 
 // The empty-shell pages (Widgets, Tags, Resources, DB models, Diff) — see
@@ -38,6 +43,7 @@ const emptyShellProjectRoutes: Routes = [
   },
   {
     path: 'dbmodel',
+    pathMatch: 'full',
     redirectTo: 'dbmodels',
   },
   {
@@ -66,6 +72,20 @@ const emptyShellProjectRoutes: Routes = [
 export const datatugProjectRoutes: Routes = [
   ...projectMeaningsRoutes,
   {
+    path: 'data-models',
+    loadComponent: () =>
+      import('../pages/signed-in/logical-models/data-models-page.component').then(
+        (m) => m.DataModelsPageComponent,
+      ),
+  },
+  {
+    path: 'data-models/:modelId/versions/:commit',
+    loadComponent: () =>
+      import('../pages/signed-in/logical-models/data-models-page.component').then(
+        (m) => m.DataModelsPageComponent,
+      ),
+  },
+  {
     path: 'quick-search',
     loadComponent: () =>
       import('../quick-search/quick-search-page.component').then(
@@ -88,6 +108,10 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.QuickSearchPageComponent,
       ),
   },
+  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(path => ({
+    path,
+    loadComponent: () => import('../pages/project-database/project-database.component').then(m => m.ProjectDatabaseComponent),
+  })),
   {
     path: 'browser-db/:connectionId/table/:table',
     loadComponent: () =>
@@ -101,6 +125,21 @@ export const datatugProjectRoutes: Routes = [
       import('../pages/project-browser-db/project-browser-db.component').then(
         (m) => m.ProjectBrowserDbComponent,
       ),
+  },
+  {
+    path: 'watch/new',
+    loadComponent: () =>
+      import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
+  },
+  {
+    path: 'watch/:watchId',
+    loadComponent: () =>
+      import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
+  },
+  {
+    path: 'watch',
+    loadComponent: () =>
+      import('../watch/watch-page.component').then((m) => m.WatchPageComponent),
   },
   {
     path: 'checks/:checkId',
@@ -192,11 +231,16 @@ export const datatugProjectRoutes: Routes = [
       ),
   },
   {
-    path: 'shipping',
+    path: 'sources/:sourceId',
     loadComponent: () =>
-      import('../shipping/shipping-workspace.component').then(
-        (m) => m.ShippingWorkspaceComponent,
+      import('../source-workspace/source-workspace-page.component').then(
+        (m) => m.SourceWorkspacePageComponent,
       ),
+  },
+  {
+    path: 'shipping',
+    pathMatch: 'full',
+    redirectTo: 'sources/shipping-working-copy',
   },
   {
     path: 'boards/new',
@@ -215,6 +259,7 @@ export const datatugProjectRoutes: Routes = [
   },
   {
     path: 'board',
+    pathMatch: 'full',
     redirectTo: 'boards',
   },
   {
@@ -225,11 +270,31 @@ export const datatugProjectRoutes: Routes = [
       ),
   },
   {
-    path: 'entities',
+    path: 'cards/new',
+    data: { newCard: true },
     loadComponent: () =>
-      import('../pages/signed-in/entities/entities-page.component').then(
-        (m) => m.EntitiesPageComponent,
-      ),
+      import('../cards/card-page.component').then((m) => m.CardPageComponent),
+  },
+  {
+    path: 'card/:cardId',
+    loadComponent: () =>
+      import('../cards/card-page.component').then((m) => m.CardPageComponent),
+  },
+  {
+    path: 'card',
+    pathMatch: 'full',
+    redirectTo: 'cards',
+  },
+  {
+    path: 'cards',
+    loadComponent: () =>
+      import('../cards/cards-page.component').then((m) => m.CardsPageComponent),
+  },
+  {
+    // Meanings is the one entity screen (a project's entity files and its meaning definitions in one list).
+    path: 'entities',
+    pathMatch: 'full',
+    redirectTo: 'meanings',
   },
   {
     path: 'new-entity',
@@ -247,6 +312,10 @@ export const datatugProjectRoutes: Routes = [
   },
   {
     path: 'env',
+    // Exact match only: `env/:environmentId/...` (the agent-link table, records and record pages) is a route of its
+    // own below. A prefix redirect would turn it into `environments/<id>/...`, which the project-wide `**` 404 now
+    // answers, so the real route would never be tried.
+    pathMatch: 'full',
     redirectTo: 'environments',
   },
   {
@@ -265,13 +334,44 @@ export const datatugProjectRoutes: Routes = [
   },
   {
     path: 'entity',
-    redirectTo: 'entities',
+    pathMatch: 'full',
+    redirectTo: 'meanings',
   },
   {
     path: 'env/:' + routingParamEnvironmentId,
     loadChildren: () =>
       import('./datatug-routing-proj-env').then(
         (m) => m.DatatugProjEnvRoutingModule,
+      ),
+  },
+  {
+    // A saved query the project does not have (a cold load of a mistyped or deleted query address): a friendly
+    // "query not found" instead of an empty editor. The guard is false whenever there is any doubt.
+    path: 'query',
+    canMatch: [savedQueryIsMissing],
+    data: { what: 'query' },
+    children: [
+      {
+        path: '**',
+        data: { what: 'query' },
+        loadComponent: () =>
+          import('./project-not-found-page.component').then(
+            (m) => m.ProjectNotFoundPageComponent,
+          ),
+      },
+    ],
+  },
+  {
+    // Guided challenge mode: the existing query page, with an explicit
+    // training context and a page-scoped coordinator. The URL carries the
+    // immutable challenge revision; `?commit=<40-hex>` pins the project bytes.
+    // There is deliberately no business challenge id in shared components.
+    path: 'challenge/:challengeId/v/:revision',
+    data: { challenge: true },
+    providers: [ChallengePageCoordinator],
+    loadComponent: () =>
+      import('../queries/query/page/query-page.component').then(
+        (m) => m.QueryPageComponent,
       ),
   },
   {
@@ -362,6 +462,18 @@ export const datatugProjectRoutes: Routes = [
       ),
   },
   ...(ENABLE_EMPTY_SHELL_PAGES ? emptyShellProjectRoutes : []),
+  // Ordinary /1 walkthrough: the declaration is read from this project by its
+  // exact path; neither page opens a target or runs SQL/Check.
+  ...walkthroughRoutes,
+  {
+    // Any other address inside a project: a friendly 404 with a way back to its Boards and Queries, instead of
+    // NG04002 and the crash-report dialog. Last on purpose; every page above is tried first.
+    path: '**',
+    loadComponent: () =>
+      import('./project-not-found-page.component').then(
+        (m) => m.ProjectNotFoundPageComponent,
+      ),
+  },
 ];
 
 // The session ID is a real Ionic stack ID. Legacy project/query addresses remain
@@ -376,8 +488,12 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'search-schema/:dbModelId',
       'board/:board',
       'boards',
-      'entities',
       'entity/:entityId',
+      'meanings',
+      'meanings/new-entity',
+      'meanings/entity',
+      'meanings/new-field',
+      'meanings/field',
       'env/:environmentId',
       'query',
       'queries',
@@ -388,6 +504,12 @@ export const sessionWorkspacePages: Routes = datatugProjectRoutes.filter(
       'detective/:caseId',
     ].includes(route.path ?? ''),
 );
+// Meanings is the one entity screen here too: the old `entities` address resolves inside a session.
+sessionWorkspacePages.push({
+  path: 'entities',
+  pathMatch: 'full',
+  redirectTo: 'meanings',
+});
 sessionWorkspacePages.push({
   path: 'invoice-overview',
   loadComponent: () =>
@@ -416,6 +538,24 @@ sessionWorkspacePages.push({
       (m) => m.SessionBagPageComponent,
     ),
 });
+datatugProjectRoutes.unshift(
+  {
+    path: 'work/new',
+    data: { newWork: true },
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
+  {
+    path: 'work/:workItemId',
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
+  {
+    path: 'work',
+    loadComponent: () =>
+      import('../work/work-page.component').then((m) => m.WorkPageComponent),
+  },
+);
 datatugProjectRoutes.unshift({
   path: 'sessions',
   providers: [SessionWorkspaceService],
@@ -456,10 +596,38 @@ datatugProjectRoutes.unshift(
   {
     path: 'incidents',
     data: { section: 'incidents' },
-    loadComponent: () =>
-      import('../detective/public-demo-investigation-preview.component').then(
-        (m) => m.PublicDemoInvestigationPreviewComponent,
-      ),
+    children: [
+      {
+        path: 'new',
+        loadComponent: () =>
+          import('../pages/incidents/create/incident-create-page.component').then(
+            (m) => m.IncidentCreatePageComponent,
+          ),
+      },
+      {
+        path:
+          ':' + routingParamStoreId + '/:' + routingParamIncidentId + '/record',
+        loadComponent: () =>
+          import('../pages/incidents/record/incident-resolution-record-page.component').then(
+            (m) => m.IncidentResolutionRecordPageComponent,
+          ),
+      },
+      {
+        path: ':' + routingParamStoreId + '/:' + routingParamIncidentId,
+        loadComponent: () =>
+          import('../pages/incidents/detail/incident-detail-page.component').then(
+            (m) => m.IncidentDetailPageComponent,
+          ),
+      },
+      {
+        path: '',
+        pathMatch: 'full',
+        loadComponent: () =>
+          import('../pages/incidents/project-incidents-page.component').then(
+            (m) => m.ProjectIncidentsPageComponent,
+          ),
+      },
+    ],
   },
 );
 

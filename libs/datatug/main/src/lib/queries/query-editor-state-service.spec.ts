@@ -1,5 +1,5 @@
+import coreComparison from './testdata/core-v070-query-comparison.json';
 import { TestBed } from '@angular/core/testing';
-import { ErrorLogger } from '@sneat/core';
 import { defer, EMPTY, firstValueFrom, from, of, Subject } from 'rxjs';
 
 import { QueryEditorStateService } from './query-editor-state-service';
@@ -12,6 +12,7 @@ import {
   createHostedDemoDbQuery,
   withHostedDemoDbSource,
 } from './hosted-demo-db-query';
+import { provideMockErrorLogger } from '../testing/error-logger.spec-helper';
 
 it('clears private GitHub query state on the backend reauthorization authority event', () => {
   const project = {
@@ -27,7 +28,7 @@ it('clears private GitHub query state on the backend reauthorization authority e
   TestBed.configureTestingModule({
     providers: [
       QueryEditorStateService,
-      { provide: ErrorLogger, useValue: { logError: vi.fn(), logErrorHandler: vi.fn(() => vi.fn()) } },
+      provideMockErrorLogger(),
       {
         provide: QueriesService,
         useValue: {
@@ -60,13 +61,7 @@ describe('QueryEditorStateService', () => {
     TestBed.configureTestingModule({
       providers: [
         QueryEditorStateService,
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: QueriesService,
           useValue: { getQuery: vi.fn(), updateQuery: vi.fn() },
@@ -95,14 +90,14 @@ describe('QueryEditorStateService', () => {
     const original: IQueryDef = {
       id: 'chinook-invoice-author-draft-test',
       title: 'Invoice Author',
-      request: { queryType: QueryType.DTQL, text: 'from Invoice\nlimit 10' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from Invoice\nlimit 10' } as ITextQueryRequest,
     };
     const state = service.newQuery({
       id: original.id,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       def: original,
       request: {
-        queryType: QueryType.DTQL,
+        queryType: QueryType.TugQL,
         text: 'from Invoice\nlimit 3',
       } as ITextQueryRequest,
       revision: 'draft-base',
@@ -110,7 +105,7 @@ describe('QueryEditorStateService', () => {
     });
     const authorized: IQueryDef = {
       ...original,
-      request: { queryType: QueryType.DTQL, text: 'from Invoice\nlimit 100' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from Invoice\nlimit 100' } as ITextQueryRequest,
     };
 
     const opened = service.openAuthorizedQuery(original.id, authorized, undefined, {
@@ -120,7 +115,7 @@ describe('QueryEditorStateService', () => {
       unsupportedSaveReason: 'This query has fields the save API cannot preserve.',
     });
 
-    expect(opened.request?.queryType).toBe(QueryType.DTQL);
+    expect(opened.request?.queryType).toBe(QueryType.TugQL);
     expect((opened.request as { text?: string }).text).toBe('from Invoice\nlimit 3');
     expect(opened.def).toBe(original);
     expect(opened.revision).toBe('draft-base');
@@ -135,7 +130,7 @@ describe('QueryEditorStateService', () => {
     const definition: IQueryDef = {
       id: 'chinook-invoice-author-fresh-read-test',
       title: 'Invoice Author',
-      request: { queryType: QueryType.DTQL, text: 'from Invoice\nlimit 10' } as ITextQueryRequest,
+      request: { queryType: QueryType.TugQL, text: 'from Invoice\nlimit 10' } as ITextQueryRequest,
     };
 
     const opened = service.openAuthorizedQuery(definition.id, definition, undefined, {
@@ -157,7 +152,7 @@ describe('QueryEditorStateService', () => {
 });
 
 describe('QueryEditorStateService — hosted DemoDB query creation and save', () => {
-  it('creates a query with the complete selected DTQL/federation definition and marks it persisted', async () => {
+  it('creates a query with the complete selected TugQL/federation definition and marks it persisted', async () => {
     const project = {
       ref: { storeId: 'github.com', projectId: 'owner/repo' },
       summary: {
@@ -179,13 +174,7 @@ describe('QueryEditorStateService — hosted DemoDB query creation and save', ()
     TestBed.configureTestingModule({
       providers: [
         QueryEditorStateService,
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: QueriesService,
           useValue: { getQuery: vi.fn(), createQuery, updateQuery: vi.fn() },
@@ -203,7 +192,7 @@ describe('QueryEditorStateService — hosted DemoDB query creation and save', ()
       id: draft.id,
       title: draft.title,
       isNew: true,
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       def: draft,
       request: draft.request,
       federation: draft.federation,
@@ -214,7 +203,7 @@ describe('QueryEditorStateService — hosted DemoDB query creation and save', ()
     if (!savingState)
       throw new Error('Expected query draft while save is pending');
     const newerRequest = {
-      queryType: QueryType.DTQL,
+      queryType: QueryType.TugQL,
       text: 'from:\n  database: adventureworks\n  schema: Person\n  name: Person\n  alias: p\nlimit: 5\n',
     } as ITextQueryRequest;
     service.updateQueryState({
@@ -270,13 +259,7 @@ describe('QueryEditorStateService — GitHub public SQLite save', () => {
     TestBed.configureTestingModule({
       providers: [
         QueryEditorStateService,
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         {
           provide: QueriesService,
           useValue: {
@@ -338,7 +321,7 @@ describe('QueryEditorStateService — Space-owned saved SQL', () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({ providers: [
       QueryEditorStateService,
-      { provide: ErrorLogger, useValue: { logError: vi.fn(), logErrorHandler: vi.fn(() => vi.fn()) } },
+      provideMockErrorLogger(),
       { provide: QueriesService, useValue: {
         capabilities: () => of({ querySave: true }), saveRevision, branches,
         authorityDenied: () => EMPTY,
@@ -405,7 +388,7 @@ describe('QueryEditorStateService — loadQuery falls back to project_full when 
             {
               id: 'customer-invoices',
               title: 'Customer invoices',
-              type: 'DTQL',
+              type: 'TugQL',
               text: 'from:\n  name: Invoice\n  alias: i\n',
               parameters: [
                 {
@@ -448,13 +431,7 @@ describe('QueryEditorStateService — loadQuery falls back to project_full when 
     TestBed.configureTestingModule({
       providers: [
         QueryEditorStateService,
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         { provide: QueriesService, useValue: { getQuery: getQueryMock } },
         { provide: ProjectService, useValue: { getFull: getFullMock } },
         {
@@ -522,13 +499,7 @@ describe('QueryEditorStateService — loadQuery succeeds via the primary get_que
     TestBed.configureTestingModule({
       providers: [
         QueryEditorStateService,
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         { provide: QueriesService, useValue: { getQuery: getQueryMock } },
         { provide: ProjectService, useValue: { getFull: getFullMock } },
         {
@@ -586,7 +557,7 @@ describe('QueryEditorStateService — findQueryInProjectFull matches both id for
             {
               id: 'annual-report',
               title: 'Annual report',
-              type: 'DTQL',
+              type: 'TugQL',
               text: 'from:\n  name: Invoice\n  alias: i\n',
             },
           ],
@@ -595,7 +566,7 @@ describe('QueryEditorStateService — findQueryInProjectFull matches both id for
     },
   };
 
-  function setUp(getQueryMock: () => ReturnType<typeof throwErrorLike>) {
+  function setUp(getQueryMock: () => ReturnType<typeof throwErrorLike>, full: unknown = projectFullFixture) {
     const project = {
       ref: { storeId: 'localhost:8989', projectId: 'datatug-demo-project' },
       summary: {
@@ -604,19 +575,13 @@ describe('QueryEditorStateService — findQueryInProjectFull matches both id for
         access: 'public' as const,
       },
     };
-    const getFullMock = vi.fn(() => from(Promise.resolve(projectFullFixture)));
+    const getFullMock = vi.fn(() => from(Promise.resolve(full)));
 
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       providers: [
         QueryEditorStateService,
-        {
-          provide: ErrorLogger,
-          useValue: {
-            logError: vi.fn(),
-            logErrorHandler: vi.fn(() => vi.fn()),
-          },
-        },
+        provideMockErrorLogger(),
         { provide: QueriesService, useValue: { getQuery: getQueryMock } },
         { provide: ProjectService, useValue: { getFull: getFullMock } },
         {
@@ -631,6 +596,16 @@ describe('QueryEditorStateService — findQueryInProjectFull matches both id for
     return { project, getFullMock };
   }
 
+  it('preserves the Core70 comparison declaration and schema on the legacy project-full fallback', async () => {
+    setUp(() => throwErrorLike('missing direct read'), { queries: { folders: [{ id: 'archive', items: [{ ...coreComparison, id: 'comparison-fallback' }, { ...coreComparison, id: 'comparison-tugql', type: 'TugQL' }] }] } });
+    const service = TestBed.inject(QueryEditorStateService);
+    service.openQuery('archive/comparison-fallback');
+    await Promise.resolve(); await Promise.resolve();
+    expect(service.getQueryState('archive/comparison-fallback')?.def).toMatchObject({ comparison: coreComparison.comparison, parameters: coreComparison.parameters, recordsets: coreComparison.recordsets });
+    service.openQuery('archive/comparison-tugql');
+    await Promise.resolve(); await Promise.resolve();
+    expect(service.getQueryState('archive/comparison-tugql')?.def?.request.queryType).toBe('TugQL');
+  });
   it('matches the bare id', async () => {
     const getQueryMock = vi.fn(() => throwErrorLike('boom'));
     setUp(getQueryMock);
@@ -663,3 +638,44 @@ function throwErrorLike(message: string) {
   // match real HTTP error timing — see this describe block's own test.
   return defer(() => Promise.reject(new Error(message)));
 }
+
+describe('QueryEditorStateService — a GitHub project query that cannot be read', () => {
+  const ID = 'customers/rate-limited-invoices';
+
+  it('keeps the failure on the query (no project_full fallback, no toast) and clears it on reload', async () => {
+    const project = {
+      ref: { storeId: 'github.com', projectId: 'demo-repo@datatug@demo-project-1' },
+      summary: { id: 'demo', title: 'Demo', access: 'public' as const },
+    };
+    const limited = new Error('GitHub API rate limit reached for this browser');
+    const answers: (() => unknown)[] = [
+      () => {
+        throw limited;
+      },
+      () => ({ id: 'rate-limited-invoices', title: 'Invoices', request: { queryType: QueryType.SQL, text: 'select 1' } }),
+    ];
+    const getQueryMock = vi.fn(() => defer(async () => (answers.shift() as () => unknown)()));
+    const getFullMock = vi.fn();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        QueryEditorStateService,
+        provideMockErrorLogger(),
+        { provide: QueriesService, useValue: { getQuery: getQueryMock } },
+        { provide: ProjectService, useValue: { getFull: getFullMock } },
+        { provide: DatatugNavContextService, useValue: { currentProject: of(project), currentEnv: of(undefined) } },
+      ],
+    });
+    const service = TestBed.inject(QueryEditorStateService);
+    service.openQuery(ID);
+    await new Promise((r) => setTimeout(r));
+    expect(getFullMock).not.toHaveBeenCalled();
+    expect(service.getQueryState(ID)).toMatchObject({ isLoading: false, loadError: limited });
+
+    service.reloadQuery(ID);
+    await new Promise((r) => setTimeout(r));
+    const state = service.getQueryState(ID);
+    expect(state?.loadError).toBeUndefined();
+    expect(state?.def?.title).toBe('Invoices');
+  });
+});
