@@ -1461,7 +1461,8 @@ export class BoardWidgetComponent {
             project: JSON.stringify(ref),
             environment: context?.environment,
             securityContextId: context?.securityContextId,
-            executionTarget,
+            // Board-level target only: a per-card target would make a board store clear and abort siblings.
+            executionTarget: context?.executionTarget,
             runtimeBinding: context?.runtimeBinding,
           })
         : JSON.stringify({
