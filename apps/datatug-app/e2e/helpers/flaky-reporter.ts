@@ -1,5 +1,6 @@
 import { appendFileSync } from 'node:fs';
 import type { Reporter, TestCase } from '@playwright/test/reporter';
+import { ciWarning } from './ci-warning';
 
 /** One line naming the project too: the same test can flake in one browser only. Exported for its unit test. */
 export function flakyLine(test: Pick<TestCase, 'location' | 'titlePath'>): string {
@@ -21,7 +22,7 @@ export default class FlakyReporter implements Reporter {
     if (test.outcome() !== 'flaky') return;
     const line = flakyLine(test);
     // No comma or colon in the title: they delimit workflow command properties.
-    console.log(`::warning title=Flaky test (needed its retry)::${line}`);
+    ciWarning('Flaky test (needed its retry)', line);
     const summary = process.env['GITHUB_STEP_SUMMARY'];
     if (!summary) return;
     try {

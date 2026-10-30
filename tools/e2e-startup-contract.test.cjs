@@ -74,7 +74,6 @@ test('startup target builds first and starts only the owned preview within exist
   assert.equal(setup.uses, 'actions/download-artifact@v7');
   assert.equal(setup.with.name, 'datatug-app-e2e-optimized');
   assert.equal(diagnostic['timeout-minutes'], 2);
-  assert.equal(diagnostic['continue-on-error'], true, 'evidence must not gate: it asserts nothing about the product');
   assert.equal(diagnostic.run, 'pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache --excludeTaskDependencies');
   const expression = diagnostic.if.match(/^\$\{\{([\s\S]*)\}\}$/)?.[1];
   assert.ok(expression);

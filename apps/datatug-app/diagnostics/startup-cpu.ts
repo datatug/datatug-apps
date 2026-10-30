@@ -87,8 +87,21 @@ export function numericProjection(input: NumericRecord): NumericRecord | undefin
 /** Why reduceProfile refused a profile, as a number: the profile itself is never exposed. 0 means it did not refuse. */
 export const PROFILE_REJECTION = {
   notAnObject: 1, badNodes: 2, missingSamples: 3, noSamples: 4, tooManySamples: 5, deltaCountMismatch: 6, badTimes: 7,
-  badNode: 8, badSample: 9, unsafeTotal: 10, samplesExceedDuration: 11,
+  badNode: 8, unknownSampleNode: 9, badTimeDelta: 10, unsafeTotal: 11, samplesExceedDuration: 12,
 } as const;
+
+/**
+ * The statuses that fail the diagnostic. Chromium intermittently returns a profile reduceProfile refuses, though the page
+ * loaded normally (four red runs on 2026-10-30), so a refusal with a recorded reason is a warning: its case closes the
+ * page, which leaves later cases skipped (4). Every other non-zero status stays a truthful failure.
+ */
+export function failingStatuses(records: readonly NumericRecord[]): number[] {
+  const refused = records.findIndex(({ status, profileRejection }) => status === 2 && Number(profileRejection) > 0);
+  if (refused < 0) return records.map(({ status }) => status).filter((status) => status !== 0);
+  const before = records.slice(0, refused).map(({ status }) => status).filter((status) => status !== 0);
+  const after = records.slice(refused + 1).map(({ status }) => status).filter((status) => status !== 4);
+  return [...before, ...after];
+}
 
 export function reduceProfile(input: unknown, origin: string): NumericRecord {
   const result = blankRecord(0);
@@ -116,7 +129,8 @@ export function reduceProfile(input: unknown, origin: string): NumericRecord {
   for (let i = 0; i < profile.samples.length; i++) {
     const category = frames.get(profile.samples[i]);
     const delta = profile.timeDeltas[i];
-    if (!category || !Number.isFinite(delta) || delta < 0) return reject(PROFILE_REJECTION.badSample);
+    if (!category) return reject(PROFILE_REJECTION.unknownSampleNode);
+    if (!Number.isFinite(delta) || delta < 0) return reject(PROFILE_REJECTION.badTimeDelta);
     total += delta;
     if (!Number.isSafeInteger(total)) return reject(PROFILE_REJECTION.unsafeTotal);
     totals[category] += delta;

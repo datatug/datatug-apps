@@ -14,16 +14,21 @@ const fake = (outcome: string, title = 'a test') =>
 
 let directory: string;
 let original: string | undefined;
+let originalWorkspace: string | undefined;
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'flaky-reporter-'));
   original = process.env['GITHUB_STEP_SUMMARY'];
   process.env['GITHUB_STEP_SUMMARY'] = join(directory, 'summary.md');
+  originalWorkspace = process.env['GITHUB_WORKSPACE'];
+  delete process.env['GITHUB_WORKSPACE'];
 });
 
 afterEach(() => {
   if (original === undefined) delete process.env['GITHUB_STEP_SUMMARY'];
   else process.env['GITHUB_STEP_SUMMARY'] = original;
+  if (originalWorkspace === undefined) delete process.env['GITHUB_WORKSPACE'];
+  else process.env['GITHUB_WORKSPACE'] = originalWorkspace;
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -46,6 +51,15 @@ test('a flaky test becomes a warning and a summary line naming its project', () 
   assert.equal(
     readFileSync(join(directory, 'summary.md'), 'utf8'),
     '- Flaky: `[chromium] apps/datatug-app/e2e/a.spec.ts:7 a group › a test`\n',
+  );
+});
+
+test('in CI the warning goes to the file the workflow prints unprefixed', () => {
+  process.env['GITHUB_WORKSPACE'] = directory;
+  assert.deepEqual(printed('flaky'), []);
+  assert.equal(
+    readFileSync(join(directory, 'coverage/ci-warnings.txt'), 'utf8'),
+    '::warning title=Flaky test (needed its retry)::[chromium] apps/datatug-app/e2e/a.spec.ts:7 a group › a test\n',
   );
 });
 
