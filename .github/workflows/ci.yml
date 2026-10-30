@@ -143,7 +143,7 @@ jobs:
             pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
             merge_group) base="$GROUP_BASE"; head="$GROUP_HEAD" ;;
             push)
-              # A merge on a verified parent, of a tree a fully green pull request run tested, has nothing left to test.
+              # A merge on a verified parent, of a tree a pull request run that passed deploy-gate tested, has nothing left to test.
               verified="$(python3 .github/scripts/pr-verdict.py "$GITHUB_SHA")"
               if [ -n "$verified" ]; then
                 echo "::notice::Same tree as tested by CI run $verified, on a verified parent; reusing its verdict."
