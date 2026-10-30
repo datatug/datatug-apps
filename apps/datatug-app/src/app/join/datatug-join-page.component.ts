@@ -155,10 +155,20 @@ type JoinPageState =
 
                 @if (refusal(); as refused) {
                   @if (refused.reason === 'plan_required') {
+                    <!-- join_eligibility has no side effects, so its refusal leaves the invite pending. A join_project
+                         refusal can come after the server claimed the invite, which spends it (datatug/backend#130),
+                         and the page cannot tell which: its words hold for both. -->
                     <p role="status" data-testid="join-upgrade">
-                      Joining needs a Pro plan: yours, or your friend's with
-                      room for one more collaborator. Nothing has changed, and
-                      your invite stays valid after you upgrade.
+                      @if (refusedAtJoin()) {
+                        Joining needs a Pro plan: yours, or your friend's with
+                        room for one more collaborator. You have not joined.
+                        Upgrade, then ask for a new invite link if this one no
+                        longer works.
+                      } @else {
+                        Joining needs a Pro plan: yours, or your friend's with
+                        room for one more collaborator. Nothing has changed,
+                        and your invite stays valid after you upgrade.
+                      }
                     </p>
                     @if (refused.upgradeUrl) {
                       <ion-button
@@ -247,6 +257,8 @@ export class DatatugJoinPageComponent {
       ? joinPageRefusal(eligibility)
       : undefined;
   });
+  /** The refusal came from `join_project`, which may have spent the invite, not from the side-effect-free check. */
+  protected readonly refusedAtJoin = computed(() => !!this.joinRefusal());
   protected readonly heading = computed(() => {
     const title = this.eligibility()?.title;
     return title
