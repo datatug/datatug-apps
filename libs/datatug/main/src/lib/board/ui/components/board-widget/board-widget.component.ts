@@ -1192,16 +1192,20 @@ export class BoardWidgetComponent {
       this.unsupportedReason()
     )
       return;
-    if (
+    const needsRuntime =
       !this.browserFixtureTarget() &&
       !this.definition()?.federation &&
       !isSavedPublicChartQueryId(queryId) &&
       this.definition()?.request.queryType !== QueryType.SQL &&
       this.selectedRuntimeId() === 'snapshot' &&
       (!this.boardContext()?.executionTarget ||
-        this.boardContext()?.executionTarget?.kind === 'browser-sqlite') &&
-      !(await this.readsBrowserFirestore(ref, this.definition()))
-    ) {
+        this.boardContext()?.executionTarget?.kind === 'browser-sqlite');
+    const startGeneration = this.generation;
+    const browserFirestore =
+      needsRuntime && (await this.readsBrowserFirestore(ref, this.definition()));
+    // The inputs may have changed during the catalog read: this run no longer applies.
+    if (this.generation !== startGeneration || this.running()) return;
+    if (needsRuntime && !browserFirestore) {
       this.runError.set(
         'Choose an open working copy to run this structured query.',
       );
@@ -1370,7 +1374,9 @@ export class BoardWidgetComponent {
         throw new Error(
           'This saved query changed. Reopen the board before running it.',
         );
-      const executionTarget = this.effectiveExecutionTarget();
+      const executionTarget: QueryRuntimeTarget | undefined = browserFirestore
+        ? { kind: 'browser-firestore' }
+        : this.effectiveExecutionTarget();
       // Applied evidence belongs to hosted runs; a browser-fixture widget ignores the hosted board's selection.
       const selection = this.browserFixtureTarget() ? undefined : context?.evidenceSelection;
       const hosted =

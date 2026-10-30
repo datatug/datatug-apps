@@ -1253,6 +1253,20 @@ describe('BoardWidgetComponent', () => {
     fixture.detectChanges();
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
     expect(fixture.componentInstance.runError()).toBeFalsy();
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
+    readsBrowserFirestore.mockReset();
+  });
+
+  it('runs a Firestore card on a browser SQLite board with its own target', async () => {
+    configureShowcase();
+    getQuery.mockReturnValue(of({ id: publicQueryId, title: 'My user record', connectionId: 'datatug',
+      request: { queryType: QueryType.TugQL, text: 'from users' } }));
+    readsBrowserFirestore.mockResolvedValue(true);
+    run.mockResolvedValue(countryResult());
+    fixture.componentRef.setInput('boardContext', { executionTarget: { kind: 'browser-sqlite' } });
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ target: { kind: 'browser-firestore' } });
     readsBrowserFirestore.mockReset();
   });
 
