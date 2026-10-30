@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import type { TugQLResolved } from '@dalgo/core';
+import { FirestoreTugQLRefusedError } from '@dalgo/firestore/tugql';
 import { Firestore } from 'firebase/firestore';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -141,6 +142,7 @@ describe('BrowserFirestoreQueryService', () => {
     await service.execute(
       ...query('from users\nwhere __key__ = @SneatUserID\n'),
     );
+    expect(run).toHaveBeenCalledOnce();
     const options = run.mock.calls[0]?.[2] as Record<string, unknown>;
     expect(options).not.toHaveProperty('allowInMemoryEvaluation');
   });
@@ -148,15 +150,25 @@ describe('BrowserFirestoreQueryService', () => {
   it('explains a query the adapter refuses to evaluate in memory', async () => {
     const { service, run } = setup();
     run.mockRejectedValueOnce(
-      Object.assign(new Error('refused'), {
-        code: 'in_memory_evaluation',
-        path: 'where',
-        reason: 'OR',
-      }),
+      new FirestoreTugQLRefusedError('in_memory_evaluation', 'where', 'OR'),
     );
     await expect(
       service.execute(...query('from users\nwhere a = 1 or b = 2\n')),
     ).rejects.toThrow(/cannot run as a single Firestore query \(OR\)/u);
+  });
+
+  it('explains a query whose LIMIT and OFFSET exceed the row budget', async () => {
+    const { service, run } = setup();
+    run.mockRejectedValueOnce(
+      new FirestoreTugQLRefusedError(
+        'query_limit',
+        'limit',
+        'LIMIT + OFFSET exceeds 1000',
+      ),
+    );
+    await expect(
+      service.execute(...query('from users\nlimit 995\noffset 10\n')),
+    ).rejects.toThrow(/reads more than 1000 rows/u);
   });
 
   it('substitutes the personal space into the collection path', async () => {

@@ -143,6 +143,10 @@ export class BrowserFirestoreQueryService {
         throw new QueryDispatchError(
           `This query cannot run as a single Firestore query (${String((error as { reason?: unknown }).reason ?? 'unsupported shape')}).`,
         );
+      if (code === 'query_limit')
+        throw new QueryDispatchError(
+          `This query reads more than ${BROWSER_FIRESTORE_MAX_ROWS} rows; lower its LIMIT or OFFSET.`,
+        );
       throw error;
     }
     request.signal?.throwIfAborted();
