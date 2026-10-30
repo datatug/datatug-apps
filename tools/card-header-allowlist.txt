@@ -13,7 +13,6 @@ libs/datatug/main/src/lib/agent-links/table-metadata/table-metadata.component.ts
 libs/datatug/main/src/lib/agent-links/table-record/table-record.page.html: 3
 libs/datatug/main/src/lib/agent-links/table-records/table-records.page.html: 2
 libs/datatug/main/src/lib/board/ui/components/board-card/board-card.component.html: 1
-libs/datatug/main/src/lib/components/project/project-menu/project-menu.component.html: 1
 libs/datatug/main/src/lib/detective/detective-ai-panel.component.html: 2
 libs/datatug/main/src/lib/detective/scenario-detail-page.component.html: 3
 libs/datatug/main/src/lib/menu/datatug-menu.component.html: 3
@@ -26,7 +25,6 @@ libs/datatug/main/src/lib/pages/home/my-stores/my-stores.component.html: 1
 libs/datatug/main/src/lib/pages/incidents/detail/incident-detail-page.component.html: 5
 libs/datatug/main/src/lib/pages/incidents/detail/incident-read-panels.component.html: 7
 libs/datatug/main/src/lib/pages/incidents/record/incident-resolution-record-page.component.html: 5
-libs/datatug/main/src/lib/pages/signed-in/chat/chat-page.component.html: 1
 libs/datatug/main/src/lib/pages/signed-in/db-schema/db-model-page.component.html: 2
 libs/datatug/main/src/lib/pages/signed-in/dbserver/dbserver-page.component.html: 3
 libs/datatug/main/src/lib/pages/signed-in/demo-db-sandbox/demo-db-sandbox-page.component.ts: 6

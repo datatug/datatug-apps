@@ -224,6 +224,8 @@ test('CLI chat deep link restores, sends, and follows terminal updates', async (
   await expect(resultCard.getByText('Customers → main.Orders')).toBeVisible();
   await resultCard.getByRole('button', { name: 'Join table' }).click();
   await expect(page.getByText('JOIN applied.')).toBeVisible();
+  // The left panel opens on Chats on this page; the project's pages are under Menu.
+  await page.locator('sneat-datatug-project-menu ion-segment-button[value="project"]').click();
   await expect(page.getByRole('navigation', { name: 'menu' }).getByText('Chat', { exact: true })).toBeVisible();
   const projectSelectionText = page.locator(
     'sneat-datatug-menu-project-selector ion-select[label="Project"] .select-text',
