@@ -98,7 +98,7 @@ function editFromValue(value: DetectiveInputValue): InputEdit {
   selector: 'ion-button[sneatNativeAriaExpanded]',
   standalone: true,
 })
-class NativeAriaExpandedDirective {
+export class NativeAriaExpandedDirective {
   readonly sneatNativeAriaExpanded = input(false);
   readonly sneatNativeAriaControls = input.required<string>();
   private readonly host =
