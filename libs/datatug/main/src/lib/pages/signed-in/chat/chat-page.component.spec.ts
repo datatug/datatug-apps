@@ -447,6 +447,8 @@ describe('ChatPageComponent failed turns', () => {
     component.onQuestionEnter(shift as unknown as Event);
     expect(shift.preventDefault).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
+    component.onQuestionEnter({ isComposing: true, preventDefault: vi.fn() } as unknown as Event);
+    expect(submit).not.toHaveBeenCalled();
     const enter = { shiftKey: false, preventDefault: vi.fn() };
     component.onQuestionEnter(enter as unknown as Event);
     expect(enter.preventDefault).toHaveBeenCalled();

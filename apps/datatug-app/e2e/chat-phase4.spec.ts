@@ -168,6 +168,7 @@ test('Bookmarks migrate, preserve scoped snapshots, and support cross-session fo
   expect(followupContext).not.toContain('Luís');
 
   await page.locator('sneat-datatug-chats-menu ion-item').filter({ hasText: 'Show 10 customers' }).first().click();
+  await expect(page.getByTestId('chat-session-title')).toHaveText('Show 10 customers');
   await page.getByRole('button', { name: 'Chat session actions', exact: true }).click();
   await page.locator('.session-action-menu:visible').getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();

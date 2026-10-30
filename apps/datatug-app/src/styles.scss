@@ -516,7 +516,6 @@ sneat-datatug-chat-page {
     }
   }
 
-
   // One block inside the footer toolbar: iOS lays a toolbar's children out in a row, which squeezed the
   // status text, the composer and the status bar into three narrow columns on phones.
   .composer-body {
@@ -533,20 +532,11 @@ sneat-datatug-chat-page {
     min-width: 0;
   }
 
-
-
-
-
-
   .composer-hint {
     color: var(--dt-text-muted);
     font-size: 0.85rem;
     margin: 0 0 0.4rem;
   }
-
-
-
-
 
   @media (max-width: 540px) {
     .workspace-panel {
@@ -556,24 +546,6 @@ sneat-datatug-chat-page {
       max-width: none;
       min-width: 0;
       resize: none;
-    }
-
-    .composer-grid ion-row {
-      flex-wrap: wrap;
-    }
-
-    // The question takes the whole first line; Chat settings and Send share the next one.
-    .composer-question {
-      flex: 1 1 100%;
-      max-width: 100%;
-    }
-
-    .composer-settings {
-      flex: 1 1 0;
-    }
-
-    .composer-send ion-button {
-      min-width: 0;
     }
   }
 }

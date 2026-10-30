@@ -9,7 +9,7 @@ import { AgGridReadyDirective } from '@datatug/ag-grid';
 import { AgGridAngular } from 'ag-grid-angular';
 import { type CellClickedEvent, type ColDef, type SelectionChangedEvent } from 'ag-grid-community';
 import {
-  IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonChip, IonContent, IonItemDivider, IonList, IonFooter, IonHeader,
+  IonAlert, IonButton, IonButtons, IonCard, IonCardContent, IonChip, IonContent, IonItemDivider, IonFooter, IonHeader,
   IonPopover, IonIcon, IonInput, IonItem, IonLabel, IonMenuButton, IonModal,
   IonSelect, IonSelectOption, IonSegment, IonSegmentButton, IonSpinner, IonText, IonTextarea, IonTitle, IonToast, IonToolbar,
 } from '@ionic/angular';
@@ -65,7 +65,7 @@ export function providerPresetFromKey(apiKey: string): 'Anthropic' | 'OpenAI' | 
   return undefined;
 }
 
-const phoneQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 540px)') : undefined;
+const phoneQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 540px)') : undefined;
 const pendingQuestionKey = 'datatug.chat.pendingQuestion';
 const pendingQuestionMaxAgeMs = 30 * 60 * 1000;
 
@@ -119,7 +119,7 @@ const contextIcons: Record<ChatContextKind, string> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     FormsModule, DecimalPipe, NgTemplateOutlet, AgGridAngular, AgGridReadyDirective, IonHeader, IonToolbar, IonButtons, IonMenuButton,
-    IonTitle, IonContent, IonCard, IonCardContent, IonChip, IonItemDivider, IonFooter, IonList, IonModal,
+    IonTitle, IonContent, IonCard, IonCardContent, IonChip, IonItemDivider, IonFooter, IonModal,
     IonSelect, IonSelectOption, IonPopover, IonIcon, IonInput, IonButton, IonItem, IonLabel, IonText,
     IonSpinner, IonSegment, IonSegmentButton, IonTextarea, IonToast, IonAlert, SneatDatatugPageTitleComponent, RouterLink,
   ],
@@ -269,11 +269,11 @@ export class ChatPageComponent {
   private readonly contextBlocked = computed(() =>
     ((this.managed() || !this.demoProject() || !!this.connectionId()) && (!this.projectContext() || !this.connectionId()))
     || this.seedState() !== 'ready' || this.sessionState() !== 'ready' || this.submitting() || this.sessionBusy());
-  /** Asking never waits for AI setup: the setup card answers that send. */
-  /** The composer's phone layout moves the AI dropdown into the chip flow, so the template needs to know. */
   /** Attaching files is planned; until then the button says so. */
   readonly attachNoticeOpen = signal(false);
+  /** The composer's phone layout moves the AI dropdown into the chip flow, so the template needs to know. */
   readonly phone = signal(phoneQuery?.matches ?? false);
+  /** Asking never waits for AI setup: the setup card answers that send. */
   readonly sendDisabled = computed(() => !this.question().trim() || this.submitting() || (!this.aiNeedsSetup() && this.contextBlocked()));
   readonly providerChoice = signal(this.providers.selectedId() || '__managed__');
   readonly providerError = signal<string | undefined>(undefined);
@@ -575,7 +575,9 @@ export class ChatPageComponent {
 
   /** Enter sends; Shift+Enter starts a new line. */
   onQuestionEnter(event: Event): void {
-    if ((event as KeyboardEvent).shiftKey) return;
+    // Enter while composing confirms an IME candidate; it is not a request to send.
+    const key = event as KeyboardEvent;
+    if (key.shiftKey || key.isComposing || key.keyCode === 229) return;
     event.preventDefault();
     if (!this.sendDisabled()) void this.submit();
   }

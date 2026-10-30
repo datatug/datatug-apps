@@ -276,7 +276,7 @@
         <div class="composer-chips">
           @if (phone()) { <ng-container [ngTemplateOutlet]="aiSelect" /> }
           <ion-button class="composer-attach" size="small" fill="outline" aria-label="Attach" title="Attach" (click)="attachNoticeOpen.set(true)"><ion-icon [slot]="phone() ? 'icon-only' : 'start'" name="add-outline" aria-hidden="true" />@if (!phone()) { Attach }</ion-button>
-          <ion-chip class="context-chip database-chip" outline role="button" tabindex="0" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)" (keydown.enter)="settingsOpen.set(true)">
+          <ion-chip class="context-chip database-chip" outline role="button" tabindex="0" aria-label="Chat settings" [title]="'Chat settings · ' + settingsSummary()" (click)="settingsOpen.set(true)" (keydown.enter)="settingsOpen.set(true)" (keydown.space)="$event.preventDefault(); settingsOpen.set(true)">
               <ion-icon name="server-outline" aria-hidden="true" /><ion-label>{{ settingsSummary() }}</ion-label>
             </ion-chip>
           @if (workspace().attachments.length) {
@@ -292,13 +292,13 @@
           }
         </div>
         <div class="composer-box">
-          <ion-textarea class="composer-question" aria-label="Ask about project data" [placeholder]="inputLocked() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="inputLocked()" [rows]="phone() ? 1 : 2" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keydown.enter)="onQuestionEnter($event)" />
+          <ion-textarea class="composer-question" aria-label="Ask about project data" [placeholder]="inputLocked() ? 'Choose AI above to get your answer' : 'Ask about this project’s data'" [disabled]="inputLocked()" enterkeyhint="send" [rows]="phone() ? 1 : 2" [value]="question()" (ionInput)="question.set($event.detail.value || '')" (keydown.enter)="onQuestionEnter($event)" />
           @if (!phone()) { <div class="composer-provider"><ng-container [ngTemplateOutlet]="aiSelect" /></div> }
           <ion-button class="composer-send" fill="solid" color="primary" aria-label="Send" title="Send" [disabled]="sendDisabled()" (click)="submit()"><ion-icon slot="icon-only" name="send-outline" aria-hidden="true" /></ion-button>
         </div>
         @if (submitting() && (managed() || !demoProject() || connectionId())) { <ion-button fill="clear" size="small" (click)="cancelRequest()">Cancel request</ion-button> }
       </div>
-      <ion-toast [isOpen]="attachNoticeOpen()" message="Sorry, not implemented yet. Coming soon!" [duration]="3000" (didDismiss)="attachNoticeOpen.set(false)" />
+      <ion-toast [isOpen]="attachNoticeOpen()" message="Sorry, not implemented yet. Coming soon!" position="top" [duration]="3000" (didDismiss)="attachNoticeOpen.set(false)" />
       </div>
     </ion-toolbar>
   </ion-footer>

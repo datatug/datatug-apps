@@ -225,6 +225,35 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await expect(page.getByText('Show last 100 orders')).toHaveCount(0);
 });
 
+for (const [width, phone] of [[1280, false], [390, true]] as const) {
+  test(`composer layout at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
+    await waitForChatRoute(page);
+    const box = async (selector: string) => {
+      const found = await page.locator(`ion-footer ${selector}`).boundingBox();
+      if (!found) throw new Error(`${selector} has no layout box`);
+      return found;
+    };
+    await expect(page.locator('ion-footer .composer-send')).toBeVisible();
+    const [attach, database, dropdown, input, send] = await Promise.all(['.composer-attach', '.database-chip', '.provider-select', '.composer-question', 'ion-button.composer-send'].map(box));
+    expect(Math.abs(send.width - send.height)).toBeLessThanOrEqual(2);
+    if (phone) {
+      // The AI dropdown comes first, chips start on its line and Attach is last, all above the input.
+      expect(dropdown.x).toBeLessThan(database.x);
+      expect(database.x).toBeLessThan(attach.x);
+      expect(database.y + database.height).toBeLessThanOrEqual(input.y);
+      expect(input.height).toBeLessThanOrEqual(48);
+    } else {
+      // Attach leads the chips above the box; the box runs input, AI dropdown, Send.
+      expect(attach.x).toBeLessThan(database.x);
+      expect(attach.y + attach.height).toBeLessThanOrEqual(input.y);
+      expect(input.x + input.width).toBeLessThanOrEqual(dropdown.x);
+      expect(dropdown.x + dropdown.width).toBeLessThanOrEqual(send.x);
+    }
+  });
+}
+
 test('Attach says it is coming soon', async ({ page }) => {
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
   await waitForChatRoute(page);
