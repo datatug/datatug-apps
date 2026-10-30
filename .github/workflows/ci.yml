@@ -1067,13 +1067,23 @@ jobs:
 
       # Runs after acceptance: profiling cannot warm away its original cold startup.
       # The existing 30-minute job budget also bounds setup and evidence collection.
+      # Evidence, not a gate: this measures startup and asserts nothing about the product, only that the measurement came
+      # out valid, and Chromium intermittently returns a profile it refuses (four red runs on 2026-10-30, page load fine).
+      # A failure is a warning below, with the reason in numeric.json (profileRejection, see startup-cpu.ts).
       - name: Bounded development startup CPU evidence
+        id: startup-cpu
+        continue-on-error: true
         if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.app-bundle-e2e-optimized.result == 'success' && needs.preflight.outputs.mode == 'full' && steps.startup-preview-build.outcome == 'success' }}
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
         # The prebuilt bundle was just downloaded. Excluding the prerequisite avoids a build inside the deadline.
         run: pnpm nx run datatug-app:e2e-startup-cpu --skip-nx-cache --excludeTaskDependencies
+
+      - name: Warn about unusable startup CPU evidence
+        if: ${{ steps.startup-cpu.outcome == 'failure' }}
+        run: |
+          echo "::warning title=Startup CPU evidence unusable::$(jq -c '[.[] | {case, status, profileRejection}]' coverage/apps/datatug-startup-cpu/numeric.json 2>/dev/null || echo 'no numeric.json')"
 
       - name: Upload numeric startup CPU evidence
         if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.app-bundle-e2e-optimized.result == 'success' && needs.preflight.outputs.mode == 'full' }}
