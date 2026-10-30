@@ -15,7 +15,7 @@ on:
   # pull_request, merge_group and push. The one lane that needs a live third-party host (PostgreSQL through
   # cloud.openvaultdb.com) lives in e2e-postgres-ovdb.yml: manual or path-filtered, never required (see e2e/README.md
   # "Lane matrix").
-  # Manual runs allow the default CI checks and hosted Cloud Logging E2E lane.
+  # Manual runs allow the default CI checks, the hosted Cloud Logging E2E lane and the first-cloud-project lane.
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,10 @@ permissions:
 # (v0.109.0+). Bump it with the app; see apps/datatug-app/e2e/README.md "Bumping the pinned CLI tag".
 env:
   DATATUG_CLI_REF: v0.113.0
+  # The datatug-cloud commit e2e-first-cloud-project builds and runs: a full SHA, because that service is not versioned
+  # (no tags, no releases) and its main must not be able to turn this repository's CI red. Bump it deliberately, with the
+  # app change that needs it; a bump touches this file, so the lane runs on that pull request.
+  DATATUG_CLOUD_REF: ae26fc2ae5bc3d64da624cf272612d04bb780e86
 
 # Job guards use !cancelled() so normal cancellation can stop a superseded run.
 # Step cleanup/artifact guards keep their own independent failure policies.
@@ -347,8 +351,7 @@ jobs:
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm nx run datatug-main:typecheck-spec
 
-      # The opt-in whole-journey e2e (first-cloud-project-journey) needs a datatug-cloud binary to run, so CI only
-      # typechecks its spec and config.
+      # The job e2e-first-cloud-project runs this spec; this catches a type error on a lane pull request, which skips it.
       - name: nx typecheck-first-cloud-project-e2e app
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         run: pnpm nx run datatug-app:typecheck-first-cloud-project-e2e
@@ -405,6 +408,7 @@ jobs:
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mutate-demodb-guard.mjs
           node --test tools/public-ovdb-proxy.unit.cjs
           node --test tools/serve-datatug-preview.test.mjs
+          node --test tools/assert-playwright-report.test.mjs
           node --test tools/public-route-payload.test.cjs
           node --test tools/e2e-startup-contract.test.cjs
 
@@ -591,6 +595,207 @@ jobs:
         with:
           name: datatug-cloud-logs-e2e-results
           path: coverage/apps/datatug-cloud-logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The first DataTug Cloud project, whole journey (AC whole-journey-e2e), three plan variants: the real datatug-cloud
+  # service at DATATUG_CLOUD_REF against the Firebase Auth and Firestore emulators. The spec skips itself without
+  # DATATUG_CLOUD_BIN and Playwright then exits 0, so the last step requires exactly three passed tests. Its app build
+  # swaps in its own environment file, so the Angular dev server in its Playwright config builds it; no other job's
+  # output can stand in. See apps/datatug-app/e2e/README.md "First DataTug Cloud project".
+  e2e-first-cloud-project:
+    if: ${{ !cancelled() && needs.preflight.outputs.e2e != 'false' }}
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    needs: [preflight, build]
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    steps:
+      - name: Require successful metadata preflight
+        run: test '${{ needs.preflight.result }}' = success && test '${{ needs.build.result }}' = success
+      - name: Verified metadata-only change; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Verified SpecScore status-only change; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Backstop under the Playwright guard: every DemoDB host name is unreachable from this runner (see the action).
+      - name: Block DemoDB hosts
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/block-demodb
+
+      - name: Authenticate private Core artifact verification
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: core-artifact-token
+        uses: ./.github/actions/private-core-artifact
+        with:
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+
+      - name: Derive appropriate SHAs for base and head for nx affected commands
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' && github.event_name != 'workflow_dispatch' }}
+        uses: nrwl/nx-set-shas@v5
+
+      # Same scope as the affected e2e lanes, plus this file, which holds the datatug-cloud pin (nx does not see it).
+      # A manual run always runs. Every step below is gated on this answer, and the report check cannot pass without a run.
+      - name: Decide whether this change can affect the journey
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            run=true
+          elif [ -n "$(git diff --name-only "$NX_BASE" "$NX_HEAD" -- .github/workflows/ci.yml)" ]; then
+            run=true
+          else
+            projects="$(pnpm exec nx show projects --affected --base="$NX_BASE" --head="$NX_HEAD" --json)"
+            run="$(PROJECTS_JSON="$projects" node -e 'process.stdout.write(String(JSON.parse(process.env.PROJECTS_JSON).includes("datatug-app")))')"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = false ]; then
+            echo 'The app and the datatug-cloud pin are unchanged; the whole-journey e2e did not run.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Cache GitHub pin checkouts
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v6
+        with:
+          path: tmp/github-checkouts
+          key: github-pins-v1-${{ hashFiles('apps/datatug-app/e2e/github-pins.json', 'scripts/fetch-github-pins.mjs') }}
+
+      - name: Restore DemoDB fixtures
+        if: steps.scope.outputs.run == 'true'
+        id: demodb-fixtures
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: demodb-fixtures-v2-${{ hashFiles('libs/datatug/main/src/lib/queries/demo-sqlite-catalog.ts', 'scripts/fetch-demodb-fixtures.mjs') }}
+
+      - name: Install Playwright browsers
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium
+
+      - name: Set up Java for Firebase Auth and Firestore emulators
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # The binary is keyed on the pin, so a warm run needs no token, no Go and no compile.
+      - name: Restore datatug-cloud binary
+        if: steps.scope.outputs.run == 'true'
+        id: cloud-bin
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/datatug-cloud-bin
+          key: datatug-cloud-bin-v1-${{ env.DATATUG_CLOUD_REF }}
+
+      - name: Mint read-only DataTug token
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        id: datatug-read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23li26w131Kv6u3IdM
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+          owner: datatug
+          repositories: datatug-cloud,backend
+          permission-contents: read
+
+      # datatug-cloud's private module graph is most of sneat-co and changes with the pin, so this one is org-wide.
+      - name: Mint read-only Sneat modules token
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        id: sneat-read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: Iv23li26w131Kv6u3IdM
+          private-key: ${{ secrets.SNEAT_RELEASER_PRIVATE_KEY }}
+          owner: sneat-co
+          permission-contents: read
+
+      - name: Check out datatug-cloud at the pin
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: datatug/datatug-cloud
+          ref: ${{ env.DATATUG_CLOUD_REF }}
+          token: ${{ steps.datatug-read.outputs.token }}
+          path: tmp/datatug-cloud-src
+          persist-credentials: false
+
+      - name: Set up Go for datatug-cloud
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: tmp/datatug-cloud-src/go.mod
+          cache-dependency-path: tmp/datatug-cloud-src/go.sum
+
+      # The credentials live in this step's process environment only, never in a Git config or the journey's environment.
+      - name: Build datatug-cloud
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        working-directory: tmp/datatug-cloud-src
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: 'off'
+          GOPRIVATE: github.com/sneat-co,github.com/datatug/backend
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.datatug-read.outputs.token }}@github.com/datatug/backend.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/datatug/backend
+          GIT_CONFIG_KEY_1: url.https://x-access-token:${{ steps.sneat-read.outputs.token }}@github.com/sneat-co/.insteadOf
+          GIT_CONFIG_VALUE_1: https://github.com/sneat-co/
+        run: go build -trimpath -ldflags='-s -w' -o "$GITHUB_WORKSPACE/tmp/datatug-cloud-bin/datatug-cloud" ./cmd/datatug-cloud
+
+      - name: Save datatug-cloud binary
+        if: steps.scope.outputs.run == 'true' && steps.cloud-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/datatug-cloud-bin
+          key: ${{ steps.cloud-bin.outputs.cache-primary-key }}
+
+      - name: Run the first-cloud-project journey (real datatug-cloud)
+        if: steps.scope.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
+          DATATUG_CLOUD_BIN: ${{ github.workspace }}/tmp/datatug-cloud-bin/datatug-cloud
+        run: pnpm nx run datatug-app:e2e-first-cloud-project --skip-nx-cache
+
+      - name: Require all three journey variants to have passed, none skipped
+        if: steps.scope.outputs.run == 'true'
+        run: node tools/assert-playwright-report.mjs coverage/apps/datatug-first-cloud-project/report.json 3
+
+      - name: Save DemoDB fixtures
+        if: ${{ always() && steps.scope.outputs.run == 'true' && steps.demodb-fixtures.outputs.cache-hit != 'true' && hashFiles('tmp/demodb-fixtures/.complete') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/demodb-fixtures
+          key: ${{ steps.demodb-fixtures.outputs.cache-primary-key }}
+
+      - name: Print DemoDB request report
+        if: ${{ always() && steps.scope.outputs.run == 'true' }}
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/coverage/demodb-request-report-*.md)
+          if [ "${#reports[@]}" -eq 0 ]; then echo 'no DemoDB request report was written'; fi
+          for report in "${reports[@]}"; do echo "--- $report"; cat "$report"; done
+
+      - name: Upload first-cloud-project traces
+        if: ${{ failure() && steps.scope.outputs.run == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: first-cloud-project-e2e-results
+          path: coverage/apps/datatug-first-cloud-project
           if-no-files-found: ignore
           retention-days: 7
 
@@ -1346,6 +1551,7 @@ jobs:
       - journey
       - agent-links
       - e2e-cloud-logs
+      - e2e-first-cloud-project
     steps:
       - name: Require every gating lane
         env:
@@ -1353,7 +1559,7 @@ jobs:
         run: |
           set -euo pipefail
           bad=0
-          for lane in build test e2e-checkout e2e-app e2e-querydock e2e-query-mobile e2e-demo-sqlite e2e-demo-handoff e2e-browser-providers journey agent-links e2e-cloud-logs; do
+          for lane in build test e2e-checkout e2e-app e2e-querydock e2e-query-mobile e2e-demo-sqlite e2e-demo-handoff e2e-browser-providers journey agent-links e2e-cloud-logs e2e-first-cloud-project; do
             result="$(jq -r --arg l "$lane" '.[$l].result // "missing"' <<<"$NEEDS_JSON")"
             if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then
               echo "ok      $lane: $result"

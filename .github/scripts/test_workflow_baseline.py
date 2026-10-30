@@ -275,8 +275,9 @@ class WorkflowCancellationTest(unittest.TestCase):
         )}
         expected.update({"build": "", "test": "",
             "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
+            "e2e-first-cloud-project": " && needs.preflight.outputs.e2e != 'false'",
             "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
-        self.assertEqual(len(expected), 13)
+        self.assertEqual(len(expected), 14)
         for name, suffix in expected.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
@@ -292,7 +293,7 @@ class WorkflowCancellationTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
             "preflight", "build", "test", "e2e-checkout", "e2e-app", "e2e-querydock",
             "e2e-query-mobile", "e2e-demo-sqlite", "e2e-demo-handoff", "journey",
-            "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
+            "agent-links", "e2e-cloud-logs", "e2e-browser-providers", "e2e-first-cloud-project",
         })
         self.assertIn('if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then', gate)
         self.assertIn('bad=1', gate)

@@ -43,7 +43,18 @@ export default defineConfig({
   // pinned local fixture (scripts/fetch-demodb-fixtures.mjs); Run uses the app's bundled browserFixture.
   // Without DATATUG_CLOUD_BIN the spec skips, so nothing is fetched: no DemoDB fixtures and no GitHub pins.
   globalSetup: cloudBin ? './e2e/helpers/demodb-fixtures-setup.ts' : undefined,
-  reporter: [['list'], demodbReporter],
+  // The JSON report is what CI's lane reads: Playwright exits 0 when the spec skips itself (tools/assert-playwright-report.mjs).
+  reporter: [
+    ['list'],
+    [
+      'json',
+      {
+        outputFile:
+          '../../coverage/apps/datatug-first-cloud-project/report.json',
+      },
+    ],
+    demodbReporter,
+  ],
   use: {
     // localhost, not 127.0.0.1: datatug-cloud admits any http://localhost:<port> origin (sneat-go-core
     // security.VerifyOrigin), and the emulator build still sends Sneat and DataTug calls to 127.0.0.1:8090.
