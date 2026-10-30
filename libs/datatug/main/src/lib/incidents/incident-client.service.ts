@@ -260,7 +260,7 @@ function requireCompareResult(value: unknown): CompareResult {
   ) {
     throw new Error('Invalid compare response.');
   }
-  return value as CompareResult;
+  return value as unknown as CompareResult;
 }
 
 function requireCompareRowsPage(value: unknown): CompareRowsPage {
@@ -271,7 +271,7 @@ function requireCompareRowsPage(value: unknown): CompareRowsPage {
   ) {
     throw new Error('Invalid compare rows response.');
   }
-  return value as CompareRowsPage;
+  return value as unknown as CompareRowsPage;
 }
 
 function decodeIncidentStream(response: string): IncidentStreamItem[] {
