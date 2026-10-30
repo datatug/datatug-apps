@@ -1461,9 +1461,8 @@ export class BoardWidgetComponent {
             project: JSON.stringify(ref),
             environment: context?.environment,
             securityContextId: context?.securityContextId,
-            // The board's target, not a card's own: a board-scoped store clears itself, aborting
-            // running cards, when the scope changes, and the key already identifies the query.
-            executionTarget: this.effectiveExecutionTarget(),
+            // Board-level target only: a per-card target would make a board store clear and abort siblings.
+            executionTarget: context?.executionTarget,
             runtimeBinding: context?.runtimeBinding,
           })
         : JSON.stringify({
