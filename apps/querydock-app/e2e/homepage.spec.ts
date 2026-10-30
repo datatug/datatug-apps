@@ -553,7 +553,7 @@ async function exported(page: Page) {
   if (opened) await options.locator('summary').click();
   const pending = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const stream = await (await pending).createReadStream();
   if (!stream) throw new Error('Missing download');

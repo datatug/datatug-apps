@@ -54,7 +54,7 @@ async function downloaded(page: Page, imported = false) {
   const pending = page.waitForEvent('download');
   await page
     .getByRole('button', {
-      name: imported ? 'Download imported fiddle JSON' : 'Download fiddle JSON',
+      name: imported ? 'Download imported fiddle JSON' : 'Download snippet JSON',
       exact: true,
     })
     .click();

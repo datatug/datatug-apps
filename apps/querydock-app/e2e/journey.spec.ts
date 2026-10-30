@@ -541,7 +541,7 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
   await open(page);
   const original = snapshot('sqlite');
   await importSnapshot(page, original);
-  const exported = JSON.parse(await downloadText(page, 'Download fiddle JSON'));
+  const exported = JSON.parse(await downloadText(page, 'Download snippet JSON'));
   expect(exported).toEqual(original);
   await page.getByRole('button', { name: 'Count', exact: true }).click();
   await page
@@ -596,10 +596,10 @@ test('complete JSON roundtrip, local query/fiddle selection, failed storage and 
     page.getByRole('button', { name: 'New local query', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Count', exact: true }).click();
-  await page.getByRole('button', { name: 'New fiddle', exact: true }).click();
+  await page.getByRole('button', { name: 'New snippet', exact: true }).click();
   await expect(
     page.getByRole('textbox', { name: 'Snippet title', exact: true }),
-  ).toHaveValue('Untitled fiddle');
+  ).toHaveValue('Untitled snippet');
   await page
     .getByRole('textbox', { name: 'Snippet title', exact: true })
     .fill('Temporary fiddle');

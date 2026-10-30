@@ -1,8 +1,8 @@
 const en = {
   engine: 'Engine',
   language: 'Interface language',
-  localFiddles: 'Local fiddles',
-  newFiddle: 'New fiddle',
+  localFiddles: 'Local snippets',
+  newFiddle: 'New snippet',
   duplicate: 'Duplicate',
   delete: 'Delete',
   rename: 'Rename',
@@ -26,8 +26,8 @@ const en = {
   chart: 'Chart',
   plan: 'Plan',
   messages: 'Messages',
-  importSnapshot: 'Import fiddle JSON',
-  exportSnapshot: 'Download fiddle JSON',
+  importSnapshot: 'Import snippet JSON',
+  exportSnapshot: 'Download snippet JSON',
   recovery: 'Download all drafts / recovery',
   importSchema: 'Import schema SQL',
   importQuery: 'Import query SQL',
@@ -85,7 +85,7 @@ const en = {
   editInvalid:
     'This editor content is not saved. Fix it or download recovery JSON before changing drafts.',
   noTable: 'Add a table file or import JSON/CSV.',
-  defaultTitle: 'Untitled fiddle',
+  defaultTitle: 'Untitled snippet',
   defaultQuery: 'New query',
   snapshotVersion: 'Snapshot engine version',
   invalidParams:
@@ -99,11 +99,11 @@ const en = {
   schemaTruncated:
     'Schema/result metadata is bounded; truncation is shown below.',
   seedFormat: 'Seed format',
-  selectFiddle: 'Active local fiddle',
+  selectFiddle: 'Active local snippet',
   rows: 'rows',
   changes: 'changes',
   columnsCount: 'columns',
-  recoveryHint: 'Recovery includes all local fiddles and the active selection.',
+  recoveryHint: 'Recovery includes all local snippets and the active selection.',
 };
 export type LabelKey = keyof typeof en;
 const ru: Record<LabelKey, string> = {
