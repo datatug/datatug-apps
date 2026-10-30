@@ -7,13 +7,14 @@ if (!Array.isArray(boundary) || !boundary[1] || typeof boundary[1] !== 'object')
 	throw new Error('Semantic secondary entry requires the existing module-boundary policy');
 }
 
-module.exports = [
-	...baseConfig,
-	{
-		files: ['src/**/*.ts', 'libs/datatug/semantic/src/**/*.ts'],
+// Update the general rule in place in the sequence. Later base exceptions,
+// including the existing test-setup exemption, must retain their precedence.
+const semanticBase = baseConfig.map((config) => {
+	if (config.rules?.['@nx/enforce-module-boundaries'] !== boundary) return config;
+	return {
+		...config,
 		rules: {
-			// APF must reference its real secondary entry to share codec/type identities.
-			// Keep every base boundary constraint; permit only this exact public entry.
+			...config.rules,
 			'@nx/enforce-module-boundaries': [
 				boundary[0],
 				{
@@ -25,7 +26,11 @@ module.exports = [
 				},
 			],
 		},
-	},
+	};
+});
+
+module.exports = [
+	...semanticBase,
 	{
 		files: ['**/*.json'],
 		rules: {
