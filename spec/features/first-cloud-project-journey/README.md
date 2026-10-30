@@ -501,10 +501,11 @@ It also asserts the mechanism:
 - no `queries/run_query` request during stages 4–6, so a silent fallback to server execution fails the test;
 - no browser write to Firestore, by asserting that the emulator's write and commit endpoints received no request from the page (Playwright request log).
 
-It runs in two variants:
+It runs in three variants:
 
 - **Free owner + Pro friend:** the join succeeds and no owner quota is used.
 - **Free owner + Free friend:** stage 8 ends at the upgrade prompt with the invite still pending, and stages 1–7 pass unchanged.
+- **Pro owner + Free friend:** the join succeeds on the owner's quota ([AC:join-under-owner-quota](#ac-join-under-owner-quota)).
 
 ## Out of Scope
 
@@ -513,7 +514,6 @@ It runs in two variants:
 - GitHub-store and agent-served projects.
 - Recording and publishing the film.
 - Moving existing personal cloud projects into Spaces.
-- Building archive, which the `cloud-project-delete-archive` session builds ([REQ:space-project-delete-archive](#req-space-project-delete-archive)).
 - Space-project delete: postponed (founder, 2026-10-29). Its rules stay specified there for when it returns.
 
 ## Later
