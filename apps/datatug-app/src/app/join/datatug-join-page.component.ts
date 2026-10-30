@@ -26,6 +26,7 @@ import type { IProjectInvite, JoinEligibility } from '@sneat/datatug-main';
 import {
   JOIN_PROJECT_API,
   JoinPageRefusal,
+  isAttemptsExceededFailure,
   isInviteGoneFailure,
   joinPageRefusal,
 } from './join-project-api';
@@ -42,6 +43,7 @@ import {
 type JoinPageState =
   | 'invalid'
   | 'invite-gone'
+  | 'attempts-exceeded'
   | 'loading'
   | 'ready'
   | 'info-failed'
@@ -52,7 +54,7 @@ type JoinPageState =
  * DataTug's own join page for a project invite, `/join/:spaceType?id=<inviteID>&project=<projectID>#pin=<pin>`
  * (first-cloud-project-journey REQ share-with-a-friend). It reads `join_info` anonymously through contactus's
  * `InviteService` (wired here, in the app, the composition root: `sneat-extension-contract-only-imports`), asks for
- * sign-in at Join, checks `join_eligibility` (no side effects; it gives the project title, the upgrade prompt or
+ * sign-in at Join, checks `join_eligibility` (it changes no project or invite state but counts a PIN attempt; it gives the project title, the upgrade prompt or
  * "no longer available"), then calls `join_project` and opens the project's Overview. It never uses Sneat's
  * `JoinSpacePageComponent`, which accepts the invite itself and navigates away.
  */
@@ -119,6 +121,19 @@ type JoinPageState =
               </ion-card-content>
             </ion-card>
           }
+          @case ('attempts-exceeded') {
+            <ion-card data-testid="join-attempts-exceeded-card">
+              <ion-item-divider color="warning">
+                <ion-label>This invite is locked for now</ion-label>
+              </ion-item-divider>
+              <ion-card-content>
+                <p role="status" data-testid="join-attempts-exceeded">
+                  Too many wrong PIN attempts on this invite. Try again
+                  tomorrow, or ask the person who invited you for a new link.
+                </p>
+              </ion-card-content>
+            </ion-card>
+          }
           @case ('info-failed') {
             <ion-card data-testid="join-info-failed">
               <ion-item-divider color="warning">
@@ -156,7 +171,7 @@ type JoinPageState =
 
                 @if (refusal(); as refused) {
                   @if (refused.reason === 'plan_required') {
-                    <!-- join_eligibility has no side effects, so its refusal leaves the invite pending. A join_project
+                    <!-- join_eligibility changes no project or invite state, so its refusal leaves the invite pending. A join_project
                          refusal can come after the server claimed the invite, which spends it (datatug/backend#130),
                          and the page cannot tell which: its words hold for both. -->
                     <p role="status" data-testid="join-upgrade">
@@ -263,7 +278,7 @@ export class DatatugJoinPageComponent {
       ? joinPageRefusal(eligibility)
       : undefined;
   });
-  /** The refusal came from `join_project`, which may have spent the invite, not from the side-effect-free check. */
+  /** The refusal came from `join_project`, which may have spent the invite, not from the eligibility check. */
   protected readonly refusedAtJoin = computed(() => !!this.joinRefusal());
   protected readonly heading = computed(() => {
     const title = this.eligibility()?.title;
@@ -352,6 +367,10 @@ export class DatatugJoinPageComponent {
         this.state.set('ready');
       },
       error: (error: unknown) => {
+        if (isAttemptsExceededFailure(error)) {
+          this.state.set('attempts-exceeded');
+          return;
+        }
         const gone = isInviteGoneFailure(error);
         if (gone) forgetJoinInvite(invite.inviteID);
         this.state.set(gone ? 'invite-gone' : 'info-failed');

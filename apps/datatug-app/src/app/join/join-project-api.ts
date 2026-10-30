@@ -82,8 +82,16 @@ function httpFailure(
   };
 }
 
-/** 4xx answers that are about the moment, not the invite: a timeout (408) or a rate limit (429). */
+/**
+ * 4xx answers that are about the moment, not the invite: a timeout (408) or a rate limit (429). A 429 with
+ * `invite_attempts_exceeded` is not one of them: it lasts up to 24 hours (`isAttemptsExceededFailure`).
+ */
 const RETRYABLE_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 429]);
+
+/** The PIN attempt limit, which a retry cannot pass: the page shows the refusal, with no retry. */
+export function isAttemptsExceededFailure(error: unknown): boolean {
+  return !!httpFailure(error)?.codes.includes('invite_attempts_exceeded');
+}
 
 /**
  * `join_info` refusing the invite itself (a wrong or used pin, an expired or unknown invite: a 4xx other than 408 and

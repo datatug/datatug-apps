@@ -194,7 +194,7 @@ describe('DatatugJoinPageComponent', () => {
     info.next(joinInfo);
     await fixture.whenStable();
     expect(q('join-upgrade')?.textContent).toContain('needs a Pro plan');
-    // join_eligibility has no side effects: the invite is untouched.
+    // join_eligibility changes no project or invite state: the invite is untouched.
     expect(q('join-upgrade')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       "Joining needs a Pro plan: yours, or your friend's with room for one more collaborator. Nothing has changed, and your invite stays valid after you upgrade.",
     );
@@ -364,6 +364,7 @@ describe('DatatugJoinPageComponent', () => {
     await fixture.whenStable();
     expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
     expect(q('join-button')).toBeNull();
+    expect(root().querySelectorAll('ion-button')).toHaveLength(0);
     expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
   });
 
@@ -386,7 +387,33 @@ describe('DatatugJoinPageComponent', () => {
     await fixture.whenStable();
     expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
     expect(q('join-failed')).toBeNull();
+    expect(root().querySelectorAll('ion-button')).toHaveLength(0);
     expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('shows the refusal with no retry if join_info itself answers invite_attempts_exceeded', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 429,
+            error: { error: { code: 'invite_attempts_exceeded' } },
+          }),
+      ),
+    );
+    await create(link, 'pin=1234');
+    expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
+    expect(q('join-info-failed')).toBeNull();
+    expect(root().querySelectorAll('ion-button')).toHaveLength(0);
+    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
+  });
+
+  it('keeps the retry for a join_info 429 without that code', async () => {
+    getSpaceJoinInfo.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 429 })),
+    );
+    await create(link, 'pin=1234');
+    expect(q('join-info-failed')?.querySelector('ion-button')).not.toBeNull();
   });
 
   it('treats a 429 without that code as a generic, retryable failure', async () => {

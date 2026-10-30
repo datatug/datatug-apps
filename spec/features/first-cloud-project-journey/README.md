@@ -6,7 +6,7 @@ status: Draft
 # Feature: First DataTug Cloud project journey
 
 > [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/first-cloud-project-journey?op=explore) | [Edit](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/first-cloud-project-journey?op=edit) | [Ask question](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/first-cloud-project-journey?op=ask) | [Request change](https://specscore.studio/app/github.com/datatug/datatug-apps/spec/features/first-cloud-project-journey?op=request-change) |
-> **Status:** Draft
+**Status:** Draft
 
 **Source Ideas:** —
 
@@ -224,7 +224,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 
 1. The owner (Free or Pro) calls `create_invite` with a role (default `viewer`). The server writes a Space contact with no user linked, a Sneat invite, and a pending `invites[<inviteID>]` record on the project. This consumes no quota and writes no role edge. The project stays `private`.
 2. The friend opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>` on the DataTug app, which shows `join_info`, and signs in at Join.
-3. The page calls `join_eligibility`, which has no side effects.
+3. The page calls `join_eligibility`, which changes no project or invite state but counts a PIN attempt.
 4. The friend presses Join, which calls `join_project`. The server checks the plan before any write and again when it finalizes the join: it allows the join if the joiner has their own Pro (no owner quota consumed), or if the owner has Pro with quota left (owner quota consumed). Otherwise it returns `402 plan_required`. A refusal before the claim writes nothing and the invite stays pending; a refusal after the claim spends the invite (backend #130), the server undoes the Space membership and releases the reservation, and the owner re-invites.
 5. If allowed, the server claims the invite (the user becomes a Space member), writes the role edge, removes the pending record, sets `protected` on the first join, and returns the project ref.
 6. The app navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
@@ -241,7 +241,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 
 1. DataTug's own join page (`apps/datatug-app`) shows the Space and the inviter from `POST /v0/space/join_info`. That route is `sneat-core-modules` `spaceus/api4spaceus/routes.go:20`, with facade `invitus/facade4invitus/join_info.go`. The page reads it anonymously through `InviteService.getSpaceJoinInfo` from `@sneat/extension-contactus`. `join_info` carries no project, and a non-member cannot read the project summary.
 2. The friend signs in at Join. The sign-in round trip returns to the same join URL with `id`, `project` and the `#pin` fragment intact. The page keeps them in `localStorage` for at most a day, keyed by invite id and cleared on join, across the redirect.
-3. The page calls `POST /v0/datatug/projects/join_eligibility` with `{storage, spaceID, project, inviteID, pin}` in the body; the pin never goes into a URL, a query string or a log. This call has no side effects. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
+3. The page calls `POST /v0/datatug/projects/join_eligibility` with `{storage, spaceID, project, inviteID, pin}` in the body; the pin never goes into a URL, a query string or a log. This is `join_eligibility`, which changes no project or invite state but counts a PIN attempt. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
 4. Join calls `POST /v0/datatug/projects/join_project`.
 5. The server checks the plan before any write:
    - **Joiner has their own Pro:** allowed, and consumes no quota.
@@ -352,7 +352,6 @@ This feature stays away from the Overview toolbar and those two calls. Delete an
   - the Space holds nothing but this project's own data and its own contactus and invitus records (its members and invites).
 
   A missing mark means never delete the Space. Deleting a Space needs a new `delete_space` facade in `sneat-co/sneat-core-modules`, because `remove_space_member` refuses to remove the last user. Until that facade exists, the emptied Space stays in place, hidden from DataTug lists.
-
 - **Billing.** Plan records live in account Spaces (`spaces/{accountId}/ext/datatug/plan/current`). A dedicated `group` Space is never an account, so deleting one cancels nothing.
 - Restoring after delete is out of scope.
 
@@ -443,7 +442,7 @@ Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectI
 
 ### AC: join-attempts-exceeded
 
-Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "Too many wrong PIN attempts on this invite. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
+Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "Too many wrong PIN attempts on this invite. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join and no retry, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
 
 ### AC: join-under-owner-quota
 
@@ -456,7 +455,6 @@ Given a Free owner and a Free friend, when the friend opens the invite, then `jo
 Given a friend whom `join_eligibility` admitted, when `join_project` refuses with `plan_required` (for example, the owner's Pro lapsed before it finalized the join), then no Space member, role edge, quota or access change is left. Before the claim the invite stays pending; after the claim it is spent (backend #130) and the owner re-invites. For either `plan_required` case the page cannot tell which, so it shows "Joining needs a Pro plan… You have not joined. Upgrade, then ask for a new invite link if this one no longer works." If the undo itself fails, the call returns a server error (not `plan_required`); the invite stays pending and the joiner may still be a Space member, with no project access, until a retry repeats the undo. A retry never completes the join. The page then shows its generic join error.
 
 Verified by:
-
 - `apps/datatug-app/src/app/join/datatug-join-page.component.spec.ts` (both copies);
 - the Free owner + Free friend variant of `apps/datatug-app/e2e/first-cloud-project-journey.spec.ts` (the `join_eligibility` refusal, nothing written);
 - datatug/backend `facade4datatug/cloud_project_join_races_test.go`: `TestCloudProjectRefusedFinalizeLeavesNoSpaceMember` (subtest "owner Pro lapsed"), `TestCloudProjectEarlierClaimIsUndoneOnRefusal`, `TestCloudProjectUndoneJoinIsRetryable` and `TestCloudProjectUndoWindowsAdmitNoMember`.
@@ -542,5 +540,4 @@ These are cut to keep the film's path lean. Each is a separate follow-up.
 - **Owner-configured SSO.** If a Pro owner turns on paid SSO for a project's Space, SSO users join without `join_project` and skip the owner-quota charge. Out of scope for v1; see backend Open Questions.
 
 ---
-
-_This document follows the https://specscore.md/feature-specification_
+*This document follows the https://specscore.md/feature-specification*
