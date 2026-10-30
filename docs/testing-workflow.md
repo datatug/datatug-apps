@@ -20,6 +20,8 @@ Unit tests (`datatug-main`, `datatug-semantic`) share one module graph per worke
 
 Shared test doubles live in `libs/datatug/main/src/lib/testing/` (for example `provideMockErrorLogger()`); reuse them instead of copying a mock into each spec. Domain fixtures stay in `*.spec-helper.ts` files next to the code they serve.
 
+Most offline browser lanes retry a failed test once in CI. A test that passes on its retry is a flake to fix, not a pass to ignore: `flakyReporter` turns it into a warning on the run and a line in its summary. Lanes and tests that assert exact evidence (privacy, request budgets, negative controls) or talk to a live service keep `retries: 0`: a violation seen once must never pass on retry.
+
 Browser lanes run their tests in parallel workers unless the tests share state that cannot be partitioned. Wait for the event an assertion depends on (a request, `networkidle`, a visible element) instead of `waitForTimeout`. Run a behaviour once in the browser where it can differ, and once elsewhere; for example, the per-dataset DemoDB matrix runs in Chromium only, while the OPFS and in-memory storage paths run in all three browsers.
 
 ## CI shape: one workflow on merge
