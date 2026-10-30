@@ -63,7 +63,7 @@ gate_green() {
   [ -n "$conclusions" ] && [ "$(printf '%s\n' "$conclusions" | sort -u)" = "success" ]
 }
 
-# A green metadata CI run does not prove that earlier application code reached
+# A green documentation-only CI run does not prove that earlier application code reached
 # production. Only a receipt uploaded after a successful deploy can anchor a
 # metadata-only gap. An unknown receipt or classifier error takes the normal
 # deployment path.
@@ -73,7 +73,7 @@ skip_if_already_deployed() {
   [ -n "$deployed" ] || return 0
   result="$(python3 .github/scripts/classify-metadata-change.py "$deployed" "$SHA")" || return 0
   if [ "$result" = metadata-only ]; then
-    skip "Only verified SpecScore status metadata changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
+    skip "Only documentation changed since successful application deploy $(clean "$deployed"); application deployment not applicable."
   fi
 }
 
