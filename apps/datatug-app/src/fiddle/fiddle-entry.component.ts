@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import {
   ImproveItFeedbackComponent,
   PRODUCT_PROFILES,
 } from '@datatug/product-profiles';
+import { ThemeService } from '@datatug/query-ui/theme';
 import { FiddleComponent } from './fiddle.component';
 
 /** Local-only entry: the feedback adapter receives fixed product constants, never the workspace. */
@@ -12,6 +13,7 @@ import { FiddleComponent } from './fiddle.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<datatug-fiddle-root /><datatug-improveit-feedback
       [config]="feedback"
+      [theme]="theme.resolved()"
     />`,
   styles: `
     datatug-improveit-feedback {
@@ -21,8 +23,10 @@ import { FiddleComponent } from './fiddle.component';
   `,
 })
 export class FiddleEntryComponent {
+  protected readonly theme = inject(ThemeService);
   protected readonly feedback = PRODUCT_PROFILES.datatug.feedback && {
     ...PRODUCT_PROFILES.datatug.feedback,
     screen: 'datatug-fiddle',
+    transport: 'local-frame' as const,
   };
 }

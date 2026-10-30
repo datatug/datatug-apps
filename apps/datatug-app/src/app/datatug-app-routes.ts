@@ -1,5 +1,7 @@
-import { inject } from '@angular/core';
+import { inject, InjectionToken } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
 import {
+  CanActivateFn,
   CanMatchFn,
   RedirectCommand,
   Router,
@@ -361,7 +363,64 @@ const loadProCheckoutPage = () =>
     },
   );
 
+/** Browser document boundary; tests replace the native navigation capability, not the guard. */
+export const FIDDLE_DOCUMENT_LOCATION = new InjectionToken<
+  Pick<Location, 'origin' | 'assign' | 'replace'> | undefined
+>('FIDDLE_DOCUMENT_LOCATION', {
+  providedIn: 'root',
+  factory: () => inject(DOCUMENT).defaultView?.location,
+});
+const assignedFiddleNavigations = new WeakMap<Router, number>();
+
+/** A local SQL workspace must receive a fresh document and its Worker policy. */
+export const fiddleDocumentHandoff: CanActivateFn = () => {
+  if (inject(PRODUCT_PROFILE).id !== 'datatug') return false;
+  const router = inject(Router),
+    navigation = router.currentNavigation();
+  const browserLocation = inject(FIDDLE_DOCUMENT_LOCATION);
+  if (
+    !navigation ||
+    !browserLocation ||
+    navigation.extras.skipLocationChange ||
+    navigation.extras.browserUrl
+  )
+    return false;
+  try {
+    const serialized = router.serializeUrl(navigation.extractedUrl);
+    if (
+      !serialized.startsWith('/') ||
+      serialized.startsWith('//') ||
+      serialized.includes('\\')
+    )
+      return false;
+    const path = serialized.split(/[?#]/, 1)[0];
+    if (
+      !/^\/fiddle\/import\/?$/.test(path) &&
+      !/^\/fiddle\/querydock\/[A-Za-z0-9_-]{16,128}\/[1-9][0-9]*\/?$/.test(path)
+    )
+      return false;
+    const target = new URL(serialized, browserLocation.origin);
+    if (
+      !['https:', 'http:'].includes(target.protocol) ||
+      target.origin !== browserLocation.origin ||
+      target.pathname !== path
+    )
+      return false;
+    if (assignedFiddleNavigations.get(router) === navigation.id) return false;
+    assignedFiddleNavigations.set(router, navigation.id);
+    if (navigation.extras.replaceUrl) browserLocation.replace(target.href);
+    else browserLocation.assign(target.href);
+  } catch {
+    // No target payload in errors/logs and no fallback to the old location.
+  }
+  return false; // canActivate cancels; canMatch(false) would fall through to the friendly 404.
+};
+
 export const routes: Routes = [
+  {
+    path: 'fiddle',
+    children: [{ path: '**', canActivate: [fiddleDocumentHandoff], children: [] }],
+  },
   ...[
     'subscriptions/:accountId/transfer',
     'subscriptions/:accountId',
