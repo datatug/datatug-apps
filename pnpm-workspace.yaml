@@ -6,9 +6,8 @@ overrides:
   'nx>undici': 8.12.3
   # Dependabot #97 (high), #95: @firebase/firestore (latest 4.19.0) pins @grpc/grpc-js ~1.9.0.
   '@firebase/firestore>@grpc/grpc-js': ^1.14.6
-  # Dependabot #6: @dalgo/core at dal-go/dalgo-js@99165e9 pinned yaml 2.8.2 exactly (runtime,
-  # via @dalgo/ovdb and @openvaultdb/inprocess). The c2754fb pin declares ^2.9.1, so this
-  # override can go once a lockfile check shows nothing else resolves an older yaml.
+  # Dependabot #6: @dalgo/core (dal-go/dalgo-js@99165e9) pins yaml 2.8.2 exactly (runtime,
+  # via @dalgo/ovdb and @openvaultdb/inprocess); drop once dalgo-js bumps it.
   'yaml@>=2.0.0 <2.8.3': 2.9.1
   # Dependabot #136 (high), #133 #138 #140 #141: @angular/build 22.2.3 and 22.2.4 pin vite 8.3.0
   # exactly; these GHSAs now also cover 8.3.0-8.3.2 (fixed in 8.3.3).
