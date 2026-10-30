@@ -293,7 +293,7 @@ class WorkflowCancellationTest(unittest.TestCase):
     def test_lane_outside_the_gate_stops_no_deploy_and_moves_no_baseline(self):
         # Deploy jobs need only deploy-gate, so staying out of it is what keeps a failure from stopping a deploy.
         # continue-on-error keeps a failure from reddening the run: workflow-baseline.py and nx-set-shas take the last
-        # successful run on main as their base, and pr-verdict.py reuses only a successful run. Verdict reuse must not
+        # successful run on main as their base, and pr-verdict.py needs a verified parent. Verdict reuse must not
         # require the lane either. Move the lane into the gate and drop this together.
         jobs, _ = self.jobs()
         for deploy in ("deploy-app", "deploy-querydock"):
