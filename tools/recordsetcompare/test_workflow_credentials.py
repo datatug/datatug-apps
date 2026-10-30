@@ -40,7 +40,7 @@ class PrivateCoreWorkflowTests(unittest.TestCase):
                     if "gh release download" in step:
                         self.assertNotIn(TOKEN_ENV, step)
         # One per job that builds or serves the app; bundle consumers still serve it through a Playwright config.
-        self.assertEqual(count, 17)
+        self.assertEqual(count, 18)
 
     def test_artifact_action_requests_only_core_read_permissions(self):
         action = (ROOT / ".github/actions/private-core-artifact/action.yml").read_text()

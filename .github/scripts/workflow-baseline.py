@@ -170,6 +170,6 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 2 and sys.argv[1] in {"ci", "deploy"}:
             result = latest(sys.argv[1])
-    except (OSError, KeyError, ValueError, TypeError, AttributeError, zipfile.BadZipFile):
+    except Exception:  # noqa: BLE001 - no baseline only widens the range or takes the normal deployment path.
         pass
     print(result or "")
