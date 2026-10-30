@@ -62,7 +62,7 @@ for (const width of [1280, 375]) {
     await expect(header).toBeVisible({ timeout: 45_000 });
     await expect(header.locator('ion-toolbar')).toHaveCount(1);
     const title = header.getByRole('heading', { name: 'Chat', exact: true });
-    const session = header.locator('.chat-header-title ion-select');
+    const session = header.getByTestId('chat-session-title');
     const create = header.getByRole('button', { name: 'New chat', exact: true });
     const actions = header.getByRole('button', { name: 'Chat session actions', exact: true });
     await expect(page.getByText('Loading project context…', { exact: true })).toBeHidden({ timeout: 45_000 });
@@ -78,14 +78,14 @@ for (const width of [1280, 375]) {
       expect(box.y + box.height / 2).toBeLessThan(headerBox.y + 60);
     }
     await create.click();
-    await expect(session).toHaveJSProperty('selectedText', 'New chat');
+    await expect(session).toHaveText('New chat');
     await actions.click();
     for (const name of ['Rename', 'Clear', 'Delete']) await expect(page.locator('.session-action-menu:visible').getByRole('button', { name, exact: true })).toBeVisible();
     await page.locator('.session-action-menu:visible').getByRole('button', { name: 'Rename', exact: true }).click();
     await page.getByLabel('Session name').fill('A long investigation session title that must stay on one row');
     await page.getByRole('button', { name: 'Save name' }).click();
     await expect(page.getByRole('button', { name: 'Save name', exact: true })).toBeHidden();
-    await expect(session).toHaveJSProperty('selectedText', 'A long investigation session title that must stay on one row');
+    await expect(session).toHaveText('A long investigation session title that must stay on one row');
     await expect(header.locator('sneat-datatug-page-title ion-title')).toHaveAttribute('title', /Chat @ DataTug Demo/);
     const finalHeader = await header.boundingBox();
     if (!finalHeader) throw new Error('Header has no layout box after rename');
