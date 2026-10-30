@@ -77,6 +77,7 @@ import { productionBrowserProviderFactories } from './app/browser-providers/brow
 import { configureAgGrid } from '@datatug/ag-grid';
 import { AG_GRID_LICENSE_KEY } from './ag-grid-license';
 import { buildInfo } from './build-info';
+import { fixtureRoutes } from './fixture-routes';
 import {
   datatugAppEnvironmentConfig as environmentConfig,
   datatugBusinessCheckoutApiOrigin,
@@ -308,7 +309,7 @@ bootstrapApplication(DatatugAppComponent, {
     { provide: UrlHandlingStrategy, useClass: GithubRefUrlHandlingStrategy },
     // Literal SSO routes must precede DataTug's root/catch-all feature routes.
     provideRouter(
-      [...ssoRoutes, ...routes, ...authRoutes, notFoundRoute],
+      [...fixtureRoutes, ...ssoRoutes, ...routes, ...authRoutes, notFoundRoute],
       // An address the `**` route cannot answer either (a named-outlet group such as `/demo(menu:x)`) would raise
       // NG04002 and leave a blank page; it lands on the same friendly not-found page, with its query dropped.
       withNavigationErrorHandler(({ error }) => {
