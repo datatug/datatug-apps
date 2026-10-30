@@ -3,7 +3,9 @@
  * only the path and query, and the email sign-in link opens in a new tab, so the page keeps `project` and `pin` in
  * `localStorage` (shared by every tab of this browser, unlike `sessionStorage`), keyed by invite id
  * (first-cloud-project-journey REQ share-with-a-friend, AC join-sign-in-keeps-invite). A record lasts until the join
- * completes, the invite proves dead, or `MAX_AGE_MS` passes; the pin stays on this device and is never put in a query.
+ * completes or the invite proves dead. Past `MAX_AGE_MS` from its first save it is never read again, and it is removed
+ * at the next app start (`sweepExpiredJoinInvites`); no code runs on a device where the app is never opened again.
+ * The pin stays on this device and is never put in a query.
  */
 export interface StoredJoinInvite {
   readonly project: string;
@@ -52,6 +54,31 @@ function forgetExpired(storage: Storage): void {
   }
 }
 
+/** At app start: a friend who never comes back to a join page must not keep a pin past its age. */
+export function sweepExpiredJoinInvites(): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (storage) forgetExpired(storage);
+  } catch {
+    // storage blocked: nothing was kept
+  }
+}
+
+/** The age runs from the first save: reopening the page must not extend it. A different pin is a new invite link. */
+function savedAtOf(storage: Storage, key: string, invite: StoredJoinInvite) {
+  const raw = storage.getItem(key);
+  if (raw) {
+    const stored = JSON.parse(raw) as Partial<StoredRecord>;
+    if (
+      stored.pin === invite.pin &&
+      stored.project === invite.project &&
+      typeof stored.savedAt === 'number'
+    )
+      return stored.savedAt;
+  }
+  return Date.now();
+}
+
 export function rememberJoinInvite(
   inviteID: string,
   invite: StoredJoinInvite,
@@ -60,8 +87,12 @@ export function rememberJoinInvite(
     const storage = globalThis.localStorage;
     if (!storage) return;
     forgetExpired(storage);
-    const record: StoredRecord = { ...invite, savedAt: Date.now() };
-    storage.setItem(PREFIX + inviteID, JSON.stringify(record));
+    const key = PREFIX + inviteID;
+    const record: StoredRecord = {
+      ...invite,
+      savedAt: savedAtOf(storage, key, invite),
+    };
+    storage.setItem(key, JSON.stringify(record));
   } catch {
     // storage blocked: the link itself still carries the invite
   }

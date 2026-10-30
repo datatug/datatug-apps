@@ -95,7 +95,7 @@ export class JoinRefusedError extends Error {
         : reason === 'invite_invalid'
           ? 'This invite is no longer valid.'
           : reason === 'invite_attempts_exceeded'
-            ? 'Too many wrong PIN attempts on this invite.'
+            ? 'This invite link has failed too many times on your account.'
             : 'This project is no longer available.',
     );
     this.name = 'JoinRefusedError';

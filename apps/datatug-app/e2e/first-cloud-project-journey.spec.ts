@@ -1068,7 +1068,8 @@ async function friendAtLogin(
   await context.route('**/v0/space/join_info', (route) =>
     route.fulfill({
       json: {
-        space: { id: project.spaceID, type: 'group', title: PROJECT },
+        spaceID: project.spaceID,
+        space: { type: 'group', title: PROJECT },
         invite: { status: 'active', from: { title: 'owner' } },
       },
     }),
@@ -1186,4 +1187,24 @@ test('Invite sign-in: signing up with a new email comes back with the pin and jo
   await friendJoins(tab, log, project);
   await expectPinKeptPrivate(tab, pin, requested);
   await context.close();
+});
+
+test('Invite sign-in: an expired invite record is swept at app start, away from the join page', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const day = 24 * 60 * 60 * 1000;
+  await page.evaluate((age) => {
+    const record = (savedAt: number) =>
+      JSON.stringify({ project: 'p1', pin: '1234', savedAt });
+    localStorage.setItem('datatug.join.old', record(Date.now() - age));
+    localStorage.setItem('datatug.join.live', record(Date.now()));
+  }, day + 1000);
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('datatug.join.old')))
+    .toBeNull();
+  expect(
+    await page.evaluate(() => localStorage.getItem('datatug.join.live')),
+  ).not.toBeNull();
 });

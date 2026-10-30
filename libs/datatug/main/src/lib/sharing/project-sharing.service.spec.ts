@@ -199,7 +199,7 @@ describe('ProjectSharingService', () => {
       'invite_attempts_exceeded',
     );
     expect((refused as JoinRefusedError).message).toBe(
-      'Too many wrong PIN attempts on this invite.',
+      'This invite link has failed too many times on your account.',
     );
   });
 

@@ -15,6 +15,7 @@ import {
   pinFromFragment,
   recallJoinInvite,
   rememberJoinInvite,
+  sweepExpiredJoinInvites,
 } from './join-invite-storage';
 
 const joinInfo = {
@@ -138,7 +139,7 @@ describe('DatatugJoinPageComponent', () => {
     });
   });
 
-  it('after sign-in, restores the pin from storage and the #pin fragment, shows the title, and joins', async () => {
+  it('after sign-in, restores the pin from storage without writing it back to the address, shows the title, and joins', async () => {
     rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
     authState.next(signedIn);
     const eligibility = new Subject();
@@ -147,14 +148,7 @@ describe('DatatugJoinPageComponent', () => {
       of({ spaceID: 'space_1', projectID: 'project_1', role: 'viewer' }),
     );
     await create({ id: 'invite_1' }, null);
-    expect(navigate).toHaveBeenCalledWith(
-      [],
-      expect.objectContaining({
-        queryParams: { id: 'invite_1', project: 'project_1' },
-        fragment: 'pin=1234',
-        replaceUrl: true,
-      }),
-    );
+    expect(navigate).not.toHaveBeenCalled();
 
     info.next(joinInfo);
     await fixture.whenStable();
@@ -285,6 +279,26 @@ describe('DatatugJoinPageComponent', () => {
     expect(getSpaceJoinInfo).toHaveBeenCalledWith('invite_1', '1234');
   });
 
+  it('lets a newer fragment win over a stored pin', async () => {
+    rememberJoinInvite('invite_1', { project: 'project_1', pin: '1111' });
+    await create(link, 'pin=5678');
+    expect(getSpaceJoinInfo).toHaveBeenCalledWith('invite_1', '5678');
+    expect(recallJoinInvite('invite_1')?.pin).toBe('5678');
+  });
+
+  it('does not extend the age of the stored pin when the page loads again', async () => {
+    vi.useFakeTimers({
+      now: new Date('2026-10-30T10:00:00Z'),
+      toFake: ['Date'],
+    });
+    rememberJoinInvite('invite_1', { project: 'project_1', pin: '1234' });
+    vi.setSystemTime(new Date('2026-10-31T09:00:00Z'));
+    await create(link, 'pin=1234');
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    expect(recallJoinInvite('invite_1')).toBeUndefined();
+    vi.useRealTimers();
+  });
+
   it('forgets the pin when the join completes', async () => {
     authState.next(signedIn);
     joinEligibility.mockReturnValueOnce(
@@ -351,7 +365,7 @@ describe('DatatugJoinPageComponent', () => {
   });
 
   const attemptsCopy =
-    'Too many wrong PIN attempts on this invite. Try again tomorrow, or ask the person who invited you for a new link.';
+    'This invite link has failed too many times on your account. Try again tomorrow, or ask the person who invited you for a new link.';
   const words = (testId: string) =>
     q(testId)?.textContent?.replace(/\s+/g, ' ').trim();
 
@@ -388,23 +402,6 @@ describe('DatatugJoinPageComponent', () => {
     await fixture.whenStable();
     expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
     expect(q('join-failed')).toBeNull();
-    expect(root().querySelectorAll('ion-button')).toHaveLength(0);
-    expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
-  });
-
-  it('shows the refusal with no retry if join_info itself answers invite_attempts_exceeded', async () => {
-    getSpaceJoinInfo.mockReturnValueOnce(
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 429,
-            error: { error: { code: 'invite_attempts_exceeded' } },
-          }),
-      ),
-    );
-    await create(link, 'pin=1234');
-    expect(words('join-attempts-exceeded')).toBe(attemptsCopy);
-    expect(q('join-info-failed')).toBeNull();
     expect(root().querySelectorAll('ion-button')).toHaveLength(0);
     expect(recallJoinInvite('invite_1')?.pin).toBe('1234');
   });
@@ -524,6 +521,34 @@ describe('join invite storage', () => {
     rememberJoinInvite('i2', { project: 'p2', pin: '2' });
     expect(localStorage.getItem('datatug.join.i1')).toBeNull();
     expect(recallJoinInvite('i2')).toEqual({ project: 'p2', pin: '2' });
+  });
+
+  it('keeps the first save time for an unchanged pin, and starts again for a new one', () => {
+    vi.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z') });
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T09:00:00Z'));
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    expect(recallJoinInvite('i1')).toBeUndefined();
+
+    rememberJoinInvite('i1', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T11:00:00Z'));
+    rememberJoinInvite('i1', { project: 'p1', pin: '2' });
+    vi.setSystemTime(new Date('2026-11-01T10:30:00Z'));
+    expect(recallJoinInvite('i1')?.pin).toBe('2');
+  });
+
+  it('sweeps expired records at app start without touching live ones or other keys', () => {
+    vi.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z') });
+    rememberJoinInvite('old', { project: 'p1', pin: '1' });
+    vi.setSystemTime(new Date('2026-10-31T09:00:00Z'));
+    rememberJoinInvite('live', { project: 'p2', pin: '2' });
+    localStorage.setItem('emailForSignIn', 'a@example.test');
+    vi.setSystemTime(new Date('2026-10-31T10:00:00Z'));
+    sweepExpiredJoinInvites();
+    expect(localStorage.getItem('datatug.join.old')).toBeNull();
+    expect(localStorage.getItem('datatug.join.live')).not.toBeNull();
+    expect(localStorage.getItem('emailForSignIn')).toBe('a@example.test');
   });
 
   it('leaves other localStorage keys alone', () => {

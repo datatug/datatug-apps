@@ -29,7 +29,7 @@ export const JOIN_PROJECT_API = new InjectionToken<JoinProjectApi>(
 /**
  * A refused join: the upgrade prompt (`plan_required`), "no longer available" (`project_unavailable`) or "this
  * invite is no longer valid" (`invite_invalid`, a wrong or used pin) or
- * "too many wrong PIN attempts" (`invite_attempts_exceeded`, which lifts by itself, so the invite is kept).
+ * "failed too many times" (`invite_attempts_exceeded`, which lifts by itself, so the invite is kept).
  */
 export interface JoinPageRefusal {
   readonly reason: JoinRefusal;
@@ -82,16 +82,8 @@ function httpFailure(
   };
 }
 
-/**
- * 4xx answers that are about the moment, not the invite: a timeout (408) or a rate limit (429). A 429 with
- * `invite_attempts_exceeded` is not one of them: it lasts up to 24 hours (`isAttemptsExceededFailure`).
- */
+/** 4xx answers that are about the moment, not the invite: a timeout (408) or a rate limit (429). */
 const RETRYABLE_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 429]);
-
-/** The PIN attempt limit, which a retry cannot pass: the page shows the refusal, with no retry. */
-export function isAttemptsExceededFailure(error: unknown): boolean {
-  return !!httpFailure(error)?.codes.includes('invite_attempts_exceeded');
-}
 
 /**
  * `join_info` refusing the invite itself (a wrong or used pin, an expired or unknown invite: a 4xx other than 408 and

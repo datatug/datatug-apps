@@ -26,7 +26,6 @@ import type { IProjectInvite, JoinEligibility } from '@sneat/datatug-main';
 import {
   JOIN_PROJECT_API,
   JoinPageRefusal,
-  isAttemptsExceededFailure,
   isInviteGoneFailure,
   joinPageRefusal,
 } from './join-project-api';
@@ -43,7 +42,6 @@ import {
 type JoinPageState =
   | 'invalid'
   | 'invite-gone'
-  | 'attempts-exceeded'
   | 'loading'
   | 'ready'
   | 'info-failed'
@@ -124,19 +122,6 @@ type JoinInfo = IJoinSpaceInfoResponse & { readonly spaceID?: string };
               </ion-card-content>
             </ion-card>
           }
-          @case ('attempts-exceeded') {
-            <ion-card data-testid="join-attempts-exceeded-card">
-              <ion-item-divider color="warning">
-                <ion-label>This invite is locked for now</ion-label>
-              </ion-item-divider>
-              <ion-card-content>
-                <p role="status" data-testid="join-attempts-exceeded">
-                  Too many wrong PIN attempts on this invite. Try again
-                  tomorrow, or ask the person who invited you for a new link.
-                </p>
-              </ion-card-content>
-            </ion-card>
-          }
           @case ('info-failed') {
             <ion-card data-testid="join-info-failed">
               <ion-item-divider color="warning">
@@ -202,9 +187,9 @@ type JoinInfo = IJoinSpaceInfoResponse & { readonly spaceID?: string };
                     </p>
                   } @else if (refused.reason === 'invite_attempts_exceeded') {
                     <p role="status" data-testid="join-attempts-exceeded">
-                      Too many wrong PIN attempts on this invite. Try again
-                      tomorrow, or ask the person who invited you for a new
-                      link.
+                      This invite link has failed too many times on your
+                      account. Try again tomorrow, or ask the person who invited
+                      you for a new link.
                     </p>
                   } @else {
                     <p role="status" data-testid="join-unavailable">
@@ -316,7 +301,6 @@ export class DatatugJoinPageComponent {
         this.projectID = projectID;
         this.pin = pin;
         rememberJoinInvite(inviteID, { project: projectID, pin });
-        if (!snapshot.fragment) this.restoreAddress();
       }
     }
     if (!this.invite()) this.state.set('invalid');
@@ -344,16 +328,6 @@ export class DatatugJoinPageComponent {
     return invite && spaceID ? { ...invite, spaceID } : undefined;
   }
 
-  /** Back from sign-in without the fragment: put `#pin` back so the address is the link that was opened. */
-  private restoreAddress(): void {
-    void this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: { id: this.inviteID, project: this.projectID },
-      fragment: `pin=${this.pin}`,
-      replaceUrl: true,
-    });
-  }
-
   protected retry(): void {
     this.loadInfo();
   }
@@ -368,10 +342,6 @@ export class DatatugJoinPageComponent {
         this.state.set('ready');
       },
       error: (error: unknown) => {
-        if (isAttemptsExceededFailure(error)) {
-          this.state.set('attempts-exceeded');
-          return;
-        }
         const gone = isInviteGoneFailure(error);
         if (gone) forgetJoinInvite(invite.inviteID);
         this.state.set(gone ? 'invite-gone' : 'info-failed');

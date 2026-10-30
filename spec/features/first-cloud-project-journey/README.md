@@ -240,7 +240,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 **Join.** The friend opens the link.
 
 1. DataTug's own join page (`apps/datatug-app`) shows the Space and the inviter from `POST /v0/space/join_info`. That route is `sneat-core-modules` `spaceus/api4spaceus/routes.go:20`, with facade `invitus/facade4invitus/join_info.go`. The page reads it anonymously through `InviteService.getSpaceJoinInfo` from `@sneat/extension-contactus`. `join_info` carries no project, and a non-member cannot read the project summary.
-2. The friend signs in at Join. The sign-in round trip returns to the same join URL with `id`, `project` and the `#pin` fragment intact. The page keeps them in `localStorage` for at most a day, keyed by invite id and cleared on join, across the redirect.
+2. The friend signs in at Join. The sign-in round trip returns to the join URL with `id` and `project`; the pin is not written back to the address. The page keeps the project and pin in `localStorage`, keyed by invite id, across the redirect and for the new tab an email sign-in link opens. A record is cleared on join, is not read more than a day after its first save, and is removed at the next app start after that.
 3. The page calls `POST /v0/datatug/projects/join_eligibility` with `{storage, spaceID, project, inviteID, pin}` in the body; the pin never goes into a URL, a query string or a log. This is `join_eligibility`, which changes no project or invite state but counts a PIN attempt. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
 4. Join calls `POST /v0/datatug/projects/join_project`.
 5. The server checks the plan before any write:
@@ -442,7 +442,7 @@ Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectI
 
 ### AC: join-attempts-exceeded
 
-Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "Too many wrong PIN attempts on this invite. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join and no retry, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
+Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "This invite link has failed too many times on your account. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join and no retry, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
 
 ### AC: join-under-owner-quota
 
