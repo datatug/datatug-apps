@@ -15,6 +15,11 @@ test('signed-out direct visit redirects to login and preserves the hosted logs d
   page,
 }) => {
   await page.goto('/my/cloud-logs');
+  // A cold document must bootstrap Angular before its auth guard can redirect.
+  await expect(page.locator('sneat-datatug-root')).toHaveAttribute(
+    'ng-version',
+    /^\d/,
+  );
   await expect(page).toHaveURL(/\/login#\/my\/cloud-logs$/);
   await expect(
     page.getByRole('heading', { name: 'Personal Google Cloud log views' }),
