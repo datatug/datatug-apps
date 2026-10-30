@@ -23,6 +23,12 @@ export interface BaseViteConfigOptions {
    * heap.
    */
   moduleSharing?: 'shared' | 'mocking-only';
+  /**
+   * Opt in to the Angular plugin's `fastCompile` path for a real Vitest run. This is ignored unless the process was
+   * started by Vitest (`VITEST=true`), so ordinary Nx config discovery and production/browser compilation keep the
+   * plugin's default compiler.
+   */
+  fastCompile?: boolean;
 }
 
 const SPEC_FILES = ['src/**/*.spec.ts'];
@@ -61,7 +67,8 @@ export function specFilesNeedingModuleIsolation(dirname: string): string[] {
 export function createBaseViteConfig(
   options: BaseViteConfigOptions,
 ): ViteUserConfig {
-  const { dirname, name, reportsDirectory, moduleSharing } = options;
+  const { dirname, name, reportsDirectory, moduleSharing, fastCompile } = options;
+  const useFastCompile = fastCompile === true && process.env['VITEST'] === 'true';
 
   const isolatedSpecs =
     moduleSharing === 'shared' || moduleSharing === 'mocking-only'
@@ -105,6 +112,7 @@ export function createBaseViteConfig(
     plugins: [
       angular({
         jit: true,
+        ...(useFastCompile ? { fastCompile: true } : {}),
         tsconfig: './tsconfig.spec.json',
       }),
     ],

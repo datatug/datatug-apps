@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "incremental": false
+  },
+  "files": [],
+  "include": [
+    "playwright.public-payload.config.ts",
+    "e2e/public-route-payload.spec.ts",
+    "e2e/helpers/public-route-payload.ts"
+  ]
+}

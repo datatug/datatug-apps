@@ -8,6 +8,9 @@ out-tsc
 # dependencies
 node_modules
 
+# generated pnpm package store (local dependency cache)
+/.pnpm-store/
+
 # IDEs and editors
 /.idea
 .project

@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import type { Locator } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 
@@ -178,6 +179,7 @@ test('Quick Search consent, grouped kind navigation, tags and deletion retry', a
     return route.fulfill({ status: 404 });
   });
   await page.goto(projectPath + '/overview');
+  await waitForAngularRoot(page);
   const overviewSearch = page.getByRole('combobox', {
     name: 'Quick Search',
     exact: true,

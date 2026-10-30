@@ -14,7 +14,7 @@ const feedbackSdkFixture = readFileSync(
   'utf8',
 );
 expect(createHash('sha256').update(feedbackSdkFixture).digest('hex')).toBe(
-  'd08c13b6124ed09299b0783db646fb58eb2e6a3ef3d850232accc9315dbada23',
+  'a0d1d885b2ac5dd95a323471f9caa9e14ad97388dbad70c6986ce0e230bb0e33',
 );
 const sdkFixture = String.raw`(()=>{
  const disabled='ga-disable-G-0Y3KSYJCEF';
@@ -126,15 +126,58 @@ async function feedbackIdle(
   page: Page,
   network: Awaited<ReturnType<typeof transport>>,
 ) {
-  expect(network.feedback).toEqual([
-    { url: FEEDBACK_SDK, method: 'GET', resourceType: 'script' },
-  ]);
+  expect(network.feedback).toEqual([]);
   expect(
     page.frames().filter((frame) => {
       const url = frame.url();
       return !!url && new URL(url).origin === 'https://improveit.now';
     }),
   ).toEqual([]);
+}
+async function feedbackClearance(
+  page: Page,
+  viewport: { width: number; height: number },
+) {
+  const launcher = page.locator('datatug-improveit-feedback button');
+  await expect(launcher).toBeVisible();
+  const bounds = await launcher.boundingBox();
+  if (!bounds) throw new Error('Feedback launcher has no visible bounds');
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.y).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+  for (const selector of ['ion-footer', '.website-consent']) {
+    const obstacle = page.locator(selector);
+    if (!(await obstacle.isVisible())) continue;
+    const other = await obstacle.boundingBox();
+    if (!other) throw new Error(`${selector} has no visible bounds`);
+    expect(
+      bounds.x + bounds.width <= other.x ||
+        other.x + other.width <= bounds.x ||
+        bounds.y + bounds.height <= other.y ||
+        other.y + other.height <= bounds.y,
+      `Feedback launcher must clear ${selector}`,
+    ).toBe(true);
+  }
+  expect(
+    await launcher.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+      );
+      return !!hit && element.contains(hit);
+    }),
+  ).toBe(true);
+  await launcher.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(launcher).toBeFocused();
+  expect(
+    await launcher.evaluate(
+      (element) => getComputedStyle(element).outlineStyle,
+    ),
+  ).not.toBe('none');
 }
 async function commands(page: Page) {
   return page.evaluate(
@@ -388,11 +431,7 @@ test('analytics: feedback excludes protected documents and opens its provider on
     await expect(page.locator('querydock-root')).toHaveCount(0);
     expect(network.feedback).toEqual([]);
   }
-  for (const path of [
-    '/sql/abcdefghijklmnop/3/embed',
-    '/en/?auth_token=private_2947',
-    '/en/#s=private_2947',
-  ]) {
+  for (const path of ['/sql/abcdefghijklmnop/3/embed']) {
     await page.goto(PROD + path);
     await started(page);
     await page.evaluate(
@@ -407,6 +446,18 @@ test('analytics: feedback excludes protected documents and opens its provider on
     await expect(page.locator('[data-improveit-host]')).toHaveCount(0);
     expect(network.feedback).toEqual([]);
   }
+  for (const path of [
+    '/en/?private=QUERY_CANARY',
+    '/en/#s=HASH_CANARY',
+    '/sql/abcdefghijklmnop/3',
+  ]) {
+    await page.goto(PROD + path);
+    await started(page);
+    await expect(
+      page.locator('datatug-improveit-feedback button'),
+    ).toBeVisible();
+    await feedbackIdle(page, network);
+  }
   await page.goto(PROD + '/en/');
   await started(page);
   const open = page.getByRole('button', {
@@ -419,7 +470,7 @@ test('analytics: feedback excludes protected documents and opens its provider on
   // The iframe remains denied by the same unexpected-request guard, even after the explicit click.
   await open.click();
   const frame =
-    'https://improveit.now/widget?app=68be5a2b72bb6213ed8378a2aa3814c0&space=ao58m&screen=app';
+    'https://improveit.now/widget?app=68be5a2b72bb6213ed8378a2aa3814c0&space=ao58m&screen=app&theme=light';
   await expect.poll(() => network.unexpected).toEqual([frame]);
   expect(network.feedback).toEqual([
     { url: FEEDBACK_SDK, method: 'GET', resourceType: 'script' },
@@ -625,6 +676,8 @@ for (const locale of ['en', 'ru'] as const) {
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(viewport.width);
+      await feedbackClearance(page, viewport);
+      await feedbackIdle(page, network);
       await page.screenshot({
         path: info.outputPath(`consent-${locale}-${viewport.width}.png`),
       });
@@ -641,31 +694,9 @@ for (const locale of ['en', 'ru'] as const) {
           exact: true,
         }),
       ).toBeVisible();
-      const launcher = page.locator('datatug-improveit-feedback button');
-      await expect(launcher).toBeVisible();
+      await feedbackClearance(page, viewport);
       await feedbackIdle(page, network);
       const footer = page.locator('ion-footer');
-      const launcherBounds = await launcher.boundingBox();
-      const footerBounds = await footer.boundingBox();
-      if (!launcherBounds || !footerBounds)
-        throw new Error(
-          'Feedback launcher or workspace footer has no visible bounds',
-        );
-      expect(launcherBounds.x).toBeGreaterThanOrEqual(0);
-      expect(launcherBounds.y).toBeGreaterThanOrEqual(0);
-      expect(launcherBounds.x + launcherBounds.width).toBeLessThanOrEqual(
-        viewport.width,
-      );
-      expect(launcherBounds.y + launcherBounds.height).toBeLessThanOrEqual(
-        viewport.height,
-      );
-      expect(
-        launcherBounds.x + launcherBounds.width <= footerBounds.x ||
-          footerBounds.x + footerBounds.width <= launcherBounds.x ||
-          launcherBounds.y + launcherBounds.height <= footerBounds.y ||
-          footerBounds.y + footerBounds.height <= launcherBounds.y,
-        'Feedback launcher must not overlap the workspace footer',
-      ).toBe(true);
       await footer
         .getByRole('button', {
           name: locale === 'ru' ? 'Быстро выполнить' : 'Quick Run',
@@ -676,6 +707,9 @@ for (const locale of ['en', 'ru'] as const) {
         locale === 'ru' ? '2 строк' : '2 rows',
         { timeout: 65000 },
       );
+      await page.locator('.result-summary').scrollIntoViewIfNeeded();
+      await expect(page.locator('.result-summary')).toBeVisible();
+      await feedbackClearance(page, viewport);
       await feedbackIdle(page, network);
       expect(network.google).toEqual([]);
       expect(network.unexpected).toEqual([]);

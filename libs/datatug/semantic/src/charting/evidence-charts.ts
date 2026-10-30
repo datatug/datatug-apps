@@ -1,6 +1,6 @@
 import { trimCoreSpace } from '../contract/core-whitespace';
 import { verifyRowEvidence } from './evidence-integrity';
-import { decodeResult } from '../contract/decoders';
+import { decodeResult } from '@sneat/datatug-semantic/worker-contract';
 import type { Result, TypedValue, ExecutionRef } from '../contract/types';
 import {
   evidenceKey,
