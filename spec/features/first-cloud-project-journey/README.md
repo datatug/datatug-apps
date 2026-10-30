@@ -246,7 +246,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 5. The server checks the plan before any write:
    - **Joiner has their own Pro:** allowed, and consumes no quota.
    - **Owner has Pro with quota left:** allowed, and consumes owner quota.
-   - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Before the claim, nothing is written and the invite stays pending. After the claim (backend #130), the invite is spent, the Space membership is undone and the reservation released: nothing is left but the spent invite, and the owner re-invites. If that undo fails, the call returns an error, the invite stays pending, and a retry can resume the join.
+   - **Otherwise:** `402 plan_required` with the plan's `upgradeUrl`. Before the claim, nothing is written and the invite stays pending. After the claim (backend #130), the invite is spent, the Space membership is undone and the reservation released: nothing is left but the spent invite, and the owner re-invites. If the undo itself fails, the call returns a server error (not `plan_required`); the invite stays pending and the joiner may still be a Space member, with no project access, until a retry repeats the undo. A retry never completes the join.
 6. When allowed, the server claims the invite through the invitus facade, writes the project role edge from the pending record, and turns the project `protected` on the first join.
 
 7. It returns the project ref. The page navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
@@ -448,12 +448,12 @@ Given a Pro owner with quota left and a Free friend, when the friend joins, then
 
 Given a Free owner and a Free friend, when the friend opens the invite, then `join_eligibility` returns `plan_required`, nothing is written, the invite stays pending, and the page shows "Joining needs a Pro plan… Nothing has changed, and your invite stays valid after you upgrade." with no Join button.
 
-Given a friend whom `join_eligibility` admitted, when `join_project` refuses with `plan_required` (for example, the owner's Pro lapsed before it finalized the join), then no Space member, role edge, quota or access change is left. Before the claim the invite stays pending; after the claim it is spent (backend #130) and the owner re-invites; if the undo fails, the call returns an error, the invite stays pending and a retry can resume. The page cannot tell which, so it shows "Joining needs a Pro plan… You have not joined. Upgrade, then ask for a new invite link if this one no longer works."
+Given a friend whom `join_eligibility` admitted, when `join_project` refuses with `plan_required` (for example, the owner's Pro lapsed before it finalized the join), then no Space member, role edge, quota or access change is left. Before the claim the invite stays pending; after the claim it is spent (backend #130) and the owner re-invites. For either `plan_required` case the page cannot tell which, so it shows "Joining needs a Pro plan… You have not joined. Upgrade, then ask for a new invite link if this one no longer works." If the undo itself fails, the call returns a server error (not `plan_required`); the invite stays pending and the joiner may still be a Space member, with no project access, until a retry repeats the undo. A retry never completes the join. The page then shows its generic join error.
 
 Verified by:
 - `apps/datatug-app/src/app/join/datatug-join-page.component.spec.ts` (both copies);
 - the Free owner + Free friend variant of `apps/datatug-app/e2e/first-cloud-project-journey.spec.ts` (the `join_eligibility` refusal, nothing written);
-- datatug/backend `facade4datatug/cloud_project_join_races_test.go`: `TestCloudProjectRefusedFinalizeLeavesNoSpaceMember` (subtest "owner Pro lapsed"), `TestCloudProjectEarlierClaimIsUndoneOnRefusal` and `TestCloudProjectUndoneJoinIsRetryable`.
+- datatug/backend `facade4datatug/cloud_project_join_races_test.go`: `TestCloudProjectRefusedFinalizeLeavesNoSpaceMember` (subtest "owner Pro lapsed"), `TestCloudProjectEarlierClaimIsUndoneOnRefusal`, `TestCloudProjectUndoneJoinIsRetryable` and `TestCloudProjectUndoWindowsAdmitNoMember`.
 
 ### AC: join-only-through-datatug
 
