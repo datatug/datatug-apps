@@ -442,7 +442,7 @@ what was tried (see `fixtures/agent-server.ts`, `resolveBinary()` /
 
 ### What CI provides: the `journey` job
 
-`.github/workflows/ci.yml`'s `journey` job (needs: `build`) is what actually
+`.github/workflows/ci.yml`'s `journey` job (needs: `app-bundles`) is what actually
 runs this suite in CI. It:
 
 1. Checks out this repo, plus `datatug/datatug-demo-project` at `main`

@@ -457,6 +457,8 @@ jobs:
   # them from the static preview instead of rebuilding (DATATUG_E2E_PREBUILT in the Playwright configs). `production` is
   # what the demo, challenge, hand-off and payload lanes test; `e2e-optimized` is what the generic offline lanes test.
   # Deliberately NOT reused by deployment: cf-deploy rebuilds from the commit with its own online verification.
+  # Built WITHOUT AG_GRID_LICENSE_KEY: the suites assert the community grid's layout (the Enterprise grid has its own
+  # CSS heights), as they did when each lane built for itself.
   app-bundles:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
@@ -481,8 +483,6 @@ jobs:
       - name: Build the production bundle
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
-          # Optional repository variable; empty by default = community-only build. docs/ag-grid-enterprise-license.md
-          AG_GRID_LICENSE_KEY: ${{ vars.AG_GRID_LICENSE_KEY }}
         run: pnpm nx run datatug-app:build:production
 
       - uses: actions/upload-artifact@v7
@@ -495,7 +495,6 @@ jobs:
       - name: Build the e2e-optimized bundle
         env:
           GH_TOKEN: ${{ steps.core-artifact-token.outputs.token }}
-          AG_GRID_LICENSE_KEY: ${{ vars.AG_GRID_LICENSE_KEY }}
         run: |
           rm -rf dist/apps/datatug-app
           pnpm nx run datatug-app:build:e2e-optimized
