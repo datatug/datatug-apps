@@ -151,7 +151,7 @@ test('Bookmarks migrate, preserve scoped snapshots, and support cross-session fo
     return bookmark.data.id;
   });
 
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.locator('sneat-datatug-chat-page > .ion-page > ion-header').getByRole('button', { name: 'New chat', exact: true }).click();
   await workspace.locator('ion-segment-button[value="bookmarks"]').click();
   const selectedBookmark = workspace.locator('.bookmark-item').filter({ hasText: 'selection ·' });
   await selectedBookmark.getByRole('button', { name: 'Attach' }).click();
@@ -167,8 +167,8 @@ test('Bookmarks migrate, preserve scoped snapshots, and support cross-session fo
   expect(followupContext).toContain('columns: CustomerId');
   expect(followupContext).not.toContain('Luís');
 
-  await page.locator('.chat-header-toolbar ion-select').click();
-  await page.getByRole('radio', { name: 'Show 10 customers' }).click();
+  await page.locator('sneat-datatug-chats-menu ion-item').filter({ hasText: 'Show 10 customers' }).first().click();
+  await expect(page.getByTestId('chat-session-title')).toHaveText('Show 10 customers');
   await page.getByRole('button', { name: 'Chat session actions', exact: true }).click();
   await page.locator('.session-action-menu:visible').getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();

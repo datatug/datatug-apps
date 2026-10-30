@@ -106,12 +106,11 @@ test('Chat restores isolated DALgo sessions and immutable result snapshots', asy
   await expect(page.locator('.turn').first().locator('.ag-row[row-index="0"] .ag-cell[col-id="CustomerId"]')).toHaveText(firstCustomerId || '');
   expect(providerCalls).toBe(1);
 
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.locator('sneat-datatug-chat-page > .ion-page > ion-header').getByRole('button', { name: 'New chat', exact: true }).click();
   await expect(page.locator('.turn')).toHaveCount(0);
   await ask('Show 5 genres', 5);
   expect(await databaseCounts()).toEqual({ ChatSessions: 2, ChatTurns: 2, ChatQueries: 2, ChatRecordSets: 2 });
-  await page.locator('.chat-header-toolbar ion-select').click({ timeout: 5000 });
-  await page.getByRole('radio', { name: 'Show last 20 invoices' }).click();
+  await page.locator('sneat-datatug-chats-menu ion-item').filter({ hasText: 'Show last 20 invoices' }).first().click();
   await expect(page.locator('.question-bubble')).toHaveText('Show last 20 invoices');
   await page.getByLabel('Ask about project data').fill('Show the customers associated with those orders');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -147,7 +146,7 @@ test('Chat restores isolated DALgo sessions and immutable result snapshots', asy
   await page.locator('.session-action-menu:visible').getByRole('button', { name: 'Rename' }).click();
   await page.getByLabel('Session name').fill('Invoice research');
   await page.getByRole('button', { name: 'Save name' }).click();
-  await expect(page.getByRole('button', { name: /Chat session, Invoice research/ })).toBeVisible();
+  await expect(page.getByTestId('chat-session-title')).toHaveText('Invoice research');
   await page.reload();
   await waitForChatRoute(page);
   await expect(page.locator('.question-bubble')).toHaveCount(2);
@@ -162,7 +161,7 @@ test('Chat restores isolated DALgo sessions and immutable result snapshots', asy
   await page.getByRole('button', { name: 'Chat session actions', exact: true }).click();
   await page.locator('.session-action-menu:visible').getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByRole('button', { name: /Chat session, Show 5 genres/ })).toBeVisible();
+  await expect(page.getByTestId('chat-session-title')).toHaveText('Show 5 genres');
   await expect(page.locator('.question-bubble')).toHaveText('Show 5 genres');
   expect(await databaseCounts()).toEqual({ ChatSessions: 1, ChatTurns: 1, ChatQueries: 1, ChatRecordSets: 1 });
 });
@@ -228,7 +227,7 @@ test('Chat reports a missing persisted RecordSet without rerunning its query', a
   )).toEqual(['menu dismissed', 'confirmation opening']);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();
   await expect(page.getByText('This chat session has missing saved messages or result snapshots.')).toBeHidden();
-  await expect(page.getByRole('button', { name: /Chat session, New chat/ })).toBeVisible();
+  await expect(page.getByTestId('chat-session-title')).toHaveText('New chat');
   await expect(page.locator('ion-router-outlet#main-content')).not.toHaveAttribute('aria-hidden', 'true');
   await expect(page.locator('body')).not.toHaveClass(/backdrop-no-scroll/);
   expect(providerCalls).toBe(1);
