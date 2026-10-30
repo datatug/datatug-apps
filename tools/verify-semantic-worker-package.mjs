@@ -89,7 +89,8 @@ try {
     assert.equal(primary.PUBLIC_OVDB_LOOPBACK_MODE, worker.PUBLIC_OVDB_LOOPBACK_MODE);
     assert.equal(primary.PUBLIC_OVDB_DEV_TRANSPORT.toString(), 'InjectionToken PUBLIC_OVDB_DEV_TRANSPORT');
     assert.equal(primary.ContractDecodeError, worker.ContractDecodeError);
-    assert.throws(() => primary.canonicalRecordsetJSON({}), worker.ContractDecodeError);
+    assert.equal(primary.canonicalRecordsetJSON({}), '{"columns":[],"rows":[]}');
+    assert.throws(() => primary.canonicalRecordsetJSON({ columns: 'invalid', rows: [] }), worker.ContractDecodeError);
   `);
   const output = join(consumer, 'bundled');
   const built = buildSync({
