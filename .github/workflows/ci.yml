@@ -1538,7 +1538,7 @@ jobs:
   # deployment still requires successful whole CI and this exact-head gate.
   # Add new lanes here. e2e-first-cloud-project joins once it has proven stable; until then its failure shows red on the
   # job without blocking a merge to main or an automatic deploy (deploy.yml and deploy-querydock.yml start only when the
-  # whole CI run concludes success, so the job needs continue-on-error until it joins).
+  # whole CI run concludes success, so the job itself is marked to continue on error until it joins).
   deploy-gate:
     name: deploy-gate
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
