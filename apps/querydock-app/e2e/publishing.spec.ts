@@ -284,7 +284,7 @@ test('publishing: an edited public Clone survives reload as the active complete 
     await files.locator('summary').click();
   const next = page.waitForEvent('download');
   await page
-    .getByRole('button', { name: 'Download fiddle JSON', exact: true })
+    .getByRole('button', { name: 'Download snippet JSON', exact: true })
     .click();
   const stream = await (await next).createReadStream();
   if (!stream) throw new Error('Missing complete local snapshot download');
