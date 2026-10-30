@@ -105,6 +105,20 @@ const NEW_PROJECT_DRAFT_KEY = 'datatug:new-project:draft';
 const BRANCH_SELECTION_ERROR = 'Choose a repository and a valid relative folder.';
 const BRANCH_LOAD_ERROR =
   'Branches could not be loaded. Check your repository access and retry.';
+const BRANCH_VERIFY_ERROR =
+  'The repository branch could not be verified. Refresh branches and try again.';
+const BRANCH_ACCESS_ERROR =
+  'Branches could not be loaded. Check GitHub access and retry.';
+const REPOSITORY_RESOLVE_ERROR =
+  'This GitHub repository could not be resolved for your account. Check the owner and repository name, then retry.';
+/** Errors a successful branch list answers, so it may clear them; any other error must stay visible. */
+const ERRORS_SETTLED_BY_BRANCH_LIST: ReadonlySet<string | undefined> = new Set([
+  BRANCH_SELECTION_ERROR,
+  BRANCH_LOAD_ERROR,
+  BRANCH_VERIFY_ERROR,
+  BRANCH_ACCESS_ERROR,
+  REPOSITORY_RESOLVE_ERROR,
+]);
 
 
 @Component({
@@ -606,8 +620,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         );
         this.restoredDraft.set(undefined);
         // A late branch list settles only its own errors: a submit or redirect failure must stay visible.
-        const error = this.formError();
-        if (error === BRANCH_SELECTION_ERROR || error === BRANCH_LOAD_ERROR)
+        if (ERRORS_SETTLED_BY_BRANCH_LIST.has(this.formError()))
           this.formError.set(undefined);
       },
       error: () => {
@@ -776,7 +789,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             const branch = result.branches.find((candidate) => candidate.name === branchName);
             if (!branch?.head) {
               this.isCreating.set(false);
-              this.formError.set('The repository branch could not be verified. Refresh branches and try again.');
+              this.formError.set(BRANCH_VERIFY_ERROR);
               return;
             }
             const fields = {
@@ -805,7 +818,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
               return;
             }
             this.isCreating.set(false);
-            this.formError.set('Branches could not be loaded. Check GitHub access and retry.');
+            this.formError.set(BRANCH_ACCESS_ERROR);
           },
         });
       },
@@ -823,7 +836,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           return;
         }
         this.isCreating.set(false);
-        this.formError.set('This GitHub repository could not be resolved for your account. Check the owner and repository name, then retry.');
+        this.formError.set(REPOSITORY_RESOLVE_ERROR);
       },
     });
   }

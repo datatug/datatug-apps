@@ -1250,6 +1250,10 @@ describe('New project through authenticated common API', () => {
     expect(h.component['formError']()).toContain('Branches could not be loaded');
     h.component.loadBranches();
     expect(h.component['formError']()).toBeUndefined();
+
+    h.component['formError'].set('The repository branch could not be verified. Refresh branches and try again.');
+    h.component.loadBranches();
+    expect(h.component['formError']()).toBeUndefined();
   });
 
   it('reenables the form when saving the returned OAuth state fails', async () => {
