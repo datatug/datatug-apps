@@ -142,6 +142,15 @@ the websites repo and copying the outputs). The `journey` lane downloads nothing
 * `scripts/check-demo-sqlite-catalog.mjs --online` and `check-demo-postgresql-catalog.mjs --online` are manual only and are
   in no CI path.
 
+### Navigations wait for Angular to start
+
+Every `page.goto`, `reload`, `goBack` and `goForward` in a test that imports `test` from `helpers/demodb-guard` waits, for
+up to 20 s, until `<sneat-datatug-root>` has `ng-version` and the router outlet holds an `.ion-page`
+(`helpers/angular-ready.ts`). On a 2-vCPU runner with two workers the app's start-up alone took most of a 5 s `expect`, so
+first-render assertions failed on the runner's speed, not the app's. Keep a spec's own content expectations at their usual
+timeouts; do not add a bootstrap wait to a spec. `waitUntil: 'commit'` opts out. To reproduce a slow runner locally, set
+`DATATUG_E2E_CPU_THROTTLE=4` (Chromium, CDP CPU throttling) and pass `--workers=2`.
+
 ## Subscription checkout
 
 `checkout-journey.spec.ts` runs the real Sneat sign-in/sign-up components against
