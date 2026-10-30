@@ -1,5 +1,5 @@
 import type { Result, TypedValue } from '../contract/types';
-import { decodeSourceRightsEvidence, safeTermsUrl } from '../contract/source-rights';
+import { decodeSourceRightsEvidence, safeTermsUrl } from '@sneat/datatug-semantic/worker-contract';
 
 export interface ChartLineage {
   readonly output: string;

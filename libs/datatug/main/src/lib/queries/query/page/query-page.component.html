@@ -1031,6 +1031,10 @@
               @if (running()) { <ion-spinner name="dots" slot="start" /> }
               Run
             </ion-button>
+            @if (browserProviderCancelAvailable()) {
+              <ion-button slot="end" class="workspace-run-cancel" data-testid="browser-provider-cancel" fill="clear" size="small"
+                (click)="cancelBrowserProviderQuery()">Cancel</ion-button>
+            }
           </ion-item-divider>
         <div class="workspace-context">
           @if (nativeRunBlock(); as block) {
@@ -1509,6 +1513,50 @@
             <p class="query-runtime-hint" data-testid="query-runtime-hint">Checked against {{ connectionId }} before Run.</p>
           }
           @if (workingCopyError(); as error) { <ion-note color="danger" class="ion-padding-horizontal" role="alert">{{ error }}</ion-note> }
+        }
+      }
+      @if (!isTugqlAuthorJourney() && browserProviderSelectable()) {
+        <ion-item lines="none" class="query-runtime-row" data-testid="browser-provider-source">
+          <ion-select
+            label="Browser database"
+            labelPlacement="start"
+            interface="popover"
+            aria-label="Browser database source"
+            data-testid="query-browser-provider"
+            [value]="browserProviderConnection()?.selectionId ?? ''"
+            [disabled]="running()"
+            (ionChange)="selectBrowserProvider($event.detail.value)"
+          >
+            <ion-select-option value="">None</ion-select-option>
+            @for (provider of browserProviderOptions(); track provider.selectionId) {
+              <ion-select-option [value]="provider.selectionId">{{ provider.title }}</ion-select-option>
+            }
+          </ion-select>
+          <ion-button slot="end" fill="clear" size="small" [disabled]="running()"
+            (click)="openBrowserProviderConnection()" data-testid="browser-provider-connect-database">
+            <ion-icon name="add-outline" slot="start" aria-hidden="true" />
+            <span class="narrow-hidden">Connect database</span>
+          </ion-button>
+        </ion-item>
+        @if (browserProviderConnection(); as selected) {
+          <ion-item lines="none" color="light">
+            <ion-label class="ion-text-wrap">
+              <p data-testid="browser-provider-active-source">
+                Results come from {{ selected.title }} in this browser.
+              </p>
+              <p>{{ selected.profile.resource }} · {{ selected.profile.endpoint }}</p>
+            </ion-label>
+            <ion-buttons slot="end">
+              <ion-button fill="clear" size="small" color="medium" [disabled]="running()"
+                (click)="disconnectBrowserProvider()" data-testid="browser-provider-disconnect">
+                Disconnect
+              </ion-button>
+            </ion-buttons>
+          </ion-item>
+        }
+        @if (browserProviderError(); as error) {
+          <ion-note color="danger" class="ion-padding-horizontal" role="alert"
+            data-testid="browser-provider-note">{{ error }}</ion-note>
         }
       }
   </ng-template>

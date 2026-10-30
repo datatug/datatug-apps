@@ -88,7 +88,11 @@ function create() {
 it('repaints after real script initialization, opens accessibly, and reuses the widget across routes and remounts', async () => {
   const fixture = create();
   await fixture.whenStable();
-  expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  expect(fixture.nativeElement.querySelector('button')?.textContent).toContain(
+    'Suggest an improvement',
+  );
+  expect(script()).toBeNull();
+  fixture.nativeElement.querySelector('button').click();
   load();
   // No detectChanges call: async signals must schedule zoneless rendering.
   await fixture.whenStable();
@@ -127,6 +131,8 @@ it('repaints after real script initialization, opens accessibly, and reuses the 
 it('offers a useful explicit retry after download failure and initializes the real widget on success', async () => {
   const fixture = create();
   await fixture.whenStable();
+  expect(script()).toBeNull();
+  fixture.nativeElement.querySelector('button').click();
   script()?.dispatchEvent(new Event('error'));
   await fixture.whenStable();
   const retry: HTMLButtonElement =
@@ -137,7 +143,11 @@ it('offers a useful explicit retry after download failure and initializes the re
   retry.click();
   await fixture.whenStable();
   expect(script()).not.toBeNull();
-  expect(fixture.nativeElement.querySelector('button')).toBeNull();
+  expect(
+    fixture.nativeElement
+      .querySelector('button')
+      ?.getAttribute('aria-disabled'),
+  ).toBe('true');
   load();
   await fixture.whenStable();
   expect(fixture.nativeElement.querySelector('button')?.textContent).toContain(
@@ -150,6 +160,7 @@ it.each(['app', 'space', 'removed-origin', 'added-origin'] as const)(
   async (field) => {
     const fixture = create();
     await fixture.whenStable();
+    fixture.nativeElement.querySelector('button').click();
     load();
     await fixture.whenStable();
     const trigger: HTMLButtonElement =
@@ -183,6 +194,7 @@ it.each(['app', 'space', 'removed-origin', 'added-origin'] as const)(
 it('retains the current widget for equivalent copied configuration and reordered origins', async () => {
   const fixture = create();
   await fixture.whenStable();
+  fixture.nativeElement.querySelector('button').click();
   load();
   await fixture.whenStable();
   const original = PRODUCT_PROFILES.datatug.feedback;
@@ -202,3 +214,93 @@ it('retains the current widget for equivalent copied configuration and reordered
   expect(roots).toHaveLength(1);
   expect(doc.querySelectorAll('script')).toHaveLength(1);
 });
+
+it('cancels a pending open when transient authentication disables then restores the local button', async () => {
+  const fixture = create();
+  await fixture.whenStable();
+  fixture.nativeElement.querySelector('button').click();
+  fixture.componentRef.setInput('disabled', true);
+  await fixture.whenStable();
+  fixture.componentRef.setInput('disabled', false);
+  await fixture.whenStable();
+  load();
+  await fixture.whenStable();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+  expect(
+    fixture.nativeElement
+      .querySelector('button')
+      ?.getAttribute('aria-disabled'),
+  ).toBeNull();
+});
+
+it.each(['disabled', 'app', 'origin'] as const)(
+  'cancels %s input changes before any effect/render flush while SDK is pending',
+  async (change) => {
+    const fixture = create();
+    await fixture.whenStable();
+    fixture.nativeElement.querySelector('button').click();
+    const original = PRODUCT_PROFILES.datatug.feedback!;
+    if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
+    else
+      fixture.componentRef.setInput(
+        'config',
+        change === 'app'
+          ? { ...original, app: 'changed-app' }
+          : { ...original, origins: ['https://other.example'] },
+      );
+    load(); // Deliberately no await, detectChanges or scheduler flush after the input write.
+    expect(roots[0].querySelector('dialog')?.open).toBe(false);
+    expect(
+      roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+    ).toBeNull();
+    expect(doc.querySelector('[data-improveit-host]')).toBeNull();
+    await fixture.whenStable();
+    expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  },
+);
+it('remembers a disabled input interruption that is restored before any effect sees it', async () => {
+  const fixture = create();
+  await fixture.whenStable();
+  fixture.nativeElement.querySelector('button').click();
+  fixture.componentRef.setInput('disabled', true);
+  fixture.componentRef.setInput('disabled', false);
+  load();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  expect(
+    roots[0].querySelector('iframe')?.getAttribute('src') ?? null,
+  ).toBeNull();
+  await fixture.whenStable();
+  expect(roots[0].querySelector('dialog')?.open).toBe(false);
+  fixture.nativeElement.querySelector('button').click();
+  expect(roots[0].querySelector('dialog')?.open).toBe(true);
+});
+it.each(['disabled', 'config', 'parent-gate'] as const)(
+  'rejects a stale ready launcher immediately after %s changes',
+  async (change) => {
+    let allowed = true;
+    const fixture = create();
+    fixture.componentRef.setInput('eligibility', () => allowed);
+    await fixture.whenStable();
+    const button: HTMLButtonElement =
+      fixture.nativeElement.querySelector('button');
+    button.click();
+    load();
+    await fixture.whenStable();
+    (
+      browser as unknown as Window & { ImproveIt: { close(): void } }
+    ).ImproveIt.close();
+    if (change === 'disabled') fixture.componentRef.setInput('disabled', true);
+    else if (change === 'config')
+      fixture.componentRef.setInput('config', {
+        ...PRODUCT_PROFILES.datatug.feedback!,
+        app: 'changed-app',
+      });
+    else allowed = false;
+    button.click();
+    expect(roots[0].querySelector('dialog')?.open).toBe(false);
+    expect(doc.querySelector('[data-improveit-host]')).toBeNull();
+  },
+);

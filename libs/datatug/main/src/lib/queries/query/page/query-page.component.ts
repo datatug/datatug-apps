@@ -70,6 +70,7 @@ import {
   type TugQLFormatOptions,
 } from '@dalgo/core';
 import { isTugqlYamlRequest } from '../../tugql-representation';
+import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { queryTypeDisplayName } from '../../query-type-display';
 import { NgTemplateOutlet } from '@angular/common';
 import { HeldResultPresentationComponent } from '../../../board/ui/components/held-result-presentation/held-result-presentation.component';
@@ -479,6 +480,7 @@ import {
   IonToolbar,
   ViewDidEnter,
   AlertController,
+  ModalController,
 } from '@ionic/angular';
 import {
   AgentContextService,
@@ -591,9 +593,19 @@ import type {
 import { graphStableIdentity } from '../../public-data/native-graph-executor';
 import { QueryContextSqlService } from '../../query-context-sql.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
-import type { QueryExecutionSession, QueryConnectionDescriptor } from '../../query-dispatch';
+import type { QueryExecutionSession, QueryConnectionDescriptor, QueryResultPage } from '../../query-dispatch';
 import { isBrowserFixtureConnection } from '../../query-dispatch';
 import { AddToDashboardComponent } from '../add-to-dashboard/add-to-dashboard.component';
+import {
+  BrowserProviderConnectionCoordinator,
+  type BrowserProviderConnection,
+  type BrowserProviderDialogOwner,
+} from '../../browser-provider-connection.service';
+import { BrowserProviderConnectionDialogComponent } from '../../browser-provider-connection-dialog.component';
+import {
+  browserProviderScopeMatches,
+  type BrowserProviderScope,
+} from '../../browser-provider-profile';
 import type { QueryRuntimeOption } from '../../query-runtime-registry.service';
 import { SessionWorkspaceService } from '../../../session-context/session-workspace.service';
 import {
@@ -1450,7 +1462,420 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.stopFederatedRun();
     this.setDisplayedResult(undefined);
     this.selectedWorkingCopy.set(selectionId);
+    this.browserProviderConnection.set(undefined);
+    this.browserProviderError.set(undefined);
     return true;
+  }
+
+  private readonly modalController = inject(ModalController, {
+    optional: true,
+  });
+  private readonly browserProviderCoordinator = inject(
+    BrowserProviderConnectionCoordinator,
+  );
+  public readonly browserProviderConnection = signal<
+    BrowserProviderConnection | undefined
+  >(undefined);
+  public readonly browserProviderError = signal<string | undefined>(undefined);
+  public readonly browserProviderOptions =
+    this.browserProviderCoordinator.activeConnections;
+  private browserProviderModal?: HTMLIonModalElement;
+  private browserProviderOwner?: BrowserProviderDialogOwner;
+  private browserProviderContextKey = '';
+  /** Bumped by every context change and by destroy; fences pending opens. */
+  private browserProviderLifetime = 0;
+  private browserProviderOpening?: {
+    readonly key: string;
+    readonly lifetime: number;
+    readonly promise: Promise<void>;
+  };
+
+  /** The live device-local browser database selected as this query's source. */
+  public browserProviderScope(): BrowserProviderScope | undefined {
+    const ref = this.project?.ref;
+    const principal = this.authUserId();
+    if (!ref || !principal) return undefined;
+    return {
+      principal,
+      projectRef: ref,
+      environment: this.browserProviderEnvironment(),
+    };
+  }
+
+  /**
+   * A context session owns its own admitted execution plan; the ordinary
+   * browser-provider selector stays out of that route instead of bypassing it.
+   */
+  public browserProviderSelectable(): boolean {
+    return (
+      !this.challengeActive() &&
+      !(this.sessionWorkspace && this.contextSessionId())
+    );
+  }
+
+  private browserProviderEnvironment(): string {
+    return this.queryState.activeEnv?.id ?? this.envId ?? 'device';
+  }
+
+  public openBrowserProviderConnection(): Promise<void> {
+    if (
+      this.challengeActive() ||
+      !this.browserProviderSelectable() ||
+      !this.browserProviderPageOwnsContext()
+    )
+      return Promise.resolve();
+    const principal = this.authUserId();
+    if (!principal) {
+      this.browserProviderError.set(
+        'Sign in to connect a database from this browser.',
+      );
+      return Promise.resolve();
+    }
+    const scope = this.browserProviderScope();
+    if (!scope) {
+      this.browserProviderError.set(
+        'Open a project before connecting a browser database.',
+      );
+      return Promise.resolve();
+    }
+    const modalController = this.modalController;
+    if (!modalController) {
+      this.browserProviderError.set(
+        'The database connection dialog is unavailable on this page.',
+      );
+      return Promise.resolve();
+    }
+    const key = this.browserProviderContextKeyOf(scope);
+    const pending = this.browserProviderOpening;
+    // One dialog per context: a second click joins the pending open instead of
+    // creating and presenting a competing modal.
+    if (
+      pending &&
+      pending.key === key &&
+      pending.lifetime === this.browserProviderLifetime
+    )
+      return pending.promise;
+    const lifetime = this.browserProviderLifetime;
+    const opening = this.openBrowserProviderConnectionFor(
+      scope,
+      key,
+      lifetime,
+    ).finally(() => {
+      if (this.browserProviderOpening?.promise === opening)
+        this.browserProviderOpening = undefined;
+    });
+    this.browserProviderOpening = { key, lifetime, promise: opening };
+    return opening;
+  }
+
+  private async openBrowserProviderConnectionFor(
+    scope: BrowserProviderScope,
+    key: string,
+    lifetime: number,
+  ): Promise<void> {
+    const modalController = this.modalController;
+    if (!modalController) return;
+    const lease = await this.browserProviderCoordinator.beginScope(scope);
+    // A stale or superseded open must never re-assert a coordinator scope: the
+    // shared coordinator may already belong to another active page.
+    if (!lease || !this.browserProviderLifetimeIs(lifetime, key)) return;
+    // Claim before creating the overlay so leave/destroy can revoke this
+    // dialog's ownership synchronously, before Ionic finishes dismissal.
+    const owner = this.browserProviderCoordinator.createOwner();
+    this.browserProviderCoordinator.claimOwner(owner);
+    this.browserProviderOwner = owner;
+    const owned = (): boolean => this.browserProviderOwns(lifetime, key, owner);
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      return;
+    }
+    const modalId = `browser-provider-dialog-${crypto.randomUUID()}`;
+    let modal: HTMLIonModalElement;
+    try {
+      modal = await modalController.create({
+        id: modalId,
+        component: BrowserProviderConnectionDialogComponent,
+        componentProps: { scope, owner, modalId },
+      });
+    } catch {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      if (this.browserProviderLifetimeIs(lifetime, key))
+        this.browserProviderError.set(
+          'The database connection dialog could not be opened.',
+        );
+      return;
+    }
+    // The context changed while the modal was being created: never present a
+    // dialog bound to the old principal/project/environment.
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      this.discardUnpresentedBrowserProviderModal(modal);
+      return;
+    }
+    this.browserProviderModal = modal;
+    void modal
+      .onWillDismiss()
+      .then(({ data, role }) => {
+        if (this.browserProviderModal === modal)
+          this.browserProviderModal = undefined;
+        if (this.browserProviderOwner === owner) {
+          this.browserProviderOwner = undefined;
+          this.browserProviderCoordinator.releaseOwner(owner);
+        }
+        if (!this.browserProviderLifetimeIs(lifetime, key)) return;
+        if (role === 'confirm' && data)
+          this.selectBrowserProviderConnection(
+            data as BrowserProviderConnection,
+          );
+        else this.refreshBrowserProviderSelection();
+      })
+      .catch(() => undefined);
+    try {
+      await modal.present();
+    } catch {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      if (this.browserProviderModal === modal)
+        this.browserProviderModal = undefined;
+      await modal.dismiss().catch(() => undefined);
+      if (this.browserProviderLifetimeIs(lifetime, key))
+        this.browserProviderError.set(
+          'The database connection dialog could not be opened.',
+        );
+      return;
+    }
+    if (!owned()) {
+      this.browserProviderCoordinator.releaseOwner(owner);
+      if (this.browserProviderOwner === owner) this.browserProviderOwner = undefined;
+      if (this.browserProviderModal === modal)
+        this.browserProviderModal = undefined;
+      await modal.dismiss().catch(() => undefined);
+    }
+  }
+
+  private browserProviderPageOwnsContext(): boolean {
+    return this.authorViewActive && this.isCurrentRoute();
+  }
+
+  private browserProviderOwns(
+    lifetime: number,
+    key: string,
+    owner: BrowserProviderDialogOwner,
+  ): boolean {
+    return (
+      this.browserProviderOwner === owner &&
+      this.browserProviderCoordinator.isOwnerCurrent(owner) &&
+      this.browserProviderLifetimeIs(lifetime, key)
+    );
+  }
+
+  private browserProviderContextKeyOf(scope: BrowserProviderScope): string {
+    return JSON.stringify({
+      project: scope.projectRef,
+      principal: scope.principal,
+      environment: scope.environment,
+    });
+  }
+
+  private browserProviderLifetimeIs(
+    lifetime: number,
+    key: string,
+  ): boolean {
+    if (lifetime !== this.browserProviderLifetime) return false;
+    const scope = this.browserProviderScope();
+    return (
+      !!scope &&
+      this.browserProviderContextKeyOf(scope) === key &&
+      this.browserProviderCoordinator.isScopeCurrent(scope)
+    );
+  }
+
+  private discardUnpresentedBrowserProviderModal(
+    modal: HTMLIonModalElement,
+  ): void {
+    if (this.browserProviderModal === modal)
+      this.browserProviderModal = undefined;
+    try {
+      modal.remove();
+    } catch {
+      // An overlay that never entered the DOM is already gone.
+    }
+  }
+
+  /**
+   * Ends this page's ownership of browser-provider dialogs. Ionic caches the
+   * page, so leave must fence pending opens and close the current dialog just
+   * like destroy. A completion that arrives later is discarded without touching
+   * the shared coordinator, which may already belong to another page.
+   */
+  private fenceBrowserProviderDialog(): void {
+    ++this.browserProviderLifetime;
+    this.browserProviderOpening = undefined;
+    const owner = this.browserProviderOwner;
+    this.browserProviderOwner = undefined;
+    // Revoke ownership before the asynchronous Ionic dismissal destroys the
+    // component. A newer dialog keeps its own lifetime because releaseOwner
+    // only aborts operations whose token matches this page's dialog.
+    if (owner) this.browserProviderCoordinator.releaseOwner(owner);
+    const modal = this.browserProviderModal;
+    this.browserProviderModal = undefined;
+    if (modal) void modal.dismiss().catch(() => undefined);
+  }
+
+  public selectBrowserProviderConnection(
+    connection: BrowserProviderConnection,
+  ): boolean {
+    const scope = this.browserProviderScope();
+    if (!scope || !browserProviderScopeMatches(connection.scope, scope)) {
+      this.browserProviderError.set(
+        'This browser database belongs to another project, account or environment.',
+      );
+      return false;
+    }
+    if (this.browserProviderConnection()?.selectionId === connection.selectionId)
+      return true;
+    this.invalidateFederatedRun();
+    this.stopFederatedRun();
+    this.setDisplayedResult(undefined);
+    this.committedRun.set(undefined);
+    this.selectedWorkingCopy.set('project');
+    this.unavailableWorkingCopy.set(false);
+    this.workingCopyError.set(undefined);
+    this.browserProviderConnection.set(connection);
+    this.browserProviderError.set(undefined);
+    return true;
+  }
+
+  public selectBrowserProvider(selectionId: string): void {
+    if (!selectionId) {
+      void this.disconnectBrowserProvider();
+      return;
+    }
+    const connection =
+      this.browserProviderCoordinator.resolveConnection(selectionId);
+    if (!connection) {
+      this.browserProviderError.set(
+        'The selected browser database is no longer open. Connect it again.',
+      );
+      return;
+    }
+    this.selectBrowserProviderConnection(connection);
+  }
+
+  public async disconnectBrowserProvider(): Promise<void> {
+    const connection = this.browserProviderConnection();
+    const scope = this.browserProviderScope();
+    if (!connection || !scope) return;
+    this.invalidateFederatedRun();
+    this.stopFederatedRun();
+    this.setDisplayedResult(undefined);
+    this.committedRun.set(undefined);
+    this.browserProviderConnection.set(undefined);
+    this.browserProviderError.set(undefined);
+    await this.browserProviderCoordinator.disconnect(
+      scope,
+      connection.selectionId,
+    );
+  }
+
+  /**
+   * Stops the running browser-provider query without disconnecting its
+   * runtime. The shared session aborts the provider request; the runtime stays
+   * available for the next query on the same connection.
+   *
+   * A later provider page read is cancelled on its own: only the request in
+   * flight is aborted, while the session keeps the provider cursor it already
+   * retained. Next can then retry the same page with that cursor instead of
+   * running the whole query again. The rows the user already accepted stay
+   * readable, and the cancelled attempt stays charged to the session budgets.
+   */
+  public cancelBrowserProviderQuery(): void {
+    if (!this.browserProviderConnection()) return;
+    const pageRequest = this.resultPageLoading();
+    if (!this.running() && !pageRequest) return;
+    if (pageRequest) {
+      // Starting a page read clears the displayed rows. Fence the aborted
+      // request first, then put back the page the user already accepted so a
+      // late rejection (or a late resolution) cannot replace or empty it.
+      ++this.resultPageRequestGeneration;
+      this.resultPageLoading.set(false);
+      this.resultPageRows.set(this.acceptedResultPageRows);
+      const session = this.activeDispatchSession;
+      if (session?.abortPage) {
+        session.abortPage();
+        // The session now holds a retryable cursor, not a running query.
+        if (!this.running()) return;
+      }
+    }
+    this.stopFederatedRun();
+    // Settle the run indicator now; the aborted session's own settlement is
+    // fenced and must not drive the UI after this explicit cancel.
+    if (this.running()) this.running.set(false);
+  }
+
+  private refreshBrowserProviderSelection(): void {
+    const connection = this.browserProviderConnection();
+    if (!connection) return;
+    const scope = this.browserProviderScope();
+    if (
+      !scope ||
+      !browserProviderScopeMatches(connection.scope, scope) ||
+      !this.browserProviderCoordinator.resolveConnection(connection.selectionId)
+    ) {
+      this.browserProviderConnection.set(undefined);
+      this.browserProviderError.set(
+        'The browser database connection closed. Connect a database again.',
+      );
+    }
+  }
+
+  private reconcileBrowserProviderContext(force = false): void {
+    const key = JSON.stringify({
+      project: this.project?.ref,
+      principal: this.authUserId(),
+      environment: this.browserProviderEnvironment(),
+    });
+    if (!this.browserProviderContextKey) {
+      this.browserProviderContextKey = key;
+      return;
+    }
+    const changed = key !== this.browserProviderContextKey;
+    if (changed) {
+      this.browserProviderContextKey = key;
+      // Every pending open, created modal and dismissal callback from the old
+      // context is now stale, including one whose create() is still in flight.
+      // Local cleanup is unconditional; only the shared coordinator mutation
+      // waits for this page to be the active route.
+      ++this.browserProviderLifetime;
+      this.browserProviderOpening = undefined;
+      const owner = this.browserProviderOwner;
+      this.browserProviderOwner = undefined;
+      if (owner) this.browserProviderCoordinator.releaseOwner(owner);
+      void this.browserProviderModal?.dismiss().catch(() => undefined);
+      this.browserProviderModal = undefined;
+      const hadConnection = !!this.browserProviderConnection();
+      if (hadConnection) {
+        this.invalidateFederatedRun();
+        this.stopFederatedRun();
+        this.setDisplayedResult(undefined);
+        this.committedRun.set(undefined);
+        this.browserProviderConnection.set(undefined);
+        this.browserProviderError.set(
+          'The browser database connection closed because the project, account or environment changed.',
+        );
+      }
+    }
+    // A cached page must not re-enter its old project just because its
+    // constructor effect still runs. Only the active page on its own route may
+    // mutate the shared coordinator; reentry force-reconciles because the
+    // context key itself may not change.
+    if (!this.browserProviderPageOwnsContext()) return;
+    if (!changed && !force) return;
+    const scope = this.browserProviderScope();
+    if (scope) void this.browserProviderCoordinator.invalidateScope(scope);
+    else void this.browserProviderCoordinator.reset();
   }
 
   private scheduleEntryRuntimeLoad(): void {
@@ -2405,6 +2830,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         message:
           'Run is off: the selected working copy is not open. Choose another runtime.',
       };
+    if (
+      this.browserProviderConnection() &&
+      this.queryDef()?.request.queryType !== QueryType.TugQL
+    )
+      return {
+        message:
+          'Run is off: a browser database runs structured TugQL queries only.',
+      };
     const parameters = this.nativeParameterBlock();
     if (parameters) return parameters;
     if (this.hasBlockedBindings())
@@ -2436,7 +2869,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     if (
       !this.queryDef()?.connectionId &&
       this.availableTargets().length > 0 &&
-      !this.selectedSource()
+      !this.selectedSource() &&
+      !this.browserProviderConnection()
     )
       return { message: 'Run is off: choose a source to run against.' };
     return undefined;
@@ -2524,7 +2958,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         this.hasBlockedBindings() ||
         (!this.queryDef()?.connectionId &&
           this.availableTargets().length > 0 &&
-          !this.selectedSource())
+          !this.selectedSource() &&
+          !this.browserProviderConnection())
       );
     const block = this.nativeRunBlock();
     return !!block && !block.runEnabled;
@@ -2621,7 +3056,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   /** A hosted project query that runs on the server: not one whose connection is a pinned browser fixture. */
   private get usesHostedRun(): boolean {
     // A failed lookup is not a hosted query: Run stays enabled and checks the entry again.
-    return this.isHostedProject && !this.usesBrowserFixture() && !this.browserFixtureLookupFailed();
+    // A connected browser database runs here too, so hosted run rights and saved-state rules do not apply to it.
+    return (
+      this.isHostedProject &&
+      !this.usesBrowserFixture() &&
+      !this.browserFixtureLookupFailed() &&
+      !this.browserProviderConnection()
+    );
   }
 
   public hostedScenarioTarget():
@@ -2848,7 +3289,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     FederatedQueryProgress | undefined
   >(undefined);
   public readonly resultPageIndex = signal(0);
-  public readonly resultPageSize = 100;
+  public readonly resultPageSize = QUERY_RESULT_PAGE_SIZE;
   public readonly federatedMode = signal<'full' | 'visible'>('full');
   public readonly visibleModeSupport = computed(() => {
     const definition = this.queryDef();
@@ -2891,6 +3332,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
   private readonly resultPageRows = signal<
     RunQueryResponse['recordset']['rows']
   >([]);
+  /** Rows of the page already accepted, restored when a page read is cancelled. */
+  private acceptedResultPageRows: RunQueryResponse['recordset']['rows'] = [];
+  /**
+   * Cancel applies to a running provider query and to a provider page read that
+   * outlives it: the first result clears `running` before a later page loads.
+   */
+  public readonly browserProviderCancelAvailable = computed(
+    () =>
+      !!this.browserProviderConnection() &&
+      (this.running() || this.resultPageLoading()),
+  );
   /** In-memory OVDB credential for the current query only. */
   public readonly ovdbToken = signal('');
   /** Changes fence work authorized by a previous token without storing token bytes. */
@@ -4224,6 +4676,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     this.routeLoadedVisible = false;
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
     if (this.challengeOwnsHost()) this.challengeCoordinator?.leave();
+    // Ionic retains this component after navigation, so destroy alone cannot
+    // fence a dialog whose creation is still in flight.
+    this.fenceBrowserProviderDialog();
     // A handoff source read begun before leaving must never finish into the
     // cached page's next context (ordinary or challenge).
     this.fencePublicSqlHandoff();
@@ -7109,6 +7564,14 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       untracked(() => this.scheduleEntryRuntimeLoad());
     });
     effect(() => {
+      // Project, principal and environment changes invalidate the browser
+      // provider candidates and runtimes; no old-scope completion may activate.
+      this.entryContextRevision();
+      this.authUserId();
+      this.browserProviderEnvironment();
+      untracked(() => this.reconcileBrowserProviderContext());
+    });
+    effect(() => {
       const hint = this.entryRuntimeHint();
       // A stored result can reveal its saved query only after the result has
       // loaded. Its URL has no query id, but an opaque runtime selection still
@@ -7537,6 +8000,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     } catch (e) {
       this.errorLogger.logError(e, 'Failed to process ionViewDidEnter event');
     }
+    // A re-entered cached page legitimately reclaims the shared coordinator
+    // even when its project/principal/environment key did not change.
+    this.reconcileBrowserProviderContext(true);
   }
 
   ionViewWillEnter(): void {
@@ -7886,6 +8352,9 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     ++this.activityVisit;
     this.routeLoadedVisible = false;
     if (this.challengeOwnsHost()) this.challengeCoordinator?.destroy();
+    // Leaving the page invalidates any modal that is still being created and
+    // prevents its dismissal or confirm callback from touching the page.
+    this.fenceBrowserProviderDialog();
     this.fencePublicSqlHandoff();
     ++this.demoDraftGeneration;
     this.demoDraftCancelled.next();
@@ -9885,6 +10354,10 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       return result.provenance.source || 'Open working copy';
     if (result?.browserExecution?.runtime === 'sqlite-fixture')
       return result.provenance.source || 'Published browser SQLite snapshot';
+    if (result?.browserExecution?.runtime === 'browser-provider') {
+      const title = this.browserProviderConnection()?.title;
+      return title ? `Browser database ${title}` : 'Browser database';
+    }
     const federationBase = definition?.federation?.ovdbBaseUrl;
     if (federationBase) {
       try {
@@ -10891,6 +11364,117 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       );
   }
 
+  private runBrowserProviderQuery(
+    connection: BrowserProviderConnection,
+    projectRef: IProjectRef,
+    queryId: string,
+    definition: IQueryDef | undefined,
+    runRequestedAt: number,
+  ): void {
+    if (!definition) {
+      this.runError.set('The browser database query is unavailable.');
+      return;
+    }
+    if (definition.request.queryType !== QueryType.TugQL) {
+      this.runError.set(
+        'Browser database connections run structured TugQL queries only. This query uses SQL.',
+      );
+      return;
+    }
+    if (
+      this.effectiveBindings().length ||
+      (definition.parameters?.length ?? 0) > 0
+    ) {
+      this.runError.set(
+        'This browser database does not support query parameters. Remove them before running.',
+      );
+      return;
+    }
+    if (this.running()) return;
+    const scope = this.browserProviderScope();
+    if (!scope || !browserProviderScopeMatches(connection.scope, scope)) {
+      this.runError.set(
+        'The selected browser database belongs to another project, account or environment. Connect it again.',
+      );
+      return;
+    }
+    const executedDefinition = structuredClone(definition);
+    const runScope = this.historyScope();
+    const selectionId = connection.selectionId;
+    const revision = this.queryDispatch.runtimeRevision();
+    const dispatchScope = JSON.stringify([
+      projectRef.storeId,
+      projectRef.projectId,
+      projectRef.spaceID ?? '',
+      projectRef.branch ?? '',
+      projectRef.projectApi ?? '',
+      scope.principal,
+      scope.environment,
+    ]);
+    const lifetime = ++this.federatedRunLifetime;
+    const current = (): boolean =>
+      lifetime === this.federatedRunLifetime &&
+      this.historyScope() === runScope &&
+      this.browserProviderConnection()?.selectionId === selectionId &&
+      JSON.stringify([
+        this.project?.ref.storeId,
+        this.project?.ref.projectId,
+        this.project?.ref.spaceID ?? '',
+        this.project?.ref.branch ?? '',
+        this.project?.ref.projectApi ?? '',
+        this.authUserId(),
+        this.browserProviderEnvironment(),
+      ]) === dispatchScope &&
+      this.queryDispatch.runtimeRevision() === revision &&
+      JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
+    this.running.set(true);
+    this.runError.set(undefined);
+    let retainsPages = false;
+    const session = this.queryDispatch.start({
+      projectRef,
+      principal: scope.principal,
+      environment: scope.environment,
+      definition: executedDefinition,
+      queryId,
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: selectionId,
+    });
+    void this.activeDispatchSession?.cancel().catch(() => undefined);
+    this.activeDispatchSession = session;
+    void session.result
+      .then((result) => {
+        if (!current()) return;
+        retainsPages = result.hasMore === true;
+        this.showAttemptResult(result);
+        const timing: QueryRunTiming = {
+          allResultsLoadedMs: Math.max(0, monotonicTime() - runRequestedAt),
+          noRecords: result.recordset.rows.length === 0,
+        };
+        this.queryRunTiming.set(timing);
+        if (!result.truncated && !result.hasMore)
+          this.commitSuccessfulResult(result, executedDefinition, timing);
+      })
+      .catch((error: unknown) => {
+        if (
+          current() &&
+          !(error instanceof Error && error.name === 'AbortError')
+        )
+          this.runError.set(
+            error instanceof Error
+              ? error.message
+              : 'The browser database query failed.',
+          );
+      })
+      .finally(() => {
+        if (!(this.activeDispatchSession === session && retainsPages)) {
+          if (this.activeDispatchSession === session)
+            this.activeDispatchSession = undefined;
+          void session.dispose();
+        }
+        if (lifetime === this.federatedRunLifetime) this.running.set(false);
+      });
+  }
+
   private runQueryWithPinnedInput(): void {
     if (this.challengeActive()) return;
     if (this.demoDraftRecovery() || this.demoDraftLoading()) return;
@@ -10971,6 +11555,17 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
     }
     this.historySelection++;
     this.queryRunTiming.set(undefined);
+    const providerConnection = this.browserProviderConnection();
+    if (providerConnection) {
+      this.runBrowserProviderQuery(
+        providerConnection,
+        projectRef,
+        queryId,
+        definition,
+        runRequestedAt,
+      );
+      return;
+    }
     if (
       projectRef &&
       this.usesHostedRun &&
@@ -11132,6 +11727,8 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
         JSON.stringify(this.queryDef()) === JSON.stringify(executedDefinition);
       this.running.set(true);
       this.runError.set(undefined);
+      /** The delivered result still has readable pages beyond the first. */
+      let retainsPages = false;
       const session = this.queryDispatch.start({
         projectRef,
         definition: executedDefinition,
@@ -11145,6 +11742,7 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       void session.result
         .then((result) => {
           if (!current()) return;
+          retainsPages = result.hasMore === true;
           this.showAttemptResult(result);
           const timing: QueryRunTiming = {
             allResultsLoadedMs: Math.max(0, monotonicTime() - runRequestedAt),
@@ -11165,9 +11763,13 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
             );
         })
         .finally(() => {
-          if (this.activeDispatchSession === session)
-            this.activeDispatchSession = undefined;
-          void session.dispose();
+          // A result with continuation keeps its session owner so every admitted
+          // page stays readable; the next run or a scope change cancels it.
+          if (!(this.activeDispatchSession === session && retainsPages)) {
+            if (this.activeDispatchSession === session)
+              this.activeDispatchSession = undefined;
+            void session.dispose();
+          }
           if (lifetime === this.federatedRunLifetime) this.running.set(false);
         });
       return;
@@ -11595,13 +12197,36 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           : cachedRows;
     const requestGeneration = ++this.resultPageRequestGeneration;
     const selection = this.historySelection,
-      set = this.relatedResultSet();
+      related = this.relatedResultSet(),
+      // `affiliations` is this page's id for the result's primary recordset,
+      // which declares no separate name here. A runtime that only serves the
+      // recordset the saved query declares must receive "the primary set"
+      // (no set id), never that page-local alias.
+      set = related === 'affiliations' ? undefined : related;
+    this.acceptedResultPageRows = previousRows;
     this.resultPageRows.set([]);
     this.resultPageLoading.set(true);
+    const pageRequestCurrent = (): boolean =>
+      requestGeneration === this.resultPageRequestGeneration &&
+      selection === this.historySelection &&
+      related === this.relatedResultSet() &&
+      this.runResult() === result;
     try {
       const historicalRef = this.selectedHistoricalResult();
-      const rows =
-        historicalRef || result?.localResult
+      // A metadata-capable runtime carries continuation truth with the rows, so a
+      // short tail is never mistaken for semantic completion.
+      const metadataSession =
+        !historicalRef &&
+        !result?.localResult &&
+        typeof this.activeDispatchSession?.getPageWithMetadata === 'function'
+          ? this.activeDispatchSession
+          : undefined;
+      const page = metadataSession
+        ? await metadataSession.getPageWithMetadata?.(next, set)
+        : undefined;
+      const rows = page
+        ? page.rows
+        : historicalRef || result?.localResult
           ? await this.federatedQuery.getPage(
               next,
               set,
@@ -11610,37 +12235,32 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
           : await this.activeDispatchSession?.getPage?.(next, set);
       if (!rows) throw new Error('The result pages are unavailable.');
       const current = this.runResult();
-      if (
-        selection === this.historySelection &&
-        set === this.relatedResultSet() &&
-        current === result
-      ) {
-        if (rows.length === 0 && next > 0) {
-          this.resultPageRows.set(previousRows);
+      if (!current || !pageRequestCurrent()) return;
+      if (rows.length === 0 && next > 0) {
+        this.resultPageRows.set(previousRows);
+        this.runResult.set(
+          page
+            ? this.resultWithPageMetadata(current, page)
+            : {
+                ...current,
+                totalRows: next * this.resultPageSize,
+                hasMore: false,
+              },
+        );
+      } else {
+        this.resultPageIndex.set(next);
+        this.resultPageRows.set(rows);
+        if (page)
+          this.runResult.set(this.resultWithPageMetadata(current, page));
+        else if (current.hasMore && rows.length < this.resultPageSize)
           this.runResult.set({
             ...current,
-            totalRows: next * this.resultPageSize,
+            totalRows: next * this.resultPageSize + rows.length,
             hasMore: false,
           });
-        } else {
-          this.resultPageIndex.set(next);
-          this.resultPageRows.set(rows);
-          if (current.hasMore && rows.length < this.resultPageSize)
-            this.runResult.set({
-              ...current,
-              totalRows: next * this.resultPageSize + rows.length,
-              hasMore: false,
-            });
-        }
       }
     } catch (error) {
-      const current = this.runResult();
-      if (
-        selection !== this.historySelection ||
-        set !== this.relatedResultSet() ||
-        current !== result
-      )
-        return;
+      if (!pageRequestCurrent()) return;
       this.resultPageRows.set(previousRows);
       this.runError.set(
         error instanceof Error ? error.message : 'Cannot load result page.',
@@ -11649,6 +12269,24 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       if (requestGeneration === this.resultPageRequestGeneration)
         this.resultPageLoading.set(false);
     }
+  }
+
+  /**
+   * Applies the runtime's atomic page metadata without mutating the previous
+   * immutable result. `totalRows` is the admitted total on a final page; while
+   * more pages remain the known total is left untouched.
+   */
+  private resultWithPageMetadata(
+    current: FederatedQueryResult,
+    page: QueryResultPage,
+  ): FederatedQueryResult {
+    return {
+      ...current,
+      hasMore: page.hasMore,
+      truncated: page.truncated,
+      limitations: page.limitations,
+      ...(page.totalRows !== undefined ? { totalRows: page.totalRows } : {}),
+    };
   }
 
   public async refreshLocalHistory(): Promise<void> {

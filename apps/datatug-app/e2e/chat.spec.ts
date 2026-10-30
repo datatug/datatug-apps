@@ -1,3 +1,8 @@
+import {
+  activeChatRoute,
+  chatDemoAgentMetadata,
+  waitForChatRoute,
+} from './helpers/chat-demo-agent';
 import { type Locator } from '@playwright/test';
 import { expect, test } from './helpers/demodb-guard';
 
@@ -64,9 +69,10 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   });
 
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat', { waitUntil: 'domcontentloaded' });
+  await waitForChatRoute(page);
   await expect(page.locator('#main-content').getByText(/Chat\s*@\s*(DataTug Demo Project|datatug-demo-project)/)).toBeVisible();
   await expect(page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true })).toBeVisible();
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
   await page.getByLabel('Ask about project data').fill('Show last 100 orders');
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled({ timeout: 30_000 });
   expect(fixtureRequests).toBe(1);
@@ -185,7 +191,8 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await expect(page.locator('.turn').last().locator('ion-text[color="danger"]')).toHaveText('The AI provider response is too large.');
 
   await page.reload();
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
+  await waitForChatRoute(page);
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
   await page.getByLabel('Ask about project data').fill('Show last 100 orders');
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled({ timeout: 30_000 });
   expect(fixtureRequests).toBe(1);
@@ -202,23 +209,27 @@ test('Chat persists a selected endpoint and renders seeded Chinook rows from det
   await page.getByLabel('Provider name').fill('My DeepSeek');
   await page.getByRole('button', { name: 'Save provider' }).click();
   await page.reload();
+  await waitForChatRoute(page);
   await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /My DeepSeek/);
 
   await page.goto('/store/evil.example/project/datatug-demo-project/chat');
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
+  await waitForChatRoute(page);
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
   await page.getByLabel('Ask about project data').fill('Show last 100 orders');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByRole('tab', { name: 'Rows 100' }).last()).toBeVisible();
   expect(localInterpretRequests).toBe(0);
 
   await page.goto('/store/localhost:8989/project/a-different-project/chat');
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
+  await waitForChatRoute(page);
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 30_000 });
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
   await expect(page.getByText('Show last 100 orders')).toHaveCount(0);
 });
 
 test('composer can add a provider and restore it after reload', async ({ page }) => {
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
+  await waitForChatRoute(page);
   await page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true }).click();
   // A fresh visitor starts on Managed AI: switch the mode, then add a provider.
   await page.locator('ion-modal.chat-settings-modal ion-segment[aria-label="AI mode"] ion-segment-button[value="byok"]').click();
@@ -233,6 +244,7 @@ test('composer can add a provider and restore it after reload', async ({ page })
   await expect(page.locator('ion-modal.provider-modal')).toBeHidden();
   await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
   await page.reload();
+  await waitForChatRoute(page);
   await expect(page.locator('ion-modal.chat-settings-modal').getByLabel('AI provider')).toHaveAttribute('aria-label', /DeepSeek/);
   await page.setViewportSize({ width: 390, height: 800 });
   await expect.poll(() => page.locator('ion-footer').evaluate((footer) => {
@@ -264,6 +276,7 @@ test('composer can add a provider and restore it after reload', async ({ page })
 test('existing three-table Chinook database upgrades in place to all eleven tables', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/store/localhost:8989/project/a-different-project/chat');
+  await waitForChatRoute(page);
   await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('chinook', 1);
@@ -289,8 +302,9 @@ test('existing three-table Chinook database upgrades in place to all eleven tabl
   });
 
   await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
+  await waitForChatRoute(page);
   await expect(page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true })).toBeVisible();
-  await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
+  await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
   const upgraded = await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('chinook');
@@ -324,6 +338,7 @@ for (const provider of [
 ] as const) {
   test(`${provider.name} sends Chat directly from the browser`, async ({ page }) => {
     test.setTimeout(60_000);
+    await chatDemoAgentMetadata(page);
     let providerRequests = 0;
     let localInterpretRequests = 0;
     page.on('request', (request) => {
@@ -351,8 +366,9 @@ for (const provider of [
         : { choices: [{ message: { content } }], usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 } } });
     });
     await page.goto('/store/localhost:8989/project/datatug-demo-project/chat');
+    await waitForChatRoute(page);
     await expect(page.locator('ion-footer').getByRole('button', { name: 'Chat settings', exact: true })).toBeVisible();
-    await expect(page.getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
+    await expect(activeChatRoute(page).getByText('Loading project context…')).toBeHidden({ timeout: 45_000 });
     await page.getByLabel('Ask about project data').fill('Show 10 artists');
     await page.getByRole('button', { name: 'Send' }).click();
     await expect(page.getByRole('tab', { name: 'Rows 10' })).toBeVisible();

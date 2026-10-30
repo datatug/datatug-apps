@@ -19,6 +19,7 @@ export function createDispatchFixtures() {
     localResultFixture: vi.fn(),
     federationResultFixture: vi.fn(),
     dispatchPageResponse: vi.fn(),
+    dispatchPageMetadataResponse: vi.fn(),
     dispatchBrowserResponse: vi.fn(),
     dispatchOvdbResponse: vi.fn(),
     dispatchHostedResponse: vi.fn(),
@@ -80,6 +81,9 @@ export function queryDispatchTestStub(fx: DispatchFixtures) {
       cancel: fx.dispatchCancel,
       dispose: fx.dispatchCancel,
       getPage: fx.dispatchPageResponse,
+      ...(fx.dispatchPageMetadataResponse.getMockImplementation()
+        ? { getPageWithMetadata: fx.dispatchPageMetadataResponse }
+        : {}),
       associateLocalResult: vi.fn(async () => undefined),
     };
     if (target === 'local-agent') return {

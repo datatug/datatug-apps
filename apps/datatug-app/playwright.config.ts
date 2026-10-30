@@ -9,7 +9,7 @@ import {
 
 // Specs import `test` from ./e2e/helpers/demodb-guard, which serves *.demodb.dev from local fixtures (the app downloads
 // chinook.sqlite itself) and fails a test that sends a live request.
-const e2ePort = process.env['DATATUG_E2E_PORT'] || '4200';
+const e2ePort = process.env.DATATUG_E2E_PORT || '4200';
 // Offline lanes run the compressed e2e preview build behind the owned static preview. Explicit live runs keep
 // the developer server because the preview refuses every public OVDB route instead of forwarding.
 const liveDevServer = DEMODB_LIVE_MODE || GITHUB_LIVE_MODE;
@@ -70,6 +70,14 @@ export default defineConfig({
     // pinned commits and all three browsers: playwright.challenges.config.ts
     // (CI target e2e-challenges). Its specs never run under this config.
     'challenges/**',
+    // Real CouchDB/PostgREST/libSQL services behind Docker global setup: the
+    // dedicated e2e-browser-providers job and
+    // playwright.browser-providers.config.ts own these specs.
+    'browser-providers/**',
+    // PRODUCTION public-route transfer budget: its own production build and
+    // preview (playwright.public-payload.config.ts, CI target e2e-public-payload).
+    // A development/e2e-optimized transfer number would be meaningless.
+    'public-route-payload.spec.ts',
   ],
   outputDir: '../../coverage/apps/datatug-app-e2e/results',
   fullyParallel: true,
@@ -115,7 +123,7 @@ export default defineConfig({
         // GITHUB_E2E_MODE=live are manual lanes only; an unset mode never reaches this branch.
         command: `pnpm nx run datatug-app:serve:development --host localhost --port ${e2ePort} --hmr=false`,
         url: `http://localhost:${e2ePort}`,
-        reuseExistingServer: !process.env['CI'],
+        reuseExistingServer: !process.env.CI,
         env: demodbServerEnv,
         timeout: 120_000,
       }
@@ -129,7 +137,7 @@ export default defineConfig({
         // Readiness uses the literal loopback address so the probe cannot pick ::1; the browser-side
         // baseURLs stay the required localhost/datatug.localhost hostnames.
         url: `http://127.0.0.1:${e2ePort}`,
-        reuseExistingServer: !process.env['CI'],
+        reuseExistingServer: !process.env.CI,
         env: { ...demodbServerEnv, DATATUG_E2E_PORT: e2ePort },
         timeout: 120_000,
       },
@@ -172,6 +180,10 @@ export default defineConfig({
         'journey/**',
         // Own production preview, pins and browser matrix (see the top-level list).
         'challenges/**',
+        // Dedicated e2e-browser-providers job owns their real services (see the top-level list).
+        'browser-providers/**',
+        // Dedicated production build and preview (see the top-level list).
+        'public-route-payload.spec.ts',
       ],
       use: {
         ...devices['Desktop Chrome'],

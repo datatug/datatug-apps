@@ -18,7 +18,7 @@ import { Firestore } from 'firebase/firestore';
 import { parseTugQL, parseTugQLYaml, resolveTugQL } from '@dalgo/core';
 import { ErrorLogger } from '@sneat/core';
 import { RANDOM_ID_OPTIONS, RandomIdService } from '@sneat/random';
-import { AgentContextService, InvestigationContextService, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
+import { AgentContextService, InvestigationContextService, LimitationHeaderComponent, SemanticApiService, type RunQueryResponse } from '@sneat/datatug-semantic';
 import { BehaviorSubject, Observable, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { QueryPageComponent, extractLinkedEntityNames } from './query-page.component';
 import { IQueryEditorState, IQueryState } from '../../../editor/models';
@@ -50,10 +50,13 @@ import { testAuthorProof } from './author-query-proof.spec-helper';
 import { GitHubProjectActivityService } from '../../../services/project/github-project-activity.service';
 import { DetectiveClientService, type HostedQueryResponse } from '../../../detective/detective-client.service';
 import { QueryDispatchService } from '../../query-dispatch.service';
+import { QUERY_RESULT_PAGE_SIZE } from '../../query-result-paging';
 import { ProjectQueryApiService } from '../../../services/project/project-query-api.service';
 import { GithubProjectReaderService } from '../../../services/repo/github/github-project-reader.service';
 import { BrowserSqliteQueryService } from '../../browser-sqlite-query.service';
-import type { QueryDispatchRequest } from '../../query-dispatch';
+import type { QueryDispatchRequest, QueryExecutionSession, QueryResultPage } from '../../query-dispatch';
+import type { BrowserProviderConnection } from '../../browser-provider-connection.service';
+import { normalizeBrowserProviderProfile } from '../../browser-provider-profile';
 import type { DetectiveState } from '../../../detective/models';
 import type { WalkthroughActivity } from '@datatug/product-profiles/tab-runtime';
 import { ProductActivityService } from '../../../services/product-activity.service';
@@ -66,6 +69,12 @@ import { provideMockErrorLogger } from '../../../testing/error-logger.spec-helpe
 import { SqlEditorHostStub, agentContextStub, asReadWire, clearCurrentRouterNavigation, createDispatchFixtures, detectiveClientStub, githubProjectActivityStub, queryDispatchTestStub, resolve, setRouteId, setRouterNavigation } from './query-page.spec-helper';
 
 const fx = createDispatchFixtures();
+
+function expectDefined<T>(value: T | undefined | null, what: string): T {
+  if (value === undefined || value === null)
+    throw new Error(`Expected ${what} to be defined.`);
+  return value;
+}
 
 describe('SqlEditorPage', () => {
   let component: QueryPageComponent;
@@ -1738,6 +1747,111 @@ select i.InvoiceId
     expect(component.resultPageIndex()).toBe(1);
     expect(component.resultPageLoading()).toBe(false);
     expect(component.resultTotalRows()).toBe(101);
+  });
+
+  it('treats a full shared-size page as continuing and a shorter page as the end', async () => {
+    component = await createTugQLAuthor(authorSource);
+    expect(component.resultPageSize).toBe(QUERY_RESULT_PAGE_SIZE);
+    const pageRows = (from: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer' as const, value: String(from + offset) },
+      ]);
+    const firstPage = pageRows(1, QUERY_RESULT_PAGE_SIZE);
+    const lastPage = pageRows(101, 50);
+    component.runResult.set({
+      ...historyResultFor(queryDef),
+      recordset: {
+        columns: [{ name: 'InvoiceId', type: 'integer' }],
+        rows: firstPage,
+      },
+      totalRows: undefined,
+      hasMore: true,
+    } as FederatedQueryResult);
+    (component as unknown as {
+      resultPageRows: { set(rows: unknown): void };
+    }).resultPageRows.set(firstPage);
+    expect(component.visibleResultRows()).toHaveLength(QUERY_RESULT_PAGE_SIZE);
+    fx.dispatchPageResponse.mockResolvedValueOnce(lastPage as never);
+
+    await component.changeResultPage(1);
+
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component.visibleResultRows()).toEqual(lastPage);
+    expect(component.resultTotalRows()).toBe(150);
+    expect(component.resultHasMore()).toBe(false);
+  });
+
+  it('cancels an in-flight later provider page and keeps the accepted rows', async () => {
+    component = await createComponent();
+    const acceptedRows = [[{ type: 'integer' as const, value: '1' }]];
+    const result = {
+      recordset: {
+        columns: [{ name: 'id', type: 'integer' }],
+        rows: acceptedRows,
+      },
+      totalRows: 2,
+      hasMore: true,
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      provenance: {
+        observedAt: '2026-10-27T00:00:00Z',
+        queryId: queryDef.id,
+        source: 'Browser provider postgrest',
+        mode: 'live',
+        executionProfile: 'protected',
+      },
+    } as FederatedQueryResult;
+    component.runResult.set(result);
+    (
+      component as unknown as { resultPageRows: { set(rows: unknown): void } }
+    ).resultPageRows.set(acceptedRows);
+    let resolvePage!: (page: QueryResultPage) => void;
+    const cancel = vi.fn(async () => undefined);
+    const dispose = vi.fn(async () => undefined);
+    (
+      component as unknown as { activeDispatchSession: QueryExecutionSession }
+    ).activeDispatchSession = {
+      result: new Promise<FederatedQueryResult>(() => undefined),
+      cancel,
+      dispose,
+      getPageWithMetadata: () =>
+        new Promise<QueryResultPage>((resolve) => {
+          resolvePage = resolve;
+        }),
+    };
+    component.browserProviderConnection.set({
+      selectionId: 'provider-page-cancel',
+    } as unknown as BrowserProviderConnection);
+
+    const pending = component.changeResultPage(1);
+    await Promise.resolve();
+    expect(component.resultPageLoading()).toBe(true);
+    expect(component.running()).toBe(false);
+    expect(component.browserProviderCancelAvailable()).toBe(true);
+
+    component.cancelBrowserProviderQuery();
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(component.resultPageLoading()).toBe(false);
+    expect(component.browserProviderCancelAvailable()).toBe(false);
+    expect(component.runResult()).toBe(result);
+    expect(component.resultPageIndex()).toBe(0);
+    expect(component.visibleResultRows()).toEqual(acceptedRows);
+    expect(component.runError()).toBeUndefined();
+
+    resolvePage({
+      rows: [[{ type: 'integer', value: '2' }]],
+      hasMore: false,
+      truncated: false,
+      limitations: [],
+    });
+    await pending;
+
+    expect(component.runResult()).toBe(result);
+    expect(component.resultPageIndex()).toBe(0);
+    expect(component.visibleResultRows()).toEqual(acceptedRows);
+    expect(component.runError()).toBeUndefined();
   });
 
   it.each(['new result', 'query scope invalidation'])(
@@ -3480,6 +3594,15 @@ select (
       expect(TestBed.inject(DetectiveClientService).runHostedQuery).not.toHaveBeenCalled();
     });
 
+    it('lets a connected browser database run a Cloud project query, which has no hosted run rights', async () => {
+      await open({ ...customers, connectionId: 'server-side-source' }, false, []);
+      await vi.waitFor(() => expect(component.browserFixtureLookupPending()).toBe(false));
+      expect(component.nativeRunBlock()?.message).toBe('Run is off: this project does not allow you to run queries.');
+      component.browserProviderConnection.set({ selectionId: 'provider-1' } as unknown as BrowserProviderConnection);
+      expect(component.nativeRunBlock()).toBeUndefined();
+      expect(component.nativeRunDisabled()).toBe(false);
+    });
+
     it('runs an unsaved draft too, and waits for the catalog instead of falling back to the server', async () => {
       let resolveCatalog: (value: readonly object[]) => void = () => undefined;
       await open({ ...customers, id: 'draft-1' }, true, new Promise((resolve) => { resolveCatalog = resolve; }));
@@ -4156,6 +4279,118 @@ select (
     await runFixture.whenStable();
     expect(component.runResult()).toBeUndefined();
     expect(component.workingCopyOptions()).toEqual([]);
+  });
+
+  it('dispatches the explicitly selected browser provider runtime and refuses SQL before any agent call', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'folder/products',
+      connectionId: undefined,
+      parameters: [],
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: products}\nlimit: 10',
+      } as ITextQueryRequest,
+    };
+    component = await createComponent({}, definition);
+    const scope = expectDefined(
+      component.browserProviderScope(),
+      'browser provider scope',
+    );
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-44444444-4444-4444-4444-444444444444',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    const connection = {
+      selectionId: 'provider-runtime-1',
+      title: 'Test Database · products',
+      scope,
+      profile,
+      revision: 1,
+    };
+    expect(component.selectBrowserProviderConnection(connection)).toBe(true);
+    const result: FederatedQueryResult = {
+      recordset: {
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+        rows: [[{ type: 'integer', value: '1' }, { type: 'string', value: 'One' }]],
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      browserExecution: {
+        runtime: 'browser-provider',
+        providerId: 'test-db',
+        profileId: profile.id,
+      },
+      provenance: {
+        source: 'Browser provider test-db',
+        queryId: definition.id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+      },
+    };
+    fx.dispatchOvdbResponse.mockResolvedValue(result);
+    component.runQuery();
+    expect(fx.dispatchStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectRef: scope.projectRef,
+        principal: scope.principal,
+        environment: scope.environment,
+        target: { kind: 'browser-provider' },
+        runtimeSelectionId: 'provider-runtime-1',
+        definition,
+      }),
+    );
+    await runFixture.whenStable();
+    expect(component.runResult()?.recordset.rows[0][0]).toEqual({
+      type: 'integer',
+      value: '1',
+    });
+    expect(component.committedRun()?.scope.target).toBe(
+      'Browser database Test Database · products',
+    );
+  });
+
+  it('refuses SQL on a selected browser provider before any agent or HTTP dispatch', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'folder/raw-sql',
+      connectionId: undefined,
+      parameters: [],
+      request: { queryType: QueryType.SQL, text: 'select 1' } as ISqlQueryRequest,
+    };
+    component = await createComponent({}, definition);
+    const scope = expectDefined(
+      component.browserProviderScope(),
+      'browser provider scope',
+    );
+    const profile = normalizeBrowserProviderProfile({
+      id: 'browser-provider-55555555-5555-5555-5555-555555555555',
+      providerId: 'test-db',
+      endpoint: 'https://db.example.test',
+      resource: 'products',
+      schema: { tables: [{ name: 'products', fields: ['id', 'name'] }] },
+    });
+    expect(
+      component.selectBrowserProviderConnection({
+        selectionId: 'provider-runtime-sql',
+        title: 'Test Database · products',
+        scope,
+        profile,
+        revision: 1,
+      }),
+    ).toBe(true);
+    fx.dispatchStart.mockClear();
+    component.runQuery();
+    expect(fx.dispatchStart).not.toHaveBeenCalled();
+    expect(component.runError()).toContain('structured TugQL queries only');
   });
 
   it('applies a Board runtime hint after live options load and keeps an unavailable hint fenced', async () => {
@@ -6624,6 +6859,7 @@ select (
     fx.localResultFixture = vi.fn();
     fx.federationResultFixture = vi.fn();
     fx.dispatchPageResponse = vi.fn();
+    fx.dispatchPageMetadataResponse = vi.fn();
     fx.dispatchBrowserResponse.mockReset();
     fx.dispatchOvdbResponse.mockReset();
     fx.dispatchHostedResponse.mockReset();
@@ -6776,6 +7012,9 @@ select (
               : []),
             ...(template.includes('<ion-select')
               ? [IonSelect, IonSelectOption]
+              : []),
+            ...(template.includes('<sneat-datatug-limitation-header')
+              ? [LimitationHeaderComponent]
               : []),
           ],
           template,
@@ -9710,7 +9949,9 @@ select (
     expect(component.resultTotalRows()).toBe(120_000);
     expect(component.visibleResultRows()).toHaveLength(1);
     await component.changeResultPage(1);
-    expect(fx.dispatchPageResponse).toHaveBeenCalledWith(1, 'affiliations');
+    // The primary recordset declares no separate name, so the runtime receives
+    // "the primary set" (no set id) rather than this page's local alias.
+    expect(fx.dispatchPageResponse).toHaveBeenCalledWith(1, undefined);
     expect(component.visibleResultRows()).toEqual([
       [{ type: 'integer', value: '101' }],
     ]);
@@ -9729,6 +9970,109 @@ select (
     expect(component.committedRun()).toBeUndefined();
     expect(component.selectedHistoricalResult()).toBeUndefined();
     expect(component.historicalDefinition()).toBeUndefined();
+  });
+
+  it('shows a late safety tail as truncated instead of treating its short page as complete', async () => {
+    const definition: IQueryDef = {
+      ...queryDef,
+      id: 'provider-customers',
+      title: 'Provider customers',
+      parameters: undefined,
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: customers}\nlimit: 1000',
+      } as ITextQueryRequest,
+      recordsets: [{
+        name: 'customers',
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+      }],
+    };
+    component = await createComponent({}, definition, historyResultTemplate());
+    const pageRows = (from: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => [
+        { type: 'integer' as const, value: String(from + offset) },
+        { type: 'string' as const, value: `row-${from + offset}` },
+      ]);
+    const selectionId = 'provider-runtime-test';
+    component.selectedWorkingCopy.set(selectionId);
+    const internals = component as unknown as {
+      workingCopyScope: string;
+      currentWorkingCopyScope(): string;
+    };
+    internals.workingCopyScope = internals.currentWorkingCopyScope();
+    component.workingCopyOptions.set([{ selectionId, title: 'PostgREST test' }]);
+    fx.dispatchOvdbResponse.mockResolvedValue({
+      recordset: {
+        columns: [
+          { name: 'id', type: 'integer' },
+          { name: 'name', type: 'string' },
+        ],
+        rows: pageRows(0, QUERY_RESULT_PAGE_SIZE),
+      },
+      limitations: [],
+      bindingsApplied: [],
+      truncated: false,
+      hasMore: true,
+      browserExecution: {
+        runtime: 'browser-provider',
+        providerId: 'postgrest',
+        profileId: 'browser-provider-test',
+      },
+      provenance: {
+        source: 'Browser provider postgrest',
+        collection: 'public.customers',
+        queryId: definition.id,
+        mode: 'live',
+        observedAt: '2026-10-27T00:00:00Z',
+        executionProfile: 'protected',
+      },
+    } as FederatedQueryResult);
+    fx.dispatchPageMetadataResponse.mockResolvedValue({
+      rows: pageRows(100, 50),
+      hasMore: false,
+      truncated: true,
+      totalRows: 150,
+      limitations: [{
+        policy:
+          'More provider rows are available, but this browser result reached its page, row or byte budget. Narrow the query.',
+        rowsFiltered: false,
+        hiddenColumns: [],
+      }],
+    });
+
+    component.runQuery();
+    await runFixture.whenStable();
+    expect(component.runResult()?.recordset.rows).toHaveLength(
+      QUERY_RESULT_PAGE_SIZE,
+    );
+    expect(component.runResult()?.hasMore).toBe(true);
+    expect(component.runResult()?.truncated).toBe(false);
+    expect(component.resultHasMore()).toBe(true);
+    expect(fx.dispatchPageMetadataResponse).not.toHaveBeenCalled();
+
+    await component.changeResultPage(1);
+
+    expect(fx.dispatchPageMetadataResponse).toHaveBeenCalledWith(
+      1,
+      undefined,
+    );
+    expect(fx.dispatchPageResponse).not.toHaveBeenCalled();
+    expect(component.resultPageIndex()).toBe(1);
+    expect(component.visibleResultRows()).toHaveLength(50);
+    expect(component.resultTotalRows()).toBe(150);
+    expect(component.resultHasMore()).toBe(false);
+    expect(component.runResult()?.truncated).toBe(true);
+    expect(component.runResult()?.limitations[0]?.policy).toMatch(
+      /row or byte budget/u,
+    );
+    await runFixture.whenStable();
+    expect(runFixture.nativeElement.textContent).toContain(
+      'More provider rows are available',
+    );
   });
 
   it('binds a parameter from context when no selection binding is present', async () => {

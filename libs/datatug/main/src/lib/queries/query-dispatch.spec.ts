@@ -1,6 +1,8 @@
 import { QueryType, type IQueryDef } from '../models/definition/query-def';
 import type { QueryDispatchRequest } from './query-dispatch';
 import { resolveQueryDispatchPlan } from './query-dispatch';
+import type { BrowserProviderRuntimeBinding } from './browser-provider-contract';
+import { normalizeBrowserProviderProfile } from './browser-provider-profile';
 
 const definition = (overrides: Partial<IQueryDef> = {}): IQueryDef => ({
   id: 'reports/by-region',
@@ -104,5 +106,84 @@ describe('query dispatch planning', () => {
       securityContextId: 'principal-1',
       target: { kind: 'local-agent', agentStoreId: 'localhost:8989' },
     }), catalog)).toThrow(/local agent cannot bind/u);
+  });
+
+  const providerProfile = normalizeBrowserProviderProfile({
+    id: 'browser-provider-44444444-4444-4444-4444-444444444444',
+    providerId: 'postgrest',
+    endpoint: 'https://db.example.test/rest/v1',
+    resource: 'public.accounts',
+    schema: { tables: [{ name: 'Account', fields: ['Region'] }] },
+  });
+  const providerBinding = (overrides: Partial<BrowserProviderRuntimeBinding> = {}): BrowserProviderRuntimeBinding => ({
+    selectionId: 'provider-runtime-plan',
+    title: 'PostgREST',
+    scope: {
+      principal: 'alice',
+      projectRef: { storeId: 'github.com', projectId: 'acme/ledger', branch: 'feature/ledger' },
+      environment: 'qa',
+    },
+    profile: providerProfile,
+    capabilities: { pagination: 'cursor' },
+    executor: { queryWithSignal: async () => ({ records: [] }) },
+    ...overrides,
+  });
+  const providerDefinition = (overrides: Partial<IQueryDef> = {}): IQueryDef => definition({
+    request: {
+      queryType: QueryType.TugQL,
+      representation: 'yaml',
+      text: 'from: {name: Account}\nlimit: 1',
+    } as import('../models/definition/query-def').ITextQueryRequest,
+    ...overrides,
+  });
+
+  it('selects an explicit browser provider runtime without inventing OVDB admission', () => {
+    const binding = providerBinding();
+    const planned = resolveQueryDispatchPlan(request({
+      principal: 'alice',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      browserProviderRuntime: binding,
+    }), catalog);
+    expect(planned.target).toEqual({ kind: 'browser-provider' });
+    expect(planned.browserProviderRuntime).toBe(binding);
+    expect(planned.connection).toEqual(expect.objectContaining({ id: 'customer-ledger-v2' }));
+  });
+
+  it('infers the provider runtime from its binding but still requires the exact scope', () => {
+    const binding = providerBinding();
+    expect(resolveQueryDispatchPlan(request({
+      principal: 'alice',
+      definition: providerDefinition(),
+      browserProviderRuntime: binding,
+    }), catalog).target).toEqual({ kind: 'browser-provider' });
+    expect(() => resolveQueryDispatchPlan(request({
+      principal: 'bob',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      browserProviderRuntime: binding,
+    }), catalog)).toThrow(/another principal/u);
+    expect(() => resolveQueryDispatchPlan(request({
+      principal: 'alice',
+      environment: 'prod',
+      definition: providerDefinition({ connectionId: undefined }),
+      target: { kind: 'browser-provider' },
+      browserProviderRuntime: binding,
+    }), catalog)).toThrow(/another principal/u);
+  });
+
+  it('refuses provider-only operations before I/O and never applies a provider binding elsewhere', () => {
+    expect(() => resolveQueryDispatchPlan(request({
+      principal: 'alice',
+      definition: providerDefinition({ request: { queryType: QueryType.SQL, text: 'select Region from Account' } as import('../models/definition/query-def').ITextQueryRequest }),
+      target: { kind: 'browser-provider' },
+      browserProviderRuntime: providerBinding(),
+    }), catalog)).toThrow(/structured TugQL/u);
+    expect(() => resolveQueryDispatchPlan(request({
+      principal: 'alice',
+      definition: providerDefinition(),
+      target: { kind: 'browser-sqlite' },
+      browserProviderRuntime: providerBinding(),
+    }), catalog)).toThrow(/only run a browser provider execution plan/u);
   });
 });

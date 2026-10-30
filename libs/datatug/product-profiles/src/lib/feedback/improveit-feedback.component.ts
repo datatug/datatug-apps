@@ -5,7 +5,7 @@ import {
   DestroyRef,
   effect,
   inject,
-  input,
+  Input,
   signal,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
@@ -19,8 +19,14 @@ import {
   selector: 'datatug-improveit-feedback',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (ready()) {
-      <button type="button" aria-haspopup="dialog" (click)="open()">
+    @if (available() && !failed()) {
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        [attr.aria-disabled]="loading() || null"
+        [attr.aria-busy]="loading()"
+        (click)="open($event)"
+      >
         <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
           <rect width="64" height="64" rx="18" fill="currentColor" />
           <path
@@ -32,10 +38,18 @@ import {
             stroke-linejoin="round"
           />
         </svg>
-        {{ russian ? 'Предложить улучшение' : 'Suggest an improvement' }}
+        {{
+          loading()
+            ? russian
+              ? 'Загрузка обратной связи…'
+              : 'Loading feedback…'
+            : russian
+              ? 'Предложить улучшение'
+              : 'Suggest an improvement'
+        }}
       </button>
     } @else if (failed()) {
-      <button type="button" (click)="retry()">
+      <button type="button" (click)="retry($event)">
         <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
           <rect width="64" height="64" rx="18" fill="currentColor" />
           <path
@@ -122,9 +136,30 @@ export class ImproveItFeedbackComponent {
    * One product and origin policy per document. Structural changes disable feedback;
    * a different policy needs a fresh document. Equivalent copies reuse the runtime.
    */
-  readonly config = input<FeedbackConfig>();
-  readonly disabled = input(false);
-  protected readonly ready = signal(false);
+  private readonly configState = signal<FeedbackConfig | undefined>(undefined);
+  readonly config = this.configState.asReadonly();
+  private readonly disabledState = signal(false);
+  readonly disabled = this.disabledState.asReadonly();
+  private readonly eligibilityState = signal<() => boolean>(() => true);
+  readonly eligibility = this.eligibilityState.asReadonly();
+
+  // Setters synchronously cancel before scheduled rendering/effects can observe
+  // an input transition. Signal state still drives the zoneless template.
+  @Input('config') set configInput(value: FeedbackConfig | undefined) {
+    this.configState.set(value);
+    if ((value && feedbackConfigKey(value)) !== this.embedConfigKey)
+      this.cancel();
+  }
+  @Input('disabled') set disabledInput(value: boolean) {
+    this.disabledState.set(value);
+    if (value) this.cancel();
+  }
+  @Input('eligibility') set eligibilityInput(value: () => boolean) {
+    if (value !== this.eligibility()) this.cancel();
+    this.eligibilityState.set(value);
+  }
+  protected readonly available = signal(false);
+  protected readonly loading = signal(false);
   protected readonly failed = signal(false);
   private readonly doc = inject(DOCUMENT);
   protected readonly russian = [
@@ -151,20 +186,44 @@ export class ImproveItFeedbackComponent {
           this.doc,
           this.doc.defaultView,
           config,
-          (ready) => this.ready.set(ready),
+          () => undefined,
           (failed) => this.failed.set(failed),
+          (available, loading) => {
+            this.available.set(available);
+            this.loading.set(loading);
+          },
+          () => this.isEligible(key),
         );
       }
-      this.embed?.setEnabled(!!config && !this.disabled());
+      this.embed?.setEnabled(this.isEligible(key));
     });
     inject(DestroyRef).onDestroy(() => this.embed?.destroy());
   }
 
-  protected open(): void {
-    this.embed?.open();
+  private isEligible(key: string | undefined): boolean {
+    try {
+      const current = this.config();
+      return (
+        !!current &&
+        !this.disabled() &&
+        feedbackConfigKey(current) === key &&
+        this.eligibility()()
+      );
+    } catch {
+      return false;
+    }
   }
 
-  protected retry(): void {
-    this.embed?.retry();
+  /** Called directly by hosts before transient authentication can render. */
+  cancel(): void {
+    this.embed?.cancel();
+  }
+
+  protected open(event: Event): void {
+    if (!this.loading()) this.embed?.open(event.currentTarget as HTMLElement);
+  }
+
+  protected retry(event: Event): void {
+    this.embed?.retry(event.currentTarget as HTMLElement);
   }
 }

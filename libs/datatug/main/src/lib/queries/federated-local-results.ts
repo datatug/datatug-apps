@@ -1,6 +1,6 @@
-import type { TypedValue } from '@sneat/datatug-semantic';
-import { decodeTypedValue, decodeLimitation, decodeBinding, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
-import { decodeResult } from '@sneat/datatug-semantic';
+import type { TypedValue } from '@sneat/datatug-semantic/worker-contract';
+import { decodeTypedValue, decodeLimitation, decodeBinding, decodeSourceRightsEvidence } from '@sneat/datatug-semantic/worker-contract';
+import { decodeResult } from '@sneat/datatug-semantic/worker-contract';
 import type { IProjectRef } from '../core/project-context';
 import type { IQueryDef } from '../models/definition/query-def';
 import type { FederatedQueryResult } from './federated-query-executor';

@@ -21,6 +21,9 @@ import type { OvdbConnection } from '../ovdb/ovdb-connection';
 import { QueryRuntimeRegistry } from './query-runtime-registry.service';
 import { FederatedQueryService } from './federated-query.service';
 import { createHostedDemoDbQuery } from './hosted-demo-db-query';
+import { BrowserProviderRuntimeRegistry } from './browser-provider-runtime.service';
+import { normalizeBrowserProviderProfile } from './browser-provider-profile';
+import type { BrowserProviderQueryExecutor } from './browser-provider-contract';
 
 function comparisonDefinition(wire: typeof comparisonFixture.open.savedQuery) {
   if (wire.type !== QueryType.SQL) throw new Error('Expected actual SQL fixture');
@@ -600,6 +603,292 @@ describe('QueryDispatchService transport boundary', () => {
     } finally {
       run.mockRestore(); getPage.mockRestore(); dispose.mockRestore();
     }
+  });
+
+  const providerScope = {
+    principal: 'alice',
+    projectRef: { storeId: 'github.com', projectId: 'repo@owner' },
+    environment: 'dev',
+  };
+  const providerProfile = normalizeBrowserProviderProfile({
+    id: 'browser-provider-55555555-5555-5555-5555-555555555555',
+    providerId: 'postgrest',
+    endpoint: 'https://db.example.test/rest/v1',
+    resource: 'public.customers',
+    schema: { tables: [{ name: 'customers', fields: ['id', 'name'] }] },
+  });
+  const providerDefinition = (): IQueryDef => ({
+    ...sqlDefinition(),
+    request: {
+      queryType: QueryType.TugQL,
+      representation: 'yaml',
+      text: 'from: {name: customers}\nlimit: 1000',
+    } as ITextQueryRequest,
+    recordsets: [{
+      name: 'customers',
+      columns: [{ name: 'id', type: 'integer' }, { name: 'name', type: 'string' }],
+    }],
+  });
+  const providerRows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, offset) => ({
+      key: [] as never,
+      exists: true as const,
+      data: { id: from + offset, name: `row-${from + offset}` },
+    }));
+
+  it('runs a saved structured TugQL query through an explicitly selected provider runtime without Go or OVDB transport', async () => {
+    const queryWithSignal = vi.fn(async () => ({
+      records: [{ key: [], exists: true, data: { id: 1, name: 'Ada' } }],
+    }));
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+    });
+    const output = await service.execute({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    expect(queryWithSignal).toHaveBeenCalledTimes(1);
+    expect(output.recordset.rows[0]).toEqual([
+      { type: 'integer', value: '1' },
+      { type: 'string', value: 'Ada' },
+    ]);
+    expect(output.browserExecution).toEqual({
+      runtime: 'browser-provider',
+      providerId: 'postgrest',
+      profileId: providerProfile.id,
+    });
+    expect(output.provenance.queryId).toBe('folder/customers');
+    expect(catalog).not.toHaveBeenCalled();
+    expect(github).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    expect(hosted).not.toHaveBeenCalled();
+    http.expectNone((call) => call.url.includes('/exec/run_query'));
+    await handle.dispose();
+  });
+
+  it('cancels an in-flight provider call through the dispatch session', async () => {
+    let adapterSignal: AbortSignal | undefined;
+    const queryWithSignal = vi.fn(async (_query: unknown, signal: AbortSignal) => {
+      adapterSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+      });
+    });
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    await vi.waitFor(() => expect(queryWithSignal).toHaveBeenCalledTimes(1));
+    await session.cancel();
+    await expect(session.result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(adapterSignal?.aborted).toBe(true);
+    expect(queryWithSignal).toHaveBeenCalledTimes(1);
+    await handle.dispose();
+  });
+
+  it('refuses a provider runtime opened for a different principal', async () => {
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: {
+        queryWithSignal: async () => ({ records: [] }),
+      } as unknown as BrowserProviderQueryExecutor,
+    });
+    await expect(service.execute({
+      projectRef: providerScope.projectRef,
+      principal: 'bob',
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    })).rejects.toThrow(/closed or no longer matches/u);
+    await handle.dispose();
+  });
+
+  it('aborts a pending continuation when a completed provider session is disposed', async () => {
+    let calls = 0;
+    let continuationSignal: AbortSignal | undefined;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }, signal: AbortSignal) => {
+      calls++;
+      if (!query.startAfter) return { records: providerRows(0, 120), nextCursor: { values: [120] } };
+      continuationSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+      });
+    });
+    const dispose = vi.fn(async () => undefined);
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal, dispose } as unknown as BrowserProviderQueryExecutor,
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    const result = await session.result;
+    expect(result.recordset.rows).toHaveLength(100);
+    expect(result.hasMore).toBe(true);
+    const pending = session.getPage?.(1);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await session.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(continuationSignal?.aborted).toBe(true);
+    expect(calls).toBe(2);
+    expect(dispose).not.toHaveBeenCalled();
+    await handle.dispose();
+  });
+
+  it('returns atomic page metadata for a late safety row stop through the real dispatcher session', async () => {
+    let calls = 0;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }) => {
+      calls++;
+      if (!query.startAfter) return { records: providerRows(0, 120), nextCursor: { values: [120] } };
+      return { records: providerRows(120, 120), nextCursor: { values: [240] } };
+    });
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+      capabilities: { pagination: 'cursor', maxRows: 150 },
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    const first = await session.result;
+    expect(first.hasMore).toBe(true);
+    expect(first.truncated).toBe(false);
+    const page = await session.getPageWithMetadata?.(1);
+    expect(page?.rows).toHaveLength(50);
+    expect(page?.hasMore).toBe(false);
+    expect(page?.truncated).toBe(true);
+    expect(page?.totalRows).toBe(150);
+    expect(page?.limitations[0]?.policy).toMatch(/row budget/u);
+    await expect(session.getPageWithMetadata?.(2)).rejects.toThrow(/budget|truncated page/u);
+    expect(calls).toBe(2);
+    await session.dispose();
+    await handle.dispose();
+  });
+
+  it('returns true semantic completion metadata through the real dispatcher session', async () => {
+    let calls = 0;
+    const queryWithSignal = vi.fn(async (query: { startAfter?: { values: readonly unknown[] } }) => {
+      calls++;
+      const after = query.startAfter?.values[0];
+      const from = typeof after === 'number' ? after : 0;
+      return { records: providerRows(from, 30), nextCursor: { values: [from + 30] } };
+    });
+    const limited = {
+      ...providerDefinition(),
+      request: {
+        queryType: QueryType.TugQL,
+        representation: 'yaml',
+        text: 'from: {name: customers}\nlimit: 101',
+      } as ITextQueryRequest,
+    };
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: { queryWithSignal } as unknown as BrowserProviderQueryExecutor,
+      capabilities: { pagination: 'cursor' },
+    });
+    const session = service.start({
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: limited,
+      target: { kind: 'browser-provider' },
+      runtimeSelectionId: handle.selectionId,
+    });
+    await session.result;
+    const page = await session.getPageWithMetadata?.(1);
+    expect(page?.rows).toHaveLength(1);
+    expect(page?.hasMore).toBe(false);
+    expect(page?.truncated).toBe(false);
+    expect(page?.totalRows).toBe(101);
+    expect(page?.limitations).toEqual([]);
+    expect(calls).toBe(4);
+    await session.dispose();
+    await handle.dispose();
+  });
+
+  it('keeps a second query running on a shared adapter and disposes it only on runtime removal', async () => {
+    let calls = 0;
+    const dispose = vi.fn(async () => undefined);
+    const registry = TestBed.inject(BrowserProviderRuntimeRegistry);
+    const handle = registry.register({
+      scope: providerScope,
+      profile: providerProfile,
+      executor: {
+        dispose,
+        queryWithSignal: async () => {
+          calls++;
+          return { records: providerRows(calls, 1) };
+        },
+      } as unknown as BrowserProviderQueryExecutor,
+    });
+    const request = {
+      projectRef: providerScope.projectRef,
+      principal: providerScope.principal,
+      environment: providerScope.environment,
+      queryId: 'folder/customers',
+      definition: providerDefinition(),
+      target: { kind: 'browser-provider' as const },
+      runtimeSelectionId: handle.selectionId,
+    };
+    const first = service.start(request);
+    const second = service.start(request);
+    await Promise.all([first.result, second.result]);
+    await first.cancel();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(await second.getPage?.(0)).toEqual([
+      [{ type: 'integer', value: '2' }, { type: 'string', value: 'row-2' }],
+    ]);
+    await second.dispose();
+    const third = service.start(request);
+    await third.result;
+    await third.dispose();
+    expect(calls).toBe(3);
+    expect(dispose).not.toHaveBeenCalled();
+    await handle.dispose();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    await expect(service.execute(request)).rejects.toThrow(/closed or no longer matches/u);
   });
 });
 

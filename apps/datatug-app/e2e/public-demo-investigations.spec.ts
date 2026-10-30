@@ -1,3 +1,4 @@
+import { waitForAngularRoot } from './helpers/app-readiness';
 import { expect, test } from './helpers/demodb-guard';
 
 const project =
@@ -14,6 +15,7 @@ for (const width of [1440, 900, 390]) {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${project}/-/sessions`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Sessions' }),
     ).toBeVisible();
@@ -83,6 +85,7 @@ for (const width of [1440, 900, 390]) {
     ).toBeVisible();
 
     await page.goto(`${project}/-/sessions/examples/${sessionExample}`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', {
         level: 1,
@@ -90,6 +93,7 @@ for (const width of [1440, 900, 390]) {
       }),
     ).toBeVisible();
     await page.goto(`${project}/-/sessions/examples/not-a-sample`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Session unavailable' }),
     ).toBeVisible();
@@ -155,6 +159,7 @@ for (const width of [1440, 900, 390]) {
       page.getByRole('heading', { name: 'Sample Incidents' }),
     ).toBeVisible();
     await page.goto(`${project}/-/incidents/examples/customer-coverage-gap`);
+    await waitForAngularRoot(page);
     const incident = page.getByRole('article');
     await expect(
       incident.getByRole('heading', {
@@ -169,6 +174,7 @@ for (const width of [1440, 900, 390]) {
       .scrollIntoViewIfNeeded();
     await expect(incident).toContainText('web UI link');
     await page.goto(`${project}/-/incidents/examples/not-a-sample`);
+    await waitForAngularRoot(page);
     await expect(
       page.getByRole('heading', { name: 'Sample Incident unavailable' }),
     ).toBeVisible();
@@ -182,6 +188,7 @@ test('rapid browser Back from a linked query leaves the sample session interacti
   page,
 }) => {
   await page.goto(`${project}/-/sessions/examples/${sessionExample}`);
+  await waitForAngularRoot(page);
   await expect(
     page.getByRole('heading', {
       level: 1,

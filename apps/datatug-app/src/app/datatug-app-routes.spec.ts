@@ -78,15 +78,19 @@ describe('DataTug app routes', () => {
       useValue: unknown;
     };
     expect(String(provider.provide)).toContain('PUBLIC_SQLITE_COMPARE_WASM_PIN');
+    const runtime = await import('@sneat/datatug-main/app-runtime');
+    expect(provider.provide).toBe(runtime.PUBLIC_SQLITE_COMPARE_WASM_PIN);
     expect(provider.useValue).toEqual({
       wasmSHA256: '411aa361affa0eae77d1a9025615b0ab5033e27dbd730333e9eb62eceb97d262',
       wasmBytes: 5911491,
     });
+    expect(Object.isFrozen(provider.useValue)).toBe(true);
     if (!wrapper?.loadChildren) {
       throw new Error('The scoped route should preserve lazy DataTug routing');
     }
     const feature = await wrapper.loadChildren();
     expect(feature).toHaveProperty('name', 'DatatugRoutingModule');
+    expect(feature).toBe(await runtime.loadDatatugRoutingModule());
   }, 20_000);
 
   // The route table exactly as the app registers it (no stand-ins): the shared Sneat login page's address for a saved

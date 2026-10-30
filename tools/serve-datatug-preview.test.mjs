@@ -11,9 +11,11 @@ import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { brotliCompress, brotliDecompressSync, gzip, gunzipSync } from 'node:zlib';
 import {
   closePreviewServer,
+  createCompressionCache,
   createPreviewServer,
 } from './serve-datatug-preview.mjs';
 
@@ -339,4 +341,105 @@ test('shutdown closes the listening server and active connections', async (t) =>
   await closePreviewServer(server);
   assert.equal(server.listening, false);
   await assert.rejects(fetch(`${base}/`), /fetch failed|ECONNREFUSED/i);
+});
+
+
+for (const scriptCount of [163, 206, 242]) {
+  test(`reuses both encoded variants of a ${scriptCount}-script graph across cold navigations`, async () => {
+    let calls = 0;
+    const encode = { br: promisify(brotliCompress), gzip: promisify(gzip) };
+    const cache = createCompressionCache({ compress: async (body, encoding) => {
+      calls++;
+      return encode[encoding](body);
+    } });
+    for (let navigation = 0; navigation < 2; navigation++) {
+      for (let file = 0; file < scriptCount; file++) {
+        const body = Buffer.from(`/* script-${file} */\n${'x'.repeat(1_024)}`);
+        for (const encoding of ['br', 'gzip']) {
+          const compressed = await cache(`/graph/${file}.js`, { mtimeMs: 1, size: body.byteLength }, body, encoding);
+          const decoded = encoding === 'br' ? brotliDecompressSync(compressed) : gunzipSync(compressed);
+          assert.deepEqual(decoded, body);
+        }
+      }
+      assert.equal(calls, scriptCount * 2, 'unchanged variants must not be recompressed on the second walk');
+    }
+  });
+}
+
+test('default entry cap still evicts after 512 distinct variants', async () => {
+  let calls = 0;
+  const cache = createCompressionCache({ compress: async () => { calls++; return Buffer.from('x'); } });
+  const info = { mtimeMs: 1, size: 1 }, body = Buffer.from('x');
+  for (let file = 0; file < 512; file++) await cache(String(file), info, body, 'br');
+  await cache('0', info, body, 'br');
+  assert.equal(calls, 512);
+  await cache('512', info, body, 'br');
+  await cache('1', info, body, 'br');
+  assert.equal(calls, 514, 'the oldest unrefreshed entry must be evicted at the real default bound');
+});
+
+test('cache refreshes LRU hits, separates file revisions and encodings, and enforces byte eviction', async () => {
+  let calls = 0;
+  const cache = createCompressionCache({ maxEntries: 2, maxBytes: 6,
+    compress: async () => { calls++; return Buffer.from('abc'); } });
+  const info = { mtimeMs: 1, size: 3 }, body = Buffer.from('abc');
+  await cache('a', info, body, 'br');
+  await cache('b', info, body, 'br');
+  await cache('a', info, body, 'br');
+  await cache('c', info, body, 'br');
+  await cache('a', info, body, 'br');
+  assert.equal(calls, 3);
+  await cache('b', info, body, 'br');
+  assert.equal(calls, 4, 'refreshed a survives while b was evicted');
+  await cache('b', info, body, 'gzip');
+  await cache('b', { ...info, mtimeMs: 2 }, body, 'gzip');
+  await cache('b', { ...info, mtimeMs: 2, size: 4 }, Buffer.from('abcd'), 'gzip');
+  assert.equal(calls, 7, 'encoding, modification and size are independent cache identities');
+
+  let byteCalls = 0;
+  const bytes = createCompressionCache({ maxEntries: 20, maxBytes: 5,
+    compress: async (value) => { byteCalls++; return value; } });
+  await bytes('a', info, body, 'br');
+  await bytes('b', info, body, 'br');
+  await bytes('b', info, body, 'br');
+  assert.equal(byteCalls, 2);
+  await bytes('a', info, body, 'br');
+  assert.equal(byteCalls, 3, 'byte bound evicts even far below the entry bound');
+  const oversized = Buffer.from('123456');
+  await bytes('large', { mtimeMs: 1, size: 6 }, oversized, 'br');
+  await bytes('large', { mtimeMs: 1, size: 6 }, oversized, 'br');
+  assert.equal(byteCalls, 5, 'an oversized encoded body is never retained');
+  await bytes('a', info, body, 'br');
+  assert.equal(byteCalls, 5, 'oversized bypass does not displace a retained variant');
+});
+
+test('cache coalesces actual pending compressor calls and retries after rejection', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  const cache = createCompressionCache({ compress: async (body) => { calls++; await gate; return body; } });
+  const body = Buffer.from('x'), info = { mtimeMs: 1, size: 1 };
+  const first = cache('a', info, body, 'br'), second = cache('a', info, body, 'br');
+  const pendingCalls = calls;
+  release();
+  const results = await Promise.all([first, second]);
+  assert.equal(pendingCalls, 1);
+  assert.strictEqual(results[0], body);
+  assert.strictEqual(results[1], body);
+  await cache('a', info, body, 'br');
+  assert.equal(calls, 1);
+
+  const failure = new Error('controlled compression failure');
+  let attempts = 0;
+  const retry = createCompressionCache({ compress: async () => { if (++attempts === 1) throw failure; return body; } });
+  await assert.rejects(retry('a', info, body, 'br'), (error) => error === failure);
+  assert.strictEqual(await retry('a', info, body, 'br'), body);
+  assert.equal(attempts, 2);
+});
+
+test('compression cache rejects invalid limits rather than disabling its bounds', () => {
+  for (const limit of [0, -1, Infinity, NaN, 1.5]) {
+    assert.throws(() => createCompressionCache({ maxEntries: limit }), RangeError);
+    assert.throws(() => createCompressionCache({ maxBytes: limit }), RangeError);
+  }
 });

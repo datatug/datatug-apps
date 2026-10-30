@@ -34,8 +34,8 @@ import {
   factValues,
   toFact,
   toTypedValue,
-} from '../../../contract/adapt';
-import { tryDecodeErrorEnvelope } from '../../../contract/decoders';
+} from '@sneat/datatug-semantic/worker-contract';
+import { tryDecodeErrorEnvelope } from '@sneat/datatug-semantic/worker-contract';
 import {
   Candidate,
   CandidateState,

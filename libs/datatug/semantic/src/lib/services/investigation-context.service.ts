@@ -6,13 +6,13 @@ import {
   FactRole,
   TypedValue,
 } from '../../contract/types';
-import { decodeFact } from '../../contract/decoders';
+import { decodeFact } from '@sneat/datatug-semantic/worker-contract';
 import {
   describeCondition,
   factValues,
   toTypedValue,
   SemanticValue,
-} from '../../contract/adapt';
+} from '@sneat/datatug-semantic/worker-contract';
 import { DATATUG_AGENT_BASE_URL } from '../tokens/datatug-agent-base-url.token';
 import { EntityFieldRef } from '../models/models';
 
