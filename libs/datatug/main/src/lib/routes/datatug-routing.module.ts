@@ -28,7 +28,6 @@ const loadDatatugHomePage = () =>
   );
 
 export const datatugRoutes: Routes = [
-  { path: 'graph-return/:returnId', loadComponent: () => import('../codegrapher/graph-return.component').then(m => m.GraphReturnComponent) },
   {
     path: 'postmortems/shared',
     canMatch: [
@@ -54,6 +53,14 @@ export const datatugRoutes: Routes = [
     loadComponent: () =>
       import('../session-context/session-detective-recovery.component').then(
         (m) => m.SessionDetectiveRecoveryComponent,
+      ),
+  },
+
+  {
+    path: 'graph-return/:returnId',
+    loadComponent: () =>
+      import('../codegrapher/graph-return.component').then(
+        (m) => m.GraphReturnComponent,
       ),
   },
 

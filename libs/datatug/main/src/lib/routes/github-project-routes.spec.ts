@@ -267,6 +267,7 @@ describe('the routes as registered', () => {
       'postmortems/shared',
       'native-check-status/:recoveryId',
       'store/:storeId/native-check-status/:recoveryId',
+      'graph-return/:returnId',
       'stories/:storyId/v/:revision/cases/:chapter',
       'my/work',
       'new-project',
@@ -674,7 +675,14 @@ describe('navigating to a short address', () => {
       expect(branch).not.toHaveBeenCalled();
     });
     it('retains q and required queryType at the exact unsaved editor through real route normalization', async () => {
-      const address = '/project/github.com/acme/demo/sql-lessons/-/query?' + new URLSearchParams({ q: "SELECT '+ & # %';", queryType: 'sql', connection: 'teaching', run: '1' });
+      const address =
+        '/project/github.com/acme/demo/sql-lessons/-/query?' +
+        new URLSearchParams({
+          q: "SELECT '+ & # %';",
+          queryType: 'sql',
+          connection: 'teaching',
+          run: '1',
+        });
       const result = await visit(address);
       const router = TestBed.inject(Router);
       const parsed = router.parseUrl(result.url);
