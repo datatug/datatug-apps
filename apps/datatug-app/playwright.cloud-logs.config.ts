@@ -26,7 +26,12 @@ export default defineConfig({
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
     },
     {
-      command: `pnpm nx run datatug-app:serve:sso-e2e --host 127.0.0.1 --port ${port} --hmr=false`,
+      // Keep the same SSO environment, but finish bundling before the first cold
+      // browser visit instead of spending its assertion window on Vite modules.
+      command:
+        'pnpm nx run datatug-app:build:sso-e2e && node tools/serve-datatug-preview.mjs',
+      cwd: '../..',
+      env: { DATATUG_E2E_PORT: port },
       url: `http://127.0.0.1:${port}`,
       reuseExistingServer: false,
       timeout: 120_000,
