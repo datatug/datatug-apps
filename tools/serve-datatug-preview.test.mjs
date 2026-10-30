@@ -175,6 +175,42 @@ test('answers a cold SPA route with the shell and a missing asset with a non-HTM
   }
 });
 
+test('serves dotted store and table documents without turning missing assets into HTML', async (t) => {
+  const { base } = await fixture(t);
+  const headers = { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8', 'Sec-Fetch-Dest': 'document' };
+  for (const route of [
+    '/store/http-127.0.0.1:42049/project/datatug-demo-project/env/local/db/chinook-local/table/main.Customer',
+    '/store/http-127.0.0.1:43649/project/datatug-demo-project/env/local/db/chinook-local/table/main.Customer',
+    '/store/http-127.0.0.1:42775',
+  ]) {
+    const response = await raw(base, route, { headers });
+    assert.equal(response.status, 200, route);
+    assert.match(response.headers['content-type'], /^text\/html/);
+    assert.match(response.body.toString(), /preview-fixture/);
+    const head = await raw(base, route, { method: 'HEAD', headers });
+    assert.equal(head.status, 200, route);
+    assert.equal(head.headers['content-length'], response.headers['content-length']);
+    assert.equal(head.body.byteLength, 0);
+    for (const nonDocument of [
+      {},
+      { Accept: 'application/json', 'Sec-Fetch-Dest': 'document' },
+      { Accept: 'text/html;q=0', 'Sec-Fetch-Dest': 'document' },
+      { Accept: 'text/html', 'Sec-Fetch-Dest': 'script' },
+    ]) {
+      const missing = await raw(base, route, { headers: nonDocument });
+      assert.equal(missing.status, 404, route);
+      assert.match(missing.headers['content-type'], /^text\/plain/);
+      assert.doesNotMatch(missing.body.toString(), /preview-fixture/);
+    }
+  }
+  for (const asset of ['/missing.js', '/assets/nope.wasm', '/missing.json', '/store/http-127.0.0.1:42775/missing.js']) {
+    const response = await raw(base, asset, { headers });
+    assert.equal(response.status, 404, asset);
+    assert.match(response.headers['content-type'], /^text\/plain/);
+    assert.doesNotMatch(response.body.toString(), /preview-fixture/);
+  }
+});
+
 test('refuses encoded traversal and a symlink that reaches outside the root', async (t) => {
   const { base, root } = await fixture(t);
   const outside = path.join(path.dirname(root), `datatug-preview-outside-${process.pid}.txt`);

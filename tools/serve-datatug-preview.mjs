@@ -76,6 +76,17 @@ const TYPES = {
   '.wasm': 'application/wasm',
 };
 
+// Store ids (http-127.0.0.1:port) and table types (main.Customer) contain dots.
+// Admit these actual SPA document routes without treating every absent dotted file as HTML.
+function isDottedStoreDocument(req, pathname) {
+  const html = String(req.headers.accept ?? '').split(',').some((part) => {
+    const [type, ...parameters] = part.trim().toLowerCase().split(';');
+    return type === 'text/html' && !parameters.some((p) => /^\s*q=0(?:\.0*)?\s*$/.test(p));
+  });
+  return req.headers['sec-fetch-dest'] === 'document' && html &&
+    /^\/store\/[^/]+(?:\/project\/[^/]+\/env\/[^/]+\/db\/[^/]+\/table\/[^/]+)?\/?$/.test(pathname);
+}
+
 function isWithin(root, file) {
   return file === root || file.startsWith(`${root}${path.sep}`);
 }
@@ -221,8 +232,9 @@ export async function createPreviewServer({ root = DEFAULT_ROOT } = {}) {
 
       let info = await stat(file).catch(() => undefined);
       if (!info?.isFile()) {
-        // A cold SPA route has no extension: answer the app shell. An absent asset keeps its 404.
-        if (path.extname(pathname) !== '') {
+        // Most SPA routes have no extension. Known store/table document routes also contain dotted ids.
+        // Requests for missing assets and non-document requests keep their non-HTML 404.
+        if (path.extname(pathname) !== '' && !isDottedStoreDocument(req, pathname)) {
           send(req, res, 404, 'Not found', { 'X-Content-Type-Options': 'nosniff' });
           return;
         }
