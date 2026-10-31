@@ -27,7 +27,7 @@ import {
   OnInit,
   DestroyRef,
 } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, NavigationStart, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import {
@@ -246,6 +246,12 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     this.localStore().replace(/^(https?)-/, '$1://'),
   );
   private localRegistryGeneration = 0;
+  private readonly localViewActive = signal(true);
+  private readonly localRouteReady = signal<string | undefined>(undefined);
+  private readonly localInitialized = signal(false);
+  private localRouteGeneration = 0;
+  private localRouteQueue: Promise<void> = Promise.resolve();
+  private localOwnNavigation: string | undefined;
   private readonly localRegistryScope = signal<string | undefined>(undefined);
   readonly copySource = signal<GithubProjectCopySource | undefined>(undefined);
   private readonly invalidCopySource = signal(false);
@@ -397,8 +403,21 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     effect(() => {
       const store = this.store(),
         agent = this.localStore();
-      if (store === 'local') this.localSecurityContext(agent);
-      if (store === 'local') untracked(() => this.loadLocalRegistry(agent));
+      if (!this.localInitialized() || !this.localViewActive() || this.pendingDraft()) return;
+      if (store === 'local' && this.localRouteReady() === agent && this.localRouteMatches(agent)) {
+        this.localSecurityContext(agent);
+        untracked(() => this.loadLocalRegistry(agent));
+      } else untracked(() => this.syncLocalRoute(store, agent));
+    });
+    this.destroyRef.onDestroy(() => this.deactivateLocalView());
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
+      if (!(event instanceof NavigationStart)) return;
+      const target = this.creationRoute(event.url);
+      if (!target || (this.store() === 'local' &&
+        event.url !== this.localOwnNavigation &&
+        (target.searchParams.get('store') !== 'local' ||
+          target.searchParams.get('agentStore') !== this.localStore())))
+        this.deactivateLocalView();
     });
     // GitHub setups matter only once GitHub is the chosen store: creating a DataTug Cloud project never depends on
     // GitHub being available, so a server without it cannot put a refused call or an error on that path.
@@ -529,7 +548,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         this.localStore.set(
           localProjectStoreId(
             this.route.snapshot.queryParamMap.get('agentStore'),
-          ) ?? LOCALHOST_AGENT_STORE_ID,
+          ) ?? this.route.snapshot.queryParamMap.get('agentStore') ?? LOCALHOST_AGENT_STORE_ID,
         );
     }
     this.restoreDraftForCurrentActor(draft);
@@ -585,6 +604,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       );
       this.saveDraft();
     }
+    this.localInitialized.set(true);
     if (this.store() === 'github' && this.userID()) this.loadGithubRepos();
     if (oauthResult === 'success') this.resumeOAuthDraftIfReady();
     if (
@@ -595,6 +615,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       queueMicrotask(() => this.refreshSetupStatus());
   }
   ionViewWillLeave(): void {
+    this.deactivateLocalView();
+    if (this.store() === 'local') this.isCreating.set(false);
     this.githubRequestFloor.set(Number.MAX_SAFE_INTEGER);
     // Leaving the page cancels a Create that waited for sign-in.
     if (this.cloudCreateAfterSignIn()) {
@@ -603,6 +625,30 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     }
   }
   ionViewWillEnter(): void {
+    const target = this.creationRoute()?.searchParams;
+    if (target?.getAll('store').length === 1 && target.getAll('agentStore').length <= 1) {
+      const store = target.get('store');
+      const rawAgent = target.get('agentStore');
+      const agent = localProjectStoreId(rawAgent);
+      if (store !== 'local' && store !== 'cloud' && store !== 'github') {
+        this.deactivateLocalView();
+        this.formError.set('The project destination link is invalid. Choose a destination from New project.');
+        return;
+      }
+      if (this.isCreateRetryLocked() && (store !== this.store() ||
+        (store === 'local' && agent !== this.localStore()))) {
+        this.formError.set('An unconfirmed project request belongs to the saved destination. Return to that destination to retry the original request.');
+        return;
+      }
+      if (store === 'local' && rawAgent !== null && (agent ?? rawAgent) !== this.localStore()) {
+        // Preserve invalid explicit input: a cached view must not replace it
+        // with an earlier agent and thereby select that agent's credential.
+        this.localStore.set(agent ?? rawAgent);
+        this.cloudCommandID.set(newCloudCommandID());
+      }
+      if (store === 'local' || store === 'cloud' || store === 'github') this.store.set(store);
+    }
+    this.localViewActive.set(true);
     if (this.githubRequestFloor() === Number.MAX_SAFE_INTEGER)
       this.githubRequestFloor.set(this.githubAuthorization.captureFloor());
   }
@@ -637,6 +683,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     )
       return;
     this.store.set(store);
+    this.localRouteReady.set(undefined);
+    ++this.localRouteGeneration;
+    if (store === 'local') return; // The agent must be in the URL before any local read.
     void this.router
       .navigate([], {
         relativeTo: this.route,
@@ -1588,8 +1637,71 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       });
   }
 
+  private creationRoute(url = this.router.url): URL | undefined {
+    try {
+      const route = new URL(url, 'https://datatug.invalid');
+      return /^\/new-project\/?$/.test(route.pathname) ? route : undefined;
+    } catch { return undefined; }
+  }
+
+  private localRouteMatches(agent: string): boolean {
+    const query = this.creationRoute()?.searchParams;
+    return this.localViewActive() && !this.destroyRef.destroyed &&
+      query?.getAll('store').length === 1 && query.get('store') === 'local' &&
+      query.getAll('agentStore').length === 1 && query.get('agentStore') === agent;
+  }
+
+  private deactivateLocalView(): void {
+    this.localViewActive.set(false);
+    this.localRouteReady.set(undefined);
+    ++this.localRouteGeneration;
+    ++this.localRegistryGeneration;
+  }
+
+  private syncLocalRoute(store: string, agent: string): void {
+    const generation = ++this.localRouteGeneration;
+    this.localRouteReady.set(undefined);
+    this.localRegistry.set(undefined);
+    this.localRegistryLoading.set(false);
+    this.localRegistryError.set('');
+    this.localRegistryScope.set(undefined);
+    ++this.localRegistryGeneration;
+    if (store !== 'local') return;
+    if (!localProjectStoreId(agent)) {
+      this.localRegistryError.set('Choose a valid DataTug CLI agent address.');
+      return;
+    }
+    const current = () => generation === this.localRouteGeneration &&
+      this.localViewActive() && !this.destroyRef.destroyed &&
+      this.store() === 'local' && this.localStore() === agent && !!this.creationRoute();
+    this.localRouteQueue = this.localRouteQueue.then(async () => {
+      if (!current()) return;
+      if (!this.localRouteMatches(agent)) {
+        const url = this.creationRoute();
+        if (!url) return;
+        // Refuse ambiguous incoming selections rather than turning them into a credential grant.
+        if (url.searchParams.getAll('store').length > 1 ||
+          url.searchParams.getAll('agentStore').length > 1) {
+          this.localRegistryError.set('The local agent link is ambiguous. Open its access link again.');
+          return;
+        }
+        const target = this.router.createUrlTree([], {
+          relativeTo: this.route, queryParams: { store: 'local', agentStore: agent },
+          queryParamsHandling: 'merge',
+        });
+        this.localOwnNavigation = this.router.serializeUrl(target);
+        try {
+          await this.router.navigateByUrl(target, { replaceUrl: true });
+        } finally { this.localOwnNavigation = undefined; }
+      }
+      if (current() && this.localRouteMatches(agent)) this.localRouteReady.set(agent);
+    }).catch(() => {
+      if (current()) this.localRegistryError.set('The agent selection could not be saved. Choose the agent again.');
+    });
+  }
+
   private localSecurityContext(agent: string): string | undefined {
-    return localProjectStoreId(agent)
+    return this.localRouteReady() === agent && this.localRouteMatches(agent) && localProjectStoreId(agent)
       ? this.injector
           .get(AgentContextService, null)
           ?.contextFor(agentBaseUrl(agent))
@@ -1598,6 +1710,15 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
   }
 
   protected loadLocalRegistry(agent = this.localStore()): void {
+    if (this.localRouteReady() !== agent || !this.localRouteMatches(agent)) {
+      // The existing Retry action also recovers a failed URL update. It may
+      // never revive a cached/left view or select a different agent implicitly.
+      if (this.localInitialized() && this.localViewActive() && !this.pendingDraft() &&
+        !this.destroyRef.destroyed && this.store() === 'local' &&
+        agent === this.localStore() && this.creationRoute())
+        this.syncLocalRoute('local', agent);
+      return;
+    }
     const generation = ++this.localRegistryGeneration;
     const securityContext = this.localSecurityContext(agent);
     this.localRegistryLoading.set(false);
@@ -1618,6 +1739,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             generation !== this.localRegistryGeneration ||
             securityContext !== this.localSecurityContext(agent) ||
             agent !== this.localStore() ||
+            !this.localRouteMatches(agent) ||
             this.store() !== 'local'
           )
             return;
@@ -1630,6 +1752,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
             generation !== this.localRegistryGeneration ||
             securityContext !== this.localSecurityContext(agent) ||
             agent !== this.localStore() ||
+            !this.localRouteMatches(agent) ||
             this.store() !== 'local'
           )
             return;
@@ -1643,11 +1766,14 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
 
   protected localAgentChanged(value: string): void {
     if (this.isCreating() || this.isCreateRetryLocked()) return;
-    this.localStore.set(localProjectStoreId(value) ?? value);
+    const agent = localProjectStoreId(value) ?? value;
+    if (agent !== this.localStore()) this.cloudCommandID.set(newCloudCommandID());
+    this.localStore.set(agent);
   }
 
   protected localCreateValid(): boolean {
     return (
+      !this.pendingDraft() && this.localRouteReady() === this.localStore() && this.localRouteMatches(this.localStore()) &&
       this.localRegistryScope() ===
         JSON.stringify([
           this.localStore(),
@@ -1673,7 +1799,9 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
       generation = this.userGeneration(),
       securityContext = this.localSecurityContext(agent);
     this.isCreating.set(true);
-    this.saveDraft();
+    // Persist uncertainty before sending: a reload can happen before any acknowledgement.
+    this.cloudRetryLocked.set(true);
+    if (!this.saveDraft()) { this.isCreating.set(false); return; }
     this.injector
       .get(LocalProjectApiService)
       .create(agent, { id, title, operationId: this.cloudCommandID() })
@@ -1682,6 +1810,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         next: (project) => {
           if (
             agent !== this.localStore() ||
+            !this.localRouteMatches(agent) ||
             this.store() !== 'local' ||
             actor !== this.userID() ||
             generation !== this.userGeneration() ||
@@ -1689,6 +1818,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
           )
             return;
           this.isCreating.set(false);
+          this.cloudRetryLocked.set(false);
+          this.cloudCommandID.set(newCloudCommandID());
           clearNewProjectDraft();
           this.dismissAndGo(
             { storeId: agent, projectId: project.id },
@@ -1698,6 +1829,7 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
         error: (error) => {
           if (
             agent !== this.localStore() ||
+            !this.localRouteMatches(agent) ||
             this.store() !== 'local' ||
             actor !== this.userID() ||
             generation !== this.userGeneration() ||
@@ -1948,9 +2080,20 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     const storeParam = this.route.snapshot.queryParamMap.get('store');
     if (storeParam === null) this.store.set(draft.store);
     this.copySource.set(draft.source);
-    this.localStore.set(
-      localProjectStoreId(draft.localStore) ?? LOCALHOST_AGENT_STORE_ID,
-    );
+    const draftAgent = localProjectStoreId(draft.localStore) ?? LOCALHOST_AGENT_STORE_ID;
+    const explicitAgent = storeParam === 'local'
+      ? this.route.snapshot.queryParamMap.get('agentStore') : undefined;
+    const differentTarget = storeParam !== null &&
+      (storeParam !== draft.store || (draft.store === 'local' && !!explicitAgent && explicitAgent !== draftAgent));
+    if (draft.store === 'local' && draft.cloudRetryLocked) {
+      // An accepted request may already exist at this agent. Recover that exact
+      // operation even when a new entry link names a different destination.
+      this.store.set('local');
+      this.localStore.set(draftAgent);
+      if (differentTarget) this.formError.set(
+        'A local project request is still unconfirmed at the saved agent. Retry that original request before changing destinations.',
+      );
+    } else if (!explicitAgent) this.localStore.set(draftAgent);
     this.localProjectId.set(
       validLocalProjectId(draft.localProjectId ?? '')
         ? (draft.localProjectId as string)
@@ -1960,7 +2103,8 @@ export class NewProjectFormComponent implements ViewDidEnter, OnInit {
     if (!this.route.snapshot.queryParamMap.get('billingIntent'))
       this.billingIntent.set(draft.billingIntent ?? 'personal_pro');
     this.title.set(draft.title);
-    if (draft.cloudCommandID) this.cloudCommandID.set(draft.cloudCommandID);
+    if (draft.cloudCommandID && (!differentTarget || draft.cloudRetryLocked))
+      this.cloudCommandID.set(draft.cloudCommandID);
     this.cloudCreateAfterSignIn.set(
       (draft.cloudCreateAfterSignInUntil ?? 0) > Date.now(),
     );

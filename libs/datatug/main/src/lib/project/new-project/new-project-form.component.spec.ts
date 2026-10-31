@@ -9,7 +9,7 @@ import { demoSqliteCatalog } from '../../queries/demo-sqlite-catalog';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, DefaultUrlSerializer, NavigationStart, Router } from '@angular/router';
 import { addIcons } from 'ionicons';
 import { addOutline, closeOutline } from 'ionicons/icons';
 import { type SpaceType } from '@sneat/core';
@@ -151,12 +151,30 @@ async function harness(
   const nav = { goProject: vi.fn() };
   const toast = { present: vi.fn(() => Promise.resolve()) };
   const toasts = { create: vi.fn(() => Promise.resolve(toast)) };
+  const serializer = new DefaultUrlSerializer();
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(routeParams))
+    if (value !== null) query.set(key, value);
+  const routerEvents = new Subject<NavigationStart>();
   const router = {
+    url: `/new-project${query.size ? `?${query}` : ''}`,
+    events: routerEvents.asObservable(),
     navigate: vi.fn(() => Promise.resolve(true)),
-    navigateByUrl: vi.fn(() => Promise.resolve(true)),
+    navigateByUrl: vi.fn((target: unknown) => {
+      if (target && typeof target === 'object' && 'root' in target) {
+        router.url = serializer.serialize(target as ReturnType<typeof serializer.parse>);
+        routerEvents.next(new NavigationStart(1, router.url));
+      }
+      return Promise.resolve(true);
+    }),
+    createUrlTree: vi.fn((_commands: unknown[], options: {queryParams: Record<string, string>}) => {
+      const url = new URL(router.url, 'https://datatug.invalid');
+      for (const [key, value] of Object.entries(options.queryParams)) url.searchParams.set(key, value);
+      return serializer.parse(url.pathname + url.search);
+    }),
     parseUrl: vi.fn((path: string) => ({ path, queryParams: {} as Record<string, unknown>,
     })),
-    serializeUrl: vi.fn(),
+    serializeUrl: vi.fn((tree: ReturnType<typeof serializer.parse>) => serializer.serialize(tree)),
   };
   const connection = {
     start: vi.fn(() => startResult),
