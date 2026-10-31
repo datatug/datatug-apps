@@ -940,7 +940,7 @@ jobs:
           pnpm nx run datatug-app:build:access-e2e --skip-nx-cache
           test -f dist/apps/datatug-app/browser/index.html
           git rev-parse HEAD > dist/apps/datatug-app/access-source-commit.txt
-          git rev-parse HEAD^{tree} > dist/apps/datatug-app/access-source-tree.txt
+          git rev-parse 'HEAD^{tree}' > dist/apps/datatug-app/access-source-tree.txt
           find dist/apps/datatug-app/browser -type f -print0 | sort -z | xargs -0 sha256sum > dist/apps/datatug-app/access-bundle-sha256.txt
       - name: Upload exact access bundle and source manifest
         if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full'
