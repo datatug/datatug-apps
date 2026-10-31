@@ -11736,12 +11736,6 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       const lifetime = ++this.federatedRunLifetime;
       const controller = new AbortController();
       this.authorRunAbort = controller;
-      const federatedParameters = (): Record<string, TypedValue> =>
-        Object.fromEntries(
-          this.effectiveBindings().map((binding) => [binding.parameterId, binding.value as TypedValue]),
-        );
-      const parameters = federatedParameters();
-      const executedParameters = JSON.stringify(parameters);
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
         this.historyScope() === runScope &&
@@ -12066,6 +12060,12 @@ export class QueryPageComponent implements OnDestroy, ViewDidEnter {
       let reportedTotalRows: number | undefined;
       let resultPublished = false;
       let publishedGeneration: number | undefined;
+      const federatedParameters = (): Record<string, TypedValue> =>
+        Object.fromEntries(
+          this.effectiveBindings().map((binding) => [binding.parameterId, binding.value as TypedValue]),
+        );
+      const parameters = federatedParameters();
+      const executedParameters = JSON.stringify(parameters);
       const current = (): boolean =>
         lifetime === this.federatedRunLifetime &&
         this.historyScope() === runScope &&
