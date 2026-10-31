@@ -11,7 +11,13 @@
         ></ion-buttons
       >
     }
-  <ion-buttons slot="end"><sneat-datatug-demo-mutation-actions [projectRef]="ref()" [primary]="mode() === 'list' ? 'New entity' : 'New field'" [edit]="mode() === 'list' ? '' : 'Edit definition'" [remove]="mode() === 'list' ? '' : 'Delete definition'" /></ion-buttons>
+    <ion-buttons slot="end"
+      ><sneat-datatug-demo-mutation-actions
+        [projectRef]="ref()"
+        [primary]="mode() === 'list' ? 'New entity' : 'New field'"
+        [edit]="mode() === 'list' ? '' : 'Edit definition'"
+        [remove]="mode() === 'list' ? '' : 'Delete definition'"
+    /></ion-buttons>
   </ion-toolbar>
 </ion-header>
 <ion-content color="light">
@@ -37,6 +43,16 @@
         (retry)="retry()"
       />
     }
+    @if (archiveVisibilityError()) {
+      <sneat-datatug-error-state
+        what="active meanings"
+        title="Active meanings could not be verified"
+        [hint]="archiveVisibilityError()"
+        [retryable]="!pending()"
+        (retry)="retry()"
+        data-testid="meanings-visibility-error"
+      />
+    }
     @if (catalog(); as catalog) {
       @if (!catalog.writable) {
         <sneat-datatug-notice-card
@@ -52,9 +68,7 @@
               [disabled]="pending()"
               (click)="copyDemoProject()"
               >{{
-                pending()
-                  ? 'Verifying source…'
-                  : 'Fork project on GitHub'
+                pending() ? 'Verifying source…' : 'Fork project on GitHub'
               }}</ion-button
             >
           }
@@ -85,6 +99,7 @@
       mode() === 'list' &&
       !creating() &&
       !listLoading() &&
+      !archiveVisibilityError() &&
       (catalog() || (error() && rows().length))
     ) {
       <sneat-datatug-list-card
@@ -162,7 +177,9 @@
                   helperText="Lowercase letters and numbers, separated by hyphens. IDs stay stable."
                 />
                 @if (fieldError('conceptId'); as message) {
-                  <ion-label color="danger" role="alert">{{ message }}</ion-label>
+                  <ion-label color="danger" role="alert">{{
+                    message
+                  }}</ion-label>
                 }
                 <ion-input
                   label="Name"
@@ -170,7 +187,9 @@
                   formControlName="name"
                 />
                 @if (fieldError('name'); as message) {
-                  <ion-label color="danger" role="alert">{{ message }}</ion-label>
+                  <ion-label color="danger" role="alert">{{
+                    message
+                  }}</ion-label>
                 }
                 <ion-textarea
                   label="Description"
@@ -179,7 +198,9 @@
                   [autoGrow]="true"
                 />
                 @if (fieldError('description'); as message) {
-                  <ion-label color="danger" role="alert">{{ message }}</ion-label>
+                  <ion-label color="danger" role="alert">{{
+                    message
+                  }}</ion-label>
                 }
                 <ion-button
                   type="submit"
@@ -310,9 +331,13 @@
                   >
                 } @empty {
                   <ion-item
-                    ><ion-label color="medium"
-                      >No fields defined.</ion-label
-                    ></ion-item
+                    ><ion-label color="medium">{{
+                      archiveVisibilityLoading()
+                        ? 'Loading active fields…'
+                        : archiveVisibilityError()
+                          ? 'Active fields are unavailable. Reload to retry.'
+                          : 'No active fields.'
+                    }}</ion-label></ion-item
                   >
                 }
               </ion-list>
@@ -356,11 +381,14 @@
                 >
               }
             </ion-list>
-            @if (!catalog.referencesComplete || catalog.lifecycleComplete !== true) {
+            @if (
+              !catalog.referencesComplete || catalog.lifecycleComplete !== true
+            ) {
               <ion-card-content
                 ><ion-note
                   >Reference discovery is incomplete. Deletion is unavailable
-                  until the project can check all retained references, including execution history.</ion-note
+                  until the project can check all retained references, including
+                  execution history.</ion-note
                 ></ion-card-content
               >
             }
@@ -378,9 +406,7 @@
                 @if (confirmDelete()) {
                   <p>
                     Delete this
-                    {{
-                      mode() === 'field' ? 'field' : 'entity'
-                    }}?
+                    {{ mode() === 'field' ? 'field' : 'entity' }}?
                   </p>
                   <ion-button
                     fill="clear"
@@ -405,12 +431,20 @@
                   @if (!canDelete()) {
                     <p>
                       <ion-note>
-                        @if (catalog.lifecycleComplete !== true || !catalog.referencesComplete) {
-                          All retained usage, including execution history, must be verified before deleting.
-                        } @else if (mode() === 'entity' && entity.fields.length) {
-                          Remove fields individually before deleting their entity.
+                        @if (
+                          catalog.lifecycleComplete !== true ||
+                          !catalog.referencesComplete
+                        ) {
+                          All retained usage, including execution history, must
+                          be verified before deleting.
+                        } @else if (
+                          mode() === 'entity' && entity.fields.length
+                        ) {
+                          Remove fields individually before deleting their
+                          entity.
                         } @else {
-                          This meaning has linked resources. Deletion is unavailable while those references remain.
+                          This meaning has linked resources. Deletion is
+                          unavailable while those references remain.
                         }
                       </ion-note>
                     </p>

@@ -156,6 +156,38 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     expect(page.catalog()?.entities).toEqual(catalog.entities);
     expect(visibility.archived).toHaveBeenCalledTimes(2);
   });
+  it('keeps a cold field detail readable on lifecycle 503 while the active list shows a retry error', async () => {
+    visibility.archived.mockReturnValue(throwError(() => ({ status: 503 })));
+    data.next({ meaningMode: 'field' });
+    params.next(
+      convertToParamMap({
+        document: 'project',
+        concept: 'customer',
+        field: 'customer-id',
+      }),
+    );
+    const fixture = await render();
+    const page = fixture.componentInstance;
+    expect(page.field()).toEqual(catalog.entities[0].fields[0]);
+    expect(fixture.nativeElement.textContent).toContain('Buyer identifier');
+    expect(page.rows()).toEqual([]);
+    expect(page.catalog()?.entities).toEqual(catalog.entities);
+    data.next({ meaningMode: 'list' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector(
+        '[data-testid="meanings-visibility-error"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="meanings-list-card"]'),
+    ).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'No meanings are declared',
+    );
+  });
   it('keeps cross-repository field links and source provenance distinct on a cold URL with consistent gutters', async () => {
     const source = {
       repository: 'https://github.com/example/graph',

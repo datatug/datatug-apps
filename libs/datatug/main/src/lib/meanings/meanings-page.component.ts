@@ -68,7 +68,7 @@ import { IEntity } from '../models/definition/metapedia/entity';
 import { isAgentStoreId } from '../nav/nav-models';
 import { EntityService } from '../services/unsorted/entity.service';
 import { projectRefToString } from '../core/project-context';
-import { combineLatest, firstValueFrom } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import { projectPageHref } from '../nav/project-page-href';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { ProjectMeaningsService } from './project-meanings.service';
@@ -251,7 +251,11 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         'list' | 'entity' | 'field' | 'new-entity' | 'new-field') || 'list',
   );
   readonly catalog = signal<ProjectMeaningsCatalog | undefined>(undefined);
-  private readonly archivedMeanings = signal<ReadonlySet<string>>(new Set());
+  private readonly archivedMeanings = signal<ReadonlySet<string> | undefined>(
+    undefined,
+  );
+  readonly archiveVisibilityLoading = signal(false);
+  readonly archiveVisibilityError = signal('');
   readonly loading = signal(false);
   readonly error = signal('');
   readonly pending = signal(false);
@@ -387,6 +391,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly listLoading = computed(
     () =>
       this.loading() ||
+      (this.mode() === 'list' && this.archiveVisibilityLoading()) ||
       (this.mode() === 'list' &&
         !!this.ref() &&
         this.entityFiles() === undefined),
@@ -497,7 +502,6 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.params();
     this.lifetime++;
     this.catalog.set(undefined);
-    this.archivedMeanings.set(new Set());
     this.error.set('');
     this.pending.set(false);
     this.loading.set(false);
@@ -506,12 +510,8 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.form.reset();
     if (!ref) return;
     this.loading.set(true);
-    const subscription = combineLatest([
-      this.service.catalog(ref),
-      this.visibility.archived(ref),
-    ]).subscribe({
-      next: ([catalog, archived]) => {
-        this.archivedMeanings.set(archived);
+    const subscription = this.service.catalog(ref).subscribe({
+      next: (catalog) => {
         this.catalog.set(catalog);
         this.loading.set(false);
       },
@@ -522,6 +522,34 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
             : 'Meanings could not be loaded. Check the project connection and try again.',
         );
         this.loading.set(false);
+      },
+    });
+    onCleanup(() => subscription.unsubscribe());
+  });
+
+  /** The owning catalog and direct details remain readable if archive discovery is unavailable. */
+  private readonly loadVisibility = effect((onCleanup) => {
+    const ref = this.ref();
+    this.retryVersion();
+    this.mode();
+    this.params();
+    this.archivedMeanings.set(undefined);
+    this.archiveVisibilityError.set('');
+    this.archiveVisibilityLoading.set(!!ref);
+    if (!ref) return;
+    const source = isCanonicalPublicDemo(ref)
+      ? of(new Set<string>())
+      : this.visibility.archived(ref, { required: true });
+    const subscription = source.subscribe({
+      next: (archived) => {
+        this.archivedMeanings.set(archived);
+        this.archiveVisibilityLoading.set(false);
+      },
+      error: () => {
+        this.archiveVisibilityError.set(
+          'Active meaning lists could not be verified. Reload to retry; direct definitions remain available.',
+        );
+        this.archiveVisibilityLoading.set(false);
       },
     });
     onCleanup(() => subscription.unsubscribe());

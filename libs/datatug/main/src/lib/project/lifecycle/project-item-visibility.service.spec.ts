@@ -40,9 +40,13 @@ function harness() {
 describe('source-backed active list visibility', () => {
   it('projects annotated discovery rows without mutating the complete detail source', () => {
     const h = harness();
-    const items = [{ id: 'archived', archived: true }, { id: 'active', archived: false }, { id: 'legacy' }];
+    const items = [
+      { id: 'archived', archived: true },
+      { id: 'active', archived: false },
+      { id: 'legacy' },
+    ];
     expect(h.service.activeItems(items)).toEqual([items[1], items[2]]);
-    expect(items.find(item => item.id === 'archived')).toBe(items[0]);
+    expect(items.find((item) => item.id === 'archived')).toBe(items[0]);
     expect(items).toHaveLength(3);
   });
   it('uses fresh archived metadata and preserves source definitions while hiding only the matching kind and ID', async () => {
@@ -91,5 +95,24 @@ describe('source-backed active list visibility', () => {
     await expect(
       firstValueFrom(h.service.active(ref, 'board', of([{ id: 'kept' }]))),
     ).rejects.toEqual({ status: 500 });
+  });
+  it.each([401, 403, 404, 501])(
+    'requires a verified archive response for strict discovery on HTTP %s',
+    async (status) => {
+      const h = harness();
+      h.catalog.mockReturnValueOnce(throwError(() => ({ status })));
+      await expect(
+        firstValueFrom(h.service.archived(ref, { required: true })),
+      ).rejects.toEqual({ status });
+    },
+  );
+  it('reads an authenticated local agent archive independently of Cloud sign-in', async () => {
+    const h = harness();
+    h.auth.next({ status: 'notAuthenticated' });
+    const local = { storeId: 'http://localhost:8989', projectId: 'local-demo' };
+    expect(
+      await firstValueFrom(h.service.archived(local, { required: true })),
+    ).toEqual(new Set([JSON.stringify(['board', 'kept'])]));
+    expect(h.catalog).toHaveBeenCalledWith(local, true);
   });
 });

@@ -28,6 +28,11 @@ const archived = (...ids: string[]): ReadonlySet<string> =>
   new Set(ids.map((id) => JSON.stringify(['meaning', id])));
 
 describe('meaning discovery visibility', () => {
+  it('keeps discovery closed when visibility is unavailable without changing selected definitions', () => {
+    expect(activeMeaningEntities(entities, undefined)).toEqual([]);
+    expect(activeMeaningFields(entities[0].fields, undefined)).toEqual([]);
+    expect(entities[0].fields[0].resources[0].id).toBe('orders');
+  });
   it('hides archived parents with nested fields without changing the complete catalog', () => {
     const before = JSON.stringify(entities);
     expect(
