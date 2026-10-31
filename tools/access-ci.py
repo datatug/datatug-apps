@@ -86,8 +86,11 @@ class Owned:
         self.group = group
         self.flags = {'go_pass': False, 'go_fail': False, 'go_skip': False,
                       'script_pass': False, 'shutdown': False}
+        # prlimit execs the child (same PID/group). No thread-unsafe preexec_fn,
+        # and the limit is inherited by emulators, Go, Playwright and the CLI.
+        command = ['prlimit', '--nproc=256:256', '--', *args] if group else args
         self.process = subprocess.Popen(
-            args, cwd=cwd, env=env, start_new_session=group,
+            command, cwd=cwd, env=env, start_new_session=group,
             stdin=subprocess.PIPE if password is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.reader = threading.Thread(target=self.drain, daemon=True)
