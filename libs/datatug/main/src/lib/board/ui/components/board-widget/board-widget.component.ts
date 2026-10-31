@@ -1895,8 +1895,14 @@ export class BoardWidgetComponent {
     );
     if (!target) return undefined;
     const otherProject = target.projectId !== undefined;
+    const storeId = target.storeId ?? ref.storeId;
     const projectRef = otherProject
-      ? { storeId: target.storeId ?? ref.storeId, projectId: target.projectId as string }
+      ? {
+          storeId,
+          projectId: target.projectId as string,
+          // A Space belongs to this store.
+          ...(ref.spaceID && storeId === ref.storeId ? { spaceID: ref.spaceID } : {}),
+        }
       : ref;
     const href = projectPageHref(
       projectRef,

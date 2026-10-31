@@ -94,12 +94,10 @@ function validateRowLink(value: unknown): void {
   if (
     !record(value) ||
     !keys(value, ['boardId', 'queryId', 'projectId', 'storeId', 'parameters']) ||
-    (typeof value['boardId'] === 'string' && !!value['boardId']) ===
-      (typeof value['queryId'] === 'string' && !!value['queryId']) ||
-    (value['boardId'] != null && typeof value['boardId'] !== 'string') ||
-    (value['queryId'] != null && typeof value['queryId'] !== 'string') ||
-    (value['projectId'] != null && (typeof value['projectId'] !== 'string' || !value['projectId'])) ||
-    (value['storeId'] != null && (typeof value['storeId'] !== 'string' || !value['storeId'])) ||
+    (value['boardId'] === undefined) === (value['queryId'] === undefined) ||
+    ['boardId', 'queryId', 'projectId', 'storeId'].some(
+      (key) => value[key] !== undefined && (typeof value[key] !== 'string' || !value[key]),
+    ) ||
     (parameters != null &&
       (!Array.isArray(parameters) ||
         parameters.some(

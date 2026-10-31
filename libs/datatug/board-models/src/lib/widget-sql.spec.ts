@@ -27,6 +27,24 @@ describe('resolveRowLink', () => {
     ).toEqual({ queryId: 'sales/top', projectId: 'p1@org', storeId: 'github.com', parameters: {} });
   });
 
+  it('takes a store from a row only when it is a known one', () => {
+    const link = { boardId: 'b', projectId: 'p', storeId: '{store}' };
+    for (const store of ['firestore', 'github.com']) {
+      expect(resolveRowLink(link, { store })?.storeId).toBe(store);
+    }
+    for (const store of ['http-evil.example', 'evil.example:443', 'other']) {
+      expect(resolveRowLink(link, { store })).toBeUndefined();
+    }
+    expect(resolveRowLink({ ...link, storeId: 'my-agent' }, {})?.storeId).toBe('my-agent');
+  });
+
+  it('treats an unvalidated null as absent rather than throwing', () => {
+    expect(resolveRowLink({ boardId: 'b', projectId: null as never }, {})).toEqual({
+      boardId: 'b',
+      parameters: {},
+    });
+  });
+
   it('gives no link for an unsafe project or query value', () => {
     const link = { queryId: '{query}', projectId: '{project}' };
     expect(resolveRowLink(link, { query: 'q', project: 'a/b' })).toBeUndefined();

@@ -52,6 +52,8 @@ const ROW_LINK_BOARD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** A filled-in project or store id: one address segment. */
 const ROW_LINK_ADDRESS_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,255}$/;
+/** A store id taken from a row: never an agent address, which the app would call. */
+const ROW_LINK_STORE_FROM_ROW = /^(?:firestore|github\.com)$/;
 /** A filled-in query id: folders are allowed, but no empty, `.` or `..` segment. */
 const ROW_LINK_QUERY_ID = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
@@ -76,7 +78,7 @@ export function resolveRowLink(
       : undefined;
   };
   const fill = (template: string | undefined, pattern: RegExp): string | undefined | null => {
-    if (template === undefined) return undefined;
+    if (template == null) return undefined;
     let complete = true;
     const filled = template.replace(/\{([^{}]+)\}/g, (_, column: string) => {
       const value = text(column);
@@ -88,7 +90,10 @@ export function resolveRowLink(
   const boardId = fill(link.boardId, ROW_LINK_BOARD_ID);
   const queryId = fill(link.queryId, ROW_LINK_QUERY_ID);
   const projectId = fill(link.projectId, ROW_LINK_ADDRESS_SEGMENT);
-  const storeId = fill(link.storeId, ROW_LINK_ADDRESS_SEGMENT);
+  const storeId = fill(
+    link.storeId,
+    link.storeId?.includes('{') ? ROW_LINK_STORE_FROM_ROW : ROW_LINK_ADDRESS_SEGMENT,
+  );
   if (boardId === null || queryId === null || projectId === null || storeId === null) return undefined;
   if ((boardId === undefined) === (queryId === undefined)) return undefined;
   const parameters: Record<string, string> = {};
