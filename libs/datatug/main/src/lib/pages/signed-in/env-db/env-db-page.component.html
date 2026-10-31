@@ -1,5 +1,5 @@
 <ion-header>
-  <ion-toolbar>
+  <ion-toolbar color="light">
     <ion-buttons slot="start">
       <ion-menu-button />
       <ion-back-button defaultHref="../.." />
@@ -17,6 +17,12 @@
 </ion-header>
 
 <ion-content>
+  @if (graphStorage(); as storage) {
+    <sneat-datatug-graph-actions
+      [projectRef]="project?.ref"
+      [storage]="storage"
+    />
+  }
   @if (loadError(); as error) {
     <ion-card>
       <ion-card-content>

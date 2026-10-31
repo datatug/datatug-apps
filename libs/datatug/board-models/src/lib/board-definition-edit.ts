@@ -93,9 +93,11 @@ function validateRowLink(value: unknown): void {
   const parameters = record(value) ? value['parameters'] : undefined;
   if (
     !record(value) ||
-    !keys(value, ['boardId', 'parameters']) ||
-    typeof value['boardId'] !== 'string' ||
-    !value['boardId'] ||
+    !keys(value, ['boardId', 'queryId', 'projectId', 'storeId', 'parameters']) ||
+    (value['boardId'] === undefined) === (value['queryId'] === undefined) ||
+    ['boardId', 'queryId', 'projectId', 'storeId'].some(
+      (key) => value[key] !== undefined && (typeof value[key] !== 'string' || !value[key]),
+    ) ||
     (parameters != null &&
       (!Array.isArray(parameters) ||
         parameters.some(

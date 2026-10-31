@@ -1,3 +1,6 @@
+import { GraphNavigationService } from '../../codegrapher/graph-navigation.service';
+import { GraphActionsComponent } from '../../codegrapher/graph-actions.component';
+import { descriptorTables, StorageGraphInput } from '../../codegrapher/graph-projection';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -60,10 +63,10 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
 @Component({
   selector: 'sneat-datatug-project-browser-db',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar, RouterLink, OvdbDatabaseBrowserComponent],
+  imports: [GraphActionsComponent,IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonTitle, IonToolbar, RouterLink, OvdbDatabaseBrowserComponent],
   template: `
     <ion-header>
-      <ion-toolbar>
+      <ion-toolbar color="light">
         @if (table()) {
           <ion-buttons slot="start">
             <ion-button class="page-back-link" data-testid="back-to-tables" aria-label="All tables" [routerLink]="basePath()" [queryParams]="navigationQuery()" routerDirection="back">
@@ -98,6 +101,7 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
           <ion-button [routerLink]="['/demo', 'sqlite', dataset()]">Return to demo</ion-button>
         }
       }
+      @if (graphStorage(); as storage) { <sneat-datatug-graph-actions [projectRef]="projectRef()" [storage]="storage" /> }
       @if (connection(); as connection) {
         @if (table()) { <ion-button data-testid="project-browser-query" (click)="queryTable()">Query this table</ion-button> }
         @if (rowFilter(); as filter) {
@@ -120,6 +124,7 @@ export function descriptorForeignKeyManifest(descriptor: OvdbDescriptor, version
   `,
 })
 export class ProjectBrowserDbComponent {
+  private readonly graphNavigation = inject(GraphNavigationService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly db = inject(LocalDemoDbService);
@@ -135,6 +140,37 @@ export class ProjectBrowserDbComponent {
   private readonly declaration = signal<QueryConnectionDescriptor | undefined>(undefined);
   private generation = 0;
   readonly loading = signal(false);
+  readonly projectRef = computed(() => this.project()?.ref);
+  readonly graphStorage = computed<StorageGraphInput | undefined>(() => {
+    const ref = this.projectRef(),
+      connection = this.connection(),
+      declaration = this.declaration();
+    if (!ref || !connection || !declaration?.id) return undefined;
+    return {
+      metadataToken: connection.descriptor,
+      source: declaration.id,
+      environment:
+        declaration.environment ?? declaration.environments?.[0] ?? '',
+      catalog: connection.databaseId,
+      name: connection.title,
+      tables: descriptorTables(connection.descriptor),
+      tableHref: (_schema, name) => {
+        const href = new URL(
+          projectPageHref(ref, [
+            'browser-db',
+            declaration.id as string,
+            'table',
+            name,
+          ]),
+          'https://datatug.app',
+        );
+        const token = this.query().get('demoContinuation');
+        if (token) href.searchParams.set('demoContinuation', token);
+        return this.graphNavigation.returnHref(href.href);
+      },
+    };
+  });
+
   readonly error = signal<string | undefined>(undefined);
   readonly dataset = signal('');
   readonly table = computed(() => this.params().get('table') ?? undefined);

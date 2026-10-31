@@ -1894,14 +1894,29 @@ export class BoardWidgetComponent {
       Object.fromEntries(columns.map((column, i) => [column.name, row[i]?.value])),
     );
     if (!target) return undefined;
-    const href = projectPageHref(ref, ['board', target.boardId]);
+    const otherProject = target.projectId !== undefined;
+    const storeId = target.storeId ?? ref.storeId;
+    const projectRef = otherProject
+      ? {
+          storeId,
+          projectId: target.projectId as string,
+          // A Space belongs to this store.
+          ...(ref.spaceID && storeId === ref.storeId ? { spaceID: ref.spaceID } : {}),
+        }
+      : ref;
+    const href = projectPageHref(
+      projectRef,
+      target.queryId !== undefined ? ['query', target.queryId] : ['board', target.boardId as string],
+    );
     if (href === '/') return undefined;
     const tree = this.router.parseUrl(href);
-    const environment = this.boardContext()?.environment;
+    // An environment belongs to this project.
+    const environment = otherProject ? undefined : this.boardContext()?.environment;
     // The project's own address parts win over a row link parameter of the same name.
     tree.queryParams = {
       ...target.parameters,
       ...tree.queryParams,
+      ...(target.queryId !== undefined ? { id: target.queryId } : {}),
       ...(environment ? { env: environment } : {}),
     };
     return tree;

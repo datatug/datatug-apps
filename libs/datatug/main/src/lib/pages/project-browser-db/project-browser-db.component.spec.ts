@@ -1,3 +1,6 @@
+import { GraphActionsComponent } from '../../codegrapher/graph-actions.component';
+import { GraphNavigationService } from '../../codegrapher/graph-navigation.service';
+import { SneatAuthStateService } from '@sneat/auth-core';
 import { Component, input, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
@@ -20,6 +23,8 @@ class BrowserStub {
   readonly navigationQuery = input<unknown>(); readonly statusText = input<string>();
   readonly filter = input<unknown>(); readonly relatedEvidence = input<unknown>();
 }
+@Component({selector:'sneat-datatug-graph-actions',template:''})
+class GraphStub { readonly projectRef = input<unknown>(); readonly storage = input<unknown>(); }
 const ref = { storeId: 'github.com', projectId: 'repo@owner@folder', projectApi: 'cloud' as const, branch: 'main' };
 const source = { kind: 'github-project' as const, repositoryID: 42, owner: 'datatug', name: 'demo', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
 const sha = demoSqliteCatalog.chinook.sha256;
@@ -36,18 +41,19 @@ async function setup(options: { missing?: boolean; sha?: string; actor?: string 
   const query = new BehaviorSubject(convertToParamMap({ projectApi: 'cloud', branch: 'main', demoContinuation: token }));
   await TestBed.configureTestingModule({ imports: [ProjectBrowserDbComponent], providers: [provideRouter([]),
     { provide: ActivatedRoute, useValue: { paramMap: params, queryParamMap: query, snapshot: { paramMap: params.value, queryParamMap: query.value } } },
+    {provide: SneatAuthStateService,useValue:{authState:of({status:'authenticated',user:{uid:options.actor ?? 'actor'}})}},
     { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', user: { uid: options.actor ?? 'actor' } }) } },
     { provide: DatatugNavContextService, useValue: { currentProject: of({ ref }) } },
     { provide: LocalDemoDbService, useValue: { peek } },
     { provide: DemoProjectContinuationService, useValue: continuations },
     { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
-  ] }).overrideComponent(ProjectBrowserDbComponent, { remove: { imports: [OvdbDatabaseBrowserComponent] }, add: { imports: [BrowserStub] } }).compileComponents();
+  ] }).overrideComponent(ProjectBrowserDbComponent, { remove: { imports: [OvdbDatabaseBrowserComponent, GraphActionsComponent] }, add: { imports: [BrowserStub, GraphStub] } }).compileComponents();
   const registration = TestBed.inject(QueryRuntimeRegistry).register(connection as never);
   const router = TestBed.inject(Router); const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
   const fixture = TestBed.createComponent(ProjectBrowserDbComponent);
   fixture.detectChanges();
   for (let i = 0; i < 3; i++) await fixture.whenStable();
-  return { fixture, component: fixture.componentInstance, peek, state, catalog, navigate, router, registration, declaration };
+  return { fixture, component: fixture.componentInstance, peek, state, catalog, navigate, router, registration, declaration, token };
 }
 describe('copied project browser database', () => {
   it('uses the active edited session and sends a bounded TugQL draft to existing Query in the declared environment', async () => {
@@ -76,6 +82,19 @@ describe('copied project browser database', () => {
     expect(h.fixture.nativeElement.querySelector('[data-testid=project-browser-recovery]')).not.toBeNull();
     expect(h.navigate).not.toHaveBeenCalled();
   });
+});
+
+it('returns from a graph through an opaque handle to the same edited browser session and continuation', async () => {
+  const h = await setup();
+  const graph = h.component.graphStorage();
+  const href = graph?.tableHref('main','Artist','table') as string;
+  expect(href).toMatch(/^https:\/\/datatug.app\/graph-return\/[a-f0-9]{32}$/);
+  expect(href).not.toContain(h.token);
+  const navigation = TestBed.inject(GraphNavigationService), id = href.split('/').pop() as string;
+  expect(await navigation.openInOriginalTab(id)).toBe(true);
+  expect(h.navigate).toHaveBeenCalledWith(expect.stringContaining('demoContinuation='+h.token));
+  expect(h.navigate).toHaveBeenCalledWith(expect.stringContaining('/browser-db/chinook-sqlite/table/Artist'));
+  expect(h.component.connection()?.title).toBe('Edited Chinook');
 });
 
 describe('DataTug Cloud project catalog browse (no demo continuation)', () => {
@@ -108,11 +127,12 @@ describe('DataTug Cloud project catalog browse (no demo continuation)', () => {
     const query = new BehaviorSubject(convertToParamMap(options.query ?? {}));
     await TestBed.configureTestingModule({ imports: [ProjectBrowserDbComponent], providers: [provideRouter([]),
       { provide: ActivatedRoute, useValue: { paramMap: params, queryParamMap: query, snapshot: { paramMap: params.value, queryParamMap: query.value } } },
+      { provide: SneatAuthStateService, useValue: { authState: of({ status: 'authenticated', user: { uid: 'actor' } }) } },
       { provide: SneatUserService, useValue: { userState: of({ status: 'authenticated', user: { uid: 'actor' } }) } },
       { provide: DatatugNavContextService, useValue: { currentProject: of({ ref: spaceRef }) } },
       { provide: LocalDemoDbService, useValue: { peek, open } },
       { provide: ProjectQueryApiService, useValue: { connectionCatalog: catalog } },
-    ] }).overrideComponent(ProjectBrowserDbComponent, { remove: { imports: [OvdbDatabaseBrowserComponent] }, add: { imports: [BrowserStub] } }).compileComponents();
+    ] }).overrideComponent(ProjectBrowserDbComponent, { remove: { imports: [OvdbDatabaseBrowserComponent, GraphActionsComponent] }, add: { imports: [BrowserStub, GraphStub] } }).compileComponents();
     const router = TestBed.inject(Router); const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     const fixture = TestBed.createComponent(ProjectBrowserDbComponent);
     fixture.detectChanges();
@@ -130,6 +150,18 @@ describe('DataTug Cloud project catalog browse (no demo continuation)', () => {
     expect(h.fixture.nativeElement.textContent).toContain('DemoDB.dev sample in this project');
     expect(h.fixture.nativeElement.querySelector('ion-title').textContent).toContain('Chinook');
     expect(h.fixture.nativeElement.querySelector('[data-testid=project-browser-query]')).not.toBeNull();
+  });
+
+  it('returns from a graph to the same read-only cloud catalog connection', async () => {
+    const h = await catalogSetup({ table: 'Customer' });
+    const graph = h.component.graphStorage();
+    const href = graph?.tableHref('main', 'Invoice', 'table') as string;
+    expect(href).toMatch(/^https:\/\/datatug.app\/graph-return\/[a-f0-9]{32}$/);
+    const id = href.split('/').pop() as string;
+    expect(await TestBed.inject(GraphNavigationService).openInOriginalTab(id)).toBe(true);
+    expect(h.navigate).toHaveBeenCalledWith('/space/space-1/store/firestore/project/proj-1/browser-db/chinook-sqlite/table/Invoice');
+    expect(h.open).toHaveBeenCalledTimes(1);
+    expect(h.component.connection()?.descriptor.capabilities.write).toBe(false);
   });
 
   it('lists Related tables from the descriptor foreign keys, both directions, each filtered to the row key', async () => {

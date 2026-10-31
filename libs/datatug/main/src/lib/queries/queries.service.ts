@@ -281,6 +281,13 @@ export class QueriesService {
       );
   }
 
+  /** A metadata consumer needs the authorized response, without the list UI's loading placeholder. */
+  public getLoadedQueriesFolder(projRef: IProjectRef): Observable<IQueryFolder | null | undefined> {
+    if (projRef.projectApi === 'cloud' || isSharedProjectRef(projRef))
+      return this.injector.get(ProjectQueryApiService).folder<IWireQueryFolder>(projRef).pipe(map(toQueryFolder));
+    return this.getQueriesFolder(projRef, '~', 'shared');
+  }
+
   public capabilities(ref: IProjectRef) {
     return this.injector.get(ProjectQueryApiService).capabilities(ref);
   }
