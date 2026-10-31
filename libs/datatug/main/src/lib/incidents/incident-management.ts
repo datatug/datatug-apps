@@ -141,6 +141,7 @@ export function useIncidentManagement(
         return result;
       } catch (error) {
         if (scopeCurrent()) throw error;
+        return undefined;
       } finally {
         if (!destroyRef.destroyed) managing.set(false);
       }
