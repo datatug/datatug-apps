@@ -39,7 +39,7 @@ export class EnvSelectorComponent {
     const dataTugNavContext = this.dataTugNavContext;
 
     dataTugNavContext.currentProject.subscribe((currentProject) => {
-      this.environments.set(currentProject?.summary?.environments);
+      this.environments.set(currentProject?.summary?.environments?.filter(environment => !environment.archived || environment.id === this.requestedEnvId()));
       this.refreshSelectedEnvironment();
     });
     dataTugNavContext.currentEnv.subscribe({

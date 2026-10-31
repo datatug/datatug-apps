@@ -71,7 +71,7 @@ describe('single-item project lifecycle review', () => {
     await Promise.resolve();
   }
   it.each([
-    ['active', false, false, false],
+    ['active', false, false, true],
     ['archived', true, false, true],
     ['historical', false, true, true],
   ] as const)(
@@ -98,6 +98,23 @@ describe('single-item project lifecycle review', () => {
     await component.apply();
     expect(api.lifecycleChange).not.toHaveBeenCalled();
   });
+  it('allows provider-verified visibility changes with incomplete references, keeping delete disabled', async () => {
+    await loaded({ ...review([], false), archiveSupported: true });
+    expect(component.canArchive()).toBe(true);
+    expect(component.canDelete()).toBe(false);
+  });
+  it('restores provider-verified archived items without requiring a reference inventory', async () => {
+    const value = review([], false);
+    await loaded({
+      ...value,
+      archiveSupported: true,
+      target: { ...value.target, archived: true },
+      canArchive: false,
+      canRestore: true,
+    });
+    expect(component.canRestore()).toBe(true);
+    expect(component.canDelete()).toBe(false);
+  });
   it('checks the caller authority fence synchronously before sending a write', async () => {
     const current = signal(true);
     component.scopeCurrent = current;
@@ -113,16 +130,32 @@ describe('single-item project lifecycle review', () => {
     );
   });
   it('keeps legacy server UI keys unavailable without a guessed canonical lifecycle request', async () => {
-    api.lifecycleReview.mockClear(); api.lifecycleChange.mockClear();
-    const server = TestBed.runInInjectionContext(() => new ProjectLifecycleDialogComponent());
+    api.lifecycleReview.mockClear();
+    api.lifecycleChange.mockClear();
+    const server = TestBed.runInInjectionContext(
+      () => new ProjectLifecycleDialogComponent(),
+    );
     server.projectRef = component.projectRef;
-    server.object = {kind: 'server', id: 'sqlserver/db1///data/native.db'};
+    server.object = { kind: 'server', id: 'sqlserver/db1///data/native.db' };
     server.unavailableReason = PROJECT_SERVER_LIFECYCLE_UNAVAILABLE;
-    server.ngOnInit(); await server.load();
-    server.review.set({...review(), target: {ref: server.object, archived: true}, canArchive: true, canRestore: true, canDelete: true});
-    for (const action of ['archive', 'restore', 'delete'] as const) { server.confirming.set(action); await server.apply(); }
-    expect(api.lifecycleReview).not.toHaveBeenCalled(); expect(api.lifecycleChange).not.toHaveBeenCalled();
-    expect(server.canArchive()).toBe(false); expect(server.canRestore()).toBe(false); expect(server.canDelete()).toBe(false);
+    server.ngOnInit();
+    await server.load();
+    server.review.set({
+      ...review(),
+      target: { ref: server.object, archived: true },
+      canArchive: true,
+      canRestore: true,
+      canDelete: true,
+    });
+    for (const action of ['archive', 'restore', 'delete'] as const) {
+      server.confirming.set(action);
+      await server.apply();
+    }
+    expect(api.lifecycleReview).not.toHaveBeenCalled();
+    expect(api.lifecycleChange).not.toHaveBeenCalled();
+    expect(server.canArchive()).toBe(false);
+    expect(server.canRestore()).toBe(false);
+    expect(server.canDelete()).toBe(false);
     server.ngOnDestroy();
   });
   it('keeps unsupported external coordinator lifecycle unavailable without an API call', () => {
@@ -217,7 +250,7 @@ describe('single-item project lifecycle review', () => {
         items: [{ restricted: true, archived: false }],
       },
     ]);
-    expect(component.canArchive()).toBe(false);
+    expect(component.canArchive()).toBe(true);
     expect(component.canDelete()).toBe(false);
   });
   it('allows archive for redacted completed history without disclosing its identity', async () => {

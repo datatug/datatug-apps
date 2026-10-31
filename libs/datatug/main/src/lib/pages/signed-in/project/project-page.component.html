@@ -16,6 +16,10 @@
     /></ion-title>
     <ion-buttons slot="end">
       <sneat-datatug-project-fork-button [projectRef]="project()?.ref" />
+      <sneat-datatug-local-project-actions
+        [projectRef]="project()?.ref"
+        [projectTitle]="actionsProjectTitle()"
+      />
       <sneat-datatug-cloud-project-actions
         [projectRef]="project()?.ref"
         [projectTitle]="actionsProjectTitle()"
@@ -27,6 +31,12 @@
 
 <ion-content color="light">
   <sneat-datatug-page-content>
+    @if (sandboxHref()) {
+      <sneat-datatug-copy-to-cloud-button />
+    }
+    <sneat-datatug-project-clone-source
+      [source]="project()?.summary?.cloneSource"
+    />
     <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
     <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
     <sneat-datatug-project-quick-search-box
@@ -315,7 +325,9 @@
               data-testid="overview-boards-stale"
               what="the boards"
               [error]="boardFailure()"
-              [hint]="boardErrorMessage() || 'The boards could not be refreshed.'"
+              [hint]="
+                boardErrorMessage() || 'The boards could not be refreshed.'
+              "
               (retry)="retryBoards()"
             />
           }

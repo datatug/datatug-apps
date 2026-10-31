@@ -14,6 +14,8 @@ export interface ProjectUsageItem {
   readonly restricted?: boolean;
 }
 export interface ProjectLifecycleReview {
+  /** Provider verified visibility changes independently from the complete deletion reference graph. */
+  readonly archiveSupported?: boolean;
   readonly revision: string;
   readonly complete: boolean;
   readonly target: ProjectUsageItem;
@@ -23,7 +25,9 @@ export interface ProjectLifecycleReview {
   readonly canRestore: boolean;
 }
 export type ProjectLifecycleAction = 'archive' | 'restore' | 'delete';
-export function lifecycleObjectLabel(kind: string | undefined): string { return kind?.replaceAll('-', ' ') || 'item'; }
+export function lifecycleObjectLabel(kind: string | undefined): string {
+  return kind?.replaceAll('-', ' ') || 'item';
+}
 export interface ProjectLifecycleWrite extends ProjectLifecycleContext {
   readonly operationId: string;
   readonly expectedRevision: string;
@@ -38,6 +42,7 @@ export interface ProjectLifecycleAck {
   readonly change: ProjectLifecycleWrite['change'];
 }
 export interface ProjectLifecycleCatalog {
+  readonly archiveSupported?: boolean;
   readonly revision: string;
   readonly complete: boolean;
   readonly items: readonly ProjectUsageItem[];
@@ -99,6 +104,8 @@ export function validLifecycleCatalog(
   if (
     !value ||
     typeof value.complete !== 'boolean' ||
+    (value.archiveSupported !== undefined &&
+      typeof value.archiveSupported !== 'boolean') ||
     typeof value.revision !== 'string' ||
     !value.revision.trim() ||
     value.revision.length > 512 ||
@@ -148,6 +155,8 @@ export function validLifecycleReview(
   return (
     !!value &&
     typeof value.complete === 'boolean' &&
+    (value.archiveSupported === undefined ||
+      typeof value.archiveSupported === 'boolean') &&
     typeof value.revision === 'string' &&
     value.revision.length > 0 &&
     value.revision.length <= 512 &&

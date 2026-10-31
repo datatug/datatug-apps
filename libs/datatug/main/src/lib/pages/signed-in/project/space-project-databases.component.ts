@@ -197,6 +197,7 @@ export class SpaceProjectDatabasesComponent {
       next: (catalog) => {
         if (!equalProjectRef(ref, this.projectRef())) return;
         const rows = catalog.connections
+          .filter(connection => !connection.archived)
           .map((connection) => databaseRow(ref, connection))
           .filter((row): row is DatabaseRow => !!row);
         this.rows.set(rows);

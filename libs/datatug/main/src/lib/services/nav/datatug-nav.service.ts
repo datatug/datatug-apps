@@ -28,6 +28,7 @@ type NavigationOptions = NonNullable<
 >;
 
 export type ProjectTopLevelPage =
+  | 'items'
   | 'archived'
   | 'work'
   | 'quick-search'

@@ -300,8 +300,7 @@ export class DatatugStorePageComponent
       window.history.state,
     );
     const store = window.history.state?.store as
-      | IDatatugStoreContext
-      | undefined;
+      IDatatugStoreContext | undefined;
     // Only a non-agent store (firestore, github, ...) gets seeded from router
     // state here. An agent store's project list has to come from the live
     // agent (`processStoreId()`'s agent branch below, unchanged), so a state
@@ -337,7 +336,11 @@ export class DatatugStorePageComponent
 
   ionViewDidEnter(): void {
     const storeId = this.storeId();
-    if (storeId) this.processStoreId(storeId);
+    if (storeId) {
+      if (storeId !== 'firestore' && !isGithubStoreId(storeId))
+        this.loadProjects(storeId);
+      else this.processStoreId(storeId);
+    }
   }
 
   ngOnInit() {
@@ -467,21 +470,43 @@ export class DatatugStorePageComponent
   }
 
   create(): void {
+    const storeId = this.storeId();
     this.newProjectService.navigateToNewProjectPage(
-      this.isGithubStore ? 'github' : undefined,
+      this.isGithubStore
+        ? 'github'
+        : storeId && storeId !== 'firestore'
+          ? 'local'
+          : undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      storeId && !this.isGithubStore && storeId !== 'firestore'
+        ? storeId
+        : undefined,
     );
   }
 
   /** The ref a row opens: a Space project at its Space, whatever its brief key. */
   private projectRefOf(project: IProjectBase): IProjectRef {
-    return projectBriefRef(this.storeId() ?? '', project.id, project as Partial<IProjectBrief>);
+    return projectBriefRef(
+      this.storeId() ?? '',
+      project.id,
+      project as Partial<IProjectBrief>,
+    );
   }
 
   /** The address of a project of this store, for its row's link: a GitHub project at its short address. */
   protected projectLink(project: IProjectBase): string {
     const storeId = this.storeId();
     return projectPageHref(
-      storeId ? projectBriefRef(storeId, project.id, project as Partial<IProjectBrief>) : undefined,
+      storeId
+        ? projectBriefRef(
+            storeId,
+            project.id,
+            project as Partial<IProjectBrief>,
+          )
+        : undefined,
     );
   }
 

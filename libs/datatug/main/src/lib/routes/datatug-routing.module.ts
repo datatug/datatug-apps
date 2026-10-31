@@ -200,6 +200,8 @@ export const datatugRoutes: Routes = [
           (segments.length === 7 &&
             [
               'overview',
+              'items',
+              'archived',
               'environments',
               'quick-search',
               'tags',
@@ -348,8 +350,18 @@ export const datatugRoutes: Routes = [
       },
       ...projectMeaningsRoutes,
       {
+        path: 'items',
+        loadComponent: () =>
+          import('../project/lifecycle/archived-items-page.component').then(
+            (m) => m.ArchivedItemsPageComponent,
+          ),
+      },
+      {
         path: 'archived',
-        loadComponent: () => import('../project/lifecycle/archived-items-page.component').then(m => m.ArchivedItemsPageComponent),
+        loadComponent: () =>
+          import('../project/lifecycle/archived-items-page.component').then(
+            (m) => m.ArchivedItemsPageComponent,
+          ),
       },
       ...['', 'overview'].map((path) => ({
         path,

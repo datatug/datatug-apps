@@ -1231,3 +1231,104 @@ test('Invite sign-in: an expired invite record is swept at app start, away from 
     await page.evaluate(() => localStorage.getItem('datatug.join.live')),
   ).not.toBeNull();
 });
+
+// Browser contract matrix: auth uses the real emulator helpers above; the
+// provider API is a persistent fixture. This proves route/scope/UI semantics,
+// never production-provider authorization or deployed persistence.
+for (const provider of ['cloud', 'github', 'local'] as const) {
+  for (const kind of ['query', 'board'] as const) {
+    test(`lifecycle contract ${provider} ${kind}: create, archive, cold reload and restore`, async ({ page }) => {
+      const owner = await seedUser(page.request, 'lifecycle', 'free');
+      await signIn(page, owner);
+      const object = { kind, id: 'lifecycle-item' };
+      const title = `Lifecycle ${kind}`;
+      const base = provider === 'cloud'
+        ? '/space/lifecycle-space/store/firestore/project/lifecycle-project'
+        : provider === 'github'
+          ? '/project/github.com/lifecycle/repository/project'
+          : '/store/http-localhost:8879/project/lifecycle-project';
+      const suffix = provider === 'github' ? '/-/' : '/';
+      const query = provider === 'github' ? '?projectApi=cloud&branch=main&env=dev' : '?env=dev';
+      const href = (screen: string) => `${base}${suffix}${screen}${query}`;
+      const api = provider === 'local' ? 'http://localhost:8879/datatug' : 'http://127.0.0.1:8090/v0/datatug';
+      let stored: { archived: boolean; definition: Record<string, unknown> } | undefined;
+      let revision = 1;
+      const writes: Record<string, unknown>[] = [];
+      const fixture = async (route: import('@playwright/test').Route) => {
+        const request = route.request(), url = new URL(request.url()), path = url.pathname;
+        let json: unknown;
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' };
+        if (request.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+        if (path.endsWith('/save_query') || path.endsWith('/save_board')) {
+          const body = request.postDataJSON();
+          stored = { archived: false, definition: body[kind] };
+          json = { operationId: body.operationId, query: stored.definition, board: stored.definition, revision: String(revision), receipt: body.operationId };
+        } else if (path.endsWith('/lifecycle/catalog')) {
+          const archived = url.searchParams.get('archived') === 'true';
+          json = { revision: String(revision), complete: false, archiveSupported: true, items: stored && stored.archived === archived ? [{ ref: object, title, archived }] : [] };
+        } else if (path.endsWith('/lifecycle/review')) {
+          json = { revision: String(revision), complete: false, archiveSupported: true, target: { ref: object, title, archived: stored?.archived }, incoming: [], canArchive: !stored?.archived, canRestore: !!stored?.archived, canDelete: false };
+        } else if (path.endsWith('/lifecycle/change')) {
+          const body = request.postDataJSON();
+          expect(body.expectedRevision).toBe(String(revision));
+          expect(body.change.object).toEqual(object);
+          expect(body.storage).toBe(provider === 'cloud' ? 'firestore' : provider === 'github' ? 'github.com' : 'local');
+          if (provider === 'cloud') expect(body.spaceID).toBe('lifecycle-space');
+          if (provider === 'github') expect(body.branch).toBe('main');
+          writes.push(body);
+          if (!stored) throw new Error('Cannot archive an item that was never created');
+          stored.archived = body.change.action === 'archive'; revision++;
+          json = { operationId: body.operationId, revision: String(revision), change: body.change };
+        } else if (path.endsWith('/all_queries')) json = { id: '~', folders: [], items: kind === 'query' && stored && !stored.archived ? [stored.definition] : [] };
+        else if (path.endsWith('/all_boards')) json = kind === 'board' && stored && !stored.archived ? [stored.definition] : [];
+        else if (path.endsWith('/query_revision')) json = { query: stored?.definition, revision: String(revision), saveSupported: true };
+        else if (path.endsWith('/board')) json = stored?.definition;
+        else if (path.endsWith('/project_summary') || path.endsWith('/project_full')) json = { id: 'lifecycle-project', title: 'Lifecycle project', access: 'private', dedicatedSpace: provider === 'cloud', environments: [{ id: 'dev', title: 'Development' }], boards: kind === 'board' && stored && !stored.archived ? [stored.definition] : [] };
+        else if (path.endsWith('/environments/state')) { await route.fulfill({ status: 426, headers, json: {} }); return; }
+        else if (path.endsWith('/agent-info')) json = { version: '0.140.0' };
+        else if (path.endsWith('/all_environments')) json = [{ id: 'dev', title: 'Development' }];
+        else if (path.endsWith('/environment-summary')) json = { id: 'dev', title: 'Development', connections: {} };
+        else if (path.endsWith('/capabilities')) json = { queryRead: true, querySave: true, branches: false, branchMerge: false, reviewedCommit: false, pullCurrent: false, pushCurrent: false };
+        else if (path.endsWith('/all_entities') || path.endsWith('/all_cards')) json = [];
+        else if (path.endsWith('/connection_catalog')) json = { connections: [], connectionsRevision: 1 };
+        else { await route.fulfill({ status: 404, headers, json: {} }); return; }
+        await route.fulfill({ status: 200, headers, json });
+      };
+      if (provider === 'local') await page.route('http://localhost:8879/**', fixture);
+      else await page.route('**/v0/datatug/**', fixture);
+      // Exercise the provider create contract before the UI discovers the item.
+      const definition = kind === 'query'
+        ? { id: object.id, title, folderPath: '~', type: 'SQL', text: 'SELECT 1' }
+        : { id: object.id, title, cards: [] };
+      expect(await page.evaluate(async ({ endpoint, definition, kind }) => {
+        const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationId: 'create-lifecycle-item', [kind]: definition }) });
+        return response.ok();
+      }, { endpoint: `${api}/${kind === 'query' ? 'queries/save_query' : 'boards/save_board'}`, definition, kind })).toBe(true);
+      const normal = kind === 'query' ? 'queries' : 'boards';
+      await page.goto(href(normal));
+      await expect(page.locator('ion-content').getByText(title, { exact: true }).first()).toBeVisible();
+      await page.goto(href('items'));
+      const catalog = page.locator('sneat-datatug-archived-items-page');
+      await catalog.getByRole('button', { name: `Manage ${kind}: ${title}`, exact: true }).click();
+      let modal = page.locator('ion-modal:visible');
+      await modal.getByRole('button', { name: 'Archive', exact: true }).click();
+      await modal.getByRole('button', { name: 'Confirm archive', exact: true }).click();
+      await expect(modal).toHaveCount(0);
+      await page.goto(href(normal)); await page.reload();
+      await expect(page.locator('ion-content').getByText(title, { exact: true })).toHaveCount(0);
+      // Archive preserves direct reads and the exact original definition.
+      const direct = await page.evaluate(async endpoint => (await fetch(endpoint)).json(), `${api}/${kind === 'query' ? 'queries/query_revision' : 'boards/board'}?id=${object.id}`);
+      expect(kind === 'query' ? direct.query : direct).toEqual(definition);
+      await page.goto(href('archived')); await page.reload();
+      await catalog.getByRole('button', { name: `Manage ${kind}: ${title}`, exact: true }).click();
+      modal = page.locator('ion-modal:visible');
+      await modal.getByRole('button', { name: 'Restore', exact: true }).click();
+      await modal.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+      await expect(modal).toHaveCount(0);
+      await page.goto(href(normal)); await page.reload();
+      await expect(page.locator('ion-content').getByText(title, { exact: true }).first()).toBeVisible();
+      expect(writes.map(write => (write.change as { action: string }).action)).toEqual(['archive', 'restore']);
+      expect(stored?.archived).toBe(false);
+    });
+  }
+}

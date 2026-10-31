@@ -31,9 +31,11 @@ async function harness(options: {
   archived?: boolean;
   folder?: unknown;
   environmentCount?: number | null;
+  githubRegistered?: boolean;
 }) {
   let folder: unknown = options.folder ?? null;
   const projects = {
+    setGithubProjectArchived: vi.fn(() => of(undefined)),
     deleteCloudProject: vi.fn(() => of(undefined)),
     setCloudProjectArchived: vi.fn(() => of(undefined)),
   };
@@ -43,6 +45,7 @@ async function harness(options: {
     record: {
       datatug: {
         stores: {
+          ...(options.githubRegistered ? { 'github.com': { projects: { 'repo@org@datatug': { title: 'GitHub project', archived: options.archived } } } } : {}),
           firestore: {
             projects: { p1: { title: 'Sales', archived: options.archived } },
           },
@@ -127,6 +130,16 @@ async function harness(options: {
 }
 
 describe('CloudProjectActionsComponent', () => {
+  it('archives only the registered DataTug GitHub entry, without a repository mutation or delete action', async () => {
+    const ref = { storeId: 'github.com', projectId: 'repo@org@datatug' };
+    const h = await harness({ ref, githubRegistered: true });
+    expect(await h.open()).toEqual(['Archive project', 'Cancel']);
+    h.press(h.sheets.at(-1) ?? [], 'Archive project');
+    expect(h.projects.setGithubProjectArchived).toHaveBeenCalledWith(ref, true);
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+    expect(h.queries.getQueriesFolder).not.toHaveBeenCalled();
+  });
+
   it('renders nothing for a GitHub, Space or project-API project', async () => {
     for (const ref of [
       { storeId: 'github.com', projectId: 'repo@org@datatug' },
@@ -258,7 +271,7 @@ describe('CloudProjectActionsComponent', () => {
     expect(h.router.navigateByUrl).not.toHaveBeenCalled();
   });
 
-  it('archives, then shows the badge and Unarchive once the brief says so', async () => {
+  it('archives, then shows the badge and Restore once the brief says so', async () => {
     const h = await harness({ folder: null });
     await h.open();
     h.press(h.sheets[0], 'Archive project');
@@ -279,8 +292,8 @@ describe('CloudProjectActionsComponent', () => {
         '[data-testid="project-archived-badge"]',
       ),
     ).not.toBeNull();
-    expect((await h.open())[0]).toBe('Unarchive project');
-    h.press(h.sheets.at(-1) ?? [], 'Unarchive project');
+    expect((await h.open())[0]).toBe('Restore project');
+    h.press(h.sheets.at(-1) ?? [], 'Restore project');
     expect(h.projects.setCloudProjectArchived).toHaveBeenLastCalledWith(
       'p1',
       false,
@@ -343,6 +356,7 @@ async function spaceHarness(
   briefSpaceID = 'S1',
 ) {
   const projects = {
+    setGithubProjectArchived: vi.fn(() => of(undefined)),
     deleteCloudProject: vi.fn(() => of(undefined)),
     setCloudProjectArchived: vi.fn(() => of(undefined)),
     setSpaceProjectArchived: vi.fn(() => of(undefined)),
@@ -461,7 +475,7 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     }
   });
 
-  it('archives with the Space method, then shows the badge and Unarchive', async () => {
+  it('archives with the Space method, then shows the badge and Restore', async () => {
     const h = await spaceHarness({ role: 'owner' });
     await h.open();
     h.press(h.sheets[0], 'Archive project');
@@ -488,8 +502,8 @@ describe('CloudProjectActionsComponent for a Space project', () => {
         '[data-testid="project-archived-badge"]',
       ),
     ).not.toBeNull();
-    expect((await h.open())[0]).toBe('Unarchive project');
-    h.press(h.sheets.at(-1) ?? [], 'Unarchive project');
+    expect((await h.open())[0]).toBe('Restore project');
+    h.press(h.sheets.at(-1) ?? [], 'Restore project');
     expect(h.projects.setSpaceProjectArchived).toHaveBeenLastCalledWith(
       'S1',
       'p1',

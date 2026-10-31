@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import { validateQueryComparison } from './query-comparison';
 import { DevicePersonalQueries, isDevicePersonalQuery } from './device-personal-queries';
 import {
@@ -263,11 +264,15 @@ export class QueriesService {
       if (rootFolder === 'personal') {
         return throwError(() => new Error(GITHUB_PERSONAL_QUERIES_MESSAGE));
       }
-      return this.githubReader
+      return this.injector.get(ProjectItemVisibilityService).archived(projRef).pipe(switchMap(archived => this.githubReader
         .getQueriesFolder(projRef.projectId)
-        .pipe(
-          map((folder) => toQueryFolder(folder as unknown as IWireQueryFolder)),
-        );
+        .pipe(map(folder => {
+          const active = (node: IQueryFolder): IQueryFolder => ({ ...node,
+            items: node.items?.filter(item => !archived.has(JSON.stringify(['query', item.id]))),
+            folders: node.folders?.filter(item => !archived.has(JSON.stringify(['query-folder', item.id]))).map(active),
+          });
+          return active(toQueryFolder(folder as unknown as IWireQueryFolder));
+        }))));
     }
     const root = rootFolder === 'personal' ? 'personal' : undefined;
     return this.projItemService

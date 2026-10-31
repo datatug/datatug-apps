@@ -98,7 +98,7 @@ describe('archived project items', () => {
       'No archived items are visible',
     );
     expect(fixture.nativeElement.textContent).toContain(
-      'Project usage is not fully verified',
+      'The full reference inventory is unavailable',
     );
   });
   it('filters by title, identity and type without mutating the catalog', async () => {
@@ -114,6 +114,28 @@ describe('archived project items', () => {
       'No archived items match',
     );
     expect(catalog.items).toEqual([item]);
+  });
+  it('switches to the active catalog and filters by item kind', async () => {
+    const fixture = await render();
+    response.next(catalog);
+    await fixture.whenStable();
+    const active = { ...item, archived: false };
+    list.mockReturnValue(
+      of({
+        ...catalog,
+        archiveSupported: true,
+        complete: false,
+        items: [active],
+      }),
+    );
+    fixture.componentInstance.selectVisibility('active');
+    await fixture.whenStable();
+    expect(list).toHaveBeenLastCalledWith(ref, false, { environment: 'prod' });
+    expect(fixture.componentInstance.groups()[0].items).toEqual([active]);
+    fixture.componentInstance.kind.set('board');
+    expect(fixture.componentInstance.groups()).toEqual([]);
+    fixture.componentInstance.kind.set('query');
+    expect(fixture.componentInstance.groups()[0].items).toEqual([active]);
   });
   it('requires a fresh review and refreshes the archive after Restore', async () => {
     const fixture = await render();
@@ -179,11 +201,14 @@ describe('archived project items', () => {
   );
   it.each(['project', 'environment', 'actor', 'agent session'] as const)(
     'rejects a stale archived row immediately after %s changes, before effects',
-    async kind => {
-      const fixture = await render(); response.next(catalog); await fixture.whenStable();
-      if (kind === 'project') project.next({ref: {...ref, projectId: 'project-b'}});
-      if (kind === 'environment') environment.next({id: 'test'});
-      if (kind === 'actor') actor.next({user: {uid: 'actor-b'}});
+    async (kind) => {
+      const fixture = await render();
+      response.next(catalog);
+      await fixture.whenStable();
+      if (kind === 'project')
+        project.next({ ref: { ...ref, projectId: 'project-b' } });
+      if (kind === 'environment') environment.next({ id: 'test' });
+      if (kind === 'actor') actor.next({ user: { uid: 'actor-b' } });
       if (kind === 'agent session') security.set('session-b');
       await fixture.componentInstance.manage(item);
       expect(manage).not.toHaveBeenCalled();
@@ -217,7 +242,7 @@ describe('archived project items', () => {
     response.next({ ...catalog, items: [{ ...item, archived: false }] });
     await fixture.whenStable();
     expect(fixture.nativeElement.textContent).toContain(
-      'archive response could not be verified',
+      'project items response could not be verified',
     );
     await fixture.componentInstance.manage(item);
     expect(manage).not.toHaveBeenCalled();

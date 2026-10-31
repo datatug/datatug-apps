@@ -71,8 +71,18 @@ const emptyShellProjectRoutes: Routes = [
 
 export const datatugProjectRoutes: Routes = [
   {
+    path: 'items',
+    loadComponent: () =>
+      import('../project/lifecycle/archived-items-page.component').then(
+        (m) => m.ArchivedItemsPageComponent,
+      ),
+  },
+  {
     path: 'archived',
-    loadComponent: () => import('../project/lifecycle/archived-items-page.component').then(m => m.ArchivedItemsPageComponent),
+    loadComponent: () =>
+      import('../project/lifecycle/archived-items-page.component').then(
+        (m) => m.ArchivedItemsPageComponent,
+      ),
   },
   ...projectMeaningsRoutes,
   {
@@ -112,10 +122,15 @@ export const datatugProjectRoutes: Routes = [
         (m) => m.QuickSearchPageComponent,
       ),
   },
-  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(path => ({
-    path,
-    loadComponent: () => import('../pages/project-database/project-database.component').then(m => m.ProjectDatabaseComponent),
-  })),
+  ...['database/:databaseId/table/:table', 'database/:databaseId'].map(
+    (path) => ({
+      path,
+      loadComponent: () =>
+        import('../pages/project-database/project-database.component').then(
+          (m) => m.ProjectDatabaseComponent,
+        ),
+    }),
+  ),
   {
     path: 'browser-db/:connectionId/table/:table',
     loadComponent: () =>

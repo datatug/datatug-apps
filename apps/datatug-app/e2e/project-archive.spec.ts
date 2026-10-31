@@ -13,7 +13,7 @@ for (const width of [390, 1440]) {
     await page.goto(`${project}/-/archived`);
     const content = page.locator('sneat-datatug-archived-items-page');
     await expect(
-      content.getByText('Project archive', { exact: true }),
+      content.getByText('Project items', { exact: true }),
     ).toBeVisible();
     await expect(
       content.getByText('Archived items are unavailable', { exact: false }),
@@ -56,7 +56,7 @@ test('project menu connects overview to Archived items', async ({ page }) => {
   await expect(
     page
       .locator('sneat-datatug-archived-items-page')
-      .getByText('Project archive', { exact: true }),
+      .getByText('Project items', { exact: true }),
   ).toBeVisible();
 });
 
@@ -135,20 +135,20 @@ test('archived list reviews and restores a single item, then refreshes', async (
   );
   const content = page.locator('sneat-datatug-archived-items-page');
   const manage = content.getByRole('button', {
-    name: 'Manage archived query: Customers',
+    name: 'Manage query: Customers',
     exact: true,
   });
   await expect(manage).toBeVisible();
   const bounds = await manage.boundingBox();
   expect(bounds?.height).toBeGreaterThanOrEqual(44);
   await content
-    .getByRole('searchbox', { name: 'Filter archived items' })
+    .getByRole('searchbox', { name: 'Filter project items' })
     .fill('missing');
   await expect(
     content.getByText('No archived items match your filter.'),
   ).toBeVisible();
   await content
-    .getByRole('searchbox', { name: 'Filter archived items' })
+    .getByRole('searchbox', { name: 'Filter project items' })
     .fill('Customers');
   await manage.click();
   const modal = page.locator('ion-modal:visible');

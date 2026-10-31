@@ -1,0 +1,88 @@
+import { TestBed } from '@angular/core/testing';
+import { SneatAuthStateService } from '@sneat/auth-core';
+import { BehaviorSubject, firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { ProjectQueryApiService } from '../../services/project/project-query-api.service';
+import { ProjectItemVisibilityService } from './project-item-visibility.service';
+
+const ref = {
+  storeId: 'github.com',
+  projectId: 'repo@owner@project',
+  branch: 'main',
+};
+function harness() {
+  const auth = new BehaviorSubject<{ status: string; user?: { uid: string } }>({
+    status: 'authenticated',
+    user: { uid: 'alice' },
+  });
+  const catalog = vi.fn(() =>
+    of({
+      revision: '1',
+      complete: false,
+      archiveSupported: true,
+      items: [{ ref: { kind: 'board', id: 'kept' }, archived: true }],
+    }),
+  );
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: SneatAuthStateService, useValue: { authState: auth } },
+      {
+        provide: ProjectQueryApiService,
+        useValue: { lifecycleCatalog: catalog },
+      },
+    ],
+  });
+  return {
+    auth,
+    catalog,
+    service: TestBed.inject(ProjectItemVisibilityService),
+  };
+}
+describe('source-backed active list visibility', () => {
+  it('uses fresh archived metadata and preserves source definitions while hiding only the matching kind and ID', async () => {
+    const h = harness(),
+      items = [{ id: 'kept' }, { id: 'active' }];
+    expect(
+      await firstValueFrom(h.service.active(ref, 'board', of(items))),
+    ).toEqual([{ id: 'active' }]);
+    expect(items).toEqual([{ id: 'kept' }, { id: 'active' }]);
+    expect(
+      await firstValueFrom(h.service.active(ref, 'query', of(items))),
+    ).toEqual(items);
+    h.catalog.mockReturnValueOnce(
+      of({ revision: '2', complete: false, archiveSupported: true, items: [] }),
+    );
+    expect(
+      await firstValueFrom(h.service.active(ref, 'board', of(items))),
+    ).toEqual(items);
+    expect(h.catalog).toHaveBeenCalledWith(ref, true);
+  });
+  it('drops an old actor catalog immediately on sign-out', () => {
+    const h = harness(),
+      late = new Subject<
+        ReturnType<typeof h.catalog> extends import('rxjs').Observable<infer T>
+          ? T
+          : never
+      >();
+    h.catalog.mockReturnValueOnce(late);
+    const values: readonly { id: string }[][] = [];
+    const mutable = values as { id: string }[][];
+    h.service
+      .active(ref, 'board', of([{ id: 'kept' }]))
+      .subscribe((value) => mutable.push(value));
+    h.auth.next({ status: 'notAuthenticated' });
+    late.next({
+      revision: '1',
+      complete: false,
+      archiveSupported: true,
+      items: [{ ref: { kind: 'board', id: 'kept' }, archived: true }],
+    });
+    expect(values).toEqual([[{ id: 'kept' }]]);
+  });
+  it('does not silently show archived content after an unavailable visibility read', async () => {
+    const h = harness();
+    h.catalog.mockReturnValueOnce(throwError(() => ({ status: 500 })));
+    await expect(
+      firstValueFrom(h.service.active(ref, 'board', of([{ id: 'kept' }]))),
+    ).rejects.toEqual({ status: 500 });
+  });
+});

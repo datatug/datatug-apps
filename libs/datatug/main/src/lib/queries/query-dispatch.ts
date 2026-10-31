@@ -69,6 +69,7 @@ export interface QueryDispatchRequest {
 }
 
 export interface QueryConnectionDescriptor {
+  readonly archived?: boolean;
   readonly id?: string;
   readonly title?: string;
   readonly dataset?: string;

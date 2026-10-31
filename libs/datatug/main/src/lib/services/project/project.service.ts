@@ -31,6 +31,7 @@ import { IProjectFull, IProjectSummary } from '../../models/definition/project';
 import { buildAgentUrl } from '../repo/agent-url';
 import {
   formatGithubProjectId,
+  formatGithubProjectApiKey,
   readGithubProjectId,
 } from '@datatug/project-address';
 import {
@@ -115,15 +116,13 @@ export class ProjectService {
             ),
           )
           .pipe(
-            map(
-              (result): ProjectSummaryStatus => ({
-                status: 'ready',
-                summary:
-                  result.status === 'ready'
-                    ? { ...metadata, environments: result.view.items }
-                    : metadata,
-              }),
-            ),
+            map((result): ProjectSummaryStatus => ({
+              status: 'ready',
+              summary:
+                result.status === 'ready'
+                  ? { ...metadata, environments: result.view.items }
+                  : metadata,
+            })),
           );
       }),
     );
@@ -268,11 +267,16 @@ export class ProjectService {
     forceReload = false,
   ): Observable<IProjectSummary | undefined> {
     if (forceReload) {
-      if (!isValidProjectRef(projectRef)) return throwError(() => new Error('Open a valid project before loading its summary.'));
+      if (!isValidProjectRef(projectRef))
+        return throwError(
+          () => new Error('Open a valid project before loading its summary.'),
+        );
       if (projectRef.spaceID !== undefined || projectRef.projectApi === 'cloud')
         return this.injector.get(ProjectQueryApiService).summary(projectRef);
       if (projectRef.storeId === 'firestore')
-        return this.datatugStoreServiceFactory.getDatatugStoreService(projectRef.storeId).getProjectSummary(projectRef.projectId);
+        return this.datatugStoreServiceFactory
+          .getDatatugStoreService(projectRef.storeId)
+          .getProjectSummary(projectRef.projectId);
       return this.getProjectSummaryRequest(projectRef);
     }
     return this.watchProjectSummary(projectRef).pipe(take(1));
@@ -392,6 +396,27 @@ export class ProjectService {
       .post<{ spaceID: string; project: string; archived: boolean }, unknown>(
         'datatug/projects/archive_project?store=firestore',
         { spaceID, project: projectID, archived },
+      )
+      .pipe(map(() => undefined));
+  }
+
+  /** Hides/restores the actor's DataTug project-list entry; never archives its GitHub repository. */
+  public setGithubProjectArchived(
+    ref: IProjectRef,
+    archived: boolean,
+  ): Observable<void> {
+    const address = readGithubProjectId(ref.projectId);
+    if (!['github', 'github.com'].includes(ref.storeId) || !address.ok)
+      return throwError(() => new Error('Choose a registered GitHub project.'));
+    const project = formatGithubProjectApiKey({
+      repo: address.id.repo,
+      org: address.id.org,
+      folder: address.id.folder,
+    });
+    return this.sneatApiService
+      .post<{ project: string; archived: boolean }, unknown>(
+        'datatug/projects/archive_project?store=github.com',
+        { project, archived },
       )
       .pipe(map(() => undefined));
   }

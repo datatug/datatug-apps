@@ -1,3 +1,6 @@
+import { AgentContextService } from '@sneat/datatug-semantic';
+import { LocalProjectApiService } from '../../services/project/local-project-api.service';
+import type { GithubProjectCopySource } from './github-project-copy-source';
 import { ToastController } from '@ionic/angular';
 import { GithubAuthorizationStateService } from '../../services/project/github-authorization-state.service';
 import type { GithubReauthorizationReason } from '../../services/project/project-query-api.service';
@@ -16,7 +19,8 @@ import { readGithubProjectId } from '@datatug/project-address';
 import type { IProjectRef } from '../../core/project-context';
 import { isValidProjectRef } from '../../core/project-context';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
-import { NewProjectFormComponent, isNewProjectFormValid } from './new-project-form.component';
+import { NewProjectFormComponent, isNewProjectFormValid,
+} from './new-project-form.component';
 import { sha256Hex } from './sha256-hex';
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import { ProjectService } from '../../services/project/project.service';
@@ -93,21 +97,42 @@ async function harness(
     return of(created);
   });
   const branches = vi.fn(() =>
-    of({ branches: [{ name: 'main', head: 'main-head' }, { name: 'work', head: 'head' }], defaultBranch: 'main' }),
+    of({ branches: [{ name: 'main', head: 'main-head' }, { name: 'work', head: 'head' },
+      ], defaultBranch: 'main',
+    }),
   );
-  const createCloud = vi.fn((request: { commandID: string; title: string }) => {
+  const local = {
+    registry: vi.fn(() =>
+      of({ canCreate: true, canArchive: true, projects: [] }),
+    ),
+    create: vi.fn(() =>
+      of({
+        id: 'my-local',
+        title: 'My local',
+        access: 'private',
+        archived: false,
+      }),
+    ),
+  };
+  const createCloud = vi.fn((request: { commandID: string; title: string;
+      source?: GithubProjectCopySource;
+    }) => {
     void request;
-    return of({ spaceID: 'space-new', projectID: 'cloud-id', environmentID: 'dev' });
-  });
+    return of({ spaceID: 'space-new', projectID: 'cloud-id', environmentID: 'dev',
+      });
+  },
+  );
   const createStatus = vi.fn(() => of({ ...created, status: 'pending_merge' }));
-  const pendingGithubProjectSetups = vi.fn(() => of({ setups: [] as PendingGithubProjectSetup[], truncated: false }));
+  const pendingGithubProjectSetups = vi.fn(() => of({ setups: [] as PendingGithubProjectSetup[], truncated: false }),
+  );
   const githubReauthorizationRequired = new Subject<{
     ref: IProjectRef;
     requiredScopes: readonly ('repo' | 'workflow')[];
     reason: GithubReauthorizationReason;
   }>();
   const reportGithubReauthorizationRequired = vi.fn(
-    (ref: IProjectRef, requiredScopes: readonly ('repo' | 'workflow')[], reason: GithubReauthorizationReason) =>
+    (ref: IProjectRef, requiredScopes: readonly ('repo' | 'workflow')[], reason: GithubReauthorizationReason,
+    ) =>
       githubReauthorizationRequired.next({ ref, requiredScopes, reason }),
   );
   const spaceResult = new Subject<{ id: string; dbo: { title: string } }>();
@@ -129,7 +154,8 @@ async function harness(
   const router = {
     navigate: vi.fn(() => Promise.resolve(true)),
     navigateByUrl: vi.fn(() => Promise.resolve(true)),
-    parseUrl: vi.fn((path: string) => ({ path, queryParams: {} as Record<string, unknown> })),
+    parseUrl: vi.fn((path: string) => ({ path, queryParams: {} as Record<string, unknown>,
+    })),
     serializeUrl: vi.fn(),
   };
   const connection = {
@@ -152,13 +178,22 @@ async function harness(
           createStatus,
           pendingGithubProjectSetups,
           reportGithubReauthorizationRequired,
-          beginGithubSetupCheck: (ref: IProjectRef, operationID: string, kind: string) => ({ ref, operation: `setup:${kind}:${operationID}`, requestID: 1, authGeneration: 1 }),
+          beginGithubSetupCheck: (ref: IProjectRef, operationID: string, kind: string,
+          ) => ({ ref, operation: `setup:${kind}:${operationID}`,
+            requestID: 1,
+            authGeneration: 1,
+          }),
           resolveGithubSetupCheck: vi.fn(),
           githubReauthorizationRequired,
         },
       },
       { provide: ProjectService, useValue: { createNewProject: vi.fn() } },
-      { provide: CloudProjectApiService, useValue: { createCloudProject: createCloud } },
+      { provide: LocalProjectApiService, useValue: local },
+      { provide: AgentContextService, useValue: { contextFor: () => ({ securityContextId: () => undefined }) } },
+      {
+        provide: CloudProjectApiService,
+        useValue: { createCloudProject: createCloud },
+      },
       { provide: GithubConnectionService, useValue: connection },
       { provide: SneatAuthStateService, useValue: { signInWith, authState } },
       {
@@ -199,6 +234,7 @@ async function harness(
     create,
     branches,
     createCloud,
+    local,
     createStatus,
     pendingGithubProjectSetups,
     reportGithubReauthorizationRequired,
@@ -219,11 +255,14 @@ async function harness(
 }
 
 describe('pending GitHub setups belong to the GitHub store', () => {
-  const settle = async (h: { fixture: { detectChanges(): void; whenStable(): Promise<unknown> } }) => {
+  const settle = async (h: {
+    fixture: { detectChanges(): void; whenStable(): Promise<unknown> };
+  }) => {
     h.fixture.detectChanges();
     await h.fixture.whenStable();
   };
-  const text = (h: { fixture: { nativeElement: HTMLElement } }) => h.fixture.nativeElement.textContent ?? '';
+  const text = (h: { fixture: { nativeElement: HTMLElement } }) =>
+    h.fixture.nativeElement.textContent ?? '';
 
   it('makes no call and shows nothing on the default Cloud store', async () => {
     const h = await harness();
@@ -259,9 +298,13 @@ describe('pending GitHub setups belong to the GitHub store', () => {
 
   it('keeps showing a failure on the GitHub store and drops it from the Cloud store', async () => {
     const h = await harness(false, { store: 'github' });
-    h.pendingGithubProjectSetups.mockReturnValue(throwError(() => ({ status: 503 })));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      throwError(() => ({ status: 503 })),
+    );
     await settle(h);
-    expect(text(h)).toContain('Pending GitHub project setups could not be loaded');
+    expect(text(h)).toContain(
+      'Pending GitHub project setups could not be loaded',
+    );
     h.component.storeChanged('cloud');
     await settle(h);
     expect(text(h)).not.toContain('Pending GitHub project setups');
@@ -269,7 +312,9 @@ describe('pending GitHub setups belong to the GitHub store', () => {
 
   it('keeps setups it already found listed after a switch back to Cloud', async () => {
     const h = await harness(false, { store: 'github' });
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
     await settle(h);
     h.component.storeChanged('cloud');
     await settle(h);
@@ -279,45 +324,66 @@ describe('pending GitHub setups belong to the GitHub store', () => {
 
 describe('the primary submit sits right under the form', () => {
   const submit = (h: { fixture: { nativeElement: HTMLElement } }) =>
-    h.fixture.nativeElement.querySelector('[data-testid=new-project-submit]') as HTMLElement | null;
+    h.fixture.nativeElement.querySelector(
+      '[data-testid=new-project-submit]',
+    ) as HTMLElement | null;
 
-  it.each(['cloud', 'github'] as const)('renders a full-width primary button in the content, after the fields, for the %s store', async (store) => {
-    const h = await harness();
-    h.component.store.set(store);
-    h.fixture.detectChanges();
-    await h.fixture.whenStable();
-    const button = submit(h);
-    expect(button).not.toBeNull();
-    expect(h.fixture.nativeElement.querySelector('ion-footer')).toBeNull();
-    expect(button?.closest('ion-content')).not.toBeNull();
-    expect(button?.getAttribute('expand')).toBe('block');
-    expect(button?.getAttribute('color')).toBe('primary');
-    const title = h.fixture.nativeElement.querySelector('[data-testid=new-project-title]') as HTMLElement;
-    expect(title.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Hydrated Ionic labels report no textContent under happy-dom; the markup is what renders.
-    expect(button?.querySelector('ion-label')?.innerHTML).toContain('Create new project');
-  });
+  it.each(['cloud', 'github'] as const)(
+    'renders a full-width primary button in the content, after the fields, for the %s store',
+    async (store) => {
+      const h = await harness();
+      h.component.store.set(store);
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      const button = submit(h);
+      expect(button).not.toBeNull();
+      expect(h.fixture.nativeElement.querySelector('ion-footer')).toBeNull();
+      expect(button?.closest('ion-content')).not.toBeNull();
+      expect(button?.getAttribute('expand')).toBe('block');
+      expect(button?.getAttribute('color')).toBe('primary');
+      const title = h.fixture.nativeElement.querySelector(
+        '[data-testid=new-project-title]',
+      ) as HTMLElement;
+      expect(
+        title.compareDocumentPosition(button as Node) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      // Hydrated Ionic labels report no textContent under happy-dom; the markup is what renders.
+      expect(button?.querySelector('ion-label')?.innerHTML).toContain(
+        'Create new project',
+      );
+    },
+  );
 
   it('puts Title first, as a labelled field, with a solid submit', async () => {
     const h = await harness();
     h.component.store.set('github');
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    const inputs = [...h.fixture.nativeElement.querySelectorAll('ion-input, ion-select')] as HTMLElement[];
+    const inputs = [
+      ...h.fixture.nativeElement.querySelectorAll('ion-input, ion-select'),
+    ] as HTMLElement[];
     expect(inputs[0].getAttribute('data-testid')).toBe('new-project-title');
     expect(inputs[0].getAttribute('label')).toBe('Title');
     expect(inputs[0].hasAttribute('placeholder')).toBe(false);
-    expect(inputs[0].closest('ion-item')?.querySelector(':scope > ion-label')).toBeNull();
+    expect(
+      inputs[0].closest('ion-item')?.querySelector(':scope > ion-label'),
+    ).toBeNull();
     const button = submit(h);
     expect(button?.getAttribute('fill')).toBeNull();
-    expect(button?.querySelector('ion-icon')?.getAttribute('name')).toBe('add-outline');
+    expect(button?.querySelector('ion-icon')?.getAttribute('name')).toBe(
+      'add-outline',
+    );
   });
 
   it('shows the title error only once the field was left or Create was pressed', async () => {
     const h = await harness();
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    const error = () => h.fixture.nativeElement.querySelector('[data-testid=new-project-title-error]');
+    const error = () =>
+      h.fixture.nativeElement.querySelector(
+        '[data-testid=new-project-title-error]',
+      );
     expect(error()).toBeNull();
     h.component.create();
     await h.fixture.whenStable();
@@ -332,7 +398,8 @@ describe('the primary submit sits right under the form', () => {
     const h = await harness();
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    const disabled = () => (submit(h) as unknown as { disabled?: boolean }).disabled === true;
+    const disabled = () =>
+      (submit(h) as unknown as { disabled?: boolean }).disabled === true;
     expect(disabled()).toBe(true);
     h.component.title.set('My first project');
     await h.fixture.whenStable();
@@ -347,7 +414,11 @@ describe('the primary submit sits right under the form', () => {
     h.component.title.set('My first project');
     h.component.create();
     await h.fixture.whenStable();
-    const signIn = [...h.fixture.nativeElement.querySelectorAll('ion-button')].find((button) => (button as HTMLElement).innerHTML.includes('Sign in to continue')) as HTMLElement;
+    const signIn = [
+      ...h.fixture.nativeElement.querySelectorAll('ion-button'),
+    ].find((button) =>
+      (button as HTMLElement).innerHTML.includes('Sign in to continue'),
+    ) as HTMLElement;
     expect(signIn.getAttribute('fill')).toBe('outline');
     expect(submit(h)?.getAttribute('fill')).toBeNull();
   });
@@ -355,41 +426,75 @@ describe('the primary submit sits right under the form', () => {
   it.each([
     ['github', undefined],
     ['github', 'copy'],
-  ] as const)('lets a signed-out %s visitor (%s path) click Create and reach sign-in', async (store, path) => {
-    const h = await harness(false, {}, false);
-    h.component.store.set(store);
-    if (path === 'copy')
-      h.component.copySource.set({ kind: 'github-project', repositoryID: 1, owner: 'o', name: 'n', folder: 'f', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) } as never);
-    h.component.title.set('My first project');
-    h.fixture.detectChanges();
-    await h.fixture.whenStable();
-    const button = submit(h) as HTMLElement & { disabled?: boolean };
-    expect(button.disabled).not.toBe(true);
-    button.click();
-    await h.fixture.whenStable();
-    expect(h.component['signInMessage']()).toContain('Sign in to create your project');
-    expect(h.fixture.nativeElement.innerHTML).toContain('Sign in to continue');
-    expect(h.create).not.toHaveBeenCalled();
-  });
+  ] as const)(
+    'lets a signed-out %s visitor (%s path) click Create and reach sign-in',
+    async (store, path) => {
+      const h = await harness(false, {}, false);
+      h.component.store.set(store);
+      if (path === 'copy')
+        h.component.copySource.set({
+          kind: 'github-project',
+          repositoryID: 1,
+          owner: 'o',
+          name: 'n',
+          folder: 'f',
+          branch: 'main',
+          commit: 'a'.repeat(40),
+          tree: 'b'.repeat(40),
+        } as never);
+      h.component.title.set('My first project');
+      h.fixture.detectChanges();
+      await h.fixture.whenStable();
+      const button = submit(h) as HTMLElement & { disabled?: boolean };
+      expect(button.disabled).not.toBe(true);
+      button.click();
+      await h.fixture.whenStable();
+      expect(h.component['signInMessage']()).toContain(
+        'Sign in to create your project',
+      );
+      expect(h.fixture.nativeElement.innerHTML).toContain(
+        'Sign in to continue',
+      );
+      expect(h.create).not.toHaveBeenCalled();
+    },
+  );
 
   it('labels the submit Copy project on the copy path', async () => {
     const h = await harness();
-    h.component.copySource.set({ kind: 'github-project', repositoryID: 1, owner: 'o', name: 'n', folder: 'f', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) } as never);
+    h.component.copySource.set({
+      kind: 'github-project',
+      repositoryID: 1,
+      owner: 'o',
+      name: 'n',
+      folder: 'f',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    } as never);
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    expect(submit(h)?.querySelector('ion-label')?.innerHTML).toContain('Copy project');
+    expect(submit(h)?.querySelector('ion-label')?.innerHTML).toContain(
+      'Copy project',
+    );
   });
 
   it('disables the submit and shows a spinner while creating, repainted without manual change detection', async () => {
     const h = await harness();
-    const pending = new Subject<{ spaceID: string; projectID: string; environmentID: string }>();
+    const pending = new Subject<{
+      spaceID: string;
+      projectID: string;
+      environmentID: string;
+    }>();
     h.createCloud.mockReturnValueOnce(pending);
     h.fixture.detectChanges();
     h.component.title.set('Spin');
     h.component.create();
     await h.fixture.whenStable();
     expect(submit(h)?.querySelector('ion-spinner')).not.toBeNull();
-    expect(submit(h)?.hasAttribute('disabled') || (submit(h) as unknown as { disabled?: boolean })?.disabled).toBeTruthy();
+    expect(
+      submit(h)?.hasAttribute('disabled') ||
+        (submit(h) as unknown as { disabled?: boolean })?.disabled,
+    ).toBeTruthy();
     pending.error({ status: 503 });
     await h.fixture.whenStable();
     expect(submit(h)?.querySelector('ion-spinner')).toBeNull();
@@ -404,7 +509,11 @@ describe('project created notice', () => {
     h.component.create();
     expect(h.nav.goProject).toHaveBeenCalledWith(
       expect.objectContaining({
-        ref: { projectId: 'cloud-id', storeId: 'firestore', spaceID: 'space-new' },
+        ref: {
+          projectId: 'cloud-id',
+          storeId: 'firestore',
+          spaceID: 'space-new',
+        },
       }),
       'overview',
       { replaceUrl: true },
@@ -421,7 +530,9 @@ describe('project created notice', () => {
   it('does not claim a creation when it only opens an already pending setup', async () => {
     const h = await harness();
     h.component.title.set('Draft typed in the form');
-    (h.component as unknown as { dismissAndGo(ref: object): void }).dismissAndGo({
+    (
+      h.component as unknown as { dismissAndGo(ref: object): void }
+    ).dismissAndGo({
       storeId: 'github.com',
       projectId: 'owner/repo/datatug',
       projectApi: 'cloud',
@@ -442,7 +553,9 @@ describe('setup visit authorization scope', () => {
     expect(h.component.githubRequestFloor()).toBe(Number.MAX_SAFE_INTEGER);
     h.component.ionViewWillEnter();
     expect(h.component.githubRequestFloor()).toBe(oldAttempt);
-    expect(state.beginRequest()).toBeGreaterThan(h.component.githubRequestFloor());
+    expect(state.beginRequest()).toBeGreaterThan(
+      h.component.githubRequestFloor(),
+    );
   });
 });
 
@@ -452,9 +565,13 @@ describe('New project through authenticated common API', () => {
     h.fixture.detectChanges();
     await h.fixture.whenStable();
     expect(h.component.billingIntent()).toBe('personal_pro');
-    const choice = h.fixture.nativeElement.querySelector('ion-select[aria-label="Project plan"]');
+    const choice = h.fixture.nativeElement.querySelector(
+      'ion-select[aria-label="Project plan"]',
+    );
     expect(choice).toBeTruthy();
-    h.fixture.debugElement.query(By.css('ion-select[aria-label="Project plan"]')).triggerEventHandler('ngModelChange', 'space_business');
+    h.fixture.debugElement
+      .query(By.css('ion-select[aria-label="Project plan"]'))
+      .triggerEventHandler('ngModelChange', 'space_business');
     await h.fixture.whenStable();
     expect(h.component.billingIntent()).toBe('space_business');
     h.component.billingIntentChanged('not-a-plan');
@@ -462,29 +579,71 @@ describe('New project through authenticated common API', () => {
   });
 
   it('restores explicit Business, Space and edited-database continuation together after auth navigation', async () => {
-    const source = { kind: 'github-project' as const, repositoryID: 42, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
-    const token = new DemoProjectContinuationService().create({ dataset: 'chinook', canonicalSha256: demoSqliteCatalog.chinook.sha256, table: 'Artist', source });
-    const before = await harness(false, { source: JSON.stringify(source), store: 'github', demoContinuation: token });
+    const source = {
+      kind: 'github-project' as const,
+      repositoryID: 42,
+      owner: 'datatug',
+      name: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
+    const token = new DemoProjectContinuationService().create({
+      dataset: 'chinook',
+      canonicalSha256: demoSqliteCatalog.chinook.sha256,
+      table: 'Artist',
+      source,
+    });
+    const before = await harness(false, {
+      source: JSON.stringify(source),
+      store: 'github',
+      demoContinuation: token,
+    });
     before.component.ngOnInit();
     before.component.billingIntentChanged('space_business');
-    const draft = JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}');
-    expect(draft).toMatchObject({ billingIntent: 'space_business', spaceID: 'space', demoContinuation: token, source });
-    const after = await harness(false, { store: 'github', oauthResult: 'denied' }, true, true);
+    const draft = JSON.parse(
+      sessionStorage.getItem('datatug:new-project:draft') ?? '{}',
+    );
+    expect(draft).toMatchObject({
+      billingIntent: 'space_business',
+      spaceID: 'space',
+      demoContinuation: token,
+      source,
+    });
+    const after = await harness(
+      false,
+      { store: 'github', oauthResult: 'denied' },
+      true,
+      true,
+    );
     after.component.ngOnInit();
     expect(after.component.billingIntent()).toBe('space_business');
     expect(after.component.spaceID()).toBe('space');
     after.select();
     after.component.create();
-    expect(after.create.mock.calls[0][0]).toMatchObject({ billingIntent: 'space_business', spaceID: 'space', source });
-    expect(after.create.mock.calls[0][0]).not.toHaveProperty('demoContinuation');
-    expect(TestBed.inject(DemoProjectContinuationService).read(token)).toBeDefined();
+    expect(after.create.mock.calls[0][0]).toMatchObject({
+      billingIntent: 'space_business',
+      spaceID: 'space',
+      source,
+    });
+    expect(after.create.mock.calls[0][0]).not.toHaveProperty(
+      'demoContinuation',
+    );
+    expect(
+      TestBed.inject(DemoProjectContinuationService).read(token),
+    ).toBeDefined();
   });
 
   it('does not let another actor inherit the draft plan choice', async () => {
     const h = await harness();
     h.component.ngOnInit();
     h.component.billingIntentChanged('space_business');
-    h.userState.next({ status: 'authenticated', user: { uid: 'another-actor' }, record: { spaces: { space: { title: 'My Space' } } } });
+    h.userState.next({
+      status: 'authenticated',
+      user: { uid: 'another-actor' },
+      record: { spaces: { space: { title: 'My Space' } } },
+    });
     expect(h.component.billingIntent()).toBe('personal_pro');
     expect(sessionStorage.getItem('datatug:new-project:draft')).toBeNull();
   });
@@ -493,65 +652,153 @@ describe('New project through authenticated common API', () => {
     const before = await harness();
     before.component.ngOnInit();
     before.component.billingIntentChanged('space_business');
-    const after = await harness(false, { billingIntent: 'personal_pro' }, true, true);
+    const after = await harness(
+      false,
+      { billingIntent: 'personal_pro' },
+      true,
+      true,
+    );
     after.component.ngOnInit();
     expect(after.component.billingIntent()).toBe('personal_pro');
   });
 
-  it.each(['current', 'rediscovered'] as const)('continues the edited database after %s setup reaches merged_ready', async (kind) => {
-    const source = { kind: 'github-project' as const, repositoryID: 42, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
-    const token = new DemoProjectContinuationService().create({ dataset: 'chinook', canonicalSha256: demoSqliteCatalog.chinook.sha256, table: 'Artist', source });
-    const h = await harness(false, { source: JSON.stringify(source), store: 'github', demoContinuation: token });
-    h.component.ngOnInit();
-    expect(h.component.title()).toBe('Chinook project');
-    expect(h.component.githubFolder()).toBe('chinook-datatug');
-    expect(h.component.spaceID()).toBe('space');
-    h.select();
-    h.component.create();
-    expect(h.create.mock.calls[0][0]).not.toHaveProperty('demoContinuation');
-    expect(JSON.stringify(h.create.mock.calls[0][0])).not.toContain('runtime-');
-    if (kind === 'current') {
-      h.createStatus.mockReturnValue(of({ ...created, status: 'merged_ready' }) as never);
-      h.component['refreshSetupStatus']();
-    } else {
-      const operation = h.component['operationID']();
-      const pending = { ...pendingSetup, operationID: operation as string, source, status: 'pending_merge' as const, setupPR: created.setupPR };
-      h.createStatus.mockReturnValue(of({ ...created, status: 'merged_ready' }) as never);
-      h.component['pendingGithubSetups'].set([pending]);
-      h.component['resumePendingSetup'](pending);
-    }
-    expect(h.nav.goProject).not.toHaveBeenCalled();
-    expect(h.router.navigateByUrl).toHaveBeenCalledWith(expect.objectContaining({ queryParams: expect.objectContaining({ demoContinuation: token, branch: 'work', projectApi: 'cloud' }) }), { replaceUrl: true });
-    const continued = TestBed.inject(DemoProjectContinuationService).read(token);
-    expect(continued).toMatchObject({ actorID: 'actor', destination: { projectApi: 'cloud', branch: 'work' }, table: 'Artist' });
-  });
+  it.each(['current', 'rediscovered'] as const)(
+    'continues the edited database after %s setup reaches merged_ready',
+    async (kind) => {
+      const source = {
+        kind: 'github-project' as const,
+        repositoryID: 42,
+        owner: 'datatug',
+        name: 'datatug-demo-project',
+        folder: 'demo-project-1',
+        branch: 'main',
+        commit: 'a'.repeat(40),
+        tree: 'b'.repeat(40),
+      };
+      const token = new DemoProjectContinuationService().create({
+        dataset: 'chinook',
+        canonicalSha256: demoSqliteCatalog.chinook.sha256,
+        table: 'Artist',
+        source,
+      });
+      const h = await harness(false, {
+        source: JSON.stringify(source),
+        store: 'github',
+        demoContinuation: token,
+      });
+      h.component.ngOnInit();
+      expect(h.component.title()).toBe('Chinook project');
+      expect(h.component.githubFolder()).toBe('chinook-datatug');
+      expect(h.component.spaceID()).toBe('space');
+      h.select();
+      h.component.create();
+      expect(h.create.mock.calls[0][0]).not.toHaveProperty('demoContinuation');
+      expect(JSON.stringify(h.create.mock.calls[0][0])).not.toContain(
+        'runtime-',
+      );
+      if (kind === 'current') {
+        h.createStatus.mockReturnValue(
+          of({ ...created, status: 'merged_ready' }) as never,
+        );
+        h.component['refreshSetupStatus']();
+      } else {
+        const operation = h.component['operationID']();
+        const pending = {
+          ...pendingSetup,
+          operationID: operation as string,
+          source,
+          status: 'pending_merge' as const,
+          setupPR: created.setupPR,
+        };
+        h.createStatus.mockReturnValue(
+          of({ ...created, status: 'merged_ready' }) as never,
+        );
+        h.component['pendingGithubSetups'].set([pending]);
+        h.component['resumePendingSetup'](pending);
+      }
+      expect(h.nav.goProject).not.toHaveBeenCalled();
+      expect(h.router.navigateByUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryParams: expect.objectContaining({
+            demoContinuation: token,
+            branch: 'work',
+            projectApi: 'cloud',
+          }),
+        }),
+        { replaceUrl: true },
+      );
+      const continued = TestBed.inject(DemoProjectContinuationService).read(
+        token,
+      );
+      expect(continued).toMatchObject({
+        actorID: 'actor',
+        destination: { projectApi: 'cloud', branch: 'work' },
+        table: 'Artist',
+      });
+    },
+  );
 
   it('keeps missing browser continuation visible when a copied demo setup is rediscovered', async () => {
     const h = await harness();
     h.component.ngOnInit();
-    const source = { kind: 'github-project' as const, repositoryID: 42, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
-    const pending = { ...pendingSetup, source, status: 'pending_merge' as const, setupPR: created.setupPR };
-    h.createStatus.mockReturnValue(of({ ...created, status: 'merged_ready' }) as never);
+    const source = {
+      kind: 'github-project' as const,
+      repositoryID: 42,
+      owner: 'datatug',
+      name: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
+    const pending = {
+      ...pendingSetup,
+      source,
+      status: 'pending_merge' as const,
+      setupPR: created.setupPR,
+    };
+    h.createStatus.mockReturnValue(
+      of({ ...created, status: 'merged_ready' }) as never,
+    );
     h.component['pendingGithubSetups'].set([pending]);
     h.component['resumePendingSetup'](pending);
-    expect(h.component['pendingGithubSetupErrors']()[pending.operationID]).toContain('continuation is unavailable');
+    expect(
+      h.component['pendingGithubSetupErrors']()[pending.operationID],
+    ).toContain('continuation is unavailable');
     expect(h.component['pendingGithubSetups']()).toContain(pending);
     expect(h.nav.goProject).not.toHaveBeenCalled();
     expect(h.router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('copies the selected immutable source and restores it after refresh', async () => {
-    const source = { kind: 'github-project', repositoryID: 42, owner: 'datatug', name: 'datatug-demo-project', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
-    const h = await harness(false, { source: JSON.stringify(source), store: 'github' });
+    const source = {
+      kind: 'github-project',
+      repositoryID: 42,
+      owner: 'datatug',
+      name: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
+    const h = await harness(false, {
+      source: JSON.stringify(source),
+      store: 'github',
+    });
     h.component.ngOnInit();
     h.select();
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.querySelector('ion-title').textContent).toBe('Copy DataTug Project');
+    expect(h.fixture.nativeElement.querySelector('ion-title').textContent).toBe(
+      'Copy DataTug Project',
+    );
     h.component.create();
     expect(h.create.mock.calls[0][0]).toMatchObject({ source });
     expect(h.create.mock.calls[0][0]).not.toHaveProperty('template');
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null').source).toEqual(source);
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null')
+        .source,
+    ).toEqual(source);
     const restored = await harness(false, { store: 'github' }, true, true);
     restored.component.ngOnInit();
     expect(restored.component.copySource()).toEqual(source);
@@ -562,32 +809,67 @@ describe('New project through authenticated common API', () => {
     h.component.ngOnInit();
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.querySelector('ion-title').textContent).toBe('New DataTug Project');
+    expect(h.fixture.nativeElement.querySelector('ion-title').textContent).toBe(
+      'New DataTug Project',
+    );
   });
 
   it('preserves the demo cancel path through denied OAuth and a refresh', async () => {
-    const h = await harness(false, { store: 'github', returnUrl: '/demo/sqlite/chinook' });
+    const h = await harness(false, {
+      store: 'github',
+      returnUrl: '/demo/sqlite/chinook',
+    });
     h.component.ngOnInit();
     h.select();
     h.component['saveDraft']();
-    const callback = await harness(false, { store: 'github', oauthResult: 'denied' }, true, true);
+    const callback = await harness(
+      false,
+      { store: 'github', oauthResult: 'denied' },
+      true,
+      true,
+    );
     callback.component.ngOnInit();
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null').returnUrl).toBe('/demo/sqlite/chinook');
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null')
+        .returnUrl,
+    ).toBe('/demo/sqlite/chinook');
     const refreshed = await harness(false, { store: 'github' }, true, true);
     refreshed.component.ngOnInit();
     refreshed.component.cancel();
-    expect(refreshed.router.navigateByUrl).toHaveBeenCalledWith('/demo/sqlite/chinook', { replaceUrl: true });
+    expect(refreshed.router.navigateByUrl).toHaveBeenCalledWith(
+      '/demo/sqlite/chinook',
+      { replaceUrl: true },
+    );
   });
 
   it('keeps explicit copy intent after deferred actor draft restoration', async () => {
     const prior = await harness();
     prior.select();
     prior.component['saveDraft']();
-    const source = { kind: 'github-project', repositoryID: 42, owner: 'datatug', name: 'demo', folder: 'demo-project-1', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
-    const h = await harness(false, { source: JSON.stringify(source), store: 'github' }, false, true, 'authenticating');
+    const source = {
+      kind: 'github-project',
+      repositoryID: 42,
+      owner: 'datatug',
+      name: 'demo',
+      folder: 'demo-project-1',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
+    const h = await harness(
+      false,
+      { source: JSON.stringify(source), store: 'github' },
+      false,
+      true,
+      'authenticating',
+    );
     h.component.ngOnInit();
     expect(h.component.copySource()).toEqual(source);
-    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: { space: { title: 'My Space' } } } });
+    h.userState.next({
+      status: 'authenticated',
+      user: { uid: 'actor' },
+      record: { spaces: { space: { title: 'My Space' } } },
+    });
     h.select();
     h.component.create();
     expect(h.create.mock.calls[0][0]).toMatchObject({ source });
@@ -595,10 +877,26 @@ describe('New project through authenticated common API', () => {
   });
 
   it('replays pending copies with the exact source and no template fallback', async () => {
-    const source = { kind: 'github-project' as const, repositoryID: 42, owner: 'source', name: 'project', folder: 'demo', branch: 'main', commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
+    const source = {
+      kind: 'github-project' as const,
+      repositoryID: 42,
+      owner: 'source',
+      name: 'project',
+      folder: 'demo',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
     const h = await harness();
-    const setup = { ...pendingSetup, source, templateID: '', templateCommit: '' };
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [setup], truncated: false }));
+    const setup = {
+      ...pendingSetup,
+      source,
+      templateID: '',
+      templateCommit: '',
+    };
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [setup], truncated: false }),
+    );
     h.component['reloadPendingGithubSetups']();
     h.component['resumePendingSetup'](setup);
     expect(h.create.mock.calls[0][0]).toMatchObject({ source });
@@ -615,13 +913,19 @@ describe('New project through authenticated common API', () => {
 
   it('rediscovers and replays the same initializing setup after session storage is gone', async () => {
     const h = await harness();
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
     h.component['reloadPendingGithubSetups']();
     h.fixture.detectChanges();
 
     expect(sessionStorage.getItem('datatug:new-project:draft')).toBeNull();
-    expect(h.fixture.nativeElement.textContent).toContain('Pending GitHub project setups');
-    expect(h.fixture.nativeElement.textContent).toContain('Resume setup request');
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'Pending GitHub project setups',
+    );
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'Resume setup request',
+    );
     h.component['resumePendingSetup'](pendingSetup);
 
     expect(h.create).toHaveBeenCalledWith({
@@ -638,7 +942,10 @@ describe('New project through authenticated common API', () => {
         branch: 'work',
         expectedBranchHead: pendingSetup.expectedHead,
       },
-      template: { id: 'demo-project-1', commit: '436350d41371103be11144ffa346c605f85e1342' },
+      template: {
+        id: 'demo-project-1',
+        commit: '436350d41371103be11144ffa346c605f85e1342',
+      },
     });
     expect(h.component['pendingGithubSetups']()[0]).toMatchObject({
       operationID: pendingSetup.operationID,
@@ -649,15 +956,29 @@ describe('New project through authenticated common API', () => {
 
   it('checks proof for a rediscovered setup and opens the project only after merged_ready', async () => {
     const h = await harness();
-    const pending = { ...pendingSetup, status: 'pending_merge' as const, setupPR: created.setupPR };
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pending], truncated: true }));
-    h.createStatus.mockReturnValue(of({ ...created, status: 'merged_ready', projectID: 'project-id' }) as never);
+    const pending = {
+      ...pendingSetup,
+      status: 'pending_merge' as const,
+      setupPR: created.setupPR,
+    };
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pending], truncated: true }),
+    );
+    h.createStatus.mockReturnValue(
+      of({
+        ...created,
+        status: 'merged_ready',
+        projectID: 'project-id',
+      }) as never,
+    );
     h.fixture.detectChanges();
     h.component['reloadPendingGithubSetups']();
     expect(h.component['pendingGithubSetups']()).toHaveLength(1);
     h.component['resumePendingSetup'](pending);
 
-    expect(h.component['pendingGithubSetupErrors']()[pending.operationID]).toBeUndefined();
+    expect(
+      h.component['pendingGithubSetupErrors']()[pending.operationID],
+    ).toBeUndefined();
     expect(h.createStatus).toHaveBeenCalledWith({
       operationID: pending.operationID,
       repositoryID: pending.repositoryID,
@@ -665,12 +986,14 @@ describe('New project through authenticated common API', () => {
       name: pending.name,
     });
     expect(h.nav.goProject).toHaveBeenCalledWith(
-      expect.objectContaining({ ref: expect.objectContaining({
-        storeId: 'github.com',
-        projectId: 'repo@owner@datatug',
-        projectApi: 'cloud',
-        branch: 'work',
-      }) }),
+      expect.objectContaining({
+        ref: expect.objectContaining({
+          storeId: 'github.com',
+          projectId: 'repo@owner@datatug',
+          projectApi: 'cloud',
+          branch: 'work',
+        }),
+      }),
       undefined,
       { replaceUrl: true },
     );
@@ -682,30 +1005,56 @@ describe('New project through authenticated common API', () => {
     ['authorization_required', 'access_denied'],
     ['reauthorization_required', 'expired'],
     ['github_not_connected', 'not_connected'],
-  ] as const)('reports %s on a replayed setup as %s, never claiming expiry without evidence', async (code, reason) => {
-    const h = await harness();
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
-    h.create.mockReturnValue(throwError(() => ({ status: 409, error: { error: { code } } })) as never);
-    h.component['reloadPendingGithubSetups']();
-    h.component['resumePendingSetup'](pendingSetup);
-    expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(expect.anything(), ['repo'], reason, expect.objectContaining({ operation: `setup:create:${pendingSetup.operationID}` }));
-  });
+  ] as const)(
+    'reports %s on a replayed setup as %s, never claiming expiry without evidence',
+    async (code, reason) => {
+      const h = await harness();
+      h.pendingGithubProjectSetups.mockReturnValue(
+        of({ setups: [pendingSetup], truncated: false }),
+      );
+      h.create.mockReturnValue(
+        throwError(() => ({
+          status: 409,
+          error: { error: { code } },
+        })) as never,
+      );
+      h.component['reloadPendingGithubSetups']();
+      h.component['resumePendingSetup'](pendingSetup);
+      expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(
+        expect.anything(),
+        ['repo'],
+        reason,
+        expect.objectContaining({
+          operation: `setup:create:${pendingSetup.operationID}`,
+        }),
+      );
+    },
+  );
 
   it('requests combined scopes when replaying a CI setup requires workflow authorization', async () => {
     const h = await harness();
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
-    h.create.mockReturnValue(throwError(() => ({
-      status: 409,
-      error: { error: { code: 'workflow_scope_required' } },
-    })) as never);
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
+    h.create.mockReturnValue(
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'workflow_scope_required' } },
+      })) as never,
+    );
     h.component['reloadPendingGithubSetups']();
     h.component['resumePendingSetup'](pendingSetup);
 
     expect(h.reportGithubReauthorizationRequired).toHaveBeenCalledWith(
-      expect.objectContaining({ storeId: 'github.com', projectId: 'repo@owner@datatug' }),
+      expect.objectContaining({
+        storeId: 'github.com',
+        projectId: 'repo@owner@datatug',
+      }),
       ['repo', 'workflow'],
       'scope_required',
-      expect.objectContaining({ operation: `setup:create:${pendingSetup.operationID}` }),
+      expect.objectContaining({
+        operation: `setup:create:${pendingSetup.operationID}`,
+      }),
     );
     expect(h.component['isRefreshingPendingSetup'](pendingSetup)).toBe(false);
     const reauthRef = h.reportGithubReauthorizationRequired.mock.calls[0][0];
@@ -716,18 +1065,30 @@ describe('New project through authenticated common API', () => {
   it('ignores a delayed discovered status after the signed-in actor changes', async () => {
     const h = await harness();
     const delayedStatus = new Subject<typeof created>();
-    const pending = { ...pendingSetup, status: 'pending_merge' as const, setupPR: created.setupPR };
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pending], truncated: false }));
+    const pending = {
+      ...pendingSetup,
+      status: 'pending_merge' as const,
+      setupPR: created.setupPR,
+    };
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pending], truncated: false }),
+    );
     h.createStatus.mockReturnValue(delayedStatus as never);
     h.component['reloadPendingGithubSetups']();
     h.component['resumePendingSetup'](pending);
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [], truncated: false }),
+    );
     h.userState.next({
       status: 'authenticated',
       user: { uid: 'actor-b' },
       record: { spaces: { space: { title: 'Other Space' } } },
     });
-    delayedStatus.next({ ...created, status: 'merged_ready', projectID: 'project-id' } as never);
+    delayedStatus.next({
+      ...created,
+      status: 'merged_ready',
+      projectID: 'project-id',
+    } as never);
 
     expect(h.nav.goProject).not.toHaveBeenCalled();
     expect(h.component['pendingGithubSetups']()).toEqual([]);
@@ -735,10 +1096,15 @@ describe('New project through authenticated common API', () => {
 
   it('ignores a delayed pending-setup discovery after the signed-in actor changes', async () => {
     const h = await harness();
-    const delayedList = new Subject<{ setups: PendingGithubProjectSetup[]; truncated: boolean }>();
+    const delayedList = new Subject<{
+      setups: PendingGithubProjectSetup[];
+      truncated: boolean;
+    }>();
     h.pendingGithubProjectSetups.mockReturnValue(delayedList as never);
     h.component['reloadPendingGithubSetups']();
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [], truncated: false }),
+    );
     h.userState.next({
       status: 'authenticated',
       user: { uid: 'actor-b' },
@@ -752,11 +1118,15 @@ describe('New project through authenticated common API', () => {
   it('ignores a delayed replay result after the signed-in actor changes', async () => {
     const h = await harness();
     const delayedCreate = new Subject<typeof created>();
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
     h.create.mockReturnValue(delayedCreate as never);
     h.component['reloadPendingGithubSetups']();
     h.component['resumePendingSetup'](pendingSetup);
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [], truncated: false }),
+    );
     h.userState.next({
       status: 'authenticated',
       user: { uid: 'actor-b' },
@@ -772,17 +1142,24 @@ describe('New project through authenticated common API', () => {
   it('ignores a delayed replay error after the signed-in actor changes', async () => {
     const h = await harness();
     const delayedCreate = new Subject<typeof created>();
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
     h.create.mockReturnValue(delayedCreate as never);
     h.component['reloadPendingGithubSetups']();
     h.component['resumePendingSetup'](pendingSetup);
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [], truncated: false }));
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [], truncated: false }),
+    );
     h.userState.next({
       status: 'authenticated',
       user: { uid: 'actor-b' },
       record: { spaces: { space: { title: 'Other Space' } } },
     });
-    delayedCreate.error({ status: 409, error: { error: { code: 'workflow_scope_required' } } });
+    delayedCreate.error({
+      status: 409,
+      error: { error: { code: 'workflow_scope_required' } },
+    });
 
     expect(h.component['pendingGithubSetupErrors']()).toEqual({});
     expect(h.reportGithubReauthorizationRequired).not.toHaveBeenCalled();
@@ -790,30 +1167,56 @@ describe('New project through authenticated common API', () => {
   });
 
   it('renders nonblank Space labels using named title, type and exact ID fallbacks without changing selection', async () => {
-    const h = await harness(false, { store: 'github', spaceID: 'personal-space' }, true, false, undefined, {
-      named: { title: '  Team Data  ', type: 'group' },
-      'personal-space': { title: '  ', type: 'personal' },
-      'untitled-space': {},
-    });
+    const h = await harness(
+      false,
+      { store: 'github', spaceID: 'personal-space' },
+      true,
+      false,
+      undefined,
+      {
+        named: { title: '  Team Data  ', type: 'group' },
+        'personal-space': { title: '  ', type: 'personal' },
+        'untitled-space': {},
+      },
+    );
     h.fixture.detectChanges();
     await h.fixture.whenStable();
-    const picker = h.fixture.debugElement.queryAll(By.css('ion-select'))
-      .find(select => select.componentInstance.value === 'personal-space');
+    const picker = h.fixture.debugElement
+      .queryAll(By.css('ion-select'))
+      .find((select) => select.componentInstance.value === 'personal-space');
     expect(picker).toBeTruthy();
-    const options = Array.from(picker?.nativeElement.querySelectorAll('ion-select-option') ?? []) as HTMLElement[];
-    expect(options.map(option => option.textContent?.trim())).toEqual(['Team Data', 'Personal', 'untitled-space']);
-    expect(options.map(option => (option as unknown as { value: string }).value)).toEqual(['named', 'personal-space', 'untitled-space']);
+    const options = Array.from(
+      picker?.nativeElement.querySelectorAll('ion-select-option') ?? [],
+    ) as HTMLElement[];
+    expect(options.map((option) => option.textContent?.trim())).toEqual([
+      'Team Data',
+      'Personal',
+      'untitled-space',
+    ]);
+    expect(
+      options.map((option) => (option as unknown as { value: string }).value),
+    ).toEqual(['named', 'personal-space', 'untitled-space']);
     expect(h.component.spaceID()).toBe('personal-space');
   });
 
   it('keeps the untitled Space ID and existing Personal Pro intent in the create payload', async () => {
-    const h = await harness(false, { store: 'github' }, true, false, undefined, {
-      'personal-space': { title: '', type: 'personal' },
-    });
+    const h = await harness(
+      false,
+      { store: 'github' },
+      true,
+      false,
+      undefined,
+      {
+        'personal-space': { title: '', type: 'personal' },
+      },
+    );
     h.select('personal-space');
     h.component.create();
     await vi.waitFor(() => expect(h.create).toHaveBeenCalledOnce());
-    expect(h.create.mock.calls[0][0]).toMatchObject({ spaceID: 'personal-space', billingIntent: 'personal_pro' });
+    expect(h.create.mock.calls[0][0]).toMatchObject({
+      spaceID: 'personal-space',
+      billingIntent: 'personal_pro',
+    });
   });
 
   it('preselects a requested checkout Space only when it belongs to the signed-in user', async () => {
@@ -1153,7 +1556,9 @@ describe('New project through authenticated common API', () => {
       'No connected repositories are listed yet',
     );
 
-    h.connection.oauthRepositories.mockReturnValue(of({ repositories: [repo] }));
+    h.connection.oauthRepositories.mockReturnValue(
+      of({ repositories: [repo] }),
+    );
     h.component.loadGithubRepos();
     h.fixture.detectChanges();
     await h.fixture.whenStable();
@@ -1183,7 +1588,9 @@ describe('New project through authenticated common API', () => {
     expect(h.component['isLoadingRepos']()).toBe(false);
 
     h.component['formError'].set('Branches could not be loaded.');
-    h.connection.oauthRepositories.mockReturnValue(of({ repositories: [repo] }));
+    h.connection.oauthRepositories.mockReturnValue(
+      of({ repositories: [repo] }),
+    );
     h.component.loadGithubRepos();
     await h.fixture.whenStable();
     h.fixture.detectChanges();
@@ -1256,8 +1663,60 @@ describe('New project through authenticated common API', () => {
     expect(h.nav.goProject.mock.calls[0][2]).toEqual({ replaceUrl: true });
     expect(h.create).not.toHaveBeenCalled();
     expect(h.toasts.create).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Project "My first project" was successfully created.' }),
+      expect.objectContaining({
+        message: 'Project "My first project" was successfully created.',
+      }),
     );
+  });
+
+  it('copies the pinned demo into Cloud without a GitHub destination or setup PR', async () => {
+    const source: GithubProjectCopySource = {
+      kind: 'github-project',
+      repositoryID: 12,
+      owner: 'datatug',
+      name: 'datatug-demo-project',
+      folder: 'demo-project-1',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+    };
+    const h = await harness(false, {
+      store: 'cloud',
+      source: JSON.stringify(source),
+    });
+    h.component.ngOnInit();
+    h.component.title.set('My demo');
+    h.component.create();
+    expect(h.createCloud.mock.calls[0][0]).toMatchObject({
+      title: 'My demo',
+      source,
+    });
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.nav.goProject).toHaveBeenCalledOnce();
+  });
+
+  it('creates at the selected local agent without requiring Cloud sign-in', async () => {
+    const h = await harness(
+      false,
+      { store: 'local', agentStore: 'http-localhost:8989' },
+      false,
+      false,
+    );
+    h.component.ngOnInit();
+    h.component.title.set('My local');
+    h.component.localProjectId.set('my-local');
+    await h.fixture.whenStable();
+    h.component.create();
+    expect(h.signInWith).not.toHaveBeenCalled();
+    expect(h.local.create).toHaveBeenCalledWith('http-localhost:8989', {
+      id: 'my-local',
+      title: 'My local',
+      operationId: expect.any(String),
+    });
+    expect(h.nav.goProject.mock.calls[0][0].ref).toEqual({
+      storeId: 'http-localhost:8989',
+      projectId: 'my-local',
+    });
   });
 
   it('resends the same command id when a Cloud create is retried after a lost response', async () => {
@@ -1266,25 +1725,43 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('My first project');
     h.component.create();
     await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.textContent).toContain('could not confirm the project was created');
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'could not confirm the project was created',
+    );
     // The outcome is unknown: the title locks and Create becomes a retry of the same command.
     const page = h.component as unknown as { isCreateRetryLocked(): boolean };
     expect(page.isCreateRetryLocked()).toBe(true);
-    expect(h.fixture.nativeElement.querySelector('[data-testid=new-project-submit] ion-label')?.innerHTML).toContain('Retry same project operation');
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}').cloudRetryLocked).toBe(true);
+    expect(
+      h.fixture.nativeElement.querySelector(
+        '[data-testid=new-project-submit] ion-label',
+      )?.innerHTML,
+    ).toContain('Retry same project operation');
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}')
+        .cloudRetryLocked,
+    ).toBe(true);
     h.component.create();
     expect(h.createCloud).toHaveBeenCalledTimes(2);
-    expect(h.createCloud.mock.calls[1][0].commandID).toBe(h.createCloud.mock.calls[0][0].commandID);
+    expect(h.createCloud.mock.calls[1][0].commandID).toBe(
+      h.createCloud.mock.calls[0][0].commandID,
+    );
     expect(h.nav.goProject).toHaveBeenCalledOnce();
   });
 
-  it.each([0, undefined])('treats a network failure (status %s) as uncertain and locks the retry', async (status) => {
-    const h = await harness();
-    h.createCloud.mockReturnValueOnce(throwError(() => ({ status })));
-    h.component.title.set('My first project');
-    h.component.create();
-    expect((h.component as unknown as { isCreateRetryLocked(): boolean }).isCreateRetryLocked()).toBe(true);
-  });
+  it.each([0, undefined])(
+    'treats a network failure (status %s) as uncertain and locks the retry',
+    async (status) => {
+      const h = await harness();
+      h.createCloud.mockReturnValueOnce(throwError(() => ({ status })));
+      h.component.title.set('My first project');
+      h.component.create();
+      expect(
+        (
+          h.component as unknown as { isCreateRetryLocked(): boolean }
+        ).isCreateRetryLocked(),
+      ).toBe(true);
+    },
+  );
 
   it('unlocks after a definitive 4xx refusal: nothing was created', async () => {
     const h = await harness();
@@ -1292,20 +1769,31 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('My first project');
     h.component.create();
     await h.fixture.whenStable();
-    expect((h.component as unknown as { isCreateRetryLocked(): boolean }).isCreateRetryLocked()).toBe(false);
-    expect(h.fixture.nativeElement.textContent).toContain('The project could not be created');
+    expect(
+      (
+        h.component as unknown as { isCreateRetryLocked(): boolean }
+      ).isCreateRetryLocked(),
+    ).toBe(false);
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'The project could not be created',
+    );
   });
 
   it('keeps the Cloud command id in the saved draft across a reload', async () => {
     const first = await harness(false, {}, false);
     first.component.title.set('Kept');
     first.component.create();
-    const saved = JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}');
+    const saved = JSON.parse(
+      sessionStorage.getItem('datatug:new-project:draft') ?? '{}',
+    );
     expect(saved.cloudCommandID).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
     const second = await harness(false, {}, true, true);
     second.fixture.detectChanges();
     second.component.create();
-    expect(second.createCloud.mock.calls[0][0]).toEqual({ commandID: saved.cloudCommandID, title: 'Kept' });
+    expect(second.createCloud.mock.calls[0][0]).toEqual({
+      commandID: saved.cloudCommandID,
+      title: 'Kept',
+    });
   });
 
   it('mints a new command id after a 409 so the next Create makes a new project', async () => {
@@ -1314,9 +1802,13 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('Renamed');
     h.component.create();
     await h.fixture.whenStable();
-    expect(h.fixture.nativeElement.textContent).toContain('may already have created the project: check My projects');
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'may already have created the project: check My projects',
+    );
     h.component.create();
-    expect(h.createCloud.mock.calls[1][0].commandID).not.toBe(h.createCloud.mock.calls[0][0].commandID);
+    expect(h.createCloud.mock.calls[1][0].commandID).not.toBe(
+      h.createCloud.mock.calls[0][0].commandID,
+    );
   });
 
   it('forgets the pending Create when sign-in fails, so nothing is created later without a click', async () => {
@@ -1324,11 +1816,20 @@ describe('New project through authenticated common API', () => {
     h.signInWith.mockReturnValueOnce(Promise.reject(new Error('closed')));
     h.component.title.set('My first project');
     h.component.create();
-    await (h.component as unknown as { signInToContinue(): Promise<void> }).signInToContinue();
-    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: {} } });
+    await (
+      h.component as unknown as { signInToContinue(): Promise<void> }
+    ).signInToContinue();
+    h.userState.next({
+      status: 'authenticated',
+      user: { uid: 'actor' },
+      record: { spaces: {} },
+    });
     await Promise.resolve();
     expect(h.createCloud).not.toHaveBeenCalled();
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}').cloudCreateAfterSignInUntil).toBeUndefined();
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}')
+        .cloudCreateAfterSignInUntil,
+    ).toBeUndefined();
   });
 
   it('forgets the pending Create when the visitor leaves the page', async () => {
@@ -1336,16 +1837,27 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('My first project');
     h.component.create();
     h.component.ionViewWillLeave();
-    h.userState.next({ status: 'authenticated', user: { uid: 'actor' }, record: { spaces: {} } });
+    h.userState.next({
+      status: 'authenticated',
+      user: { uid: 'actor' },
+      record: { spaces: {} },
+    });
     await Promise.resolve();
     expect(h.createCloud).not.toHaveBeenCalled();
   });
 
   it('does not resume an expired pending Create restored from the draft', async () => {
-    sessionStorage.setItem('datatug:new-project:draft', JSON.stringify({
-      store: 'cloud', title: 'Old', githubFolder: 'datatug', spaceTitle: '',
-      cloudCommandID: 'cmd-1', cloudCreateAfterSignInUntil: Date.now() - 1,
-    }));
+    sessionStorage.setItem(
+      'datatug:new-project:draft',
+      JSON.stringify({
+        store: 'cloud',
+        title: 'Old',
+        githubFolder: 'datatug',
+        spaceTitle: '',
+        cloudCommandID: 'cmd-1',
+        cloudCreateAfterSignInUntil: Date.now() - 1,
+      }),
+    );
     const h = await harness(false, {}, true, true);
     h.fixture.detectChanges();
     await Promise.resolve();
@@ -1357,7 +1869,9 @@ describe('New project through authenticated common API', () => {
     h.component.title.set('My first project');
     h.component.create();
     expect(h.createCloud).not.toHaveBeenCalled();
-    expect(h.component['signInMessage']()).toContain('Sign in to create your project');
+    expect(h.component['signInMessage']()).toContain(
+      'Sign in to create your project',
+    );
     h.userState.next({
       status: 'authenticated',
       user: { uid: 'actor' },
@@ -1367,7 +1881,10 @@ describe('New project through authenticated common API', () => {
     await Promise.resolve();
     expect(h.createCloud).toHaveBeenCalledOnce();
     expect(h.createCloud.mock.calls[0][0].title).toBe('My first project');
-    expect(h.nav.goProject.mock.calls[0][0].ref).toMatchObject({ spaceID: 'space-new', projectId: 'cloud-id' });
+    expect(h.nav.goProject.mock.calls[0][0].ref).toMatchObject({
+      spaceID: 'space-new',
+      projectId: 'cloud-id',
+    });
   });
   it('creates on the explicitly chosen repository/Space/branch and shows the pending setup pull request', async () => {
     const h = await harness();
@@ -1400,9 +1917,15 @@ describe('New project through authenticated common API', () => {
     expect(h.nav.goProject).not.toHaveBeenCalled();
     expect(h.createCloud).not.toHaveBeenCalled();
     h.fixture.detectChanges();
-    expect(h.fixture.nativeElement.textContent).toContain('Project setup awaiting merge');
-    expect(h.fixture.nativeElement.textContent).toContain('Open setup pull request #42');
-    expect(h.fixture.nativeElement.textContent).not.toContain('Create new project');
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'Project setup awaiting merge',
+    );
+    expect(h.fixture.nativeElement.textContent).toContain(
+      'Open setup pull request #42',
+    );
+    expect(h.fixture.nativeElement.textContent).not.toContain(
+      'Create new project',
+    );
     h.component.create();
     expect(h.create).toHaveBeenCalledTimes(1);
     h.component.cancel();
@@ -1413,11 +1936,22 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.component.create();
-    const firstRequest = h.create.mock.calls[0][0] as { operationID: string; github: { expectedBranchHead: string } };
+    const firstRequest = h.create.mock.calls[0][0] as {
+      operationID: string;
+      github: { expectedBranchHead: string };
+    };
     h.component['setupStatus'].set('closed_unmerged');
-    h.branches.mockReturnValue(of({ branches: [{ name: 'work', head: 'new-head' }], defaultBranch: 'work' }));
+    h.branches.mockReturnValue(
+      of({
+        branches: [{ name: 'work', head: 'new-head' }],
+        defaultBranch: 'work',
+      }),
+    );
     h.component['retryClosedSetup']();
-    const retryRequest = h.create.mock.calls[1][0] as { operationID: string; github: { expectedBranchHead: string } };
+    const retryRequest = h.create.mock.calls[1][0] as {
+      operationID: string;
+      github: { expectedBranchHead: string };
+    };
     expect(retryRequest.operationID).not.toBe(firstRequest.operationID);
     expect(retryRequest.github.expectedBranchHead).toBe('new-head');
   });
@@ -1452,7 +1986,10 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.connection.resolveOAuthRepository.mockReturnValue(
-      throwError(() => ({ status: 401, error: { error: { code: 'authorization_required' } } })),
+      throwError(() => ({
+        status: 401,
+        error: { error: { code: 'authorization_required' } },
+      })),
     );
     h.component.create();
 
@@ -1477,7 +2014,10 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.create.mockReturnValue(
-      throwError(() => ({ status: 409, error: { error: { code: 'workflow_scope_required' } } })) as never,
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'workflow_scope_required' } },
+      })) as never,
     );
     h.component.create();
 
@@ -1493,14 +2033,21 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.connection.resolveOAuthRepository.mockReturnValue(
-      throwError(() => ({ status: 401, error: { error: { code: 'authorization_required' } } })),
+      throwError(() => ({
+        status: 401,
+        error: { error: { code: 'authorization_required' } },
+      })),
     );
-    const setItem = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
-      throw new DOMException('storage blocked', 'SecurityError');
-    });
+    const setItem = vi
+      .spyOn(sessionStorage, 'setItem')
+      .mockImplementation(() => {
+        throw new DOMException('storage blocked', 'SecurityError');
+      });
     h.component.create();
 
-    expect(h.component['formError']()).toContain('could not be saved for the GitHub redirect');
+    expect(h.component['formError']()).toContain(
+      'could not be saved for the GitHub redirect',
+    );
     expect(h.component['oauthStateHash']()).toBeUndefined();
     expect(h.component['oauthResumePending']()).toBe(false);
     expect(h.connection.startOAuth).not.toHaveBeenCalled();
@@ -1511,24 +2058,33 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.connection.resolveOAuthRepository.mockReturnValue(
-      throwError(() => ({ status: 401, error: { error: { code: 'authorization_required' } } })),
+      throwError(() => ({
+        status: 401,
+        error: { error: { code: 'authorization_required' } },
+      })),
     );
     let writes = 0;
     const originalSetItem = sessionStorage.setItem.bind(sessionStorage);
-    const setItem = vi.spyOn(sessionStorage, 'setItem').mockImplementation((key, value) => {
-      writes++;
-      if (writes === 4) throw new DOMException('storage blocked', 'SecurityError');
-      originalSetItem(key, value);
-    });
+    const setItem = vi
+      .spyOn(sessionStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        writes++;
+        if (writes === 4)
+          throw new DOMException('storage blocked', 'SecurityError');
+        originalSetItem(key, value);
+      });
     h.component.create();
     h.startResult.next({
-      authorizationURL: 'https://github.com/login/oauth/authorize?state=secure-state',
+      authorizationURL:
+        'https://github.com/login/oauth/authorize?state=secure-state',
     });
 
     await vi.waitFor(() => expect(writes).toBe(4));
     expect(h.component['isCreating']()).toBe(false);
     expect(h.component['oauthStateHash']()).toBeUndefined();
-    expect(h.component['formError']()).toContain('could not be saved for the GitHub redirect');
+    expect(h.component['formError']()).toContain(
+      'could not be saved for the GitHub redirect',
+    );
     setItem.mockRestore();
   });
 
@@ -1536,14 +2092,22 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.connection.resolveOAuthRepository.mockReturnValue(
-      throwError(() => ({ status: 401, error: { error: { code: 'authorization_required' } } })),
+      throwError(() => ({
+        status: 401,
+        error: { error: { code: 'authorization_required' } },
+      })),
     );
-    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
-    const authorizationURL = 'https://github.com/login/oauth/authorize?state=secure-state';
+    const assign = vi
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => undefined);
+    const authorizationURL =
+      'https://github.com/login/oauth/authorize?state=secure-state';
     h.component.create();
     h.startResult.next({ authorizationURL });
 
-    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(authorizationURL));
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(authorizationURL),
+    );
     const stored = sessionStorage.getItem('datatug:new-project:draft') ?? '';
     expect(stored).not.toContain('secure-state');
     expect(JSON.parse(stored)).toMatchObject({
@@ -1558,7 +2122,10 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.connection.resolveOAuthRepository.mockReturnValue(
-      throwError(() => ({ status: 401, error: { error: { code: 'authorization_required' } } })),
+      throwError(() => ({
+        status: 401,
+        error: { error: { code: 'authorization_required' } },
+      })),
     );
     h.component.create();
     h.userState.next({
@@ -1567,7 +2134,8 @@ describe('New project through authenticated common API', () => {
       record: { spaces: { space: { title: 'Other Space' } } },
     });
     h.startResult.next({
-      authorizationURL: 'https://github.com/login/oauth/authorize?state=secure-state',
+      authorizationURL:
+        'https://github.com/login/oauth/authorize?state=secure-state',
     });
 
     expect(h.component['oauthStateHash']()).toBeUndefined();
@@ -1579,14 +2147,24 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.connection.resolveOAuthRepository.mockReturnValue(
-      throwError(() => ({ status: 401, error: { error: { code: 'authorization_required' } } })),
+      throwError(() => ({
+        status: 401,
+        error: { error: { code: 'authorization_required' } },
+      })),
     );
     h.component.create();
-    h.startResult.error({ status: 503, error: { error: { code: 'unavailable' } } });
+    h.startResult.error({
+      status: 503,
+      error: { error: { code: 'unavailable' } },
+    });
 
-    expect(h.component['formError']()).toContain('not configured for this environment');
+    expect(h.component['formError']()).toContain(
+      'not configured for this environment',
+    );
     expect(h.component['isCreating']()).toBe(false);
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null')).toMatchObject({
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null'),
+    ).toMatchObject({
       actorID: 'actor',
       operationID: expect.any(String),
       oauthResumePending: false,
@@ -1617,7 +2195,12 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.component.create();
-    const status = new Subject<{ operationID: string; status: 'merged_ready'; projectID: string; setupPR: typeof created.setupPR }>();
+    const status = new Subject<{
+      operationID: string;
+      status: 'merged_ready';
+      projectID: string;
+      setupPR: typeof created.setupPR;
+    }>();
     h.createStatus.mockReturnValue(status as never);
 
     h.component['refreshSetupStatus']();
@@ -1626,7 +2209,11 @@ describe('New project through authenticated common API', () => {
       user: { uid: 'actor-b' },
       record: { spaces: { space: { title: 'Other Space' } } },
     });
-    status.next({ ...created, status: 'merged_ready', projectID: 'internal-id' });
+    status.next({
+      ...created,
+      status: 'merged_ready',
+      projectID: 'internal-id',
+    });
 
     expect(h.nav.goProject).not.toHaveBeenCalled();
     expect(h.component['setupStatus']()).toBeUndefined();
@@ -1637,7 +2224,11 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.component.create();
-    const status = new Subject<{ operationID: string; status: 'needs_review'; setupPR: typeof created.setupPR }>();
+    const status = new Subject<{
+      operationID: string;
+      status: 'needs_review';
+      setupPR: typeof created.setupPR;
+    }>();
     h.createStatus.mockReturnValue(status as never);
 
     h.component['refreshSetupStatus']();
@@ -1646,17 +2237,29 @@ describe('New project through authenticated common API', () => {
     expect(h.nav.goProject).not.toHaveBeenCalled();
     expect(h.component['setupStatus']()).toBe('needs_review');
     expect(h.component['isSetupLocked']()).toBe(true);
-    expect(h.component['setupStatusMessage']('needs_review')).toContain('could not be verified');
+    expect(h.component['setupStatusMessage']('needs_review')).toContain(
+      'could not be verified',
+    );
   });
 
   it('restores a submitted setup as locked while backend status is checked', async () => {
-    sessionStorage.setItem('datatug:new-project:draft', JSON.stringify({
-      actorID: 'actor', store: 'github', title: 'Project', githubFolder: 'datatug',
-      spaceID: 'space', spaceTitle: '', githubRepositoryURL: 'https://github.com/owner/repo',
-      ciEnabled: true, operationID: '33333333-3333-4333-8333-333333333333',
-      operationPayload: '{}', projectCreateSubmitted: true,
-      setupPR: { url: 'https://github.com/owner/repo/pull/42', number: 42 },
-    }));
+    sessionStorage.setItem(
+      'datatug:new-project:draft',
+      JSON.stringify({
+        actorID: 'actor',
+        store: 'github',
+        title: 'Project',
+        githubFolder: 'datatug',
+        spaceID: 'space',
+        spaceTitle: '',
+        githubRepositoryURL: 'https://github.com/owner/repo',
+        ciEnabled: true,
+        operationID: '33333333-3333-4333-8333-333333333333',
+        operationPayload: '{}',
+        projectCreateSubmitted: true,
+        setupPR: { url: 'https://github.com/owner/repo/pull/42', number: 42 },
+      }),
+    );
     const h = await harness(false, {}, true, true);
     h.fixture.detectChanges();
 
@@ -1672,13 +2275,29 @@ describe('New project through authenticated common API', () => {
   });
 
   it('waits to resume a successful OAuth draft until Firebase restores the matching actor', async () => {
-    sessionStorage.setItem('datatug:new-project:draft', JSON.stringify({
-      actorID: 'actor', store: 'github', title: 'Project', githubFolder: 'datatug',
-      spaceID: 'space', spaceTitle: '', githubRepositoryURL: 'https://github.com/owner/repo',
-      ciEnabled: true, operationID: '33333333-3333-4333-8333-333333333333',
-      operationPayload: JSON.stringify({ title: 'Project' }), oauthResumePending: true,
-    }));
-    const restored = await harness(false, { oauthResult: 'success' }, false, true, 'authenticating');
+    sessionStorage.setItem(
+      'datatug:new-project:draft',
+      JSON.stringify({
+        actorID: 'actor',
+        store: 'github',
+        title: 'Project',
+        githubFolder: 'datatug',
+        spaceID: 'space',
+        spaceTitle: '',
+        githubRepositoryURL: 'https://github.com/owner/repo',
+        ciEnabled: true,
+        operationID: '33333333-3333-4333-8333-333333333333',
+        operationPayload: JSON.stringify({ title: 'Project' }),
+        oauthResumePending: true,
+      }),
+    );
+    const restored = await harness(
+      false,
+      { oauthResult: 'success' },
+      false,
+      true,
+      'authenticating',
+    );
     restored.fixture.detectChanges();
     expect(restored.connection.resolveOAuthRepository).not.toHaveBeenCalled();
     restored.userState.next({
@@ -1687,7 +2306,10 @@ describe('New project through authenticated common API', () => {
       record: { spaces: { space: { title: 'My Space' } } },
     });
     await Promise.resolve();
-    expect(restored.connection.resolveOAuthRepository).toHaveBeenCalledWith('owner', 'repo');
+    expect(restored.connection.resolveOAuthRepository).toHaveBeenCalledWith(
+      'owner',
+      'repo',
+    );
     expect(restored.create).toHaveBeenCalledTimes(1);
   });
 
@@ -1698,7 +2320,10 @@ describe('New project through authenticated common API', () => {
       spaceID: 'space',
       billingIntent: 'personal_pro',
       github: { owner: 'owner', name: 'repo', folder: 'datatug' },
-      template: { id: 'demo-project-1', commit: '436350d41371103be11144ffa346c605f85e1342' },
+      template: {
+        id: 'demo-project-1',
+        commit: '436350d41371103be11144ffa346c605f85e1342',
+      },
       ciEnabled: true,
     });
     sessionStorage.setItem(
@@ -1723,7 +2348,10 @@ describe('New project through authenticated common API', () => {
 
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(h.create.mock.calls[0][0]).toMatchObject({ operationID });
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null').oauthResumePending).toBe(false);
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null')
+        .oauthResumePending,
+    ).toBe(false);
   });
 
   it('forwards Business-only callback intent and its purchased Space to GitHub project creation', async () => {
@@ -1818,7 +2446,10 @@ describe('New project through authenticated common API', () => {
     h.component.create();
     const request = h.create.mock.calls[0][0];
     const branchCallsAfterResolve = h.branches.mock.calls.length;
-    expect(JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null').resolvedCreateRequest).toEqual(request);
+    expect(
+      JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? 'null')
+        .resolvedCreateRequest,
+    ).toEqual(request);
     h.component.create();
     expect(h.create.mock.calls[1][0]).toEqual(request);
     expect(h.branches).toHaveBeenCalledTimes(branchCallsAfterResolve);
@@ -1831,7 +2462,10 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 403, error: { error: { code: 'repository_denied' } } })),
+      throwError(() => ({
+        status: 403,
+        error: { error: { code: 'repository_denied' } },
+      })),
     );
     h.component.create();
     const firstRequest = h.create.mock.calls[0][0] as CreateGithubProject;
@@ -1848,7 +2482,12 @@ describe('New project through authenticated common API', () => {
   it('explains a bounded private-source refusal and offers the CLI path', async () => {
     const h = await harness();
     h.select();
-    h.create.mockImplementationOnce(() => throwError(() => ({ status: 413, error: { error: { code: 'source_too_large' } } })));
+    h.create.mockImplementationOnce(() =>
+      throwError(() => ({
+        status: 413,
+        error: { error: { code: 'source_too_large' } },
+      })),
+    );
     h.component.create();
     expect(h.component['formError']()).toContain('DataTug CLI');
     expect(h.component['createNeedsSameOperationRetry']()).toBe(false);
@@ -1858,7 +2497,10 @@ describe('New project through authenticated common API', () => {
     const h = await harness();
     h.select();
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 409, error: { error: { code: 'workflow_conflict' } } })),
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'workflow_conflict' } },
+      })),
     );
     h.component.create();
     const firstRequest = h.create.mock.calls[0][0] as CreateGithubProject;
@@ -1866,23 +2508,39 @@ describe('New project through authenticated common API', () => {
     h.component.branchChanged('main');
     h.component.create();
 
-    expect((h.create.mock.calls[1][0] as CreateGithubProject).github).toMatchObject({
+    expect(
+      (h.create.mock.calls[1][0] as CreateGithubProject).github,
+    ).toMatchObject({
       branch: 'main',
       expectedBranchHead: 'main-head',
     });
-    expect((h.create.mock.calls[1][0] as CreateGithubProject).operationID).not.toBe(firstRequest.operationID);
+    expect(
+      (h.create.mock.calls[1][0] as CreateGithubProject).operationID,
+    ).not.toBe(firstRequest.operationID);
   });
   it('re-resolves the same branch and operation after typed not-found status without unlocking intent', async () => {
     const h = await harness();
     h.select();
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 409, error: { error: { code: 'conflict' } } })),
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'conflict' } },
+      })),
     );
     h.createStatus.mockReturnValue(
-      throwError(() => ({ status: 404, error: { error: { code: 'not_found' } } })) as never,
+      throwError(() => ({
+        status: 404,
+        error: { error: { code: 'not_found' } },
+      })) as never,
     );
     h.branches.mockReturnValue(
-      of({ branches: [{ name: 'main', head: 'main-head' }, { name: 'work', head: 'fresh-head' }], defaultBranch: 'main' }),
+      of({
+        branches: [
+          { name: 'main', head: 'main-head' },
+          { name: 'work', head: 'fresh-head' },
+        ],
+        defaultBranch: 'main',
+      }),
     );
     h.component.create();
     const firstRequest = h.create.mock.calls[0][0] as CreateGithubProject;
@@ -1893,27 +2551,56 @@ describe('New project through authenticated common API', () => {
     expect(h.component.branch()).toBe('work');
     h.component.create();
 
-    expect((h.create.mock.calls[1][0] as CreateGithubProject).github).toMatchObject({
+    expect(
+      (h.create.mock.calls[1][0] as CreateGithubProject).github,
+    ).toMatchObject({
       branch: 'work',
       expectedBranchHead: 'fresh-head',
     });
-    expect((h.create.mock.calls[1][0] as CreateGithubProject).operationID).toBe(firstRequest.operationID);
+    expect((h.create.mock.calls[1][0] as CreateGithubProject).operationID).toBe(
+      firstRequest.operationID,
+    );
   });
   it('keeps the original implicit default branch when the repository default changes during recovery', async () => {
     const h = await harness();
     h.select();
     h.component.branchChanged('');
     h.branches
-      .mockReturnValueOnce(of({ branches: [{ name: 'main', head: 'main-head' }], defaultBranch: 'main' }))
-      .mockReturnValueOnce(of({ branches: [{ name: 'main', head: 'fresh-main-head' }, { name: 'other', head: 'other-head' }], defaultBranch: 'other' }));
+      .mockReturnValueOnce(
+        of({
+          branches: [{ name: 'main', head: 'main-head' }],
+          defaultBranch: 'main',
+        }),
+      )
+      .mockReturnValueOnce(
+        of({
+          branches: [
+            { name: 'main', head: 'fresh-main-head' },
+            { name: 'other', head: 'other-head' },
+          ],
+          defaultBranch: 'other',
+        }),
+      );
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 409, error: { error: { code: 'conflict' } } })),
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'conflict' } },
+      })),
     );
     h.createStatus.mockReturnValue(
-      throwError(() => ({ status: 404, error: { error: { code: 'not_found' } } })) as never,
+      throwError(() => ({
+        status: 404,
+        error: { error: { code: 'not_found' } },
+      })) as never,
     );
     h.branches.mockReturnValue(
-      of({ branches: [{ name: 'main', head: 'fresh-main-head' }, { name: 'other', head: 'other-head' }], defaultBranch: 'other' }),
+      of({
+        branches: [
+          { name: 'main', head: 'fresh-main-head' },
+          { name: 'other', head: 'other-head' },
+        ],
+        defaultBranch: 'other',
+      }),
     );
 
     h.component.create();
@@ -1924,18 +2611,28 @@ describe('New project through authenticated common API', () => {
 
     const recovered = h.create.mock.calls[1][0] as CreateGithubProject;
     expect(recovered.operationID).toBe(firstRequest.operationID);
-    expect(recovered.github).toMatchObject({ branch: 'main', expectedBranchHead: 'fresh-main-head' });
+    expect(recovered.github).toMatchObject({
+      branch: 'main',
+      expectedBranchHead: 'fresh-main-head',
+    });
     expect(h.component.branch()).toBe('main');
   });
   it('rediscovers canonical pending inputs when the original request wins recovery status', async () => {
     const h = await harness();
     h.select();
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 409, error: { error: { code: 'conflict' } } })),
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'conflict' } },
+      })),
     );
     h.component.create();
-    h.createStatus.mockReturnValue(of({ ...created, status: 'initializing' }) as never);
-    h.pendingGithubProjectSetups.mockReturnValue(of({ setups: [pendingSetup], truncated: false }));
+    h.createStatus.mockReturnValue(
+      of({ ...created, status: 'initializing' }) as never,
+    );
+    h.pendingGithubProjectSetups.mockReturnValue(
+      of({ setups: [pendingSetup], truncated: false }),
+    );
 
     h.component.create();
 
@@ -1950,9 +2647,14 @@ describe('New project through authenticated common API', () => {
     h.component.create();
     const firstRequest = h.create.mock.calls[0][0] as CreateGithubProject;
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 409, error: { error: { code: 'workflow_conflict' } } })),
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'workflow_conflict' } },
+      })),
     );
-    h.createStatus.mockReturnValue(of({ ...created, status: 'initializing' }) as never);
+    h.createStatus.mockReturnValue(
+      of({ ...created, status: 'initializing' }) as never,
+    );
     h.component.create();
 
     h.component.branchChanged('main');
@@ -1972,10 +2674,15 @@ describe('New project through authenticated common API', () => {
     h.create.mockImplementationOnce(() => throwError(() => ({ status: 0 })));
     h.component.create();
     h.create.mockImplementationOnce(() =>
-      throwError(() => ({ status: 409, error: { error: { code: 'conflict' } } })),
+      throwError(() => ({
+        status: 409,
+        error: { error: { code: 'conflict' } },
+      })),
     );
     h.component.create();
-    h.createStatus.mockReturnValue(of({ ...created, status: 'closed_unmerged' }) as never);
+    h.createStatus.mockReturnValue(
+      of({ ...created, status: 'closed_unmerged' }) as never,
+    );
     h.component.create();
     expect(h.component['setupStatus']()).toBe('closed_unmerged');
 
@@ -2041,7 +2748,9 @@ describe('New project through authenticated common API', () => {
     restored.fixture.detectChanges();
     await restored.fixture.whenStable();
     expect(restored.component['setupStatus']()).toBe('pending_merge');
-    expect(restored.fixture.nativeElement.querySelector('[role="status"]')).toBeNull();
+    expect(
+      restored.fixture.nativeElement.querySelector('[role="status"]'),
+    ).toBeNull();
   });
   it('does not show saved-outcome guidance on an ordinary form', async () => {
     const h = await harness();
@@ -2061,10 +2770,16 @@ describe('New project through authenticated common API', () => {
     h.component.branchChanged('main');
     h.component.loadGithubRepos();
     expect(h.component.branch()).toBe('work');
-    expect(h.connection.oauthRepositories).toHaveBeenCalledTimes(repositoryCalls);
+    expect(h.connection.oauthRepositories).toHaveBeenCalledTimes(
+      repositoryCalls,
+    );
     const refresh = Array.from(
-      h.fixture.nativeElement.querySelectorAll('ion-button') as NodeListOf<HTMLElement>,
-    ).find((button) => button.textContent.includes('Refresh connected repositories')) as HTMLElement;
+      h.fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).find((button) =>
+      button.textContent.includes('Refresh connected repositories'),
+    ) as HTMLElement;
     expect((refresh as unknown as { disabled: boolean }).disabled).toBe(true);
 
     h.component.create();
@@ -2102,9 +2817,11 @@ describe('New project through authenticated common API', () => {
     // The restoring page reads the pre-branch-identity draft; serve it from the read, not a second write to storage.
     const legacyDraft = JSON.stringify(saved);
     const readStorage = sessionStorage.getItem.bind(sessionStorage);
-    const legacyRead = vi.spyOn(sessionStorage, 'getItem').mockImplementation((key: string) =>
-      key === 'datatug:new-project:draft' ? legacyDraft : readStorage(key),
-    );
+    const legacyRead = vi
+      .spyOn(sessionStorage, 'getItem')
+      .mockImplementation((key: string) =>
+        key === 'datatug:new-project:draft' ? legacyDraft : readStorage(key),
+      );
 
     const restored = await harness(false, {}, true, true);
     restored.fixture.detectChanges();
@@ -2114,7 +2831,9 @@ describe('New project through authenticated common API', () => {
 
     expect(restored.create).toHaveBeenCalledTimes(1);
     expect(restored.create.mock.calls[0][0]).toEqual(request);
-    expect((restored.create.mock.calls[0][0] as CreateGithubProject).operationID).toBe(request.operationID);
+    expect(
+      (restored.create.mock.calls[0][0] as CreateGithubProject).operationID,
+    ).toBe(request.operationID);
   });
   it('does not send the create mutation when persisting its in-flight lock fails', async () => {
     const h = await harness();
@@ -2123,7 +2842,8 @@ describe('New project through authenticated common API', () => {
     let writes = 0;
     vi.spyOn(sessionStorage, 'setItem').mockImplementation((key, value) => {
       writes++;
-      if (writes === 3) throw new DOMException('storage blocked', 'SecurityError');
+      if (writes === 3)
+        throw new DOMException('storage blocked', 'SecurityError');
       originalSetItem(key, value);
     });
 
@@ -2236,7 +2956,9 @@ describe('New project through authenticated common API', () => {
       'Project creation was denied',
     );
     expect(
-      h.fixture.nativeElement.querySelector('[data-testid=new-project-submit] ion-label').textContent,
+      h.fixture.nativeElement.querySelector(
+        '[data-testid=new-project-submit] ion-label',
+      ).textContent,
     ).toBe('Create new project');
   });
   it('does not let repository refresh invalidate an in-flight successful create', async () => {
@@ -2249,7 +2971,9 @@ describe('New project through authenticated common API', () => {
     h.component.create();
     expect(h.component['isCreating']()).toBe(true);
     h.component.loadGithubRepos();
-    expect(h.connection.oauthRepositories).toHaveBeenCalledTimes(repositoryCalls);
+    expect(h.connection.oauthRepositories).toHaveBeenCalledTimes(
+      repositoryCalls,
+    );
 
     pendingCreate.next(created);
     expect(h.component['isCreating']()).toBe(false);
@@ -2263,8 +2987,12 @@ describe('New project through authenticated common API', () => {
     h.fixture.detectChanges();
 
     const refresh = Array.from(
-      h.fixture.nativeElement.querySelectorAll('ion-button') as NodeListOf<HTMLElement>,
-    ).find((button) => button.textContent.includes('Refresh connected repositories')) as HTMLElement;
+      h.fixture.nativeElement.querySelectorAll(
+        'ion-button',
+      ) as NodeListOf<HTMLElement>,
+    ).find((button) =>
+      button.textContent.includes('Refresh connected repositories'),
+    ) as HTMLElement;
     expect((refresh as unknown as { disabled: boolean }).disabled).toBe(true);
   });
   it('does not render a direct provider repository-create/write flow', async () => {
@@ -2283,17 +3011,51 @@ describe('New project through authenticated common API', () => {
 });
 
 describe('isNewProjectFormValid', () => {
-  const complete = { title: 'My project', store: 'github' as const, signedIn: true, hasRepository: true, folderValid: true, hasSpace: true };
+  const complete = {
+    title: 'My project',
+    store: 'github' as const,
+    signedIn: true,
+    hasRepository: true,
+    folderValid: true,
+    hasSpace: true,
+  };
   it.each([
     ['a complete GitHub form', complete, true],
-    ['a Cloud form with a title', { ...complete, store: 'cloud' as const, hasRepository: false, hasSpace: false }, true],
+    [
+      'a Cloud form with a title',
+      {
+        ...complete,
+        store: 'cloud' as const,
+        hasRepository: false,
+        hasSpace: false,
+      },
+      true,
+    ],
     ['a short title', { ...complete, title: ' a ' }, false],
-    ['a title over 30 characters', { ...complete, title: 'x'.repeat(31) }, false],
+    [
+      'a title over 30 characters',
+      { ...complete, title: 'x'.repeat(31) },
+      false,
+    ],
     ['no repository', { ...complete, hasRepository: false }, false],
     ['an invalid folder', { ...complete, folderValid: false }, false],
     ['no Space', { ...complete, hasSpace: false }, false],
-    ['signed out on GitHub: the title alone, so Create can ask for sign-in', { ...complete, signedIn: false, hasRepository: false, folderValid: false, hasSpace: false }, true],
-    ['signed out with no title', { ...complete, signedIn: false, title: '' }, false],
+    [
+      'signed out on GitHub: the title alone, so Create can ask for sign-in',
+      {
+        ...complete,
+        signedIn: false,
+        hasRepository: false,
+        folderValid: false,
+        hasSpace: false,
+      },
+      true,
+    ],
+    [
+      'signed out with no title',
+      { ...complete, signedIn: false, title: '' },
+      false,
+    ],
   ])('%s → %s', (_name, form, valid) => {
     expect(isNewProjectFormValid(form)).toBe(valid);
   });
@@ -2307,7 +3069,13 @@ describe('Cancel after an unconfirmed Cloud create', () => {
     h.component.create();
     const commandID = h.createCloud.mock.calls[0][0].commandID;
     h.component.cancel();
-    const draft = JSON.parse(sessionStorage.getItem('datatug:new-project:draft') ?? '{}');
-    expect(draft).toMatchObject({ cloudCommandID: commandID, cloudRetryLocked: true, title: 'My first project' });
+    const draft = JSON.parse(
+      sessionStorage.getItem('datatug:new-project:draft') ?? '{}',
+    );
+    expect(draft).toMatchObject({
+      cloudCommandID: commandID,
+      cloudRetryLocked: true,
+      title: 'My first project',
+    });
   });
 });

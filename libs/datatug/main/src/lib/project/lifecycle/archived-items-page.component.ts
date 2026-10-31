@@ -27,6 +27,10 @@ import {
   IonInput,
   IonSpinner,
   IonTitle,
+  IonSegment,
+  IonSegmentButton,
+  IonSelect,
+  IonSelectOption,
   IonToolbar,
   ViewWillEnter,
 } from '@ionic/angular';
@@ -69,6 +73,10 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
     IonInput,
     IonSpinner,
     IonTitle,
+    IonSegment,
+    IonSegmentButton,
+    IonSelect,
+    IonSelectOption,
     IonToolbar,
   ],
   styles: `
@@ -98,10 +106,10 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
         <ion-buttons slot="start"
           ><ion-back-button [defaultHref]="overviewHref()" /><ion-menu-button
         /></ion-buttons>
-        <ion-title>Archive</ion-title>
+        <ion-title>Project items</ion-title>
         <ion-buttons slot="end"
           ><ion-button
-            aria-label="Refresh archived items"
+            aria-label="Refresh project items"
             (click)="reload()"
             [disabled]="loading() || !!managing()"
             ><ion-icon
@@ -114,12 +122,13 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
       ><sneat-datatug-page-content>
         <ion-card>
           <ion-item-divider color="light"
-            ><ion-label>Project archive</ion-label></ion-item-divider
+            ><ion-label>Project items</ion-label></ion-item-divider
           >
           <ion-card-content
             ><p>
-              Archived items stay in this project and keep their references and
-              history. Manage an item to review its usage and restore it.
+              Archive hides items from active lists while preserving references,
+              access and execution. Select Archived to restore an item. Manage
+              any item to review its available actions.
             </p>
             @if (demo()) {
               <p>
@@ -134,11 +143,41 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
         </ion-card>
         <ion-card>
           <ion-item-divider color="light"
-            ><ion-label>Archived content</ion-label></ion-item-divider
+            ><ion-label>{{
+              archived() ? 'Archived content' : 'Active content'
+            }}</ion-label></ion-item-divider
           >
+          <ion-segment
+            aria-label="Item visibility"
+            [value]="archived() ? 'archived' : 'active'"
+            (ionChange)="selectVisibility($event.detail.value)"
+          >
+            <ion-segment-button value="active"
+              ><ion-label>Active</ion-label></ion-segment-button
+            >
+            <ion-segment-button value="archived"
+              ><ion-label>Archived</ion-label></ion-segment-button
+            >
+          </ion-segment>
+          <ion-item>
+            <ion-select
+              label="Item type"
+              [value]="kind()"
+              (ionChange)="kind.set($event.detail.value || '')"
+              interface="popover"
+            >
+              <ion-select-option value="">All types</ion-select-option>
+              @for (entry of kinds(); track entry.kind) {
+                <ion-select-option [value]="entry.kind">{{
+                  entry.label
+                }}</ion-select-option>
+              }
+            </ion-select>
+          </ion-item>
           @if (loading()) {
             <p class="status" role="status">
-              <ion-spinner name="dots" /> Loading archived items…
+              <ion-spinner name="dots" /> Loading
+              {{ archived() ? 'archived' : 'active' }} items…
             </p>
           } @else if (error()) {
             <div class="status" role="alert">
@@ -148,16 +187,17 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
           } @else if (catalog()) {
             @if (!catalog()?.complete) {
               <p class="status" role="status">
-                Project usage is not fully verified. Item actions stay
-                unavailable until all retained references can be checked.
+                The full reference inventory is unavailable. Permanent deletion
+                stays disabled; supported Archive and Restore actions preserve
+                references, access and execution.
               </p>
             }
             @if (catalog()?.items?.length) {
               <ion-item lines="none"
                 ><ion-input
                   type="search"
-                  aria-label="Filter archived items"
-                  placeholder="Filter archived items"
+                  aria-label="Filter project items"
+                  placeholder="Search by title or ID"
                   [clearInput]="true"
                   [value]="filter()"
                   (ionInput)="filter.set($event.detail.value || '')"
@@ -178,7 +218,7 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
                         slot="end"
                         fill="clear"
                         [attr.aria-label]="
-                          'Manage archived ' +
+                          'Manage ' +
                           item.ref?.kind +
                           ': ' +
                           (item.title || item.ref?.id)
@@ -192,18 +232,20 @@ import { ProjectLifecycleService } from './project-lifecycle.service';
                 } @empty {
                   <ion-item
                     ><ion-label
-                      >No archived items match your filter.</ion-label
+                      >No {{ archived() ? 'archived' : 'active' }} items match
+                      your filter.</ion-label
                     ></ion-item
                   >
                 }
               </ion-list>
             } @else {
               <p class="status">
-                No archived items are visible in this project.
+                No {{ archived() ? 'archived' : 'active' }} items are visible in
+                this project.
               </p>
             }
           } @else {
-            <p class="status">Open a project to view its archived items.</p>
+            <p class="status">Open a project to manage its items.</p>
           }
           @if (manageError()) {
             <p class="status" role="alert">{{ manageError() }}</p>
@@ -241,11 +283,25 @@ export class ArchivedItemsPageComponent implements OnDestroy, ViewWillEnter {
   readonly manageError = signal('');
   readonly managing = signal('');
   readonly filter = signal('');
+  readonly archived = signal(true);
+  readonly kind = signal('');
+  readonly kinds = computed(() =>
+    [
+      ...new Set(
+        (this.catalog()?.items ?? [])
+          .map((item) => item.ref?.kind)
+          .filter((kind): kind is string => !!kind),
+      ),
+    ]
+      .sort()
+      .map((kind) => ({ kind, label: lifecycleGroupLabel(kind) })),
+  );
   readonly groups = computed(() => {
     const filter = this.filter().trim().toLocaleLowerCase();
     const groups = new Map<string, ProjectUsageItem[]>();
     for (const item of this.catalog()?.items ?? []) {
       const kind = item.ref?.kind || '';
+      if (this.kind() && this.kind() !== kind) continue;
       if (
         filter &&
         ![item.title, item.ref?.id, lifecycleGroupLabel(kind)].some((text) =>
@@ -268,7 +324,8 @@ export class ArchivedItemsPageComponent implements OnDestroy, ViewWillEnter {
       .sort((a, b) => a.label.localeCompare(b.label));
   });
   private generation = 0;
-  private readonly catalogCurrent = signal<(() => boolean) | undefined>(undefined);
+  private readonly catalogCurrent = signal<(() => boolean) | undefined>(undefined,
+  );
   private disposed = false;
   private request?: Subscription;
   private readonly refresh = signal(0);
@@ -278,11 +335,14 @@ export class ArchivedItemsPageComponent implements OnDestroy, ViewWillEnter {
       : undefined;
   }
   constructor() {
+    if (this.router.url.split('?')[0].endsWith('/items'))
+      this.archived.set(false);
     effect(() => {
       const ref = this.ref(),
         environment = this.environment()?.id;
       const actor = this.account()?.user?.uid,
         security = this.securityContext(ref);
+      const archived = this.archived();
       this.refresh();
       const generation = ++this.generation;
       this.request?.unsubscribe();
@@ -301,13 +361,15 @@ export class ArchivedItemsPageComponent implements OnDestroy, ViewWillEnter {
         actor === this.account()?.user?.uid &&
         security === this.securityContext(this.ref());
       this.request = this.api
-        .lifecycleCatalog(ref, true, environment ? { environment } : undefined)
+        .lifecycleCatalog(ref,
+          archived, environment ? { environment } : undefined,
+        )
         .subscribe({
           next: (catalog) => {
             if (!current()) return;
-            if (!validLifecycleCatalog(catalog, true)) {
+            if (!validLifecycleCatalog(catalog, archived)) {
               this.error.set(
-                'The archive response could not be verified. Refresh to try again.',
+                'The project items response could not be verified. Refresh to try again.',
               );
               this.loading.set(false);
               return;
@@ -319,13 +381,19 @@ export class ArchivedItemsPageComponent implements OnDestroy, ViewWillEnter {
           error: () => {
             if (current()) {
               this.error.set(
-                'Archived items are unavailable for this connection. Check project permissions and whether the server supports verified project usage.',
+                `${archived ? 'Archived' : 'Active'} items are unavailable for this connection. Check project permissions and whether the server supports project item management.`,
               );
               this.loading.set(false);
             }
           },
         });
     });
+  }
+  selectVisibility(value: unknown): void {
+    if (this.managing() || !['active', 'archived'].includes(String(value)))
+      return;
+    this.kind.set('');
+    this.archived.set(value === 'archived');
   }
   reload(): void {
     if (!this.managing()) this.refresh.update((value) => value + 1);
@@ -355,7 +423,8 @@ export class ArchivedItemsPageComponent implements OnDestroy, ViewWillEnter {
       actor = this.account()?.user?.uid,
       security = this.securityContext(ref);
     const current = () =>
-      loaded === this.catalogCurrent() && loaded() &&
+      loaded === this.catalogCurrent() &&
+      loaded() &&
       !this.disposed &&
       generation === this.generation &&
       equalProjectRef(ref, this.ref()) &&

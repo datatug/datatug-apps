@@ -51,6 +51,7 @@ import { addIcons } from 'ionicons';
 import {
   briefcaseOutline,
   archiveOutline,
+  listOutline,
   chatbubblesOutline,
   idCardOutline,
   playCircleOutline,
@@ -59,6 +60,7 @@ import {
 
 addIcons({
   archiveOutline,
+  listOutline,
   briefcaseOutline,
   chatbubblesOutline,
   idCardOutline,
@@ -199,6 +201,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       icon: 'home-outline',
     },
     ...ProjectMenuTopComponent.sortProjectPages([
+      { path: 'items', title: 'Project items', icon: 'list-outline' },
       { path: 'archived', title: 'Archived items', icon: 'archive-outline' },
       { path: 'quick-search', title: 'Quick Search', icon: 'search-outline' },
       { path: 'data-models', title: 'Data models', icon: 'layers-outline' },
@@ -388,6 +391,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       (this.metadataOnly() &&
         ![
           'overview',
+          'items',
           'archived',
           'quick-search',
           'queries',

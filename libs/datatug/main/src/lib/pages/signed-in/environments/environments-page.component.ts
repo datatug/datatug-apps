@@ -329,7 +329,7 @@ export class EnvironmentsPageComponent {
       .subscribe((view) => {
         if (!view) return;
         this.state.set('state' in view ? view.state : undefined);
-        this.environments.set(view.items);
+        this.environments.set(view.items.filter(environment => !environment.archived));
         this.reason.set(('reason' in view && view.reason) || '');
         if ('state' in view && view.state)
           void this.restore(view.state, this.generation);
@@ -346,7 +346,7 @@ export class EnvironmentsPageComponent {
       const view = await firstValueFrom(this.service.view(ref, () => this.assets.legacyEnvironments(ref)));
       if (generation !== this.generation) return;
       this.state.set(view.state);
-      this.environments.set(view.items);
+      this.environments.set(view.items.filter(environment => !environment.archived));
       this.reason.set(view.reason || '');
       this.service.changed(ref);
     } catch {

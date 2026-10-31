@@ -133,7 +133,7 @@ export class EnvironmentPageComponent {
   });
   readonly presentation = computed(() => environmentPresentation(this.env() ?? {id: this.envId()}));
   readonly connections = computed(() =>
-    Object.entries(this.env()?.connections || {}),
+    Object.entries(this.env()?.connections || {}).filter(([, connection]) => !connection.archived),
   );
   private generation = 0;
   protected readonly canManage = computed(() => !!this.env() && this.env()?.id === this.envId() && this.loadedIdentity() === this.readIdentity());

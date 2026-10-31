@@ -80,6 +80,7 @@ const isGithubStoreId = (storeId: string): boolean =>
   storeId === STORE_ID_GITHUB_COM || storeId === STORE_TYPE_GITHUB;
 
 interface ProjectConnectionSource {
+  readonly archived?: boolean;
   readonly id?: string;
   readonly dataset?: string;
   readonly storage?: string;
@@ -798,7 +799,7 @@ export class ServersPageComponent implements OnDestroy {
         next: (catalog) => {
           if (epoch !== this.loadEpoch || request !== this.catalogRequest)
             return;
-          this.catalogSources.set(catalog?.connections ?? []);
+          this.catalogSources.set((catalog?.connections ?? []).filter(connection => !connection.archived));
         },
         error: () => {
           if (epoch !== this.loadEpoch || request !== this.catalogRequest)
