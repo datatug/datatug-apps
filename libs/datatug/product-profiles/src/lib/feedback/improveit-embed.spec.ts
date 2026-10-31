@@ -13,12 +13,17 @@ const windows: BrowserWindow[] = [];
 function setup(
   url = 'https://datatug.app/sql/#s=private',
   eligible: () => boolean = () => true,
+  localFrames = false,
 ) {
   const browser = new BrowserWindow({
     url,
     settings: {
       disableJavaScriptFileLoading: true,
-      disableIframePageLoading: true,
+      disableIframePageLoading: !localFrames,
+      enableIframePageLoading: localFrames,
+      fetch: {
+        interceptor: { beforeAsyncRequest: () => new Promise(() => undefined) },
+      },
     },
   });
   windows.push(browser);
@@ -87,7 +92,7 @@ function setup(
     pending.dispatchEvent(new browser.Event('load') as unknown as Event);
     return host;
   };
-  return { win, doc, embed, ready, failed, script, load, roots };
+  return { browser, win, doc, embed, ready, failed, script, load, roots };
 }
 
 afterEach(() => {
@@ -279,11 +284,11 @@ it('detaches a completed download when its owner is destroyed or enters a protec
   expect(host?.isConnected).toBe(false);
 });
 it('retries only after an explicit request, deduplicates concurrent attempts, then initializes the actual script', () => {
-  const { embed, script, doc, failed, load, ready } = setup();
+  const { browser, embed, script, doc, failed, load, ready } = setup();
   embed.setEnabled(true);
   embed.open();
   const first = script();
-  first?.dispatchEvent(new Event('error'));
+  first?.dispatchEvent(new browser.Event('error') as unknown as Event);
   expect(failed).toHaveBeenLastCalledWith(true);
   expect(first?.isConnected).toBe(false);
   embed.setEnabled(false);
@@ -429,4 +434,70 @@ it('fails closed when the live eligibility callback throws', () => {
   embed.setEnabled(true);
   embed.open();
   expect(script()).toBeNull();
+});
+
+it('uses the local frame transport without a script/global and rejects a mixed SDK claim', () => {
+  const f = setup(undefined, undefined, true),
+    status = vi.fn();
+  const local = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    { ...config, transport: 'local-frame' },
+    vi.fn(),
+    vi.fn(),
+    status,
+  );
+  local.setEnabled(true);
+  expect(f.doc.querySelector('iframe,script,[data-improveit-host]')).toBeNull();
+  f.embed.setEnabled(true); // A different transport cannot claim the document.
+  expect(f.script()).toBeNull();
+  const trigger = f.doc.createElement('button');
+  f.doc.body.append(trigger);
+  local.setTheme('dark');
+  local.open(trigger);
+  const frame = f.roots[0].querySelector('iframe')!;
+  expect(new URL(frame.src).searchParams.get('theme')).toBe('dark');
+  expect(f.script()).toBeNull();
+  expect(f.win.ImproveIt).toBeUndefined();
+  local.setEnabled(false);
+  expect(frame.isConnected).toBe(false);
+  expect(f.doc.querySelector('[data-improveit-host]')).toBeNull();
+  local.setEnabled(true);
+  expect(f.roots[0].querySelector('iframe')).toBeNull();
+  local.destroy();
+  f.embed.destroy();
+});
+
+it('fences a local pending frame and focus-triggered interruption before dispatching init', () => {
+  const f = setup(undefined, undefined, true);
+  const local = new ImproveItEmbed(
+    f.doc,
+    f.win,
+    { ...config, transport: 'local-frame' },
+    vi.fn(),
+  );
+  const trigger = f.doc.createElement('button');
+  f.doc.body.append(trigger);
+  local.setEnabled(true);
+  trigger.addEventListener('focus', () => local.cancel(), { once: true });
+  local.open(trigger);
+  expect(f.roots[0].querySelector('iframe')).toBeNull();
+  local.setEnabled(true);
+  local.open(trigger);
+  const frame = f.roots[0].querySelector('iframe')!;
+  const source = frame.contentWindow;
+  const post = vi.spyOn(source!, 'postMessage');
+  local.cancel();
+  local.setEnabled(true);
+  f.win.dispatchEvent(
+    new f.browser.MessageEvent('message', {
+      origin: 'https://improveit.now',
+      source: source as never,
+      data: { type: 'improveit:ready' },
+    }) as unknown as Event,
+  );
+  expect(post).not.toHaveBeenCalled();
+  expect(frame.isConnected).toBe(false);
+  expect(f.roots[0].querySelector('dialog')?.open).toBe(false);
+  local.destroy();
 });

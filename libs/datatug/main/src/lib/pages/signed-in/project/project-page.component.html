@@ -37,6 +37,7 @@
     <sneat-datatug-project-clone-source
       [source]="project()?.summary?.cloneSource"
     />
+    <sneat-datatug-graph-actions [projectRef]="project()?.ref" />
     <sneat-datatug-shared-evidence-link [projectRef]="project()?.ref" />
     <!-- Instant suggestions as the person types; the query resets when the project changes (setProjRef). -->
     <sneat-datatug-project-quick-search-box

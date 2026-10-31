@@ -237,6 +237,11 @@ describe('row links', () => {
     ).toEqual(widget(good));
   });
 
+  it('a project card keeps a link to a query of another project', () => {
+    const link = { queryId: '{query}', projectId: '{project}', storeId: 'github.com' };
+    expect(validateProjectCard({ id: 'c', title: 'C', widget: widget(link) }).widget).toEqual(widget(link));
+  });
+
   it('a hosted board widget refuses one', () => {
     expect(() => validateHostedWidget(widget(good) as never, 0)).toThrow();
   });
@@ -244,6 +249,17 @@ describe('row links', () => {
   it.each([
     [{}],
     [{ boardId: 'b', extra: 1 }],
+    [{ boardId: 'b', queryId: 'q' }],
+    [{ queryId: 'q', projectId: '' }],
+    [{ queryId: 'q', storeId: '' }],
+    [{ queryId: 'q', storeId: 1 }],
+    [{ queryId: 1 }],
+    [{ boardId: null, queryId: 'q' }],
+    [{ boardId: 'b', queryId: null }],
+    [{ boardId: 'b', projectId: null }],
+    [{ boardId: 'b', storeId: null }],
+    [{ boardId: '', queryId: 'q' }],
+    [{ boardId: 'b', queryId: '' }],
     [{ boardId: 'b', parameters: {} }],
     [{ boardId: 'b', parameters: [{ column: 'c' }] }],
     [{ boardId: 'b', parameters: [{ id: 'p' }] }],

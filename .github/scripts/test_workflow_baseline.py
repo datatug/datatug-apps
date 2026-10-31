@@ -274,14 +274,14 @@ class WorkflowCancellationTest(unittest.TestCase):
         jobs, source = self.jobs()
         ordinary = " && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false'"
         expected = {name: ordinary for name in (
-            "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-query-mobile",
+            "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-fiddle-feedback", "e2e-query-mobile",
             "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "deploy-gate", "journey", "e2e-browser-providers",
         )}
         expected.update({"build": "", "test": "", "test-main": "", "test-main-isolated": "",
             "e2e-cloud-logs": " && needs.preflight.outputs.e2e != 'false'",
             "e2e-first-cloud-project": " && needs.preflight.outputs.e2e != 'false'",
             "agent-links": " && vars.DATATUG_LINKS_CLI_REF != '' && needs.preflight.outputs.e2e != 'false'"})
-        self.assertEqual(len(expected), 18)
+        self.assertEqual(len(expected), 19)
         for name, suffix in expected.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    if: (.+)$", jobs[name], re.MULTILINE),
@@ -308,7 +308,7 @@ class WorkflowCancellationTest(unittest.TestCase):
         gate = jobs["deploy-gate"]
         needs = gate.split("    needs:\n", 1)[1].split("    steps:\n", 1)[0]
         self.assertEqual(set(re.findall(r"^      - ([a-z0-9-]+)$", needs, re.MULTILINE)), {
-            "preflight", "build", "test", "test-main", "test-main-isolated", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock",
+            "preflight", "build", "test", "test-main", "test-main-isolated", "e2e-checkout", "e2e-app", "e2e-app-gates", "e2e-querydock", "e2e-fiddle-feedback",
             "e2e-query-mobile", "e2e-demo-sqlite", "e2e-challenges", "e2e-demo-handoff", "journey",
             "agent-links", "e2e-cloud-logs", "e2e-browser-providers",
         })

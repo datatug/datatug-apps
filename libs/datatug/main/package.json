@@ -11,7 +11,6 @@
     "@dalgo/core": "*",
     "@dalgo/firestore": "*",
     "@dalgo/indexeddb": "*",
-    "@dalgo/ovdb": "*",
     "@dalgo/sqlite-wasm": "*",
     "@dalgo/sqlite-sql": "*",
     "@openvaultdb/inprocess": "*",
@@ -61,7 +60,8 @@
     "firebase": ">=13.0.0 <14.0.0",
     "vitest": "^5.0.0",
     "ajv": "8.20.0",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "@openvaultdb/client": "*"
   },
   "sideEffects": false
 }

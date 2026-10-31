@@ -1,3 +1,6 @@
+import { GraphTableDetailsComponent } from '../../codegrapher/graph-table-details.component';
+import { GraphActionsComponent } from '../../codegrapher/graph-actions.component';
+import { descriptorTables, StorageGraphInput } from '../../codegrapher/graph-projection';
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -8,7 +11,7 @@ import { DatatugNavContextService } from '../../services/nav/datatug-nav-context
 import { DatatugNavService } from '../../services/nav/datatug-nav.service';
 import { ProjectService } from '../../services/project/project.service';
 import { QueryEditorStateService } from '../../queries/query-editor-state-service';
-import { projectPageHref, projectRouterCommands } from '../../nav/project-page-href';
+import { projectPageHref, projectRouterCommands, withQuery } from '../../nav/project-page-href';
 import { OvdbDatabaseBrowserComponent } from '../../ovdb/ovdb-database-browser.component';
 import type { OvdbConnection } from '../../ovdb/ovdb-connection';
 import { openProjectDatabase, projectDatabaseTableQuery } from './project-database';
@@ -20,7 +23,7 @@ import { ellipsisVertical } from 'ionicons/icons';
 @Component({
   selector: 'sneat-datatug-project-database',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonMenuButton, IonTitle, IonToolbar, OvdbDatabaseBrowserComponent],
+  imports: [GraphTableDetailsComponent, GraphActionsComponent, RouterLink, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonMenuButton, IonTitle, IonToolbar, OvdbDatabaseBrowserComponent],
   styles: ['ion-button { min-width: 44px; min-height: 44px; }'],
   template: `
     <ion-header><ion-toolbar color="light">
@@ -35,14 +38,18 @@ import { ellipsisVertical } from 'ionicons/icons';
       @if (managementError()) { <p role="alert" class="ion-padding">{{ managementError() }}</p> }
       @if (loading()) { <p role="status" class="ion-padding">Opening database…</p> }
       @if (error()) { <div class="ion-padding"><p role="alert">{{ error() }}</p><ion-button (click)="load()">Retry</ion-button></div> }
+      @if (graphStorage(); as storage) { <sneat-datatug-graph-actions [projectRef]="projectRef()" [storage]="storage" /> }
       @if (connection(); as connection) {
-        <sneat-datatug-ovdb-database-browser [connection]="connection" [basePath]="basePath()" [table]="table()" [navigationQuery]="navigationQuery()" statusText="Public database" />
+        @if (graphTableRequested()) { @if (graphTable(); as metadata) { <sneat-datatug-graph-table-details [table]="metadata" /> } @else { <p role="alert">This exact table is unavailable in the selected schema.</p> } } @else { <sneat-datatug-ovdb-database-browser [connection]="connection" [basePath]="basePath()" [table]="table()" [navigationQuery]="navigationQuery()" statusText="Public database" /> }
       }
     </ion-content>`,
 })
 export class ProjectDatabaseComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly project = toSignal(inject(DatatugNavContextService).currentProject);
+  private readonly graphQuery = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  readonly graphTable = computed(() => this.graphQuery().has('schema') && this.table() ? this.graphStorage()?.tables.find(table => table.name === this.table() && table.schema === this.graphQuery().get('schema')) : undefined);
+  readonly graphTableRequested = computed(() => this.graphQuery().has('schema') && !!this.table());
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   private readonly projects = inject(ProjectService);
   private readonly editor = inject(QueryEditorStateService);
@@ -60,6 +67,26 @@ export class ProjectDatabaseComponent {
   private abort?: AbortController;
   private generation = 0;
   readonly connection = signal<OvdbConnection | undefined>(undefined);
+  readonly projectRef = computed(() => this.project()?.ref);
+  readonly graphStorage = computed<StorageGraphInput | undefined>(() => {
+    const ref = this.projectRef(),
+      connection = this.connection();
+    if (!ref || !connection) return undefined;
+    return {
+      metadataToken: connection.descriptor,
+      source: connection.id,
+      environment: this.graphQuery().get('env') || '',
+      catalog: connection.databaseId,
+      name: connection.title,
+      tables: descriptorTables(connection.descriptor),
+      tableHref: (_schema, name) =>
+        new URL(
+          withQuery(projectPageHref(ref, ['database', this.params().get('databaseId') ?? '', 'table', name]), new URLSearchParams({schema: _schema, env: this.graphQuery().get('env') ?? ''}).toString()),
+          'https://datatug.app',
+        ).href,
+    };
+  });
+
   readonly error = signal<string | undefined>(undefined);
   readonly loading = signal(false);
   readonly table = computed(() => this.params().get('table') ?? undefined);

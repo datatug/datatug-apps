@@ -300,6 +300,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'entity',
   'env',
   'environments',
+  'graph-source',
   'incidents',
   'invoice-explorer',
   'invoice-overview',

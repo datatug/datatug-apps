@@ -9,8 +9,10 @@ it('keeps the Fiddle injector minimal and wraps the existing local workspace', (
   );
   expect(entry).toContain('<datatug-fiddle-root />');
   expect(entry).toContain("screen: 'datatug-fiddle'");
+  expect(entry).toContain("transport: 'local-frame'");
+  expect(entry).toContain('[theme]="feedbackTheme()"');
   expect(bootstrap + entry).not.toMatch(
-    /provideRouter|provideHttpClient|provideAnalytics|provideSentry|Firestore|withInterceptors|location\.|document\.title|window\./,
+    /provideRouter|provideHttpClient|provideAnalytics|provideSentry|Firestore|withInterceptors|location\.|document\.title|window\.|ThemeService|@datatug\/query-ui\/theme/,
   );
 });
 it('does not gate the root feedback launcher on checkout while preserving the menu gate', () => {
