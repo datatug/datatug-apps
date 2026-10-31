@@ -126,6 +126,7 @@ describe('local board creation flow', () => {
     expect(h.c.capabilityReady()).toBe(false);
     await h.c.create();
     expect(h.createNewBoard).not.toHaveBeenCalled();
+    await h.fixture.whenStable();
     expect(h.fixture.nativeElement.textContent).toContain('Update and restart the DataTug CLI');
     expect(h.fixture.nativeElement.textContent).not.toContain('guardedBoardCreate');
     const create = Array.from(h.fixture.nativeElement.querySelectorAll('ion-button') as NodeListOf<HTMLElement>).find((button) => button.textContent?.includes('Create board')) as HTMLButtonElement;
