@@ -107,6 +107,33 @@ class BrowserProviderLaneContractTest(unittest.TestCase):
         self.assertIn("== success", gate_step)
 
 
+class FiddleFeedbackLaneContractTest(unittest.TestCase):
+    def test_live_acceptance_reuses_the_real_production_bundle(self) -> None:
+        job = job_block(WORKFLOW.read_text(encoding="utf-8"), "e2e-fiddle-feedback")
+        self.assertIn("needs: [preflight, app-bundle-production]", job)
+        self.assertIn("name: datatug-app-production", job)
+        self.assertIn("path: dist/apps/datatug-app", job)
+        self.assertNotIn("nx run datatug-app:build", job)
+        self.assertIn("DATATUG_FIDDLE_FEEDBACK_LIVE: '1'", job)
+        self.assertIn("for browser in chromium webkit", job)
+        self.assertIn("run.mjs feedback.spec.ts", job)
+        for flag in ("--workers=1", "--retries=0", "--forbid-only"):
+            self.assertIn(flag, job)
+        self.assertNotIn("continue-on-error", job)
+
+    def test_skipped_acceptance_cannot_pass_the_release_gate(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = job_block(text, "e2e-fiddle-feedback")
+        self.assertIn("PLAYWRIGHT_JSON_OUTPUT_NAME", job)
+        self.assertIn("stats['expected'] >= 1", job)
+        self.assertIn("('unexpected', 'flaky', 'skipped')", job)
+        gate = job_block(text, "deploy-gate")
+        self.assertIn("      - e2e-fiddle-feedback\n", gate)
+        loop = re.search(r"for lane in ([^;]+); do", gate)
+        self.assertIsNotNone(loop)
+        self.assertIn("e2e-fiddle-feedback", loop.group(1).split())
+
+
 class OneWorkflowOnMergeTest(unittest.TestCase):
     def test_only_ci_starts_from_a_merge_to_main(self) -> None:
         for path in WORKFLOW.parent.glob("*.yml"):

@@ -1387,6 +1387,72 @@ jobs:
           retention-days: 7
 
   # QueryDock's browser and Worker contracts have their own unchanged 30-minute budget.
+  # Exercise the real read-only composer on the genuine production app bundle.
+  e2e-fiddle-feedback:
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    needs: [preflight, app-bundle-production]
+    permissions:
+      actions: read
+      contents: read
+    env:
+      NODE_OPTIONS: --max-old-space-size=2048
+    steps:
+      - name: Require successful preflight and production build
+        run: test '${{ needs.preflight.result }}' = success && { test '${{ needs.app-bundle-production.result }}' = success || test '${{ needs.preflight.outputs.mode }}' = metadata-only; }
+      - name: Docs-only or already verified; application checks not applicable
+        if: needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'metadata-only'
+        run: echo 'Docs-only change or verdict reused from the pull request; application checks not applicable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Checkout repository
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/pnpm
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+      - name: Install Playwright browsers
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: ./.github/actions/playwright-install
+        with:
+          browsers: chromium webkit
+      - name: Download the verified production bundle
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: datatug-app-production
+          path: dist/apps/datatug-app
+      - name: Exercise the real read-only feedback frame in both engines
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        env:
+          DATATUG_FIDDLE_FEEDBACK_LIVE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p coverage/apps/datatug-fiddle-feedback-e2e
+          for browser in chromium webkit; do
+            DATATUG_FIDDLE_E2E_ARTIFACTS="$GITHUB_WORKSPACE/coverage/apps/datatug-fiddle-feedback-e2e/$browser" \
+            PLAYWRIGHT_JSON_OUTPUT_NAME="$GITHUB_WORKSPACE/coverage/apps/datatug-fiddle-feedback-e2e/$browser.json" \
+              node apps/datatug-app/fiddle-e2e/run.mjs feedback.spec.ts --browser="$browser" --workers=1 --retries=0 --forbid-only --reporter=list,json
+          done
+      - name: Require actual execution without skipped feedback cases
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for browser in ('chromium', 'webkit'):
+              report = Path('coverage/apps/datatug-fiddle-feedback-e2e') / (browser + '.json')
+              stats = json.loads(report.read_text())['stats']
+              assert stats['expected'] >= 1 and not any(stats[key] for key in ('unexpected', 'flaky', 'skipped')), (browser, stats)
+              print(browser, 'executed feedback cases:', stats['expected'])
+          PY
+      - name: Retain feedback execution receipts and browser traces
+        if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fiddle-feedback-results
+          path: coverage/apps/datatug-fiddle-feedback-e2e
+          if-no-files-found: error
+          retention-days: 3
+
   e2e-querydock:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.preflight.outputs.e2e != 'false' }}
     timeout-minutes: 30
@@ -2105,6 +2171,7 @@ jobs:
       - e2e-checkout
       - e2e-app
       - e2e-querydock
+      - e2e-fiddle-feedback
       - e2e-query-mobile
       - e2e-app-gates
       - e2e-demo-sqlite
@@ -2121,7 +2188,7 @@ jobs:
         run: |
           set -euo pipefail
           bad=0
-          for lane in build test test-main test-main-isolated e2e-checkout e2e-app e2e-app-gates e2e-querydock e2e-query-mobile e2e-demo-sqlite e2e-challenges e2e-demo-handoff e2e-browser-providers journey agent-links e2e-cloud-logs; do
+          for lane in build test test-main test-main-isolated e2e-checkout e2e-app e2e-app-gates e2e-querydock e2e-fiddle-feedback e2e-query-mobile e2e-demo-sqlite e2e-challenges e2e-demo-handoff e2e-browser-providers journey agent-links e2e-cloud-logs; do
             result="$(jq -r --arg l "$lane" '.[$l].result // "missing"' <<<"$NEEDS_JSON")"
             if [[ "$result" == success || ( "$lane" == agent-links && "$result" == skipped ) ]]; then
               echo "ok      $lane: $result"
