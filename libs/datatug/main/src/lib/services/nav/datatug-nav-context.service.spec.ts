@@ -52,7 +52,7 @@ describe('configured project database tables keep their owning route context', (
         { provide: Router, useValue: { events, navigate: vi.fn() } },
         {
           provide: ProjectService,
-          useValue: { watchProjectSummary: vi.fn(() => NEVER), getFull },
+          useValue: { watchProjectSummary: vi.fn(() => NEVER), watchProjectSummaryStatus: vi.fn(() => NEVER), getFull },
         },
         { provide: EnvironmentService, useValue: { getEnvSummary } },
         { provide: ErrorLogger, useValue: { logError, logErrorHandler: vi.fn(() => vi.fn()) } },

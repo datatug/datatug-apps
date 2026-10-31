@@ -193,11 +193,14 @@ describe('IncidentListPageComponent', () => {
       saved.title,
       expect.objectContaining({
         environment: 'prod',
-        unavailableReason: expect.stringContaining('dedicated repository'),
+        unavailableReason: expect.stringContaining('DataTug cannot verify ownership in the selected project'),
         scopeCurrent: expect.any(Function),
       }),
     );
-    const current = manage.mock.calls.at(-1)?.[3].scopeCurrent;
+    const options = manage.mock.calls.at(-1)?.[3];
+    expect(options?.unavailableReason).toContain('Archive, Delete and Restore are unavailable');
+    const current = options?.scopeCurrent;
+    expect(current()).toBe(true);
     securityContextId.set('ctx-new');
     expect(current()).toBe(false);
   });

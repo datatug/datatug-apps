@@ -53,9 +53,13 @@ describe('EnvironmentService', () => {
   it.each([
     {storeId: 'http-localhost:8989', projectId: 'scoped', branch: 'other'},
     {storeId: 'http-localhost:8989', projectId: 'scoped', branch: 'main', projectApi: 'local' as const},
-    {storeId: 'firestore', projectId: 'scoped', spaceID: 'team'},
-  ])('never drops unsupported selectors on the legacy environment endpoint', async ref => {
+  ])('never drops qualified local selectors on the legacy environment endpoint', async ref => {
     await expect(firstValueFrom(service.getEnvSummary(ref, 'dev', true))).rejects.toThrow('unavailable for this connection or branch');
+    expect(TestBed.inject(StoreApiService).get).not.toHaveBeenCalled();
+  });
+  it('keeps a forced hosted summary as explicit presentation metadata without requesting local connection details', async () => {
+    const ref = { storeId: 'firestore', projectId: 'scoped', spaceID: 'team' };
+    await expect(firstValueFrom(service.getEnvSummary(ref, 'dev', true))).resolves.toEqual({ id: 'dev', title: 'dev' });
     expect(TestBed.inject(StoreApiService).get).not.toHaveBeenCalled();
   });
   it('preserves a selected GitHub branch instead of reading its default', async () => {
