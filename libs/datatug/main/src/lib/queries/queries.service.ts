@@ -267,9 +267,13 @@ export class QueriesService {
       return this.injector.get(ProjectItemVisibilityService).archived(projRef).pipe(switchMap(archived => this.githubReader
         .getQueriesFolder(projRef.projectId)
         .pipe(map(folder => {
-          const active = (node: IQueryFolder): IQueryFolder => ({ ...node,
-            items: node.items?.filter(item => !archived.has(JSON.stringify(['query', item.id]))),
-            folders: node.folders?.filter(item => !archived.has(JSON.stringify(['query-folder', item.id]))).map(active),
+          const active = (node: IQueryFolder, parent = ''): IQueryFolder => ({
+            ...node,
+            items: node.items?.filter(item => !archived.has(JSON.stringify(['query', [parent, item.id].filter(Boolean).join('/')]))),
+            folders: node.folders?.flatMap(child => {
+              const path = [parent, child.id].filter(Boolean).join('/');
+              return archived.has(JSON.stringify(['query-folder', path])) ? [] : [active(child, path)];
+            }),
           });
           return active(toQueryFolder(folder as unknown as IWireQueryFolder));
         }))));

@@ -1,7 +1,9 @@
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
+import { annotateProjectSummaryDiscovery } from '../../project/lifecycle/project-summary-discovery';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { ProjectQueryApiService } from './project-query-api.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { of, switchMap, startWith } from 'rxjs';
+import { of, switchMap, startWith, combineLatest, catchError } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, Injector, inject } from '@angular/core';
 import { ISneatApiService } from '@sneat/api';
@@ -106,7 +108,7 @@ export class ProjectService {
         const summary = state.summary;
         // Metadata authority does not authorize an environment inventory.
         const metadata = { ...summary, environments: undefined };
-        return this.environmentState
+        const environmentSummary = this.environmentState
           .watchResult(projectRef, () =>
             of(
               (summary.environments || []).map((environment) => ({
@@ -124,6 +126,17 @@ export class ProjectService {
                   : metadata,
             })),
           );
+        if (!['github', 'github.com'].includes(projectRef.storeId) || projectRef.projectApi === 'cloud') return environmentSummary;
+        const archive = this.injector.get(ProjectItemVisibilityService).archived(projectRef).pipe(
+          map(archived => ({archived, status: 'ready' as const})),
+          startWith({archived: undefined, status: 'pending' as const}),
+          catchError(() => of({archived: undefined, status: 'unavailable' as const})),
+        );
+        return combineLatest([environmentSummary, archive]).pipe(map(([result, visibility]): ProjectSummaryStatus =>
+          result.status === 'ready'
+            ? {...result, summary: annotateProjectSummaryDiscovery(result.summary, visibility.archived, visibility.status)}
+            : result,
+        ));
       }),
     );
   }

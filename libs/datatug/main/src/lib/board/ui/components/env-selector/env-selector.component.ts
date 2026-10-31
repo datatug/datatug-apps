@@ -1,4 +1,5 @@
-import { Component, inject, signal } from '@angular/core';
+import { activeProjectSummaryItems } from '../../../../project/lifecycle/project-summary-discovery';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   IonLabel,
@@ -6,7 +7,7 @@ import {
   IonSegmentButton,
 } from '@ionic/angular';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
-import { IProjEnv } from '../../../../models/definition/project';
+import { IProjectSummary } from '../../../../models/definition/project';
 import { DatatugNavContextService } from '../../../../services/nav/datatug-nav-context.service';
 
 export interface IEnv {
@@ -32,14 +33,19 @@ export class EnvSelectorComponent {
   // established pattern.
   public readonly currentEnvId = signal<string | undefined>(undefined);
 
-  public readonly environments = signal<IProjEnv[] | undefined>(undefined);
+  private readonly summary = signal<IProjectSummary | undefined>(undefined);
   private readonly requestedEnvId = signal<string | undefined>(undefined);
+  public readonly environments = computed(() => {
+    const summary = this.summary();
+    const active = activeProjectSummaryItems(summary, summary?.environments);
+    return summary?.environments?.filter(environment => active.includes(environment) || environment.id === this.requestedEnvId());
+  });
 
   constructor() {
     const dataTugNavContext = this.dataTugNavContext;
 
     dataTugNavContext.currentProject.subscribe((currentProject) => {
-      this.environments.set(currentProject?.summary?.environments?.filter(environment => !environment.archived || environment.id === this.requestedEnvId()));
+      this.summary.set(currentProject?.summary);
       this.refreshSelectedEnvironment();
     });
     dataTugNavContext.currentEnv.subscribe({

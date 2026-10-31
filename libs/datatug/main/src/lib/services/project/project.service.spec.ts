@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
 import { IEnvironmentFull } from '../../models/definition/environments';
 import { ProjectEnvironmentStateService } from './project-environment-state.service';
 import { map as environmentMap, startWith as environmentStartWith } from 'rxjs';
@@ -31,6 +32,7 @@ describe('ProjectService', () => {
     sneatApi = { post: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,
@@ -327,6 +329,7 @@ describe('ProjectService local summary HTTP context', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,
@@ -422,6 +425,7 @@ describe('ProjectService shared operation fence', () => {
     const http = { get: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,
@@ -469,6 +473,7 @@ describe('ProjectService DataTug API base URL', () => {
   it('posts create_project to the DataTug API base URL', () => {
     TestBed.configureTestingModule({
       providers: [
+ {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         ProjectService,
         {
           provide: ProjectEnvironmentStateService,

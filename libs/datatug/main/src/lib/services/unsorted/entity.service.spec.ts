@@ -170,4 +170,15 @@ describe('EntityService', () => {
     globalThis.dispatchEvent(new Event(GITHUB_SIGNED_OUT_EVENT));
     expect(clearAll).not.toHaveBeenCalled();
   });
+  it('retains the source readonly marker through inherited hydration and refuses a lossy Save', async () => {
+    const assets = TestBed.inject(ProjectAssetsReadService);
+    vi.mocked(assets.entity).mockReturnValue(of({...countryDefinition, readOnly: true} as unknown as IEntity));
+    vi.mocked(TestBed.inject(HttpClient).get).mockReturnValue(of({fields: [{id: 'CountryCode', type: 'string'}]}) as never);
+    const item = await firstValueFrom(service.getEntity({storeId: 'firestore', projectId: 'project', spaceID: 'space'}, 'Country'));
+    expect(item.dbo?.readOnly).toBe(true);
+    expect(item.dbo?.extends?.def).toBe(countryDefinition.extends.def);
+    await expect(firstValueFrom(service.saveEntity('http-localhost:8989', 'project', item.dbo as IEntity))).rejects.toThrow('cannot preserve all source fields');
+    expect(TestBed.inject(StoreApiService).put).not.toHaveBeenCalled();
+  });
+
 });

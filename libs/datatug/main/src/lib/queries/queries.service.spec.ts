@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import coreComparison from './testdata/core-v070-query-comparison.json';
 import { DevicePersonalQueries } from './device-personal-queries';
 import { TestBed } from '@angular/core/testing';
@@ -338,4 +339,26 @@ describe('QueriesService.getQueriesFolder — agent-backed root=personal (S174)'
     expect(result?.id).toBe('user:admin');
     expect(result?.items).toBeUndefined();
   });
+});
+
+it.each([
+  {archived: [['query', 'reports/q'], ['query-folder', 'reports/monthly']], rootQuery: true, nestedQuery: false, rootFolder: true, nestedFolder: false},
+  {archived: [['query', 'q'], ['query-folder', 'monthly']], rootQuery: false, nestedQuery: true, rootFolder: false, nestedFolder: true},
+])('filters GitHub discovery by complete query/folder paths, retaining duplicate leaf identities: %j', async (scenario) => {
+  const query = {id: 'q', title: 'Same leaf', type: 'SQL'};
+  const source = {id: '~', items: [query], folders: [{id: 'monthly'}, {id: 'reports', items: [query], folders: [{id: 'monthly'}]}]};
+  const before = structuredClone(source);
+  const read = vi.fn(() => of(source));
+  TestBed.configureTestingModule({providers: [QueriesService,
+    {provide: QUERY_PROJ_ITEM_SERVICE, useValue: {}},
+    {provide: GithubProjectReaderService, useValue: {getQueriesFolder: read}},
+    {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set(scenario.archived.map(ref => JSON.stringify(ref))))}},
+  ]});
+  const result = await firstValueFrom(TestBed.inject(QueriesService).getQueriesFolder({storeId: 'github.com', projectId: 'repo@org@datatug'}, '~', 'shared'));
+  expect(!!result?.items?.length).toBe(scenario.rootQuery);
+  expect(!!result?.folders?.some(folder => folder.id === 'monthly')).toBe(scenario.rootFolder);
+  const nested = result?.folders?.find(folder => folder.id === 'reports');
+  expect(!!nested?.items?.length).toBe(scenario.nestedQuery);
+  expect(!!nested?.folders?.length).toBe(scenario.nestedFolder);
+  expect(source).toEqual(before);
 });

@@ -147,6 +147,8 @@ export class ProjectBrowserDbComponent {
   private readonly declaration = signal<QueryConnectionDescriptor | undefined>(undefined);
   private readonly scope = projectItemScope(() => this.project()?.ref, () => [this.params().get('connectionId'), this.table(), this.query().get('demoContinuation'), this.user()?.status, this.user()?.user?.uid]);
   private readonly loadedScope = signal<string | undefined>(undefined);
+  private readonly catalogReadScope = projectItemScope(() => this.project()?.ref, () => [this.params().get('connectionId'), this.user()?.status, this.user()?.user?.uid]);
+  private readonly loadedCatalogScope = signal<string | undefined>(undefined);
   readonly manageIcon = ellipsisVertical;
   readonly managing = signal(false);
   readonly managementError = signal('');
@@ -250,6 +252,7 @@ export class ProjectBrowserDbComponent {
     const actor = this.user()?.user?.uid;
     const token = this.query().get('demoContinuation') ?? undefined;
     if (!token && isCatalogProject(ref)) return this.loadCatalog(generation, ref, actor);
+    this.loadedCatalogScope.set(undefined);
     const intent = this.continuation.read(token);
     this.session.set(undefined); this.declaration.set(undefined); this.loadedScope.set(undefined); this.managementError.set(''); this.error.set(undefined);
     if (!ref || !actor) { this.loading.set(false); return; }
@@ -300,13 +303,16 @@ export class ProjectBrowserDbComponent {
    */
   private async loadCatalog(generation: number, ref: IProjectRef, actor: string | undefined): Promise<void> {
     const requested = this.params().get('connectionId');
+    const identity = this.scope(), catalogIdentity = this.catalogReadScope();
+    const admitted = () => !this.destroyRef.destroyed && generation === this.generation && identity === this.scope() && catalogIdentity === this.catalogReadScope();
     const current = this.declaration();
     // Moving between tables of the same entry keeps the open session: no re-read, no flash.
-    if (current?.id === requested && this.session()?.state().kind === 'ready' && !this.error()) {
+    if (actor && this.loadedCatalogScope() === catalogIdentity && current?.id === requested && this.session()?.state().kind === 'ready' && !this.error()) {
       this.checkCatalogTable();
+      this.loadedScope.set(identity);
       return;
     }
-    this.session.set(undefined); this.declaration.set(undefined); this.error.set(undefined);
+    this.session.set(undefined); this.declaration.set(undefined); this.loadedScope.set(undefined); this.loadedCatalogScope.set(undefined); this.managementError.set(''); this.error.set(undefined);
     if (!actor) { this.loading.set(false); return; }
     this.loading.set(true);
     try {
@@ -322,16 +328,16 @@ export class ProjectBrowserDbComponent {
       const session = this.db.open(entry.dataset);
       if (!session) throw new Error('This version of the database is not available in this browser.');
       await session.start();
-      if (generation !== this.generation) return;
+      if (!admitted()) return;
       const state = session.state();
       if (state.kind !== 'ready') throw new Error('message' in state ? state.message : 'The database could not be opened in this browser.');
       if (session.connection()?.descriptor.canonical?.sha256 !== declaration.fixtureSha256)
         throw new Error('The browser database version differs from this project\'s pinned version.');
-      this.session.set(session); this.declaration.set(declaration);
+      this.session.set(session); this.declaration.set(declaration); this.loadedScope.set(identity); this.loadedCatalogScope.set(catalogIdentity);
       this.checkCatalogTable();
     } catch (error) {
-      if (generation === this.generation) this.error.set(error instanceof Error ? error.message : 'The project database could not be opened. Retry when access is available.');
-    } finally { if (generation === this.generation) this.loading.set(false); }
+      if (admitted()) this.error.set(error instanceof Error ? error.message : 'The project database could not be opened. Retry when access is available.');
+    } finally { if (admitted()) this.loading.set(false); }
   }
   private checkCatalogTable(): void {
     const table = this.table(), descriptor = this.session()?.connection()?.descriptor;

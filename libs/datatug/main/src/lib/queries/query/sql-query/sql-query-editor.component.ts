@@ -1,3 +1,4 @@
+import { activeProjectSummaryItems } from '../../../project/lifecycle/project-summary-discovery';
 import { Component, OnDestroy, computed, inject, input } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Params, Router } from '@angular/router';
@@ -133,7 +134,7 @@ export class SqlQueryEditorComponent implements OnDestroy, ViewDidEnter {
   private readonly toasts = inject(ToastController);
 
   readonly currentProject = input<IProjectContext>();
-  readonly activeDbModels = computed(() => this.currentProject()?.summary?.dbModels?.filter((model) => !model.archived) ?? []);
+  readonly activeDbModels = computed(() => activeProjectSummaryItems(this.currentProject()?.summary, this.currentProject()?.summary?.dbModels));
 
   public showQueryBuilder = false;
   public editorTab: 'text' | 'builder' = 'text';

@@ -1,5 +1,6 @@
 import { SneatAuthStateService } from '@sneat/auth-core';
-import { inject, Injectable } from '@angular/core';
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
+import { inject, Injectable, Injector } from '@angular/core';
 import {
   catchError,
   defer,
@@ -44,6 +45,7 @@ type EnvironmentReadResult =
 
 @Injectable({ providedIn: 'root' })
 export class ProjectEnvironmentStateService {
+  private readonly injector = inject(Injector);
   private readonly api = inject(ProjectQueryApiService);
   private readonly auth = inject(SneatAuthStateService);
   private readonly changes = new Subject<IProjectRef>();
@@ -136,7 +138,7 @@ export class ProjectEnvironmentStateService {
             'Environments are available for projects in a Space. Create the project in a Space to add environments.',
         })),
       );
-    return this.read(ref).pipe(
+    const owning = this.read(ref).pipe(
       map((state) => ({ state, items: [...state.environments] })),
       catchError((error) => {
         if (isPublicGithubRead(ref, error))
@@ -184,6 +186,19 @@ export class ProjectEnvironmentStateService {
         return throwError(() => error);
       }),
     );
+    // The state remains the complete owning reorder/CAS/reference inventory.
+    // Archive metadata only annotates its separate discovery projection. Keep
+    // this outside the owning-read fallback so a metadata refusal cannot turn
+    // a verified state into an unfiltered public/legacy discovery list.
+    return owning.pipe(switchMap(view => {
+      const state = 'state' in view ? view.state : undefined;
+      if (!state) return of(view);
+      return this.injector.get(ProjectItemVisibilityService).archived(ref, {required: true}).pipe(
+        map(archived => ({...view, items: state.environments.map(item => ({
+          ...item, archived: item.archived === true || archived.has(JSON.stringify(['environment', item.id])),
+        }))})),
+      );
+    }));
   }
 
   mutation(state: EnvironmentState): EnvironmentMutation {

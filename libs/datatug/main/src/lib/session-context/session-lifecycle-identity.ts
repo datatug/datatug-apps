@@ -14,7 +14,7 @@ export function sessionLifecycleObject(ref: IProjectRef, capabilities: ContextCa
     if (!isSharedProjectRef(ref) || scope.storage !== 'firestore' || scope.project !== ref.projectId || scope.spaceID !== ref.spaceID) return undefined;
   } else if (['github', 'github.com'].includes(ref.storeId)) {
     const address = readGithubProjectId(ref.projectId);
-    if (!address.ok || scope.storage !== 'github.com' || scope.project !== formatGithubProjectApiKey(address.id) || scope.spaceID) return undefined;
+    if (!address.ok || scope.storage !== 'github.com' || scope.project !== formatGithubProjectApiKey(address.id)) return undefined;
   } else if (scope.storage !== 'local' || scope.project !== ref.projectId || scope.spaceID) return undefined;
   return {kind: 'session', id: `${scope.namespaceId}/${session.id}`};
 }
