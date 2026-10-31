@@ -1,4 +1,3 @@
-import { DatatugServicesUnsortedModule } from '../../../services/unsorted/datatug-services-unsorted.module';
 import { DatatugServicesNavModule } from '../../../services/nav/datatug-services-nav.module';
 import { ProjectMutationService } from '../../../services/project/project-mutation.service';
 import { JsonPipe } from '@angular/common';

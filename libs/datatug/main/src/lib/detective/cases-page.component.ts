@@ -14,7 +14,6 @@ import {
   computed,
   effect,
   inject,
-  Injector,
   signal,
   viewChild,
 } from '@angular/core';
@@ -174,7 +173,6 @@ export class CasesPageComponent {
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly client = inject(DetectiveClientService);
-  private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly basket = inject(InvestigationContextService);
   protected readonly scope = useDetectivePageContext();

@@ -7,7 +7,7 @@
       [pageTitle]="presentation().label + ' environment'"
     />
     <ion-buttons slot="end">
-      <ion-button class="manage-action" aria-label="Add connection" [title]="supportsAddConnection() ? 'Add connection' : 'Adding connections requires a local DataTug agent.'"
+      <ion-button fill="solid" class="manage-action" aria-label="Add connection" [title]="supportsAddConnection() ? 'Add connection' : 'Adding connections requires a local DataTug agent.'"
         [disabled]="!canManage() || !supportsAddConnection() || error() || managing() || addingConnection()" (click)="addConnection()">
         <ion-icon slot="start" [icon]="addIcon" aria-hidden="true" /><span class="connection-long">Add connection</span><span class="connection-short">Add</span>
       </ion-button>

@@ -228,10 +228,10 @@ export class EnvironmentPageComponent {
       const github = ['github', 'github.com'].includes(project.ref.storeId);
       if (!github && (!(await this.injector.get(ProjectMutationService).allow(project.ref, 'Add connection')) || !current())) return;
       if (!github && !isLocalProjectRef(project.ref)) return;
-      const modal = await this.injector.get(ModalController).create(github
-        ? {id: 'project-fork-dialog', component: ProjectForkDialogComponent,
-          componentProps: {projectRef: project.ref, action: 'Add connection', scopeCurrent: current}}
-        : {component: PublicOvdbConnectionDialogComponent, cssClass: 'public-ovdb-connection-dialog', backdropDismiss: false,
+      const modal = github
+        ? await this.injector.get(ModalController).create({id: 'project-fork-dialog', component: ProjectForkDialogComponent,
+          componentProps: {projectRef: project.ref, action: 'Add connection', scopeCurrent: current}})
+        : await this.injector.get(ModalController).create({component: PublicOvdbConnectionDialogComponent, cssClass: 'public-ovdb-connection-dialog', backdropDismiss: false,
           componentProps: {projectRef: project.ref, environmentId: env.id, scopeCurrent: current}});
       if (!current()) { modal.remove(); return; }
       const guard = effect(() => { if (!current()) untracked(() => void modal.dismiss(undefined, 'scope-changed')); }, {injector: this.injector});

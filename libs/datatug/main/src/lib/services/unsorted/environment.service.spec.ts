@@ -1,13 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
-import { firstValueFrom, of } from 'rxjs';
 import { DatatugApiService } from '../base/datatug-api.service';
 
 import { EnvironmentService } from './environment.service';
 import { ProjectContextService } from '../project/project-context.service';
 import { ProjectService } from '../project/project.service';
 import { StoreApiService } from '../repo/store-api.service';
-import { GithubProjectReaderService } from '../repo/github/github-project-reader.service';
 import { datatugApiRealProviders, expectDatatugApiRequest } from '../base/datatug-api.test-helpers';
 import { CreateNamedRequest } from '../../dto/requests';
 import { Subject, firstValueFrom, of } from 'rxjs';

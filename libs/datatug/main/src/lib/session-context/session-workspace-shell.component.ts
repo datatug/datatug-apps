@@ -7,7 +7,7 @@ import { AuthPanelComponent } from '@sneat/auth-ui';
 import {
   IonAlert, IonButton, IonButtons, IonCheckbox, IonContent, IonFooter, IonHeader, IonIcon,
   IonPopover, IonInput, IonItem, IonLabel, IonModal, IonNote, IonSelect, IonSelectOption,
-  IonSpinner, IonTabBar, IonTabButton, IonTabs, IonTextarea, IonTitle, IonToolbar, IonIcon,
+  IonSpinner, IonTabBar, IonTabButton, IonTabs, IonTextarea, IonTitle, IonToolbar,
 } from '@ionic/angular';
 import { filter, firstValueFrom } from 'rxjs';
 import { decodeTypedValue, type TypedValue, type TypedValueKind } from '@sneat/datatug-semantic';
