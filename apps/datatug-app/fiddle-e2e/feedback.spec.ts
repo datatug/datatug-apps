@@ -126,7 +126,8 @@ test('Fiddle first-party shell opens the real fixed widget without exporting loc
     .frames()
     .find((candidate) =>
       candidate.url().startsWith('https://improveit.now/widget?'),
-    )!;
+    );
+  if (!frame) throw new Error('Real feedback widget frame was not created');
   const metadata = await publicApp;
   expect(metadata.ok()).toBe(true);
   const feedback = frame.getByRole('textbox', {
@@ -148,10 +149,15 @@ test('Fiddle first-party shell opens the real fixed widget without exporting loc
   expect(url.searchParams.get('screen')).toBe('datatug-fiddle');
   const element = await frame.frameElement();
   const close = (
-    await element.evaluateHandle((node) =>
-      node.parentElement!.querySelector('button')!,
-    )
-  ).asElement()!;
+    await element.evaluateHandle((node) => {
+      const parent = node.parentElement;
+      if (!parent) throw new Error('Feedback frame has no shell');
+      const button = parent.querySelector('button');
+      if (!button) throw new Error('Feedback shell has no close button');
+      return button;
+    })
+  ).asElement();
+  if (!close) throw new Error('Feedback close handle is not an element');
   await feedback.fill('Fictional unsent feedback draft.');
   await close.click();
   await expect(launcher).toBeFocused();
@@ -275,7 +281,9 @@ test('Fiddle first-party shell opens the real fixed widget without exporting loc
   }
   const widgetRequest = requests.find((r) =>
     r.url.startsWith('https://improveit.now/widget?'),
-  )!;
+  );
+  if (!widgetRequest)
+    throw new Error('Feedback document request was not observed');
   expect(widgetRequest.referer).toBeUndefined();
   expect(
     requests.filter((r) =>
