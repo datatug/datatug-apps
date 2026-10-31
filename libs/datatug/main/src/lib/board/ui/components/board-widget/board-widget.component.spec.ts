@@ -1305,6 +1305,53 @@ describe('BoardWidgetComponent', () => {
     readsBrowserFirestore.mockReset();
   });
 
+  // dashboards#ac:row-link-opens-another-project
+  it('links a row to a saved query of another project', () => {
+    configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
+      queryId: '{query}', projectId: '{project}', storeId: 'github.com' } } } });
+    const href = String(fixture.componentInstance.rowHref(
+      [{ value: 'sales/top' }, { value: 'demo@datatug@folder' }], [{ name: 'query' }, { name: 'project' }],
+    ));
+    expect(href).toContain('/project/github.com/datatug/demo/folder/-/query/');
+    expect(href).toContain('id=sales%2Ftop');
+  });
+
+  describe('row link targets', () => {
+    const href = (rowLink: object, projectRef?: object) => {
+      configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink } } });
+      if (projectRef) fixture.componentRef.setInput('projectRef', projectRef);
+      fixture.componentRef.setInput('boardContext', { environment: 'dev' });
+      return String(fixture.componentInstance.rowHref([], []));
+    };
+
+    it('keeps the environment for a query of this project', () => {
+      const url = href({ queryId: 'q' });
+      expect(url).toContain('/query/q');
+      expect(url).toContain('id=q');
+      expect(url).toContain('env=dev');
+    });
+
+    it('drops the environment for a board of another project', () => {
+      const url = href({ boardId: 'b', projectId: 'demo@datatug', storeId: 'github.com' });
+      expect(url).toContain('/project/github.com/datatug/demo');
+      expect(url).toContain('/board/b');
+      expect(url).not.toContain('env=');
+    });
+
+    it('stays in this store and Space when the link names no store', () => {
+      const url = href({ queryId: 'q', projectId: 'p2' }, { storeId: 'firestore', projectId: 'p1', spaceID: 's1' });
+      expect(url).toContain('/space/s1/');
+      expect(url).toContain('/project/p2/query/q');
+    });
+
+    it('leaves the Space when the link goes to another store', () => {
+      const url = href({ queryId: 'q', projectId: 'demo@datatug', storeId: 'github.com' },
+        { storeId: 'firestore', projectId: 'p1', spaceID: 's1' });
+      expect(url).not.toContain('/space/');
+      expect(url).toContain('/project/github.com/datatug/demo');
+    });
+  });
+
   // dashboards#ac:row-link-passes-parameters, dashboards#ac:row-link-board-from-column
   it('builds a link for a result row from the row link', () => {
     configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
