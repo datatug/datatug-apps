@@ -1302,7 +1302,7 @@ for (const provider of ['cloud', 'github', 'local'] as const) {
         : { id: object.id, title, cards: [] };
       expect(await page.evaluate(async ({ endpoint, definition, kind }) => {
         const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationId: 'create-lifecycle-item', [kind]: definition }) });
-        return response.ok();
+        return response.ok;
       }, { endpoint: `${api}/${kind === 'query' ? 'queries/save_query' : 'boards/save_board'}`, definition, kind })).toBe(true);
       const normal = kind === 'query' ? 'queries' : 'boards';
       await page.goto(href(normal));
@@ -1327,7 +1327,7 @@ for (const provider of ['cloud', 'github', 'local'] as const) {
       await expect(modal).toHaveCount(0);
       await page.goto(href(normal)); await page.reload();
       await expect(page.locator('ion-content').getByText(title, { exact: true }).first()).toBeVisible();
-      expect(writes.map(write => (write.change as { action: string }).action)).toEqual(['archive', 'restore']);
+      expect(writes.map(write => (write['change'] as { action: string }).action)).toEqual(['archive', 'restore']);
       expect(stored?.archived).toBe(false);
     });
   }
