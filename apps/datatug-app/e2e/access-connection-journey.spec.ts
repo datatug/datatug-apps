@@ -4,6 +4,7 @@
  */
 import { expect, test, Page, BrowserContext } from '@playwright/test';
 import { spawn, ChildProcess } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { projectUrl } from '@datatug/project-address';
 
@@ -129,6 +130,15 @@ async function consent(page: Page) {
 
 test('request, approve, native read, revoke and cold reload', async ({ browser, request }) => {
   const contexts: BrowserContext[] = [];
+  // Fixed milestone labels and explicitly selected non-secret evidence permit
+  // diagnosis without retaining raw browser/CLI/auth diagnostics.
+  const milestones: object[] = [];
+  const record = (stage: string, facts: object = {}) => {
+    milestones.push({ stage, at: new Date().toISOString(), ...facts });
+    writeFileSync(join(required('DATATUG_ACCESS_REPORT_DIR'), 'journey.json'),
+      JSON.stringify({ profile: 'controlled-connection-read', milestones }, null, 2) + '\n',
+      { mode: 0o600 });
+  };
   const context = async () => {
     const value = await browser.newContext();
     contexts.push(value);
@@ -142,6 +152,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
   };
   let loggedIn = false;
   try {
+    record('start');
     const response = await request.get('/access-fixture-info');
     expect(response.ok()).toBe(true);
     const scope: { spaceID: string; projectId: string; connectionId: string } = await response.json();
@@ -151,6 +162,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const ownerContext = await context();
     const owner = await ownerContext.newPage();
     await googleSignIn(owner, 'access-owner@example.test');
+    record('owner-signed-in');
     await owner.goto(access);
     await expect(owner.getByRole('button', { name: 'Save access settings', exact: true })).toBeEnabled();
     await select(owner, 'Reading policy', 'Require approved access');
@@ -168,18 +180,22 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
       delegations: [{ roleId: 'owner', permissions: ['data.read'], maxReadSeconds: 300, allowSelfApproval: false }],
     });
     await expect(owner.getByText('Reading requires approved access.', { exact: true })).toBeVisible();
+    record('require-approved-policy-saved', { scope });
     await signOut(owner);
     await ownerContext.close();
 
     const member = await (await context()).newPage();
     await googleSignIn(member, 'access-member@example.test');
+    record('member-signed-in');
     await consent(member);
     loggedIn = true;
+    record('normal-cli-browser-consent-completed');
     const readArgs = ['db', 'get', '--space', scope.spaceID, '--project', scope.projectId,
       '--connection', scope.connectionId, '--collection', 'Customers', '--id', 'one',
       '--base-url', 'http://127.0.0.1:19001/v0/', ...productArgs];
     const before = await cli(readArgs).done;
     expect({ exit: before.exit, bytes: Buffer.byteLength(before.stdout) }).toEqual({ exit: 5, bytes: 0 });
+    record('read-before-approval', { exit: before.exit, bytes: Buffer.byteLength(before.stdout) });
     await member.goto(`${projectUrl(ref, ['access', 'new'])}?connectionId=${scope.connectionId}`);
     await member.locator('ion-textarea[label="Why do you need access?"] textarea').fill('Investigate the controlled onboarding sample');
     await select(member, 'Access duration', '5 minutes');
@@ -195,12 +211,14 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const expiry: string = requested.grant.expiresAt;
     expect(Date.parse(expiry)).toBeGreaterThan(Date.now());
     await expect(member.getByTestId('access-request-state')).toHaveText('requested');
+    record('request-persisted', { grantId, originalExpiresAt: expiry });
     const durable = `${projectUrl(ref, ['access', grantId])}?connectionId=${scope.connectionId}`;
     await member.screenshot({ path: join(required('DATATUG_ACCESS_REPORT_DIR'), 'requested.png') });
 
     // A new browser context and real Google login supply fresh owner step-up.
     const reviewer = await (await context()).newPage();
     await googleSignIn(reviewer, 'access-owner@example.test');
+    record('fresh-owner-step-up');
     await reviewer.goto(durable);
     await reviewer.locator('ion-textarea[label="Decision note (one line)"] textarea').fill('Reviewed controlled onboarding request');
     const approved = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/approve`));
@@ -211,9 +229,11 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
       expiresAt: expiry, decision: { by: { id: 'protected_project_owner' } },
     });
     await expect(reviewer.getByTestId('access-request-state')).toHaveText('approved');
+    record('approved-original-expiry-preserved');
     const allowed = await cli(readArgs).done;
     expect(allowed.exit).toBe(0);
     expect(JSON.parse(allowed.stdout)).toEqual({ record: { id: 'one', name: 'Ada' } });
+    record('approved-native-read', { exit: allowed.exit, bytes: Buffer.byteLength(allowed.stdout) });
     await reviewer.screenshot({ path: join(required('DATATUG_ACCESS_REPORT_DIR'), 'approved.png') });
     expect(Date.now()).toBeLessThan(Date.parse(expiry));
     const revoked = reviewer.waitForResponse((r) => r.url().endsWith(`/grants/${grantId}/revoke`));
@@ -223,11 +243,14 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     const revokedGrant = (await revokedResponse.json()).grant;
     expect(revokedGrant.expiresAt).toBe(expiry);
     expect(Date.parse(revokedGrant.decision.at)).toBeLessThan(Date.parse(expiry));
+    record('revoked-before-original-expiry');
     const after = await cli(readArgs).done;
     expect({ exit: after.exit, bytes: Buffer.byteLength(after.stdout) }).toEqual({ exit: 5, bytes: 0 });
+    record('read-after-revocation', { exit: after.exit, bytes: Buffer.byteLength(after.stdout) });
     await reviewer.reload();
     await expect(reviewer.getByTestId('access-request-state')).toHaveText('revoked');
     await expect(reviewer.getByText('Reviewed controlled onboarding request', { exact: true })).toBeVisible();
+    record('revoked-cold-reload');
     await reviewer.screenshot({ path: join(required('DATATUG_ACCESS_REPORT_DIR'), 'revoked-cold-reload.png') });
     await signOut(reviewer);
     await member.goto(durable);
@@ -237,6 +260,7 @@ test('request, approve, native read, revoke and cold reload', async ({ browser, 
     loggedIn = false;
     const status = await cli(['auth', 'product', 'status', ...productArgs]).done;
     expect({ exit: status.exit, bytes: status.stdout.length, missing: status.missing }).toEqual({ exit: 1, bytes: 0, missing: true });
+    record('browser-and-cli-logout-credential-missing');
   } finally {
     if (loggedIn) await cli(['auth', 'product', 'logout', ...productArgs]).done;
     for (const child of children) child.kill('SIGKILL');
