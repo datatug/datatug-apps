@@ -953,13 +953,15 @@ describe('Fiddle fresh-document boundary', () => {
       replace: vi.fn(),
     },
   ) {
+    const fiddleRoute = routes.find((route) => route.path === 'fiddle');
+    if (!fiddleRoute) throw new Error('Fiddle document handoff route is required');
     TestBed.configureTestingModule({
       providers: [
         { provide: PRODUCT_PROFILE, useValue: profile },
         { provide: FIDDLE_DOCUMENT_LOCATION, useValue: location },
         { provide: UrlSerializer, useClass: GithubRefUrlSerializer },
         provideRouter([
-          routes.find((route) => route.path === 'fiddle')!,
+          fiddleRoute,
           { path: 'home', component: HomeStub },
           { path: '**', component: OtherStub },
         ]),
