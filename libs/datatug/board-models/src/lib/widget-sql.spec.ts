@@ -45,6 +45,16 @@ describe('resolveRowLink', () => {
     });
   });
 
+  it.each([
+    [{ queryId: 1 }],
+    [{ boardId: 1 }],
+    [{ queryId: 'q', projectId: 1 }],
+    [{ queryId: 'q', storeId: [] }],
+    [{ queryId: 'q', storeId: 1 }],
+  ])('gives no link for the unvalidated %j', (link) => {
+    expect(resolveRowLink(link as never, {})).toBeUndefined();
+  });
+
   it('gives no link for an unsafe project or query value', () => {
     const link = { queryId: '{query}', projectId: '{project}' };
     expect(resolveRowLink(link, { query: 'q', project: 'a/b' })).toBeUndefined();

@@ -77,8 +77,9 @@ export function resolveRowLink(
       ? String(value)
       : undefined;
   };
-  const fill = (template: string | undefined, pattern: RegExp): string | undefined | null => {
-    if (template == null) return undefined;
+  // GitHub board files reach this without the validator, so a template can be anything.
+  const fill = (template: unknown, pattern: RegExp): string | undefined | null => {
+    if (typeof template !== 'string') return template == null ? undefined : null;
     let complete = true;
     const filled = template.replace(/\{([^{}]+)\}/g, (_, column: string) => {
       const value = text(column);
@@ -92,7 +93,7 @@ export function resolveRowLink(
   const projectId = fill(link.projectId, ROW_LINK_ADDRESS_SEGMENT);
   const storeId = fill(
     link.storeId,
-    link.storeId?.includes('{') ? ROW_LINK_STORE_FROM_ROW : ROW_LINK_ADDRESS_SEGMENT,
+    String(link.storeId).includes('{') ? ROW_LINK_STORE_FROM_ROW : ROW_LINK_ADDRESS_SEGMENT,
   );
   if (boardId === null || queryId === null || projectId === null || storeId === null) return undefined;
   if ((boardId === undefined) === (queryId === undefined)) return undefined;
