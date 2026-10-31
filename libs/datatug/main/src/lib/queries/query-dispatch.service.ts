@@ -17,6 +17,7 @@ import { QueryDispatchError, type
   QueryExecutionSession,
   QueryConnectionDescriptor,
 } from './query-dispatch';
+import { boundParameterValues } from './query-parameter-binding';
 import { captureQueryDispatchRequest, isBrowserFirestoreConnection, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { equalProjectRef, isSharedProjectRef, type IProjectRef } from '../core/project-context';
@@ -44,9 +45,12 @@ function withBoundParameters(
   parameters: QueryDispatchRequest['parameters'],
 ): QueryDispatchRequest['definition'] {
   if (!definition.federation || !parameters || !Object.keys(parameters).length) return definition;
-  const boundParameters = Object.fromEntries(
-    Object.entries(parameters).map(([id, parameter]) => [id, parameter.value as string | number | boolean | null]),
-  );
+  let boundParameters: ReturnType<typeof boundParameterValues>;
+  try {
+    boundParameters = boundParameterValues(parameters);
+  } catch (error) {
+    throw new QueryDispatchError((error as Error).message);
+  }
   return { ...definition, federation: { ...definition.federation, boundParameters } };
 }
 

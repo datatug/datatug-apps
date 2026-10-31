@@ -1,3 +1,5 @@
+import type { TypedValue } from '@sneat/datatug-semantic';
+
 /** The message prefix a board card shows as is. */
 export const MISSING_QUERY_PARAMETER = 'This query needs a value for ';
 
@@ -18,4 +20,32 @@ export function bindQueryParameters<T>(
   return Object.fromEntries(
     Object.entries(record).map(([key, value]) => [key, bindQueryParameters(value, values)]),
   ) as T;
+}
+
+/** Whether a parsed query still holds a `{param: id}`. */
+export function hasQueryParameter(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(hasQueryParameter);
+  if (!node || typeof node !== 'object') return false;
+  const record = node as Record<string, unknown>;
+  return record['kind'] === 'param' || Object.values(record).some(hasQueryParameter);
+}
+
+/**
+ * Scalars for {@link bindQueryParameters}. A query compares types strictly, and integers and decimals travel as
+ * strings: left as strings they would match nothing, or everything.
+ */
+export function boundParameterValues(
+  parameters: Readonly<Record<string, TypedValue>>,
+): Record<string, string | number | boolean | null> {
+  return Object.fromEntries(
+    Object.entries(parameters).map(([id, parameter]) => {
+      const { type, value } = parameter as { type: string; value: unknown };
+      if (type !== 'integer' && type !== 'decimal')
+        return [id, value as string | number | boolean | null];
+      const number = Number(value);
+      if (type === 'integer' ? !Number.isSafeInteger(number) : !Number.isFinite(number))
+        throw new Error(`${id} cannot be compared as a number: ${String(value)}.`);
+      return [id, number];
+    }),
+  );
 }

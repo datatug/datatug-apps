@@ -5,6 +5,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runFederatedQuery, type FederatedQueryResult } from './federated-query-executor';
+import { boundParameterValues } from './query-parameter-binding';
 import { federationReadsOvdb, IngitdbGithubSources, IngitdbSourceError } from './ingitdb-github-source';
 import { browserGitFileCache, freshnessTtlMs, gitFilePolicy, parseCacheControl, type CachedGitFile, type GitFileCache } from './ingitdb-github-cache';
 import { parseYaml } from '@ingitdb/client';
@@ -147,7 +148,26 @@ describe('inGitDB databases read straight from GitHub', () => {
     // heterogeneous-sources#ac:federated-parameter-filters-rows
     it('returns only the matching row', async () => {
       serve();
-      expect(table(await run(query({ countryId: 'CA' })))).toEqual([{ id: 'CA', iso3: 'CAN' }]);
+      expect(table(await run(query({ countryId: 'ca' })))).toEqual([{ id: 'ca', iso3: 'CAN' }]);
+    });
+
+    it('compares a number column with a number', async () => {
+      serve();
+      const base = definition(worldMeta, [
+        'from: {database: geo, name: countries, alias: c}',
+        "where: {left: {field: geonameid, source: c}, op: '==', right: {param: id}}",
+        'columns:',
+        '  - {field: id, source: c, as: id}',
+      ].join('\n'));
+      const bound = {
+        ...base,
+        federation: {
+          ...base.federation,
+          tables: [{ database: 'geo', name: 'countries', fields: ['id', 'geonameid'] }],
+          boundParameters: boundParameterValues({ id: { type: 'integer', value: '6251999' } }),
+        },
+      } as IQueryDef;
+      expect(table(await run(bound))).toEqual([{ id: 'ca' }]);
     });
 
     // heterogeneous-sources#ac:federated-parameter-never-ignored

@@ -3,7 +3,7 @@ import { isSelfRetryingFetch } from '../ovdb/ovdb-retrying-fetch';
 import { nativeHttpFailure, nativeQueryDiagnostic, nativeQueryFetch, withNativeQueryStage } from './native-query-failure';
 import { currentDemoDbOvdbUrl } from './demodb-ovdb';
 import { IngitdbGithubSources } from './ingitdb-github-source';
-import { bindQueryParameters } from './query-parameter-binding';
+import { bindQueryParameters, hasQueryParameter } from './query-parameter-binding';
 import { preflightSourceRights, type FederatedSourceRights } from './federated-source-rights';
 import {
   executeJoinedTugQLQuery,
@@ -316,9 +316,10 @@ function nativeQueryPlan(definition: IQueryDef): { database?: string; sources: P
   const config = definition.federation;
   // An inGitDB source on GitHub is read by the browser, so the plan cannot run on the OVDB server.
   if (!config || config.lookups?.length || config.bounds || config.ingitdbSources?.length ||
-    Object.keys(config.boundParameters ?? {}).length ||
     !isTugqlYamlRequest(definition.request)) return undefined;
   const parsed = parseTugQLYaml((definition.request as ITextQueryRequest).text, { tables: config.tables });
+  // The server cannot bind a parameter: the run binds it here, or refuses it by name.
+  if (hasQueryParameter(parsed)) return undefined;
   const configured = new Set(config.tables.map((table) => table.database).filter((database): database is string => !!database));
   const implicit = configured.size === 1 && config.tables.every((table) => table.database)
     ? [...configured][0] : undefined;

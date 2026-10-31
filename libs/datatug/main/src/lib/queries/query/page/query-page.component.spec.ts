@@ -9924,6 +9924,7 @@ select (
     expect(fx.dispatchStart).toHaveBeenCalledWith(expect.objectContaining({
       definition,
       target: { kind: 'ovdb-federation' },
+      parameters: {},
       federationRun: expect.objectContaining({
         token: '', mode: 'full',
         onProgress: expect.any(Function), onFinished: expect.any(Function),
