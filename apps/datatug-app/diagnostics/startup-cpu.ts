@@ -30,7 +30,7 @@ export function blankRecord(caseNumber: number): NumericRecord {
     scriptBytes: 0, sampleCount: 0, nodeCount: 0, sampleIntervalUs: SAMPLE_INTERVAL_US,
     sampledWallUs: 0, profileDurationUs: 0, sampleCoveragePermille: 0,
     unattributedUs: 0, attributedSamples: 0, durationMetricDomain: 0, metricReset: 0, resourceOverflow: 0,
-    compilerMetadata: 0, profileWindowStatus: 1, wholeCollectionCoveragePermille: -1,
+    compilerMetadata: 0, profileRejection: 0, profileWindowStatus: 1, wholeCollectionCoveragePermille: -1,
     hostMinProfileMs: -1, hostMaxProfileMs: -1,
     documentProfileStatus: 1, documentStartDeltaUs: -1, documentEndDeltaUs: -1,
     ...Object.fromEntries(categories.map((category) => [category, 0])),
@@ -84,22 +84,44 @@ export function numericProjection(input: NumericRecord): NumericRecord | undefin
   return output;
 }
 
+/** Why reduceProfile refused a profile, as a number: the profile itself is never exposed. 0 means it did not refuse. */
+export const PROFILE_REJECTION = {
+  notAnObject: 1, badNodes: 2, missingSamples: 3, noSamples: 4, tooManySamples: 5, deltaCountMismatch: 6, badTimes: 7,
+  badNode: 8, unknownSampleNode: 9, badTimeDelta: 10, unsafeTotal: 11, samplesExceedDuration: 12,
+} as const;
+
+/**
+ * The statuses that fail the diagnostic. Chromium intermittently returns a profile reduceProfile refuses, though the page
+ * loaded normally: four red runs on 2026-10-30 with no reason recorded, then a bad time delta, the only reason seen since.
+ * So that refusal is a warning: its case closes the page, which leaves later cases skipped (4). Every other non-zero
+ * status, including a refusal for any other reason, stays a truthful failure.
+ */
+export function failingStatuses(records: readonly NumericRecord[]): number[] {
+  const refused = records.findIndex(({ status, profileRejection }) => status === 2 && profileRejection === PROFILE_REJECTION.badTimeDelta);
+  if (refused < 0) return records.map(({ status }) => status).filter((status) => status !== 0);
+  const before = records.slice(0, refused).map(({ status }) => status).filter((status) => status !== 0);
+  const after = records.slice(refused + 1).map(({ status }) => status).filter((status) => status !== 4);
+  return [...before, ...after];
+}
+
 export function reduceProfile(input: unknown, origin: string): NumericRecord {
   const result = blankRecord(0);
   result.status = 2; // Invalid/oversized profile: never expose input or partial metadata.
-  if (!input || typeof input !== 'object') return result;
+  const reject = (code: number): NumericRecord => { result.profileRejection = code; return result; };
+  if (!input || typeof input !== 'object') return reject(PROFILE_REJECTION.notAnObject);
   const profile = input as Profile;
-  if (!Array.isArray(profile.nodes) || profile.nodes.length > MAX_NODES ||
-      !Array.isArray(profile.samples) || !Array.isArray(profile.timeDeltas) ||
-      profile.samples.length === 0 || profile.samples.length > MAX_SAMPLES ||
-      profile.samples.length !== profile.timeDeltas.length ||
-      !Number.isFinite(profile.startTime) || !Number.isFinite(profile.endTime) ||
-      profile.endTime < profile.startTime) return result;
+  if (!Array.isArray(profile.nodes) || profile.nodes.length > MAX_NODES) return reject(PROFILE_REJECTION.badNodes);
+  if (!Array.isArray(profile.samples) || !Array.isArray(profile.timeDeltas)) return reject(PROFILE_REJECTION.missingSamples);
+  if (profile.samples.length === 0) return reject(PROFILE_REJECTION.noSamples);
+  if (profile.samples.length > MAX_SAMPLES) return reject(PROFILE_REJECTION.tooManySamples);
+  if (profile.samples.length !== profile.timeDeltas.length) return reject(PROFILE_REJECTION.deltaCountMismatch);
+  if (!Number.isFinite(profile.startTime) || !Number.isFinite(profile.endTime) ||
+      profile.endTime < profile.startTime) return reject(PROFILE_REJECTION.badTimes);
   const frames = new Map<number, Category>();
   for (const node of profile.nodes) {
     if (!node || !Number.isSafeInteger(node.id) || node.id <= 0 || frames.has(node.id) ||
         !node.callFrame || typeof node.callFrame.url !== 'string' ||
-        typeof node.callFrame.functionName !== 'string') return result;
+        typeof node.callFrame.functionName !== 'string') return reject(PROFILE_REJECTION.badNode);
     // No child/parent traversal: cyclic metadata cannot induce unbounded recursion.
     frames.set(node.id, classifyFrame(node.callFrame.url, node.callFrame.functionName, origin));
   }
@@ -108,14 +130,15 @@ export function reduceProfile(input: unknown, origin: string): NumericRecord {
   for (let i = 0; i < profile.samples.length; i++) {
     const category = frames.get(profile.samples[i]);
     const delta = profile.timeDeltas[i];
-    if (!category || !Number.isFinite(delta) || delta < 0) return result;
+    if (!category) return reject(PROFILE_REJECTION.unknownSampleNode);
+    if (!Number.isFinite(delta) || delta < 0) return reject(PROFILE_REJECTION.badTimeDelta);
     total += delta;
-    if (!Number.isSafeInteger(total)) return result;
+    if (!Number.isSafeInteger(total)) return reject(PROFILE_REJECTION.unsafeTotal);
     totals[category] += delta;
     if (category !== 'unknownUs') attributed++;
   }
   const duration = profile.endTime - profile.startTime;
-  if (total > duration + 1) return result;
+  if (total > duration + 1) return reject(PROFILE_REJECTION.samplesExceedDuration);
   Object.assign(result, totals, {
     status: 0, sampleCount: profile.samples.length, nodeCount: profile.nodes.length,
     sampledWallUs: total, profileDurationUs: duration,
@@ -330,7 +353,7 @@ export async function collectCase(page: Page, caseNumber: number, origin: string
         const status = result.status || cpu.status || (window.profileWindowStatus || documentWindow.documentProfileStatus ? 5 : 0);
         Object.assign(result, window, documentWindow);
         // Copy only fixed CPU aggregates; preserve case/phase observations.
-        for (const key of [...categories, 'sampleCount', 'nodeCount', 'sampledWallUs', 'profileDurationUs', 'sampleCoveragePermille', 'unattributedUs', 'attributedSamples', 'compilerMetadata']) result[key] = cpu[key];
+        for (const key of [...categories, 'profileRejection', 'sampleCount', 'nodeCount', 'sampledWallUs', 'profileDurationUs', 'sampleCoveragePermille', 'unattributedUs', 'attributedSamples', 'compilerMetadata']) result[key] = cpu[key];
         result.status = status;
       }
     } catch { result.cleanup = 1; }

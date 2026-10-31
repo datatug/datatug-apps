@@ -1,3 +1,4 @@
+import { GraphActionsComponent } from '../../../codegrapher/graph-actions.component';
 import { ProjectItemCreationService, NewProjectItem } from '../../../services/project/project-item-creation.service';
 import { ProjectChallengesComponent } from '../../../challenges/project-challenges.component';
 import { SourceEntriesComponent } from '../../../source-workspace/source-entries.component';
@@ -128,6 +129,7 @@ function refusedReadHint(error: unknown, what: string): string | undefined {
   templateUrl: './project-page.component.html',
   styleUrls: ['./project-page.component.scss'],
   imports: [
+    GraphActionsComponent,
     CloudProjectActionsComponent,
     SharedEvidenceLinkComponent,
     SourceEntriesComponent,

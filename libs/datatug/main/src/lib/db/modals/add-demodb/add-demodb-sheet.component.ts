@@ -145,7 +145,7 @@ function hasDemoDb(
 export class AddDemoDbSheetComponent implements OnInit {
   /** Set by `ModalController.create({ componentProps })`. */
   projectRef?: IProjectRef;
-  private readonly modal = inject(ModalController);
+  private readonly modalController = inject(ModalController);
   private readonly api = inject(CloudProjectApiService);
   protected readonly picks = CLOUD_DEMO_DB_PICKS;
   protected readonly loading = signal(true);
@@ -163,7 +163,7 @@ export class AddDemoDbSheetComponent implements OnInit {
   }
 
   close(): void {
-    void this.modal.dismiss();
+    void this.modalController.dismiss();
   }
 
   private async readCatalog(): Promise<readonly QueryConnectionDescriptor[]> {
@@ -203,7 +203,7 @@ export class AddDemoDbSheetComponent implements OnInit {
       this.operations.delete(demoDb);
       this.added.update((list) => [...list, demoDb]);
       const result: AddDemoDbResult = { demoDb };
-      await this.modal.dismiss(result);
+      await this.modalController.dismiss(result);
     } catch (error) {
       const status = statusOf(error);
       if (this.listUnreadable()) return;

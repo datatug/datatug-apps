@@ -152,8 +152,14 @@ test('localized homepage, examples and deliberate engine entries have exact serv
     assert.equal(root.status, 200);
     const rootHtml = await root.text();
     assert.match(rootHtml, /rel="canonical" href="https:\/\/querydock.run\/"/);
-    assert.match(rootHtml, /hreflang="ru" href="https:\/\/querydock.run\/ru\/"/);
-    assert.match(rootHtml, /hreflang="x-default" href="https:\/\/querydock.run\/"/);
+    assert.match(
+      rootHtml,
+      /hreflang="ru" href="https:\/\/querydock.run\/ru\/"/,
+    );
+    assert.match(
+      rootHtml,
+      /hreflang="x-default" href="https:\/\/querydock.run\/"/,
+    );
     assert.match(rootHtml, /data-testid="preboot-home"/);
     assert.match(rootHtml, /Free SQL playground/);
     for (const locale of ['en', 'ru']) {
@@ -176,11 +182,16 @@ test('localized homepage, examples and deliberate engine entries have exact serv
         );
         assert.ok(html.includes('hreflang="en"'));
         assert.ok(html.includes('hreflang="ru"'));
-        assert.ok(html.includes(`hreflang="x-default" href="https://querydock.run${suffix ? '/en/' + suffix : '/'}"`));
+        assert.ok(
+          html.includes(
+            `hreflang="x-default" href="https://querydock.run${suffix ? '/en/' + suffix : '/'}"`,
+          ),
+        );
         assert.match(html, /<noscript>/);
         if (!suffix) {
           assert.match(html, /id="querydock-first-paint"/);
           assert.match(html, /data-testid="preboot-home"/);
+          assert.doesNotMatch(html, /max-width:1440px/);
         } else assert.match(html, /<querydock-root><main><h1>/);
         assert.match(html, /PostgreSQL · SQLite · DuckDB/);
         assert.match(html, /href="https:\/\/datatug.app"/);

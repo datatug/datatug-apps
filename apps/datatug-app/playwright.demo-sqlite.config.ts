@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { demodbChromiumLaunch, demodbReporter } from './e2e/helpers/demodb-config';
+import { demodbChromiumLaunch, demodbReporter, flakyReporter } from './e2e/helpers/demodb-config';
 
 // /demo/sqlite/<dataset>: a DemoDB SQLite file opened as an editable copy in the browser (OPFS, a dataset
 // worker, Web Locks leader election). The suite runs the real BUILT app (`serve:production`, so the worker and
@@ -30,6 +30,7 @@ export default defineConfig({
   reporter: [
     ['list'],
     demodbReporter,
+    flakyReporter,
     [
       'html',
       {
@@ -43,7 +44,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    // DATATUG_E2E_PREBUILT: CI's app-bundles job already built the production bundle, so serve it statically.
+    // DATATUG_E2E_PREBUILT: CI's app-bundle jobs already built the production bundle, so serve it statically.
     ...(process.env['DATATUG_E2E_PREBUILT']
       ? {
           command: 'node tools/serve-datatug-preview.mjs',
@@ -58,6 +59,7 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: demodbChromiumLaunch } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
-    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+    // Traces from the first retry only: see playwright.query-mobile.config.ts (the WebKit close hang).
+    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: 'on-first-retry' } },
   ],
 });

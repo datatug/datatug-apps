@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OpenVaultDbHttpError } from '@dalgo/ovdb/client';
+import { OpenVaultDbHttpError } from '@openvaultdb/client';
 import { demoSqliteCatalog } from '../queries/demo-sqlite-catalog';
 import { localOvdbFetchFor, MemorySqliteDatabase } from '../demo-sqlite/local-demodb.spec-helper';
 import {

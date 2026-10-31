@@ -177,6 +177,45 @@ describe('ProjectSharingService', () => {
     });
   });
 
+  it('refuses on a 429 with invite_attempts_exceeded, on both routes', async () => {
+    const limited = () =>
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 429,
+            error: { error: { code: 'invite_attempts_exceeded' } },
+          }),
+      );
+    post.mockReturnValueOnce(limited());
+    await expect(
+      firstValueFrom(service.joinEligibility(invite)),
+    ).resolves.toEqual({ allowed: false, reason: 'invite_attempts_exceeded' });
+    post.mockReturnValueOnce(limited());
+    const refused = await firstValueFrom(service.joinProject(invite)).catch(
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(JoinRefusedError);
+    expect((refused as JoinRefusedError).reason).toBe(
+      'invite_attempts_exceeded',
+    );
+    expect((refused as JoinRefusedError).message).toBe(
+      'This invite link has failed too many times on your account.',
+    );
+  });
+
+  it('leaves a 429 without that code as the failure it was, on both routes', async () => {
+    const busy = new HttpErrorResponse({ status: 429 });
+    post.mockReturnValueOnce(throwError(() => busy));
+    await expect(firstValueFrom(service.joinEligibility(invite))).rejects.toBe(
+      busy,
+    );
+    post.mockReturnValueOnce(throwError(() => busy));
+    await expect(firstValueFrom(service.joinProject(invite))).rejects.toBe(
+      busy,
+    );
+    expect(joinRefusalOf(busy)).toBeUndefined();
+  });
+
   it('fails a join with JoinRefusedError on 402, and on a response without the project', async () => {
     post.mockReturnValueOnce(
       throwError(

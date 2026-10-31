@@ -19,7 +19,7 @@
     </ion-label>
   </ion-item>
 }
-@if (pendingGithubSetups().length || pendingGithubSetupsLoading() || pendingGithubSetupsError()) {
+@if (pendingGithubSetups().length || (store() === 'github' && (pendingGithubSetupsLoading() || pendingGithubSetupsError()))) {
   <ion-item-divider>
     Pending GitHub project setups
   </ion-item-divider>
@@ -28,7 +28,7 @@
       {{ pendingGithubSetupsLoading() ? 'Checking…' : 'Refresh list' }}
     </ion-button>
   </ion-item>
-  @if (pendingGithubSetupsError(); as error) {
+  @if (store() === 'github' && pendingGithubSetupsError(); as error) {
     <ion-item lines="none"><ion-label color="danger" class="ion-text-wrap">{{ error }}</ion-label></ion-item>
   }
   @for (setup of pendingGithubSetups(); track setup.operationID) {

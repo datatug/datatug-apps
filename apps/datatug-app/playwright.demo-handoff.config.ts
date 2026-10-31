@@ -19,6 +19,8 @@ export default defineConfig({
   // A private repository's runner has 2 vCPUs, where Playwright's default is one worker.
   workers: process.env['CI'] ? 2 : undefined,
   globalSetup: './e2e/helpers/demodb-state-setup.ts',
+  // Asserts that the visitor's question reaches no address, storage or request: a leak seen once must never pass on retry.
+  retries: 0,
   reporter: [
     ['list'],
     demodbReporter,
@@ -35,7 +37,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    // DATATUG_E2E_PREBUILT: CI's app-bundles job already built the production bundle, so serve it statically.
+    // DATATUG_E2E_PREBUILT: CI's app-bundle jobs already built the production bundle, so serve it statically.
     ...(process.env['DATATUG_E2E_PREBUILT']
       ? {
           command: 'node tools/serve-datatug-preview.mjs',

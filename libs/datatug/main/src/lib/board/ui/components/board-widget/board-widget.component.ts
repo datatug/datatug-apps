@@ -57,6 +57,7 @@ import {
   SQLWidgetDef,
   TabsWidgetDef,
   TextWidgetDef,
+  resolveRowLink,
 } from '@datatug/board-models';
 import { IBoardContext } from '../../../../models/definition/board/board';
 import { IProjectRef } from '../../../../core/project-context';
@@ -69,6 +70,7 @@ import { QueryType } from '../../../../models/definition/query-def';
 import { IQueryDef } from '../../../../models/definition/query-def';
 import { firstValueFrom, fromEvent, takeUntil, timeout } from 'rxjs';
 import { QueriesService } from '../../../../queries/queries.service';
+import { MISSING_QUERY_PARAMETER } from '../../../../queries/query-parameter-binding';
 import { QueryDispatchService } from '../../../../queries/query-dispatch.service';
 import {
   QueryDispatchError,
@@ -1037,6 +1039,19 @@ export class BoardWidgetComponent {
     return check;
   }
 
+  /** A query on the app's own Firestore connection runs in the browser, on the visitor's Firebase session. */
+  private async readsBrowserFirestore(
+    projectRef: IProjectRef,
+    definition: IQueryDef | undefined,
+  ): Promise<boolean> {
+    if (!definition) return false;
+    try {
+      return await this.dispatcher.readsBrowserFirestore({ projectRef, definition });
+    } catch {
+      return false;
+    }
+  }
+
   private stillCurrent(
     generation: number,
     ref: IProjectRef,
@@ -1179,15 +1194,20 @@ export class BoardWidgetComponent {
       this.unsupportedReason()
     )
       return;
-    if (
+    const needsRuntime =
       !this.browserFixtureTarget() &&
       !this.definition()?.federation &&
       !isSavedPublicChartQueryId(queryId) &&
       this.definition()?.request.queryType !== QueryType.SQL &&
       this.selectedRuntimeId() === 'snapshot' &&
       (!this.boardContext()?.executionTarget ||
-        this.boardContext()?.executionTarget?.kind === 'browser-sqlite')
-    ) {
+        this.boardContext()?.executionTarget?.kind === 'browser-sqlite');
+    const startGeneration = this.generation;
+    const browserFirestore =
+      needsRuntime && (await this.readsBrowserFirestore(ref, this.definition()));
+    // The inputs may have changed during the catalog read: this run no longer applies.
+    if (this.generation !== startGeneration || this.running()) return;
+    if (needsRuntime && !browserFirestore) {
       this.runError.set(
         'Choose an open working copy to run this structured query.',
       );
@@ -1356,7 +1376,9 @@ export class BoardWidgetComponent {
         throw new Error(
           'This saved query changed. Reopen the board before running it.',
         );
-      const executionTarget = this.effectiveExecutionTarget();
+      const executionTarget: QueryRuntimeTarget | undefined = browserFirestore
+        ? { kind: 'browser-firestore' }
+        : this.effectiveExecutionTarget();
       // Applied evidence belongs to hosted runs; a browser-fixture widget ignores the hosted board's selection.
       const selection = this.browserFixtureTarget() ? undefined : context?.evidenceSelection;
       const hosted =
@@ -1441,7 +1463,8 @@ export class BoardWidgetComponent {
             project: JSON.stringify(ref),
             environment: context?.environment,
             securityContextId: context?.securityContextId,
-            executionTarget,
+            // Board-level target only: a per-card target would make a board store clear and abort siblings.
+            executionTarget: context?.executionTarget,
             runtimeBinding: context?.runtimeBinding,
           })
         : JSON.stringify({
@@ -1544,6 +1567,7 @@ export class BoardWidgetComponent {
                   'This board card needs a value for ',
                 ) ||
                 error.message.startsWith('This saved query changed.') ||
+                error.message.startsWith(MISSING_QUERY_PARAMETER) ||
                 error.message.startsWith('This chart source')))
               ? error.message
               : 'The saved query could not run. Try again or open the saved query to inspect it.'),
@@ -1856,6 +1880,47 @@ export class BoardWidgetComponent {
         ? JSON.stringify(value)
         : String(value);
   }
+
+  /** Where a result row links to, from the widget's row link. */
+  readonly rowHref = (
+    row: readonly { readonly value?: unknown }[],
+    columns: readonly { readonly name: string }[],
+  ): UrlTree | undefined => {
+    const link = this.sqlWidgetDef()?.sql?.rowLink;
+    const ref = this.projectRef();
+    if (!link || !ref) return undefined;
+    const target = resolveRowLink(
+      link,
+      Object.fromEntries(columns.map((column, i) => [column.name, row[i]?.value])),
+    );
+    if (!target) return undefined;
+    const otherProject = target.projectId !== undefined;
+    const storeId = target.storeId ?? ref.storeId;
+    const projectRef = otherProject
+      ? {
+          storeId,
+          projectId: target.projectId as string,
+          // A Space belongs to this store.
+          ...(ref.spaceID && storeId === ref.storeId ? { spaceID: ref.spaceID } : {}),
+        }
+      : ref;
+    const href = projectPageHref(
+      projectRef,
+      target.queryId !== undefined ? ['query', target.queryId] : ['board', target.boardId as string],
+    );
+    if (href === '/') return undefined;
+    const tree = this.router.parseUrl(href);
+    // An environment belongs to this project.
+    const environment = otherProject ? undefined : this.boardContext()?.environment;
+    // The project's own address parts win over a row link parameter of the same name.
+    tree.queryParams = {
+      ...target.parameters,
+      ...tree.queryParams,
+      ...(target.queryId !== undefined ? { id: target.queryId } : {}),
+      ...(environment ? { env: environment } : {}),
+    };
+    return tree;
+  };
 
   displayCell(cell: { readonly value?: unknown }): string {
     return cell.value == null ? 'NULL' : String(cell.value);

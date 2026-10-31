@@ -59,6 +59,10 @@ DEPLOY_WORKFLOWS = ("ci.yml", "deploy.yml")
 PUBLISH_JOB = re.compile(r"deploy / .+|deploy-app( / deploy( / .+)?)?")
 
 
+# The jobs that prove a push to main verified its commit: the build, the unit tests and every gating lane.
+VERIFIED_PUSH_JOBS = {"build", "test", "deploy-gate"}
+
+
 def timestamp(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
         raise ValueError("missing or malformed completion time")
@@ -72,11 +76,9 @@ def latest(mode):
         # Missing it only widens the classifier range to the full CI path.
         runs = json.loads(api("/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100&page=1")).get("workflow_runs", [])
         candidates = [run for run in runs if run.get("id") != current and run.get("conclusion") == "success" and run.get("event") == "push"]
-        # A push baseline needs the build, the unit tests and every gating lane.
-        required = {"build", "test", "deploy-gate"}
         for run in sorted(candidates, key=lambda item: timestamp(item.get("updated_at")), reverse=True):
             jobs = pages(f"/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
-            if not required.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
+            if not VERIFIED_PUSH_JOBS.issubset({job["name"] for job in jobs if job.get("conclusion") == "success"}):
                 return None
             sha = run.get("head_sha", "")
             return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
@@ -170,6 +172,6 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 2 and sys.argv[1] in {"ci", "deploy"}:
             result = latest(sys.argv[1])
-    except (OSError, KeyError, ValueError, TypeError, AttributeError, zipfile.BadZipFile):
+    except Exception:  # noqa: BLE001 - no baseline only widens the range or takes the normal deployment path.
         pass
     print(result or "")

@@ -8,7 +8,7 @@ import { DestroyRef, Injectable, Injector, computed, inject } from '@angular/cor
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
-import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
+import { OpenVaultDbDatabase } from '@openvaultdb/client';
 import { firstValueFrom, fromEvent, takeUntil, throwIfEmpty, timeout } from 'rxjs';
 import type { FederatedQueryResult } from './federated-query-executor';
 import { QueryDispatchError, type
@@ -17,6 +17,7 @@ import { QueryDispatchError, type
   QueryExecutionSession,
   QueryConnectionDescriptor,
 } from './query-dispatch';
+import { boundParameterValues } from './query-parameter-binding';
 import { captureQueryDispatchRequest, isBrowserFirestoreConnection, resolveQueryDispatchPlan, serverOwnsSourceAdmission } from './query-dispatch';
 import { GithubProjectReaderService } from '../services/repo/github/github-project-reader.service';
 import { equalProjectRef, isSharedProjectRef, type IProjectRef } from '../core/project-context';
@@ -38,6 +39,21 @@ import type { BrowserProviderScope } from './browser-provider-profile';
 
 const AGENT_STORES = new Set(['github', 'github.com', 'firestore']);
 const OVDB_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** A federated run's definition with the request's parameter values, which the worker binds after parsing. */
+function withBoundParameters(
+  definition: QueryDispatchRequest['definition'],
+  parameters: QueryDispatchRequest['parameters'],
+): QueryDispatchRequest['definition'] {
+  if (!definition.federation || !parameters || !Object.keys(parameters).length) return definition;
+  let boundParameters: ReturnType<typeof boundParameterValues>;
+  try {
+    boundParameters = boundParameterValues(parameters);
+  } catch (error) {
+    throw new QueryDispatchError((error as Error).message);
+  }
+  return { ...definition, federation: { ...definition.federation, boundParameters } };
+}
+
 /** How long one Cloud project's catalog read is shared: a board's widgets, its page and their plans read it at once. */
 const CATALOG_MEMO_MS = 3_000;
 
@@ -427,7 +443,7 @@ export class QueryDispatchService {
       if (captured.signal?.aborted) { await service.dispose(); throw abortError(); }
       const options = captured.federationRun;
       const result = service.run(
-        captured.definition,
+        withBoundParameters(captured.definition, captured.parameters),
         options?.onProgress,
         options?.token,
         options?.mode,

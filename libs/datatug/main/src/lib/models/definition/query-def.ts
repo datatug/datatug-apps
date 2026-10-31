@@ -58,6 +58,8 @@ export interface IQueryDef extends IQueryItem {
     readonly readReceipt?: import('../../queries/public-data/immutable-federation').RuntimeReadReport;
     /** inGitDB databases the browser reads straight from GitHub, each described by an OVDB descriptor URL. */
     readonly ingitdbSources?: readonly import('../../queries/ingitdb-github-source').IngitdbSourceRef[];
+    /** Values of the query's `{param: id}` references for this run; set by dispatch, never saved. */
+    readonly boundParameters?: Readonly<Record<string, string | number | boolean | null>>;
     readonly tables: readonly {
       readonly name: string;
       readonly database?: string;

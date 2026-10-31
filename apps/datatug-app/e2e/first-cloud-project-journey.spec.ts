@@ -83,24 +83,13 @@ async function seedDocument(
   expect(response.ok(), `seed ${path}: ${await response.text()}`).toBe(true);
 }
 
-/**
- * Seeds an emulator user with a valid Sneat user record (sneat-core-modules `UserDbo.Validate`) and personal Space,
- * as sign-up would, and its DataTug plan: `pro` writes an active `plan/current` with the Pro quota (5 protected
- * projects, 5 users); `free` writes none.
- */
-async function seedUser(
+/** The Sneat user record and personal Space sign-up leaves; returns the Space. */
+async function seedUserRecord(
   request: APIRequestContext,
+  uid: string,
   name: string,
-  plan: Plan,
-): Promise<SeededUser> {
-  const email = `${name}-${crypto.randomUUID().slice(0, 8)}@example.test`;
-  const password = `fcp-${crypto.randomUUID()}`;
-  const signUp = await request.post(
-    `${authOrigin}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=e2e`,
-    { data: { email, password, returnSecureToken: true } },
-  );
-  expect(signUp.ok()).toBe(true);
-  const { localId: uid } = (await signUp.json()) as { localId: string };
+  email: string,
+) {
   // A Sneat Space ID is at most 30 characters (sneat-go-core coretypes.ValidateSpaceID).
   const personalSpaceID = `p_${uid.slice(0, 26)}`;
   const now = new Date();
@@ -144,6 +133,28 @@ async function seedUser(
     updatedBy: uid,
     v: 1,
   });
+  return personalSpaceID;
+}
+
+/**
+ * Seeds an emulator user with a valid Sneat user record (sneat-core-modules `UserDbo.Validate`) and personal Space,
+ * as sign-up would, and its DataTug plan: `pro` writes an active `plan/current` with the Pro quota (5 protected
+ * projects, 5 users); `free` writes none.
+ */
+async function seedUser(
+  request: APIRequestContext,
+  name: string,
+  plan: Plan,
+): Promise<SeededUser> {
+  const email = `${name}-${crypto.randomUUID().slice(0, 8)}@example.test`;
+  const password = `fcp-${crypto.randomUUID()}`;
+  const signUp = await request.post(
+    `${authOrigin}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=e2e`,
+    { data: { email, password, returnSecureToken: true } },
+  );
+  expect(signUp.ok()).toBe(true);
+  const { localId: uid } = (await signUp.json()) as { localId: string };
+  const personalSpaceID = await seedUserRecord(request, uid, name, email);
   if (plan === 'pro') await seedProPlan(request, personalSpaceID);
   return { uid, email, password, personalSpaceID };
 }
@@ -235,20 +246,15 @@ async function seedProPlan(request: APIRequestContext, account: string) {
 }
 
 async function signIn(page: Page, user: SeededUser) {
-  await page.goto('/checkout/sign-in?plan=pro&period=monthly&checkout=test');
-  const checkout = page.locator(
-    'datatug-checkout-page.ion-page:not(.ion-page-hidden):not(.ion-page-invisible):has([data-checkout-page="authentication"])',
-  );
-  await expect(checkout).toHaveCount(1);
-  await checkout.locator('ion-segment-button[value="in"]').click();
-  await page.locator('ion-input[name="email"] input').fill(user.email);
-  await page
+  // The plain login page: the checkout page would fetch its config from the hosted TEST checkout service.
+  await page.goto('/login');
+  const login = page.locator('sneat-login');
+  await login.locator('ion-input[name="email"] input').fill(user.email);
+  await login
     .locator('ion-input[type="password"] input:not(.cloned-input)')
     .fill(user.password);
-  await page.getByRole('button', { name: SIGN_IN_BUTTON }).click();
-  await expect(
-    page.getByText(`Signed in as ${user.email}`, { exact: true }),
-  ).toBeVisible({ timeout: 20_000 });
+  await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 });
 }
 
 /** Key-step screenshots, saved only when DATATUG_FCP_SHOTS names a directory: `<variant>-<step>.png`. */
@@ -280,6 +286,14 @@ const content = (page: Page) =>
 const header = (page: Page) =>
   page.locator('.ion-page:not(.ion-page-hidden) ion-header').last();
 const sideMenu = (page: Page) => page.getByRole('navigation', { name: 'menu' });
+
+/**
+ * The DataTug API calls whose answer a stage asserts, passed through to the real service from Node so the body can be
+ * kept: in CI Chromium sporadically has no body to give for a finished response, with no navigation in between.
+ */
+const readThroughApi =
+  /:8090\/v0\/datatug\/projects\/(connection_catalog|create_invite|join_eligibility|join_project)(\?|$)/;
+const apiBodies = new WeakMap<Request, Promise<string>>();
 
 /** Requests the mechanism assertions need, recorded per page. */
 function recordRequests(page: Page) {
@@ -315,6 +329,17 @@ function recordRequests(page: Page) {
         `[api] ${response.status()} ${response.request().method()} ${url.pathname} ${(await response.text().catch(() => '')).slice(0, 200)}`,
       );
   });
+  void page.route(readThroughApi, async (route) => {
+    const fetched = route.fetch();
+    apiBodies.set(
+      route.request(),
+      fetched.then(
+        (response) => response.text(),
+        () => '',
+      ),
+    );
+    await route.fulfill({ response: await fetched });
+  });
   return log;
 }
 type RequestLog = ReturnType<typeof recordRequests>;
@@ -342,7 +367,9 @@ function called(log: RequestLog, endpoint: string): Request {
 async function responseJSON(request: Request): Promise<unknown> {
   const response = await request.response();
   expect(response, `${request.url()} answered`).not.toBeNull();
-  return response?.json();
+  const text = apiBodies.get(request);
+  expect(text, `${request.url()} was read through`).toBeDefined();
+  return JSON.parse((await text) as string);
 }
 
 /** The Managed AI gateway test double: a bounded SELECT for the browser-sqlite runtime. */
@@ -454,11 +481,17 @@ async function stage1Create(
 
 /** Stage 2: Databases -> Add database -> Chinook; it appears without a reload and lists its 11 tables. */
 async function stage2AddChinook(page: Page, log: RequestLog) {
+  const ionicErrors: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('[Ionic Error]'))
+      ionicErrors.push(message.text());
+  });
   await content(page).getByRole('button', { name: 'Add database' }).click();
   const sheet = page
     .locator('ion-modal')
     .filter({ has: page.getByTestId('demodb-picks') });
   await expect(sheet.getByTestId('demodb-pick-chinook')).toBeVisible();
+  expect(ionicErrors).toEqual([]);
   await expect(sheet.locator('[data-testid^="demodb-pick-"]')).toHaveCount(2);
   await expect(sheet.getByTestId('demodb-pick-northwind')).toBeVisible();
   // Stage 7 too: the Add database sheet links to the CLI pointer.
@@ -476,9 +509,8 @@ async function stage2AddChinook(page: Page, log: RequestLog) {
   });
   const chinook = content(page).getByRole('link', { name: /^Chinook/ });
   await expect(chinook).toBeVisible();
-  const catalog = lastCall(log, 'connection_catalog');
   const entries = JSON.stringify(
-    (await (await catalog?.response())?.json()) ?? {},
+    await responseJSON(called(log, 'connection_catalog')),
   );
   expect(entries, 'connection_catalog carries the pinned fixture').toContain(
     'fixtureSha256',
@@ -660,7 +692,11 @@ async function stage6Chat(
   const footer = page
     .locator('.ion-page:not(.ion-page-hidden) ion-footer')
     .last();
-  await expect(footer.getByText(/Managed AI/i)).toBeVisible(); // the default mode, with no key entered
+  // The default mode, with no key entered.
+  await expect(footer.locator('ion-select.provider-select')).toHaveJSProperty(
+    'value',
+    '__managed__',
+  );
   await footer
     .getByRole('textbox', { name: 'Ask about project data' })
     .fill('Show the first three customers');
@@ -787,9 +823,7 @@ async function friendOpensInvite(
   await login
     .locator('ion-input[type="password"] input:not(.cloned-input)')
     .fill(friend.password);
-  await login
-    .getByRole('button', { name: /^Sign in\s+with password$/ })
-    .click();
+  await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
   await expect(page).toHaveURL(
     new RegExp(`/join/group\\?id=[^&]+&project=${project.projectID}`),
     { timeout: 20_000 },
@@ -992,4 +1026,208 @@ test('Pro owner + Free friend: the friend joins on the owner quota', async ({
   ).toBeVisible();
   expect(friend.log.firestoreWrites).toEqual([]);
   await friend.context.close();
+});
+
+async function signInLinkFromOutbox(page: Page, email: string) {
+  let link: string | undefined;
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `${authOrigin}/emulator/v1/projects/${firebaseProject}/oobCodes`,
+      );
+      const { oobCodes } = (await response.json()) as {
+        oobCodes: { email: string; requestType: string; oobLink: string }[];
+      };
+      link = oobCodes.find(
+        (code) => code.email === email && code.requestType === 'EMAIL_SIGNIN',
+      )?.oobLink;
+      return link;
+    })
+    .toBeTruthy();
+  return link as string;
+}
+
+/** The friend joined: no pin is left in any tab's storage, and none ever went into a request's path or query. */
+async function expectPinKeptPrivate(
+  tab: Page,
+  pin: string,
+  requested: readonly string[],
+) {
+  const stored = await tab.evaluate(() => [
+    ...Object.keys(localStorage).filter((k) => k.startsWith('datatug.join.')),
+    ...Object.keys(sessionStorage).filter((k) => k.startsWith('datatug.join.')),
+  ]);
+  expect(stored, 'cleared after a successful join').toEqual([]);
+  const leaked = requested.filter((address) => {
+    const url = new URL(address);
+    return (
+      url.pathname.split('/').includes(pin) ||
+      [...url.searchParams.entries()].some(
+        ([key, value]) => key === 'pin' || value === pin,
+      ) ||
+      decodeURIComponent(url.search).includes(`pin=${pin}`)
+    );
+  });
+  expect(leaked, 'the pin never reaches a URL path or query').toEqual([]);
+}
+
+/** Every sign-in method below needs only an invite; the owner stops after creating the project. */
+async function ownerInvite(page: Page) {
+  const log = recordRequests(page);
+  const owner = await seedUser(page.request, 'owner', 'pro');
+  await signIn(page, owner);
+  const project = await stage1Create(page, log);
+  const joinUrl = await stage8Invite(page, log, project, 'Not accepted yet');
+  return { project, joinUrl };
+}
+
+/** Opens the invite signed out and clicks through to the login page, in a fresh browser profile. */
+async function friendAtLogin(
+  browser: Browser,
+  joinUrl: string,
+  project: OwnerProject,
+) {
+  const context = await browser.newContext({ baseURL: appOrigin() });
+  await context.route('**/v0/space/join_info', (route) =>
+    route.fulfill({
+      json: {
+        spaceID: project.spaceID,
+        space: { type: 'group', title: PROJECT },
+        invite: { status: 'active', from: { title: 'owner' } },
+      },
+    }),
+  );
+  // Sneat's users/init_user_record (sneat-go in production) is not on datatug-cloud: a new account's record is
+  // written here as it would be, for the uid in the caller's own ID token.
+  await context.route('**/v0/users/init_user_record', async (route) => {
+    const token = (await route.request().headerValue('authorization')) ?? '';
+    const claims = JSON.parse(
+      Buffer.from(token.split('.')[1], 'base64url').toString(),
+    ) as { user_id: string; email: string };
+    await seedUserRecord(
+      context.request,
+      claims.user_id,
+      'friend',
+      claims.email,
+    );
+    await route.fulfill({ json: {} });
+  });
+  const requested: string[] = [];
+  context.on('request', (request) => requested.push(request.url()));
+  const page = await context.newPage();
+  const link = new URL(joinUrl);
+  await page.goto(link.pathname + link.search + link.hash);
+  await page.getByTestId('join-sign-in').click();
+  await expect(page).toHaveURL(/\/login\?returnTo=/);
+  const pin = new URLSearchParams(link.hash.slice(1)).get('pin') as string;
+  return { context, page, requested, pin };
+}
+
+test('Invite sign-in: password sign-in comes back with the pin and joins', async ({
+  page,
+  browser,
+}) => {
+  const { project, joinUrl } = await ownerInvite(page);
+  const friend = await seedUser(page.request, 'friend', 'pro');
+  const {
+    context,
+    page: tab,
+    requested,
+    pin,
+  } = await friendAtLogin(browser, joinUrl, project);
+  const log = recordRequests(tab);
+  const login = tab.locator('sneat-login');
+  await login.locator('ion-input[name="email"] input').fill(friend.email);
+  await login
+    .locator('ion-input[type="password"] input:not(.cloned-input)')
+    .fill(friend.password);
+  await login.getByRole('button', { name: SIGN_IN_BUTTON }).click();
+  await expect(tab.getByTestId('join-heading')).toHaveText(
+    `Join the DataTug project "${PROJECT}"`,
+    { timeout: 20_000 },
+  );
+  await friendJoins(tab, log, project);
+  await expectPinKeptPrivate(tab, pin, requested);
+  await context.close();
+});
+
+test('Invite sign-in: the email link opened in a new tab comes back with the pin and joins', async ({
+  page,
+  browser,
+}) => {
+  const { project, joinUrl } = await ownerInvite(page);
+  const friend = await seedUser(page.request, 'friend', 'pro');
+  const {
+    context,
+    page: tab,
+    requested,
+    pin,
+  } = await friendAtLogin(browser, joinUrl, project);
+  const login = tab.locator('sneat-login');
+  await login.locator('ion-input[name="email"] input').fill(friend.email);
+  await login.getByRole('button', { name: 'Get sign-in link' }).click();
+  // The link as the mail would carry it, from the Auth emulator's outbox.
+  const oobLink = await signInLinkFromOutbox(page, friend.email);
+  expect(decodeURIComponent(oobLink)).not.toContain('pin=');
+  // Same browser profile, new tab: localStorage is shared, sessionStorage is not.
+  const newTab = await context.newPage();
+  const log = recordRequests(newTab);
+  await newTab.goto(oobLink);
+  await expect(newTab).toHaveURL(/\/join\/group\?id=/, { timeout: 20_000 });
+  await expect(newTab.getByTestId('join-invalid')).toHaveCount(0);
+  await expect(newTab.getByTestId('join-heading')).toHaveText(
+    `Join the DataTug project "${PROJECT}"`,
+    { timeout: 20_000 },
+  );
+  await friendJoins(newTab, log, project);
+  await expectPinKeptPrivate(newTab, pin, requested);
+  await expectPinKeptPrivate(tab, pin, requested);
+  await context.close();
+});
+
+test('Invite sign-in: signing up with a new email comes back with the pin and joins', async ({
+  page,
+  browser,
+}) => {
+  const { project, joinUrl } = await ownerInvite(page);
+  const {
+    context,
+    page: tab,
+    requested,
+    pin,
+  } = await friendAtLogin(browser, joinUrl, project);
+  const log = recordRequests(tab);
+  const login = tab.locator('sneat-login');
+  await login.locator('ion-segment-button[value="up"]').click();
+  const email = `friend-${crypto.randomUUID().slice(0, 8)}@example.test`;
+  await login.locator('ion-input[name="email"] input').fill(email);
+  await login.locator('ion-input[name="first_name"] input').fill('Fresh');
+  await login.locator('ion-input[name="last_name"] input').fill('Friend');
+  await login.getByRole('button', { name: /^Sign up/ }).click();
+  await expect(tab).toHaveURL(/\/join\/group\?id=/, { timeout: 20_000 });
+  await expect(tab.getByTestId('join-inviter')).toBeVisible();
+  // A new account is on Free, and the owner's Pro quota admits it.
+  await friendJoins(tab, log, project);
+  await expectPinKeptPrivate(tab, pin, requested);
+  await context.close();
+});
+
+test('Invite sign-in: an expired invite record is swept at app start, away from the join page', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const day = 24 * 60 * 60 * 1000;
+  await page.evaluate((age) => {
+    const record = (savedAt: number) =>
+      JSON.stringify({ project: 'p1', pin: '1234', savedAt });
+    localStorage.setItem('datatug.join.old', record(Date.now() - age));
+    localStorage.setItem('datatug.join.live', record(Date.now()));
+  }, day + 1000);
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('datatug.join.old')))
+    .toBeNull();
+  expect(
+    await page.evaluate(() => localStorage.getItem('datatug.join.live')),
+  ).not.toBeNull();
 });

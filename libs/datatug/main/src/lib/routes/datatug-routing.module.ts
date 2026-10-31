@@ -59,6 +59,14 @@ export const datatugRoutes: Routes = [
       ),
   },
 
+  {
+    path: 'graph-return/:returnId',
+    loadComponent: () =>
+      import('../codegrapher/graph-return.component').then(
+        (m) => m.GraphReturnComponent,
+      ),
+  },
+
   // The public story direct-entry address. An exact immutable alias replaces
   // itself with its native canonical chapter address; it never floats a pin.
   ...walkthroughStoryEntryRoutes,

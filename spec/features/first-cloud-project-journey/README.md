@@ -224,7 +224,7 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 
 1. The owner (Free or Pro) calls `create_invite` with a role (default `viewer`). The server writes a Space contact with no user linked, a Sneat invite, and a pending `invites[<inviteID>]` record on the project. This consumes no quota and writes no role edge. The project stays `private`.
 2. The friend opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>` on the DataTug app, which shows `join_info`, and signs in at Join.
-3. The page calls `join_eligibility`, which has no side effects.
+3. The page calls `join_eligibility`, which changes no project or invite state but counts a PIN attempt.
 4. The friend presses Join, which calls `join_project`. The server checks the plan before any write and again when it finalizes the join: it allows the join if the joiner has their own Pro (no owner quota consumed), or if the owner has Pro with quota left (owner quota consumed). Otherwise it returns `402 plan_required`. A refusal before the claim writes nothing and the invite stays pending; a refusal after the claim spends the invite (backend #130), the server undoes the Space membership and releases the reservation, and the owner re-invites.
 5. If allowed, the server claims the invite (the user becomes a Space member), writes the role edge, removes the pending record, sets `protected` on the first join, and returns the project ref.
 6. The app navigates to `/space/{spaceID}/store/firestore/project/{projectID}/overview`.
@@ -240,8 +240,8 @@ The Overview gets a Share action at the `share` route. Share and join follow the
 **Join.** The friend opens the link.
 
 1. DataTug's own join page (`apps/datatug-app`) shows the Space and the inviter from `POST /v0/space/join_info`. That route is `sneat-core-modules` `spaceus/api4spaceus/routes.go:20`, with facade `invitus/facade4invitus/join_info.go`. The page reads it anonymously through `InviteService.getSpaceJoinInfo` from `@sneat/extension-contactus`. `join_info` carries no project, and a non-member cannot read the project summary.
-2. The friend signs in at Join. The sign-in round trip returns to the same join URL with `id`, `project` and the `#pin` fragment intact. The page keeps them in `sessionStorage`, keyed by invite id, across the redirect.
-3. The page calls `POST /v0/datatug/projects/join_eligibility` with `{storage, spaceID, project, inviteID, pin}` in the body; the pin never goes into a URL, a query string or a log. This call has no side effects. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
+2. The friend signs in at Join. The sign-in round trip returns to the join URL with `id` and `project`; the pin is not written back to the address. The page keeps the project and pin in `localStorage`, keyed by invite id, across the redirect and for the new tab an email sign-in link opens. A record is cleared on join, is not read more than a day after its first save, and is removed at the next app start after that.
+3. The page calls `POST /v0/datatug/projects/join_eligibility` with `{storage, spaceID, project, inviteID, pin}` in the body; the pin never goes into a URL, a query string or a log. This is `join_eligibility`, which changes no project or invite state but counts a PIN attempt. Given a valid pin, it also returns the project `title`, which the page shows ("Join the DataTug project "<title>""). It returns the upgrade prompt early when needed.
 4. Join calls `POST /v0/datatug/projects/join_project`.
 5. The server checks the plan before any write:
    - **Joiner has their own Pro:** allowed, and consumes no quota.
@@ -438,13 +438,17 @@ Given an owner (Free or Pro) with Chinook, `Customers` and `Sales`, and a Pro fr
 
 ### AC: join-sign-in-keeps-invite
 
-Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id`, `project` and `pin` intact. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
+Given a signed-out friend who opens `/join/group?id=<inviteID>&project=<projectID>#pin=<pin>`, when they press Join and complete sign-in, then they return to the join page with `id` and `project` in the address and the `pin` restored from this device, never from the address. The page shows the project title from `join_eligibility`, and Join completes without the link being opened again.
+
+### AC: join-attempts-exceeded
+
+Given a friend whom `join_eligibility` or `join_project` answers with `429 invite_attempts_exceeded`, when the join page shows the refusal, then it says "This invite link has failed too many times on your account. Try again tomorrow, or ask the person who invited you for a new link.", offers no Join and no retry, and keeps the invite on the device. A 429 without that code is a generic failure the friend can retry.
 
 ### AC: join-under-owner-quota
 
 Given a Pro owner with quota left and a Free friend, when the friend joins, then the join succeeds and owner quota is consumed once. Given the owner's quota is full, the same Join shows the upgrade prompt.
 
-### AC: join-refused-has-no-side-effects
+### AC: join-refused-grants-nothing
 
 Given a Free owner and a Free friend, when the friend opens the invite, then `join_eligibility` returns `plan_required`, nothing is written, the invite stays pending, and the page shows "Joining needs a Pro plan… Nothing has changed, and your invite stays valid after you upgrade." with no Join button.
 

@@ -17,6 +17,8 @@ import {
 } from '@datatug/product-profiles';
 import {
   checkoutOrRoot,
+  fiddleDocumentHandoff,
+  FIDDLE_DOCUMENT_LOCATION,
   canonicalDemoShortMatcher,
   datatugProfileOnly,
   demoOvdbMatcher,
@@ -173,6 +175,7 @@ describe('DataTug app routes', () => {
 
   it('adds canonical checkout before the unchanged project and hand-off routes', () => {
     expect(routes.map((r) => r.path)).toEqual([
+      'fiddle', // obtains a new strict-policy document, never an SPA component
       'subscriptions/:accountId/transfer',
       'subscriptions/:accountId',
       'subscriptions',
@@ -937,3 +940,143 @@ class HomeStub {}
 class ProjectStub {}
 @Component({ selector: 'sneat-stub-other', template: '' })
 class OtherStub {}
+
+describe('Fiddle fresh-document boundary', () => {
+  afterEach(() => TestBed.resetTestingModule());
+  const destination =
+    '/fiddle/import?mode=local#sql=SELECT+%27a%26b%2Bc%27&keep=%252F';
+  function setup(
+    profile = PRODUCT_PROFILES.datatug,
+    location: unknown = {
+      origin: 'https://datatug.app',
+      assign: vi.fn(),
+      replace: vi.fn(),
+    },
+  ) {
+    const fiddleRoute = routes.find((route) => route.path === 'fiddle');
+    if (!fiddleRoute) throw new Error('Fiddle document handoff route is required');
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: PRODUCT_PROFILE, useValue: profile },
+        { provide: FIDDLE_DOCUMENT_LOCATION, useValue: location },
+        { provide: UrlSerializer, useClass: GithubRefUrlSerializer },
+        provideRouter([
+          fiddleRoute,
+          { path: 'home', component: HomeStub },
+          { path: '**', component: OtherStub },
+        ]),
+      ],
+    });
+    return {
+      router: TestBed.inject(Router),
+      location: location as {
+        assign: ReturnType<typeof vi.fn>;
+        replace: ReturnType<typeof vi.fn>;
+      },
+    };
+  }
+  it.each([false, true])(
+    'cancels actual SPA/friendly404 activation and hard-navigates the extracted opaque URL (replace=%s)',
+    async (replaceUrl) => {
+      const { router, location } = setup();
+      await router.navigateByUrl('/home');
+      const ok = await router.navigateByUrl(destination, { replaceUrl });
+      expect(ok).toBe(false);
+      expect(router.url).toBe('/home');
+      expect(router.routerState.snapshot.root.firstChild?.component).toBe(
+        HomeStub,
+      );
+      expect(
+        replaceUrl ? location.replace : location.assign,
+      ).toHaveBeenCalledExactlyOnceWith('https://datatug.app' + destination);
+      expect(
+        replaceUrl ? location.assign : location.replace,
+      ).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    '/fiddle/import/',
+    '/fiddle/querydock/abcdefghijklmnop/7?sha256=abc#s=opaque_payload',
+  ])('preserves supported requested destination %s', async (target) => {
+    const { router, location } = setup();
+    expect(await router.navigateByUrl(target)).toBe(false);
+    expect(location.assign).toHaveBeenCalledExactlyOnceWith(
+      'https://datatug.app' + target,
+    );
+    expect(router.url).toBe('/');
+  });
+  it.each([
+    '/fiddle',
+    '/fiddle/',
+    '/fiddle/nope',
+    '/fiddle/import;x=1',
+    '/fiddle/querydock/short/1',
+    '/fiddle/querydock/abcdefghijklmnop/0',
+  ])('fails closed for unsupported %s without friendly404', async (target) => {
+    const { router, location } = setup();
+    await router.navigateByUrl('/home');
+    expect(await router.navigateByUrl(target)).toBe(false);
+    expect(router.url).toBe('/home');
+    expect(location.assign).not.toHaveBeenCalled();
+    expect(router.routerState.snapshot.root.firstChild?.component).toBe(
+      HomeStub,
+    );
+  });
+  it('does not hard-navigate with missing navigation or browser location, wrong profile, or hidden/browserUrl semantics', async () => {
+    const { router, location } = setup();
+    expect(
+      TestBed.runInInjectionContext(() =>
+        (fiddleDocumentHandoff as () => boolean)(),
+      ),
+    ).toBe(false);
+    expect(location.assign).not.toHaveBeenCalled();
+    expect(
+      await router.navigateByUrl(destination, { skipLocationChange: true }),
+    ).toBe(false);
+    expect(location.assign).not.toHaveBeenCalled();
+    expect(
+      await router.navigateByUrl(destination, { browserUrl: '/fiddle/import' }),
+    ).toBe(false);
+    expect(location.assign).not.toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    const other = setup(PRODUCT_PROFILES.incidentius);
+    expect(await other.router.navigateByUrl(destination)).toBe(false);
+    expect(other.location.assign).not.toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    const absent = setup(PRODUCT_PROFILES.datatug, null);
+    expect(await absent.router.navigateByUrl(destination)).toBe(false);
+  });
+  it('rejects forged external/malformed serialization and performs at most one effect for one navigation', async () => {
+    const { router, location } = setup();
+    const navigation = {
+      id: 77,
+      extractedUrl: router.parseUrl('/fiddle/import'),
+      extras: {},
+    };
+    vi.spyOn(router, 'currentNavigation').mockReturnValue(navigation as never);
+    const serialize = vi.spyOn(router, 'serializeUrl');
+    for (const invalid of [
+      'https://foreign.test/fiddle/import',
+      '//foreign.test/fiddle/import',
+      '/fiddle/../fiddle/import',
+      '/fiddle/import(aux:x)',
+      '/fiddle/\\import',
+    ]) {
+      serialize.mockReturnValue(invalid);
+      expect(
+        TestBed.runInInjectionContext(() =>
+          (fiddleDocumentHandoff as () => boolean)(),
+        ),
+      ).toBe(false);
+    }
+    expect(location.assign).not.toHaveBeenCalled();
+    serialize.mockReturnValue(destination);
+    TestBed.runInInjectionContext(() =>
+      (fiddleDocumentHandoff as () => boolean)(),
+    );
+    TestBed.runInInjectionContext(() =>
+      (fiddleDocumentHandoff as () => boolean)(),
+    );
+    expect(location.assign).toHaveBeenCalledTimes(1);
+  });
+});

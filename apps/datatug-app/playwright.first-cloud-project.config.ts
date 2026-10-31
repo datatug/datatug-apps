@@ -10,7 +10,7 @@ import {
  * The first DataTug Cloud project, end to end (first-cloud-project-journey AC whole-journey-e2e): the real
  * datatug-cloud HTTP service (`DATATUG_CLOUD_BIN`, built from datatug/datatug-cloud) against the Firebase Auth and
  * Firestore emulators, and the app's `first-cloud-project-e2e` build (an Overview film configured through the
- * environment token). Nothing intercepts the DataTug API. The Chinook file comes from the app's own bundled,
+ * environment token). Nothing stands in for the DataTug API. The Chinook file comes from the app's own bundled,
  * hash-pinned asset; DemoDB.dev and GitHub are guarded as in every other lane.
  *
  * Ports: Auth 9099 and Firestore 8180 (firebase.json), datatug-cloud 8090 (the app's Sneat and DataTug API base on
@@ -43,7 +43,18 @@ export default defineConfig({
   // pinned local fixture (scripts/fetch-demodb-fixtures.mjs); Run uses the app's bundled browserFixture.
   // Without DATATUG_CLOUD_BIN the spec skips, so nothing is fetched: no DemoDB fixtures and no GitHub pins.
   globalSetup: cloudBin ? './e2e/helpers/demodb-fixtures-setup.ts' : undefined,
-  reporter: [['list'], demodbReporter],
+  // The JSON report is what CI's lane reads: Playwright exits 0 when the spec skips itself (tools/assert-playwright-report.mjs).
+  reporter: [
+    ['list'],
+    [
+      'json',
+      {
+        outputFile:
+          '../../coverage/apps/datatug-first-cloud-project/report.json',
+      },
+    ],
+    demodbReporter,
+  ],
   use: {
     // localhost, not 127.0.0.1: datatug-cloud admits any http://localhost:<port> origin (sneat-go-core
     // security.VerifyOrigin), and the emulator build still sends Sneat and DataTug calls to 127.0.0.1:8090.

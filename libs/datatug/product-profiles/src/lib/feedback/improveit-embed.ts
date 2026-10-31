@@ -1,9 +1,16 @@
+import {
+  ImproveItFrameShell,
+  type FeedbackTheme,
+} from './improveit-frame-shell';
+
 /** Host-supplied constants only. This module has no framework or application dependencies. */
 export interface FeedbackConfig {
   readonly app: string;
   readonly space: string;
   readonly origins: readonly string[];
   readonly screen?: string;
+  /** Trusted source selection; a document cannot switch transports. */
+  readonly transport?: 'sdk' | 'local-frame';
 }
 type WidgetApi = {
   open(): void;
@@ -16,6 +23,7 @@ type WidgetWindow = Window & { ImproveIt?: WidgetApi };
 type LoadState = 'idle' | 'loading' | 'ready' | 'failed' | 'unavailable';
 interface Owner {
   enabled: boolean;
+  theme: FeedbackTheme;
   epoch: number;
   eligible(): boolean;
   trigger?: HTMLElement;
@@ -37,6 +45,7 @@ export function feedbackConfigKey(config: FeedbackConfig): string {
     config.app,
     config.space,
     config.screen ?? 'app',
+    config.transport ?? 'sdk',
     [...new Set(config.origins)].sort(),
   ]);
 }
@@ -47,6 +56,8 @@ class DocumentWidget {
   private state: LoadState = 'idle';
   private host: HTMLElement | undefined;
   private api: WidgetApi | undefined;
+  private localShell: ImproveItFrameShell | undefined;
+  private activation: { owner: Owner; epoch: number } | undefined;
   private pending: { owner: Owner; epoch: number } | undefined;
 
   constructor(
@@ -72,6 +83,18 @@ class DocumentWidget {
     );
   }
 
+  private ownsApi(): boolean {
+    return this.localShell
+      ? this.api === this.localShell
+      : this.win.ImproveIt === this.api;
+  }
+
+  setTheme(owner: Owner, theme: FeedbackTheme): void {
+    owner.theme = theme;
+    if (this.activation?.owner === owner && this.allowed(owner))
+      this.localShell?.setTheme(theme);
+  }
+
   update(): void {
     if (
       this.pending &&
@@ -79,16 +102,40 @@ class DocumentWidget {
         !this.allowed(this.pending.owner))
     )
       this.pending = undefined;
+    if (
+      this.localShell &&
+      this.activation &&
+      (this.activation.epoch !== this.activation.owner.epoch ||
+        !this.allowed(this.activation.owner))
+    ) {
+      this.localShell.cancel();
+      this.activation = undefined;
+      if (this.state === 'loading') this.state = 'ready';
+    }
+    if (this.localShell && this.owners.size === 0) {
+      this.localShell.dispose();
+      this.localShell = undefined;
+      this.api = undefined;
+      this.host = undefined;
+      this.activation = undefined;
+      this.state = 'idle';
+    }
     const active = [...this.owners].some((owner) => this.allowed(owner));
-    if (this.state === 'ready' && this.win.ImproveIt !== this.api) {
+    if (this.state === 'ready' && !this.ownsApi()) {
       this.state = 'unavailable';
       this.pending = undefined;
     }
-    if (active && this.state === 'ready' && this.host) {
+    if (
+      active &&
+      (this.state === 'ready' ||
+        (this.localShell && this.state === 'loading')) &&
+      this.host
+    ) {
       if (!this.host.isConnected) this.doc.body.append(this.host);
     } else {
       // Never operate on a replaced/foreign global, even during cleanup.
-      if (this.win.ImproveIt === this.api) this.api?.close();
+      if (this.localShell) this.localShell.cancel();
+      else if (this.ownsApi()) this.api?.close();
       this.host?.remove();
     }
     for (const owner of this.owners) {
@@ -107,7 +154,7 @@ class DocumentWidget {
         pending.epoch === pending.owner.epoch &&
         this.allowed(pending.owner) &&
         this.host?.isConnected &&
-        this.win.ImproveIt === this.api
+        this.ownsApi()
       ) {
         // Touch activation in WebKit need not focus the local launcher. Give the
         // SDK an explicit, connected return target before it captures activeElement.
@@ -119,10 +166,14 @@ class DocumentWidget {
           pending.epoch === pending.owner.epoch &&
           this.allowed(pending.owner) &&
           this.host?.isConnected &&
-          this.win.ImproveIt === this.api
-        )
+          this.ownsApi()
+        ) {
+          if (this.localShell) {
+            this.activation = pending;
+            this.localShell.setTheme(pending.owner.theme);
+          }
           this.api?.open();
-        else this.update();
+        } else this.update();
       }
     }
   }
@@ -138,12 +189,37 @@ class DocumentWidget {
   }
 
   private start(): void {
+    if (this.config.transport === 'local-frame' && this.localShell) {
+      this.state = 'ready';
+      return;
+    }
     // Existing globals/hosts have no ownership proof. Never replace or close them.
     if (
       this.win.ImproveIt !== undefined ||
       this.doc.querySelector('[data-improveit-host]')
     ) {
       this.state = 'unavailable';
+      return;
+    }
+    if (this.config.transport === 'local-frame') {
+      const shell = new ImproveItFrameShell(
+        this.doc,
+        this.win,
+        this.config,
+        () =>
+          !!this.activation &&
+          this.activation.epoch === this.activation.owner.epoch &&
+          this.allowed(this.activation.owner),
+        (state) => {
+          if (this.localShell !== shell) return;
+          this.state = state;
+          this.update();
+        },
+      );
+      this.localShell = shell;
+      this.host = shell.host;
+      this.api = shell;
+      this.state = 'ready';
       return;
     }
     this.state = 'loading';
@@ -224,11 +300,13 @@ export class ImproveItEmbed {
       app: config.app,
       space: config.space,
       screen: config.screen ?? 'app',
+      transport: config.transport ?? 'sdk',
       origins: Object.freeze([...config.origins]),
     });
     this.configKey = feedbackConfigKey(this.config);
     this.owner = {
       enabled: false,
+      theme: 'light',
       epoch: 0,
       eligible,
       notify: (isReady, isFailed, available, loading) => {
@@ -243,7 +321,10 @@ export class ImproveItEmbed {
     if (this.destroyed) return;
     if (!enabled) this.owner.epoch++;
     this.owner.enabled =
-      enabled && this.config.origins.includes(this.win.location.origin);
+      enabled &&
+      this.config.origins.includes(this.win.location.origin) &&
+      (this.config.transport === 'sdk' ||
+        this.config.transport === 'local-frame');
     if (this.owner.enabled && !this.runtime) {
       let runtime = runtimes.get(this.doc);
       if (!runtime) {
@@ -258,6 +339,12 @@ export class ImproveItEmbed {
     }
     if (this.runtime) this.runtime.update();
     else this.owner.notify(false, false, false, false);
+  }
+
+  setTheme(theme: FeedbackTheme): void {
+    if (this.destroyed || (theme !== 'light' && theme !== 'dark')) return;
+    this.owner.theme = theme;
+    this.runtime?.setTheme(this.owner, theme);
   }
 
   /** Synchronous host interruption; restoration never revives a queued activation. */
