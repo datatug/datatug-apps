@@ -3,6 +3,7 @@ import { BusinessClockChipComponent } from '../source-workspace/business-clock-c
 import { isCanonicalPublicDemo } from '../detective/public-scenario-catalog';
 import { NewProjectService } from '../project/new-project/new-project.service';
 import { ProjectMutationService } from '../services/project/project-mutation.service';
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -67,11 +68,16 @@ import { IEntity } from '../models/definition/metapedia/entity';
 import { isAgentStoreId } from '../nav/nav-models';
 import { EntityService } from '../services/unsorted/entity.service';
 import { projectRefToString } from '../core/project-context';
-import { firstValueFrom } from 'rxjs';
+import { combineLatest, firstValueFrom } from 'rxjs';
 import { projectPageHref } from '../nav/project-page-href';
 import { DatatugNavContextService } from '../services/nav/datatug-nav-context.service';
 import { ProjectMeaningsService } from './project-meanings.service';
 import { ProjectMeaningsCapacityError } from './project-meanings-contract';
+import {
+  activeMeaningEntities,
+  activeMeaningFields,
+  meaningArchived,
+} from './meaning-visibility';
 import type {
   MeaningEntity,
   MeaningField,
@@ -222,6 +228,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   private readonly router = inject(Router);
   private readonly navContext = inject(DatatugNavContextService);
   private readonly service = inject(ProjectMeaningsService);
+  private readonly visibility = inject(ProjectItemVisibilityService);
   private readonly entityService = inject(EntityService);
   private readonly project = toSignal(this.navContext.currentProject, {
     initialValue: undefined,
@@ -244,6 +251,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
         'list' | 'entity' | 'field' | 'new-entity' | 'new-field') || 'list',
   );
   readonly catalog = signal<ProjectMeaningsCatalog | undefined>(undefined);
+  private readonly archivedMeanings = signal<ReadonlySet<string>>(new Set());
   readonly loading = signal(false);
   readonly error = signal('');
   readonly pending = signal(false);
@@ -277,6 +285,13 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
           (this.params().get('fieldDocument') ?? this.entity()?.documentId),
     ),
   );
+  /** Discovery hides archived meanings; selected identities and reference metadata retain the complete catalog. */
+  private meaningArchived(meaning: MeaningIdentity): boolean {
+    return meaningArchived(meaning, this.archivedMeanings());
+  }
+  readonly activeEntityFields = computed(() =>
+    activeMeaningFields(this.entity()?.fields ?? [], this.archivedMeanings()),
+  );
   /** Project entity files, read beside the meaning catalog so the list shows every entity of the project. */
   readonly entityFiles = signal<IRecord<IEntity>[] | undefined>(undefined);
   readonly entityFilesFailed = signal(false);
@@ -290,18 +305,32 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   readonly rows = computed<readonly MeaningRow[]>(() => {
     const files = this.entityFiles() ?? [];
     const matches = this.entityFileMatches();
-    const matched = new Set<string>();
+    const matched = new Set([...matches.values()].map((file) => file.id));
+    const meanings = this.catalog()?.entities ?? [];
+    const originals = new Map(
+      meanings.map((meaning) => [meaningKey(meaning), meaning]),
+    );
     const result: MeaningRow[] = [];
-    for (const meaning of this.catalog()?.entities ?? []) {
+    for (const meaning of activeMeaningEntities(
+      meanings,
+      this.archivedMeanings(),
+    )) {
       const file = matches.get(meaningKey(meaning));
-      if (file) matched.add(file.id);
+      const original = originals.get(meaningKey(meaning));
+      const hiddenProperties = new Set(
+        (original?.fields ?? [])
+          .filter((field) => this.meaningArchived(field))
+          .map((field) => normalizeKey(field.name)),
+      );
       result.push({
         key: `m:${meaning.documentId}:${meaning.conceptId}`,
         title: meaning.name,
         id: meaning.conceptId,
         properties: uniqueNames([
           ...meaning.fields.map((field) => field.name),
-          ...(file?.dbo?.fields ?? []).map((field) => field.title || field.id),
+          ...(file?.dbo?.fields ?? [])
+            .map((field) => field.title || field.id)
+            .filter((name) => !hiddenProperties.has(normalizeKey(name))),
         ]),
         description: meaning.description,
         source: file ? 'both' : 'meaning',
@@ -438,7 +467,8 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
   /** A specific message for one field, once it was touched or a save was tried; `undefined` while it is fine. */
   fieldError(name: 'conceptId' | 'name' | 'description'): string | undefined {
     const control = this.form.controls[name];
-    if (!control.invalid || !(control.touched || this.submitted())) return undefined;
+    if (!control.invalid || !(control.touched || this.submitted()))
+      return undefined;
     const errors = control.errors ?? {};
     if (errors['required'])
       return {
@@ -467,6 +497,7 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.params();
     this.lifetime++;
     this.catalog.set(undefined);
+    this.archivedMeanings.set(new Set());
     this.error.set('');
     this.pending.set(false);
     this.loading.set(false);
@@ -475,8 +506,12 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     this.form.reset();
     if (!ref) return;
     this.loading.set(true);
-    const subscription = this.service.catalog(ref).subscribe({
-      next: (catalog) => {
+    const subscription = combineLatest([
+      this.service.catalog(ref),
+      this.visibility.archived(ref),
+    ]).subscribe({
+      next: ([catalog, archived]) => {
+        this.archivedMeanings.set(archived);
         this.catalog.set(catalog);
         this.loading.set(false);
       },
@@ -518,7 +553,9 @@ export class MeaningsPageComponent implements ViewWillEnter, ViewWillLeave {
     onCleanup(() => subscription.unsubscribe());
   });
 
-  async copyDemoProject(): Promise<void> { await this.injector.get(ProjectMutationService).fork(this.ref()); }
+  async copyDemoProject(): Promise<void> {
+    await this.injector.get(ProjectMutationService).fork(this.ref());
+  }
 
   retry(): void {
     this.retryVersion.update((version) => version + 1);

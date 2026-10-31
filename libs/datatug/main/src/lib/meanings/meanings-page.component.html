@@ -294,7 +294,7 @@
               </ion-item-divider>
               <ion-list>
                 @for (
-                  field of entity.fields;
+                  field of activeEntityFields();
                   track field.documentId + ':' + field.conceptId
                 ) {
                   <ion-item

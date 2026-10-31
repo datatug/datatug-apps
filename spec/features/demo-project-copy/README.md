@@ -40,6 +40,7 @@ The source is datatug/datatug-demo-project/demo-project-1 at a verified immutabl
 - Given an offline or creation-disabled agent, when I open local creation, then I see startup/reconnection guidance and cannot submit an unsupported create.
 - Given a local project, when I archive and reload the store, then it appears under Archived; restoring it returns it to active lists without removing files or references.
 - Given an archived Check, Case or Scenario, then active lists hide it while its direct detail and existing references remain available from the complete state response.
+- Given an archived meaning entity or field, then active meaning rows and field lists hide it, including names merged from matching entity files; cold detail links and semantic references retain the complete source catalog. Restoring and re-entering the page makes the definition visible again.
 - Given an archived connection, then discovery hides it while saved queries and explicitly selected browser working copies can still resolve its retained declaration.
 - Given an old local archive acknowledgement replayed after another tab restored the project, then the menu reads current registry state before displaying its badge and next action.
 - Given storage or database replacement warnings, then they appear before the optional project copy offer.
