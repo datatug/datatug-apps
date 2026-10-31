@@ -1038,10 +1038,11 @@ export class CasesPageComponent {
   }
   protected async manageCase(): Promise<boolean> {
     const item = this.current(), ref = this.scope.ref(), identity = this.pageIdentity();
-    if (!item || !ref || !identity || identity !== this.activeScopeIdentity || item.workItemId || this.busy()) return false;
+    if (!item || !ref || !identity || identity !== this.activeScopeIdentity || this.busy()) return false;
+    const object = item.workItemId ? {kind: 'work', id: item.workItemId} : {kind: 'case', id: item.id};
     try {
-      const result = await this.injector.get(ProjectLifecycleService).manage(ref, {kind: 'case', id: item.id}, item.title,
-        {scopeCurrent: () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.caseId() === item.id});
+      const result = await this.injector.get(ProjectLifecycleService).manage(ref, object, item.title,
+        {scopeCurrent: () => !this.destroyRef.destroyed && this.isCurrentScope(identity) && this.caseId() === item.id && this.current()?.workItemId === item.workItemId});
       if (!result?.refresh || !this.isCurrentScope(identity) || this.caseId() !== item.id) return false;
       if (result.action === 'delete') await this.router.navigateByUrl(this.casesUrl(), {replaceUrl: true});
       else await this.refresh();

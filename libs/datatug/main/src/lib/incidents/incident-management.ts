@@ -2,7 +2,7 @@ import { DestroyRef, inject, Injector, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { IProjectRef } from '../core/project-context';
 import { projectItemScope } from '../project/lifecycle/project-item-scope';
-import { ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
+import { ProjectLifecycleResult, ProjectLifecycleService } from '../project/lifecycle/project-lifecycle.service';
 import { IncidentRef, IncidentRequestContext } from './models';
 import {
   incidentProjectRefFromUrl,
@@ -12,6 +12,7 @@ import {
 interface SavedIncident {
   readonly ref: IncidentRef;
   readonly title: string;
+  readonly workItemId?: string;
 }
 
 /** The native IncidentRef is display identity only; no provider mapping is asserted. */
@@ -48,9 +49,9 @@ export function projectIncidentManagementRef(
 }
 
 export const hostedIncidentManagementUnavailable =
-  'Incident lifecycle actions are unavailable until the owning Incident store and all retained project usage can be verified. Conversation, investigation and operational status remain available.';
+  'Incident lifecycle actions are unavailable until the owning Incident store can be verified. Conversation, investigation and operational status remain available.';
 export const agentIncidentManagementUnavailable =
-  'This Incident store may belong to a separate project, dedicated repository or application. Its ownership and all retained project usage cannot yet be verified. Archive, Delete and Restore are unavailable.';
+  'This Incident store may belong to a separate project, repository or application. DataTug cannot verify ownership in the selected project, so Archive, Delete and Restore are unavailable.';
 
 /** Bind controls only to records returned under a captured, still-current read. */
 export function useIncidentManagement(
@@ -58,7 +59,8 @@ export function useIncidentManagement(
   selection: () => unknown,
   available: () => boolean,
   environment: () => string,
-  ownershipReason: string,
+  ownershipReason?: string,
+  workOwnershipVerified = false,
 ) {
   const injector = inject(Injector);
   const destroyRef = inject(DestroyRef);
@@ -74,6 +76,17 @@ export function useIncidentManagement(
     | undefined
   >(undefined);
   const managing = signal(false);
+  const target = (item: SavedIncident) => {
+    if (workOwnershipVerified && item.workItemId) {
+      const id = item.workItemId;
+      return id.length <= 512 && id.trim() === id && !/[/\\\0\r\n]/.test(id)
+        ? { kind: 'work', id }
+        : undefined;
+    }
+    const id = incidentManagementRef(item);
+    return id ? { kind: 'incident', id } : undefined;
+  };
+  const savedIdentity = (item: SavedIncident) => JSON.stringify([incidentManagementRef(item), target(item)]);
   const current = (item: SavedIncident) =>
     !destroyRef.destroyed &&
     !!project() &&
@@ -81,9 +94,9 @@ export function useIncidentManagement(
     held()?.key === identity() &&
     !!held()?.items.some(
       (saved, index) =>
-        saved === item && held()?.ids[index] === incidentManagementRef(item),
+        saved === item && held()?.ids[index] === savedIdentity(item),
     ) &&
-    !!incidentManagementRef(item);
+    !!incidentManagementRef(item) && !!target(item);
   return {
     identity,
     managing,
@@ -93,39 +106,39 @@ export function useIncidentManagement(
         held.set({
           key,
           items: [...items],
-          ids: items.map(incidentManagementRef),
+          ids: items.map(savedIdentity),
         });
     },
     replace(previous: SavedIncident, next: SavedIncident): void {
       const loaded = held();
       if (
         loaded?.key === identity() &&
-        loaded.items.includes(previous) &&
-        incidentManagementRef(previous) === incidentManagementRef(next)
+        loaded.items.some((item, index) => item === previous && loaded.ids[index] === savedIdentity(previous)) &&
+        incidentManagementRef(previous) === incidentManagementRef(next) && !!target(next)
       )
         held.set({
           key: loaded.key,
           items: loaded.items.map((item) => (item === previous ? next : item)),
-          ids: loaded.ids,
+          ids: loaded.items.map((item) => savedIdentity(item === previous ? next : item)),
         });
     },
-    async manage(item: SavedIncident): Promise<void> {
+    async manage(item: SavedIncident): Promise<ProjectLifecycleResult | undefined> {
       const ref = project(),
-        id = incidentManagementRef(item),
+        object = target(item),
         key = identity();
-      if (!ref || !id || managing() || !current(item)) return;
+      if (!ref || !object || managing() || !current(item)) return;
       managing.set(true);
       const scopeCurrent = () => key === identity() && current(item);
       try {
-        await injector
+        const result = await injector
           .get(ProjectLifecycleService)
-          .manage(ref, { kind: 'incident', id }, item.title, {
+          .manage(ref, object, item.title, {
             environment: environment(),
             scopeCurrent,
             unavailableReason: ownershipReason,
           });
-        // This unavailable handoff has no mutation receipt or navigation result.
         if (!scopeCurrent()) return;
+        return result;
       } catch (error) {
         if (scopeCurrent()) throw error;
       } finally {

@@ -1,5 +1,5 @@
 import { ellipsisHorizontalOutline } from 'ionicons/icons';
-import { hostedIncidentManagementUnavailable, useIncidentManagement } from '../incidents/incident-management';
+import { useIncidentManagement } from '../incidents/incident-management';
 import { PageContentComponent } from '../components/page-content/page-content.component';
 import { BusinessClockChipComponent } from '../source-workspace/business-clock-chip.component';
 import { IncidentEmptyStateComponent } from '../incidents/incident-empty-state.component';
@@ -363,10 +363,10 @@ export class HostedIncidentsPageComponent {
     () => this.scope.ref(),
     () => [this.scope.context(), this.routeData(), this.routeParams().get('incidentStoreId'), this.routeParams().get('incidentId'), this.routeQuery().keys.map(key => [key, this.routeQuery().getAll(key)]), this.environment()],
     () => this.scope.context()?.kind === 'cloud' && this.mode() !== 'new' && !this.scopeLoading() && !this.scopeError() && !this.loading() && !this.loadError() && !this.busy() && !this.conversationBusy(),
-    () => this.environment(), hostedIncidentManagementUnavailable,
+    () => this.environment(), undefined, true,
   );
   protected async manageIncident(item: HostedIncidentView): Promise<void> {
-    try { await this.incidentManagement.manage(item); }
+    try { const result = await this.incidentManagement.manage(item); if (result?.refresh) this.retryLoad(); }
     catch { if (!this.destroyRef.destroyed) this.saveError.set('Incident management could not be opened. Try again.'); }
   }
   protected workHref(item: HostedIncidentView): string { return projectPageHref(this.scope.ref(), ['work', item.workItemId || '']); }

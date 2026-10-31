@@ -179,9 +179,7 @@ describe('HostedIncidentsPageComponent', () => {
       incident.title,
       expect.objectContaining({
         environment: 'demo',
-        unavailableReason: expect.stringContaining(
-          'all retained project usage',
-        ),
+        unavailableReason: undefined,
         scopeCurrent: expect.any(Function),
       }),
     );
@@ -226,7 +224,7 @@ describe('HostedIncidentsPageComponent', () => {
     ).manageIncident(incident);
     expect(manage).not.toHaveBeenCalled();
   });
-  it('keeps a Work-backed Incident linked to its canonical Work item without remapping management', async () => {
+  it('routes a Work-backed Incident to canonical Work management after a fresh owning projection', async () => {
     const f = await mount('detail'); await f.whenStable();
     const saved = {...incident, workItemId: 'canonical-work', lastSeq: 2};
     const page = f.componentInstance as unknown as {updateConversationIncident(item: typeof saved): void; manageIncident(item: typeof saved): Promise<void>; workHref(item: typeof saved): string};
@@ -234,7 +232,20 @@ describe('HostedIncidentsPageComponent', () => {
     expect(f.nativeElement.textContent).toContain('Open work item');
     expect(page.workHref(saved)).toBe('/space/private-space/store/firestore/project/private-project/work/canonical-work');
     await page.manageIncident(saved);
-    expect(manage).toHaveBeenCalledWith(ref, {kind: 'incident', id: `${incident.ref.storeId}/${incident.ref.incidentId}`}, saved.title, expect.objectContaining({unavailableReason: expect.any(String)}));
+    expect(manage).toHaveBeenCalledWith(ref, {kind: 'work', id: saved.workItemId}, saved.title, expect.objectContaining({unavailableReason: undefined}));
+  });
+  it('reloads the normal hosted list after a verified visibility archive receipt', async () => {
+    const f = await mount('list');
+    await f.whenStable();
+    const reads = client.projectIncidents.mock.calls.length;
+    client.projectIncidents.mockReturnValueOnce(of({ incidents: [] }));
+    manage.mockResolvedValueOnce({ refresh: true, action: 'archive' });
+    await (f.componentInstance as unknown as {manageIncident(item: typeof incident): Promise<void>}).manageIncident(incident);
+    f.detectChanges();
+    await f.whenStable();
+    f.detectChanges();
+    expect(client.projectIncidents).toHaveBeenCalledTimes(reads + 1);
+    expect(f.nativeElement.textContent).not.toContain(incident.title);
   });
   it('gates parent Case and environment mutations while the real child owns an unresolved operation', async () => {
     const f = await mount(

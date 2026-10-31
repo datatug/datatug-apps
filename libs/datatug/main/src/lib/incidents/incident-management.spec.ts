@@ -85,6 +85,21 @@ describe('unavailable Incident management authority', () => {
     helper.acceptLoad(helper.identity(), [item]);
   });
   afterEach(() => TestBed.resetTestingModule());
+  it('uses the canonical Work target only for an owning hosted projection and invalidates a changed owner', async () => {
+    helper = TestBed.runInInjectionContext(() => useIncidentManagement(
+      project, () => [selection(), environment()], available, environment, undefined, true,
+    ));
+    helper.acceptLoad(helper.identity(), [item]);
+    const pending = helper.manage(item);
+    expect(manage).toHaveBeenCalledWith(project(), { kind: 'work', id: item.workItemId }, item.title,
+      expect.objectContaining({ unavailableReason: undefined }));
+    const current = manage.mock.calls[0][3].scopeCurrent;
+    expect(current()).toBe(true);
+    helper.acceptLoad(helper.identity(), [{ ...item, workItemId: 'new-work-owner' }]);
+    expect(current()).toBe(false);
+    finish();
+    await pending;
+  });
   it('uses the returned globally qualified Incident identity and preserves Work ownership', async () => {
     const pending = helper.manage(item);
     expect(manage).toHaveBeenCalledWith(
@@ -225,7 +240,7 @@ describe('unavailable Incident management authority', () => {
   });
   it('never accepts a destroyed screen or fabricates hosted lifecycle capability', async () => {
     expect(hostedIncidentManagementUnavailable).toContain(
-      'all retained project usage',
+      'owning Incident store',
     );
     TestBed.resetTestingModule();
     expect(helper.canManage(item)).toBe(false);

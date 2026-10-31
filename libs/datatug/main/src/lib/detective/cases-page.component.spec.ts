@@ -200,7 +200,7 @@ describe('CasesPageComponent knowledge draft retry', () => {
     expect(lifecycle.manage).not.toHaveBeenCalled();
   });
 
-  it('routes canonical metadata editing to Work and rejects duplicate lifecycle mutations', async () => {
+  it('routes canonical Case metadata and archive management to Work while refusing duplicate native transitions', async () => {
     const fixture = TestBed.createComponent(CasesPageComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -222,6 +222,16 @@ describe('CasesPageComponent knowledge draft retry', () => {
     expect(await page.closeCase()).toBe(false);
     expect(await page.reopenCase()).toBe(false);
     expect(await page.manageCase()).toBe(false);
+    expect(lifecycle.manage).toHaveBeenCalledWith(
+      { storeId: 'firestore', spaceID: 'space-1', projectId: 'project-1' },
+      { kind: 'work', id: 'canonical' },
+      savedCase.title,
+      expect.objectContaining({ scopeCurrent: expect.any(Function) }),
+    );
+    const current = lifecycle.manage.mock.calls[0][3].scopeCurrent;
+    expect(current()).toBe(true);
+    page.state.set({ ...state, cases: [{ ...savedCase, workItemId: 'another-owner' }] });
+    expect(current()).toBe(false);
   });
 
   it('reuses the real proposal identity when Case version advances after a lost acknowledgment', async () => {

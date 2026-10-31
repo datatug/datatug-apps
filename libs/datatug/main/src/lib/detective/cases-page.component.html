@@ -306,9 +306,7 @@
                 [color]="item.status === 'active' ? 'primary' : 'medium'"
                 >{{ item.status }}</ion-badge
               >
-              @if (!item.workItemId) {
                 <ion-buttons slot="end"><ion-button fill="clear" color="medium" aria-label="Manage Case" title="Manage Case" [disabled]="busy()" (click)="manageCase()"><ion-icon slot="icon-only" name="ellipsis-horizontal-outline" /></ion-button></ion-buttons>
-              }
             </ion-item-divider>
             <ion-card-content>
             @if (item.archived) { <p role="status">Archived. Existing links and references remain available.</p> }
