@@ -8,7 +8,7 @@ import { DestroyRef, Injectable, Injector, computed, inject } from '@angular/cor
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { type RunQueryRequest, type RunQueryResponse, decodeSourceRightsEvidence } from '@sneat/datatug-semantic';
 import { isJoinedTugQLQuery, parseTugQLYaml, type TugQLSchema, type StructuredQuery } from '@dalgo/core';
-import { OpenVaultDbDatabase } from '@dalgo/ovdb/client';
+import { OpenVaultDbDatabase } from '@openvaultdb/client';
 import { firstValueFrom, fromEvent, takeUntil, throwIfEmpty, timeout } from 'rxjs';
 import type { FederatedQueryResult } from './federated-query-executor';
 import { QueryDispatchError, type

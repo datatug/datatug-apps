@@ -81,8 +81,8 @@ describe('production browser provider registration', () => {
       'src/app/browser-providers/browser-provider-supabase.factory.ts',
     );
     const libsql = source('src/app/browser-providers/browser-provider-libsql.factory.ts');
-    expect(couch).toContain("from '@dal-go/dalgo2couchdb'");
-    expect(postgrest).toContain("from '@dal-go/dalgo2postgrest'");
+    expect(couch).toContain("from '@dalgo/dalgo2couchdb'");
+    expect(postgrest).toContain("from '@dalgo/dalgo2postgrest'");
     expect(supabase).toContain('browser-provider-postgrest-auth');
     // The configured path must never call the adapter's metadata or discovery
     // APIs; it only uses queryWithSignal on the known relation.

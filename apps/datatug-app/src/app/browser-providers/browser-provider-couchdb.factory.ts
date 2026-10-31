@@ -4,7 +4,7 @@ import {
   type NativeCouchDbDescribe,
   type NativeCouchDbDiscoveredIndex,
   type NativeCouchDbIndex,
-} from '@dal-go/dalgo2couchdb';
+} from '@dalgo/dalgo2couchdb';
 import { isQueryCancelledError } from '@dalgo/adapter-runtime';
 import type { TugQLSchema } from '@dalgo/core';
 import {

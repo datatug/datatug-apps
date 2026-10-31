@@ -223,6 +223,18 @@ jobs:
       - uses: ./.github/actions/pnpm
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
 
+      - name: Test released dependency policy
+        if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
+        run: pnpm run test:release-dependencies
+
+      # Reject unpublished dependencies before they reach main.
+      - name: Require released dependencies for main
+        if: >-
+          needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' &&
+          (github.ref == 'refs/heads/main' || github.base_ref == 'main' ||
+          github.event.merge_group.base_ref == 'refs/heads/main')
+        run: pnpm run check:release-dependencies
+
       - name: Derive appropriate SHAs for base and head for nx affected commands
         if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.mode == 'full' }}
         uses: nrwl/nx-set-shas@v5
