@@ -8,11 +8,20 @@ import { ImproveItFeedbackComponent } from '@datatug/product-profiles';
 import { Window } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import indexHtml from '../index.html?raw';
-import { FiddleComponent } from './fiddle.component';
 import { FiddleEntryComponent } from './fiddle-entry.component';
 
-@Component({ selector: 'datatug-fiddle-root', template: '' })
-class FiddleStub {}
+// TestBed overrides happen after static imports. Keep the engine/workspace
+// graph out of this theme-only harness before the real entry is evaluated.
+vi.mock('./fiddle.component', async () => {
+  const { Component } = await import('@angular/core');
+  class FiddleStub {}
+  Component({
+    selector: 'datatug-fiddle-root',
+    standalone: true,
+    template: '',
+  })(FiddleStub);
+  return { FiddleComponent: FiddleStub };
+});
 
 @Component({
   selector: 'datatug-improveit-feedback',
@@ -54,8 +63,8 @@ describe('Fiddle feedback follows the rendered host theme', () => {
       providers: [provideZonelessChangeDetection()],
     })
       .overrideComponent(FiddleEntryComponent, {
-        remove: { imports: [FiddleComponent, ImproveItFeedbackComponent] },
-        add: { imports: [FiddleStub, FeedbackStub] },
+        remove: { imports: [ImproveItFeedbackComponent] },
+        add: { imports: [FeedbackStub] },
       })
       .compileComponents();
     const fixture = TestBed.createComponent(FiddleEntryComponent);
