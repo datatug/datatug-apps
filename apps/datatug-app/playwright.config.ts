@@ -210,7 +210,7 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: demodbChromiumLaunch,
-        // The journey agent is the release pinned by DATATUG_CLI_REF in ci.yml (v0.131.1). datatug-cli (v0.110.0
+        // The journey agent is the release pinned by DATATUG_CLI_REF in ci.yml (v0.133.0). datatug-cli (v0.110.0
         // and later) answers only pages whose Origin is https://datatug.app or the host
         // `datatug.localhost` (any port): `localhost` is refused with 403, and no flag adds an origin
         // (pkg/server/endpoints/validators.go IsSupportedOrigin). Chromium resolves `*.localhost` to the
