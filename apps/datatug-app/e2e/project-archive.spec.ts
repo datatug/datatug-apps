@@ -12,8 +12,13 @@ for (const width of [390, 1440]) {
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${project}/-/archived`);
     const content = page.locator('sneat-datatug-archived-items-page');
+    const title = content.locator('ion-header ion-title');
+    await expect(title).toHaveText('Project items');
+    await expect(title).toBeVisible();
     await expect(
-      content.getByText('Project items', { exact: true }),
+      content.locator('ion-card ion-item-divider ion-label').filter({
+        hasText: /^Project items$/,
+      }),
     ).toBeVisible();
     await expect(
       content.getByText('Archived items are unavailable', { exact: false }),
@@ -53,11 +58,11 @@ test('project menu connects overview to Archived items', async ({ page }) => {
   const menu = page.locator('sneat-datatug-project-menu-top');
   await menu.getByText('Archived items', { exact: true }).click();
   await expect(page).toHaveURL(`${project}/-/archived`);
-  await expect(
-    page
-      .locator('sneat-datatug-archived-items-page')
-      .getByText('Project items', { exact: true }),
-  ).toBeVisible();
+  const title = page.locator(
+    'sneat-datatug-archived-items-page ion-header ion-title',
+  );
+  await expect(title).toHaveText('Project items');
+  await expect(title).toBeVisible();
 });
 
 // UI contract fixture only. This does not assert a production provider has
