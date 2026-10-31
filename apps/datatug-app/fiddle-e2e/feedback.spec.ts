@@ -176,6 +176,41 @@ test('Fiddle first-party shell opens the real fixed widget without exporting loc
   await expect(page.locator('.result-summary')).toContainText('1 rows');
   await expect(page.locator('.grid-pane')).toContainText('東京');
 
+  // Keep the whole scrolling viewport above the prominent launcher, including
+  // after a viewport/theme change. A visible last row must never sit behind it.
+  await page.setViewportSize({ width: 390, height: 664 });
+  for (const theme of ['light', 'dark']) {
+    await page.getByTestId('theme-' + theme).click();
+    await expect
+      .poll(
+        async () => {
+          const content = await page.locator('ion-content').boundingBox();
+          const feedbackButton = await launcher.boundingBox();
+          const footer = await page.locator('ion-footer').boundingBox();
+          return (
+            !!content &&
+            !!feedbackButton &&
+            !!footer &&
+            content.y + content.height + 8 <= feedbackButton.y &&
+            feedbackButton.y + feedbackButton.height <= footer.y
+          );
+        },
+        { message: 'Feedback must have its own clearance above the Run footer' },
+      )
+      .toBe(true);
+    await expect(
+      page.getByRole('button', { name: 'Quick Run', exact: true }),
+    ).toBeInViewport();
+  }
+  await launcher.click();
+  await expect(feedback).toHaveValue('Fictional unsent feedback draft.');
+  expect(
+    requests.filter((r) => r.url.startsWith('https://improveit.now/widget?')),
+  ).toHaveLength(documentCount);
+  await feedback.focus();
+  await page.keyboard.press('Escape');
+  await expect(launcher).toBeFocused();
+
   // Read only this retained feedback iframe's real receiver channel. Inbound
   // parent events must carry this exact iframe WindowProxy, not another frame.
   const inbound = await element.evaluate((node) =>
@@ -240,9 +275,12 @@ test('Fiddle first-party shell opens the real fixed widget without exporting loc
   const initMessages = outbound
     .map((message) => message.data as Record<string, unknown>)
     .filter((data) => data['type'] === 'improveit:init');
-  expect(initMessages).toHaveLength(2);
+  expect(initMessages).toHaveLength(3);
   expect(initMessages[1]['generation'] as number).toBeGreaterThan(
     initMessages[0]['generation'] as number,
+  );
+  expect(initMessages[2]['generation'] as number).toBeGreaterThan(
+    initMessages[1]['generation'] as number,
   );
   expect(inbound.map((message) => message.data)).toContainEqual({
     type: 'improveit:ready',
@@ -250,6 +288,10 @@ test('Fiddle first-party shell opens the real fixed widget without exporting loc
   expect(inbound.map((message) => message.data)).toContainEqual({
     type: 'improveit:close',
     generation: initMessages[1]['generation'],
+  });
+  expect(inbound.map((message) => message.data)).toContainEqual({
+    type: 'improveit:close',
+    generation: initMessages[2]['generation'],
   });
   const forbiddenPayloads = [
     ...Object.values(canaries),

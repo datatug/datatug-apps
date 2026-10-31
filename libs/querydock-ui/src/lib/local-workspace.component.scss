@@ -2,6 +2,14 @@
   display: block;
   color: var(--ion-text-color);
 }
+// The host reserves a launcher rail outside the scrolling viewport. The Run
+// footer keeps its compact height and content cannot scroll behind feedback.
+ion-app {
+  bottom: var(--workspace-bottom-inset, 0px);
+}
+ion-footer {
+  margin-block-start: var(--workspace-feedback-clearance, 0px);
+}
 ion-toolbar {
   --background: var(--ion-color-light);
   --color: var(--ion-text-color);
