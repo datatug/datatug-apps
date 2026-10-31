@@ -20,8 +20,17 @@ import { DEMO_PROJECT_REF } from '@datatug/project-address';
 import { ProjectLifecycleService } from '../../project/lifecycle/project-lifecycle.service';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { AgentContextService } from '@sneat/datatug-semantic';
-import { AlertController } from '@ionic/angular';
 import { mockErrorLogger, provideMockErrorLogger } from '../../testing/error-logger.spec-helper';
+
+interface FolderForm {
+  newFolderOpen(): boolean;
+  readonly newFolderName: { set(value: string): void };
+  newFolderValid(): boolean;
+  newFolderBusy(): boolean;
+  newFolderError(): string | undefined;
+  createFolder(): Promise<void>;
+  cancelNewFolder(): void;
+}
 
 describe('QueriesTabComponent', () => {
   let component: QueriesTabComponent;
@@ -55,7 +64,6 @@ describe('QueriesTabComponent', () => {
           },
         },
         { provide: QueriesService, useValue: { getQueriesFolder: vi.fn(), deleteQueryFolder: vi.fn(() => of(undefined)), createQueryFolder: vi.fn() } },
-        { provide: AlertController, useValue: {create: vi.fn()} },
         { provide: ProjectLifecycleService, useValue: lifecycle },
         { provide: ProjectMutationService, useValue: {isDemo: isReadOnlyDemoProject, allow: vi.fn(async () => false)} },
         { provide: SneatAuthStateService, useValue: {authState: account} },
@@ -168,35 +176,43 @@ describe('QueriesTabComponent', () => {
     finish(undefined);
     await pending;
   });
-  it.each(['account', 'agent'])('refuses folder creation when %s changes while its prompt is open', async change => {
+  it.each(['account', 'agent'])('refuses folder creation when %s changes while its inline form is open', async change => {
     const response = startFolderLoad();
-    response.next(root({id:'reports',items:[],folders:[]}));
+    response.next(root({id: 'reports', items: [], folders: []}));
     await fixture.whenStable();
-    let answer: (value: unknown) => void = () => {throw new Error('prompt not created');};
-    const dismissed = new Promise(resolve => {answer=resolve;});
-    const dialog = {present:vi.fn(async()=>undefined),onDidDismiss:()=>dismissed,dismiss:vi.fn(async()=>true),remove:vi.fn()};
-    vi.mocked(TestBed.inject(AlertController).create).mockResolvedValueOnce(dialog as unknown as HTMLIonAlertElement);
-    const pending=component.newFolder();
-    await vi.waitFor(()=>expect(dialog.present).toHaveBeenCalled());
-    if(change==='account') account.next({status:'authenticated',user:{uid:'bob'}}); else security.set('session-2');
-    answer({role:'confirm',data:{values:{name:'new-folder'}}});
-    await pending;
+    const form = component as unknown as FolderForm;
+    component.newFolder();
+    expect(form.newFolderOpen()).toBe(true);
+    form.newFolderName.set('new-folder');
+    if (change === 'account') account.next({status: 'authenticated', user: {uid: 'bob'}});
+    else security.set('session-2');
+    await form.createFolder();
     expect(TestBed.inject(QueriesService).createQueryFolder).not.toHaveBeenCalled();
   });
-  it('does not navigate or update an old tree after project replacement during folder creation', async()=>{
-    const response=startFolderLoad();
-    const parent:IQueryFolder={id:'reports',items:[],folders:[]};
-    response.next(root(parent));await fixture.whenStable();
-    const dialog={present:vi.fn(async()=>undefined),onDidDismiss:async()=>({role:'confirm',data:{values:{name:'new-folder'}}}),dismiss:vi.fn(async()=>true),remove:vi.fn()};
-    vi.mocked(TestBed.inject(AlertController).create).mockResolvedValueOnce(dialog as unknown as HTMLIonAlertElement);
-    const created=new Subject<IQueryFolder>();
-    vi.mocked(TestBed.inject(QueriesService).createQueryFolder).mockReturnValueOnce(created);
-    const cd=vi.spyOn(component,'cd');
-    const pending=component.newFolder();
-    await vi.waitFor(()=>expect(TestBed.inject(QueriesService).createQueryFolder).toHaveBeenCalled());
-    component.project.set({ref:{storeId:'local',projectId:'replacement'}} as IProjectContext);
-    created.next({id:'new-folder',folders:[],items:[]});created.complete();await pending;
-    expect(cd).not.toHaveBeenCalled();expect(parent.folders).toEqual([]);
+  it('does not navigate or update an old tree after project replacement during folder creation', async () => {
+    const response = startFolderLoad();
+    const parent: IQueryFolder = {id: 'reports', items: [], folders: []};
+    response.next(root(parent));
+    await fixture.whenStable();
+    const created = new Subject<IQueryFolder>();
+    const service = TestBed.inject(QueriesService);
+    vi.mocked(service.createQueryFolder).mockReturnValueOnce(created);
+    const form = component as unknown as FolderForm;
+    component.newFolder();
+    form.newFolderName.set('new-folder');
+    const pending = form.createFolder();
+    expect(service.createQueryFolder).toHaveBeenCalledExactlyOnceWith({storeId: 'local', projectId: 'p'}, '~/reports', 'new-folder');
+    component.project.set({ref: {storeId: 'local', projectId: 'replacement'}} as IProjectContext);
+    const navigate = vi.mocked(TestBed.inject(Router).navigate);
+    navigate.mockClear();
+    const oldProjectReads = () => vi.mocked(service.getQueriesFolder).mock.calls.filter(([selected]) => selected.projectId === 'p').length;
+    const readCount = oldProjectReads();
+    created.next({id: 'new-folder', folders: [], items: []});
+    created.complete();
+    await pending;
+    expect(navigate).not.toHaveBeenCalled();
+    expect(oldProjectReads()).toBe(readCount);
+    expect(parent.folders).toEqual([]);
     expect(component.creatingFolder()).toBe(false);
   });
   it('reloads a created nested folder and keeps canonical breadcrumb navigation', async () => {
@@ -204,16 +220,19 @@ describe('QueriesTabComponent', () => {
     const parent: IQueryFolder = {id: 'reports', items: [], folders: []};
     response.next(root(parent));
     await fixture.whenStable();
-    const dialog = {present: vi.fn(async () => undefined), onDidDismiss: async () => ({role: 'confirm', data: {values: {name: 'monthly'}}}), dismiss: vi.fn(async () => true), remove: vi.fn()};
-    vi.mocked(TestBed.inject(AlertController).create).mockResolvedValueOnce(dialog as unknown as HTMLIonAlertElement);
     const service = TestBed.inject(QueriesService);
     vi.mocked(service.createQueryFolder).mockReturnValueOnce(of({id: 'monthly'}));
     const refreshed = new Subject<IQueryFolder>();
     vi.mocked(service.getQueriesFolder).mockReturnValueOnce(refreshed);
-    await component.newFolder();
+    const form = component as unknown as FolderForm;
+    component.newFolder();
+    expect(form.newFolderOpen()).toBe(true);
+    form.newFolderName.set('monthly');
+    await form.createFolder();
     expect(service.createQueryFolder).toHaveBeenCalledWith({storeId: 'local', projectId: 'p'}, '~/reports', 'monthly');
     expect(parent.folders).toEqual([]);
     expect(component.currentFolder.path).toBe('~/reports/monthly');
+    expect(form.newFolderOpen()).toBe(false);
     expect(component.canManageFolder()).toBe(false);
     expect(service.getQueriesFolder).toHaveBeenLastCalledWith({storeId: 'local', projectId: 'p'}, '~/reports/monthly', undefined);
     refreshed.next(root({id: 'reports', items: [], folders: [{id: 'monthly', items: [], folders: []}]}));
@@ -770,24 +789,18 @@ describe('QueriesTabComponent — query type chips', () => {
   });
 
   describe('inline New folder form (no browser prompt)', () => {
-    type FolderForm = {
-      newFolderOpen: () => boolean;
-      newFolderName: { set(v: string): void };
-      newFolderValid: () => boolean;
-      newFolderBusy: () => boolean;
-      newFolderError: () => string | undefined;
-      createFolder(): void;
-      cancelNewFolder(): void;
-    };
     const form = () => fixture.componentInstance as unknown as FolderForm;
     let createQueryFolder: ReturnType<typeof vi.fn>;
-    beforeEach(() => {
+    beforeEach(async () => {
       createQueryFolder = vi.fn(() => of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
       (TestBed.inject(QueriesService) as unknown as Record<string, unknown>)['createQueryFolder'] = createQueryFolder;
       fixture.componentInstance.project.set({
         ref: { storeId: 'localhost:8989', projectId: 'p1' },
       } as IProjectContext);
-      fixture.componentInstance.currentFolder = { path: '~', id: '', folders: [], items: [] };
+      // Let the owning read establish the exact project/tree authority.
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.canCreateFolder()).toBe(true);
     });
 
     it('opens the form instead of calling prompt(), and cannot submit an empty name', () => {
@@ -803,32 +816,33 @@ describe('QueriesTabComponent — query type chips', () => {
       expect(form().newFolderValid()).toBe(false);
     });
 
-    it('creates the trimmed folder name under the current folder and closes the form', () => {
+    it('creates the trimmed folder name under the current folder and closes the form', async () => {
       fixture.componentInstance.newFolder();
       form().newFolderName.set(' sales ');
       expect(form().newFolderValid()).toBe(true);
-      form().createFolder();
+      await form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledWith(expect.anything(), '~', 'sales');
       expect(form().newFolderOpen()).toBe(false);
     });
 
-    it('guards against a second create while one is in flight, then shows a failure inline and allows a retry', () => {
+    it('guards against a second create while one is in flight, then shows a failure inline and allows a retry', async () => {
       const response = new Subject<unknown>();
       createQueryFolder.mockReturnValue(response);
       fixture.componentInstance.newFolder();
       form().newFolderName.set('sales');
-      form().createFolder();
-      form().createFolder();
+      const pending = form().createFolder();
+      await form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledOnce();
       expect(form().newFolderBusy()).toBe(true);
       form().cancelNewFolder();
       expect(form().newFolderOpen()).toBe(true);
       response.error(new Error('offline'));
+      await pending;
       expect(form().newFolderBusy()).toBe(false);
       expect(form().newFolderError()).toContain('could not be created');
       expect(form().newFolderOpen()).toBe(true);
       createQueryFolder.mockReturnValue(of({ id: 'sales', path: '~/sales', folders: [], items: [] }));
-      form().createFolder();
+      await form().createFolder();
       expect(createQueryFolder).toHaveBeenCalledTimes(2);
       expect(form().newFolderOpen()).toBe(false);
       expect(form().newFolderError()).toBeUndefined();

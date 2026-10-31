@@ -711,7 +711,7 @@ describe('StorePageComponent', () => {
       add?.click();
       expect(
         TestBed.inject(NewProjectService).navigateToNewProjectPage,
-      ).toHaveBeenCalledWith('github');
+      ).toHaveBeenCalledExactlyOnceWith('github', undefined, undefined, undefined, undefined, undefined);
     });
 
     it('anonymous + firestore: still shows "Please sign in to see projects" (unchanged)', () => {

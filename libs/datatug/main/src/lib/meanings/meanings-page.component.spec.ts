@@ -91,6 +91,14 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     fixture.detectChanges();
     return fixture;
   }
+  function expectRenderedDescription(host: HTMLElement, expected: string): void {
+    // Ionic projects these children: the host's aggregate textContent can omit
+    // them in happy-dom. Assert the actual attached description paragraph.
+    const paragraph = host.querySelector('ion-card ion-item[lines="full"] ion-label > p:not(.identity)');
+    expect(paragraph).not.toBeNull();
+    expect(host.contains(paragraph)).toBe(true);
+    expect(paragraph?.textContent?.trim()).toBe(expected);
+  }
   it('hides an archived meaning row and its matched entity file fallback while retaining direct entity metadata', async () => {
     visibility.archived.mockReturnValue(
       of(new Set([JSON.stringify(['meaning', 'project/customer'])])),
@@ -112,7 +120,7 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.componentInstance.entity()).toEqual(catalog.entities[0]);
-    expect(fixture.nativeElement.textContent).toContain('A buyer');
+    expectRenderedDescription(fixture.nativeElement, 'A buyer');
   });
   it('hides archived fields in active parent discovery while a cold field URL keeps its exact metadata', async () => {
     visibility.archived.mockReturnValue(
@@ -132,7 +140,7 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     expect(fixture.componentInstance.field()).toEqual(
       catalog.entities[0].fields[0],
     );
-    expect(fixture.nativeElement.textContent).toContain('Buyer identifier');
+    expectRenderedDescription(fixture.nativeElement, 'Buyer identifier');
     data.next({ meaningMode: 'entity' });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -169,7 +177,7 @@ describe('Meanings page route, mutation and zoneless lifecycle', () => {
     const fixture = await render();
     const page = fixture.componentInstance;
     expect(page.field()).toEqual(catalog.entities[0].fields[0]);
-    expect(fixture.nativeElement.textContent).toContain('Buyer identifier');
+    expectRenderedDescription(fixture.nativeElement, 'Buyer identifier');
     expect(page.rows()).toEqual([]);
     expect(page.catalog()?.entities).toEqual(catalog.entities);
     data.next({ meaningMode: 'list' });

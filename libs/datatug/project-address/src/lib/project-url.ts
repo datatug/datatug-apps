@@ -97,6 +97,7 @@ function sharedQueryPage(rest: string): boolean {
     rest === '' ||
     rest === '/overview' ||
     rest === '/archived' ||
+    rest === '/items' ||
     rest === '/quick-search' ||
     rest === '/tags' ||
     /^\/search-schema\/[A-Za-z0-9_-]+$/.test(rest) ||
@@ -304,6 +305,7 @@ export const GITHUB_PROJECT_PAGE_NAMES: ReadonlySet<string> = new Set([
   'incidents',
   'invoice-explorer',
   'invoice-overview',
+  'items',
   'meanings',
   'new-entity',
   'overview',
