@@ -157,4 +157,22 @@ describe('EnvSelectorComponent renders the current project/env once they arrive 
     expect(fixture.componentInstance.environments()).toBeUndefined();
   });
 
+  it('retains an explicitly selected archived environment arriving after the full summary, including while discovery is unavailable', async () => {
+    fixture.detectChanges();
+    const project: IProjectContext = {ref: {storeId: 'github.com', projectId: 'repo@owner@datatug'}, summary: {
+      id: 'p', title: 'Project', access: 'private', archiveDiscoveryStatus: 'unavailable',
+      environments: [{id: 'active', title: 'Active'}, {id: 'retained', title: 'Retained', archived: true}],
+    }};
+    currentProject$.next(project);
+    expect(fixture.componentInstance.environments()).toEqual([]);
+    currentEnv$.next({id: 'retained'});
+    await fixture.whenStable();
+    expect(fixture.componentInstance.currentEnvId()).toBe('retained');
+    expect(fixture.componentInstance.environments()?.map(item => item.id)).toEqual(['retained']);
+    expect(project.summary?.environments).toHaveLength(2);
+    currentEnv$.next(undefined);
+    await fixture.whenStable();
+    expect(fixture.componentInstance.environments()).toEqual([]);
+  });
+
 });

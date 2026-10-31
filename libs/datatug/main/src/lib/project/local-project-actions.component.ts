@@ -76,8 +76,7 @@ export class LocalProjectActionsComponent {
     const ref = this.projectRef();
     return ref &&
       !ref.spaceID &&
-      !ref.projectApi &&
-      !ref.branch &&
+      (ref.projectApi === undefined || ref.projectApi === 'local') &&
       localProjectStoreId(ref.storeId)
       ? ref
       : undefined;

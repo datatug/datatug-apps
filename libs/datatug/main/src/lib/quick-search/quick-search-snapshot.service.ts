@@ -1,3 +1,5 @@
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
+import { activeProjectSummaryItems } from '../project/lifecycle/project-summary-discovery';
 import { QuickSearchApiService } from './quick-search-api.service';
 import { inject, Injectable, Injector } from '@angular/core';
 import { IEnvironmentFull } from '../models/definition/environments';
@@ -241,7 +243,7 @@ export class QuickSearchSnapshotService {
     const complete = new Set<SearchKind>();
     const summary = await firstValueFrom(
       this.projects.watchProjectSummary(ref).pipe(
-        filter((value) => !!value),
+        filter((value) => !!value && value.archiveDiscoveryStatus !== 'pending'),
         take(1),
         timeout(15000),
       ),
@@ -258,12 +260,12 @@ export class QuickSearchSnapshotService {
       environmentItems = undefined;
     }
     for (const [kind, items] of [
-      ['dashboard', summary.boards],
-      ['entity', summary.entities],
+      ['dashboard', activeProjectSummaryItems(summary, summary.boards)],
+      ['entity', activeProjectSummaryItems(summary, summary.entities)],
       ['environment', environmentItems],
     ] as const) {
       // Brief inventories identify objects; only their full source owns names/tags.
-      if (items && (!ref.spaceID || kind === 'environment' || environmentId)) {
+      if (items && (kind === 'environment' || summary.archiveDiscoveryStatus !== 'unavailable') && (!ref.spaceID || kind === 'environment' || environmentId)) {
         try {
           const category: SearchDocument[] = [];
           for (const brief of items) {
@@ -404,6 +406,7 @@ export class QuickSearchSnapshotService {
     };
   }
   private async githubModels(ref: IProjectRef): Promise<SchemaIndexModel[]> {
+    const archived = await firstValueFrom(this.injector.get(ProjectItemVisibilityService).archived(ref));
     const directory = (path: string) =>
       firstValueFrom(
         this.github.listDirectory(ref.projectId, path, {
@@ -437,6 +440,8 @@ export class QuickSearchSnapshotService {
       else value.descriptor = true;
     };
     for (const entry of entries) {
+      const modelId = entry.type === 'file' && entry.name.endsWith('.dbmodel.json') ? entry.name.slice(0, -13) : entry.name;
+      if (archived.has(JSON.stringify(['data-model', modelId]))) continue;
       if (entry.type === 'file' && entry.name.endsWith('.dbmodel.json'))
         await inline(entry.name.slice(0, -13), `dbmodels/${entry.name}`);
       if (entry.type !== 'dir') continue;

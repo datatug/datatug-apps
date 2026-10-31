@@ -1,6 +1,8 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  effect,
   Injector,
   computed,
   inject,
@@ -115,6 +117,7 @@ export class CloudProjectActionsComponent {
   // Resolved only for a cloud project (personal or Space): constructing these touches Firestore.
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
+  private readonly destroy = inject(DestroyRef);
   private readonly actionSheets = inject(ActionSheetController);
   private readonly alerts = inject(AlertController);
   private readonly toasts = inject(ToastController);
@@ -164,6 +167,16 @@ export class CloudProjectActionsComponent {
 
   /** From the user's own project list, so it flips as soon as the API updates the brief. */
   readonly archived = computed(() => !!this.brief()?.archived);
+
+  private readonly actionScope = computed(() => JSON.stringify([
+    this.projectRef(), this.user()?.status, this.user()?.user?.uid,
+    this.brief()?.role, this.archived(),
+  ]));
+
+  private captureScope(): () => boolean {
+    const scope = this.actionScope();
+    return () => !this.destroy.destroyed && scope === this.actionScope();
+  }
 
   /** Only the owner of a Space project may archive it; a member, or a user with no brief, sees no menu. */
   protected readonly spaceOwner = computed(
@@ -215,11 +228,12 @@ export class CloudProjectActionsComponent {
 
   constructor() {
     addIcons({ ellipsisVertical });
+    effect(() => { this.actionScope(); this.busy.set(false); });
   }
 
   protected async openActions(): Promise<void> {
+    const current = this.captureScope();
     if (isGithub(this.projectRef()) && this.brief()) {
-      const ref = this.projectRef();
       if (this.busy()) return;
       const archived = this.archived();
       const sheet = await this.actionSheets.create({
@@ -230,14 +244,14 @@ export class CloudProjectActionsComponent {
           {
             text: archived ? 'Restore project' : 'Archive project',
             handler: () => {
-              if (ref === this.projectRef() && this.showActions())
-                void this.setArchived(!archived);
+              if (current() && this.showActions())
+                void this.setArchived(!archived, current);
             },
           },
           { text: 'Cancel', role: 'cancel' },
         ],
       });
-      if (ref === this.projectRef()) await sheet.present();
+      if (current()) await sheet.present();
       return;
     }
     if (this.spaceOwner()) {
@@ -245,10 +259,11 @@ export class CloudProjectActionsComponent {
       return;
     }
     const ref = this.projectRef();
-    if (!isPersonalCloud(ref) || this.busy()) return;
+    if (!current() || !isPersonalCloud(ref) || this.busy()) return;
     this.busy.set(true);
     const empty =
       this.environmentCount() === 0 && (await this.projectIsEmpty(ref));
+    if (!current()) return;
     this.busy.set(false);
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
@@ -256,24 +271,25 @@ export class CloudProjectActionsComponent {
       buttons: [
         {
           text: archived ? 'Restore project' : 'Archive project',
-          handler: () => void this.setArchived(!archived),
+          handler: () => { if (current()) void this.setArchived(!archived, current); },
         },
         ...(empty
           ? [
               {
                 text: 'Delete project',
                 role: 'destructive',
-                handler: () => void this.confirmDelete(),
+                handler: () => { if (current()) void this.confirmDelete(current); },
               },
             ]
           : []),
         { text: 'Cancel', role: 'cancel' },
       ],
     });
-    await sheet.present();
+    if (current()) await sheet.present();
   }
 
-  async confirmDelete(): Promise<void> {
+  async confirmDelete(current = this.captureScope()): Promise<void> {
+    if (!current()) return;
     const alert = await this.alerts.create({
       header: `Delete "${this.projectTitle() || 'this project'}"?`,
       message: 'It will be removed permanently. This cannot be undone.',
@@ -282,27 +298,29 @@ export class CloudProjectActionsComponent {
         {
           text: 'Delete',
           role: 'destructive',
-          handler: () => void this.delete(),
+          handler: () => { if (current()) void this.delete(current); },
         },
       ],
     });
-    await alert.present();
+    if (current()) await alert.present();
   }
 
-  async delete(): Promise<void> {
+  async delete(current = this.captureScope()): Promise<void> {
     const ref = this.projectRef();
-    if (!isPersonalCloud(ref) || this.busy()) return;
+    if (!current() || !isPersonalCloud(ref) || this.busy()) return;
     this.busy.set(true);
     this.projects.deleteCloudProject(ref.projectId).subscribe({
       next: () => {
+        if (!current()) return;
         this.busy.set(false);
         void this.toast('Project deleted.');
         void this.router.navigateByUrl('/', { replaceUrl: true });
       },
       error: (error: unknown) => {
+        if (!current()) return;
         this.busy.set(false);
         if (isNotEmptyRefusal(error)) {
-          void this.offerArchiveInstead();
+          void this.offerArchiveInstead(current);
           return;
         }
         if (error instanceof HttpErrorResponse && error.status === 404) {
@@ -317,6 +335,7 @@ export class CloudProjectActionsComponent {
   }
 
   private async openSpaceActions(): Promise<void> {
+    const current = this.captureScope();
     if (this.busy()) return;
     const archived = this.archived();
     const sheet = await this.actionSheets.create({
@@ -327,17 +346,17 @@ export class CloudProjectActionsComponent {
       buttons: [
         {
           text: archived ? 'Restore project' : 'Archive project',
-          handler: () => void this.setArchived(!archived),
+          handler: () => { if (current()) void this.setArchived(!archived, current); },
         },
         { text: 'Cancel', role: 'cancel' },
       ],
     });
-    await sheet.present();
+    if (current()) await sheet.present();
   }
 
-  async setArchived(archived: boolean): Promise<void> {
+  async setArchived(archived: boolean, current = this.captureScope()): Promise<void> {
     const ref = this.projectRef();
-    if (this.busy()) return;
+    if (!current() || this.busy()) return;
     let request: Observable<void>;
     const space = isSpaceCloud(ref);
     if (isSpaceCloud(ref)) {
@@ -357,6 +376,7 @@ export class CloudProjectActionsComponent {
     this.busy.set(true);
     request.subscribe({
       next: () => {
+        if (!current()) return;
         this.busy.set(false);
         void this.toast(
           archived
@@ -365,6 +385,7 @@ export class CloudProjectActionsComponent {
         );
       },
       error: (error: unknown) => {
+        if (!current()) return;
         this.busy.set(false);
         if (space && this.notOwnerRefusal(error)) return;
         this.errorLogger.logError(
@@ -377,17 +398,18 @@ export class CloudProjectActionsComponent {
     });
   }
 
-  private async offerArchiveInstead(): Promise<void> {
+  private async offerArchiveInstead(current: () => boolean): Promise<void> {
+    if (!current()) return;
     const alert = await this.alerts.create({
       header: 'This project is not empty',
       message:
         'It has saved content, so it cannot be deleted. Archive it instead to set it aside and keep everything.',
       buttons: [
         { text: 'Cancel', role: 'cancel' },
-        { text: 'Archive', handler: () => void this.setArchived(true) },
+        { text: 'Archive', handler: () => { if (current()) void this.setArchived(true, current); } },
       ],
     });
-    await alert.present();
+    if (current()) await alert.present();
   }
 
   private async toast(message: string): Promise<void> {

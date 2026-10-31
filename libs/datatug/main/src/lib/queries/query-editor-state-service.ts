@@ -1,3 +1,4 @@
+import { activeProjectSummaryItems } from '../project/lifecycle/project-summary-discovery';
 import { isReadOnlyDemoProject } from '../services/project/project-mutation-policy';
 import { HttpErrorResponse } from '@angular/common/http';
 import { isDevicePersonalQuery } from './device-personal-queries';
@@ -538,7 +539,7 @@ export class QueryEditorStateService {
       }
       state = this.updateQueryStateWithEnvs(state);
       if (!state.targetDbModel) {
-        const activeDbModels = this.currentProject?.summary?.dbModels?.filter((model) => !model.archived);
+        const activeDbModels = activeProjectSummaryItems(this.currentProject?.summary, this.currentProject?.summary?.dbModels);
         state = {
           ...state,
           targetDbModel: def?.dbModel
@@ -786,7 +787,7 @@ export class QueryEditorStateService {
     if (!this.currentProject) {
       return state;
     }
-    const projDbModels = this.currentProject.summary?.dbModels?.filter((model) => !model.archived);
+    const projDbModels = activeProjectSummaryItems(this.currentProject.summary, this.currentProject.summary?.dbModels);
     if (projDbModels?.length === 1) {
       state = {
         ...state,

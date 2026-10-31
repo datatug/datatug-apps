@@ -1,10 +1,11 @@
-import { inject, Injectable } from '@angular/core';
+import { activeProjectSummaryItems } from '../project/lifecycle/project-summary-discovery';
+import { ProjectItemVisibilityService } from '../project/lifecycle/project-item-visibility.service';
+import { inject, Injectable, Injector } from '@angular/core';
 import {
   Observable,
   ReplaySubject,
   catchError,
   combineLatest,
-  defer,
   distinctUntilChanged,
   filter,
   firstValueFrom,
@@ -154,7 +155,7 @@ export function summaryItems(
     list: readonly { id: string; title?: string; archived?: boolean }[] | undefined,
     context?: (item: { id: string; title?: string }) => string | undefined,
   ): MetadataItem[] =>
-    (list || []).filter((item) => !item.archived).map((item) => ({
+    activeProjectSummaryItems(summary, list).map((item) => ({
       kind,
       id: item.id,
       title: item.title || item.id,
@@ -220,6 +221,7 @@ const asSource = (items$: Observable<MetadataItem[]>) =>
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectMetadataSearchService {
+  private readonly injector = inject(Injector);
   private readonly projects = inject(ProjectService);
   private readonly queries = inject(QueriesService);
   private readonly github = inject(GithubProjectReaderService);
@@ -285,12 +287,12 @@ export class ProjectMetadataSearchService {
     key: string,
   ): Observable<ProjectMetadataState> {
     const summary$ = this.projects.watchProjectSummary(ref).pipe(
-      filter((summary): summary is IProjectSummary => !!summary),
+      filter((summary): summary is IProjectSummary => !!summary && summary.archiveDiscoveryStatus !== 'pending'),
       take(1),
       shareReplay(1),
     );
     const summarySource = asSource(
-      summary$.pipe(map((summary) => summaryItems(ref, summary))),
+      summary$.pipe(map((summary) => { if (summary.archiveDiscoveryStatus === 'unavailable') throw new Error('Active project items are unavailable'); return summaryItems(ref, summary); })),
     );
     const querySource = asSource(
       this.queries
@@ -357,7 +359,8 @@ export class ProjectMetadataSearchService {
           entries.filter((e) => e.type === 'dir').map((e) => e.name),
         ),
       );
-    return defer(() => dirs('dbmodels')).pipe(
+    return this.injector.get(ProjectItemVisibilityService).archived(ref).pipe(
+      switchMap(archived => dirs('dbmodels').pipe(map(models => models.filter(id => !archived.has(JSON.stringify(['data-model', id])))))),
       switchMap((models) =>
         models.length
           ? forkJoin(

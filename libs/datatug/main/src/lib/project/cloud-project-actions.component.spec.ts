@@ -567,3 +567,58 @@ describe('CloudProjectActionsComponent for a Space project', () => {
     expect(h.logger.logError).not.toHaveBeenCalled();
   });
 });
+
+describe('project action scope admission', () => {
+  it('refuses a personal project sheet after a synchronous project switch', async () => {
+    const h = await harness({}); await h.open();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.press(h.sheets[0], 'Archive project'); h.press(h.sheets[0], 'Delete project');
+    expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+    expect(h.projects.deleteCloudProject).not.toHaveBeenCalled(); expect(h.alerts).toHaveLength(0);
+  });
+  it('refuses a personal project sheet after an account change', async () => {
+    const h = await harness({}); await h.open();
+    h.user$.next({...h.user$.value, user: {uid: 'other'}} as typeof h.user$.value);
+    h.press(h.sheets[0], 'Archive project');
+    expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+  });
+  it('binds permanent deletion confirmation to the reviewed project', async () => {
+    const h = await harness({}); await h.open(); h.press(h.sheets[0], 'Delete project');
+    await h.fixture.whenStable();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.press(h.alerts[0].buttons, 'Delete'); expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+  });
+  it('does not navigate or toast a late delete result in another project', async () => {
+    const h = await harness({}); const result = new Subject<undefined>();
+    h.projects.deleteCloudProject.mockReturnValueOnce(result);
+    await h.fixture.componentInstance.delete();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    result.next(undefined);
+    expect(h.router.navigateByUrl).not.toHaveBeenCalled(); expect(h.toasts.create).not.toHaveBeenCalled();
+  });
+  it('does not reuse an Archive-instead offer after the project changes', async () => {
+    const h = await harness({});
+    h.projects.deleteCloudProject.mockReturnValueOnce(throwError(() => new HttpErrorResponse({status: 409, error: {error: {code: 'project_not_empty'}}})));
+    await h.fixture.componentInstance.delete(); await h.fixture.whenStable();
+    h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+    h.press(h.alerts[0].buttons, 'Archive'); expect(h.projects.setCloudProjectArchived).not.toHaveBeenCalled();
+  });
+  it('binds Space project menus to the exact owning Space and actor', async () => {
+    const h = await spaceHarness({role: 'owner'}); await h.open();
+    h.fixture.componentRef.setInput('projectRef', {...spaceRef, spaceID: 'S2'});
+    h.user$.next(spaceUser({role: 'owner'}, 'S2'));
+    h.press(h.sheets[0], 'Archive project'); expect(h.projects.setSpaceProjectArchived).not.toHaveBeenCalled();
+  });
+});
+
+it('does not present a late emptiness result for a different personal project', async () => {
+  const h = await harness({});
+  const folder = new Subject<unknown>();
+  h.queries.getQueriesFolder.mockReturnValueOnce(folder);
+  const opening = (h.fixture.componentInstance as unknown as {openActions(): Promise<void>}).openActions();
+  h.fixture.componentRef.setInput('projectRef', {storeId: 'firestore', projectId: 'p2'});
+  folder.next({id: '~', items: [], folders: []});
+  await opening;
+  expect(h.sheets).toHaveLength(0);
+  expect(h.projects.deleteCloudProject).not.toHaveBeenCalled();
+});

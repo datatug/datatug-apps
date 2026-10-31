@@ -1,3 +1,4 @@
+import { ProjectItemVisibilityService } from '../../project/lifecycle/project-item-visibility.service';
 import { SneatApiNotAuthenticatedError } from '@sneat/api';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { TestBed } from '@angular/core/testing';
@@ -50,6 +51,7 @@ describe('ProjectEnvironmentStateService scope', () => {
     api.agentInfo.mockReturnValue(of({ version: '0.78.0' }));
     TestBed.configureTestingModule({
       providers: [
+        {provide: ProjectItemVisibilityService, useValue: {archived: () => of(new Set<string>())}},
         { provide: ProjectQueryApiService, useValue: api },
         {
           provide: SneatAuthStateService,

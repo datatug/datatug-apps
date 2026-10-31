@@ -1,3 +1,4 @@
+import { activeProjectSummaryItems } from '../../../project/lifecycle/project-summary-discovery';
 import { AsyncPipe } from '@angular/common';
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
@@ -177,7 +178,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       path: 'dbmodels',
       title: 'DB models',
       icon: 'layers-outline',
-      count: (proj) => proj?.dbModels?.filter((model) => !model.archived).length,
+      count: (proj) => activeProjectSummaryItems(proj, proj?.dbModels).length,
     },
     {
       path: 'tags',
