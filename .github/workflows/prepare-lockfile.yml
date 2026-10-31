@@ -33,6 +33,8 @@ jobs:
       # The required CI job still installs the checked-in lockfile frozen.
       # This read-only helper produces a reviewable artifact, never a commit.
       - run: pnpm install --lockfile-only --ignore-scripts
+      - name: Verify the newly generated lockfile against policy
+        run: pnpm install --frozen-lockfile --lockfile-only --ignore-scripts
       - name: Bind the generated lockfile to this source
         run: |
           git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD > lockfile-source.txt

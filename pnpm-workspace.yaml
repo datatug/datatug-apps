@@ -35,6 +35,10 @@ allowBuilds:
   unrs-resolver: true
   workerd: true
 minimumReleaseAgeExclude:
+  # Exact, source-verified first-party releases consumed by this cutover.
+  - '@openvaultdb/client@0.1.0'
+  - '@openvaultdb/inprocess@0.1.0'
+  - '@dalgo/firestore@0.4.2'
   - '@sneat/api@0.5.0 || 0.26.4 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/app-auth@0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
   - '@sneat/auth-core@0.5.0 || 0.26.4 || 0.27.30 || 0.27.37 || 0.27.41 || 0.27.43 || 0.27.44'
