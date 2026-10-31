@@ -17,7 +17,7 @@ const packages = [
   },
   {
     name: '@electric-sql/pglite',
-    pin: '0.5.12',
+    pin: '0.5.13',
     entry: '.',
     dir: 'pglite',
     files: ['pglite.wasm', 'initdb.wasm', 'pglite.data'],

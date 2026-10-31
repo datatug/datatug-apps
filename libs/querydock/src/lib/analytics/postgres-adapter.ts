@@ -18,7 +18,7 @@ import {
   type PostgresParser,
   type PostgresStatement,
 } from './postgres-script';
-export const PGLITE_PACKAGE_VERSION = '0.5.12';
+export const PGLITE_PACKAGE_VERSION = '0.5.13';
 export const POSTGRES_ENGINE_VERSION = QUERYDOCK_ENGINE_VERSIONS.postgres;
 export const POSTGRES_ASSET_DIRECTORY = `engines/pglite/${PGLITE_PACKAGE_VERSION}`;
 /** Pinned Emscripten MEMFS mayOpen runs on resolved nodes, including symlink targets. */
