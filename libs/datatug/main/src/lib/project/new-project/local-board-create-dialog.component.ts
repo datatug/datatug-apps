@@ -51,30 +51,30 @@ export class LocalBoardCreateDialogComponent implements OnInit {
   private readonly injector = inject(Injector);
   private readonly auth = inject(SneatAuthStateService, {optional: true});
   private readonly scope = projectItemScope(() => this.context.current, () => this.router.url);
-  private accountIdentity = '';
+  private readonly accountIdentity = signal('');
   private admittedScope = '';
   private admittedAgent = '';
   private acceptedRef?: IProjectRef;
   private invalidated = false;
   private closing = false;
   private ownSuccessDismissal = false;
-  private routeChanged = false;
-  private contextChanged = false;
+  private readonly routeChanged = signal(false);
+  private readonly contextChanged = signal(false);
 
   constructor() {
     effect(() => {
       if (this.admittedScope && (this.admittedScope !== this.scope() || this.admittedAgent !== this.agentIdentity())) this.invalidate();
     });
     this.router.events.pipe(takeUntilDestroyed(this.destroy)).subscribe(event => {
-      if (event instanceof NavigationStart) { this.routeChanged = true; this.invalidate(); }
+      if (event instanceof NavigationStart) { this.routeChanged.set(true); this.invalidate(); }
     });
     this.context.current$.pipe(takeUntilDestroyed(this.destroy)).subscribe(ref => {
-      if (this.acceptedRef && !equalProjectRef(ref, this.acceptedRef)) { this.contextChanged = true; this.invalidate(); }
+      if (this.acceptedRef && !equalProjectRef(ref, this.acceptedRef)) { this.contextChanged.set(true); this.invalidate(); }
     });
     this.auth?.authState.pipe(takeUntilDestroyed(this.destroy)).subscribe(state => {
       const next = JSON.stringify([state.status, state.user?.uid]);
-      if (this.admittedScope && next !== this.accountIdentity) this.invalidate();
-      this.accountIdentity = next;
+      if (this.admittedScope && next !== this.accountIdentity()) this.invalidate();
+      this.accountIdentity.set(next);
     });
     this.destroy.onDestroy(() => this.invalidate());
   }
@@ -171,7 +171,7 @@ export class LocalBoardCreateDialogComponent implements OnInit {
       this.ownSuccessDismissal = true;
       const dismissed = await this.modals.dismiss(board, 'created', this.modalId);
       // Our own willDismiss is expected here; all route/identity fences still apply.
-      if (!operationCurrent || !this.ownSuccessDismissal || this.routeChanged || this.contextChanged || !equalProjectRef(ref, this.projectRef) || !equalProjectRef(ref, this.context.current) ||
+      if (!operationCurrent || !this.ownSuccessDismissal || this.routeChanged() || this.contextChanged() || !equalProjectRef(ref, this.projectRef) || !equalProjectRef(ref, this.context.current) ||
           this.admittedScope !== this.scope() || this.admittedAgent !== this.agentIdentity()) return;
       if (!dismissed) throw new Error('The created board dialog could not close');
       if (!(await this.router.navigateByUrl(projectPageHref(ref, ['board', board.id]), {replaceUrl: true}))) throw new Error('Board navigation was canceled');
