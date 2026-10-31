@@ -134,13 +134,13 @@ function responseFor(request: SaveRequest): Record<string, unknown> {
 }
 
 describe('Check authoring expected values', () => {
-  async function mount(): Promise<Harness> {
+  async function mount(validators: PublishedValidator[] = []): Promise<Harness> {
     const authState = new BehaviorSubject({
       status: 'authenticated',
       user: { uid: 'sarah' },
     });
     const client = {
-      state: vi.fn(() => of(state)),
+      state: vi.fn(() => of({ ...state, validators })),
       action: vi.fn((_context: unknown, request: SaveRequest) =>
         of(responseFor(request)),
       ),
@@ -381,9 +381,23 @@ describe('Check authoring expected values', () => {
     harness.fixture.destroy();
   });
 
+  it('rejects a published validator that is not the exact current state definition', async () => {
+    const validator: PublishedValidator = {
+      id: 'row-count', title: 'Row count', version: 1,
+      validator: { id: 'v', scope: 'set', kind: 'row-count', severity: 'error' },
+    };
+    const harness = await mount([validator]);
+    harness.page.editPublished(structuredClone(validator));
+    expect(harness.page.validatorDraft()).toBeUndefined();
+    await harness.page.savePublished();
+    expect(harness.client.action).not.toHaveBeenCalled();
+    harness.page.editPublished(validator);
+    expect(harness.page.validatorDraft()).toEqual(validator);
+    harness.fixture.destroy();
+  });
+
   it('saves a published row-count expectation as an integer TypedValue', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -393,7 +407,9 @@ describe('Check authoring expected values', () => {
         kind: 'row-count',
         severity: 'error',
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
     harness.page.setPublishedExpected('4');
     expect(harness.page.error()).toBe('');
 
@@ -413,8 +429,7 @@ describe('Check authoring expected values', () => {
   });
 
   it('rejects an invalid published row count before the save request', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -424,7 +439,9 @@ describe('Check authoring expected values', () => {
         kind: 'row-count',
         severity: 'error',
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
 
     harness.page.setPublishedExpected('4');
     expect(harness.page.validatorDraft()?.validator.expected).toEqual({
@@ -553,8 +570,7 @@ describe('Check authoring expected values', () => {
   });
 
   it('refuses to convert an unsafe reused published expectation on a row-count switch', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -565,7 +581,9 @@ describe('Check authoring expected values', () => {
         severity: 'error',
         expected: { type: 'number', value: 9007199254740992 },
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
 
     harness.page.updatePublishedDefinition({ kind: 'row-count' });
 
@@ -594,8 +612,7 @@ describe('Check authoring expected values', () => {
   });
 
   it('converts a reused published expectation when the assertion becomes row-count', async () => {
-    const harness = await mount();
-    harness.page.editPublished({
+    const publishedValidator: PublishedValidator = {
       id: 'row-count',
       title: 'Row count',
       version: 0,
@@ -606,7 +623,9 @@ describe('Check authoring expected values', () => {
         severity: 'error',
         expected: { type: 'number', value: 6 },
       },
-    });
+    };
+    const harness = await mount([publishedValidator]);
+    harness.page.editPublished(publishedValidator);
 
     harness.page.updatePublishedDefinition({ kind: 'row-count' });
 

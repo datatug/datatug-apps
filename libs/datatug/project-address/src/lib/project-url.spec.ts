@@ -85,6 +85,18 @@ describe('parseProjectUrl / projectUrl: the table of design 3.3', () => {
       '/chat',
     ],
     [
+      'the project item management page at the repository root',
+      '/project/github.com/o/r/items',
+      'r@o@',
+      '/items',
+    ],
+    [
+      'a project directory named items stays addressable with the page separator',
+      '/project/github.com/o/r/items/-/queries',
+      'r@o@items',
+      '/queries',
+    ],
+    [
       'a directory named like a page',
       '/project/github.com/o/r/chat/-/queries',
       'r@o@chat',

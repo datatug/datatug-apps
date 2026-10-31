@@ -91,6 +91,7 @@ describe('datatugRoutes', () => {
       'meanings/entity',
       'meanings/new-field',
       'meanings/field',
+      'items',
       'archived',
       '',
       'overview',
