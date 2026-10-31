@@ -100,4 +100,5 @@ minimumReleaseAgeExclude:
   - posthog-js@1.440.0
   - wrangler@4.154.0
 patchedDependencies:
+  '@electric-sql/pglite@0.5.13': patches/@electric-sql__pglite@0.5.13.patch
   happy-dom@21.0.4: patches/happy-dom@21.0.4.patch
