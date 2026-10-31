@@ -18,6 +18,27 @@ describe('resolveRowLink', () => {
     expect(resolveRowLink({ boardId: 'b' }, {})).toEqual({ boardId: 'b', parameters: {} });
   });
 
+  it('opens a query of another project', () => {
+    expect(
+      resolveRowLink(
+        { queryId: '{query}', projectId: '{project}', storeId: 'github.com' },
+        { query: 'sales/top', project: 'p1@org' },
+      ),
+    ).toEqual({ queryId: 'sales/top', projectId: 'p1@org', storeId: 'github.com', parameters: {} });
+  });
+
+  it('gives no link for an unsafe project or query value', () => {
+    const link = { queryId: '{query}', projectId: '{project}' };
+    expect(resolveRowLink(link, { query: 'q', project: 'a/b' })).toBeUndefined();
+    for (const query of ['../x', 'a/../b', 'a//b', '/a', 'a/', '.'])
+      expect(resolveRowLink(link, { query, project: 'p' })).toBeUndefined();
+  });
+
+  it('needs exactly one of board and query', () => {
+    expect(resolveRowLink({}, {})).toBeUndefined();
+    expect(resolveRowLink({ boardId: 'b', queryId: 'q' }, {})).toBeUndefined();
+  });
+
   it('gives no link when a value is missing or null', () => {
     expect(resolveRowLink(link, { __key__: 'p1' })).toBeUndefined();
     expect(resolveRowLink(link, { __key__: null, storage: 'firestore' })).toBeUndefined();

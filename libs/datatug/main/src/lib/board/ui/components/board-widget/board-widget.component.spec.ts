@@ -1305,6 +1305,17 @@ describe('BoardWidgetComponent', () => {
     readsBrowserFirestore.mockReset();
   });
 
+  // dashboards#ac:row-link-opens-another-project
+  it('links a row to a saved query of another project', () => {
+    configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {
+      queryId: '{query}', projectId: '{project}', storeId: 'github.com' } } } });
+    const href = String(fixture.componentInstance.rowHref(
+      [{ value: 'sales/top' }, { value: 'demo@datatug@folder' }], [{ name: 'query' }, { name: 'project' }],
+    ));
+    expect(href).toContain('/project/github.com/datatug/demo/folder/-/query/');
+    expect(href).toContain('id=sales%2Ftop');
+  });
+
   // dashboards#ac:row-link-passes-parameters, dashboards#ac:row-link-board-from-column
   it('builds a link for a result row from the row link', () => {
     configureShowcase({ name: 'SQL', data: { sql: { queryId: publicQueryId, rowLink: {

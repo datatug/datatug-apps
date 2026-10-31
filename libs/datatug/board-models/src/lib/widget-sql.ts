@@ -28,11 +28,15 @@ export interface SQLWidgetSettings {
 }
 
 /**
- * Mirrors `SQLRowLink` (boards.go). `boardId` may hold `{column}` placeholders
- * filled from the row, so rows of one table can open different boards.
+ * Mirrors `SQLRowLink` (boards.go): the board or saved query a result row opens, exactly one of them, in this
+ * project or, with `projectId`, another one. All but `parameters` may hold `{column}` placeholders filled from
+ * the row, so rows of one table can open different items.
  */
 export interface SQLRowLink {
-  boardId: string;
+  boardId?: string;
+  queryId?: string;
+  projectId?: string;
+  storeId?: string;
   parameters?: SQLRowLinkParameter[];
 }
 
@@ -46,34 +50,60 @@ export interface SQLRowLinkParameter {
 /** A row link's filled-in board id: the board id pattern, plus dots for store ids such as github.com. */
 const ROW_LINK_BOARD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-/** A row's target, or `undefined` when a value it needs is missing or the board id is not safe. */
+/** A filled-in project or store id: one address segment. */
+const ROW_LINK_ADDRESS_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,255}$/;
+/** A filled-in query id: folders are allowed, but no empty, `.` or `..` segment. */
+const ROW_LINK_QUERY_ID = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** What a row link resolved to for one row. */
+export interface ResolvedRowLink {
+  boardId?: string;
+  queryId?: string;
+  projectId?: string;
+  storeId?: string;
+  parameters: Record<string, string>;
+}
+
+/** A row's target, or `undefined` when a value it needs is missing or an id is not safe. */
 export function resolveRowLink(
   link: SQLRowLink,
   row: Readonly<Record<string, unknown>>,
-): { boardId: string; parameters: Record<string, string> } | undefined {
+): ResolvedRowLink | undefined {
   const text = (column: string): string | undefined => {
     const value = row[column];
-    return typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'boolean'
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
       ? String(value)
       : undefined;
   };
-  let complete = true;
-  const boardId = link.boardId.replace(/\{([^{}]+)\}/g, (_, column: string) => {
-    const value = text(column);
-    if (value === undefined) complete = false;
-    return value ?? '';
-  });
-  if (!complete || !ROW_LINK_BOARD_ID.test(boardId)) return undefined;
+  const fill = (template: string | undefined, pattern: RegExp): string | undefined | null => {
+    if (template === undefined) return undefined;
+    let complete = true;
+    const filled = template.replace(/\{([^{}]+)\}/g, (_, column: string) => {
+      const value = text(column);
+      if (value === undefined) complete = false;
+      return value ?? '';
+    });
+    return complete && pattern.test(filled) ? filled : null;
+  };
+  const boardId = fill(link.boardId, ROW_LINK_BOARD_ID);
+  const queryId = fill(link.queryId, ROW_LINK_QUERY_ID);
+  const projectId = fill(link.projectId, ROW_LINK_ADDRESS_SEGMENT);
+  const storeId = fill(link.storeId, ROW_LINK_ADDRESS_SEGMENT);
+  if (boardId === null || queryId === null || projectId === null || storeId === null) return undefined;
+  if ((boardId === undefined) === (queryId === undefined)) return undefined;
   const parameters: Record<string, string> = {};
   for (const parameter of link.parameters ?? []) {
-    const value =
-      parameter.column === undefined ? parameter.value : text(parameter.column);
+    const value = parameter.column === undefined ? parameter.value : text(parameter.column);
     if (value === undefined) return undefined;
     parameters[parameter.id] = value;
   }
-  return { boardId, parameters };
+  return {
+    ...(boardId !== undefined ? { boardId } : {}),
+    ...(queryId !== undefined ? { queryId } : {}),
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(storeId !== undefined ? { storeId } : {}),
+    parameters,
+  };
 }
 
 /**
