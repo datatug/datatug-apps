@@ -151,10 +151,10 @@ export function summaryItems(
   const brief = (
     kind: 'board' | 'entity' | 'database' | 'source',
     page: string,
-    list: readonly { id: string; title?: string }[] | undefined,
+    list: readonly { id: string; title?: string; archived?: boolean }[] | undefined,
     context?: (item: { id: string; title?: string }) => string | undefined,
   ): MetadataItem[] =>
-    (list || []).map((item) => ({
+    (list || []).filter((item) => !item.archived).map((item) => ({
       kind,
       id: item.id,
       title: item.title || item.id,

@@ -30,7 +30,7 @@ export function schemaDocuments(
   models: readonly SchemaIndexModel[],
 ): SearchDocument[] {
   const documents: SearchDocument[] = [];
-  for (const model of models)
+  for (const model of models.filter((model) => !model.archived))
     for (const schema of model.schemas || []) {
       for (const [kind, tables] of [
         ['table', schema.tables],
@@ -267,6 +267,7 @@ export class QuickSearchSnapshotService {
         try {
           const category: SearchDocument[] = [];
           for (const brief of items) {
+            if ('archived' in brief && brief.archived === true) continue;
             let item: { id?: string; title?: string } = brief;
             if (
               ['github', 'github.com'].includes(ref.storeId) &&

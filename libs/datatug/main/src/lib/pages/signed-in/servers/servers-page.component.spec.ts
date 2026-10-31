@@ -68,7 +68,7 @@ describe('ServersPage', () => {
         },
         {
           provide: DbServerService,
-          useValue: { getDbServers: vi.fn(), deleteDbServer: vi.fn() },
+          useValue: { listActiveDbServers: vi.fn(), deleteDbServer: vi.fn() },
         },
         noopEnvironmentServiceProvider,
         noopProjectServiceProvider,
@@ -139,7 +139,7 @@ describe('ServersPage signed-out public GitHub declarations', () => {
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of([])),
+            listActiveDbServers: vi.fn(() => of([])),
             deleteDbServer: vi.fn(),
           },
         },
@@ -359,7 +359,7 @@ describe('ServersPage source discovery lifecycle', () => {
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => {
+            listActiveDbServers: vi.fn(() => {
               const result = new Subject<IProjDbServerSummary[]>();
               serversByRequest.push(result);
               return result;
@@ -964,7 +964,7 @@ describe('ServersPage replaces "Loading..." once DB servers arrive (zoneless)', 
       setCurrent: vi.fn(),
     };
     const dbServerServiceMock = {
-      getDbServers: vi.fn(() => getDbServers$.asObservable()),
+      listActiveDbServers: vi.fn(() => getDbServers$.asObservable()),
       deleteDbServer: vi.fn(),
     };
 
@@ -1093,7 +1093,7 @@ describe("ServersPage clears the delete button's disabled state once deletion co
         {
           provide: DbServerService,
           useValue: {
-            getDbServers, deleteDbServer,
+            listActiveDbServers: getDbServers, deleteDbServer,
           },
         },
         noopEnvironmentServiceProvider,
@@ -1348,7 +1348,7 @@ describe('ServersPage numbers add up (S153 — GitHub-store demo project)', () =
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of(dbServers)),
+            listActiveDbServers: vi.fn(() => of(dbServers)),
             deleteDbServer: vi.fn(),
           },
         },
@@ -1514,7 +1514,7 @@ describe('ServersPage.goDbServer() navigation target (S160, NG04002 regression; 
         {
           provide: DbServerService,
           useValue: {
-            getDbServers: vi.fn(() => of([])),
+            listActiveDbServers: vi.fn(() => of([])),
             deleteDbServer: vi.fn(),
           },
         },

@@ -120,6 +120,9 @@ export interface IProjDbServerEnvironmentUsage {
 }
 
 export interface IProjDbServerSummary {
+  /** Owning native definition identity from its project row, never an endpoint lookup key. */
+  readonly lifecycleId?: string;
+  readonly archived?: boolean;
   dbServer: IDbServer;
   databasesCount: number;
   /**
@@ -142,6 +145,8 @@ export interface IProjDbServerSummary {
 }
 
 export interface IProjDbServerFull extends IDbServer {
+  readonly id?: string;
+  readonly archived?: boolean;
   dbServer: IDbServer;
   databases: IDatabaseFull[];
 }

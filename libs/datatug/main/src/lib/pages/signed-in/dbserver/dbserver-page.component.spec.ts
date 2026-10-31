@@ -30,7 +30,7 @@ describe('saved DB server management admission', () => {
     const security = signal('agent-a');
     const summary = {driver: 'sqlserver', host: 'db1', databases: [], ...(path ? {path} : {})};
     const manage = vi.fn<ProjectLifecycleService['manage']>().mockResolvedValue(undefined);
-    const declarations = new Subject<{dbServer: typeof summary; databasesCount: number}[]>();
+    const declarations = new Subject<{dbServer: typeof summary; databasesCount: number; lifecycleId?: string}[]>();
     TestBed.configureTestingModule({providers: [provideMockErrorLogger(),
       {provide: ProjectContextService, useValue: {current$: project}},
       {provide: ActivatedRoute, useValue: {paramMap: params, queryParamMap: query}},
@@ -54,6 +54,16 @@ describe('saved DB server management admission', () => {
     expect(h.manage.mock.calls[0][3]?.unavailableReason).toBe(PROJECT_SERVER_LIFECYCLE_UNAVAILABLE);
     h.query.next(convertToParamMap({serverPath: '/data/other.db'}));
     await h.component.manageServer(); expect(h.manage).toHaveBeenCalledOnce();
+  });
+  it('uses an owning native definition ID for direct archive review and fences a changed owning identity', async () => {
+    const h = await setup();
+    h.declarations.next([{ dbServer: h.summary, databasesCount: 0, lifecycleId: 'sqlserver/sqlserver:db1' }]);
+    await h.component.manageServer();
+    expect(h.manage).toHaveBeenCalledWith(h.project.value, {kind: 'server', id: 'sqlserver/sqlserver:db1'}, 'db1', expect.objectContaining({unavailableReason: undefined}));
+    const current = h.manage.mock.calls[0][3]?.scopeCurrent;
+    expect(current?.()).toBe(true);
+    h.declarations.next([{ dbServer: h.summary, databasesCount: 0, lifecycleId: 'sqlserver/another-definition' }]);
+    expect(current?.()).toBe(false);
   });
   it('requires a successful declaration read before managing the exact project-wide server', async () => {
     const h = await setup();

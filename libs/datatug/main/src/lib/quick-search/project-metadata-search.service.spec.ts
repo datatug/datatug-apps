@@ -65,6 +65,11 @@ describe('project metadata sources', () => {
     expect(items[0].href).toContain('/-/board/board1');
     expect(items[2].href).toContain('/-/dbmodel/chinook');
   });
+  it('hides archived native models and source rows without changing the complete summary used by references', () => {
+    const summary = { id: 'p', title: 'p', access: 'private', dbModels: [{ id: 'hidden', archived: true }, { id: 'active' }], environments: [{ id: 'old', archived: true }, { id: 'dev' }] };
+    expect(summaryItems(ref, summary).map((item) => item.id)).toEqual(['active', 'dev']);
+    expect(summary.dbModels.find((model) => model.id === 'hidden')).toEqual({ id: 'hidden', archived: true });
+  });
 
   it('adds one tag item per tag and reports loading and the first failure', () => {
     const state = mergeSources(ref, [

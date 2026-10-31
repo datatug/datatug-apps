@@ -645,7 +645,7 @@ export class ServersPageComponent implements OnDestroy {
     const current = () => epoch === this.loadEpoch && this.target() === target && !!this.dbServers()?.includes(dbServer);
     this.setDeleting(id, true);
     try {
-      const result = await this.lifecycle.manage(target, {kind: 'server', id}, id, {scopeCurrent: current, unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE});
+      const result = await this.lifecycle.manage(target, {kind: 'server', id: dbServer.lifecycleId || id}, id, {scopeCurrent: current, unavailableReason: dbServer.lifecycleId ? undefined : PROJECT_SERVER_LIFECYCLE_UNAVAILABLE});
       if (current() && result?.refresh) this.loadDbServers(target, epoch);
     } catch (error) { if (epoch === this.loadEpoch) this.errorLogger.logError(error, 'Failed to open database server usage'); }
     finally { if (epoch === this.loadEpoch) this.setDeleting(id, false); }
@@ -710,7 +710,7 @@ export class ServersPageComponent implements OnDestroy {
     this.dbServers.set(undefined);
     this.dbServersError.set(undefined);
     this.dbServerService
-      .getDbServers(target)
+      .listActiveDbServers(target)
       .pipe(takeUntil(this.destroyed))
       .subscribe({
         next: (dbServers) => {

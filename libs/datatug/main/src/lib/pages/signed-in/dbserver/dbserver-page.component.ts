@@ -95,6 +95,7 @@ export class DbserverPageComponent implements OnDestroy {
   private readonly scope = projectItemScope(() => this.project(), () => this.dbServer());
   private readonly loadedScope = signal<string | undefined>(undefined);
   private readonly declaredServer = signal<IDbServer | undefined>(undefined);
+  private readonly declaredLifecycleId = signal<string | undefined>(undefined);
   private reads = new Subscription();
   private requestedIdentity?: string;
   readonly managing = signal(false);
@@ -182,6 +183,7 @@ export class DbserverPageComponent implements OnDestroy {
     const identity = this.scope(), project = this.project(), server = this.dbServer();
     this.requestedIdentity = identity;
     this.loadedScope.set(undefined); this.declaredServer.set(undefined);
+    this.declaredLifecycleId.set(undefined);
     this.dbServerSummary.set(undefined); this.dbServerCatalogs.set(undefined); this.envs.set(undefined);
     this.readOnlyNotice.set(undefined); this.summaryError.set(false); this.catalogsError.set(false); this.declarationError.set('');
     if (!project || !server) return;
@@ -192,6 +194,7 @@ export class DbserverPageComponent implements OnDestroy {
         const declared = rows.find(row => projectServerKey(row.dbServer) === projectServerKey(server));
         if (!declared) { this.declarationError.set('This server is not declared in this project. Return to Servers to choose one.'); return; }
         this.declaredServer.set(declared.dbServer); this.loadedScope.set(identity);
+        this.declaredLifecycleId.set(declared.lifecycleId);
       },
       error: () => { if (current()) this.declarationError.set('The saved server could not be verified. Retry before managing it.'); },
     }));
@@ -207,8 +210,9 @@ export class DbserverPageComponent implements OnDestroy {
     const current = () => !this.destroyRef.destroyed && identity === this.scope() && server === this.declaredServer();
     this.managing.set(true); this.managementError.set('');
     try {
-      const id = projectServerKey(server);
-      const result = await this.injector.get(ProjectLifecycleService).manage(project, {kind: 'server', id}, server.host || server.path || id, {scopeCurrent: current, unavailableReason: PROJECT_SERVER_LIFECYCLE_UNAVAILABLE});
+      const owningId = this.declaredLifecycleId();
+      const id = owningId || projectServerKey(server);
+      const result = await this.injector.get(ProjectLifecycleService).manage(project, {kind: 'server', id}, server.host || server.path || id, {scopeCurrent: () => current() && this.declaredLifecycleId() === owningId, unavailableReason: owningId ? undefined : PROJECT_SERVER_LIFECYCLE_UNAVAILABLE});
       if (!current() || !result?.refresh) return;
       if (result.action === 'archive' || result.action === 'delete') this.injector.get(DatatugNavService).goProject({ref: project}, 'servers', {replaceUrl: true});
       else this.loadData();

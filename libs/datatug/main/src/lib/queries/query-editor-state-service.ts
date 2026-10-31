@@ -538,14 +538,15 @@ export class QueryEditorStateService {
       }
       state = this.updateQueryStateWithEnvs(state);
       if (!state.targetDbModel) {
+        const activeDbModels = this.currentProject?.summary?.dbModels?.filter((model) => !model.archived);
         state = {
           ...state,
           targetDbModel: def?.dbModel
             ? this.currentProject?.summary?.dbModels?.find(
                 (m) => m.id === def.dbModel,
               )
-            : this.currentProject?.summary?.dbModels?.length === 1
-              ? this.currentProject?.summary?.dbModels[0]
+            : activeDbModels?.length === 1
+              ? activeDbModels[0]
               : undefined,
         };
       }
@@ -785,7 +786,7 @@ export class QueryEditorStateService {
     if (!this.currentProject) {
       return state;
     }
-    const projDbModels = this.currentProject.summary?.dbModels;
+    const projDbModels = this.currentProject.summary?.dbModels?.filter((model) => !model.archived);
     if (projDbModels?.length === 1) {
       state = {
         ...state,

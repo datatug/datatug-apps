@@ -102,6 +102,8 @@ export interface IProjectFull extends IProjectBase {
   dbDrivers?: readonly {
     readonly id: string;
     readonly servers?: readonly {
+      readonly id?: string;
+      readonly archived?: boolean;
       readonly server: import('./apis/database').IDbServer;
       readonly catalogs?: readonly unknown[];
     }[];

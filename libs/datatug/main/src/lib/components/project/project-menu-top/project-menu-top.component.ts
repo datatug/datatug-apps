@@ -177,7 +177,7 @@ export class ProjectMenuTopComponent implements OnDestroy {
       path: 'dbmodels',
       title: 'DB models',
       icon: 'layers-outline',
-      count: (proj) => proj?.dbModels?.length,
+      count: (proj) => proj?.dbModels?.filter((model) => !model.archived).length,
     },
     {
       path: 'tags',
